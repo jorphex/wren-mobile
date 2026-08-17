@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Wren",
+    "slug": "wren-mobile",
+    "version": "0.1.0",
+    "platforms": ["ios", "android"],
+    "scheme": "wren",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "updates": {
+      "enabled": false
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "io.github.jorphex.wren.mobile",
+      "buildNumber": "1"
+    },
+    "android": {
+      "package": "io.github.jorphex.wren.mobile",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": ["expo-router", "expo-sqlite"]
+  }
+}
