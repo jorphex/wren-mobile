@@ -24,23 +24,256 @@ React Native UI
   types.
 - **UI** renders application-owned snapshots and returns only bounded user decisions.
 
+The first signing-domain slice parses only `personal_sign` into an immutable, short-lived review
+snapshot. It accepts standard `[message, address]` and Wren-compatible legacy
+`[address, message]` ordering, preserves exact message bytes, bounds payload and requester metadata,
+escapes non-printing display controls without changing signed bytes, and labels peer metadata as
+unverified. SIWE-looking text is parsed with the desktop-pinned SIWE library and reports malformed,
+origin/account/chain, and time risks without treating WalletConnect metadata as origin proof. A
+capability-conditional WalletConnect route exists, but the false native capability means the method
+is neither admitted nor advertised. See
+[ADR 0006](decisions/0006-personal-sign-review-boundary.md).
+
+A second dormant signing slice validates only explicit `eth_signTypedData_v4` JSON strings. Its
+bounded parser detects duplicate keys before normalization and rejects undeclared or missing
+fields, value coercion, unsafe JSON numbers, unsupported type aliases, unused or recursive schemas,
+and unbounded arrays or text. It preserves the exact UTF-8 source bytes separately from a canonical
+signed tree and a control-escaped display tree, and verifies the EIP-712 domain separator, message
+hash, and final digest against the exact declared field order. The JavaScript digest remains test
+evidence only. A bounded, durable WalletConnect intake and native request path now exist, but the
+independent EIP-712 capability stays false, so the method is neither proposed nor admitted in a
+production session. Native code derives its review and digest again from the exact bytes behind
+that false gate. See [ADR 0007](decisions/0007-eip712-v4-review-boundary.md).
+
+The same dormant typed-data boundary specializes only the exact canonical EIP-2612 `Permit`
+schema. Rust owns the structural authority and static risks; each native platform derives deadline
+expiry from a stable clock, binds the permit owner to the admitted signer, and rechecks the details
+and risks after authentication. DAI-style permits, Permit2, and schema near-misses remain generic
+EIP-712. No token metadata is signing authority, and the capability remains false.
+
+A separate pure wallet-call intent boundary validates and fingerprints bounded call parameters for
+one approved account and chain. It does not simulate, sign, persist, submit, advertise a
+WalletConnect method, or grant contract-call authority. Contract-call preflight and native review
+remain separate capabilities so they cannot inherit native-transfer assumptions.
+
+The next dormant layer accepts only one type-2 Mainnet or Sepolia call from that owned intent. It
+atomically rechecks the admitted signer and selected chain three times, pins one RPC endpoint, binds
+state reads to one canonical block hash, derives bounded fee and gas policy, and accepts only a
+successful successor-block simulation before emitting immutable, nonconfirmable evidence. The
+evidence retains the exact calldata and bounded target code needed to rederive its risk projection;
+simulation return data and logs are validated then discarded. A dormant application execution
+service now rebuilds this evidence, commits the exact review to the profile-aware outbox, and may
+invoke the separately gated native signer; no WalletConnect method, UI, submission, or production
+caller consumes it.
+
+A separate Rust contract-call profile now reparses the exact unsigned type-2 bytes and bounded
+sender/target code observations. It derives the signing digest, calldata and code hashes, target
+classification, structural risk bits, and a domain-separated review commitment. Its additive C/JNI
+ABI returns one fixed 1,116-byte analysis and finalizes only a canonical low-S signature after
+reanalyzing every input and matching that commitment; the resulting raw transaction, hash, and
+recovered signer remain internal native evidence. This profile does not widen native-transfer
+parsing, grant submission authority, or enable a WalletConnect capability. Its additive native
+bridge and platform review remain behind separate literal false gates.
+
+The matching TypeScript signing boundary reconstructs the complete preflight before crossing the
+bridge and independently decodes any returned signed transaction, requiring canonical low-S bytes,
+every reviewed field, the exact signer, and the locally computed hash. Android and iOS now each have
+a separate contract-call review controller behind a literal false gate. They render Rust-derived
+transaction facts and calldata separately from explicitly unverified app/configured-RPC evidence,
+require the technical disclosure and every warning acknowledgement, reanalyze after native
+authentication, finalize against the core review commitment, and verify the recovered signer. The
+signed result remains `broadcastable:false`. Native admission binds the current selected chain and
+configuration, and both platforms independently derive the exact framed public preflight
+fingerprint before review. RPC observations remain explicitly advisory unless they are independently
+re-observed; device lifecycle/authentication qualification is still required before either gate can
+be enabled.
+
 ## WalletConnect request path
 
 1. WalletKit receives a proposal or request and identifies the session topic and peer metadata.
 2. The transport adapter validates shape, expiry, namespace, chain, account, and allowed method.
-3. The application normalizes the request into a Wren domain request with a stable local identity.
-4. The selected RPC supplies bounded, untrusted evidence such as fees, balances, code, traces, and
+3. Before any review effect, a bounded durable journal records the request fingerprint as reviewing.
+   Restored reviewing state is treated as indeterminate and never relaunches native approval.
+4. The application normalizes the request into a Wren domain request with a stable local identity.
+5. The selected RPC supplies bounded, untrusted evidence such as fees, balances, code, traces, and
    simulation results.
-5. The application freezes the exact review snapshot and presents it to the UI.
-6. On approval, the application rechecks session, account, chain, method, expiry, lifecycle, and
+6. The application freezes the exact review snapshot and presents it to the UI.
+7. On approval, the application rechecks session, account, chain, method, expiry, lifecycle, and
    snapshot identity before invoking the vault.
-7. The vault signs the exact reviewed bytes. The application broadcasts when the method requires
-   it and settles the WalletConnect response at most once.
+8. The vault signs the exact reviewed bytes. Before transport delivery, the application durably
+   records the terminal JSON-RPC response. Duplicate or restored delivery retries that response
+   without repeating native review; successful delivery records a settled tombstone until expiry.
 
 Session proposals grant only the intersection of dapp requests and Wren-supported EIP-155 chains,
 methods, events, and accounts. Peer metadata is a label and risk signal, not authenticated identity
 unless independently verified. Session topics are opaque identifiers and must never appear in
-production logs.
+production logs. Local revocation tombstones are persisted before WalletKit disconnect and remain
+authoritative across restart until SDK session removal is confirmed. Response delivery may retry
+the same terminal JSON-RPC value; the guarantee is no repeated wallet review/signing effect, not
+distributed exactly-once relay delivery.
+
+WalletConnect pairing is a Wallet-owned sheet. Its Expo Camera preview mounts only while the sheet
+is focused and the application is active, requests only QR decoding from the back camera, and
+unmounts on blur, background, error, or settlement. Wren length-checks and validates an exact v2
+pairing URI before WalletKit, processes only one scan at a time, and retains no scanned URI in logs
+or persistence; bounded secure paste remains the fallback. Successful pairing moves to a waiting
+state until WalletKit supplies a separate proposal, whose account/chain/method authority is still
+reviewed through the request path above.
+
+The chain registry distinguishes the selected **Home network** from the enabled WalletConnect
+capability set. Home selection drives wallet-owned reads such as balances; it does not silently
+grant a dapp another chain. Enabling an additional chain preserves compatible sessions. Disabling a
+chain publishes the committed configuration immediately and durably revokes only sessions whose
+same-namespace chain/account/method grant is no longer satisfiable.
+
+RPC configuration is public but privacy-sensitive. The adapter accepts one to five canonical HTTPS
+endpoints without URL credentials, uses bounded JSON-RPC requests and streamed responses, rejects
+redirects, and applies a five-second timeout. A custom endpoint must return the configured
+`eth_chainId` before its configuration is admitted. Endpoint URLs, paths, query values, and remote
+error text are not logged or exposed as diagnostics; latency and health are process-local evidence.
+
+The first balance slice requests only `eth_getBalance(activeAddress, "latest")` for the selected
+Home network. The method-specific domain boundary accepts only a canonical lowercase uint256
+quantity and formats base units with integer arithmetic using the selected chain's public decimals
+and symbol. Balance state is memory-only, bound to the exact account/chain/RPC configuration, and
+cleared while backgrounded. Account or network changes synchronously hide the prior result and
+cancel its transport work; foregrounding starts one fresh read. An unavailable or malformed RPC
+response is never represented as a zero balance.
+
+Wallet may separately request DefiLlama's fixed built-in native identifier plus exact locally
+admitted token identifiers for current and 24-hour historical USD observations. Only ERC-20s with a
+proven nonzero balance are included alongside the adapter's fixed native identifier. Each strict
+provider response remains capped at 16 tokens, a
+2,048-character URL, one MiB, and ten seconds; the application schedules those responses with global
+concurrency two and a 30-second portfolio deadline. The request is account-free and never includes
+the wallet address or amount, but multiple batches can still reveal the full nonzero token set and
+fingerprint the user's interests; DefiLlama also observes network address and timing. Evidence
+remains memory-only, is withdrawn on blur or background, and is labeled `third-party-unverified`.
+Validated batches may progressively fill individual rows, while failed or unfinished batches remain
+unavailable rather than becoming zero. Integer microdollar math drives display-only unit price,
+24-hour change, per-asset holding value, and a complete portfolio total; an incomplete priced set
+never becomes a partial total. Quotes cannot affect balances, inventory, transaction review,
+signing, or broadcast authority.
+
+Multi-call RPC evidence must use a bounded read session pinned to one active endpoint. Opening the
+session rechecks `eth_chainId` on that exact endpoint; the session permits at most 16 consumer calls
+and 30 seconds, applies the normal per-call/body limits, aborts peers on failure, and never fails over
+mid-snapshot. Generic requests and pinned sessions first enforce the adapter's explicit read-only
+method policy; sessions additionally copy and enforce each consumer's strict, non-empty allowlist.
+Neither route can be repurposed for signing or broadcast. An opaque fingerprint binds the session's
+exact ordered endpoint configuration to its consumer. A retry on another endpoint starts a wholly
+new evidence attempt.
+
+The initial native-asset Send object is a display-only transfer intent, not an unsigned transaction.
+Its application builder rereads the admitted signer, selected chain, and exact contact revision from
+SQLite, fetches a balance bound to that signer/chain/currency, then rechecks authority before
+assembly. The zero address and overspend fail closed. The frozen result is explicitly unpriced and
+nonconfirmable and contains no fee, gas, nonce, signature, serialized transaction, or broadcast
+shape. The separate pinned-session preflight constructs a new priced evidence review from fresh
+authority and coherent RPC evidence; it never promotes this display intent in place.
+
+The first native-transfer preflight is a second, separately constructed evidence object and remains
+explicitly nonconfirmable. It rereads signer, selected chain, and exact contact revision; requires an
+RPC port whose chain and ordered endpoint fingerprint match that selection; and uses one runtime-
+allowlisted pinned session. Balance, nonce, and code reads select the exact anchor hash. Numeric-only
+fee history and gas estimation are bracketed by canonical anchor checks, while the exact final
+transaction is simulated on the anchor hash and must produce its immediate successor block with a
+matching parent. The review binds canonical fees, a capped gas limit, simulated gas use, serialized
+unsigned bytes, current and pending balance/nonce, code classifications, a final live chain-ID
+check, and a sub-minute lifetime. Only Ethereum mainnet and Sepolia currently have complete fee
+semantics; other chains fail closed. This stage exposes no confirmation, vault-signing, or broadcast
+operation.
+
+The dormant execution boundary accepts only a fully revalidated instance of that evidence. Rust
+independently parses the exact canonical unsigned type-2 envelope, rejects legacy transactions,
+contract creation, zero-value transfers, calldata, access lists, and values outside the reviewed gas
+and fee profile, and derives the only signing digest. Independently gated Android and iOS native
+controllers rerun that analysis after authentication, derive the exact admitted signer, and use Rust
+to finalize canonical signed bytes and recover the signer. JavaScript verifies the returned bytes
+again but labels the result non-broadcastable.
+
+Schema v9 provides the separate durable, profile-discriminated transaction outbox. Application orchestration rebuilds a
+fresh preflight from the minimal transfer intent and commits a native-random operation ID plus exact
+unsigned serialization, chain, configuration, preflight, and signer before native work begins.
+Signed rows must decode as the same canonical type-2 transaction, recover that signer, and match the
+locally computed hash before signed evidence returns to its caller. Rejected/live-error reviews are
+terminally interrupted; startup atomically interrupts every process-restored review, which never
+reopens or auto-signs. Startup also converts a restored `submitting` row to
+`submission-uncertain`. Only old interrupted/submitted history may be pruned.
+
+Generic RPC remains read-only. A separate privileged adapter validates canonical signed type-2
+bytes and their local hash, rechecks one endpoint's chain, and makes exactly one
+`eth_sendRawTransaction` call without post-dispatch failover. Its application service validates the
+enabled persisted chain and exact configuration fingerprint in the same SQLite transaction that
+moves the outbox to `submitting`. Exact returned-hash success becomes submitted; every timeout,
+remote error, cancellation, malformed or mismatched response, or final persistence ambiguity stays
+uncertain. Reconciliation uses only exact receipt/transaction evidence for the local hash, and an
+explicit retry can resend only the identical persisted bytes. Neither adapter nor service is
+instantiated by production routes, capabilities, native flows, or WalletConnect.
+
+Public transaction activity is a separate read model, not another outbox state machine. The
+production Activity tab
+independently reparses each locally persisted signed type-2 transaction and projects only its local
+sender, recipient, value, nonce, hash, timestamps, and lifecycle. A refresh may use one pinned
+current-chain session for exact receipt, block, and pending-hash evidence; it never trusts remote
+transaction details, writes SQLite, retries submission, or calls native signing. The first canonical
+receipt becomes `confirmed` or `failed` for immediate feedback; that status is not a chain-finality
+claim. Receipt displacement is retained only in process-local evidence. The observer polls only
+while the tab and application are active, prevents overlapping cycles, bounds each cycle to 24
+entries with concurrency three, and withdraws retained network evidence when hidden. Interrupted
+reviews are explicit local “not sent” events; nonfinal monitoring stops after 30 days without
+changing the durable outbox. Schema v9 supports recent outgoing operations, not imported, incoming,
+or comprehensive wallet history.
+
+The production Assets route reads the durable selected account for either the Home network or a
+route-local All-networks view over enabled chains; All never changes Home and exposes no aggregate
+total. Native balance and each accepted custom ERC-20 use block-hash-anchored evidence; a failed
+token read stays unavailable rather than becoming zero or poisoning peers. ERC-20 identity is the canonical
+chain plus contract, metadata is always local and unverified, and `balanceOf` is executed against an
+EIP-1898 block-hash selector in one pinned session. The same session rereads the numbered block and
+live chain before returning. A separate dormant, account-free observer can read one contract's
+standard name, symbol, decimals, total supply, and nonempty runtime code from the configured RPC at
+one canonical block. Its immutable evidence is explicitly local-unverified, nonconfirmable, and
+bound to the endpoint configuration and observation block; it cannot create inventory or claim
+metadata authenticity. A process-local five-minute review capability can persist only the exact
+retained observation after a user-facing caller later presents its opaque ID and fingerprint; the
+capability is single-use, restart-ephemeral, and the insert atomically rechecks the enabled chain and
+endpoint configuration. Schema v8 stores at most 1,000 such accepted definitions with exact
+corruption checks, retains them while a chain is disabled, and cascades them only when a custom chain
+is deleted. Add-token review observes standard metadata without sending an account, labels it
+local-unverified, and admits only its retained single-use capability. Management includes disabled
+network records so stale tokens remain removable. There is no token discovery, remote token list,
+artwork, send, balance batching, or background scan. Wallet may quote only this already-admitted
+inventory through the account-free DefiLlama boundary; quote evidence never promotes a token into
+inventory.
+
+Earn begins with local policy rather than remote discovery. The complete curated desktop catalog-v2
+semantics are descriptor-snapshotted, validated, and pinned by an independent golden digest. A
+separate fixed-purpose Kong adapter sends no account or caller query and may return only bounded,
+third-party-unverified observations joined to those local identities. A separate per-vault position
+reader derives deposit-asset, share, asset-equivalent, and yvUSD cooldown evidence from catalog-owned
+calls at one EIP-1898 block hash, then rereads the block and live chain. Malformed calls fail the
+whole snapshot rather than becoming partial zeros. The production Earn routes keep this evidence
+in memory: overview joins the fixed local catalog with optional account-free Kong observations, and
+detail reads at most one account/vault position through its configured chain. Focus or background
+loss cancels and clears account-bound work. The routes do not enable chains, aggregate accounts,
+persist observations, or construct an approval, deposit, withdrawal, signature, or broadcast.
+
+Wallet, Activity, and Control are Expo Router tab destinations. Account switching and connected-app
+review remain Wallet-owned sheets because they share the live account and WalletConnect authority;
+Control is the canonical route to Contacts and Networks management. Pushed Assets, Earn, Contacts,
+Networks, and Send screens share Wren screen, list, state, input, button, and evidence primitives.
+
+The React Send route exists only when the durable selected account is a validated live secret
+signer; Wallet disables Send for a watch account and a direct route without that authority returns
+home. Its
+linear New transfer → Review transfer → Fee and final check flow retains only public data. Full
+addresses precede explicitly unverified contact labels, the Home network is fixed, zero/overspend
+and unavailable balances block review, and every network attempt uses a fresh exact-configuration
+router. The priced screen labels maximum fee/cost and marks expired evidence stale. Background or
+focus loss cancels work, clears all derived review/evidence snapshots, and reloads public authority
+before continuing. The flow offers only retry, back, done, or cancel. There is no confirmation,
+native vault call, signature, or broadcast affordance; a source-boundary test protects that absence.
 
 ## Vault boundary
 
@@ -51,8 +284,81 @@ it does not receive seeds or private keys.
 Seed generation, import fields, recovery display, password processing, key derivation, and secret
 buffer clearing belong to native-owned views or native calls designed not to copy secrets into
 React state. Biometrics authorize access to a device-bound wrapping key; they do not replace the
-user's recovery material. Backgrounding, screen lock, capture risk, timeout, biometric-set changes,
-and vault errors lock or fail closed.
+user's recovery material. Backgrounding, screen lock, capture risk, biometric-set changes, and vault
+errors lock or fail closed. Recovery displays close and clear native UI state after 60 seconds;
+real-device timing and interruption behavior still requires qualification.
+
+The checked-in `WrenVault` Expo surface implements status, lock, reconciliation, staged secret
+screens, and independently gated native `personal_sign` and EIP-712 V4 screens. Signing requests
+contain only public request/account metadata and exact reviewed bytes—never a caller-supplied
+digest, trusted display, or risk verdict. Native code independently decodes and analyzes the bytes,
+requires complete disclosure, authenticates, derives the requested canonical account path,
+rechecks the address and expiry, signs, and verifies signature recovery before returning canonical
+RPC bytes. Both platforms independently derive SIWE claims and risks from personal-sign bytes;
+claim-time transitions reset acknowledgments, and final post-auth checks prevent signing against
+stale warnings. The EIP-712 flow similarly reruns the Rust analyzer before signing and requires the
+fresh result to match the reviewed result exactly. Compile-time false gates reject both launchers
+before parsing or storage while `canStoreSecrets=false` and `canSign=false`; flipping any gate
+requires a separate device-qualified change. iOS compilation, real-device
+approval/authentication/lifecycle testing, and live WalletConnect relay qualification remain
+explicit pre-enablement work.
+
+Native-asset transfer review has a third independent false gate. Its bridge request contains public
+signer, chain, contact revision, preflight evidence, expiry, and canonical unsigned bytes, but no
+digest, warning verdict, signature, or approval. Native review derives transaction values and the
+digest from the fixed 248-byte Rust analysis, binds the review to the current reconciled signer
+authority, requires each warning acknowledgement, and repeats analysis, expiry, lifecycle/capture,
+derived-account, and recovered-signer checks around the signing primitive. The controllers have no
+RPC or broadcast dependency; a canonical signed result must enter the SQLite outbox before it can
+return as non-broadcast evidence.
+
+The shared secret-bearing primitives are implemented in `crates/wren-core`; see
+[ADR 0001](decisions/0001-native-crypto-core.md). The crate includes the exact EIP-191
+`personal_sign` digest over caller-reviewed bytes, signs only a 32-byte digest, and recovers an EVM
+address only from a canonical low-S `r || s || yParity` signature. Payload parsing, display
+interpretation, approval identity, persistence, and WalletConnect settlement stay outside the
+cryptographic core.
+
+`crates/wren-core-ffi` provides an ABI version, public known-answer canary, and bounded caller-owned
+operations for generation, import, recovery, derivation, digest signing, explicit buffer wiping,
+vault-ID generation, and canonical envelope construction. Mutable secret inputs are wiped on every
+validated return path, failure outputs are zero, overlapping ranges are rejected before Rust
+references exist, and panics map to a stable generic status. Gradle source-builds and packages
+16 KiB-aligned Android libraries for arm64 and x86_64; CocoaPods invokes the corresponding static-
+library build for iOS device and simulator architectures. Kotlin uses only public framing and wipe
+operations plus internal secret generation/import/derive/sign/recovery calls through exact direct
+buffers. Kotlin scopes secret results to one-shot wipe-on-close objects; Swift uses manually
+allocated raw buffers with the same one-shot contract and wipes before deallocation. Platform
+coordinators expose only typed derive, sign, and recovery operations internally; their generic
+plaintext callbacks are private, and lifecycle cancellation disposes any recovery output produced
+during the race. Android passes explicit logical derivation-path lengths through JNI so an empty
+private-key path never depends on a zero-capacity buffer address. Both platforms now connect those
+operations to internal native create/import/reveal screens, but the Expo entry point is hard-disabled
+and reports secret capabilities as false. Adapter admission and device testing remain separate gates under
+[ADR 0002](decisions/0002-native-core-bridge.md).
+
+The versioned ciphertext and fixed-size secret plaintext are defined in
+[ADR 0003](decisions/0003-encrypted-vault-format.md). Platform cryptography owns AES-GCM because
+Android Keystore keys must remain non-exportable; Rust owns canonical framing so platform outputs
+are byte-compatible and all routing metadata is authenticated. Internal adapters implement Android
+Keystore wrapping and iOS Keychain/CryptoKit wrapping, with platform-generated nonces and scoped
+plaintext clearing. Per-platform coordinators serialize creation/open operations, cancel pending
+authorization on lock, cross an explicit commit point before atomic persistence, and remove a new
+envelope before its uncommitted key on failure. Native onboarding derives public metadata from a
+wiped plaintext copy and encrypts the original immediately; backup/reveal reopens the committed vault
+under a second authentication. A successful public SQLite admission immediately refreshes native
+vault-kind and exact `vault ID + account type + address + derivation path` signer snapshots. Reveal
+requires matching vault-kind membership; signing requires the complete signer tuple, including each
+separately admitted seed child. Neither platform exposes plaintext to JavaScript. Explicit admitted-
+vault deletion is likewise serialized and always removes the envelope before its wrapping key.
+The disabled application boundary separates removing one non-final seed child from deleting its
+entire vault. Vault deletion first acquires the shared native authority lock, then durably withdraws
+WalletConnect authority before using a native
+warning plus fresh device-owner authentication, an irrevocable SQLite deletion intent, and a
+one-use 60-second native authorization. Only a reconciled deleting vault may enter phase two;
+native deleted/missing completes before SQLite cascades its public rows. Backgrounding supersedes
+the transition, while a coordinator deletion already past its irreversible commit runs to a
+terminal envelope-before-key result.
 
 ## Persistence
 
@@ -61,8 +367,87 @@ and vault errors lock or fail closed.
 | Accounts, chains, contacts, activity, operation state | SQLite                     | Public state only; validate on read and migration   |
 | WalletConnect protocol/session state                  | WalletKit storage adapter  | No wallet seeds, private keys, or vault credentials |
 | Encrypted vault and device-bound wrapping material    | Native protected storage   | Non-exportable wrapping key where supported         |
+| Seed-backup verification marker                       | Native protected storage   | Public ID-bound marker; native write path only      |
 | Plaintext seed/private key                            | Native transient memory    | Never persisted; clear after use or lock            |
 | RPC and simulation evidence                           | Bounded public persistence | Evidence only; never treated as authoritative       |
+| Signed native-transfer outbox                         | SQLite                     | Public consequential bytes; persist before return   |
+
+SQLite schema v6 includes a public admitted-vault registry linked to seed/private-key account
+metadata. Admission is one exclusive transaction after native commit; reads revalidate address,
+stable identity, derivation path, vault kind, and the registry relationship. Watch-only queries are
+type-filtered. Partial unique indexes ensure each seed path and private-key vault has unambiguous
+signer provenance before the transaction commits; startup transactionally re-establishes both exact
+indexes rather than trusting only the schema version or index names. Validated exact signer records
+then cross the Expo module; native code aggregates unique vault IDs for storage inventory while
+retaining exact tuples for signing authorization. Android inventories `.vault`, `.bak`, and `.new`; iOS uses and
+inventories canonical `.vault` files plus deterministic `.vault.stage` files. On both platforms,
+reconciliation deletes solely provably unadmitted key-only leftovers after both envelope and key
+inventories succeed, while preserving every ciphertext artifact or complete pair. Reconciliation
+returns sorted public IDs only for complete unadmitted pairs whose canonical
+envelope can actually be opened. A native authenticated interrupted-setup flow identifies the secret
+kind, derives the initial public address, and lets SQLite retry admission without exporting the
+secret or creating another vault. A nullable positive deletion timestamp is the irrevocable public
+deletion queue: pending vaults are excluded from operational signer reads immediately but remain in
+the native maintenance inventory until deletion is confirmed. One shared authority-transition
+coordinator fences lifecycle refreshes across removal, intent, native deletion, public finalization,
+and reconciliation; native reconciliation epochs independently prevent late/background work from
+repopulating cleared caches. The registry contains no secret or ciphertext and does not itself
+enable signing.
+
+Schema v10 adds one strict `account_settings` row whose selected account is nullable only when no
+live account exists. Migration backfills the canonical first live account, preferring watch-only
+records before non-deletion-pending secret records, and rejects malformed schemas, triggers,
+dangling selections, or contradictory nullability. First admission selects atomically; removing a
+selected account or requesting deletion of its vault atomically chooses a live fallback before the
+row can leave authority. Account switching is a serialized compare-and-set: it locks native review,
+requires account-bound durable WalletConnect local-denial evidence, commits SQLite, reconciles the
+complete vault inventory plus a separate exact `selectedSigner`, and only then publishes a refresh
+signal. Wallet, Assets, Earn, Send, WalletConnect, and every native signing admission reread this
+single authority; selecting a watch account preserves vault maintenance inventory while denying
+signing.
+
+Schema v4 also stores validated built-in/custom EVM chains, ordered RPC endpoints, and a singleton
+Home-network selection. Migration verifies the table, index, foreign-key, and check-constraint
+shapes instead of trusting `user_version` or object names, and decodes existing data through the
+domain constructors. Registry reads decode every chain and selection in one exclusive snapshot;
+invalid, missing, disabled, or partial state fails closed. Only committed application mutations
+notify mounted consumers, which then reread the database-authoritative snapshot.
+
+Schema v5 adds public, on-device EVM contacts. Each contact has a stable random local identifier,
+one immutable checksummed address, a bounded unique label, an optional bounded note, and monotonic
+edit timestamps. Contacts are chain-agnostic conveniences, never verified recipient identity or
+proof of support on the selected network. Migration and repository reads validate the entire book;
+writes are exclusive, enforce a 1,000-contact cap and deterministic address/label uniqueness, and
+use optimistic timestamps so a stale editor cannot overwrite a newer edit. New addresses are shown
+in full canonical form for confirmation before persistence. Stable IDs use Expo Crypto's
+asynchronous native random-byte API and fail closed if it is unavailable; they do not rely on the
+development debugger's synchronous randomness fallback.
+
+Admitted seed vaults are backup-pending unless native storage contains a strict vault-ID-bound
+verification marker. Reconciliation exposes only the sorted pending IDs; JavaScript cannot write
+the marker. The native backup flow reveals for at most 60 seconds, wipes the vault-derived phrase
+before rendering verification, and performs a second authenticated open to compare words entered
+from the user's written copy. Success is accepted only after durable marker write and a fresh
+reconciliation. See [ADR 0005](decisions/0005-native-backup-verification.md).
+
+The home screen renders a non-dismissible backup-pending warning whenever reconciliation reports
+pending seed vaults and launches native verification one vault at a time. Sending remains a future
+capability; the read-only transfer review does not imply that funds can be signed or sent, and its
+copy states that boundary explicitly. The separate unverified-backup acknowledgement remains for a
+future confirmation/signing surface.
+
+## External signer boundary
+
+Future hardware signing is a separate external-signer profile, never an extension of the native
+vault. The Trezor-first design uses one serialized, application-owned Suite handoff adapter; its
+deep-link ID is correlation only, SDK cancellation is global, and every callback is filtered through
+one bounded exact route before the SDK sees it. A hardware account is a public address/path record
+without a vault ID, envelope, wrapping key, or backup-pending semantics. Each operation revalidates
+its own wallet-owned or WalletConnect authority, and Wren independently reconstructs signed bytes
+and recovers the signer before profile-aware outbox persistence. Suite transport success, device
+labels, callback payloads, and any assumed device/passphrase binding are never authority. No SDK,
+schema, account type, capability, or gate is implemented; see
+[Trezor signer design](TREZOR_SIGNER_DESIGN.md).
 
 ## Platform boundary
 
