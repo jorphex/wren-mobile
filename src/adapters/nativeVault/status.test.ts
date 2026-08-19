@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { validateFoundationStatus } from "./status";
+
+const VALID_STATUS = Object.freeze({
+  schemaVersion: 2,
+  implementation: "foundation-core-canary",
+  coreAbiVersion: 1,
+  coreSelfTestPassed: true,
+  locked: true,
+  walletCount: 0,
+  canStoreSecrets: false,
+  canSign: false,
+});
+
+describe("native vault status admission", () => {
+  it("accepts only the linked, passing core canary", () => {
+    assert.deepEqual(validateFoundationStatus(VALID_STATUS), VALID_STATUS);
+  });
+
+  it("rejects an old native binary or failed core self-test", () => {
+    assert.throws(
+      () =>
+        validateFoundationStatus({
+          ...VALID_STATUS,
+          schemaVersion: 1,
+          implementation: "foundation",
+        }),
+      /unsupported status/,
+    );
+    assert.throws(
+      () =>
+        validateFoundationStatus({
+          ...VALID_STATUS,
+          coreSelfTestPassed: false,
+        }),
+      /unsupported status/,
+    );
+  });
+
+  it("does not trust native capability escalation", () => {
+    assert.throws(
+      () => validateFoundationStatus({ ...VALID_STATUS, canSign: true }),
+      /unsupported status/,
+    );
+    assert.throws(
+      () => validateFoundationStatus({ ...VALID_STATUS, walletCount: 1 }),
+      /unsupported status/,
+    );
+  });
+});

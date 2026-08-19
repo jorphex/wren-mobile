@@ -1,0 +1,130 @@
+import type { SecretAccount } from "../domain/account";
+import type { Eip712Review } from "../domain/eip712";
+import type { PersonalSignReview } from "../domain/personalSign";
+import type {
+  ContractCallSigningAuthorization,
+  ContractCallSigningRequest,
+} from "../domain/contractCallExecution";
+import type {
+  NativeTransferSigningAuthorization,
+  NativeTransferSigningRequest,
+} from "../domain/nativeTransferExecution";
+
+export interface VaultStatus {
+  readonly schemaVersion: 2;
+  readonly implementation: "foundation-core-canary";
+  readonly coreAbiVersion: 1;
+  readonly coreSelfTestPassed: true;
+  readonly locked: true;
+  readonly walletCount: 0;
+  readonly canStoreSecrets: false;
+  readonly canSign: false;
+}
+
+export interface VaultPort {
+  getStatus(): Promise<VaultStatus>;
+  reconcile(
+    snapshot: VaultReconciliationSnapshot,
+  ): Promise<VaultReconciliationResult>;
+  lock(): Promise<void>;
+}
+
+export interface VaultAdmission {
+  readonly vaultId: string;
+  readonly accountType: "seed" | "private-key";
+  readonly address: string;
+  readonly derivationPath: string | null;
+}
+
+export interface VaultSelectedChainAuthority {
+  readonly chainId: `eip155:${string}`;
+  readonly configFingerprint: `0x${string}`;
+}
+
+/**
+ * Public inventory supplied to the native vault maintenance boundary.
+ *
+ * `operationalSigners` are the complete active-vault inventory for this
+ * milestone: a vault is active only when it has at least one admitted signer.
+ * `preservedVaultIds` additionally retains vaults whose public deletion is in
+ * progress, while `deletingVaultIds` identifies that subset. No secret or
+ * recovery material belongs in this contract.
+ */
+export interface VaultReconciliationSnapshot {
+  readonly operationalSigners: readonly VaultAdmission[];
+  /** Exact currently selected local signer; NULL when selection is watch-only or absent. */
+  readonly selectedSigner: VaultAdmission | null;
+  readonly preservedVaultIds: readonly string[];
+  readonly deletingVaultIds: readonly string[];
+  readonly selectedChainAuthority: VaultSelectedChainAuthority;
+}
+
+export interface VaultReconciliationResult {
+  readonly recoverableVaultIds: readonly string[];
+  readonly pendingBackupVaultIds: readonly string[];
+}
+
+export type NativeSecretFlowResult =
+  | {
+      readonly outcome: "created";
+      readonly vaultId: string;
+      readonly accountType: "seed" | "private-key";
+      readonly address: string;
+      readonly derivationPath: string | null;
+    }
+  | { readonly outcome: "authorized" | "completed" | "cancelled" };
+
+export interface NativeVaultDeletionResult {
+  readonly outcome: "completed";
+}
+
+export interface NativeSecretFlowPort {
+  createSeed(wordCount: 12 | 24): Promise<NativeSecretFlowResult>;
+  importMnemonic(): Promise<NativeSecretFlowResult>;
+  importPrivateKey(): Promise<NativeSecretFlowResult>;
+  recoverInterrupted(vaultId: string): Promise<NativeSecretFlowResult>;
+  revealMnemonic(vaultId: string): Promise<NativeSecretFlowResult>;
+  revealPrivateKey(vaultId: string): Promise<NativeSecretFlowResult>;
+  verifySeedBackup(vaultId: string): Promise<NativeSecretFlowResult>;
+  authorizeVaultDeletion(vaultId: string): Promise<NativeSecretFlowResult>;
+  deleteAuthorizedVault(vaultId: string): Promise<NativeVaultDeletionResult>;
+}
+
+export type NativeSigningResult =
+  | {
+      readonly outcome: "signed";
+      readonly identity: string;
+      readonly signature: string;
+    }
+  | {
+      readonly outcome: "rejected" | "expired" | "interrupted";
+      readonly identity: string;
+    };
+
+export type NativePersonalSignResult = NativeSigningResult;
+export type NativeEip712V4SignResult = NativeSigningResult;
+
+export interface NativeSigningFlowPort {
+  personalSign(
+    account: SecretAccount,
+    review: PersonalSignReview,
+  ): Promise<NativePersonalSignResult>;
+  eip712V4(
+    account: SecretAccount,
+    review: Eip712Review,
+  ): Promise<NativeEip712V4SignResult>;
+}
+
+/** Dormant local-transfer signer. A signed result still has no broadcast authority. */
+export interface NativeTransferSigningFlowPort {
+  nativeTransfer(
+    request: NativeTransferSigningRequest,
+  ): Promise<NativeTransferSigningAuthorization>;
+}
+
+/** Dormant single-contract-call signer. Signed evidence grants no submission authority. */
+export interface ContractCallSigningFlowPort {
+  contractCall(
+    request: ContractCallSigningRequest,
+  ): Promise<ContractCallSigningAuthorization>;
+}

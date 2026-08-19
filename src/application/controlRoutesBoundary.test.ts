@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const contacts = readFileSync("app/contacts/index.tsx", "utf8");
+const addContact = readFileSync("app/contacts/add.tsx", "utf8");
+const contactDetail = readFileSync("app/contacts/[id].tsx", "utf8");
+const networks = readFileSync("app/networks/index.tsx", "utf8");
+const addNetwork = readFileSync("app/networks/add.tsx", "utf8");
+const networkMark = readFileSync(
+  "src/components/networks/NetworkMark.tsx",
+  "utf8",
+);
+const screen = readFileSync("src/components/WrenScreen.tsx", "utf8");
+const emptyState = readFileSync("src/components/WrenEmptyState.tsx", "utf8");
+
+test("Contacts use the approved ledger, empty art, and exact retry states", () => {
+  assert.match(contacts, /WrenEmptyState/u);
+  assert.match(contacts, /empty-contacts-v5\.png/u);
+  assert.match(contacts, /imageStyle=\{styles\.emptyArtworkShift\}/u);
+  assert.match(emptyState, /imageStyle\?: StyleProp<ImageStyle>/u);
+  assert.match(emptyState, /largeText && styles\.largeTextImage/u);
+  assert.match(contacts, /showChevron=\{false\}/u);
+  assert.match(contacts, /refreshGeneration/u);
+  assert.doesNotMatch(contacts, /Contact names are local labels/u);
+  assert.doesNotMatch(contacts, /footer=\{/u);
+  assert.match(contacts, /divided=\{false\}/u);
+  assert.doesNotMatch(contacts, /divided=\{index/u);
+  assert.match(contacts, /<WrenButton[\s\S]*?label="Add contact"/u);
+  assert.match(contactDetail, /loadFailed/u);
+  assert.match(contactDetail, /title="Contact unavailable"/u);
+  assert.match(contactDetail, /onAction=\{\(\) => void load\(contactId\)\}/u);
+});
+
+test("Contact review cannot expose an enabled no-op back action", () => {
+  assert.match(addContact, /backDisabled=\{busy\}/u);
+  assert.match(screen, /accessibilityState=\{\{ disabled: backDisabled \}\}/u);
+  assert.match(screen, /disabled=\{backDisabled\}/u);
+});
+
+test("shared route shells preserve the safe area without adding a second top band", () => {
+  assert.match(screen, /header: \{[\s\S]*?minHeight: 48,/u);
+  assert.match(screen, /content: \{[\s\S]*?paddingTop: wrenSpace\[2\],/u);
+  assert.match(screen, /tabContent: \{[\s\S]*?paddingTop: wrenSpace\[2\],/u);
+});
+
+test("Network mutations and endpoint verification are synchronously fenced", () => {
+  assert.match(networks, /mutationInFlight\.current/u);
+  assert.match(networks, /action: "select" \| "toggle" \| "delete"/u);
+  assert.match(networks, /"Selecting…"/u);
+  assert.match(networks, /"Deleting…"/u);
+  assert.match(networks, /accessibilityRole="switch"/u);
+  assert.match(addNetwork, /inFlight\.current/u);
+  assert.match(addNetwork, /activeProbe\.current\?\.abort\(\)/u);
+});
+
+test("Networks retain the desktop grouping, marks, and locked Home control", () => {
+  assert.match(networks, /filter\(\(chain\) => !chain\.testnet\)/u);
+  assert.match(networks, /filter\(\(chain\) => chain\.testnet\)/u);
+  assert.match(networks, /left\.enabled !== right\.enabled/u);
+  assert.match(networks, /BigInt\(left\.id\.slice/u);
+  assert.match(networks, /Chain ID \{chain\.id\.slice/u);
+  assert.match(networks, /selected \? " · Home"/u);
+  assert.match(networks, /disabled=\{selected \|\| mutationBusy\}/u);
+  assert.match(networks, /variant="secondary"/u);
+  assert.doesNotMatch(networks, /footer=\{/u);
+  assert.doesNotMatch(networks, /borderBottomWidth/u);
+  assert.match(networkMark, /"eip155:1": "ethereum"/u);
+  assert.match(networkMark, /"eip155:42161": "arbitrum"/u);
+  assert.match(networkMark, /testnet[\s\S]*wrenColors\.chainTestnet/u);
+});
+
+test("Add network keeps validation local, actionable, and keyboard-safe", () => {
+  assert.match(addNetwork, /fieldErrors\.chainNumber/u);
+  assert.match(addNetwork, /fieldErrors\.rpcUrl/u);
+  assert.match(addNetwork, /keyboardType="url"/u);
+  assert.match(addNetwork, /autoCorrect=\{false\}/u);
+  assert.match(addNetwork, /spellCheck=\{false\}/u);
+  assert.match(addNetwork, /label="Verify and add network"/u);
+  assert.match(addNetwork, /disabled: verifying/u);
+});

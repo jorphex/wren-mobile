@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const overview = readFileSync("app/earn/index.tsx", "utf8");
+const detail = readFileSync("app/earn/[id].tsx", "utf8");
+const catalogHook = readFileSync(
+  "src/components/earn/useEarnCatalog.ts",
+  "utf8",
+);
+const positionHook = readFileSync(
+  "src/components/earn/useEarnPosition.ts",
+  "utf8",
+);
+const yearnLogo = readFileSync("src/components/earn/YearnLogo.tsx", "utf8");
+
+test("Earn routes are normally navigable and catalog identities stay local", () => {
+  assert.match(overview, /pathname: "\/earn\/\[id\]"/u);
+  assert.match(overview, /router\.canGoBack\(\)/u);
+  assert.match(overview, /router\.replace\("\/"\)/u);
+  assert.match(detail, /getEarnVault\(vaultId\)/u);
+  assert.match(detail, /router\.replace\("\/earn"\)/u);
+  assert.match(catalogHook, /createEarnReadOnlyCatalogView/u);
+  assert.match(catalogHook, /readEarnReadAuthoritySnapshot/u);
+  assert.doesNotMatch(catalogHook, /setChainEnabled|selectHomeChain/u);
+});
+
+test("Earn uses the shared Wren-native screen, list, state, and evidence system", () => {
+  const primitives = readFileSync(
+    "src/components/earn/EarnPrimitives.tsx",
+    "utf8",
+  );
+  assert.match(overview, /WrenScreen/u);
+  assert.match(overview, /WrenStateView/u);
+  assert.match(overview, /WrenEvidenceText/u);
+  assert.match(overview, /hero=\{<EarnHero \/>\}/u);
+  assert.match(detail, /WrenScreen/u);
+  assert.match(detail, /WrenEvidenceText/u);
+  assert.match(primitives, /AssetMark/u);
+  assert.match(primitives, /earn-garden-header-v1\.png/u);
+  assert.match(primitives, /YearnLogo/u);
+  assert.doesNotMatch(primitives, /VAULTS BY YEARN/u);
+  assert.doesNotMatch(primitives, /heroImage/u);
+  assert.doesNotMatch(primitives, /borderTopWidth/u);
+  assert.match(primitives, /fontFamily: wrenFonts\.uiMedium/u);
+  assert.match(primitives, /fontFamily: wrenFonts\.uiRegular/u);
+  assert.match(primitives, /minHeight: 64/u);
+  assert.match(primitives, /paddingVertical: wrenSpace\[2\]/u);
+  assert.match(yearnLogo, /viewBox="0 0 929\.7 256\.1"/u);
+  assert.match(yearnLogo, /Official Yearn landscape mark/u);
+  assert.doesNotMatch(yearnLogo, /<Text/u);
+  assert.match(primitives, /contractAddress=\{item\.vault\.address\}/u);
+  assert.match(primitives, /showChain=\{false\}/u);
+  assert.doesNotMatch(primitives, /item\.vault\.asset\.symbol\} ·/u);
+  assert.match(primitives, /vaultRow/u);
+  assert.match(primitives, /vaultApy: \{[^}]*color: wrenColors\.textPrimary/u);
+  assert.doesNotMatch(primitives, /vaultApy: \{[^}]*color: wrenColors\.gold/u);
+  assert.match(overview, /RefreshControl/u);
+  assert.doesNotMatch(primitives, /borderRadius/u);
+});
+
+test("Kong metadata remains account-free and optional", () => {
+  assert.match(catalogHook, /createKongEarnCatalogMetadataAdapter\(\)/u);
+  assert.match(catalogHook, /kong\.fetch\(\)\.catch\(\(\) => undefined\)/u);
+  assert.doesNotMatch(catalogHook, /kong\.fetch\([^)]*[Aa]ccount/u);
+  assert.match(overview, /Yearn Kong · APY, TVL, and risk/u);
+  assert.match(overview, /WrenEvidenceText trust="third-party"/u);
+  assert.match(overview, /catalog\.metadataPhase === "loading"/u);
+  assert.match(overview, /Vault list is local\. Yearn data is unavailable/u);
+  assert.match(detail, /formatObservationTime/u);
+});
+
+test("Earn detail distinguishes catalog authority from an empty account book", () => {
+  assert.match(detail, /catalog\.phase === "loading"/u);
+  assert.match(detail, /Loading accounts and networks/u);
+  assert.match(detail, /catalog\.phase === "error"/u);
+  assert.match(detail, /Accounts and networks are unavailable/u);
+  assert.match(detail, /snapshot\.hasPosition/u);
+});
+
+test("position reads are one-vault, focus-scoped, and cancelled on blur or background", () => {
+  assert.match(positionHook, /readEarnVaultPosition/u);
+  assert.match(positionHook, /useFocusEffect/u);
+  assert.match(positionHook, /AppState\.addEventListener/u);
+  assert.match(positionHook, /abortController\.current\?\.abort\(\)/u);
+  assert.match(positionHook, /hasCurrentEarnPositionAuthority/u);
+  assert.match(positionHook, /isEarnPositionSnapshotCurrent/u);
+  assert.match(positionHook, /useLayoutEffect/u);
+  assert.match(catalogHook, /readEarnReadAuthoritySnapshot/u);
+  assert.match(catalogHook, /startEarnReadLifecycle/u);
+  assert.match(detail, /Your public address is being sent to your configured/u);
+  assert.match(detail, /This position request sent your public address/u);
+  assert.match(detail, /Position data is over five minutes old/u);
+});
+
+test("production routes expose no Earn mutation or signing dependency", () => {
+  const sources = [overview, detail, catalogHook, positionHook].join("\n");
+  assert.doesNotMatch(
+    sources,
+    /startYearnWorkflow|resumeYearnWorkflow|cancelYearnWorkflow|revokeYearnWorkflow/u,
+  );
+  assert.doesNotMatch(
+    sources,
+    /WalletConnect|eth_sendTransaction|submitExact|nativeTransfer|signingFlow/u,
+  );
+  assert.doesNotMatch(
+    sources,
+    /setChainEnabled|saveEvmChainConfig|setSelectedEvmChain/u,
+  );
+});

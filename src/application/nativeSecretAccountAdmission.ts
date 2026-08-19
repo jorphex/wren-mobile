@@ -1,0 +1,177 @@
+import type { SQLiteDatabase } from "expo-sqlite";
+
+import {
+  admitSecretAccount,
+  listAdmittedSigners,
+  listManagedVaults,
+  listPendingVaultDeletions,
+} from "../adapters/sqlite/secretAccounts";
+import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
+import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
+import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { buildVaultReconciliationSnapshot } from "../adapters/nativeVault/secretFlow";
+import { createSecretAccount, type SecretAccount } from "../domain/account";
+import type {
+  NativeSecretFlowResult,
+  VaultReconciliationSnapshot,
+  VaultReconciliationResult,
+} from "../ports/vault";
+import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
+import { notifyAccountRegistryChanged } from "./accountRegistryEvents";
+
+export type SecretAccountAdmissionResult =
+  | { readonly outcome: "admitted"; readonly account: SecretAccount }
+  | { readonly outcome: "cancelled" };
+
+type Reconciler =
+  | NativeAuthorityCoordinator
+  | ((
+      snapshot: VaultReconciliationSnapshot,
+    ) => Promise<VaultReconciliationResult>);
+
+export async function admitNativeCreatedAccount(
+  database: SQLiteDatabase,
+  result: NativeSecretFlowResult,
+): Promise<SecretAccountAdmissionResult> {
+  if (result.outcome === "cancelled") {
+    return Object.freeze({ outcome: "cancelled" });
+  }
+  if (result.outcome !== "created") {
+    throw new Error("Native vault did not create an account");
+  }
+
+  const account = createSecretAccount({
+    type: result.accountType,
+    address: result.address,
+    vaultId: result.vaultId,
+    derivationPath: result.derivationPath,
+  });
+  await admitSecretAccount(database, account);
+  return Object.freeze({ outcome: "admitted", account });
+}
+
+export async function admitNativeCreatedAccountAndRefresh(
+  database: SQLiteDatabase,
+  result: NativeSecretFlowResult,
+  coordinator: Reconciler,
+): Promise<SecretAccountAdmissionResult> {
+  const admission = await admitNativeCreatedAccount(database, result);
+  if (admission.outcome !== "admitted") return admission;
+  try {
+    await refreshNativeAdmissions(database, coordinator);
+    return admission;
+  } finally {
+    notifyAccountRegistryChanged();
+  }
+}
+
+export async function verifyNativeSeedBackupAndRefresh(
+  database: SQLiteDatabase,
+  vaultId: string,
+  verify: (vaultId: string) => Promise<NativeSecretFlowResult>,
+  coordinator: Reconciler,
+): Promise<{ readonly outcome: "verified" | "cancelled" }> {
+  const result = await verify(vaultId);
+  if (result.outcome === "cancelled") {
+    return Object.freeze({ outcome: "cancelled" });
+  }
+  if (result.outcome !== "completed") {
+    throw new Error("Native vault did not verify a seed backup");
+  }
+
+  const reconciliation = await refreshNativeAdmissions(database, coordinator);
+  if (reconciliation.pendingBackupVaultIds.includes(vaultId)) {
+    throw new Error("Native seed backup verification was not durable");
+  }
+  return Object.freeze({ outcome: "verified" });
+}
+
+async function refreshNativeAdmissions(
+  database: SQLiteDatabase,
+  coordinator: Reconciler,
+) {
+  if (!(coordinator instanceof NativeAuthorityCoordinator)) {
+    return coordinator(
+      await readPersistedVaultReconciliationSnapshot(database),
+    );
+  }
+  return coordinator.reconcileCurrent(() =>
+    readPersistedVaultReconciliationSnapshot(database),
+  );
+}
+
+export async function readPersistedVaultReconciliationSnapshot(
+  database: SQLiteDatabase,
+): Promise<VaultReconciliationSnapshot> {
+  const read = async (reader: SQLiteDatabase) => {
+    const [
+      admittedSigners,
+      managedVaults,
+      deletingVaults,
+      chainRegistry,
+      accountRegistry,
+    ] = await Promise.all([
+      listAdmittedSigners(reader),
+      listManagedVaults(reader),
+      listPendingVaultDeletions(reader),
+      readEvmChainRegistryInTransaction(reader),
+      readAccountRegistryInTransaction(reader),
+    ]);
+    const selectedChainAuthority = Object.freeze({
+      chainId: chainRegistry.selected.id,
+      configFingerprint: computeRpcConfigFingerprint({
+        chainId: chainRegistry.selected.id,
+        endpoints: chainRegistry.selected.rpcEndpoints,
+      }) as `0x${string}`,
+    });
+    const candidate = buildVaultReconciliationSnapshot(
+      admittedSigners.map((account) => ({
+        vaultId: account.vaultId,
+        accountType: account.type,
+        address: account.address.toLowerCase(),
+        derivationPath: account.derivationPath,
+      })),
+      accountRegistry.selected?.type === "watch"
+        ? null
+        : accountRegistry.selected
+          ? {
+              vaultId: accountRegistry.selected.vaultId,
+              accountType: accountRegistry.selected.type,
+              address: accountRegistry.selected.address.toLowerCase(),
+              derivationPath: accountRegistry.selected.derivationPath,
+            }
+          : null,
+      selectedChainAuthority,
+      deletingVaults.map((vault) => vault.vaultId),
+    );
+    if (
+      !sameVaultIds(
+        candidate.preservedVaultIds,
+        managedVaults.map((vault) => vault.vaultId),
+      )
+    ) {
+      throw new Error("Persisted vault maintenance inventory mismatch");
+    }
+    return candidate;
+  };
+  if (typeof database.withExclusiveTransactionAsync !== "function") {
+    return read(database);
+  }
+  let snapshot: VaultReconciliationSnapshot | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    snapshot = await read(
+      typeof transaction.getAllAsync === "function" ? transaction : database,
+    );
+  });
+  if (!snapshot)
+    throw new Error("Persisted vault reconciliation snapshot is missing");
+  return snapshot;
+}
+
+function sameVaultIds(left: readonly string[], right: readonly string[]) {
+  const canonicalRight = [...right].sort();
+  return (
+    left.length === canonicalRight.length &&
+    left.every((vaultId, index) => vaultId === canonicalRight[index])
+  );
+}

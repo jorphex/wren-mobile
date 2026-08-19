@@ -1,0 +1,520 @@
+import {
+  ASSET_PORTFOLIO_PRICE_MAX_TOKENS,
+  readAssetPortfolioPrices,
+} from "../adapters/defiLlama/assetPortfolioPrice";
+import type { Erc20AssetDefinition } from "../domain/asset";
+import {
+  revalidateAssetPortfolioPriceObservation,
+  type AssetPortfolioPriceEntry,
+  type AssetPortfolioPriceObservation,
+} from "../domain/assetPortfolioPrice";
+import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
+import type {
+  AnchoredNativeBalanceSnapshot,
+  AssetBalanceState,
+  AssetPortfolioToken,
+} from "./assetPortfolio";
+
+export const ASSET_PRICE_BATCH_SIZE = ASSET_PORTFOLIO_PRICE_MAX_TOKENS;
+export const ASSET_PRICE_BATCH_CONCURRENCY = 2;
+export const ASSET_PRICE_BATCH_DEADLINE_MS = 30_000;
+export const ASSET_PRICE_BATCH_MAX_CHAINS = 32;
+export const ASSET_PRICE_BATCH_MAX_TOKENS = 1_000;
+
+const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
+const ABORTED_GETTER = Object.getOwnPropertyDescriptor(
+  AbortSignal.prototype,
+  "aborted",
+)?.get;
+const ADD_EVENT_LISTENER = EventTarget.prototype.addEventListener;
+const REMOVE_EVENT_LISTENER = EventTarget.prototype.removeEventListener;
+
+export interface PriceableAssetPortfolio {
+  readonly chain: EvmChainConfig;
+  readonly nativeBalance: AssetBalanceState<AnchoredNativeBalanceSnapshot>;
+  readonly tokens: readonly AssetPortfolioToken[];
+}
+
+export type AssetPriceEvidence =
+  | Readonly<{
+      assetId: string;
+      kind: "native" | "erc20";
+      phase: "observed";
+      entry: AssetPortfolioPriceEntry;
+    }>
+  | Readonly<{
+      assetId: string;
+      kind: "native" | "erc20";
+      phase: "pending" | "unavailable";
+    }>;
+
+export interface BatchedAssetPortfolioPriceChain {
+  readonly chainId: Eip155ChainId;
+  readonly assets: readonly AssetPriceEvidence[];
+  /** Fixed native quote returned by any successful token batch; not coverage. */
+  readonly nativeEntry?: AssetPortfolioPriceEntry;
+  readonly completedBatches: number;
+  readonly failedBatches: number;
+}
+
+export interface BatchedAssetPortfolioPriceSnapshot {
+  readonly chains: readonly BatchedAssetPortfolioPriceChain[];
+  readonly coverage: "loading" | "complete" | "partial" | "unavailable";
+  readonly refreshedAtMs: number;
+}
+
+export type BatchedAssetPortfolioPricesErrorCode =
+  "cancelled" | "invalid-clock" | "invalid-request";
+
+export class BatchedAssetPortfolioPricesError extends Error {
+  constructor(readonly code: BatchedAssetPortfolioPricesErrorCode) {
+    super("Asset portfolio prices are unavailable");
+    this.name = "BatchedAssetPortfolioPricesError";
+  }
+}
+
+export interface BatchedAssetPortfolioPriceReadOptions {
+  readonly signal?: AbortSignal;
+  readonly nowMs?: () => number;
+  readonly onProgress?: (snapshot: BatchedAssetPortfolioPriceSnapshot) => void;
+}
+
+export type AssetPortfolioPriceBatchReader = (
+  chain: EvmChainConfig,
+  tokens: readonly Erc20AssetDefinition[],
+  options: Readonly<{ signal: AbortSignal; nowMs: () => number }>,
+) => Promise<AssetPortfolioPriceObservation>;
+
+interface CanonicalChain {
+  readonly chain: EvmChainConfig;
+  readonly nativeRequested: boolean;
+  readonly tokens: readonly Erc20AssetDefinition[];
+  readonly requestedAssets: readonly Readonly<{
+    assetId: string;
+    kind: "native" | "erc20";
+  }>[];
+}
+
+interface BatchJob {
+  readonly chainIndex: number;
+  readonly ordinal: number;
+  readonly tokens: readonly Erc20AssetDefinition[];
+}
+
+interface MutableChainResult {
+  readonly canonical: CanonicalChain;
+  readonly evidence: Map<string, AssetPriceEvidence>;
+  readonly terminalAssetIds: Set<string>;
+  completedBatches: number;
+  failedBatches: number;
+  totalBatches: number;
+  nativeEntry: AssetPortfolioPriceEntry | undefined;
+  nativeBatchOrdinal: number | undefined;
+}
+
+function fail(code: BatchedAssetPortfolioPricesErrorCode): never {
+  throw new BatchedAssetPortfolioPricesError(code);
+}
+
+function readTime(nowMs: () => number): number {
+  let value: number;
+  try {
+    value = nowMs();
+  } catch {
+    return fail("invalid-clock");
+  }
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > MAX_DATE_MILLISECONDS
+  ) {
+    fail("invalid-clock");
+  }
+  return value;
+}
+
+function assertCallerActive(signal: AbortSignal | undefined): void {
+  if (!signal) return;
+  try {
+    if (!ABORTED_GETTER || ABORTED_GETTER.call(signal) === true) {
+      fail("cancelled");
+    }
+  } catch (error) {
+    if (error instanceof BatchedAssetPortfolioPricesError) throw error;
+    fail("invalid-request");
+  }
+}
+
+function bindCallerAbort(
+  signal: AbortSignal | undefined,
+  listener: EventListener,
+): void {
+  if (!signal) return;
+  try {
+    ADD_EVENT_LISTENER.call(signal, "abort", listener, { once: true });
+  } catch {
+    fail("invalid-request");
+  }
+}
+
+function unbindCallerAbort(
+  signal: AbortSignal | undefined,
+  listener: EventListener,
+): void {
+  if (!signal) return;
+  try {
+    REMOVE_EVENT_LISTENER.call(signal, "abort", listener);
+  } catch {
+    // Cleanup never changes already validated public price evidence.
+  }
+}
+
+function canonicalize(
+  portfolios: readonly PriceableAssetPortfolio[],
+): readonly CanonicalChain[] {
+  if (portfolios.length > ASSET_PRICE_BATCH_MAX_CHAINS) {
+    fail("invalid-request");
+  }
+  const chainIds = new Set<string>();
+  const assetIds = new Set<string>();
+  let tokenCount = 0;
+  const result = portfolios.map((portfolio) => {
+    if (chainIds.has(portfolio.chain.id)) fail("invalid-request");
+    chainIds.add(portfolio.chain.id);
+    tokenCount += portfolio.tokens.length;
+    if (tokenCount > ASSET_PRICE_BATCH_MAX_TOKENS) fail("invalid-request");
+    for (const { record } of portfolio.tokens) {
+      const token = record.observation.definition;
+      if (token.chainId !== portfolio.chain.id || assetIds.has(token.assetId)) {
+        fail("invalid-request");
+      }
+      assetIds.add(token.assetId);
+    }
+    const tokens = portfolio.tokens
+      .filter(
+        ({ balance }) =>
+          balance.phase === "ready" && balance.snapshot.baseUnits > 0n,
+      )
+      .map(({ record }) => record.observation.definition)
+      .sort((left, right) => left.assetId.localeCompare(right.assetId));
+    const nativeRequested =
+      portfolio.nativeBalance.phase === "ready" &&
+      portfolio.nativeBalance.snapshot.balance.baseUnits > 0n;
+    const requestedAssets = Object.freeze([
+      ...(nativeRequested
+        ? [
+            Object.freeze({
+              assetId: `${portfolio.chain.id}/native`,
+              kind: "native" as const,
+            }),
+          ]
+        : []),
+      ...tokens.map((token) =>
+        Object.freeze({ assetId: token.assetId, kind: "erc20" as const }),
+      ),
+    ]);
+    return Object.freeze({
+      chain: portfolio.chain,
+      nativeRequested,
+      tokens: Object.freeze(tokens),
+      requestedAssets,
+    });
+  });
+  return Object.freeze(
+    result.sort((left, right) => left.chain.id.localeCompare(right.chain.id)),
+  );
+}
+
+function chunks(tokens: readonly Erc20AssetDefinition[]) {
+  const result: Erc20AssetDefinition[][] = [];
+  for (let index = 0; index < tokens.length; index += ASSET_PRICE_BATCH_SIZE) {
+    result.push(tokens.slice(index, index + ASSET_PRICE_BATCH_SIZE));
+  }
+  return result;
+}
+
+function createJobs(chains: readonly CanonicalChain[]): readonly BatchJob[] {
+  const chunksByChain = chains.map((chain) => {
+    const tokenChunks = chunks(chain.tokens);
+    if (tokenChunks.length === 0 && chain.nativeRequested) tokenChunks.push([]);
+    return tokenChunks;
+  });
+  const maximum = Math.max(0, ...chunksByChain.map((value) => value.length));
+  const jobs: BatchJob[] = [];
+  for (let ordinal = 0; ordinal < maximum; ordinal += 1) {
+    for (let chainIndex = 0; chainIndex < chains.length; chainIndex += 1) {
+      const tokens = chunksByChain[chainIndex]?.[ordinal];
+      if (tokens) {
+        jobs.push(
+          Object.freeze({
+            chainIndex,
+            ordinal,
+            tokens: Object.freeze(tokens),
+          }),
+        );
+      }
+    }
+  }
+  return Object.freeze(jobs);
+}
+
+function validateObservation(
+  candidate: unknown,
+  chain: CanonicalChain,
+  job: BatchJob,
+  sampledAtMs: number,
+): AssetPortfolioPriceObservation {
+  const observation = revalidateAssetPortfolioPriceObservation(candidate);
+  const expectedIds = [
+    `${chain.chain.id}/native`,
+    ...job.tokens.map((token) => token.assetId),
+  ];
+  if (
+    observation.chainId !== chain.chain.id ||
+    observation.entries.length !== expectedIds.length ||
+    observation.entries.some(
+      (entry, index) => entry.assetId !== expectedIds[index],
+    ) ||
+    (observation.observedAtMs !== null &&
+      observation.observedAtMs !== sampledAtMs)
+  ) {
+    fail("invalid-request");
+  }
+  return observation;
+}
+
+function snapshotFrom(
+  results: readonly MutableChainResult[],
+  refreshedAtMs: number,
+): BatchedAssetPortfolioPriceSnapshot {
+  let observed = 0;
+  let pending = 0;
+  let requested = 0;
+  const chains = results.map((result) => {
+    const assets = result.canonical.requestedAssets.map((asset) => {
+      requested += 1;
+      const evidence = result.evidence.get(asset.assetId);
+      if (evidence?.phase === "observed") observed += 1;
+      if (evidence) return evidence;
+      const terminal =
+        asset.kind === "erc20"
+          ? result.terminalAssetIds.has(asset.assetId)
+          : result.completedBatches + result.failedBatches ===
+            result.totalBatches;
+      if (!terminal) pending += 1;
+      return Object.freeze({
+        assetId: asset.assetId,
+        kind: asset.kind,
+        phase: terminal ? ("unavailable" as const) : ("pending" as const),
+      });
+    });
+    return Object.freeze({
+      chainId: result.canonical.chain.id,
+      assets: Object.freeze(assets),
+      ...(result.nativeEntry ? { nativeEntry: result.nativeEntry } : {}),
+      completedBatches: result.completedBatches,
+      failedBatches: result.failedBatches,
+    });
+  });
+  const coverage =
+    pending > 0
+      ? "loading"
+      : requested === 0 || observed === requested
+        ? "complete"
+        : observed === 0
+          ? "unavailable"
+          : "partial";
+  return Object.freeze({
+    chains: Object.freeze(chains),
+    coverage,
+    refreshedAtMs,
+  });
+}
+
+function safelyPublish(
+  callback: BatchedAssetPortfolioPriceReadOptions["onProgress"],
+  snapshot: BatchedAssetPortfolioPriceSnapshot,
+): void {
+  try {
+    callback?.(snapshot);
+  } catch {
+    // View callbacks cannot invalidate independently verified price evidence.
+  }
+}
+
+/**
+ * Batches account-free DefiLlama reads without weakening the strict per-response
+ * boundary. Wren sends only proven-nonzero ERC-20 identifiers plus the
+ * adapter's fixed native identifier; it never sends account or balance data.
+ */
+export function createBatchedAssetPortfolioPricesReader(
+  readBatch: AssetPortfolioPriceBatchReader,
+  deadlineMs = ASSET_PRICE_BATCH_DEADLINE_MS,
+) {
+  return async function read(
+    portfolios: readonly PriceableAssetPortfolio[],
+    options: BatchedAssetPortfolioPriceReadOptions = {},
+  ): Promise<BatchedAssetPortfolioPriceSnapshot> {
+    assertCallerActive(options.signal);
+    const sampledAtMs = readTime(options.nowMs ?? Date.now);
+    const chains = canonicalize(portfolios);
+    const jobs = createJobs(chains);
+    const results: MutableChainResult[] = chains.map((canonical) => ({
+      canonical,
+      evidence: new Map(),
+      terminalAssetIds: new Set(),
+      completedBatches: 0,
+      failedBatches: 0,
+      totalBatches: 0,
+      nativeEntry: undefined,
+      nativeBatchOrdinal: undefined,
+    }));
+    for (const job of jobs) {
+      const result = results[job.chainIndex];
+      if (result) result.totalBatches += 1;
+    }
+    if (jobs.length === 0) return snapshotFrom(results, sampledAtMs);
+
+    const deadline = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => deadline.abort();
+    bindCallerAbort(options.signal, onCallerAbort);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      deadline.abort();
+    }, deadlineMs);
+    let nextJob = 0;
+    const worker = async () => {
+      while (!deadline.signal.aborted && nextJob < jobs.length) {
+        const jobIndex = nextJob;
+        nextJob += 1;
+        const job = jobs[jobIndex];
+        if (!job) continue;
+        const chain = chains[job.chainIndex];
+        const result = results[job.chainIndex];
+        if (!chain || !result) continue;
+        try {
+          const candidate = await readBatch(chain.chain, job.tokens, {
+            signal: deadline.signal,
+            nowMs: () => sampledAtMs,
+          });
+          if (deadline.signal.aborted) {
+            assertCallerActive(options.signal);
+            result.failedBatches += 1;
+            for (const token of job.tokens) {
+              result.terminalAssetIds.add(token.assetId);
+            }
+            if (timedOut) return;
+            continue;
+          }
+          const observation = validateObservation(
+            candidate,
+            chain,
+            job,
+            sampledAtMs,
+          );
+          result.completedBatches += 1;
+          const native = observation.entries[0];
+          if (
+            native &&
+            (result.nativeBatchOrdinal === undefined ||
+              job.ordinal < result.nativeBatchOrdinal)
+          ) {
+            result.nativeBatchOrdinal = job.ordinal;
+            result.nativeEntry = native;
+            if (chain.nativeRequested) {
+              result.evidence.set(
+                native.assetId,
+                Object.freeze({
+                  assetId: native.assetId,
+                  kind: "native",
+                  phase: "observed",
+                  entry: native,
+                }),
+              );
+            }
+          }
+          for (let index = 0; index < job.tokens.length; index += 1) {
+            const entry = observation.entries[index + 1];
+            if (!entry) continue;
+            result.terminalAssetIds.add(entry.assetId);
+            result.evidence.set(
+              entry.assetId,
+              Object.freeze({
+                assetId: entry.assetId,
+                kind: "erc20",
+                phase: "observed",
+                entry,
+              }),
+            );
+          }
+        } catch {
+          assertCallerActive(options.signal);
+          result.failedBatches += 1;
+          for (const token of job.tokens) {
+            result.terminalAssetIds.add(token.assetId);
+          }
+          if (timedOut) return;
+        }
+        safelyPublish(options.onProgress, snapshotFrom(results, sampledAtMs));
+      }
+    };
+    try {
+      // AbortSignal does not replay an abort that races listener binding.
+      assertCallerActive(options.signal);
+      await Promise.all(
+        Array.from(
+          { length: Math.min(ASSET_PRICE_BATCH_CONCURRENCY, jobs.length) },
+          worker,
+        ),
+      );
+      assertCallerActive(options.signal);
+      return snapshotFrom(results, sampledAtMs);
+    } finally {
+      clearTimeout(timer);
+      unbindCallerAbort(options.signal, onCallerAbort);
+      deadline.abort();
+    }
+  };
+}
+
+export const readBatchedAssetPortfolioPrices =
+  createBatchedAssetPortfolioPricesReader(readAssetPortfolioPrices);
+
+export function batchedAssetPortfolioPriceIdentity(
+  portfolios: readonly PriceableAssetPortfolio[] | undefined,
+): string | undefined {
+  if (!portfolios) return undefined;
+  const chains = canonicalize(portfolios);
+  return JSON.stringify(
+    chains.map((chain) => [
+      chain.chain.id,
+      chain.chain.source,
+      chain.chain.testnet,
+      chain.requestedAssets.map((asset) => asset.assetId),
+    ]),
+  );
+}
+
+export function batchedAssetPortfolioRequestedAssetIds(
+  portfolios: readonly PriceableAssetPortfolio[] | undefined,
+): readonly string[] {
+  if (!portfolios) return Object.freeze([]);
+  return Object.freeze(
+    canonicalize(portfolios).flatMap((chain) =>
+      chain.requestedAssets.map((asset) => asset.assetId),
+    ),
+  );
+}
+
+export function batchedAssetPortfolioPendingAssetIds(
+  snapshot: BatchedAssetPortfolioPriceSnapshot,
+): readonly string[] {
+  return Object.freeze(
+    snapshot.chains.flatMap((chain) =>
+      chain.assets.flatMap((asset) =>
+        asset.phase === "pending" ? [asset.assetId] : [],
+      ),
+    ),
+  );
+}

@@ -1,0 +1,54 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.github.jorphex.wren.vault'
+version = '0.1.0'
+
+dependencies {
+  implementation 'androidx.biometric:biometric:1.1.0'
+  testImplementation 'junit:junit:4.13.2'
+}
+
+def wrenRepoRoot = file("${projectDir}/../../..").canonicalFile
+def wrenRustBuildScript = new File(wrenRepoRoot, 'scripts/build-rust-core-android.sh')
+
+android {
+  namespace "io.github.jorphex.wren.vault"
+  ndkVersion "27.1.12297006"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+def buildWrenRustCore = tasks.register('buildWrenRustCore', Exec) {
+  group = 'build'
+  description = 'Builds locked Rust core libraries for Wren Android ABIs'
+  workingDir wrenRepoRoot
+
+  inputs.files(fileTree(wrenRepoRoot) {
+    include 'Cargo.lock'
+    include 'Cargo.toml'
+    include 'rust-toolchain.toml'
+    include 'crates/**/Cargo.toml'
+    include 'crates/**/*.rs'
+    include 'scripts/build-rust-core-android.sh'
+  })
+  outputs.files(
+    file('src/main/jniLibs/arm64-v8a/libwren_core_ffi.so'),
+    file('src/main/jniLibs/x86_64/libwren_core_ffi.so'),
+  )
+
+  doFirst {
+    commandLine 'bash', wrenRustBuildScript.absolutePath, android.ndkDirectory.absolutePath
+  }
+}
+
+tasks.named('preBuild').configure {
+  dependsOn buildWrenRustCore
+}

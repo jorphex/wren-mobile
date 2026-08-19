@@ -1,0 +1,527 @@
+package io.github.jorphex.wren.vault
+
+import android.os.SystemClock
+import androidx.fragment.app.FragmentActivity
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.Collections
+
+class WrenVaultModule : Module() {
+  private var coordinator: AndroidVaultCoordinator? = null
+  private var backupMarkers: AndroidVaultBackupMarkerStore? = null
+  private var secretFlow: AndroidSecretFlowController? = null
+  private var signingFlow: AndroidSigningFlowLifecycle? = null
+  private var authorizedVaultDeletion: AuthorizedVaultDeletion? = null
+  private val vaultSnapshots = AndroidReconciliationSnapshotStore(VaultSnapshot())
+
+  override fun definition() = ModuleDefinition {
+    Name("WrenVault")
+
+    OnCreate {
+      clearAdmissionSnapshots()
+      coordinator = appContext.reactContext?.let(::AndroidVaultCoordinator)
+      backupMarkers = appContext.reactContext?.let(::AndroidVaultBackupMarkerStore)
+    }
+
+    OnActivityEntersBackground {
+      secretFlow?.interruptForLifecycle()
+      secretFlow = null
+      signingFlow?.interruptForLifecycle()
+      signingFlow = null
+      clearDeleteAuthorization()
+      enterBackgroundAndClearAdmissionSnapshots()
+      coordinator?.lock()
+    }
+
+    OnActivityEntersForeground {
+      vaultSnapshots.enterForeground()
+    }
+
+    OnDestroy {
+      secretFlow?.interruptForLifecycle()
+      secretFlow = null
+      signingFlow?.interruptForLifecycle()
+      signingFlow = null
+      clearDeleteAuthorization()
+      enterBackgroundAndClearAdmissionSnapshots()
+      coordinator?.lock()
+      coordinator = null
+      backupMarkers = null
+    }
+
+    AsyncFunction("getStatusAsync") {
+      mapOf(
+        "schemaVersion" to 2,
+        "implementation" to "foundation-core-canary",
+        "coreAbiVersion" to WrenCoreNative.abiVersion(),
+        "coreSelfTestPassed" to WrenCoreNative.selfTest(),
+        "locked" to true,
+        "walletCount" to 0,
+        "canStoreSecrets" to false,
+        "canSign" to false,
+      )
+    }
+
+    AsyncFunction("lockAsync") {
+      secretFlow?.interruptForLifecycle()
+      secretFlow = null
+      signingFlow?.interruptForLifecycle()
+      signingFlow = null
+      clearDeleteAuthorization()
+      clearAdmissionSnapshots()
+      coordinator?.lock()
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("reconcileAsync") { reconciliationRequest: Map<String, Any?> ->
+      val reconciliationEpoch = vaultSnapshots.begin()
+        ?: throw IllegalStateException("Native vault reconciliation is unavailable")
+      val admitted = try {
+        parseReconciliationRequest(reconciliationRequest)
+      } catch (error: IllegalArgumentException) {
+        clearAdmissionSnapshots(reconciliationEpoch)
+        throw error
+      }
+      val activeCoordinator = coordinator
+      val markerStore = backupMarkers
+      if (activeCoordinator == null || markerStore == null) {
+        clearAdmissionSnapshots(reconciliationEpoch)
+        throw IllegalStateException("Native vault is unavailable")
+      }
+      when (val reconciliation = activeCoordinator.reconcileInventory(admitted.preservedVaultIds)) {
+        is AndroidVaultReconciliationResult.Reconciled -> {
+          val candidates = reconciliation.report.recoverableCompleteUnadmittedVaultIds.sorted()
+          val pending = admitted.operationalVaultKinds
+            .filter { (_, accountType) -> accountType == "seed" }
+            .keys
+            .filterNot(markerStore::isVerified)
+            .sorted()
+          val nextSnapshot = VaultSnapshot(
+            recoverableVaultIds = Collections.unmodifiableSet(candidates.toSet()),
+            admittedVaultKinds = admitted.operationalVaultKinds,
+            admittedSigners = admitted.operationalSigners,
+            selectedSigner = admitted.selectedSigner,
+            pendingBackupVaultIds = Collections.unmodifiableSet(pending.toSet()),
+            deletingVaultIds = admitted.deletingVaultIds,
+            selectedChainAuthority = admitted.selectedChainAuthority,
+          )
+          if (!vaultSnapshots.publish(reconciliationEpoch, nextSnapshot)) {
+            throw IllegalStateException("Native vault reconciliation was interrupted")
+          }
+          mapOf("recoverableVaultIds" to candidates, "pendingBackupVaultIds" to pending)
+        }
+        is AndroidVaultReconciliationResult.Failed -> {
+          clearAdmissionSnapshots(reconciliationEpoch)
+          throw IllegalStateException("Native vault reconciliation failed")
+        }
+      }
+    }
+
+    AsyncFunction("presentSecretFlowAsync") { request: Map<String, Any?>, promise: Promise ->
+      if (!SECRET_FLOWS_ENABLED) {
+        promise.reject(
+          "E_SECRET_FLOW_UNAVAILABLE",
+          "Secure wallet flows are not enabled in this build.",
+          null,
+        )
+      } else {
+        val activeCoordinator = coordinator
+        val activity = appContext.currentActivity as? FragmentActivity
+        when {
+          activeCoordinator == null || activity == null -> {
+            promise.reject(
+              "E_SECRET_FLOW_UNAVAILABLE",
+              "The secure wallet screen is unavailable.",
+              null,
+            )
+          }
+          secretFlow != null || signingFlow != null -> {
+            promise.reject(
+              "E_SECRET_FLOW_BUSY",
+              "A secure wallet operation is already in progress.",
+              null,
+            )
+          }
+          else -> {
+            val parsed = AndroidSecretFlowRequestParser.parse(request)
+            val snapshot = vaultSnapshots.current()
+            val recoverableVaultIds = snapshot.recoverableVaultIds
+            val admittedVaultKinds = snapshot.admittedVaultKinds
+            val pendingBackupVaultIds = snapshot.pendingBackupVaultIds
+            val deletingVaultIds = snapshot.deletingVaultIds
+            if (
+              parsed == null ||
+              (parsed is AndroidSecretFlowRequest.RecoverInterrupted &&
+                parsed.vaultId !in recoverableVaultIds) ||
+              (parsed is AndroidSecretFlowRequest.RevealMnemonic &&
+                admittedVaultKinds[parsed.vaultId] != "seed") ||
+              (parsed is AndroidSecretFlowRequest.RevealPrivateKey &&
+                admittedVaultKinds[parsed.vaultId] != "private-key") ||
+              (parsed is AndroidSecretFlowRequest.VerifySeedBackup &&
+                admittedVaultKinds[parsed.vaultId] != "seed") ||
+              (parsed is AndroidSecretFlowRequest.VerifySeedBackup &&
+                parsed.vaultId !in pendingBackupVaultIds) ||
+              (parsed is AndroidSecretFlowRequest.DeleteVault &&
+                parsed.vaultId !in deletingVaultIds &&
+                parsed.vaultId !in admittedVaultKinds)
+            ) {
+              promise.reject(
+                "E_SECRET_FLOW_INVALID_REQUEST",
+                "The secure wallet request is invalid.",
+                null,
+              )
+            } else {
+              AndroidSecretFlowController(
+                activity,
+                activeCoordinator,
+                backupMarkers!!,
+                parsed,
+                promise,
+                { secretFlow = null },
+                ::authorizeVaultDeletion,
+              ).also {
+                secretFlow = it
+                it.present()
+              }
+            }
+          }
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("deleteAuthorizedVaultAsync") { vaultId: String ->
+      if (!SECRET_FLOWS_ENABLED) {
+        throw IllegalStateException("Native vault deletion is unavailable")
+      }
+      val authorization = authorizedVaultDeletion
+      clearDeleteAuthorization()
+      val activeCoordinator = coordinator
+      val markerStore = backupMarkers
+      if (
+        authorization == null ||
+        authorization.vaultId != vaultId ||
+        authorization.isExpired() ||
+        !AndroidVaultCryptography.isValidVaultId(vaultId) ||
+        vaultId !in vaultSnapshots.current().deletingVaultIds ||
+        activeCoordinator == null ||
+        markerStore == null ||
+        secretFlow != null ||
+        signingFlow != null
+      ) {
+        throw IllegalStateException("Native vault deletion is unavailable")
+      }
+
+      // This call is deliberately synchronous. Once coordinator deletion begins, lifecycle lock
+      // leaves State.Deleting alone so envelope-before-key cleanup reaches a terminal result.
+      when (val deletion = activeCoordinator.deleteVault(vaultId)) {
+        AndroidVaultDeleteResult.Deleted,
+        AndroidVaultDeleteResult.Missing -> {
+          markerStore.delete(vaultId) // A marker is non-authoritative; cleanup is best effort.
+          mapOf("outcome" to "completed")
+        }
+        is AndroidVaultDeleteResult.Failed ->
+          throw IllegalStateException("Native vault deletion failed")
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("presentSigningFlowAsync") { request: Map<String, Any?>, promise: Promise ->
+      if (!SIGNING_FLOWS_ENABLED) {
+        promise.reject(
+          "E_SIGNING_FLOW_UNAVAILABLE",
+          "Signing flows are not enabled in this build.",
+          null,
+        )
+      } else {
+        val activeCoordinator = coordinator
+        val activity = appContext.currentActivity as? FragmentActivity
+        when {
+          activeCoordinator == null || activity == null -> {
+            promise.reject(
+              "E_SIGNING_FLOW_UNAVAILABLE",
+              "The signing screen is unavailable.",
+              null,
+            )
+          }
+          secretFlow != null || signingFlow != null -> {
+            promise.reject(
+              "E_SIGNING_FLOW_BUSY",
+              "A secure wallet operation is already in progress.",
+              null,
+            )
+          }
+          else -> {
+            val selectedSigner = vaultSnapshots.current().selectedSigner
+            when (request["kind"] as? String) {
+              "personalSign" -> {
+                val parsed = AndroidPersonalSignRequestParser.parse(request, System.currentTimeMillis() / 1_000L)
+                if (parsed == null || AndroidAdmittedSigner(parsed.vaultId, parsed.accountType, parsed.address, parsed.derivationPath) != selectedSigner) {
+                  promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid", null)
+                } else {
+                  AndroidSigningFlowController(activity, activeCoordinator, parsed, promise) { signingFlow = null }.also { signingFlow = it; it.present() }
+                }
+              }
+              "eip712V4" -> {
+                val parsed = AndroidEip712V4RequestParser.parse(request, System.currentTimeMillis() / 1_000L)
+                if (parsed == null || AndroidAdmittedSigner(parsed.vaultId, parsed.accountType, parsed.address, parsed.derivationPath) != selectedSigner) {
+                  parsed?.typedDataBytes?.fill(0)
+                  parsed?.addressBytes?.fill(0)
+                  promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid", null)
+                } else when (val analysis = AndroidEip712V4Analyzer.analyze(parsed)) {
+                  is AndroidEip712V4AnalysisResult.Failed -> {
+                    parsed.typedDataBytes.fill(0)
+                    parsed.addressBytes.fill(0)
+                    promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid", null)
+                  }
+                  is AndroidEip712V4AnalysisResult.Ready -> AndroidEip712V4SigningFlowController(
+                    activity, activeCoordinator, parsed, analysis.analysis, promise,
+                  ) { signingFlow = null }.also { signingFlow = it; it.present() }
+                }
+              }
+              else -> promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid", null)
+            }
+          }
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("presentNativeTransferSigningFlowAsync") {
+        request: Map<String, Any?>,
+        promise: Promise,
+      ->
+      // This independent gate is intentionally checked before inspecting any request field.
+      if (!NATIVE_TRANSFER_SIGNING_ENABLED) {
+        promise.reject(
+          "E_NATIVE_TRANSFER_UNAVAILABLE",
+          "Native transfer signing is not enabled in this build.",
+          null,
+        )
+      } else {
+        val activeCoordinator = coordinator
+        val activity = appContext.currentActivity as? FragmentActivity
+        when {
+          activeCoordinator == null || activity == null -> promise.reject(
+            "E_NATIVE_TRANSFER_UNAVAILABLE",
+            "The transfer review is unavailable.",
+            null,
+          )
+          secretFlow != null || signingFlow != null -> promise.reject(
+            "E_NATIVE_TRANSFER_BUSY",
+            "A secure wallet operation is already in progress.",
+            null,
+          )
+          else -> {
+            val nowMs = System.currentTimeMillis()
+            val parsed = AndroidNativeTransferRequestParser.parse(
+              request,
+              nowMs,
+            )
+            val snapshot = vaultSnapshots.current()
+            if (parsed == null || parsed.admittedSigner() != snapshot.selectedSigner) {
+              parsed?.clear()
+              promise.reject(
+                "E_NATIVE_TRANSFER_INVALID_REQUEST",
+                "The transfer signing request is invalid.",
+                null,
+              )
+            } else if (parsed.evidenceExpiresAtMs <= nowMs) {
+              val identity = parsed.operationId
+              parsed.clear()
+              promise.resolve(mapOf("outcome" to "expired", "identity" to identity))
+            } else when (val analysis = AndroidNativeTransferAnalyzer.analyze(parsed)) {
+              is AndroidNativeTransferAnalysisResult.Failed -> {
+                parsed.clear()
+                promise.reject(
+                  "E_NATIVE_TRANSFER_INVALID_REQUEST",
+                  "The transfer signing request is invalid.",
+                  null,
+                )
+              }
+              is AndroidNativeTransferAnalysisResult.Ready -> {
+                val pendingBackup = parsed.signer.vaultId in snapshot.pendingBackupVaultIds
+                if (
+                  AndroidNativeTransferReviewPolicy.review(
+                    parsed,
+                    analysis.analysis,
+                    pendingBackup,
+                  ) == null
+                ) {
+                  AndroidNativeTransferAnalyzer.clear(analysis.analysis)
+                  parsed.clear()
+                  promise.reject(
+                    "E_NATIVE_TRANSFER_INVALID_REQUEST",
+                    "The transfer signing request is invalid.",
+                    null,
+                  )
+                } else {
+                  AndroidNativeTransferSigningFlowController(
+                    activity,
+                    activeCoordinator,
+                    parsed,
+                    analysis.analysis,
+                    pendingBackup,
+                    {
+                      // A review belongs to one exact reconciliation publication. Even an
+                      // identical signer republished after authority was cleared must start a
+                      // fresh review instead of reviving this one.
+                      vaultSnapshots.current() === snapshot &&
+                        parsed.admittedSigner() == snapshot.selectedSigner
+                    },
+                    promise,
+                  ) { signingFlow = null }.also {
+                    signingFlow = it
+                    it.present()
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("presentContractCallSigningFlowAsync") {
+        request: Map<String, Any?>,
+        promise: Promise,
+      ->
+      // Independent dormant gate: no request field, registry, core, or UI is touched while false.
+      // Pre-enable blocker: configured-RPC observations remain advisory and are not repeated by
+      // native code. The exact TypeScript preflight fingerprint is recomputed below, and the
+      // selected chain/config authority is rebound through the reconciliation snapshot. Keep this
+      // false until RPC/device qualification and the public capability rollout are resolved.
+      if (!CONTRACT_CALL_SIGNING_ENABLED) {
+        promise.reject(
+          "E_CONTRACT_CALL_UNAVAILABLE",
+          "Contract call signing is not enabled in this build.",
+          null,
+        )
+      } else {
+        val activeCoordinator = coordinator
+        val activity = appContext.currentActivity as? FragmentActivity
+        when {
+          activeCoordinator == null || activity == null -> promise.reject(
+            "E_CONTRACT_CALL_UNAVAILABLE",
+            "The contract call review is unavailable.",
+            null,
+          )
+          secretFlow != null || signingFlow != null -> promise.reject(
+            "E_CONTRACT_CALL_BUSY",
+            "A secure wallet operation is already in progress.",
+            null,
+          )
+          else -> {
+            val nowMs = System.currentTimeMillis()
+            val parsed = AndroidContractCallRequestParser.parse(request, nowMs)
+            val snapshot = vaultSnapshots.current()
+            if (parsed == null || parsed.admittedSigner() != snapshot.selectedSigner ||
+              parsed.selectedChainAuthority() != snapshot.selectedChainAuthority
+            ) {
+              parsed?.clear()
+              promise.reject(
+                "E_CONTRACT_CALL_INVALID_REQUEST",
+                "The contract call signing request is invalid.",
+                null,
+              )
+            } else if (parsed.evidenceExpiresAtMs <= nowMs) {
+              val identity = parsed.operationId
+              parsed.clear()
+              promise.resolve(mapOf("outcome" to "expired", "identity" to identity))
+            } else when (val analysis = AndroidContractCallAnalyzer.analyze(parsed)) {
+              is AndroidContractCallAnalysisResult.Failed -> {
+                parsed.clear()
+                promise.reject(
+                  "E_CONTRACT_CALL_INVALID_REQUEST",
+                  "The contract call signing request is invalid.",
+                  null,
+                )
+              }
+              is AndroidContractCallAnalysisResult.Ready -> {
+                val pendingBackup = parsed.signer.vaultId in snapshot.pendingBackupVaultIds
+                if (AndroidContractCallReviewPolicy.review(parsed, analysis.analysis, pendingBackup) == null) {
+                  AndroidContractCallAnalyzer.clear(analysis.analysis)
+                  parsed.clear()
+                  promise.reject(
+                    "E_CONTRACT_CALL_INVALID_REQUEST",
+                    "The contract call signing request is invalid.",
+                    null,
+                  )
+                } else {
+                  AndroidContractCallSigningFlowController(
+                    activity,
+                    activeCoordinator,
+                    parsed,
+                    analysis.analysis,
+                    pendingBackup,
+                    {
+                      vaultSnapshots.current() === snapshot &&
+                        parsed.admittedSigner() == snapshot.selectedSigner &&
+                        parsed.selectedChainAuthority() == snapshot.selectedChainAuthority
+                    },
+                    promise,
+                  ) { signingFlow = null }.also {
+                    signingFlow = it
+                    it.present()
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+  }
+
+  private companion object {
+    // Device-qualified release work must enable this with the public capability gates together.
+    const val SECRET_FLOWS_ENABLED = false
+    const val SIGNING_FLOWS_ENABLED = false
+    const val NATIVE_TRANSFER_SIGNING_ENABLED = false
+    const val CONTRACT_CALL_SIGNING_ENABLED = false
+    const val DELETE_AUTHORIZATION_TTL_MILLIS = 60_000L
+  }
+
+  private fun clearAdmissionSnapshots(reconciliationEpoch: Long? = null) {
+    if (reconciliationEpoch == null) {
+      vaultSnapshots.clear()
+    } else {
+      vaultSnapshots.clearIfCurrent(reconciliationEpoch)
+    }
+  }
+
+  private fun enterBackgroundAndClearAdmissionSnapshots() {
+    vaultSnapshots.enterBackground()
+  }
+
+  private fun authorizeVaultDeletion(vaultId: String) {
+    // The record is memory-only, exact-vault-bound, short lived, cleared on lifecycle lock, and
+    // consumed before the irreversible call. It is never a JavaScript-supplied auth token.
+    authorizedVaultDeletion = AuthorizedVaultDeletion(vaultId, SystemClock.elapsedRealtime())
+  }
+
+  private fun clearDeleteAuthorization() {
+    authorizedVaultDeletion = null
+  }
+
+  private fun parseReconciliationRequest(
+    request: Map<String, Any?>,
+  ): AndroidVaultAdmissionInventory = AndroidVaultAdmissionPolicy.parse(request)
+
+  private data class VaultSnapshot(
+    val recoverableVaultIds: Set<String> = emptySet(),
+    val admittedVaultKinds: Map<String, String> = emptyMap(),
+    val admittedSigners: Set<AndroidAdmittedSigner> = emptySet(),
+    val selectedSigner: AndroidAdmittedSigner? = null,
+    val pendingBackupVaultIds: Set<String> = emptySet(),
+    val deletingVaultIds: Set<String> = emptySet(),
+    val selectedChainAuthority: AndroidSelectedChainAuthority? = null,
+  )
+
+  private data class AuthorizedVaultDeletion(
+    val vaultId: String,
+    val authorizedAtElapsedRealtimeMillis: Long,
+  ) {
+    fun isExpired(): Boolean =
+      SystemClock.elapsedRealtime() - authorizedAtElapsedRealtimeMillis !in
+        0..DELETE_AUTHORIZATION_TTL_MILLIS
+  }
+}

@@ -1,0 +1,576 @@
+import type { SQLiteDatabase } from "expo-sqlite";
+import { Transaction } from "ethers";
+
+import { RpcRouter } from "../adapters/rpc/router";
+import {
+  listTransactionOperations,
+  type TransactionOperation,
+} from "../adapters/sqlite/transactionOperations";
+import type { EvmChainConfig } from "../domain/chain";
+import {
+  createTransactionActivity,
+  type TransactionActivity,
+  type TransactionActivitySource,
+} from "../domain/transactionActivity";
+import type { RpcPort } from "../ports/rpc";
+import {
+  refreshPublicTransactionActivity,
+  type PublicTransactionActivity,
+  type TransactionActivityReadPorts,
+} from "./transactionActivity";
+
+export const ACTIVITY_MONITORING_WINDOW_MS = 30 * 24 * 60 * 60 * 1_000;
+export const ACTIVITY_REFRESH_INTERVAL_MS = 15_000;
+export const MAX_ACTIVITY_TIMELINE_ENTRIES = 250;
+export const MAX_ACTIVITY_REFRESH_ENTRIES = 24;
+export const MAX_ACTIVITY_REFRESH_CONCURRENCY = 3;
+
+export type ActivityTimelineStatus =
+  TransactionActivity["status"] | "interrupted" | "monitoring-stopped";
+
+export type ActivityTimelineFreshness =
+  PublicTransactionActivity["freshness"] | "local";
+
+export interface ActivityTimelineEntry {
+  readonly kind: "native-transfer" | "contract-call";
+  readonly operationId: `txop:${string}`;
+  readonly chainId: `eip155:${string}`;
+  readonly from: string;
+  readonly to: string;
+  readonly valueBaseUnits: bigint;
+  readonly nonce: bigint;
+  readonly transactionHash: `0x${string}` | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly status: ActivityTimelineStatus;
+  readonly confirmations: bigint | null;
+  readonly networkSubmission: "none" | "uncertain" | "recorded";
+  readonly freshness: ActivityTimelineFreshness;
+  readonly reorged: boolean;
+}
+
+export type ActivityTimelinePhase =
+  "loading" | "ready" | "stale" | "error" | "private";
+
+export interface ActivityTimelineSnapshot {
+  readonly phase: ActivityTimelinePhase;
+  readonly entries: readonly ActivityTimelineEntry[];
+  readonly refreshedAtMs: number | null;
+  readonly truncated: boolean;
+}
+
+export interface ActivityTimelineReadDependencies {
+  readonly listOperations: (
+    database: SQLiteDatabase,
+  ) => Promise<readonly TransactionOperation[]>;
+  readonly refreshActivity: typeof refreshPublicTransactionActivity;
+  readonly createReadPort: (chain: EvmChainConfig) => RpcPort;
+  readonly nowMs: () => number;
+}
+
+export interface ReadActivityTimelineOptions {
+  readonly signal?: AbortSignal;
+  readonly previous?: ReadonlyMap<string, PublicTransactionActivity>;
+  readonly dependencies?: Partial<ActivityTimelineReadDependencies>;
+}
+
+export class ActivityTimelineInterruptedError extends Error {
+  constructor() {
+    super("Activity timeline refresh was interrupted");
+    this.name = "ActivityTimelineInterruptedError";
+  }
+}
+
+interface ActivityTimelineReadResult {
+  readonly snapshot: ActivityTimelineSnapshot;
+  readonly liveViews: ReadonlyMap<string, PublicTransactionActivity>;
+}
+
+const EMPTY_ENTRIES = Object.freeze([]) as readonly ActivityTimelineEntry[];
+const issuedTimelineViews = new WeakSet<object>();
+
+export const PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT: ActivityTimelineSnapshot =
+  Object.freeze({
+    phase: "private",
+    entries: EMPTY_ENTRIES,
+    refreshedAtMs: null,
+    truncated: false,
+  });
+
+export const LOADING_ACTIVITY_TIMELINE_SNAPSHOT: ActivityTimelineSnapshot =
+  Object.freeze({
+    phase: "loading",
+    entries: EMPTY_ENTRIES,
+    refreshedAtMs: null,
+    truncated: false,
+  });
+
+const DEFAULT_DEPENDENCIES: ActivityTimelineReadDependencies = Object.freeze({
+  listOperations: listTransactionOperations,
+  refreshActivity: refreshPublicTransactionActivity,
+  createReadPort: (chain: EvmChainConfig) =>
+    new RpcRouter({ chainId: chain.id, endpoints: chain.rpcEndpoints }),
+  nowMs: Date.now,
+});
+
+function dependencies(
+  overrides: Partial<ActivityTimelineReadDependencies> | undefined,
+): ActivityTimelineReadDependencies {
+  return Object.freeze({ ...DEFAULT_DEPENDENCIES, ...overrides });
+}
+
+function assertActive(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ActivityTimelineInterruptedError();
+}
+
+function safeNow(nowMs: () => number): number {
+  let value: number;
+  try {
+    value = nowMs();
+  } catch {
+    throw new Error("Activity timeline clock is unavailable");
+  }
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error("Activity timeline clock is invalid");
+  }
+  return value;
+}
+
+function activitySource(
+  operation: TransactionOperation,
+): TransactionActivitySource {
+  return Object.freeze({
+    operationId: operation.operationId,
+    profile: operation.profile,
+    chainId: operation.chainId,
+    signerAddress: operation.signerAddress,
+    state: operation.state,
+    rawTransaction: operation.rawTransaction,
+    transactionHash: operation.hash,
+    createdAt: operation.createdAt,
+    updatedAt: operation.updatedAt,
+  });
+}
+
+function durableView(
+  operation: TransactionOperation,
+  activity: TransactionActivity,
+): PublicTransactionActivity {
+  return Object.freeze({
+    activity,
+    operationConfigFingerprint: operation.configFingerprint,
+    observedConfigFingerprint: null,
+    freshness: "durable-only",
+  });
+}
+
+function rememberView(
+  view: PublicTransactionActivity,
+): PublicTransactionActivity {
+  issuedTimelineViews.add(view);
+  return view;
+}
+
+function matchingPrevious(
+  candidate: PublicTransactionActivity | undefined,
+  operation: TransactionOperation,
+  activity: TransactionActivity,
+): PublicTransactionActivity | undefined {
+  if (!candidate || !issuedTimelineViews.has(candidate)) return;
+  try {
+    if (
+      candidate.operationConfigFingerprint !== operation.configFingerprint ||
+      candidate.activity.operationId !== activity.operationId ||
+      candidate.activity.chainId !== activity.chainId ||
+      candidate.activity.transactionHash !== activity.transactionHash ||
+      candidate.activity.from !== activity.from ||
+      candidate.activity.to !== activity.to ||
+      candidate.activity.valueBaseUnits !== activity.valueBaseUnits ||
+      candidate.activity.nonce !== activity.nonce ||
+      candidate.activity.createdAt !== activity.createdAt
+    ) {
+      return;
+    }
+    return candidate;
+  } catch {
+    return;
+  }
+}
+
+function interruptedEntry(
+  operation: TransactionOperation,
+): ActivityTimelineEntry {
+  const transaction = Transaction.from(operation.unsignedTransaction);
+  if (
+    transaction.type !== 2 ||
+    transaction.signature !== null ||
+    transaction.to === null ||
+    !Number.isSafeInteger(transaction.nonce) ||
+    transaction.nonce < 0 ||
+    transaction.chainId.toString() !== operation.chainId.slice(7)
+  ) {
+    throw new Error("Interrupted activity no longer matches its local review");
+  }
+  return Object.freeze({
+    kind:
+      operation.profile === "native-transfer-type2-v1"
+        ? "native-transfer"
+        : "contract-call",
+    operationId: operation.operationId,
+    chainId: operation.chainId,
+    from: operation.signerAddress,
+    to: transaction.to,
+    valueBaseUnits: transaction.value,
+    nonce: BigInt(transaction.nonce),
+    transactionHash: null,
+    createdAt: operation.createdAt,
+    updatedAt: operation.updatedAt,
+    status: "interrupted",
+    confirmations: null,
+    networkSubmission: "none",
+    freshness: "local",
+    reorged: false,
+  });
+}
+
+function transactionEntry(
+  view: PublicTransactionActivity,
+  networkSubmission: ActivityTimelineEntry["networkSubmission"],
+  status: ActivityTimelineStatus = view.activity.status,
+): ActivityTimelineEntry {
+  const activity = view.activity;
+  return Object.freeze({
+    kind: activity.kind,
+    operationId: activity.operationId,
+    chainId: activity.chainId,
+    from: activity.from,
+    to: activity.to,
+    valueBaseUnits: activity.valueBaseUnits,
+    nonce: activity.nonce,
+    transactionHash: activity.transactionHash,
+    createdAt: activity.createdAt,
+    updatedAt: activity.updatedAt,
+    status,
+    confirmations: activity.confirmations,
+    networkSubmission,
+    freshness: view.freshness,
+    reorged: activity.reorged,
+  });
+}
+
+function staleTransactionEntry(
+  view: PublicTransactionActivity,
+  networkSubmission: ActivityTimelineEntry["networkSubmission"],
+): ActivityTimelineEntry {
+  return Object.freeze({
+    ...transactionEntry(view, networkSubmission),
+    freshness: "stale" as const,
+  });
+}
+
+function isFinal(status: TransactionActivity["status"]): boolean {
+  return status === "confirmed" || status === "failed";
+}
+
+function isPastMonitoringWindow(
+  operation: TransactionOperation,
+  nowMs: number,
+): boolean {
+  return nowMs >= operation.createdAt + ACTIVITY_MONITORING_WINDOW_MS;
+}
+
+function compareEntries(
+  left: ActivityTimelineEntry,
+  right: ActivityTimelineEntry,
+): number {
+  return (
+    right.updatedAt - left.updatedAt ||
+    right.createdAt - left.createdAt ||
+    left.operationId.localeCompare(right.operationId)
+  );
+}
+
+async function mapConcurrent<T>(
+  inputs: readonly T[],
+  limit: number,
+  task: (input: T) => Promise<void>,
+): Promise<void> {
+  let cursor = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= inputs.length) return;
+      await task(inputs[index] as T);
+    }
+  };
+  const results = await Promise.allSettled(
+    Array.from({ length: Math.min(limit, inputs.length) }, () => worker()),
+  );
+  const rejected = results.find(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  if (rejected) throw rejected.reason;
+}
+
+function submissionState(
+  operation: TransactionOperation,
+): ActivityTimelineEntry["networkSubmission"] {
+  if (operation.state === "signed" || operation.state === "interrupted") {
+    return "none";
+  }
+  return operation.state === "submitted" ? "recorded" : "uncertain";
+}
+
+/**
+ * Builds one privacy-minimal outgoing timeline. It never mutates the outbox,
+ * retries submission, broadcasts bytes, or calls a native signing boundary.
+ */
+export async function readActivityTimeline(
+  database: SQLiteDatabase,
+  options: ReadActivityTimelineOptions = {},
+): Promise<ActivityTimelineReadResult> {
+  const deps = dependencies(options.dependencies);
+  assertActive(options.signal);
+  const nowMs = safeNow(deps.nowMs);
+  const operations = await deps.listOperations(database);
+  assertActive(options.signal);
+
+  const newest = [...operations]
+    .sort(
+      (left, right) =>
+        right.updatedAt - left.updatedAt ||
+        right.createdAt - left.createdAt ||
+        left.operationId.localeCompare(right.operationId),
+    )
+    .slice(0, MAX_ACTIVITY_TIMELINE_ENTRIES);
+  const truncated = operations.length > newest.length;
+  const entries = new Map<string, ActivityTimelineEntry>();
+  const liveViews = new Map<string, PublicTransactionActivity>();
+  const refreshable: TransactionOperation[] = [];
+
+  for (const operation of newest) {
+    if (operation.state === "reviewing") continue;
+    if (operation.state === "interrupted") {
+      entries.set(operation.operationId, interruptedEntry(operation));
+      continue;
+    }
+    const activity = createTransactionActivity(activitySource(operation));
+    if (!activity) continue;
+    const durable = rememberView(durableView(operation, activity));
+    const previous = matchingPrevious(
+      options.previous?.get(operation.operationId),
+      operation,
+      activity,
+    );
+    if (
+      previous &&
+      previous.activity.operationId === operation.operationId &&
+      previous.activity.transactionHash === activity.transactionHash &&
+      previous.operationConfigFingerprint === operation.configFingerprint &&
+      isFinal(previous.activity.status)
+    ) {
+      // Keep the observer-issued wrapper as the opaque reorg-history
+      // capability, but expose its display projection only as stale fallback
+      // until this cycle rechecks it.
+      liveViews.set(operation.operationId, previous);
+      entries.set(
+        operation.operationId,
+        staleTransactionEntry(previous, submissionState(operation)),
+      );
+      refreshable.push(operation);
+      continue;
+    }
+    if (isPastMonitoringWindow(operation, nowMs)) {
+      liveViews.set(operation.operationId, durable);
+      entries.set(
+        operation.operationId,
+        transactionEntry(
+          durable,
+          submissionState(operation),
+          "monitoring-stopped",
+        ),
+      );
+      continue;
+    }
+    liveViews.set(operation.operationId, durable);
+    entries.set(
+      operation.operationId,
+      transactionEntry(durable, submissionState(operation)),
+    );
+    if (activity.status !== "signed") refreshable.push(operation);
+  }
+
+  let refreshFailed = refreshable.length > MAX_ACTIVITY_REFRESH_ENTRIES;
+  const ports: TransactionActivityReadPorts = Object.freeze({
+    createReadPort: deps.createReadPort,
+  });
+  await mapConcurrent(
+    refreshable.slice(0, MAX_ACTIVITY_REFRESH_ENTRIES),
+    MAX_ACTIVITY_REFRESH_CONCURRENCY,
+    async (operation) => {
+      assertActive(options.signal);
+      try {
+        const previous = options.previous?.get(operation.operationId);
+        const refreshed = await deps.refreshActivity(
+          database,
+          operation.operationId,
+          ports,
+          {
+            ...(previous && issuedTimelineViews.has(previous)
+              ? { previous }
+              : {}),
+            ...(options.signal ? { signal: options.signal } : {}),
+            nowMs: deps.nowMs,
+          },
+        );
+        assertActive(options.signal);
+        rememberView(refreshed);
+        liveViews.set(operation.operationId, refreshed);
+        entries.set(
+          operation.operationId,
+          transactionEntry(refreshed, submissionState(operation)),
+        );
+        if (refreshed.freshness !== "fresh") refreshFailed = true;
+      } catch {
+        assertActive(options.signal);
+        const retained = liveViews.get(operation.operationId);
+        if (retained && isFinal(retained.activity.status)) {
+          entries.set(
+            operation.operationId,
+            staleTransactionEntry(retained, submissionState(operation)),
+          );
+        }
+        refreshFailed = true;
+      }
+    },
+  );
+  assertActive(options.signal);
+
+  const ordered = Object.freeze([...entries.values()].sort(compareEntries));
+  return Object.freeze({
+    snapshot: Object.freeze({
+      phase: refreshFailed ? "stale" : "ready",
+      entries: ordered,
+      refreshedAtMs: nowMs,
+      truncated,
+    }),
+    liveViews,
+  });
+}
+
+export interface ActivityTimelineObserver {
+  start(): void;
+  refresh(): Promise<void>;
+  stop(): void;
+}
+
+export interface CreateActivityTimelineObserverOptions {
+  readonly database: SQLiteDatabase;
+  readonly publish: (snapshot: ActivityTimelineSnapshot) => void;
+  readonly dependencies?: Partial<ActivityTimelineReadDependencies>;
+  readonly intervalMs?: number;
+}
+
+/** Focus-owned polling controller: one cycle at a time, scheduled after settle. */
+export function createActivityTimelineObserver(
+  options: CreateActivityTimelineObserverOptions,
+): ActivityTimelineObserver {
+  const intervalMs = options.intervalMs ?? ACTIVITY_REFRESH_INTERVAL_MS;
+  if (
+    !Number.isSafeInteger(intervalMs) ||
+    intervalMs < 1_000 ||
+    intervalMs > 60_000
+  ) {
+    throw new Error("Invalid activity refresh interval");
+  }
+  let active = false;
+  let generation = 0;
+  let controller: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let running: Promise<void> | undefined;
+  let previous = new Map<string, PublicTransactionActivity>();
+
+  const clearTimer = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+
+  const schedule = (expectedGeneration: number) => {
+    clearTimer();
+    if (!active || generation !== expectedGeneration) return;
+    timer = setTimeout(() => void refresh(), intervalMs);
+  };
+
+  const refresh = (): Promise<void> => {
+    if (!active) return Promise.resolve();
+    if (running) return running;
+    clearTimer();
+    const expectedGeneration = generation;
+    const nextController = new AbortController();
+    controller = nextController;
+    const cycle = readActivityTimeline(options.database, {
+      signal: nextController.signal,
+      previous,
+      ...(options.dependencies ? { dependencies: options.dependencies } : {}),
+    })
+      .then((result) => {
+        if (
+          active &&
+          generation === expectedGeneration &&
+          !nextController.signal.aborted
+        ) {
+          previous = new Map(result.liveViews);
+          options.publish(result.snapshot);
+        }
+      })
+      .catch((error: unknown) => {
+        if (
+          active &&
+          generation === expectedGeneration &&
+          !(error instanceof ActivityTimelineInterruptedError)
+        ) {
+          options.publish(
+            Object.freeze({
+              phase: "error",
+              entries: EMPTY_ENTRIES,
+              refreshedAtMs: null,
+              truncated: false,
+            }),
+          );
+        }
+      })
+      .finally(() => {
+        if (controller === nextController) controller = undefined;
+        if (running === cycle) running = undefined;
+        if (active && generation !== expectedGeneration) void refresh();
+        else schedule(expectedGeneration);
+      });
+    running = cycle;
+    return cycle;
+  };
+
+  return Object.freeze({
+    start() {
+      if (active) return;
+      active = true;
+      generation += 1;
+      options.publish(LOADING_ACTIVITY_TIMELINE_SNAPSHOT);
+      void refresh();
+    },
+    refresh,
+    stop() {
+      if (!active && !running) {
+        options.publish(PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT);
+        return;
+      }
+      active = false;
+      generation += 1;
+      clearTimer();
+      controller?.abort();
+      controller = undefined;
+      previous.clear();
+      options.publish(PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT);
+    },
+  });
+}

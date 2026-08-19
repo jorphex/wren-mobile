@@ -1,0 +1,628 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { describe, test } from "node:test";
+
+import type { SQLiteDatabase } from "expo-sqlite";
+import { keccak256, Transaction, Wallet } from "ethers";
+
+import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import {
+  readEvmChainRegistry,
+  setEvmChainEnabled,
+  setSelectedEvmChain,
+} from "../adapters/sqlite/chains";
+import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import {
+  beginTransactionReview,
+  beginTransactionSubmission,
+  markTransactionSubmissionUncertain,
+  readTransactionOperation,
+  recordSignedTransaction,
+  type TransactionOperation,
+} from "../adapters/sqlite/transactionOperations";
+import type { EvmChainConfig } from "../domain/chain";
+import type {
+  ExactRawTransactionSubmissionInput,
+  ExactRawTransactionSubmissionPort,
+  ExactRawTransactionSubmissionResult,
+} from "../ports/rawTransactionSubmission";
+import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
+import {
+  NativeTransferSubmissionError,
+  reconcileUncertainTransaction,
+  retryUncertainTransaction,
+  submitSignedTransaction,
+  type NativeTransferSubmissionPorts,
+} from "./nativeTransferSubmission";
+
+function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
+  const adapter = {
+    async execAsync(sql: string) {
+      database.exec(sql);
+    },
+    async runAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.run()
+        : statement.run(parameters as Record<string, string | number | null>);
+    },
+    async getFirstAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.get()
+        : statement.get(parameters as Record<string, string | number | null>);
+    },
+    async getAllAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.all()
+        : statement.all(parameters as Record<string, string | number | null>);
+    },
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      database.exec("BEGIN EXCLUSIVE");
+      try {
+        await operation(adapter as unknown as SQLiteDatabase);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return adapter as unknown as SQLiteDatabase;
+}
+
+const signer = new Wallet(
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+);
+const signerId = `local:${"ab".repeat(16)}:${signer.address.toLowerCase()}`;
+const operationId = `txop:${"12".repeat(16)}`;
+const unsignedTransaction = Transaction.from({
+  type: 2,
+  chainId: 1,
+  nonce: 7,
+  to: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+  value: 1n,
+  gasLimit: 21_000n,
+  maxFeePerGas: 2_000_000_000n,
+  maxPriorityFeePerGas: 1_000_000_000n,
+  data: "0x",
+  accessList: [],
+}).unsignedSerialized;
+const signed = Transaction.from(unsignedTransaction);
+signed.signature = signer.signingKey.sign(signed.unsignedHash);
+const rawTransaction = signed.serialized;
+const transactionHash = keccak256(rawTransaction) as `0x${string}`;
+
+function chainFingerprint(chain: EvmChainConfig): `0x${string}` {
+  return computeRpcConfigFingerprint({
+    chainId: chain.id,
+    endpoints: chain.rpcEndpoints,
+  }) as `0x${string}`;
+}
+
+class FakeReadPort implements RpcPort {
+  cancelCalls = 0;
+  closeCalls = 0;
+  readonly requests: { readonly method: string; readonly params: unknown }[] =
+    [];
+  allowedMethods: readonly string[] | null = null;
+
+  constructor(
+    private readonly chain: EvmChainConfig,
+    private readonly reply: (method: string) => Promise<unknown> | unknown,
+    private readonly fingerprintOverride?: string,
+  ) {}
+
+  getChainId() {
+    return this.chain.id;
+  }
+  getConfigFingerprint() {
+    return this.fingerprintOverride ?? chainFingerprint(this.chain);
+  }
+  probe(): Promise<readonly RpcEndpointHealth[]> {
+    return Promise.resolve([]);
+  }
+  getHealth(): readonly RpcEndpointHealth[] {
+    return [];
+  }
+  getActiveEndpointId(): string | null {
+    return null;
+  }
+  cancelPending(): void {
+    this.cancelCalls += 1;
+  }
+  async openReadSession(
+    allowedMethods: readonly string[],
+  ): Promise<RpcReadSession> {
+    this.allowedMethods = [...allowedMethods];
+    return {
+      request: async (method, params) => {
+        this.requests.push({ method, params });
+        return this.reply(method);
+      },
+      close: () => {
+        this.closeCalls += 1;
+      },
+    };
+  }
+  request(method: string): Promise<unknown> {
+    return Promise.resolve(this.reply(method));
+  }
+}
+
+class FakeSubmissionPort implements ExactRawTransactionSubmissionPort {
+  cancelCalls = 0;
+  readonly calls: ExactRawTransactionSubmissionInput[] = [];
+
+  constructor(
+    private readonly chain: EvmChainConfig,
+    private readonly submit: (
+      input: ExactRawTransactionSubmissionInput,
+    ) => Promise<unknown> | unknown,
+    private readonly fingerprintOverride?: `0x${string}`,
+  ) {}
+
+  getChainId() {
+    return this.chain.id;
+  }
+  getConfigFingerprint() {
+    return this.fingerprintOverride ?? chainFingerprint(this.chain);
+  }
+  cancelPending(): void {
+    this.cancelCalls += 1;
+  }
+  async submitExact(
+    input: ExactRawTransactionSubmissionInput,
+  ): Promise<ExactRawTransactionSubmissionResult> {
+    this.calls.push(input);
+    return (await this.submit(input)) as ExactRawTransactionSubmissionResult;
+  }
+}
+
+interface Fixture {
+  readonly sqlite: DatabaseSync;
+  readonly database: SQLiteDatabase;
+  readonly chain: EvmChainConfig;
+  readonly operation: TransactionOperation;
+}
+
+async function fixture(): Promise<Fixture> {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(sqlite);
+  await migratePublicDatabase(database);
+  const registry = await readEvmChainRegistry(database);
+  const chain = registry.chains.find(
+    (candidate) => candidate.id === "eip155:1",
+  );
+  assert.ok(chain);
+  const reviewing = await beginTransactionReview(database, {
+    operationId,
+    profile: "native-transfer-type2-v1",
+    chainId: chain.id,
+    configFingerprint: chainFingerprint(chain),
+    preflightFingerprint: `0x${"34".repeat(32)}`,
+    signerId,
+    signerAddress: signer.address,
+    unsignedTransaction,
+    createdAt: 100,
+    updatedAt: 100,
+  });
+  const operation = await recordSignedTransaction(database, {
+    operationId,
+    expectedUpdatedAt: reviewing.updatedAt,
+    rawTransaction,
+    hash: transactionHash,
+    updatedAt: 101,
+  });
+  return { sqlite, database, chain, operation };
+}
+
+function ports(
+  read: FakeReadPort,
+  submission: FakeSubmissionPort,
+  seen: EvmChainConfig[] = [],
+): NativeTransferSubmissionPorts {
+  return {
+    createReadPort(chain) {
+      seen.push(chain);
+      return read;
+    },
+    createSubmissionPort(chain) {
+      seen.push(chain);
+      return submission;
+    },
+  };
+}
+
+async function makeUncertain(value: Fixture): Promise<TransactionOperation> {
+  const submitting = await beginTransactionSubmission(value.database, {
+    operationId,
+    expectedState: "signed",
+    expectedUpdatedAt: value.operation.updatedAt,
+    updatedAt: 102,
+  });
+  return markTransactionSubmissionUncertain(value.database, {
+    operationId,
+    expectedUpdatedAt: submitting.updatedAt,
+    updatedAt: 103,
+  });
+}
+
+function assertCode(code: NativeTransferSubmissionError["code"]) {
+  return (error: unknown) =>
+    error instanceof NativeTransferSubmissionError && error.code === code;
+}
+
+describe("native transfer submission and reconciliation", () => {
+  test("submits once from the enabled operation chain even when it is not selected", async () => {
+    const value = await fixture();
+    await setEvmChainEnabled(value.database, "eip155:11155111", true);
+    await setSelectedEvmChain(value.database, "eip155:11155111");
+    const read = new FakeReadPort(value.chain, () => null);
+    let clockReads = 0;
+    const submission = new FakeSubmissionPort(value.chain, () => {
+      assert.equal(clockReads, 2);
+      return { transactionHash };
+    });
+    const seen: EvmChainConfig[] = [];
+    const result = await submitSignedTransaction(
+      value.database,
+      operationId,
+      ports(read, submission, seen),
+      {
+        nowMs: (() => {
+          let time = 200;
+          return () => {
+            clockReads += 1;
+            return time++;
+          };
+        })(),
+      },
+    );
+
+    assert.equal(result.state, "submitted");
+    assert.equal(result.updatedAt, 201);
+    assert.deepEqual(submission.calls, [
+      { rawTransaction, expectedHash: transactionHash },
+    ]);
+    assert.equal(seen[0], seen[1]);
+    assert.ok(read.cancelCalls > 0);
+    assert.ok(submission.cancelCalls > 0);
+    value.sqlite.close();
+  });
+
+  test("rejects an unsafe reserved timestamp before ports or transport", async () => {
+    const value = await fixture();
+    let factoryCalls = 0;
+    const factories: NativeTransferSubmissionPorts = {
+      createReadPort: () => {
+        factoryCalls += 1;
+        return new FakeReadPort(value.chain, () => null);
+      },
+      createSubmissionPort: () => {
+        factoryCalls += 1;
+        return new FakeSubmissionPort(value.chain, () => ({ transactionHash }));
+      },
+    };
+    await assert.rejects(
+      submitSignedTransaction(value.database, operationId, factories, {
+        nowMs: () => Number.MAX_SAFE_INTEGER,
+      }),
+      assertCode("invalid-clock"),
+    );
+    assert.equal(factoryCalls, 0);
+    assert.equal(
+      (await readTransactionOperation(value.database, operationId))?.state,
+      "signed",
+    );
+    value.sqlite.close();
+  });
+
+  test("persists uncertainty for thrown, malformed, mismatched, and cancelled sends", async () => {
+    const cases: readonly [
+      string,
+      (controller: AbortController) => Promise<unknown> | unknown,
+      string,
+    ][] = [
+      [
+        "throw",
+        () => Promise.reject(new Error("post-dispatch")),
+        "submission-uncertain",
+      ],
+      ["malformed", () => ({ hash: transactionHash }), "submission-uncertain"],
+      [
+        "mismatch",
+        () => ({ transactionHash: `0x${"99".repeat(32)}` }),
+        "submission-uncertain",
+      ],
+      [
+        "cancel",
+        (controller) => {
+          controller.abort();
+          return { transactionHash };
+        },
+        "cancelled",
+      ],
+    ];
+    for (const [label, implementation, code] of cases) {
+      const value = await fixture();
+      const controller = new AbortController();
+      const submission = new FakeSubmissionPort(value.chain, () =>
+        implementation(controller),
+      );
+      await assert.rejects(
+        submitSignedTransaction(
+          value.database,
+          operationId,
+          ports(new FakeReadPort(value.chain, () => null), submission),
+          { nowMs: () => 200, signal: controller.signal },
+        ),
+        assertCode(code as NativeTransferSubmissionError["code"]),
+        label,
+      );
+      assert.equal(
+        (await readTransactionOperation(value.database, operationId))?.state,
+        "submission-uncertain",
+      );
+      assert.equal(submission.calls.length, 1);
+      value.sqlite.close();
+    }
+  });
+
+  test("keeps durable submitting but exposes only uncertainty when both terminal writes fail", async () => {
+    const submissionFailure = await fixture();
+    submissionFailure.sqlite.exec(`
+      CREATE TRIGGER fail_submission_terminal_writes
+      BEFORE UPDATE OF state ON transaction_operations
+      WHEN NEW.state IN ('submitted', 'submission-uncertain')
+      BEGIN SELECT RAISE(ABORT, 'injected terminal write failure'); END
+    `);
+    await assert.rejects(
+      submitSignedTransaction(
+        submissionFailure.database,
+        operationId,
+        ports(
+          new FakeReadPort(submissionFailure.chain, () => null),
+          new FakeSubmissionPort(submissionFailure.chain, () => ({
+            transactionHash,
+          })),
+        ),
+        { nowMs: () => 250 },
+      ),
+      assertCode("submission-uncertain"),
+    );
+    assert.equal(
+      (await readTransactionOperation(submissionFailure.database, operationId))
+        ?.state,
+      "submitting",
+    );
+    submissionFailure.sqlite.close();
+
+    const reconciliationFailure = await fixture();
+    await makeUncertain(reconciliationFailure);
+    reconciliationFailure.sqlite.exec(`
+      CREATE TRIGGER fail_reconciliation_terminal_writes
+      BEFORE UPDATE OF state ON transaction_operations
+      WHEN NEW.state IN ('submitted', 'submission-uncertain')
+      BEGIN SELECT RAISE(ABORT, 'injected terminal write failure'); END
+    `);
+    await assert.rejects(
+      reconcileUncertainTransaction(
+        reconciliationFailure.database,
+        operationId,
+        ports(
+          new FakeReadPort(reconciliationFailure.chain, () => ({
+            transactionHash,
+          })),
+          new FakeSubmissionPort(reconciliationFailure.chain, () => ({
+            transactionHash,
+          })),
+        ),
+        { nowMs: () => 350 },
+      ),
+      assertCode("reconciliation-uncertain"),
+    );
+    assert.equal(
+      (
+        await readTransactionOperation(
+          reconciliationFailure.database,
+          operationId,
+        )
+      )?.state,
+      "submitting",
+    );
+    reconciliationFailure.sqlite.close();
+  });
+
+  test("rejects stale adapter provenance and a configuration race before mutation", async () => {
+    const stale = await fixture();
+    const staleRead = new FakeReadPort(
+      stale.chain,
+      () => null,
+      `0x${"99".repeat(32)}`,
+    );
+    const staleSubmission = new FakeSubmissionPort(stale.chain, () => ({
+      transactionHash,
+    }));
+    await assert.rejects(
+      submitSignedTransaction(
+        stale.database,
+        operationId,
+        ports(staleRead, staleSubmission),
+      ),
+      assertCode("network-changed"),
+    );
+    assert.equal(
+      (await readTransactionOperation(stale.database, operationId))?.state,
+      "signed",
+    );
+    assert.equal(staleSubmission.calls.length, 0);
+    stale.sqlite.close();
+
+    const raced = await fixture();
+    await setEvmChainEnabled(raced.database, "eip155:11155111", true);
+    await setSelectedEvmChain(raced.database, "eip155:11155111");
+    const read = new FakeReadPort(raced.chain, () => null);
+    const submission = new FakeSubmissionPort(raced.chain, () => ({
+      transactionHash,
+    }));
+    const factories: NativeTransferSubmissionPorts = {
+      createReadPort: () => read,
+      createSubmissionPort: () => {
+        raced.sqlite.exec(
+          `UPDATE rpc_endpoints
+           SET url = 'https://changed-mainnet.example'
+           WHERE chain_id = 'eip155:1' AND position = 0`,
+        );
+        return submission;
+      },
+    };
+    await assert.rejects(
+      submitSignedTransaction(raced.database, operationId, factories),
+      assertCode("network-changed"),
+    );
+    assert.equal(
+      (await readTransactionOperation(raced.database, operationId))?.state,
+      "signed",
+    );
+    assert.equal(submission.calls.length, 0);
+    raced.sqlite.close();
+  });
+
+  test("explicit retry sends only the identical persisted bytes", async () => {
+    const value = await fixture();
+    await makeUncertain(value);
+    const submission = new FakeSubmissionPort(value.chain, () => ({
+      transactionHash,
+    }));
+    const result = await retryUncertainTransaction(
+      value.database,
+      operationId,
+      ports(new FakeReadPort(value.chain, () => null), submission),
+      { nowMs: () => 300 },
+    );
+    assert.equal(result.state, "submitted");
+    assert.deepEqual(submission.calls, [
+      { rawTransaction, expectedHash: transactionHash },
+    ]);
+    value.sqlite.close();
+  });
+
+  test("reconciles a crash-restored submitting operation through exact receipt evidence", async () => {
+    const value = await fixture();
+    await beginTransactionSubmission(value.database, {
+      operationId,
+      expectedState: "signed",
+      expectedUpdatedAt: value.operation.updatedAt,
+      updatedAt: 102,
+    });
+    const read = new FakeReadPort(value.chain, (method) => {
+      assert.equal(method, "eth_getTransactionReceipt");
+      return { transactionHash, status: "0x0" };
+    });
+    const result = await reconcileUncertainTransaction(
+      value.database,
+      operationId,
+      ports(
+        read,
+        new FakeSubmissionPort(value.chain, () => ({ transactionHash })),
+      ),
+      { nowMs: () => 300 },
+    );
+    assert.equal(result.state, "submitted");
+    assert.deepEqual(read.allowedMethods, [
+      "eth_getTransactionReceipt",
+      "eth_getTransactionByHash",
+    ]);
+    assert.deepEqual(read.requests, [
+      { method: "eth_getTransactionReceipt", params: [transactionHash] },
+    ]);
+    assert.ok(read.closeCalls > 0);
+    value.sqlite.close();
+  });
+
+  test("treats two null reconciliation reads as absence, never rejection", async () => {
+    const value = await fixture();
+    await makeUncertain(value);
+    const read = new FakeReadPort(value.chain, () => null);
+    const result = await reconcileUncertainTransaction(
+      value.database,
+      operationId,
+      ports(
+        read,
+        new FakeSubmissionPort(value.chain, () => ({ transactionHash })),
+      ),
+      { nowMs: () => 300 },
+    );
+    assert.equal(result.state, "submission-uncertain");
+    assert.deepEqual(
+      read.requests.map((call) => call.method),
+      ["eth_getTransactionReceipt", "eth_getTransactionByHash"],
+    );
+    value.sqlite.close();
+  });
+
+  test("fails closed on mismatched reconciliation evidence and optimistic overlap", async () => {
+    const mismatch = await fixture();
+    await makeUncertain(mismatch);
+    const read = new FakeReadPort(mismatch.chain, () => ({
+      transactionHash: `0x${"99".repeat(32)}`,
+    }));
+    await assert.rejects(
+      reconcileUncertainTransaction(
+        mismatch.database,
+        operationId,
+        ports(
+          read,
+          new FakeSubmissionPort(mismatch.chain, () => ({ transactionHash })),
+        ),
+        { nowMs: () => 300 },
+      ),
+      assertCode("reconciliation-uncertain"),
+    );
+    assert.equal(
+      (await readTransactionOperation(mismatch.database, operationId))?.state,
+      "submission-uncertain",
+    );
+    mismatch.sqlite.close();
+
+    const concurrent = await fixture();
+    let release:
+      ((value: ExactRawTransactionSubmissionResult) => void) | undefined;
+    let entered: (() => void) | undefined;
+    const submissionEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const pending = new Promise<ExactRawTransactionSubmissionResult>(
+      (resolve) => {
+        release = resolve;
+      },
+    );
+    const submission = new FakeSubmissionPort(concurrent.chain, () => {
+      entered?.();
+      return pending;
+    });
+    const first = submitSignedTransaction(
+      concurrent.database,
+      operationId,
+      ports(new FakeReadPort(concurrent.chain, () => null), submission),
+      { nowMs: () => 400 },
+    );
+    await submissionEntered;
+    await assert.rejects(
+      submitSignedTransaction(
+        concurrent.database,
+        operationId,
+        ports(new FakeReadPort(concurrent.chain, () => null), submission),
+      ),
+      assertCode("operation-unavailable"),
+    );
+    release?.({ transactionHash });
+    assert.equal((await first).state, "submitted");
+    assert.equal(submission.calls.length, 1);
+    concurrent.sqlite.close();
+  });
+});

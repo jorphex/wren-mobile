@@ -1,0 +1,170 @@
+import WrenVaultModule from "../../../modules/wren-vault";
+
+import type { SecretAccount } from "../../domain/account";
+import {
+  type ContractCallSigningRequest,
+  verifyContractCallSigningResult,
+} from "../../domain/contractCallExecution";
+import type { Eip712Review } from "../../domain/eip712";
+import type { PersonalSignReview } from "../../domain/personalSign";
+import {
+  type NativeTransferSigningRequest,
+  verifyNativeTransferSigningResult,
+} from "../../domain/nativeTransferExecution";
+import type {
+  NativeSecretFlowPort,
+  NativeSigningFlowPort,
+  NativeTransferSigningFlowPort,
+  ContractCallSigningFlowPort,
+  VaultPort,
+  VaultReconciliationSnapshot,
+} from "../../ports/vault";
+import {
+  assertVaultId,
+  decodeCreatedSecretFlowResult,
+  decodeReconciliationResult,
+  decodeRecoverySecretFlowResult,
+  decodeRecoveredSecretFlowResult,
+  decodeVaultDeletionAuthorizationResult,
+  decodeVaultDeletionResult,
+  normalizeVaultReconciliationSnapshot,
+} from "./secretFlow";
+import {
+  decodeEip712V4SignResult,
+  decodePersonalSignResult,
+  normalizeEip712V4SignRequest,
+  normalizePersonalSignRequest,
+} from "./signingFlow";
+import { validateFoundationStatus } from "./status";
+
+export const nativeVault: VaultPort &
+  NativeSecretFlowPort &
+  NativeSigningFlowPort &
+  NativeTransferSigningFlowPort &
+  ContractCallSigningFlowPort = Object.freeze({
+  async getStatus() {
+    return validateFoundationStatus(await WrenVaultModule.getStatusAsync());
+  },
+  async reconcile(snapshot: VaultReconciliationSnapshot) {
+    return decodeReconciliationResult(
+      await WrenVaultModule.reconcileAsync(
+        normalizeVaultReconciliationSnapshot(snapshot),
+      ),
+    );
+  },
+  async lock() {
+    await WrenVaultModule.lockAsync();
+  },
+  async createSeed(wordCount: 12 | 24) {
+    if (wordCount !== 12 && wordCount !== 24) {
+      throw new Error("Unsupported recovery phrase length");
+    }
+    return decodeCreatedSecretFlowResult(
+      "seed",
+      await WrenVaultModule.presentSecretFlowAsync({
+        kind: "createSeed",
+        wordCount,
+      }),
+    );
+  },
+  async importMnemonic() {
+    return decodeCreatedSecretFlowResult(
+      "seed",
+      await WrenVaultModule.presentSecretFlowAsync({ kind: "importMnemonic" }),
+    );
+  },
+  async importPrivateKey() {
+    return decodeCreatedSecretFlowResult(
+      "private-key",
+      await WrenVaultModule.presentSecretFlowAsync({
+        kind: "importPrivateKey",
+      }),
+    );
+  },
+  async recoverInterrupted(vaultId: string) {
+    assertVaultId(vaultId);
+    return decodeRecoveredSecretFlowResult(
+      await WrenVaultModule.presentSecretFlowAsync({
+        kind: "recoverInterrupted",
+        vaultId,
+      }),
+    );
+  },
+  async revealMnemonic(vaultId: string) {
+    assertVaultId(vaultId);
+    return decodeRecoverySecretFlowResult(
+      await WrenVaultModule.presentSecretFlowAsync({
+        kind: "revealMnemonic",
+        vaultId,
+      }),
+    );
+  },
+  async revealPrivateKey(vaultId: string) {
+    assertVaultId(vaultId);
+    return decodeRecoverySecretFlowResult(
+      await WrenVaultModule.presentSecretFlowAsync({
+        kind: "revealPrivateKey",
+        vaultId,
+      }),
+    );
+  },
+  async verifySeedBackup(vaultId: string) {
+    assertVaultId(vaultId);
+    return decodeRecoverySecretFlowResult(
+      await WrenVaultModule.presentSecretFlowAsync({
+        kind: "verifySeedBackup",
+        vaultId,
+      }),
+    );
+  },
+  async authorizeVaultDeletion(vaultId: string) {
+    assertVaultId(vaultId);
+    return decodeVaultDeletionAuthorizationResult(
+      await WrenVaultModule.presentSecretFlowAsync({
+        kind: "deleteVault",
+        vaultId,
+      }),
+    );
+  },
+  async deleteAuthorizedVault(vaultId: string) {
+    assertVaultId(vaultId);
+    return decodeVaultDeletionResult(
+      await WrenVaultModule.deleteAuthorizedVaultAsync(vaultId),
+    );
+  },
+  async personalSign(account: SecretAccount, review: PersonalSignReview) {
+    const request = normalizePersonalSignRequest(
+      account,
+      review,
+      Math.floor(Date.now() / 1_000),
+    );
+    return decodePersonalSignResult(
+      request,
+      await WrenVaultModule.presentSigningFlowAsync(request),
+    );
+  },
+  async eip712V4(account: SecretAccount, review: Eip712Review) {
+    const request = normalizeEip712V4SignRequest(
+      account,
+      review,
+      Math.floor(Date.now() / 1_000),
+    );
+    return decodeEip712V4SignResult(
+      request,
+      review.digest,
+      await WrenVaultModule.presentSigningFlowAsync(request),
+    );
+  },
+  async nativeTransfer(request: NativeTransferSigningRequest) {
+    return verifyNativeTransferSigningResult(
+      request,
+      await WrenVaultModule.presentNativeTransferSigningFlowAsync(request),
+    );
+  },
+  async contractCall(request: ContractCallSigningRequest) {
+    return verifyContractCallSigningResult(
+      request,
+      await WrenVaultModule.presentContractCallSigningFlowAsync(request),
+    );
+  },
+});

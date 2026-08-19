@@ -1,0 +1,494 @@
+import type { SQLiteDatabase } from "expo-sqlite";
+
+import {
+  createRpcRouter,
+  computeRpcConfigFingerprint,
+} from "../adapters/rpc/router";
+import {
+  listCustomErc20DefinitionsInTransaction,
+  type StoredCustomErc20Definition,
+} from "../adapters/sqlite/customErc20Definitions";
+import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
+import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
+import type { Account } from "../domain/account";
+import type { Erc20BalanceSnapshot } from "../domain/asset";
+import {
+  createNativeBalanceSnapshot,
+  formatBaseUnits,
+  type NativeBalanceSnapshot,
+} from "../domain/balance";
+import type { EvmChainConfig } from "../domain/chain";
+import type { RpcPort, RpcReadSession } from "../ports/rpc";
+import { readErc20AssetBalance } from "./erc20AssetBalance";
+import {
+  revalidatePublicReadAccount,
+  revalidatePublicReadChain,
+} from "./publicReadAuthority";
+
+const NATIVE_BALANCE_METHODS = Object.freeze([
+  "eth_getBlockByNumber",
+  "eth_getBalance",
+  "eth_chainId",
+]);
+const HASH = /^0x[0-9a-f]{64}$/;
+const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
+const MAX_UINT256 = (1n << 256n) - 1n;
+const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
+const TOKEN_READ_CONCURRENCY = 4;
+const TOKEN_REFRESH_BUDGET_MS = 30_000;
+
+export type AssetBalanceState<Snapshot> =
+  | Readonly<{ phase: "ready"; snapshot: Snapshot }>
+  | Readonly<{ phase: "unavailable" }>;
+
+export interface AnchoredNativeBalanceSnapshot {
+  readonly balance: NativeBalanceSnapshot;
+  readonly anchor: Readonly<{ number: bigint; hash: `0x${string}` }>;
+}
+
+export interface AssetPortfolioToken {
+  readonly record: StoredCustomErc20Definition;
+  readonly balance: AssetBalanceState<Erc20BalanceSnapshot>;
+}
+
+export interface AssetPortfolioSnapshot {
+  readonly account: Account | null;
+  readonly chain: EvmChainConfig;
+  readonly nativeBalance: AssetBalanceState<AnchoredNativeBalanceSnapshot>;
+  readonly tokens: readonly AssetPortfolioToken[];
+  readonly refreshedAtMs: number;
+}
+
+export type AssetPortfolioErrorCode =
+  "cancelled" | "authority-changed" | "invalid-clock" | "load-failed";
+
+export class AssetPortfolioError extends Error {
+  constructor(readonly code: AssetPortfolioErrorCode) {
+    super(`Asset portfolio refresh failed: ${code}`);
+    this.name = "AssetPortfolioError";
+  }
+}
+
+interface BlockAnchor {
+  readonly number: bigint;
+  readonly numberText: `0x${string}`;
+  readonly hash: `0x${string}`;
+}
+
+interface AssetPortfolioAuthority {
+  readonly account: Account | null;
+  readonly chain: EvmChainConfig;
+  readonly records: readonly StoredCustomErc20Definition[];
+  readonly identity: string;
+}
+
+export interface AssetPortfolioReadOptions {
+  readonly signal?: AbortSignal;
+  readonly nowMs?: () => number;
+}
+
+function fail(code: AssetPortfolioErrorCode): never {
+  throw new AssetPortfolioError(code);
+}
+
+function assertNotCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) fail("cancelled");
+}
+
+function safeClose(session: RpcReadSession | undefined): void {
+  try {
+    session?.close();
+  } catch {
+    // Cleanup cannot make already validated public evidence authoritative.
+  }
+}
+
+function safeCancel(rpc: RpcPort): void {
+  try {
+    rpc.cancelPending();
+  } catch {
+    // Cleanup failure is deliberately not exposed to the screen.
+  }
+}
+
+function readTime(nowMs: () => number): number {
+  let value: number;
+  try {
+    value = nowMs();
+  } catch {
+    return fail("invalid-clock");
+  }
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > MAX_DATE_MILLISECONDS
+  ) {
+    fail("invalid-clock");
+  }
+  return value;
+}
+
+function captureRecord(candidate: unknown): Record<string, unknown> {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    throw new Error("block");
+  }
+  const prototype = Object.getPrototypeOf(candidate);
+  const keys = Reflect.ownKeys(candidate);
+  if (
+    (prototype !== Object.prototype && prototype !== null) ||
+    keys.length > 128 ||
+    keys.some((key) => typeof key !== "string")
+  ) {
+    throw new Error("block");
+  }
+  const result = Object.create(null) as Record<string, unknown>;
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(candidate, key);
+    if (!descriptor?.enumerable || !("value" in descriptor)) {
+      throw new Error("block");
+    }
+    result[key as string] = descriptor.value;
+  }
+  return result;
+}
+
+function parseBlockAnchor(candidate: unknown): BlockAnchor {
+  const record = captureRecord(candidate);
+  if (
+    typeof record.number !== "string" ||
+    record.number.length > 66 ||
+    !QUANTITY.test(record.number) ||
+    typeof record.hash !== "string" ||
+    record.hash.length !== 66 ||
+    !HASH.test(record.hash)
+  ) {
+    throw new Error("block");
+  }
+  const number = BigInt(record.number);
+  if (number > MAX_UINT256) throw new Error("block");
+  return Object.freeze({
+    number,
+    numberText: record.number as `0x${string}`,
+    hash: record.hash as `0x${string}`,
+  });
+}
+
+function parseChainId(candidate: unknown): bigint {
+  if (
+    typeof candidate !== "string" ||
+    candidate.length > 66 ||
+    !QUANTITY.test(candidate)
+  ) {
+    throw new Error("chain");
+  }
+  const chainId = BigInt(candidate);
+  if (chainId > MAX_UINT256) throw new Error("chain");
+  return chainId;
+}
+
+/** Reads native balance against one canonical block hash and verifies the anchor. */
+export async function readAnchoredNativeBalance(
+  rpc: RpcPort,
+  accountCandidate: Account,
+  chainCandidate: EvmChainConfig,
+  options: AssetPortfolioReadOptions = {},
+): Promise<AnchoredNativeBalanceSnapshot> {
+  let account: Account;
+  let chain: EvmChainConfig;
+  try {
+    account = revalidatePublicReadAccount(accountCandidate);
+    chain = revalidatePublicReadChain(chainCandidate);
+  } catch {
+    return fail("load-failed");
+  }
+  let session: RpcReadSession | undefined;
+  let acquiring = false;
+  const abortWork = () => {
+    if (session) safeClose(session);
+    else if (acquiring) safeCancel(rpc);
+  };
+  options.signal?.addEventListener("abort", abortWork, { once: true });
+  try {
+    assertNotCancelled(options.signal);
+    if (
+      rpc.getChainId() !== chain.id ||
+      rpc.getConfigFingerprint() !==
+        computeRpcConfigFingerprint({
+          chainId: chain.id,
+          endpoints: chain.rpcEndpoints,
+        })
+    ) {
+      fail("authority-changed");
+    }
+    acquiring = true;
+    try {
+      session = await rpc.openReadSession(NATIVE_BALANCE_METHODS);
+    } finally {
+      acquiring = false;
+    }
+    assertNotCancelled(options.signal);
+    const anchor = parseBlockAnchor(
+      await session.request("eth_getBlockByNumber", ["latest", false]),
+    );
+    assertNotCancelled(options.signal);
+    const quantity = await session.request("eth_getBalance", [
+      account.address,
+      { blockHash: anchor.hash, requireCanonical: true },
+    ]);
+    assertNotCancelled(options.signal);
+    const reread = parseBlockAnchor(
+      await session.request("eth_getBlockByNumber", [anchor.numberText, false]),
+    );
+    if (reread.number !== anchor.number || reread.hash !== anchor.hash) {
+      fail("authority-changed");
+    }
+    const finalChainId = parseChainId(await session.request("eth_chainId", []));
+    assertNotCancelled(options.signal);
+    if (
+      finalChainId.toString() !== chain.id.slice("eip155:".length) ||
+      rpc.getChainId() !== chain.id ||
+      rpc.getConfigFingerprint() !==
+        computeRpcConfigFingerprint({
+          chainId: chain.id,
+          endpoints: chain.rpcEndpoints,
+        })
+    ) {
+      fail("authority-changed");
+    }
+    const balance = createNativeBalanceSnapshot({
+      address: account.address,
+      chainId: chain.id,
+      quantity,
+      currencySymbol: chain.nativeCurrency.symbol,
+      currencyDecimals: chain.nativeCurrency.decimals,
+      block: anchor.numberText,
+      retrievedAtMs: readTime(options.nowMs ?? Date.now),
+    });
+    assertNotCancelled(options.signal);
+    return Object.freeze({
+      balance,
+      anchor: Object.freeze({ number: anchor.number, hash: anchor.hash }),
+    });
+  } catch (error) {
+    assertNotCancelled(options.signal);
+    if (error instanceof AssetPortfolioError) throw error;
+    return fail("load-failed");
+  } finally {
+    options.signal?.removeEventListener("abort", abortWork);
+    safeClose(session);
+  }
+}
+
+function accountIdentity(account: Account | null): readonly unknown[] | null {
+  if (!account) return null;
+  return account.type === "watch"
+    ? [account.id, account.type, account.address]
+    : [
+        account.id,
+        account.type,
+        account.address,
+        account.vaultId,
+        account.derivationPath,
+      ];
+}
+
+async function readAuthority(
+  database: SQLiteDatabase,
+): Promise<AssetPortfolioAuthority> {
+  let captured:
+    | Readonly<{
+        registry: Awaited<ReturnType<typeof readEvmChainRegistryInTransaction>>;
+        accounts: Awaited<ReturnType<typeof readAccountRegistryInTransaction>>;
+        allRecords: readonly StoredCustomErc20Definition[];
+      }>
+    | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    const [registry, accounts, allRecords] = await Promise.all([
+      readEvmChainRegistryInTransaction(transaction),
+      readAccountRegistryInTransaction(transaction),
+      listCustomErc20DefinitionsInTransaction(transaction),
+    ]);
+    captured = Object.freeze({ registry, accounts, allRecords });
+  });
+  if (!captured) throw new Error("Asset portfolio authority is missing");
+  const { registry, accounts, allRecords } = captured;
+  const chain = revalidatePublicReadChain(registry.selected);
+  const accountCandidate = accounts.selected;
+  const account = accountCandidate
+    ? revalidatePublicReadAccount(accountCandidate)
+    : null;
+  const records = Object.freeze(
+    allRecords.filter(
+      (record) => record.observation.definition.chainId === chain.id,
+    ),
+  );
+  const identity = JSON.stringify({
+    account: accountIdentity(account),
+    chain: [
+      chain.id,
+      chain.name,
+      chain.nativeCurrency.name,
+      chain.nativeCurrency.symbol,
+      chain.nativeCurrency.decimals,
+      computeRpcConfigFingerprint({
+        chainId: chain.id,
+        endpoints: chain.rpcEndpoints,
+      }),
+    ],
+    records: records.map((record) => [
+      record.observation.definition.assetId,
+      record.observation.evidenceFingerprint,
+      record.updatedAtMs,
+    ]),
+  });
+  return Object.freeze({ account, chain, records, identity });
+}
+
+const unavailable = Object.freeze({ phase: "unavailable" } as const);
+
+async function readTokenBalances(
+  authority: AssetPortfolioAuthority,
+  signal: AbortSignal | undefined,
+  nowMs: () => number,
+): Promise<readonly AssetPortfolioToken[]> {
+  if (!authority.account) {
+    return Object.freeze(
+      authority.records.map((record) =>
+        Object.freeze({ record, balance: unavailable }),
+      ),
+    );
+  }
+  const account = authority.account;
+  const results = new Array<AssetPortfolioToken>(authority.records.length);
+  const startedAt = readTime(nowMs);
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < authority.records.length) {
+      assertNotCancelled(signal);
+      const index = nextIndex;
+      nextIndex += 1;
+      const record = authority.records[index];
+      if (!record) continue;
+      let balance: AssetBalanceState<Erc20BalanceSnapshot> = unavailable;
+      if (readTime(nowMs) - startedAt < TOKEN_REFRESH_BUDGET_MS) {
+        try {
+          const rpc = createRpcRouter({
+            chainId: authority.chain.id,
+            endpoints: authority.chain.rpcEndpoints,
+          });
+          const snapshot = await readErc20AssetBalance(
+            rpc,
+            account,
+            authority.chain,
+            record.observation.definition,
+            signal ? { signal, nowMs } : { nowMs },
+          );
+          balance = Object.freeze({ phase: "ready", snapshot });
+        } catch {
+          assertNotCancelled(signal);
+        }
+      }
+      results[index] = Object.freeze({ record, balance });
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(TOKEN_READ_CONCURRENCY, authority.records.length) },
+      worker,
+    ),
+  );
+  return Object.freeze(results);
+}
+
+/**
+ * Loads only locally admitted definitions for the current home account/network.
+ * A final repository reread prevents stale labels surviving account/network edits.
+ */
+export async function readAssetPortfolio(
+  database: SQLiteDatabase,
+  options: AssetPortfolioReadOptions = {},
+): Promise<AssetPortfolioSnapshot> {
+  assertNotCancelled(options.signal);
+  const nowMs = options.nowMs ?? Date.now;
+  let initial: AssetPortfolioAuthority;
+  try {
+    initial = await readAuthority(database);
+  } catch {
+    return fail("load-failed");
+  }
+  assertNotCancelled(options.signal);
+
+  let nativeBalance: AssetBalanceState<AnchoredNativeBalanceSnapshot> =
+    unavailable;
+  if (initial.account) {
+    try {
+      const rpc = createRpcRouter({
+        chainId: initial.chain.id,
+        endpoints: initial.chain.rpcEndpoints,
+      });
+      const snapshot = await readAnchoredNativeBalance(
+        rpc,
+        initial.account,
+        initial.chain,
+        options.signal ? { signal: options.signal, nowMs } : { nowMs },
+      );
+      nativeBalance = Object.freeze({ phase: "ready", snapshot });
+    } catch {
+      assertNotCancelled(options.signal);
+    }
+  }
+  const tokens = await readTokenBalances(initial, options.signal, nowMs);
+  assertNotCancelled(options.signal);
+  let finalAuthority: AssetPortfolioAuthority;
+  try {
+    finalAuthority = await readAuthority(database);
+  } catch {
+    return fail("load-failed");
+  }
+  assertNotCancelled(options.signal);
+  if (finalAuthority.identity !== initial.identity) fail("authority-changed");
+  return Object.freeze({
+    account: initial.account,
+    chain: initial.chain,
+    nativeBalance,
+    tokens,
+    refreshedAtMs: readTime(nowMs),
+  });
+}
+
+/** Grouped base-unit presentation with bounded rounded precision; no fiat implication. */
+export function formatAssetAmount(
+  baseUnits: bigint,
+  decimals: number,
+  symbol: string,
+  fractionDigits = 6,
+): string {
+  if (
+    !Number.isInteger(fractionDigits) ||
+    fractionDigits < 0 ||
+    fractionDigits > 18
+  ) {
+    throw new Error("Invalid asset display precision");
+  }
+  const exact = formatBaseUnits(baseUnits, decimals);
+  const [whole = "0", fraction = ""] = exact.split(".");
+  const scale = 10n ** BigInt(fractionDigits);
+  const retained = fraction
+    .padEnd(fractionDigits, "0")
+    .slice(0, fractionDigits);
+  let scaled = BigInt(whole) * scale + BigInt(retained || "0");
+  if ((fraction[fractionDigits] ?? "0") >= "5") scaled += 1n;
+  if (baseUnits > 0n && scaled === 0n) {
+    return fractionDigits === 0
+      ? `<1 ${symbol}`
+      : `<0.${"0".repeat(fractionDigits - 1)}1 ${symbol}`;
+  }
+  const groupedWhole = (scaled / scale)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/gu, ",");
+  const roundedFraction = (scaled % scale)
+    .toString()
+    .padStart(fractionDigits, "0")
+    .replace(/0+$/u, "");
+  return `${groupedWhole}${roundedFraction ? `.${roundedFraction}` : ""} ${symbol}`;
+}

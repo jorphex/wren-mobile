@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import type { VaultReconciliationSnapshot, VaultStatus } from "../ports/vault";
+import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
+
+const snapshot = (deleting = false): VaultReconciliationSnapshot => ({
+  operationalSigners: [],
+  selectedSigner: null,
+  preservedVaultIds: ["0123456789abcdef0123456789abcdef"],
+  deletingVaultIds: deleting ? ["0123456789abcdef0123456789abcdef"] : [],
+  selectedChainAuthority: {
+    chainId: "eip155:1",
+    configFingerprint: `0x${"12".repeat(32)}`,
+  },
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
+  return { promise, resolve };
+}
+
+const status: VaultStatus = {
+  schemaVersion: 2,
+  implementation: "foundation-core-canary",
+  coreAbiVersion: 1,
+  coreSelfTestPassed: true,
+  locked: true,
+  walletCount: 0,
+  canStoreSecrets: false,
+  canSign: false,
+};
+
+describe("native authority coordinator", () => {
+  test("does not let a delayed active snapshot reconcile after deleting state invalidates it", async () => {
+    const delayed = deferred<VaultReconciliationSnapshot>();
+    const reconciled: VaultReconciliationSnapshot[] = [];
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile(value) {
+        reconciled.push(value);
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+
+    const stale = coordinator.reconcileIfCurrent(() => delayed.promise);
+    const lock = coordinator.lockAndInvalidate();
+    delayed.resolve(snapshot(false));
+    await lock;
+    const deleting = await coordinator.reconcileIfCurrent(async () =>
+      snapshot(true),
+    );
+
+    assert.equal(deleting.outcome, "reconciled");
+    assert.deepEqual(await stale, { outcome: "stale", epoch: 0 });
+    assert.deepEqual(reconciled, [snapshot(true)]);
+  });
+
+  test("locks and invalidates authority when a snapshot read is corrupt", async () => {
+    let locks = 0;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {
+        locks += 1;
+      },
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+    await assert.rejects(() =>
+      coordinator.reconcileIfCurrent(async () => {
+        throw new Error("corrupt snapshot");
+      }),
+    );
+    assert.equal(locks, 1);
+    assert.deepEqual(
+      await coordinator.reconcileIfCurrent(async () => snapshot()),
+      {
+        outcome: "reconciled",
+        epoch: 1,
+        reconciliation: { recoverableVaultIds: [], pendingBackupVaultIds: [] },
+      },
+    );
+  });
+
+  test("fences lifecycle reconciliation until a committed transition finishes", async () => {
+    let reads = 0;
+    const reconciled: VaultReconciliationSnapshot[] = [];
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile(value) {
+        reconciled.push(value);
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+
+    const transition = await coordinator.beginLockedTransition();
+    assert.deepEqual(
+      await coordinator.reconcileIfCurrent(async () => {
+        reads += 1;
+        return snapshot(false);
+      }),
+      { outcome: "stale", epoch: 1 },
+    );
+    await transition.reconcileCommitted(async () => snapshot(true));
+    await transition.finish();
+
+    assert.equal(reads, 0);
+    assert.deepEqual(reconciled, [snapshot(true)]);
+  });
+
+  test("background invalidation supersedes an in-flight committed mutation", async () => {
+    const mutation = deferred<void>();
+    let committed = false;
+    let locks = 0;
+    const reconciled: VaultReconciliationSnapshot[] = [];
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {
+        locks += 1;
+      },
+      async reconcile(value) {
+        reconciled.push(value);
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+    const transition = await coordinator.beginLockedTransition();
+    const pendingMutation = transition.mutate(async () => {
+      committed = true;
+      await mutation.promise;
+    });
+    await Promise.resolve();
+
+    const backgroundLock = coordinator.lockAndInvalidate();
+    mutation.resolve();
+    await assert.rejects(() => pendingMutation);
+    await backgroundLock;
+    await transition.abort();
+
+    assert.equal(committed, true);
+    assert.equal(locks, 2);
+    assert.deepEqual(reconciled, []);
+  });
+
+  test("waits without spinning when admission reconciliation meets a transition", async () => {
+    let reads = 0;
+    let settled = false;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+    const transition = await coordinator.beginLockedTransition();
+    const pending = coordinator
+      .reconcileCurrent(async () => {
+        reads += 1;
+        return snapshot();
+      })
+      .then((result) => {
+        settled = true;
+        return result;
+      });
+
+    await Promise.resolve();
+    assert.equal(settled, false);
+    assert.equal(reads, 0);
+    await transition.finish();
+    await pending;
+
+    assert.equal(settled, true);
+    assert.equal(reads, 1);
+  });
+
+  test("publishes status invalidation after transition settlement", async () => {
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+    let events = 0;
+    const unsubscribe = coordinator.subscribeStatus(() => {
+      events += 1;
+    });
+
+    const transition = await coordinator.beginLockedTransition();
+    assert.equal(events, 0);
+    await transition.finish();
+    assert.equal(events, 1);
+    await coordinator.lockAndInvalidate();
+    assert.equal(events, 2);
+    unsubscribe();
+    await coordinator.lockAndInvalidate();
+    assert.equal(events, 2);
+  });
+
+  test("publishes locked status when committed reconciliation fails", async () => {
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        throw new Error("reconcile failed");
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+    let events = 0;
+    coordinator.subscribeStatus(() => {
+      events += 1;
+    });
+
+    const transition = await coordinator.beginLockedTransition();
+    await assert.rejects(() =>
+      transition.reconcileCommitted(async () => snapshot()),
+    );
+    assert.equal(events, 1);
+    await transition.abort();
+    assert.equal(events, 1);
+  });
+});

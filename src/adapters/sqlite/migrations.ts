@@ -1,9 +1,40 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
-const DATABASE_VERSION = 1;
+import { createWatchOnlyAccount } from "../../domain/account";
+import {
+  createEvmChain,
+  DEFAULT_EVM_CHAINS,
+  type EvmChainConfig,
+} from "../../domain/chain";
+import {
+  revalidateContact,
+  revalidateContactBook,
+  type Contact,
+  type ContactId,
+} from "../../domain/contact";
+import {
+  NATIVE_TRANSFER_TRANSACTION_PROFILE,
+  MAX_RAW_TRANSACTION_BYTES,
+  MAX_TRANSACTION_OPERATIONS,
+  revalidateTransactionOperation,
+  type TransactionOperationRow,
+} from "./transactionOperations";
+import {
+  decodeStoredCustomErc20DefinitionRow,
+  MAX_CUSTOM_ERC20_DEFINITIONS,
+  type CustomErc20DefinitionRow,
+} from "./customErc20Definitions";
+
+const DATABASE_VERSION = 10;
 
 interface UserVersionRow {
   readonly user_version: number;
+}
+
+interface LegacyAccountRow {
+  readonly id: string;
+  readonly type: string;
+  readonly address: string;
 }
 
 export async function migratePublicDatabase(database: SQLiteDatabase) {
@@ -11,30 +42,1638 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;",
   );
 
-  const versionRow = await database.getFirstAsync<UserVersionRow>(
-    "PRAGMA user_version",
-  );
-  const currentVersion = versionRow?.user_version ?? 0;
-  if (!Number.isSafeInteger(currentVersion) || currentVersion < 0) {
-    throw new Error("Invalid public database version");
-  }
-  if (currentVersion > DATABASE_VERSION) {
-    throw new Error("Public database is newer than this Wren build");
-  }
-  if (currentVersion === DATABASE_VERSION) return;
-
   await database.withExclusiveTransactionAsync(async (transaction) => {
+    const versionRow = await transaction.getFirstAsync<UserVersionRow>(
+      "PRAGMA user_version",
+    );
+    const currentVersion = versionRow?.user_version ?? 0;
+    if (!Number.isSafeInteger(currentVersion) || currentVersion < 0) {
+      throw new Error("Invalid public database version");
+    }
+    if (currentVersion > DATABASE_VERSION) {
+      throw new Error("Public database is newer than this Wren build");
+    }
     if (currentVersion === 0) {
+      await transaction.execAsync(CREATE_PUBLIC_WALLET_SCHEMA);
+    }
+
+    if (currentVersion === 1) {
       await transaction.execAsync(`
-        CREATE TABLE accounts (
-          id TEXT PRIMARY KEY NOT NULL,
-          type TEXT NOT NULL CHECK (type = 'watch'),
-          address TEXT NOT NULL COLLATE NOCASE UNIQUE,
-          created_at INTEGER NOT NULL CHECK (created_at > 0)
+        CREATE TABLE vaults (
+          id TEXT PRIMARY KEY NOT NULL
+            CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+          kind TEXT NOT NULL CHECK (kind IN ('seed', 'private-key')),
+          created_at INTEGER NOT NULL CHECK (created_at > 0),
+          UNIQUE (id, kind)
         );
+
+        ALTER TABLE accounts RENAME TO accounts_v1;
+        ${CREATE_ACCOUNTS_TABLE}
+      `);
+      const legacyRows = await transaction.getAllAsync<LegacyAccountRow>(
+        "SELECT id, type, address FROM accounts_v1",
+      );
+      for (const row of legacyRows) validateLegacyWatchAccount(row);
+      await transaction.execAsync(`
+        INSERT INTO accounts (id, type, address, vault_id, derivation_path, created_at)
+          SELECT id, type, address, NULL, NULL, created_at FROM accounts_v1;
+        DROP TABLE accounts_v1;
       `);
     }
 
+    await transaction.execAsync(REBUILD_SIGNER_UNIQUENESS_INDEXES);
+
+    if (currentVersion <= 3) {
+      await rejectPreexistingChainTables(transaction);
+      await transaction.execAsync(CREATE_CHAIN_SCHEMA);
+      await seedDefaultChains(transaction);
+    }
+
+    await validateChainPersistence(transaction);
+
+    if (currentVersion <= 4) {
+      await rejectPreexistingContactTable(transaction);
+      await transaction.execAsync(CREATE_CONTACT_SCHEMA);
+    }
+
+    await validateContactPersistence(transaction);
+
+    if (currentVersion > 0 && currentVersion < 6) {
+      await rejectPreexistingVaultDeletionIntent(transaction);
+      await transaction.execAsync(ADD_VAULT_DELETION_INTENT);
+    }
+
+    await validateVaultDeletionPersistence(transaction);
+    await validateAccountPersistence(transaction);
+
+    if (currentVersion < 7) {
+      await rejectPreexistingTransactionOperations(transaction);
+      await transaction.execAsync(CREATE_TRANSACTION_OPERATION_SCHEMA);
+    } else if (currentVersion < 9) {
+      await validateLegacyTransactionOperationPersistence(transaction);
+      await rejectTransactionOperationMigrationArtifact(transaction);
+      await transaction.execAsync(MIGRATE_TRANSACTION_OPERATIONS_TO_V9);
+    }
+
+    await rejectTransactionOperationMigrationArtifact(transaction);
+    await validateTransactionOperationPersistence(transaction);
+
+    if (currentVersion < 8) {
+      await rejectPreexistingCustomErc20Definitions(transaction);
+      await transaction.execAsync(CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA);
+    }
+
+    await validateCustomErc20DefinitionPersistence(transaction);
+
+    if (currentVersion < 10) {
+      await rejectPreexistingAccountSettings(transaction);
+      await transaction.execAsync(CREATE_ACCOUNT_SETTINGS_SCHEMA);
+      await backfillSelectedAccount(transaction);
+    }
+
+    await validateAccountSettingsPersistence(transaction);
+
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
+}
+
+function validateLegacyWatchAccount(row: LegacyAccountRow) {
+  if (row.type !== "watch") throw new Error("Invalid legacy account type");
+  const account = createWatchOnlyAccount(row.address);
+  if (account.id !== row.id) throw new Error("Invalid legacy account identity");
+}
+
+const CREATE_ACCOUNTS_TABLE = `
+  CREATE TABLE accounts (
+    id TEXT PRIMARY KEY NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('watch', 'seed', 'private-key')),
+    address TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    vault_id TEXT,
+    derivation_path TEXT,
+    created_at INTEGER NOT NULL CHECK (created_at > 0),
+    FOREIGN KEY (vault_id, type) REFERENCES vaults(id, kind) ON DELETE CASCADE,
+    CHECK (
+      (type = 'watch' AND vault_id IS NULL AND derivation_path IS NULL) OR
+      (type = 'seed' AND vault_id IS NOT NULL AND derivation_path IS NOT NULL) OR
+      (type = 'private-key' AND vault_id IS NOT NULL AND derivation_path IS NULL)
+    )
+  );
+`;
+
+const REBUILD_SIGNER_UNIQUENESS_INDEXES = `
+  DROP INDEX IF EXISTS accounts_seed_vault_path_unique;
+  DROP INDEX IF EXISTS accounts_private_key_vault_unique;
+  CREATE UNIQUE INDEX accounts_seed_vault_path_unique
+    ON accounts(vault_id, derivation_path)
+    WHERE type = 'seed';
+  CREATE UNIQUE INDEX accounts_private_key_vault_unique
+    ON accounts(vault_id)
+    WHERE type = 'private-key';
+`;
+
+const CREATE_PUBLIC_WALLET_SCHEMA = `
+  CREATE TABLE vaults (
+    id TEXT PRIMARY KEY NOT NULL
+      CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+    kind TEXT NOT NULL CHECK (kind IN ('seed', 'private-key')),
+    created_at INTEGER NOT NULL CHECK (created_at > 0),
+    deletion_requested_at INTEGER
+      CHECK (deletion_requested_at IS NULL OR deletion_requested_at > 0),
+    UNIQUE (id, kind)
+  );
+  ${CREATE_ACCOUNTS_TABLE}
+`;
+
+const CREATE_ACCOUNT_SETTINGS_SCHEMA = `
+  CREATE TABLE account_settings (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    selected_account_id TEXT,
+    FOREIGN KEY (selected_account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+  ) STRICT;
+`;
+
+const ADD_VAULT_DELETION_INTENT = `
+  ALTER TABLE vaults ADD COLUMN deletion_requested_at INTEGER
+    CHECK (deletion_requested_at IS NULL OR deletion_requested_at > 0);
+`;
+
+const CREATE_CHAIN_SCHEMA = `
+  CREATE TABLE chains (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    native_currency_name TEXT NOT NULL,
+    native_currency_symbol TEXT NOT NULL,
+    native_currency_decimals INTEGER NOT NULL
+      CHECK (native_currency_decimals >= 0 AND native_currency_decimals <= 255),
+    explorer_url TEXT,
+    source TEXT NOT NULL CHECK (source IN ('builtin', 'custom')),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    testnet INTEGER NOT NULL CHECK (testnet IN (0, 1))
+  );
+  CREATE TABLE rpc_endpoints (
+    chain_id TEXT NOT NULL,
+    endpoint_id TEXT NOT NULL,
+    position INTEGER NOT NULL CHECK (position >= 0 AND position <= 4),
+    url TEXT NOT NULL,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    PRIMARY KEY (chain_id, position),
+    UNIQUE (chain_id, endpoint_id),
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  );
+  CREATE TABLE wallet_settings (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    selected_chain_id TEXT NOT NULL,
+    FOREIGN KEY (selected_chain_id) REFERENCES chains(id) ON DELETE RESTRICT
+  );
+`;
+
+const CREATE_CONTACT_SCHEMA = `
+  CREATE TABLE contacts (
+    id TEXT PRIMARY KEY NOT NULL
+      CHECK (
+        length(id) = 40 AND
+        substr(id, 1, 8) = 'contact:' AND
+        substr(id, 9) NOT GLOB '*[^0-9a-f]*'
+      ),
+    label TEXT NOT NULL CHECK (length(label) >= 1 AND length(label) <= 80),
+    address TEXT NOT NULL CHECK (length(address) = 42),
+    note TEXT CHECK (note IS NULL OR (length(note) >= 1 AND length(note) <= 280)),
+    created_at INTEGER NOT NULL CHECK (created_at > 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at)
+  ) STRICT;
+  CREATE UNIQUE INDEX contacts_address_unique
+    ON contacts(address COLLATE NOCASE);
+  CREATE UNIQUE INDEX contacts_label_unique
+    ON contacts(label COLLATE NOCASE);
+`;
+
+const CREATE_LEGACY_TRANSACTION_OPERATION_SCHEMA = `
+  CREATE TABLE transaction_operations (
+    operation_id TEXT PRIMARY KEY NOT NULL
+      CHECK (
+        length(operation_id) = 37 AND
+        substr(operation_id, 1, 5) = 'txop:' AND
+        substr(operation_id, 6) NOT GLOB '*[^0-9a-f]*'
+      ),
+    chain_id TEXT NOT NULL,
+    config_fingerprint TEXT NOT NULL
+      CHECK (
+        length(config_fingerprint) = 66 AND
+        substr(config_fingerprint, 1, 2) = '0x' AND
+        substr(config_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+      ),
+    preflight_fingerprint TEXT NOT NULL
+      CHECK (
+        length(preflight_fingerprint) = 66 AND
+        substr(preflight_fingerprint, 1, 2) = '0x' AND
+        substr(preflight_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+      ),
+    signer_id TEXT NOT NULL
+      CHECK (
+        length(signer_id) = 81 AND
+        substr(signer_id, 1, 6) = 'local:' AND
+        substr(signer_id, 7, 32) NOT GLOB '*[^0-9a-f]*' AND
+        substr(signer_id, 39, 3) = ':0x' AND
+        substr(signer_id, 42) NOT GLOB '*[^0-9a-f]*'
+      ),
+    signer_address TEXT NOT NULL CHECK (length(signer_address) = 42),
+    unsigned_transaction TEXT NOT NULL CHECK (
+      length(unsigned_transaction) >= 6 AND
+      length(unsigned_transaction) <= ${MAX_RAW_TRANSACTION_BYTES * 2 + 2} AND
+      length(unsigned_transaction) % 2 = 0 AND
+      substr(unsigned_transaction, 1, 4) = '0x02' AND
+      substr(unsigned_transaction, 5) NOT GLOB '*[^0-9a-f]*'
+    ),
+    state TEXT NOT NULL CHECK (
+      state IN (
+        'reviewing', 'interrupted', 'signed', 'submitting',
+        'submission-uncertain', 'submitted'
+      )
+    ),
+    raw_transaction TEXT,
+    hash TEXT,
+    created_at INTEGER NOT NULL CHECK (created_at > 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),
+    CHECK (
+      (
+        state IN ('reviewing', 'interrupted') AND
+        raw_transaction IS NULL AND hash IS NULL
+      ) OR (
+        state IN ('signed', 'submitting', 'submission-uncertain', 'submitted') AND
+        raw_transaction IS NOT NULL AND
+        length(raw_transaction) >= 6 AND
+        length(raw_transaction) <= ${MAX_RAW_TRANSACTION_BYTES * 2 + 2} AND
+        length(raw_transaction) % 2 = 0 AND
+        substr(raw_transaction, 1, 4) = '0x02' AND
+        substr(raw_transaction, 5) NOT GLOB '*[^0-9a-f]*' AND
+        hash IS NOT NULL AND
+        length(hash) = 66 AND
+        substr(hash, 1, 2) = '0x' AND
+        substr(hash, 3) NOT GLOB '*[^0-9a-f]*'
+      )
+    )
+  ) STRICT;
+`;
+
+const CREATE_TRANSACTION_OPERATION_SCHEMA = `
+  CREATE TABLE transaction_operations (
+    operation_id TEXT PRIMARY KEY NOT NULL
+      CHECK (
+        length(operation_id) = 37 AND
+        substr(operation_id, 1, 5) = 'txop:' AND
+        substr(operation_id, 6) NOT GLOB '*[^0-9a-f]*'
+      ),
+    profile TEXT NOT NULL CHECK (
+      profile IN ('native-transfer-type2-v1', 'single-contract-call-type2-v1')
+    ),
+    chain_id TEXT NOT NULL,
+    config_fingerprint TEXT NOT NULL
+      CHECK (
+        length(config_fingerprint) = 66 AND
+        substr(config_fingerprint, 1, 2) = '0x' AND
+        substr(config_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+      ),
+    preflight_fingerprint TEXT NOT NULL
+      CHECK (
+        length(preflight_fingerprint) = 66 AND
+        substr(preflight_fingerprint, 1, 2) = '0x' AND
+        substr(preflight_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+      ),
+    signer_id TEXT NOT NULL
+      CHECK (
+        length(signer_id) = 81 AND
+        substr(signer_id, 1, 6) = 'local:' AND
+        substr(signer_id, 7, 32) NOT GLOB '*[^0-9a-f]*' AND
+        substr(signer_id, 39, 3) = ':0x' AND
+        substr(signer_id, 42) NOT GLOB '*[^0-9a-f]*'
+      ),
+    signer_address TEXT NOT NULL CHECK (length(signer_address) = 42),
+    unsigned_transaction TEXT NOT NULL CHECK (
+      length(unsigned_transaction) >= 6 AND
+      length(unsigned_transaction) <= ${MAX_RAW_TRANSACTION_BYTES * 2 + 2} AND
+      length(unsigned_transaction) % 2 = 0 AND
+      substr(unsigned_transaction, 1, 4) = '0x02' AND
+      substr(unsigned_transaction, 5) NOT GLOB '*[^0-9a-f]*'
+    ),
+    state TEXT NOT NULL CHECK (
+      state IN (
+        'reviewing', 'interrupted', 'signed', 'submitting',
+        'submission-uncertain', 'submitted'
+      )
+    ),
+    raw_transaction TEXT,
+    hash TEXT,
+    created_at INTEGER NOT NULL CHECK (created_at > 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),
+    CHECK (
+      (
+        state IN ('reviewing', 'interrupted') AND
+        raw_transaction IS NULL AND hash IS NULL
+      ) OR (
+        state IN ('signed', 'submitting', 'submission-uncertain', 'submitted') AND
+        raw_transaction IS NOT NULL AND
+        length(raw_transaction) >= 6 AND
+        length(raw_transaction) <= ${MAX_RAW_TRANSACTION_BYTES * 2 + 2} AND
+        length(raw_transaction) % 2 = 0 AND
+        substr(raw_transaction, 1, 4) = '0x02' AND
+        substr(raw_transaction, 5) NOT GLOB '*[^0-9a-f]*' AND
+        hash IS NOT NULL AND
+        length(hash) = 66 AND
+        substr(hash, 1, 2) = '0x' AND
+        substr(hash, 3) NOT GLOB '*[^0-9a-f]*'
+      )
+    )
+  ) STRICT;
+`;
+
+const MIGRATE_TRANSACTION_OPERATIONS_TO_V9 = `
+  ALTER TABLE transaction_operations RENAME TO transaction_operations_v8;
+  ${CREATE_TRANSACTION_OPERATION_SCHEMA}
+  INSERT INTO transaction_operations (
+    operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+    signer_id, signer_address, unsigned_transaction, state,
+    raw_transaction, hash, created_at, updated_at
+  )
+  SELECT operation_id, '${NATIVE_TRANSFER_TRANSACTION_PROFILE}', chain_id,
+         config_fingerprint, preflight_fingerprint, signer_id, signer_address,
+         unsigned_transaction, state, raw_transaction, hash, created_at, updated_at
+  FROM transaction_operations_v8;
+  DROP TABLE transaction_operations_v8;
+`;
+
+const CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA = `
+  CREATE TABLE custom_erc20_definitions (
+    chain_id TEXT NOT NULL,
+    contract_address_key TEXT NOT NULL CHECK (
+      length(contract_address_key) = 42 AND
+      substr(contract_address_key, 1, 2) = '0x' AND
+      substr(contract_address_key, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    contract_address TEXT NOT NULL CHECK (length(contract_address) = 42),
+    name TEXT NOT NULL CHECK (length(name) >= 1 AND length(name) <= 128),
+    symbol TEXT NOT NULL CHECK (length(symbol) >= 1 AND length(symbol) <= 32),
+    decimals INTEGER NOT NULL CHECK (decimals >= 0 AND decimals <= 255),
+    metadata_trust TEXT NOT NULL CHECK (metadata_trust = 'local-unverified'),
+    observation_source TEXT NOT NULL
+      CHECK (observation_source = 'configured-rpc-observation'),
+    total_supply_word TEXT NOT NULL CHECK (
+      length(total_supply_word) = 66 AND
+      substr(total_supply_word, 1, 2) = '0x' AND
+      substr(total_supply_word, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    config_fingerprint TEXT NOT NULL CHECK (
+      length(config_fingerprint) = 66 AND
+      substr(config_fingerprint, 1, 2) = '0x' AND
+      substr(config_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    evidence_fingerprint TEXT NOT NULL CHECK (
+      length(evidence_fingerprint) = 66 AND
+      substr(evidence_fingerprint, 1, 2) = '0x' AND
+      substr(evidence_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    anchor_number TEXT NOT NULL CHECK (
+      length(anchor_number) >= 3 AND length(anchor_number) <= 66 AND
+      substr(anchor_number, 1, 2) = '0x' AND
+      substr(anchor_number, 3) NOT GLOB '*[^0-9a-f]*' AND
+      (anchor_number = '0x0' OR substr(anchor_number, 3, 1) <> '0')
+    ),
+    anchor_hash TEXT NOT NULL CHECK (
+      length(anchor_hash) = 66 AND
+      substr(anchor_hash, 1, 2) = '0x' AND
+      substr(anchor_hash, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    observed_at INTEGER NOT NULL CHECK (observed_at >= 0),
+    user_accepted_at INTEGER NOT NULL
+      CHECK (user_accepted_at >= observed_at),
+    created_at INTEGER NOT NULL CHECK (created_at >= 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),
+    PRIMARY KEY (chain_id, contract_address_key),
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+  CREATE INDEX custom_erc20_definitions_contract_lookup
+    ON custom_erc20_definitions(contract_address_key, chain_id);
+`;
+
+interface ChainRow {
+  readonly id: string;
+  readonly name: string;
+  readonly native_currency_name: string;
+  readonly native_currency_symbol: string;
+  readonly native_currency_decimals: number;
+  readonly explorer_url: string | null;
+  readonly source: string;
+  readonly enabled: number;
+  readonly testnet: number;
+}
+
+interface EndpointRow {
+  readonly endpoint_id: string;
+  readonly url: string;
+  readonly enabled: number;
+  readonly position: number;
+}
+
+interface SettingsRow {
+  readonly singleton: number;
+  readonly selected_chain_id: string;
+}
+
+async function seedDefaultChains(database: SQLiteDatabase) {
+  for (const chain of DEFAULT_EVM_CHAINS) {
+    await database.runAsync(
+      `INSERT INTO chains (
+         id, name, native_currency_name, native_currency_symbol,
+         native_currency_decimals, explorer_url, source, enabled, testnet
+       ) VALUES (
+         $id, $name, $nativeCurrencyName, $nativeCurrencySymbol,
+         $nativeCurrencyDecimals, $explorerUrl, $source, $enabled, $testnet
+       ) ON CONFLICT(id) DO NOTHING`,
+      chainParameters(chain),
+    );
+    for (const [position, endpoint] of chain.rpcEndpoints.entries()) {
+      await database.runAsync(
+        `INSERT INTO rpc_endpoints (chain_id, endpoint_id, position, url, enabled)
+         VALUES ($chainId, $endpointId, $position, $url, $enabled)
+         ON CONFLICT(chain_id, position) DO NOTHING`,
+        {
+          $chainId: chain.id,
+          $endpointId: endpoint.id,
+          $position: position,
+          $url: endpoint.url,
+          $enabled: endpoint.enabled ? 1 : 0,
+        },
+      );
+    }
+  }
+
+  const mainnet = DEFAULT_EVM_CHAINS.find((chain) => chain.id === "eip155:1");
+  if (!mainnet) throw new Error("Default EVM mainnet is missing");
+  await database.runAsync(
+    `INSERT INTO wallet_settings (singleton, selected_chain_id)
+     VALUES (1, $selectedChainId)
+     ON CONFLICT(singleton) DO NOTHING`,
+    { $selectedChainId: mainnet.id },
+  );
+}
+
+function chainParameters(chain: EvmChainConfig) {
+  return {
+    $id: chain.id,
+    $name: chain.name,
+    $nativeCurrencyName: chain.nativeCurrency.name,
+    $nativeCurrencySymbol: chain.nativeCurrency.symbol,
+    $nativeCurrencyDecimals: chain.nativeCurrency.decimals,
+    $explorerUrl: chain.explorer ?? null,
+    $source: chain.source,
+    $enabled: chain.enabled ? 1 : 0,
+    $testnet: chain.testnet ? 1 : 0,
+  };
+}
+
+async function validateChainPersistence(database: SQLiteDatabase) {
+  await validateRequiredChainTables(database);
+  const foreignKeyProblems = await database.getFirstAsync<{
+    readonly count: number;
+  }>("SELECT count(*) AS count FROM pragma_foreign_key_check");
+  if ((foreignKeyProblems?.count ?? 1) !== 0) {
+    throw new Error("Public chain foreign-key integrity check failed");
+  }
+
+  const rows = await database.getAllAsync<ChainRow>(
+    `SELECT id, name, native_currency_name, native_currency_symbol,
+            native_currency_decimals, explorer_url, source, enabled, testnet
+     FROM chains ORDER BY id ASC`,
+  );
+  if (rows.length === 0) throw new Error("Public chain registry is empty");
+
+  const chains = new Map<string, EvmChainConfig>();
+  for (const row of rows) {
+    const endpoints = await database.getAllAsync<EndpointRow>(
+      `SELECT endpoint_id, url, enabled, position FROM rpc_endpoints
+       WHERE chain_id = $chainId ORDER BY position ASC`,
+      { $chainId: row.id },
+    );
+    const chain = decodeChainRow(row, endpoints);
+    if (chains.has(chain.id))
+      throw new Error("Duplicate public chain identity");
+    chains.set(chain.id, chain);
+  }
+
+  const settings = await database.getAllAsync<SettingsRow>(
+    "SELECT singleton, selected_chain_id FROM wallet_settings",
+  );
+  if (settings.length !== 1 || settings[0]?.singleton !== 1) {
+    throw new Error("Public selected-chain setting is missing or corrupt");
+  }
+  const selected = chains.get(settings[0].selected_chain_id);
+  if (!selected || !selected.enabled) {
+    throw new Error("Public selected chain is missing or disabled");
+  }
+}
+
+function decodeChainRow(
+  row: ChainRow,
+  endpoints: readonly EndpointRow[],
+): EvmChainConfig {
+  if (
+    !Number.isSafeInteger(row.enabled) ||
+    (row.enabled !== 0 && row.enabled !== 1)
+  ) {
+    throw new Error("Invalid persisted chain enabled flag");
+  }
+  if (
+    !Number.isSafeInteger(row.testnet) ||
+    (row.testnet !== 0 && row.testnet !== 1)
+  ) {
+    throw new Error("Invalid persisted chain testnet flag");
+  }
+  if (endpoints.length === 0 || endpoints.length > 5) {
+    throw new Error("Invalid persisted RPC endpoint count");
+  }
+  return createEvmChain({
+    id: row.id,
+    name: row.name,
+    nativeCurrency: {
+      name: row.native_currency_name,
+      symbol: row.native_currency_symbol,
+      decimals: row.native_currency_decimals,
+    },
+    ...(row.explorer_url === null ? {} : { explorer: row.explorer_url }),
+    source: row.source as EvmChainConfig["source"],
+    enabled: row.enabled === 1,
+    testnet: row.testnet === 1,
+    rpcEndpoints: endpoints.map((endpoint, position) => {
+      if (
+        endpoint.position !== position ||
+        !Number.isSafeInteger(endpoint.enabled) ||
+        (endpoint.enabled !== 0 && endpoint.enabled !== 1)
+      ) {
+        throw new Error("Invalid persisted RPC endpoint ordering");
+      }
+      return {
+        id: endpoint.endpoint_id,
+        url: endpoint.url,
+        enabled: endpoint.enabled === 1,
+      };
+    }),
+  });
+}
+
+async function validateRequiredChainTables(database: SQLiteDatabase) {
+  const required = [
+    [
+      "chains",
+      [
+        "id",
+        "name",
+        "native_currency_name",
+        "native_currency_symbol",
+        "native_currency_decimals",
+        "explorer_url",
+        "source",
+        "enabled",
+        "testnet",
+      ],
+    ],
+    [
+      "rpc_endpoints",
+      ["chain_id", "endpoint_id", "position", "url", "enabled"],
+    ],
+    ["wallet_settings", ["singleton", "selected_chain_id"]],
+  ] as const;
+  for (const [table, columns] of required) {
+    const found = await database.getAllAsync<{ readonly name: string }>(
+      "SELECT name FROM pragma_table_info($table)",
+      { $table: table },
+    );
+    if (
+      found.length !== columns.length ||
+      !columns.every((column) => found.some((entry) => entry.name === column))
+    ) {
+      throw new Error(`Public ${table} schema is missing or corrupt`);
+    }
+  }
+  const chainColumns = await database.getAllAsync<{
+    readonly name: string;
+    readonly pk: number;
+  }>("SELECT name, pk FROM pragma_table_info('chains')");
+  const endpointColumns = await database.getAllAsync<{
+    readonly name: string;
+    readonly pk: number;
+  }>("SELECT name, pk FROM pragma_table_info('rpc_endpoints')");
+  const settingsColumns = await database.getAllAsync<{
+    readonly name: string;
+    readonly pk: number;
+  }>("SELECT name, pk FROM pragma_table_info('wallet_settings')");
+  if (
+    chainColumns.find((column) => column.name === "id")?.pk !== 1 ||
+    endpointColumns.find((column) => column.name === "chain_id")?.pk !== 1 ||
+    endpointColumns.find((column) => column.name === "position")?.pk !== 2 ||
+    settingsColumns.find((column) => column.name === "singleton")?.pk !== 1
+  ) {
+    throw new Error("Public chain primary-key schema is missing or corrupt");
+  }
+  const endpointIndexes = await database.getAllAsync<{
+    readonly name: string;
+    readonly unique: number;
+  }>("SELECT name, \"unique\" FROM pragma_index_list('rpc_endpoints')");
+  const endpointIdUnique = await Promise.all(
+    endpointIndexes
+      .filter((index) => index.unique === 1)
+      .map(async (index) => {
+        const columns = await database.getAllAsync<{ readonly name: string }>(
+          "SELECT name FROM pragma_index_info($index)",
+          { $index: index.name },
+        );
+        return columns.map((column) => column.name).join(",");
+      }),
+  );
+  if (!endpointIdUnique.includes("chain_id,endpoint_id")) {
+    throw new Error(
+      "Public RPC endpoint uniqueness schema is missing or corrupt",
+    );
+  }
+  const endpointForeignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly on_delete: string;
+  }>(
+    'SELECT "table" AS "table", on_delete FROM pragma_foreign_key_list(\'rpc_endpoints\')',
+  );
+  const settingsForeignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly on_delete: string;
+  }>(
+    'SELECT "table" AS "table", on_delete FROM pragma_foreign_key_list(\'wallet_settings\')',
+  );
+  if (
+    !endpointForeignKeys.some(
+      (foreignKey) =>
+        foreignKey.table === "chains" && foreignKey.on_delete === "CASCADE",
+    ) ||
+    !settingsForeignKeys.some(
+      (foreignKey) =>
+        foreignKey.table === "chains" && foreignKey.on_delete === "RESTRICT",
+    )
+  ) {
+    throw new Error("Public chain foreign-key schema is missing or corrupt");
+  }
+  const chainSql = await tableSql(database, "chains");
+  const endpointSql = await tableSql(database, "rpc_endpoints");
+  const settingsSql = await tableSql(database, "wallet_settings");
+  if (
+    !chainSql.includes("check (source in ('builtin', 'custom'))") ||
+    !chainSql.includes("check (enabled in (0, 1))") ||
+    !chainSql.includes("check (testnet in (0, 1))") ||
+    !endpointSql.includes("check (position >= 0 and position <= 4)") ||
+    !endpointSql.includes("check (enabled in (0, 1))") ||
+    !settingsSql.includes("check (singleton = 1)")
+  ) {
+    throw new Error("Public chain constraint schema is missing or corrupt");
+  }
+}
+
+async function tableSql(
+  database: SQLiteDatabase,
+  table: string,
+): Promise<string> {
+  const row = await database.getFirstAsync<{ readonly sql: string | null }>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $table",
+    { $table: table },
+  );
+  if (!row?.sql)
+    throw new Error(`Public ${table} schema is missing or corrupt`);
+  return normalizeOwnedTableSql(row.sql);
+}
+
+function normalizeOwnedTableSql(sql: string): string {
+  const source = sql.trim();
+  let normalized = "";
+  let quote: "'" | '"' | "`" | "]" | null = null;
+  let pendingSpace = false;
+
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index]!;
+    if (quote !== null) {
+      normalized += character;
+      if (character === quote) {
+        if (quote !== "]" && source[index + 1] === quote) {
+          normalized += source[index + 1];
+          index += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (
+      character === "'" ||
+      character === '"' ||
+      character === "`" ||
+      character === "["
+    ) {
+      if (pendingSpace && normalized.length > 0) normalized += " ";
+      pendingSpace = false;
+      quote = character === "[" ? "]" : character;
+      normalized += character;
+      continue;
+    }
+    if (/\s/.test(character)) {
+      pendingSpace = normalized.length > 0;
+      continue;
+    }
+    if (pendingSpace && normalized.length > 0) normalized += " ";
+    pendingSpace = false;
+    normalized += character.toLowerCase();
+  }
+
+  normalized = normalized.trim();
+  return normalized.endsWith(";") ? normalized.slice(0, -1).trim() : normalized;
+}
+
+async function rejectPreexistingChainTables(database: SQLiteDatabase) {
+  const tables = await database.getAllAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_master
+     WHERE type = 'table' AND name IN ('chains', 'rpc_endpoints', 'wallet_settings')`,
+  );
+  if (tables.length !== 0) {
+    throw new Error("Pre-v4 public database contains unexpected chain tables");
+  }
+}
+
+interface ContactRow {
+  readonly id: string;
+  readonly label: string;
+  readonly address: string;
+  readonly note: string | null;
+  readonly created_at: number;
+  readonly updated_at: number;
+}
+
+function decodeContactRow(row: ContactRow): Contact {
+  return revalidateContact({
+    id: row.id,
+    label: row.label,
+    address: row.address,
+    ...(row.note === null ? {} : { note: row.note }),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  });
+}
+
+async function validateContactPersistence(database: SQLiteDatabase) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('contacts')`,
+  );
+  const expected = [
+    ["id", "TEXT", 1, 1],
+    ["label", "TEXT", 1, 0],
+    ["address", "TEXT", 1, 0],
+    ["note", "TEXT", 0, 0],
+    ["created_at", "INTEGER", 1, 0],
+    ["updated_at", "INTEGER", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error("Public contacts schema is missing or corrupt");
+  }
+
+  const indexes = await database.getAllAsync<{
+    readonly name: string;
+    readonly unique: number;
+    readonly partial: number;
+  }>("SELECT name, \"unique\", partial FROM pragma_index_list('contacts')");
+  const uniqueKeys = await Promise.all(
+    indexes
+      .filter((index) => index.unique === 1 && index.partial === 0)
+      .map(async (index) => {
+        const parts = await database.getAllAsync<{
+          readonly seqno: number;
+          readonly cid: number;
+          readonly name: string | null;
+          readonly coll: string;
+          readonly key: number;
+        }>(
+          "SELECT seqno, cid, name, coll, key FROM pragma_index_xinfo($index)",
+          {
+            $index: index.name,
+          },
+        );
+        return parts
+          .filter((part) => part.key === 1)
+          .sort((left, right) => left.seqno - right.seqno)
+          .map((part) => `${part.cid}:${part.name}:${part.coll.toUpperCase()}`)
+          .join(",");
+      }),
+  );
+  if (
+    !uniqueKeys.includes("2:address:NOCASE") ||
+    !uniqueKeys.includes("1:label:NOCASE")
+  ) {
+    throw new Error("Public contact uniqueness schema is missing or corrupt");
+  }
+
+  const sql = await tableSql(database, "contacts");
+  if (
+    !sql.endsWith(" strict") ||
+    !sql.includes("length(id) = 40") ||
+    !sql.includes("substr(id, 1, 8) = 'contact:'") ||
+    !sql.includes("substr(id, 9) not glob '*[^0-9a-f]*'") ||
+    !sql.includes("length(label) >= 1 and length(label) <= 80") ||
+    !sql.includes("length(address) = 42") ||
+    !sql.includes(
+      "note is null or (length(note) >= 1 and length(note) <= 280)",
+    ) ||
+    !sql.includes("created_at > 0") ||
+    !sql.includes("updated_at >= created_at")
+  ) {
+    throw new Error("Public contact constraint schema is missing or corrupt");
+  }
+
+  const rows = await database.getAllAsync<ContactRow>(
+    `SELECT id, label, address, note, created_at, updated_at
+     FROM contacts ORDER BY id ASC`,
+  );
+  const book = {} as Record<ContactId, Contact>;
+  for (const row of rows) {
+    const contact = decodeContactRow(row);
+    if (Object.hasOwn(book, contact.id)) {
+      throw new Error("Duplicate public contact identity");
+    }
+    book[contact.id] = contact;
+  }
+  revalidateContactBook(book);
+}
+
+async function rejectPreexistingContactTable(database: SQLiteDatabase) {
+  const table = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_master
+     WHERE type = 'table' AND name = 'contacts'`,
+  );
+  if (table) {
+    throw new Error(
+      "Pre-v5 public database contains unexpected contacts table",
+    );
+  }
+}
+
+async function rejectPreexistingTransactionOperations(
+  database: SQLiteDatabase,
+) {
+  const object = await database.getFirstAsync<{
+    readonly name: string;
+    readonly type: string;
+  }>(
+    `SELECT name, type FROM sqlite_master
+     WHERE name = 'transaction_operations'`,
+  );
+  if (object) {
+    throw new Error(
+      "Pre-v7 public database contains unexpected transaction operation state",
+    );
+  }
+}
+
+async function rejectTransactionOperationMigrationArtifact(
+  database: SQLiteDatabase,
+) {
+  const object = await database.getFirstAsync<{
+    readonly name: string;
+  }>(
+    `SELECT name FROM (
+       SELECT name FROM sqlite_master
+       UNION ALL
+       SELECT name FROM sqlite_temp_master
+     )
+     WHERE name = 'transaction_operations_v8' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (object) {
+    throw new Error("Public transaction migration artifact already exists");
+  }
+}
+
+async function assertNoTransactionOperationTriggers(database: SQLiteDatabase) {
+  const trigger = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger'
+       UNION ALL
+       SELECT name, tbl_name FROM sqlite_temp_master WHERE type = 'trigger'
+     )
+     WHERE tbl_name = 'transaction_operations' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (trigger) {
+    throw new Error("Public transaction operation triggers are not permitted");
+  }
+}
+
+type LegacyTransactionOperationRow = Omit<TransactionOperationRow, "profile">;
+
+async function validateLegacyTransactionOperationPersistence(
+  database: SQLiteDatabase,
+) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('transaction_operations')`,
+  );
+  const expected = [
+    ["operation_id", "TEXT", 1, 1],
+    ["chain_id", "TEXT", 1, 0],
+    ["config_fingerprint", "TEXT", 1, 0],
+    ["preflight_fingerprint", "TEXT", 1, 0],
+    ["signer_id", "TEXT", 1, 0],
+    ["signer_address", "TEXT", 1, 0],
+    ["unsigned_transaction", "TEXT", 1, 0],
+    ["state", "TEXT", 1, 0],
+    ["raw_transaction", "TEXT", 0, 0],
+    ["hash", "TEXT", 0, 0],
+    ["created_at", "INTEGER", 1, 0],
+    ["updated_at", "INTEGER", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error(
+      "Legacy transaction operation schema is missing or corrupt",
+    );
+  }
+  const sql = await tableSql(database, "transaction_operations");
+  if (
+    sql !== normalizeOwnedTableSql(CREATE_LEGACY_TRANSACTION_OPERATION_SCHEMA)
+  ) {
+    throw new Error(
+      "Legacy transaction operation constraints are missing or corrupt",
+    );
+  }
+  await assertNoTransactionOperationTriggers(database);
+  const rows = await database.getAllAsync<LegacyTransactionOperationRow>(
+    `SELECT operation_id, chain_id, config_fingerprint, preflight_fingerprint,
+            signer_id, signer_address, unsigned_transaction, state,
+            raw_transaction, hash, created_at, updated_at
+     FROM transaction_operations ORDER BY operation_id ASC
+     LIMIT ${MAX_TRANSACTION_OPERATIONS + 1}`,
+  );
+  if (rows.length > MAX_TRANSACTION_OPERATIONS) {
+    throw new Error("Legacy transaction operation capacity is corrupt");
+  }
+  for (const row of rows) {
+    revalidateTransactionOperation({
+      ...row,
+      profile: NATIVE_TRANSFER_TRANSACTION_PROFILE,
+    });
+  }
+}
+
+async function validateTransactionOperationPersistence(
+  database: SQLiteDatabase,
+) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('transaction_operations')`,
+  );
+  const expected = [
+    ["operation_id", "TEXT", 1, 1],
+    ["profile", "TEXT", 1, 0],
+    ["chain_id", "TEXT", 1, 0],
+    ["config_fingerprint", "TEXT", 1, 0],
+    ["preflight_fingerprint", "TEXT", 1, 0],
+    ["signer_id", "TEXT", 1, 0],
+    ["signer_address", "TEXT", 1, 0],
+    ["unsigned_transaction", "TEXT", 1, 0],
+    ["state", "TEXT", 1, 0],
+    ["raw_transaction", "TEXT", 0, 0],
+    ["hash", "TEXT", 0, 0],
+    ["created_at", "INTEGER", 1, 0],
+    ["updated_at", "INTEGER", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error(
+      "Public transaction operation schema is missing or corrupt",
+    );
+  }
+
+  const sql = await tableSql(database, "transaction_operations");
+  if (sql !== normalizeOwnedTableSql(CREATE_TRANSACTION_OPERATION_SCHEMA)) {
+    throw new Error(
+      "Public transaction operation constraints are missing or corrupt",
+    );
+  }
+
+  await assertNoTransactionOperationTriggers(database);
+
+  const rows = await database.getAllAsync<TransactionOperationRow>(
+    `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+            signer_id, signer_address, unsigned_transaction, state,
+            raw_transaction, hash,
+            created_at, updated_at
+     FROM transaction_operations ORDER BY operation_id ASC
+     LIMIT ${MAX_TRANSACTION_OPERATIONS + 1}`,
+  );
+  if (rows.length > MAX_TRANSACTION_OPERATIONS) {
+    throw new Error("Public transaction operation capacity is corrupt");
+  }
+  const identities = new Set<string>();
+  for (const row of rows) {
+    const operation = revalidateTransactionOperation(row);
+    if (identities.has(operation.operationId)) {
+      throw new Error("Duplicate public transaction operation identity");
+    }
+    identities.add(operation.operationId);
+  }
+}
+
+async function rejectPreexistingCustomErc20Definitions(
+  database: SQLiteDatabase,
+) {
+  const objects = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+  }>(
+    `SELECT name, type FROM sqlite_master
+     WHERE name IN (
+       'custom_erc20_definitions',
+       'custom_erc20_definitions_contract_lookup'
+     )`,
+  );
+  if (objects.length !== 0) {
+    throw new Error(
+      "Pre-v8 public database contains unexpected custom ERC-20 state",
+    );
+  }
+}
+
+async function validateCustomErc20DefinitionPersistence(
+  database: SQLiteDatabase,
+) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('custom_erc20_definitions')`,
+  );
+  const expected = [
+    ["chain_id", "TEXT", 1, 1],
+    ["contract_address_key", "TEXT", 1, 2],
+    ["contract_address", "TEXT", 1, 0],
+    ["name", "TEXT", 1, 0],
+    ["symbol", "TEXT", 1, 0],
+    ["decimals", "INTEGER", 1, 0],
+    ["metadata_trust", "TEXT", 1, 0],
+    ["observation_source", "TEXT", 1, 0],
+    ["total_supply_word", "TEXT", 1, 0],
+    ["config_fingerprint", "TEXT", 1, 0],
+    ["evidence_fingerprint", "TEXT", 1, 0],
+    ["anchor_number", "TEXT", 1, 0],
+    ["anchor_hash", "TEXT", 1, 0],
+    ["observed_at", "INTEGER", 1, 0],
+    ["user_accepted_at", "INTEGER", 1, 0],
+    ["created_at", "INTEGER", 1, 0],
+    ["updated_at", "INTEGER", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error("Public custom ERC-20 schema is missing or corrupt");
+  }
+
+  const sql = await tableSql(database, "custom_erc20_definitions");
+  const expectedTableSql = normalizeOwnedTableSql(
+    CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA.slice(
+      0,
+      CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA.indexOf("CREATE INDEX"),
+    ),
+  );
+  if (sql !== expectedTableSql) {
+    throw new Error("Public custom ERC-20 constraints are missing or corrupt");
+  }
+
+  const trigger = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger'
+       UNION ALL
+       SELECT name, tbl_name FROM sqlite_temp_master WHERE type = 'trigger'
+     )
+     WHERE tbl_name = 'custom_erc20_definitions' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (trigger) {
+    throw new Error("Public custom ERC-20 triggers are not permitted");
+  }
+
+  const foreignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('custom_erc20_definitions')`,
+  );
+  if (
+    foreignKeys.length !== 1 ||
+    foreignKeys[0]?.table !== "chains" ||
+    foreignKeys[0].from !== "chain_id" ||
+    foreignKeys[0].to !== "id" ||
+    foreignKeys[0].on_delete !== "CASCADE"
+  ) {
+    throw new Error(
+      "Public custom ERC-20 foreign-key schema is missing or corrupt",
+    );
+  }
+  const foreignKeyProblems = await database.getFirstAsync<{
+    readonly count: number;
+  }>("SELECT count(*) AS count FROM pragma_foreign_key_check");
+  if ((foreignKeyProblems?.count ?? 1) !== 0) {
+    throw new Error("Public custom ERC-20 foreign-key integrity failed");
+  }
+
+  const indexes = await database.getAllAsync<{
+    readonly name: string;
+    readonly unique: number;
+    readonly origin: string;
+    readonly partial: number;
+  }>(
+    "SELECT name, \"unique\", origin, partial FROM pragma_index_list('custom_erc20_definitions')",
+  );
+  const explicitIndexes = indexes.filter((index) => index.origin === "c");
+  const lookup = explicitIndexes[0];
+  if (
+    explicitIndexes.length !== 1 ||
+    lookup?.name !== "custom_erc20_definitions_contract_lookup" ||
+    lookup.unique !== 0 ||
+    lookup.partial !== 0
+  ) {
+    throw new Error("Public custom ERC-20 index schema is missing or corrupt");
+  }
+  const indexColumns = await database.getAllAsync<{
+    readonly seqno: number;
+    readonly name: string;
+  }>(
+    "SELECT seqno, name FROM pragma_index_info('custom_erc20_definitions_contract_lookup') ORDER BY seqno ASC",
+  );
+  if (
+    indexColumns.length !== 2 ||
+    indexColumns[0]?.name !== "contract_address_key" ||
+    indexColumns[1]?.name !== "chain_id"
+  ) {
+    throw new Error(
+      "Public custom ERC-20 index columns are missing or corrupt",
+    );
+  }
+  const indexSql = await database.getFirstAsync<{
+    readonly sql: string | null;
+  }>(
+    `SELECT sql FROM sqlite_master
+     WHERE type = 'index' AND name = 'custom_erc20_definitions_contract_lookup'`,
+  );
+  const expectedIndexSql = normalizeOwnedTableSql(
+    CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA.slice(
+      CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA.indexOf("CREATE INDEX"),
+    ),
+  );
+  if (
+    !indexSql?.sql ||
+    normalizeOwnedTableSql(indexSql.sql) !== expectedIndexSql
+  ) {
+    throw new Error("Public custom ERC-20 index SQL is missing or corrupt");
+  }
+
+  const rows = await database.getAllAsync<CustomErc20DefinitionRow>(
+    `SELECT chain_id, contract_address_key, contract_address, name, symbol,
+            decimals, metadata_trust, observation_source, total_supply_word,
+            config_fingerprint, evidence_fingerprint, anchor_number, anchor_hash,
+            observed_at, user_accepted_at, created_at, updated_at
+     FROM custom_erc20_definitions
+     ORDER BY chain_id ASC, contract_address_key ASC
+     LIMIT ${MAX_CUSTOM_ERC20_DEFINITIONS + 1}`,
+  );
+  if (rows.length > MAX_CUSTOM_ERC20_DEFINITIONS) {
+    throw new Error("Public custom ERC-20 capacity is corrupt");
+  }
+  const identities = new Set<string>();
+  for (const row of rows) {
+    const record = decodeStoredCustomErc20DefinitionRow(row);
+    const identity = `${record.observation.definition.chainId}:${record.observation.definition.contractAddress.toLowerCase()}`;
+    if (identities.has(identity)) {
+      throw new Error("Duplicate public custom ERC-20 identity");
+    }
+    identities.add(identity);
+  }
+}
+
+async function rejectPreexistingVaultDeletionIntent(database: SQLiteDatabase) {
+  const columns = await database.getAllAsync<{ readonly name: string }>(
+    "SELECT name FROM pragma_table_info('vaults')",
+  );
+  const expected = ["id", "kind", "created_at"];
+  if (
+    columns.length !== expected.length ||
+    expected.some((name, position) => columns[position]?.name !== name)
+  ) {
+    throw new Error(
+      "Pre-v6 public database contains unexpected vault deletion state",
+    );
+  }
+}
+
+interface VaultDeletionRow {
+  readonly id: string;
+  readonly kind: string;
+  readonly created_at: number;
+  readonly deletion_requested_at: number | null;
+}
+
+async function validateVaultDeletionPersistence(database: SQLiteDatabase) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('vaults')`,
+  );
+  const expected = [
+    ["id", "TEXT", 1, 1],
+    ["kind", "TEXT", 1, 0],
+    ["created_at", "INTEGER", 1, 0],
+    ["deletion_requested_at", "INTEGER", 0, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error("Public vault deletion schema is missing or corrupt");
+  }
+
+  const sql = await tableSql(database, "vaults");
+  if (
+    !sql.includes("deletion_requested_at integer") ||
+    !sql.includes(
+      "check (deletion_requested_at is null or deletion_requested_at > 0)",
+    )
+  ) {
+    throw new Error(
+      "Public vault deletion constraint schema is missing or corrupt",
+    );
+  }
+
+  const rows = await database.getAllAsync<VaultDeletionRow>(
+    `SELECT id, kind, created_at, deletion_requested_at
+     FROM vaults ORDER BY id ASC`,
+  );
+  for (const row of rows) validateVaultDeletionRow(row);
+}
+
+function validateVaultDeletionRow(row: VaultDeletionRow) {
+  if (!/^[0-9a-f]{32}$/.test(row.id)) {
+    throw new Error("Invalid persisted vault identifier");
+  }
+  if (row.kind !== "seed" && row.kind !== "private-key") {
+    throw new Error("Invalid persisted vault kind");
+  }
+  if (!Number.isSafeInteger(row.created_at) || row.created_at <= 0) {
+    throw new Error("Invalid persisted vault creation time");
+  }
+  if (
+    row.deletion_requested_at !== null &&
+    (!Number.isSafeInteger(row.deletion_requested_at) ||
+      row.deletion_requested_at <= 0)
+  ) {
+    throw new Error("Invalid persisted vault deletion time");
+  }
+}
+
+async function validateAccountPersistence(database: SQLiteDatabase) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    'SELECT name, type, "notnull" AS "notnull", pk FROM pragma_table_info(\'accounts\')',
+  );
+  const expected = [
+    ["id", "TEXT", 1, 1],
+    ["type", "TEXT", 1, 0],
+    ["address", "TEXT", 1, 0],
+    ["vault_id", "TEXT", 0, 0],
+    ["derivation_path", "TEXT", 0, 0],
+    ["created_at", "INTEGER", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], index) => {
+      const column = columns[index];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  )
+    throw new Error("Public accounts schema is missing or corrupt");
+  const foreignKeys = await database.getAllAsync<{
+    readonly id: number;
+    readonly seq: number;
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    'SELECT id, seq, "table" AS "table", "from" AS "from", "to" AS "to", on_delete FROM pragma_foreign_key_list(\'accounts\')',
+  );
+  const vaultKey = foreignKeys
+    .filter((key) => key.table === "vaults" && key.on_delete === "CASCADE")
+    .sort((left, right) => left.seq - right.seq);
+  if (
+    vaultKey.length !== 2 ||
+    vaultKey[0]?.from !== "vault_id" ||
+    vaultKey[0]?.to !== "id" ||
+    vaultKey[1]?.from !== "type" ||
+    vaultKey[1]?.to !== "kind"
+  ) {
+    throw new Error(
+      "Public accounts vault foreign-key schema is missing or corrupt",
+    );
+  }
+  const sql = await tableSql(database, "accounts");
+  if (
+    !sql.includes("check (type in ('watch', 'seed', 'private-key'))") ||
+    !sql.includes(
+      "type = 'watch' and vault_id is null and derivation_path is null",
+    ) ||
+    !sql.includes(
+      "type = 'seed' and vault_id is not null and derivation_path is not null",
+    ) ||
+    !sql.includes(
+      "type = 'private-key' and vault_id is not null and derivation_path is null",
+    )
+  ) {
+    throw new Error("Public accounts constraint schema is missing or corrupt");
+  }
+  const indexes = await database.getAllAsync<{
+    readonly name: string;
+    readonly unique: number;
+    readonly partial: number;
+  }>(
+    'SELECT name, "unique" AS "unique", partial FROM pragma_index_list(\'accounts\')',
+  );
+  const keys = await Promise.all(
+    indexes
+      .filter((index) => index.unique === 1)
+      .map(async (index) => {
+        const parts = await database.getAllAsync<{ readonly name: string }>(
+          "SELECT name FROM pragma_index_info($index)",
+          { $index: index.name },
+        );
+        return `${index.partial}:${parts.map((part) => part.name).join(",")}`;
+      }),
+  );
+  if (
+    !keys.includes("1:vault_id,derivation_path") ||
+    !keys.includes("1:vault_id")
+  ) {
+    throw new Error(
+      "Public account signer uniqueness schema is missing or corrupt",
+    );
+  }
+}
+
+async function rejectPreexistingAccountSettings(database: SQLiteDatabase) {
+  const object = await database.getFirstAsync<{
+    readonly name: string;
+  }>(
+    `SELECT name FROM (
+       SELECT name FROM sqlite_master
+       UNION ALL
+       SELECT name FROM sqlite_temp_master
+     )
+     WHERE name = 'account_settings' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (object) {
+    throw new Error(
+      "Pre-v10 public database contains unexpected account selection state",
+    );
+  }
+}
+
+async function backfillSelectedAccount(database: SQLiteDatabase) {
+  await database.runAsync(
+    `INSERT INTO account_settings (singleton, selected_account_id)
+     VALUES (
+       1,
+       (
+         SELECT accounts.id
+         FROM accounts
+         LEFT JOIN vaults ON vaults.id = accounts.vault_id
+         WHERE accounts.type = 'watch'
+            OR (
+              accounts.type IN ('seed', 'private-key')
+              AND vaults.id IS NOT NULL
+              AND vaults.kind = accounts.type
+              AND vaults.deletion_requested_at IS NULL
+            )
+         ORDER BY
+           CASE WHEN accounts.type = 'watch' THEN 0 ELSE 1 END ASC,
+           accounts.created_at ASC,
+           accounts.id ASC
+         LIMIT 1
+       )
+     )`,
+  );
+}
+
+interface AccountSettingsRow {
+  readonly singleton: number;
+  readonly selected_account_id: string | null;
+}
+
+async function validateAccountSettingsPersistence(database: SQLiteDatabase) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('account_settings')`,
+  );
+  const expected = [
+    ["singleton", "INTEGER", 1, 1],
+    ["selected_account_id", "TEXT", 0, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error("Public account settings schema is missing or corrupt");
+  }
+
+  const sql = await tableSql(database, "account_settings");
+  if (sql !== normalizeOwnedTableSql(CREATE_ACCOUNT_SETTINGS_SCHEMA)) {
+    throw new Error(
+      "Public account settings constraints are missing or corrupt",
+    );
+  }
+
+  const foreignKeys = await database.getAllAsync<{
+    readonly id: number;
+    readonly seq: number;
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_update: string;
+    readonly on_delete: string;
+    readonly match: string;
+  }>(
+    `SELECT id, seq, "table" AS "table", "from" AS "from", "to" AS "to",
+            on_update, on_delete, "match" AS "match"
+     FROM pragma_foreign_key_list('account_settings')`,
+  );
+  const foreignKey = foreignKeys[0];
+  if (
+    foreignKeys.length !== 1 ||
+    foreignKey?.id !== 0 ||
+    foreignKey.seq !== 0 ||
+    foreignKey.table !== "accounts" ||
+    foreignKey.from !== "selected_account_id" ||
+    foreignKey.to !== "id" ||
+    foreignKey.on_update !== "NO ACTION" ||
+    foreignKey.on_delete !== "RESTRICT" ||
+    foreignKey.match !== "NONE"
+  ) {
+    throw new Error(
+      "Public account settings foreign-key schema is missing or corrupt",
+    );
+  }
+
+  const indexes = await database.getAllAsync<{ readonly name: string }>(
+    "SELECT name FROM pragma_index_list('account_settings')",
+  );
+  if (indexes.length !== 0) {
+    throw new Error("Public account settings indexes are not permitted");
+  }
+
+  const trigger = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger'
+       UNION ALL
+       SELECT name, tbl_name FROM sqlite_temp_master WHERE type = 'trigger'
+     )
+     WHERE tbl_name = 'account_settings' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (trigger) {
+    throw new Error("Public account settings triggers are not permitted");
+  }
+
+  const settings = await database.getAllAsync<AccountSettingsRow>(
+    "SELECT singleton, selected_account_id FROM account_settings",
+  );
+  if (settings.length !== 1 || settings[0]?.singleton !== 1) {
+    throw new Error("Public selected-account setting is missing or corrupt");
+  }
+
+  const liveAccounts = await database.getAllAsync<{ readonly id: string }>(
+    `SELECT accounts.id
+     FROM accounts
+     LEFT JOIN vaults ON vaults.id = accounts.vault_id
+     WHERE accounts.type = 'watch'
+        OR (
+          accounts.type IN ('seed', 'private-key')
+          AND vaults.id IS NOT NULL
+          AND vaults.kind = accounts.type
+          AND vaults.deletion_requested_at IS NULL
+        )
+     ORDER BY
+       CASE WHEN accounts.type = 'watch' THEN 0 ELSE 1 END ASC,
+       accounts.created_at ASC,
+       accounts.id ASC`,
+  );
+  const selectedId = settings[0].selected_account_id;
+  if (
+    (liveAccounts.length === 0 && selectedId !== null) ||
+    (liveAccounts.length !== 0 &&
+      (selectedId === null ||
+        !liveAccounts.some((account) => account.id === selectedId)))
+  ) {
+    throw new Error("Public selected-account state is missing or corrupt");
+  }
 }

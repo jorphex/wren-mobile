@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { describe, test } from "node:test";
+
+import type { SQLiteDatabase } from "expo-sqlite";
+
+import { createContact, MAX_CONTACTS } from "../../domain/contact";
+import {
+  deleteContact,
+  insertContact,
+  listContacts,
+  updateContactMetadata,
+} from "./contacts";
+import { migratePublicDatabase } from "./migrations";
+
+function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
+  const adapter = {
+    async execAsync(sql: string) {
+      database.exec(sql);
+    },
+    async runAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.run()
+        : statement.run(parameters as Record<string, string | number | null>);
+    },
+    async getFirstAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.get()
+        : statement.get(parameters as Record<string, string | number | null>);
+    },
+    async getAllAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.all()
+        : statement.all(parameters as Record<string, string | number | null>);
+    },
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      database.exec("BEGIN EXCLUSIVE");
+      try {
+        await operation(adapter as unknown as SQLiteDatabase);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return adapter as unknown as SQLiteDatabase;
+}
+
+function contact(
+  value: number,
+  label: string,
+  options: { readonly note?: string; readonly updatedAt?: number } = {},
+) {
+  const hex = value.toString(16);
+  return createContact({
+    id: `contact:${hex.padStart(32, "0")}`,
+    label,
+    address: `0x${hex.padStart(40, "0")}`,
+    ...(options.note === undefined ? {} : { note: options.note }),
+    createdAt: 1_000,
+    updatedAt: options.updatedAt ?? 1_000,
+  });
+}
+
+describe("SQLite contact repository", () => {
+  test("creates, reads, and deterministically sorts exact contacts", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const beta = contact(2, "beta", { note: "Known from work" });
+    const alpha = contact(1, "Alpha");
+
+    assert.deepEqual(await insertContact(adapter, beta), beta);
+    assert.deepEqual(await insertContact(adapter, alpha), alpha);
+    const contacts = await listContacts(adapter);
+
+    assert.ok(Object.isFrozen(contacts));
+    assert.deepEqual(contacts, [alpha, beta]);
+    assert.equal(
+      database.prepare("SELECT note FROM contacts WHERE id = ?").get(alpha.id)
+        ?.note,
+      null,
+    );
+    database.close();
+  });
+
+  test("updates metadata while preserving identity, address, and creation time", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const original = contact(1, "Alice", { note: "Old note" });
+    await insertContact(adapter, original);
+
+    const updated = await updateContactMetadata(adapter, original.id, {
+      label: "Alice Cooper",
+      note: undefined,
+      expectedUpdatedAt: 1_000,
+      updatedAt: 2_000,
+    });
+
+    assert.deepEqual(updated, {
+      id: original.id,
+      label: "Alice Cooper",
+      address: original.address,
+      createdAt: original.createdAt,
+      updatedAt: 2_000,
+    });
+    assert.equal(
+      database
+        .prepare("SELECT note FROM contacts WHERE id = ?")
+        .get(original.id)?.note,
+      null,
+    );
+    await assert.rejects(() =>
+      updateContactMetadata(adapter, original.id, {
+        label: "Alice Cooper",
+        expectedUpdatedAt: 2_000,
+        updatedAt: 2_000,
+      }),
+    );
+    database.close();
+  });
+
+  test("rejects duplicate identities, addresses, and case-insensitive labels", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const alice = contact(1, "Ålice");
+    await insertContact(adapter, alice);
+
+    await assert.rejects(() => insertContact(adapter, alice));
+    await assert.rejects(() =>
+      insertContact(
+        adapter,
+        createContact({
+          ...contact(2, "Bob"),
+          address: alice.address.toLowerCase(),
+        }),
+      ),
+    );
+    await assert.rejects(() => insertContact(adapter, contact(3, "åLICE")));
+    await insertContact(adapter, contact(4, "Bob"));
+    await assert.rejects(() =>
+      updateContactMetadata(adapter, alice.id, {
+        label: "bob",
+        expectedUpdatedAt: 1_000,
+        updatedAt: 2_000,
+      }),
+    );
+    assert.deepEqual(
+      (await listContacts(adapter)).map((entry) => entry.label),
+      ["Bob", "Ålice"],
+    );
+    database.close();
+  });
+
+  test("rejects stale editors without overwriting the newer contact", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const alice = contact(1, "Alice");
+    await insertContact(adapter, alice);
+
+    await updateContactMetadata(adapter, alice.id, {
+      label: "Alice One",
+      expectedUpdatedAt: alice.updatedAt,
+      updatedAt: alice.updatedAt + 1,
+    });
+    await assert.rejects(
+      () =>
+        updateContactMetadata(adapter, alice.id, {
+          label: "Alice Two",
+          expectedUpdatedAt: alice.updatedAt,
+          updatedAt: alice.updatedAt + 2,
+        }),
+      /changed since/i,
+    );
+    assert.equal((await listContacts(adapter))[0]?.label, "Alice One");
+    database.close();
+  });
+
+  test("deletes only an exact existing contact identity", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const alice = contact(1, "Alice");
+    await insertContact(adapter, alice);
+
+    await assert.rejects(() =>
+      deleteContact(adapter, "contact:00000000000000000000000000000002"),
+    );
+    const updated = await updateContactMetadata(adapter, alice.id, {
+      label: "Alice updated",
+      expectedUpdatedAt: alice.updatedAt,
+      updatedAt: alice.updatedAt + 1,
+    });
+    await assert.rejects(() =>
+      deleteContact(adapter, alice.id, alice.updatedAt),
+    );
+    await deleteContact(adapter, updated.id, updated.updatedAt);
+    assert.deepEqual(await listContacts(adapter), []);
+    await assert.rejects(() => deleteContact(adapter, alice.id));
+    database.close();
+  });
+
+  test("fails closed on corrupt rows before reads or writes", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const alice = contact(1, "Alice");
+    await insertContact(adapter, alice);
+    database.exec(`
+      PRAGMA ignore_check_constraints = ON;
+      UPDATE contacts SET label = ' Alice ' WHERE id = '${alice.id}';
+      PRAGMA ignore_check_constraints = OFF;
+    `);
+
+    await assert.rejects(() => listContacts(adapter));
+    await assert.rejects(() => insertContact(adapter, contact(2, "Bob")));
+    assert.equal(
+      database.prepare("SELECT count(*) AS count FROM contacts").get()?.count,
+      1,
+    );
+    database.close();
+  });
+
+  test("enforces the 1,000-contact capacity before inserting", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const statement = database.prepare(
+      `INSERT INTO contacts (id, label, address, note, created_at, updated_at)
+       VALUES (?, ?, ?, NULL, 1000, 1000)`,
+    );
+    for (let value = 1; value <= MAX_CONTACTS; value += 1) {
+      const entry = contact(
+        value,
+        `Contact ${value.toString().padStart(4, "0")}`,
+      );
+      statement.run(entry.id, entry.label, entry.address);
+    }
+
+    await assert.rejects(
+      () => insertContact(adapter, contact(MAX_CONTACTS + 1, "Overflow")),
+      /capacity/i,
+    );
+    assert.equal((await listContacts(adapter)).length, MAX_CONTACTS);
+    database.close();
+  });
+});

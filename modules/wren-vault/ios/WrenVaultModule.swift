@@ -1,0 +1,989 @@
+import ExpoModulesCore
+import Foundation
+
+private enum WrenVaultModuleError: Error {
+  case unavailable
+  case reconciliationFailed
+  case invalidReconciliationInput
+}
+
+/// Monotonic publication authority for native reconciliation caches. Every
+/// attempt owns one epoch; lifecycle and explicit-lock boundaries revoke all
+/// earlier epochs before native storage is touched.
+struct IOSReconciliationEpochState {
+  private(set) var epoch: UInt64 = 0
+  private(set) var isLifecycleActive = true
+  private(set) var isExplicitLockInProgress = false
+
+  mutating func beginAttempt() -> UInt64? {
+    guard isLifecycleActive, !isExplicitLockInProgress else { return nil }
+    advanceEpoch()
+    return epoch
+  }
+
+  mutating func invalidate() {
+    advanceEpoch()
+  }
+
+  mutating func enterBackground() {
+    isLifecycleActive = false
+    invalidate()
+  }
+
+  mutating func enterForeground() {
+    isLifecycleActive = true
+  }
+
+  mutating func beginExplicitLock() {
+    isExplicitLockInProgress = true
+    invalidate()
+  }
+
+  mutating func finishExplicitLock() {
+    isExplicitLockInProgress = false
+  }
+
+  func mayPublish(epoch candidate: UInt64) -> Bool {
+    isLifecycleActive && !isExplicitLockInProgress && candidate == epoch
+  }
+
+  private mutating func advanceEpoch() {
+    precondition(epoch < .max, "reconciliation epoch exhausted")
+    epoch += 1
+  }
+}
+
+struct IOSAdmittedVaultRecord: Hashable, Sendable {
+  let vaultId: String
+  let accountType: String
+  let address: String
+  let derivationPath: String?
+
+  init?(record: [String: Any]) {
+    guard Set(record.keys) == Set(["vaultId", "accountType", "address", "derivationPath"]),
+      let vaultId = record["vaultId"] as? String,
+      IOSVaultCryptography.isValidVaultId(vaultId),
+      let accountType = record["accountType"] as? String,
+      accountType == "seed" || accountType == "private-key",
+      let address = record["address"] as? String,
+      Self.isCanonicalAddress(address)
+    else { return nil }
+
+    let derivationPath: String?
+    if accountType == "seed" {
+      guard let path = record["derivationPath"] as? String,
+        Self.isCanonicalDerivationPath(path)
+      else { return nil }
+      derivationPath = path
+    } else {
+      guard record["derivationPath"] is NSNull else { return nil }
+      derivationPath = nil
+    }
+    self.vaultId = vaultId
+    self.accountType = accountType
+    self.address = address
+    self.derivationPath = derivationPath
+  }
+
+  private static func isCanonicalAddress(_ value: String) -> Bool {
+    guard value.utf8.count == 42, value.hasPrefix("0x") else { return false }
+    return value.dropFirst(2).utf8.allSatisfy { byte in
+      (48...57).contains(byte) || (97...102).contains(byte)
+    }
+  }
+
+  private static func isCanonicalDerivationPath(_ value: String) -> Bool {
+    guard value.utf8.count <= 128, value.hasPrefix("m/") else { return false }
+    let segments = value.dropFirst(2).split(separator: "/", omittingEmptySubsequences: false)
+    guard !segments.isEmpty else { return false }
+    return segments.allSatisfy { segment in
+      var digits = segment
+      if digits.last == "'" { digits = digits.dropLast() }
+      guard !digits.isEmpty,
+        digits.utf8.allSatisfy({ (48...57).contains($0) }),
+        digits == "0" || digits.first != "0",
+        let index = UInt64(digits),
+        index <= 0x7fff_ffff
+      else { return false }
+      return true
+    }
+  }
+}
+
+struct IOSSelectedChainAuthority: Equatable, Sendable {
+  let chainId: String
+  let configFingerprint: String
+
+  init?(_ candidate: Any?) {
+    guard let value = candidate as? [String: Any],
+      Set(value.keys) == Set(["chainId", "configFingerprint"]),
+      let chainId = value["chainId"] as? String,
+      (8...85).contains(chainId.utf8.count),
+      chainId.range(of: "^eip155:[1-9][0-9]*$", options: .regularExpression) != nil,
+      let fingerprint = value["configFingerprint"] as? String,
+      fingerprint.utf8.count == 66,
+      fingerprint.range(of: "^0x[0-9a-f]{64}$", options: .regularExpression) != nil
+    else { return nil }
+    self.chainId = chainId
+    configFingerprint = fingerprint
+  }
+}
+
+struct IOSAdmittedVaultSnapshot {
+  let records: [IOSAdmittedVaultRecord]
+  let signers: Set<IOSAdmittedVaultRecord>
+  let selectedSigner: IOSAdmittedVaultRecord?
+  /// Vault kinds for operational signers only; deleting vaults have none.
+  let vaultTypes: [String: String]
+  let preservedVaultIds: Set<String>
+  let deletingVaultIds: Set<String>
+  let selectedChainAuthority: IOSSelectedChainAuthority
+
+  static func parse(_ candidate: [String: Any]) -> IOSAdmittedVaultSnapshot? {
+    guard Set(candidate.keys) == Set([
+      "operationalSigners",
+      "selectedSigner",
+      "preservedVaultIds",
+      "deletingVaultIds",
+      "selectedChainAuthority",
+    ]),
+      let candidates = candidate["operationalSigners"] as? [[String: Any]],
+      let preservedVaultIds = canonicalVaultIds(candidate["preservedVaultIds"]),
+      let deletingVaultIds = canonicalVaultIds(candidate["deletingVaultIds"]),
+      let selectedChainAuthority = IOSSelectedChainAuthority(candidate["selectedChainAuthority"]),
+      deletingVaultIds.isSubset(of: preservedVaultIds)
+    else { return nil }
+
+    var signers = Set<IOSAdmittedVaultRecord>()
+    var vaultTypes = [String: String]()
+    var addresses = Set<String>()
+    var paths = Set<String>()
+    for candidate in candidates {
+      guard let record = IOSAdmittedVaultRecord(record: candidate) else { return nil }
+      if let existingType = vaultTypes[record.vaultId] {
+        guard existingType == record.accountType,
+          record.accountType == "seed"
+        else { return nil }
+      } else {
+        vaultTypes[record.vaultId] = record.accountType
+      }
+      guard signers.insert(record).inserted,
+        addresses.insert("\(record.vaultId):\(record.address)").inserted
+      else { return nil }
+      if let path = record.derivationPath {
+        guard paths.insert("\(record.vaultId):\(path)").inserted else { return nil }
+      }
+    }
+    let signerVaultIds = Set(vaultTypes.keys)
+    let selectedSigner: IOSAdmittedVaultRecord?
+    if candidate["selectedSigner"] is NSNull {
+      selectedSigner = nil
+    } else {
+      guard let selectedRecord = candidate["selectedSigner"] as? [String: Any],
+        let parsedSelectedSigner = IOSAdmittedVaultRecord(record: selectedRecord),
+        signers.contains(parsedSelectedSigner)
+      else { return nil }
+      selectedSigner = parsedSelectedSigner
+    }
+    guard signerVaultIds.isSubset(of: preservedVaultIds),
+      deletingVaultIds.isDisjoint(with: signerVaultIds),
+      preservedVaultIds.subtracting(deletingVaultIds) == signerVaultIds
+    else { return nil }
+    let records = signers.sorted { left, right in
+      if left.vaultId != right.vaultId { return left.vaultId < right.vaultId }
+      let leftPath = left.derivationPath ?? ""
+      let rightPath = right.derivationPath ?? ""
+      if leftPath != rightPath { return leftPath < rightPath }
+      return left.address < right.address
+    }
+    return IOSAdmittedVaultSnapshot(
+      records: records,
+      signers: signers,
+      selectedSigner: selectedSigner,
+      vaultTypes: vaultTypes,
+      preservedVaultIds: preservedVaultIds,
+      deletingVaultIds: deletingVaultIds,
+      selectedChainAuthority: selectedChainAuthority
+    )
+  }
+
+  /// IDs cross the bridge in the sole canonical form: valid, unique, and
+  /// lexical-order sorted. Rejecting alternative spellings avoids a native
+  /// authority view that differs from the public reconciliation snapshot.
+  private static func canonicalVaultIds(_ value: Any?) -> Set<String>? {
+    guard let ids = value as? [String],
+      ids.allSatisfy(IOSVaultCryptography.isValidVaultId),
+      ids == ids.sorted(),
+      Set(ids).count == ids.count
+    else { return nil }
+    return Set(ids)
+  }
+
+  func containsSigner(
+    vaultId: String,
+    accountType: String,
+    address: String,
+    derivationPath: String?
+  ) -> Bool {
+    signers.contains(
+      IOSAdmittedVaultRecord(
+        vaultId: vaultId,
+        accountType: accountType,
+        address: address,
+        derivationPath: derivationPath
+      )
+    )
+  }
+}
+
+private extension IOSAdmittedVaultRecord {
+  init(vaultId: String, accountType: String, address: String, derivationPath: String?) {
+    self.vaultId = vaultId
+    self.accountType = accountType
+    self.address = address
+    self.derivationPath = derivationPath
+  }
+}
+
+private struct IOSNativeTransferAdmissionToken: Sendable {
+  let epoch: UInt64
+  let signer: IOSAdmittedVaultRecord
+  let pendingBackup: Bool
+}
+
+private struct IOSContractCallAdmissionToken: Sendable {
+  let epoch: UInt64
+  let signer: IOSAdmittedVaultRecord
+  let pendingBackup: Bool
+  let selectedChainAuthority: IOSSelectedChainAuthority
+}
+
+public class WrenVaultModule: Module {
+  /// Native flows remain unreachable until device qualification flips this
+  /// gate and the public status capability in the same reviewed change.
+  private static let secretFlowsEnabled = false
+  private static let signingFlowsEnabled = false
+  private static let nativeTransferSigningFlowsEnabled = false
+  // Pre-enable blocker: configured-RPC observations remain advisory and are not
+  // repeated by native code. Native independently derives the exact preflight
+  // fingerprint, and reconciliation binds the selected chain/config authority.
+  // Device qualification must also prove LocalAuthentication/passcode fallback does
+  // not require a resign; if it always does, design a source-identifiable,
+  // authentication-owned handshake before enablement. Do not exempt generic
+  // lifecycle notifications. Keep this false until an end-to-end review.
+  private static let contractCallSigningFlowsEnabled = false
+  private static let deleteAuthorizationTTL: TimeInterval = 60
+  private var coordinator: IOSVaultCoordinator?
+  private var backupMarkers: IOSVaultBackupMarkerStore?
+  private var secretFlow: IOSSecretFlowController?
+  private var signingFlow: IOSPersonalSignFlowController?
+  private var eip712SigningFlow: IOSEIP712V4FlowController?
+  private var nativeTransferSigningFlow: IOSNativeTransferFlowController?
+  private var contractCallSigningFlow: IOSContractCallFlowController?
+  private let recoverableVaultIdsMonitor = NSLock()
+  private var reconciliationEpoch = IOSReconciliationEpochState()
+  private var latestRecoverableVaultIds = Set<String>()
+  private var latestAdmittedVaultTypes = [String: String]()
+  private var latestAdmittedSigners = Set<IOSAdmittedVaultRecord>()
+  private var latestSelectedSigner: IOSAdmittedVaultRecord?
+  private var latestPendingBackupVaultIds = Set<String>()
+  private var latestDeletingVaultIds = Set<String>()
+  private var latestSelectedChainAuthority: IOSSelectedChainAuthority?
+  private var pendingDeleteAuthorization: PendingDeleteAuthorization?
+  private var deleteAuthorizationGeneration = 0
+
+  public func definition() -> ModuleDefinition {
+    Name("WrenVault")
+
+    OnCreate {
+      clearReconciliationCaches()
+      coordinator = try? IOSVaultCoordinator()
+      backupMarkers = try? IOSVaultBackupMarkerStore()
+    }
+
+    OnAppEntersBackground {
+      secretFlow?.interruptForSecurityFromModule()
+      signingFlow?.interruptForSecurityFromModule()
+      eip712SigningFlow?.interruptForSecurityFromModule()
+      nativeTransferSigningFlow?.interruptForSecurityFromModule()
+      contractCallSigningFlow?.interruptForSecurityFromModule()
+      enterBackgroundAndClearReconciliationCaches()
+      clearDeleteAuthorizations()
+      coordinator?.lock()
+    }
+
+    OnAppEntersForeground {
+      markReconciliationLifecycleActive()
+    }
+
+    OnDestroy {
+      secretFlow?.interruptForSecurityFromModule()
+      signingFlow?.interruptForSecurityFromModule()
+      eip712SigningFlow?.interruptForSecurityFromModule()
+      nativeTransferSigningFlow?.interruptForSecurityFromModule()
+      contractCallSigningFlow?.interruptForSecurityFromModule()
+      secretFlow = nil
+      signingFlow = nil
+      eip712SigningFlow = nil
+      nativeTransferSigningFlow = nil
+      contractCallSigningFlow = nil
+      enterBackgroundAndClearReconciliationCaches()
+      clearDeleteAuthorizations()
+      coordinator?.lock()
+      coordinator = nil
+      backupMarkers = nil
+    }
+
+    AsyncFunction("getStatusAsync") {
+      return [
+        "schemaVersion": 2,
+        "implementation": "foundation-core-canary",
+        "coreAbiVersion": Int(wren_core_abi_version()),
+        "coreSelfTestPassed": wren_core_self_test() == 1,
+        "locked": true,
+        "walletCount": 0,
+        "canStoreSecrets": false,
+        "canSign": false
+      ] as [String : Any]
+    }
+
+    AsyncFunction("lockAsync") {
+      secretFlow?.interruptForSecurityFromModule()
+      signingFlow?.interruptForSecurityFromModule()
+      eip712SigningFlow?.interruptForSecurityFromModule()
+      nativeTransferSigningFlow?.interruptForSecurityFromModule()
+      contractCallSigningFlow?.interruptForSecurityFromModule()
+      beginExplicitLockAndClearReconciliationCaches()
+      clearDeleteAuthorizations()
+      coordinator?.lock()
+      finishExplicitLock()
+    }
+
+    AsyncFunction("reconcileAsync") { (admittedSnapshot: [String: Any]) in
+      guard let snapshot = IOSAdmittedVaultSnapshot.parse(admittedSnapshot) else {
+        clearReconciliationCaches()
+        throw WrenVaultModuleError.invalidReconciliationInput
+      }
+      guard let reconciliationEpoch = beginReconciliationAttempt(),
+        let coordinator
+      else {
+        throw WrenVaultModuleError.unavailable
+      }
+      // The coordinator's legacy parameter name means “publicly admitted for
+      // inventory”; pass every preserved ID, including deletion retries.
+      switch coordinator.reconcile(admittedVaultIds: snapshot.preservedVaultIds) {
+      case .reconciled(let report):
+        let recoverableVaultIds = report.recoverableVaultIds.sorted()
+        var pendingBackupVaultIds = [String]()
+        for (vaultId, accountType) in snapshot.vaultTypes where accountType == "seed" {
+          if !(backupMarkers?.isVerified(vaultId: vaultId) ?? false) {
+            pendingBackupVaultIds.append(vaultId)
+          }
+        }
+        pendingBackupVaultIds.sort()
+        guard replaceReconciliationCaches(
+          recoverableVaultIds: Set(recoverableVaultIds),
+          admittedVaultTypes: snapshot.vaultTypes,
+          admittedSigners: snapshot.signers,
+          selectedSigner: snapshot.selectedSigner,
+          pendingBackupVaultIds: Set(pendingBackupVaultIds),
+          deletingVaultIds: snapshot.deletingVaultIds,
+          selectedChainAuthority: snapshot.selectedChainAuthority,
+          forEpoch: reconciliationEpoch
+        ) else {
+          throw WrenVaultModuleError.reconciliationFailed
+        }
+        return [
+          "recoverableVaultIds": recoverableVaultIds,
+          "pendingBackupVaultIds": pendingBackupVaultIds,
+        ] as [String: Any]
+      case .failed:
+        throw WrenVaultModuleError.reconciliationFailed
+      }
+    }
+
+    AsyncFunction("presentSecretFlowAsync") { (request: [String: Any], promise: Promise) in
+      guard Self.secretFlowsEnabled else {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Native wallet flows are not enabled in this build.")
+        return
+      }
+      guard let coordinator else {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Native wallet storage is unavailable.")
+        return
+      }
+      guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil
+      else {
+        promise.reject("E_SECRET_FLOW_BUSY", "A wallet security flow is already in progress.")
+        return
+      }
+      guard let parsedRequest = try? IOSSecretFlowRequest(record: request) else {
+        promise.reject("E_SECRET_FLOW_INVALID_REQUEST", "The wallet security request is invalid.")
+        return
+      }
+      if case .recoverInterrupted(let vaultId) = parsedRequest,
+        !isLatestRecoverableVaultId(vaultId)
+      {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Interrupted wallet setup is unavailable.")
+        return
+      }
+      if case .revealMnemonic(let vaultId) = parsedRequest,
+        latestAdmittedVaultType(for: vaultId) != "seed"
+      {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Recovery phrase access is unavailable.")
+        return
+      }
+      if case .revealPrivateKey(let vaultId) = parsedRequest,
+        latestAdmittedVaultType(for: vaultId) != "private-key"
+      {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Private key access is unavailable.")
+        return
+      }
+      if case .verifySeedBackup(let vaultId) = parsedRequest,
+        latestAdmittedVaultType(for: vaultId) != "seed" || !isLatestPendingBackupVaultId(vaultId)
+      {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Seed backup verification is unavailable.")
+        return
+      }
+      if case .verifySeedBackup = parsedRequest, backupMarkers == nil {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Seed backup verification is unavailable.")
+        return
+      }
+      if case .deleteVault(let vaultId) = parsedRequest,
+        !isLatestAdmittedVaultId(vaultId) && !isLatestDeletingVaultId(vaultId)
+      {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Vault deletion is unavailable.")
+        return
+      }
+      guard let viewController = appContext?.utilities?.currentViewController() else {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "A native presentation context is unavailable.")
+        return
+      }
+
+      let authorizationGeneration = currentDeleteAuthorizationGeneration()
+      let flow = IOSSecretFlowController(
+        coordinator: coordinator,
+        backupMarkers: backupMarkers,
+        request: parsedRequest
+      ) { [weak self] terminal in
+        self?.secretFlow = nil
+        switch terminal {
+        case .created(let vaultId, let accountType, let address, let derivationPath):
+          promise.resolve([
+            "outcome": "created",
+            "vaultId": vaultId,
+            "accountType": accountType,
+            "address": address,
+            "derivationPath": derivationPath ?? NSNull(),
+          ])
+        case .completed:
+          promise.resolve(["outcome": "completed"])
+        case .authorized(let vaultId):
+          guard retainDeleteAuthorization(vaultId, generation: authorizationGeneration) else {
+            promise.reject("E_SECRET_FLOW_INTERRUPTED", "Vault deletion authorization was interrupted.")
+            return
+          }
+          promise.resolve(["outcome": "authorized"])
+        case .cancelled:
+          promise.resolve(["outcome": "cancelled"])
+        case .rejected(let code):
+          promise.reject(code, "The wallet security flow did not complete.")
+        }
+      }
+      secretFlow = flow
+      flow.present(from: viewController)
+    }.runOnQueue(.main)
+
+    AsyncFunction("deleteAuthorizedVaultAsync") { (vaultId: String, promise: Promise) in
+      // This stays behind the same disabled capability gate as every other
+      // secret-flow entry point. It is public-only: the bridge receives an ID,
+      // never a secret or an authentication token.
+      guard Self.secretFlowsEnabled else {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Native wallet flows are not enabled in this build.")
+        return
+      }
+      let authorizedVaultId = consumeDeleteAuthorization()
+      guard IOSVaultCryptography.isValidVaultId(vaultId),
+        authorizedVaultId == vaultId,
+        isLatestDeletingVaultId(vaultId),
+        let coordinator
+      else {
+        promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Vault deletion is unavailable.")
+        return
+      }
+      // From this point deletion is synchronous, coordinator-serialized, and
+      // intentionally noninterruptible so envelope-before-key cleanup finishes.
+      switch coordinator.deleteVault(vaultId: vaultId) {
+      case .deleted, .missing:
+        backupMarkers?.delete(vaultId: vaultId) // Non-authoritative best effort.
+        promise.resolve(["outcome": "completed"])
+      case .failed(let failure):
+        switch failure {
+        case .busy:
+          promise.reject("E_SECRET_FLOW_BUSY", "Vault deletion is busy.")
+        case .storage, .cleanupFailed:
+          promise.reject("E_SECRET_FLOW_STORAGE", "Vault deletion could not complete.")
+        case .cancelled, .crypto, .core:
+          promise.reject("E_SECRET_FLOW_FAILED", "Vault deletion could not complete.")
+        }
+      }
+    }.runOnQueue(.main)
+
+    AsyncFunction("presentSigningFlowAsync") { (request: [String: Any], promise: Promise) in
+      // This gate intentionally precedes parsing, storage access, and UIKit.
+      guard Self.signingFlowsEnabled else {
+        promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "Native signing flows are not enabled in this build.")
+        return
+      }
+      guard let coordinator else {
+        promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "Native signing is unavailable.")
+        return
+      }
+      guard signingFlow == nil, eip712SigningFlow == nil, nativeTransferSigningFlow == nil,
+        contractCallSigningFlow == nil,
+        secretFlow == nil
+      else {
+        promise.reject("E_SIGNING_FLOW_BUSY", "A wallet security flow is already in progress.")
+        return
+      }
+      guard let kind = request["kind"] as? String else {
+        promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid.")
+        return
+      }
+      if kind == "eip712V4" {
+        guard var parsedRequest = try? IOSEIP712V4Request(record: request),
+          let analysis = IOSEIP712V4Analyzer.analyze(typedData: parsedRequest.typedData, chainId: parsedRequest.chainId)
+        else {
+          promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid.")
+          return
+        }
+        guard isLatestSelectedSigner(vaultId: parsedRequest.vaultId, accountType: parsedRequest.accountType,
+          address: parsedRequest.address, derivationPath: parsedRequest.derivationPath) else {
+          parsedRequest.clearBuffers()
+          var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+          promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "The selected signing account is unavailable.")
+          return
+        }
+        guard let viewController = appContext?.utilities?.currentViewController() else {
+          parsedRequest.clearBuffers()
+          var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+          promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "A native presentation context is unavailable.")
+          return
+        }
+        let flow = IOSEIP712V4FlowController(coordinator: coordinator, request: parsedRequest, analysis: analysis) { [weak self] terminal in
+          self?.eip712SigningFlow = nil
+          switch terminal {
+          case .signed(let identity, let signature): promise.resolve(["outcome": "signed", "identity": identity, "signature": signature])
+          case .rejected(let identity): promise.resolve(["outcome": "rejected", "identity": identity])
+          case .expired(let identity): promise.resolve(["outcome": "expired", "identity": identity])
+          case .interrupted(let identity): promise.resolve(["outcome": "interrupted", "identity": identity])
+          case .failed(let code): promise.reject(code, "The signing flow did not complete.")
+          }
+        }
+        parsedRequest.clearBuffers()
+        var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+        eip712SigningFlow = flow
+        flow.present(from: viewController)
+        return
+      }
+      guard kind == "personalSign", var parsedRequest = try? IOSPersonalSignRequest(record: request) else {
+        promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "The signing request is invalid.")
+        return
+      }
+      guard isLatestSelectedSigner(vaultId: parsedRequest.vaultId, accountType: parsedRequest.accountType,
+        address: parsedRequest.address, derivationPath: parsedRequest.derivationPath) else {
+        parsedRequest.clearBuffers(); promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "The selected signing account is unavailable."); return
+      }
+      guard let viewController = appContext?.utilities?.currentViewController() else {
+        parsedRequest.clearBuffers(); promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "A native presentation context is unavailable."); return
+      }
+      let flow = IOSPersonalSignFlowController(coordinator: coordinator, request: parsedRequest) { [weak self] terminal in
+        self?.signingFlow = nil
+        switch terminal {
+        case .signed(let identity, let signature): promise.resolve(["outcome": "signed", "identity": identity, "signature": signature])
+        case .rejected(let identity): promise.resolve(["outcome": "rejected", "identity": identity])
+        case .expired(let identity): promise.resolve(["outcome": "expired", "identity": identity])
+        case .interrupted(let identity): promise.resolve(["outcome": "interrupted", "identity": identity])
+        case .failed(let code): promise.reject(code, "The signing flow did not complete.")
+        }
+      }
+      parsedRequest.clearBuffers(); signingFlow = flow; flow.present(from: viewController)
+    }.runOnQueue(.main)
+
+    AsyncFunction("presentNativeTransferSigningFlowAsync") { (request: [String: Any], promise: Promise) in
+      // A distinct dormant capability gate precedes parsing, reconciliation
+      // cache access, Rust, authentication, and UIKit.
+      guard Self.nativeTransferSigningFlowsEnabled else {
+        promise.reject("E_NATIVE_TRANSFER_FLOW_UNAVAILABLE", "Native transfer signing is not enabled in this build.")
+        return
+      }
+      guard let coordinator else {
+        promise.reject("E_NATIVE_TRANSFER_FLOW_UNAVAILABLE", "Native transfer signing is unavailable.")
+        return
+      }
+      guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil
+      else {
+        promise.reject("E_NATIVE_TRANSFER_FLOW_BUSY", "A wallet security flow is already in progress.")
+        return
+      }
+      guard var parsed = IOSNativeTransferRequestParser.parse(request) else {
+        promise.reject("E_NATIVE_TRANSFER_FLOW_INVALID_REQUEST", "The transfer request is invalid.")
+        return
+      }
+      guard let admission = nativeTransferAdmission(for: parsed) else {
+        parsed.clearBuffers()
+        promise.reject("E_NATIVE_TRANSFER_FLOW_UNAVAILABLE", "The selected signing account is unavailable.")
+        return
+      }
+      guard let analysis = IOSNativeTransferAnalyzer.analyze(parsed),
+        let review = IOSNativeTransferReviewPolicy.review(
+          request: parsed, analysis: analysis, pendingBackup: admission.pendingBackup
+        )
+      else {
+        parsed.clearBuffers()
+        promise.reject("E_NATIVE_TRANSFER_FLOW_INVALID_REQUEST", "The transfer request is invalid.")
+        return
+      }
+      guard let viewController = appContext?.utilities?.currentViewController() else {
+        parsed.clearBuffers()
+        var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+        promise.reject("E_NATIVE_TRANSFER_FLOW_UNAVAILABLE", "A native presentation context is unavailable.")
+        return
+      }
+      let flow = IOSNativeTransferFlowController(
+        coordinator: coordinator, request: parsed, analysis: analysis, review: review,
+        admissionValidation: { [weak self] candidate in
+          self?.nativeTransferAdmissionIsCurrent(admission, for: candidate) == true
+        }
+      ) { [weak self] terminal in
+        self?.nativeTransferSigningFlow = nil
+        switch terminal {
+        case .signed(let identity, let rawTransaction):
+          promise.resolve(["outcome": "signed", "identity": identity, "rawTransaction": rawTransaction])
+        case .rejected(let identity): promise.resolve(["outcome": "rejected", "identity": identity])
+        case .expired(let identity): promise.resolve(["outcome": "expired", "identity": identity])
+        case .interrupted(let identity): promise.resolve(["outcome": "interrupted", "identity": identity])
+        case .failed(let code): promise.reject(code, "The native transfer signing flow did not complete.")
+        }
+      }
+      parsed.clearBuffers()
+      var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+      nativeTransferSigningFlow = flow
+      flow.present(from: viewController)
+    }.runOnQueue(.main)
+
+    AsyncFunction("presentContractCallSigningFlowAsync") { (request: [String: Any], promise: Promise) in
+      // Separate dormant capability: no parsing, reconciliation-cache read,
+      // Rust call, authentication, or UIKit work is reachable before this gate.
+      guard Self.contractCallSigningFlowsEnabled else {
+        promise.reject("E_CONTRACT_CALL_FLOW_UNAVAILABLE", "Contract-call signing is not enabled in this build.")
+        return
+      }
+      guard let coordinator else {
+        promise.reject("E_CONTRACT_CALL_FLOW_UNAVAILABLE", "Contract-call signing is unavailable.")
+        return
+      }
+      guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil
+      else {
+        promise.reject("E_CONTRACT_CALL_FLOW_BUSY", "A wallet security flow is already in progress.")
+        return
+      }
+      guard var parsed = IOSContractCallRequestParser.parse(request) else {
+        promise.reject("E_CONTRACT_CALL_FLOW_INVALID_REQUEST", "The contract-call request is invalid.")
+        return
+      }
+      if IOSContractCallRequestParser.currentTimeMs >= parsed.evidenceExpiresAtMs {
+        let identity = parsed.operationId
+        parsed.clearBuffers()
+        promise.resolve(["outcome": "expired", "identity": identity])
+        return
+      }
+      guard let admission = contractCallAdmission(for: parsed) else {
+        parsed.clearBuffers()
+        promise.reject("E_CONTRACT_CALL_FLOW_UNAVAILABLE", "The selected signing account is unavailable.")
+        return
+      }
+      guard let analysis = IOSContractCallAnalyzer.analyze(parsed),
+        let review = IOSContractCallReviewPolicy.review(
+          request: parsed, analysis: analysis, pendingBackup: admission.pendingBackup
+        )
+      else {
+        parsed.clearBuffers()
+        promise.reject("E_CONTRACT_CALL_FLOW_INVALID_REQUEST", "The contract-call request is invalid.")
+        return
+      }
+      guard let viewController = appContext?.utilities?.currentViewController() else {
+        parsed.clearBuffers(); var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+        promise.reject("E_CONTRACT_CALL_FLOW_UNAVAILABLE", "A native presentation context is unavailable.")
+        return
+      }
+      let flow = IOSContractCallFlowController(
+        coordinator: coordinator, request: parsed, analysis: analysis, review: review,
+        admissionValidation: { [weak self] candidate in
+          self?.contractCallAdmissionIsCurrent(admission, for: candidate) == true
+        }
+      ) { [weak self] terminal in
+        self?.contractCallSigningFlow = nil
+        switch terminal {
+        case .signed(let identity, let rawTransaction):
+          promise.resolve(["outcome": "signed", "identity": identity, "rawTransaction": rawTransaction])
+        case .rejected(let identity): promise.resolve(["outcome": "rejected", "identity": identity])
+        case .expired(let identity): promise.resolve(["outcome": "expired", "identity": identity])
+        case .interrupted(let identity): promise.resolve(["outcome": "interrupted", "identity": identity])
+        case .failed(let code): promise.reject(code, "The contract-call signing flow did not complete.")
+        }
+      }
+      parsed.clearBuffers(); var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+      contractCallSigningFlow = flow; flow.present(from: viewController)
+    }.runOnQueue(.main)
+  }
+
+  @discardableResult
+  private func replaceReconciliationCaches(
+    recoverableVaultIds: Set<String>,
+    admittedVaultTypes: [String: String],
+    admittedSigners: Set<IOSAdmittedVaultRecord>,
+    selectedSigner: IOSAdmittedVaultRecord?,
+    pendingBackupVaultIds: Set<String>,
+    deletingVaultIds: Set<String>,
+    selectedChainAuthority: IOSSelectedChainAuthority,
+    forEpoch epoch: UInt64
+  ) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    guard reconciliationEpoch.mayPublish(epoch: epoch) else { return false }
+    latestRecoverableVaultIds = recoverableVaultIds
+    latestAdmittedVaultTypes = admittedVaultTypes
+    latestAdmittedSigners = admittedSigners
+    latestSelectedSigner = selectedSigner
+    latestPendingBackupVaultIds = pendingBackupVaultIds
+    latestDeletingVaultIds = deletingVaultIds
+    latestSelectedChainAuthority = selectedChainAuthority
+    return true
+  }
+
+  private func clearReconciliationCaches() {
+    recoverableVaultIdsMonitor.lock()
+    reconciliationEpoch.invalidate()
+    clearReconciliationCachesLocked()
+    recoverableVaultIdsMonitor.unlock()
+  }
+
+  private func beginReconciliationAttempt() -> UInt64? {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    guard let epoch = reconciliationEpoch.beginAttempt() else { return nil }
+    // Clear signer authority while native inventory is changing, but retain a
+    // fresh phase-one delete authorization for the active -> deleting snapshot.
+    clearReconciliationCachesLocked()
+    return epoch
+  }
+
+  private func enterBackgroundAndClearReconciliationCaches() {
+    recoverableVaultIdsMonitor.lock()
+    reconciliationEpoch.enterBackground()
+    clearReconciliationCachesLocked()
+    recoverableVaultIdsMonitor.unlock()
+  }
+
+  private func markReconciliationLifecycleActive() {
+    recoverableVaultIdsMonitor.lock()
+    reconciliationEpoch.enterForeground()
+    recoverableVaultIdsMonitor.unlock()
+  }
+
+  private func beginExplicitLockAndClearReconciliationCaches() {
+    recoverableVaultIdsMonitor.lock()
+    reconciliationEpoch.beginExplicitLock()
+    clearReconciliationCachesLocked()
+    recoverableVaultIdsMonitor.unlock()
+  }
+
+  private func finishExplicitLock() {
+    recoverableVaultIdsMonitor.lock()
+    reconciliationEpoch.finishExplicitLock()
+    recoverableVaultIdsMonitor.unlock()
+  }
+
+  private func clearReconciliationCachesLocked() {
+    latestRecoverableVaultIds = []
+    latestAdmittedVaultTypes = [:]
+    latestAdmittedSigners = []
+    latestSelectedSigner = nil
+    latestPendingBackupVaultIds = []
+    latestDeletingVaultIds = []
+    latestSelectedChainAuthority = nil
+  }
+
+  private func isLatestRecoverableVaultId(_ vaultId: String) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return latestRecoverableVaultIds.contains(vaultId)
+  }
+
+  private func latestAdmittedVaultType(for vaultId: String) -> String? {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return latestAdmittedVaultTypes[vaultId]
+  }
+
+  private func isLatestAdmittedVaultId(_ vaultId: String) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return latestAdmittedVaultTypes[vaultId] != nil
+  }
+
+  private func isLatestDeletingVaultId(_ vaultId: String) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return latestDeletingVaultIds.contains(vaultId)
+  }
+
+  private func currentDeleteAuthorizationGeneration() -> Int {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return deleteAuthorizationGeneration
+  }
+
+  private func retainDeleteAuthorization(_ vaultId: String, generation: Int) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    guard generation == deleteAuthorizationGeneration else { return false }
+    pendingDeleteAuthorization = PendingDeleteAuthorization(
+      vaultId: vaultId,
+      authorizedAt: Date()
+    )
+    return true
+  }
+
+  /// A device-owner authentication is native-only, exact-vault, one-use, and
+  /// wiped on lifecycle/lock. It is never represented by a JavaScript token.
+  private func consumeDeleteAuthorization() -> String? {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    let authorization = pendingDeleteAuthorization
+    pendingDeleteAuthorization = nil
+    guard let authorization,
+      Date().timeIntervalSince(authorization.authorizedAt) >= 0,
+      Date().timeIntervalSince(authorization.authorizedAt) <= Self.deleteAuthorizationTTL
+    else { return nil }
+    return authorization.vaultId
+  }
+
+  private func clearDeleteAuthorizations() {
+    recoverableVaultIdsMonitor.lock()
+    deleteAuthorizationGeneration &+= 1
+    pendingDeleteAuthorization = nil
+    recoverableVaultIdsMonitor.unlock()
+  }
+
+  private struct PendingDeleteAuthorization {
+    let vaultId: String
+    let authorizedAt: Date
+  }
+
+  private func isLatestSelectedSigner(
+    vaultId: String,
+    accountType: String,
+    address: String,
+    derivationPath: String?
+  ) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return latestSelectedSigner == IOSAdmittedVaultRecord(
+        vaultId: vaultId,
+        accountType: accountType,
+        address: address,
+        derivationPath: derivationPath
+      )
+  }
+
+  private func isLatestPendingBackupVaultId(_ vaultId: String) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return latestPendingBackupVaultIds.contains(vaultId)
+  }
+
+  /// Returns the pending-backup warning state from the same lock acquisition
+  /// that admits the exact signer tuple, so UI cannot combine two cache epochs.
+  private func nativeTransferAdmission(
+    for request: IOSNativeTransferRequest
+  ) -> IOSNativeTransferAdmissionToken? {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    let signer = IOSAdmittedVaultRecord(
+      vaultId: request.signer.vaultId,
+      accountType: request.signer.accountType,
+      address: request.signer.address.lowercased(),
+      derivationPath: request.signer.derivationPath
+    )
+    guard latestSelectedSigner == signer else { return nil }
+    return IOSNativeTransferAdmissionToken(
+      epoch: reconciliationEpoch.epoch,
+      signer: signer,
+      pendingBackup: latestPendingBackupVaultIds.contains(request.signer.vaultId)
+    )
+  }
+
+  private func nativeTransferAdmissionIsCurrent(
+    _ token: IOSNativeTransferAdmissionToken,
+    for request: IOSNativeTransferRequest
+  ) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    let candidate = IOSAdmittedVaultRecord(
+      vaultId: request.signer.vaultId,
+      accountType: request.signer.accountType,
+      address: request.signer.address.lowercased(),
+      derivationPath: request.signer.derivationPath
+    )
+    return candidate == token.signer &&
+      reconciliationEpoch.mayPublish(epoch: token.epoch) &&
+      latestSelectedSigner == token.signer &&
+      latestPendingBackupVaultIds.contains(request.signer.vaultId) == token.pendingBackup
+  }
+
+  private func contractCallAdmission(
+    for request: IOSContractCallRequest
+  ) -> IOSContractCallAdmissionToken? {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    let signer = IOSAdmittedVaultRecord(
+      vaultId: request.signer.vaultId, accountType: request.signer.accountType,
+      address: request.signer.address.lowercased(), derivationPath: request.signer.derivationPath
+    )
+    let requestedAuthority = IOSSelectedChainAuthority([
+      "chainId": request.chain.id,
+      "configFingerprint": request.configFingerprint,
+    ])
+    guard latestSelectedSigner == signer,
+      let requestedAuthority,
+      requestedAuthority == latestSelectedChainAuthority
+    else { return nil }
+    return IOSContractCallAdmissionToken(
+      epoch: reconciliationEpoch.epoch, signer: signer,
+      pendingBackup: latestPendingBackupVaultIds.contains(request.signer.vaultId),
+      selectedChainAuthority: requestedAuthority
+    )
+  }
+
+  private func contractCallAdmissionIsCurrent(
+    _ token: IOSContractCallAdmissionToken,
+    for request: IOSContractCallRequest
+  ) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    let candidate = IOSAdmittedVaultRecord(
+      vaultId: request.signer.vaultId, accountType: request.signer.accountType,
+      address: request.signer.address.lowercased(), derivationPath: request.signer.derivationPath
+    )
+    return candidate == token.signer && reconciliationEpoch.mayPublish(epoch: token.epoch) &&
+      request.chain.id == token.selectedChainAuthority.chainId &&
+      request.configFingerprint == token.selectedChainAuthority.configFingerprint &&
+      latestSelectedSigner == token.signer &&
+      latestSelectedChainAuthority == token.selectedChainAuthority &&
+      latestPendingBackupVaultIds.contains(request.signer.vaultId) == token.pendingBackup
+  }
+}

@@ -1,0 +1,1218 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Core } from "@walletconnect/core";
+import {
+  formatJsonRpcError,
+  formatJsonRpcResult,
+  type JsonRpcResponse as WalletKitJsonRpcResponse,
+} from "@walletconnect/jsonrpc-utils";
+import { pino } from "@walletconnect/logger";
+import {
+  buildApprovedNamespaces,
+  getSdkError,
+  parseUri,
+} from "@walletconnect/utils";
+import { WalletKit, type WalletKitTypes } from "@reown/walletkit";
+import { keccak256, toUtf8Bytes } from "ethers";
+
+import type { Account, SecretAccount } from "../../domain/account";
+import {
+  MAX_EIP712_PAYLOAD_BYTES,
+  type Eip712Review,
+} from "../../domain/eip712";
+import {
+  MAX_PERSONAL_SIGN_MESSAGE_BYTES,
+  type PersonalSignReview,
+} from "../../domain/personalSign";
+import {
+  createSessionGrant,
+  EIP712_V4_METHOD,
+  PERSONAL_SIGN_METHOD,
+  supportedSessionMethods,
+  type IncomingSessionRequest,
+  type SupportedSessionMethod,
+} from "../../domain/walletConnect";
+import {
+  resolveWalletConnectRequest,
+  type WalletConnectRequestRuntime,
+} from "../../application/walletConnectRequests";
+import type {
+  NativeEip712V4SignResult,
+  NativePersonalSignResult,
+} from "../../ports/vault";
+import {
+  WalletConnectRequestJournal,
+  type JsonRpcResponse,
+  type WalletConnectRequestIdentity,
+} from "./requestJournal";
+import { WalletConnectRevocationStore } from "./revocationStore";
+
+const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
+const SUPPORTED_EVENTS = Object.freeze(["accountsChanged", "chainChanged"]);
+const TOPIC = /^[0-9a-f]{64}$/;
+const SYMMETRIC_KEY = /^[0-9a-f]{64}$/;
+const EIP155_NAMESPACE = /^eip155:[1-9][0-9]*$/;
+const EIP155_CHAIN = /^eip155:([1-9][0-9]*)$/;
+const MAX_EIP155_CHAIN_ID = (1n << 256n) - 1n;
+const MAX_SUPPORTED_CHAINS = 32;
+const EVM_ADDRESS_PARAM = /^0x[0-9a-fA-F]{40}$/;
+const MAX_DEFERRED_REQUESTS = 256;
+const SETTLEMENT_RETRY_DELAY_MS = 2_000;
+
+type Client = Awaited<ReturnType<typeof WalletKit.init>>;
+
+export interface WalletConnectProposalView {
+  readonly id: number;
+  readonly expiresAt: number;
+  readonly name: string;
+  readonly description: string;
+  readonly url: string;
+  readonly icons: readonly string[];
+  readonly requestedChains: readonly string[];
+  readonly requestedMethods: readonly string[];
+  readonly verification: "UNKNOWN" | "VALID" | "INVALID";
+  readonly flaggedAsScam: boolean;
+  readonly compatibleWithCurrentCapabilities: boolean;
+}
+
+export interface WalletConnectSigningHandler {
+  personalSign(
+    account: SecretAccount,
+    review: PersonalSignReview,
+  ): Promise<NativePersonalSignResult>;
+  eip712V4?(
+    account: SecretAccount,
+    review: Eip712Review,
+  ): Promise<NativeEip712V4SignResult>;
+  cancel(): Promise<void>;
+}
+
+/**
+ * Evidence that every session which could use the currently selected account
+ * was durably denied locally.  A scheduled remote disconnect is deliberately
+ * not part of this proof: relay availability must not keep account removal
+ * from waiting on the network, and a failed disconnect never reopens local
+ * authority.
+ */
+export interface WalletConnectAuthorityWithdrawal {
+  readonly localAuthorityDenied: true;
+  /** Exact account authority that was fenced before persistence may change. */
+  readonly accountId: string | null;
+  readonly topics: readonly string[];
+  readonly remoteDisconnect: "not-needed" | "scheduled";
+}
+
+export type WalletConnectTransportEvent =
+  | { readonly type: "proposal"; readonly proposal: WalletConnectProposalView }
+  | { readonly type: "proposal-closed"; readonly id: number }
+  | { readonly type: "sessions-changed"; readonly count: number };
+
+type TransportListener = (event: WalletConnectTransportEvent) => void;
+
+function valuesFromNamespaces(
+  namespaces: Record<
+    string,
+    { readonly chains?: readonly string[]; readonly methods: readonly string[] }
+  >,
+) {
+  const chains = new Set<string>();
+  const methods = new Set<string>();
+
+  for (const [namespace, value] of Object.entries(namespaces)) {
+    if (namespace === "eip155")
+      value.chains?.forEach((chain) => chains.add(chain));
+    else if (namespace.startsWith("eip155:")) chains.add(namespace);
+    value.methods.forEach((method) => methods.add(method));
+  }
+
+  return { chains: [...chains].sort(), methods: [...methods].sort() };
+}
+
+function normalizeSupportedChains(chains: readonly string[]) {
+  if (chains.length === 0 || chains.length > MAX_SUPPORTED_CHAINS) {
+    throw new Error("Invalid WalletConnect chain capabilities");
+  }
+  const normalized = new Set<string>();
+  for (const chain of chains) {
+    const match = EIP155_CHAIN.exec(chain);
+    if (!match?.[1] || BigInt(match[1]) > MAX_EIP155_CHAIN_ID) {
+      throw new Error("Invalid WalletConnect chain capability");
+    }
+    normalized.add(chain);
+  }
+  if (normalized.size !== chains.length) {
+    throw new Error("Duplicate WalletConnect chain capability");
+  }
+  return Object.freeze(
+    [...normalized].sort((left, right) => {
+      const leftId = BigInt(left.slice("eip155:".length));
+      const rightId = BigInt(right.slice("eip155:".length));
+      return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+    }),
+  );
+}
+
+function supportedNamespaces(
+  account: Account,
+  canSign: boolean,
+  supportedChains: readonly string[],
+) {
+  return {
+    eip155: {
+      chains: [...supportedChains],
+      methods: [...supportedSessionMethods(account, canSign)],
+      events: [...SUPPORTED_EVENTS],
+      accounts: supportedChains.map((chain) => `${chain}:${account.address}`),
+    },
+  };
+}
+
+function canApproveProposal(
+  proposal: WalletKitTypes.SessionProposal["params"],
+  account: Account,
+  canSign: boolean,
+  supportedChains: readonly string[],
+) {
+  try {
+    buildApprovedNamespaces({
+      proposal,
+      supportedNamespaces: supportedNamespaces(
+        account,
+        canSign,
+        supportedChains,
+      ),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function inspectProposal(
+  event: WalletKitTypes.SessionProposal,
+  account?: Account,
+  canSign = false,
+  supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
+): WalletConnectProposalView {
+  const proposal = event.params;
+  const required = valuesFromNamespaces(proposal.requiredNamespaces);
+  const optional = valuesFromNamespaces(proposal.optionalNamespaces);
+  const metadata = proposal.proposer.metadata;
+  const verification = event.verifyContext.verified.validation;
+
+  const safeText = (value: unknown, limit: number) =>
+    typeof value === "string" ? value.slice(0, limit) : "";
+  const icons = Array.isArray(metadata.icons)
+    ? metadata.icons
+        .filter((icon): icon is string => typeof icon === "string")
+        .slice(0, 4)
+        .map((icon) => icon.slice(0, 1024))
+    : [];
+
+  return Object.freeze({
+    id: event.id,
+    expiresAt: proposal.expiryTimestamp,
+    name: safeText(metadata.name, 120) || "Unknown app",
+    description: safeText(metadata.description, 280),
+    url: safeText(metadata.url, 512),
+    icons: Object.freeze(icons),
+    requestedChains: Object.freeze([
+      ...new Set([...required.chains, ...optional.chains]),
+    ]),
+    requestedMethods: Object.freeze([
+      ...new Set([...required.methods, ...optional.methods]),
+    ]),
+    verification:
+      verification === "VALID" || verification === "INVALID"
+        ? verification
+        : "UNKNOWN",
+    flaggedAsScam: event.verifyContext.verified.isScam === true,
+    compatibleWithCurrentCapabilities: account
+      ? canApproveProposal(proposal, account, canSign, supportedChains)
+      : false,
+  });
+}
+
+function validatePairingUri(candidate: string) {
+  if (
+    typeof candidate !== "string" ||
+    candidate.length === 0 ||
+    candidate.length > 4096
+  ) {
+    throw new Error("Invalid WalletConnect URI");
+  }
+  const uri = candidate.trim();
+  if (uri.length === 0 || !uri.startsWith("wc:")) {
+    throw new Error("Invalid WalletConnect URI");
+  }
+
+  try {
+    const parsed = parseUri(uri);
+    if (
+      parsed.version !== 2 ||
+      !TOPIC.test(parsed.topic) ||
+      !parsed.symKey ||
+      !SYMMETRIC_KEY.test(parsed.symKey) ||
+      !parsed.relay.protocol
+    ) {
+      throw new Error("Invalid WalletConnect URI");
+    }
+  } catch {
+    throw new Error("Invalid WalletConnect URI");
+  }
+
+  return uri;
+}
+
+export class WalletConnectTransport {
+  private readonly listeners = new Set<TransportListener>();
+  private readonly proposals = new Map<
+    number,
+    WalletKitTypes.SessionProposal
+  >();
+  private readonly revokedTopics: Set<string>;
+  private readonly activeRequests = new Set<string>();
+  private account: Account | undefined;
+  private accountConfigured = false;
+  private supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS;
+  private signingHandler: WalletConnectSigningHandler | undefined;
+  private signingQueue: Promise<void> = Promise.resolve();
+  private restoredRequestsQueued = false;
+  private readonly deferredRequests = new Map<
+    string,
+    WalletKitTypes.SessionRequest
+  >();
+  private settlementRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  private settlementRetryRunning = false;
+  private readonly remoteDisconnects = new Map<string, Promise<void>>();
+  private readonly attemptedRemoteDisconnects = new Set<string>();
+  private readonly failedRemoteDisconnects = new Set<string>();
+  private withdrawalTransition: Promise<void> = Promise.resolve();
+  private activeSigning:
+    | {
+        readonly identity: string;
+        readonly requestId: number;
+        readonly topic: string;
+        readonly cancel: () => Promise<void>;
+        readonly timer: ReturnType<typeof setTimeout>;
+        cancelled: boolean;
+      }
+    | undefined;
+
+  private constructor(
+    private readonly client: Client,
+    private readonly requestJournal: WalletConnectRequestJournal,
+    private readonly revocationStore: WalletConnectRevocationStore,
+    revokedTopics: readonly string[],
+  ) {
+    this.revokedTopics = new Set(revokedTopics);
+    client.on("session_proposal", (event) => {
+      this.proposals.set(event.id, event);
+      this.emit({
+        type: "proposal",
+        proposal: inspectProposal(
+          event,
+          this.account,
+          this.canSign(),
+          this.supportedChains,
+        ),
+      });
+    });
+    client.on("proposal_expire", ({ id }) => {
+      this.proposals.delete(id);
+      this.emit({ type: "proposal-closed", id });
+    });
+    client.on("session_delete", ({ topic }) => {
+      this.cancelActiveSigning(topic);
+      void this.requestJournal.clearTopic(topic);
+      if (!this.client.getActiveSessions()[topic]) {
+        void this.revocationStore.confirmRemoved(topic).then((confirmed) => {
+          if (!confirmed) return;
+          this.revokedTopics.delete(topic);
+          this.emitSessionCount();
+        });
+      }
+      this.emitSessionCount();
+    });
+    client.on("session_request", (event) => {
+      this.enqueueRequest(event);
+    });
+    client.on("session_request_expire", ({ id }) => {
+      this.cancelActiveSigning(undefined, id);
+    });
+  }
+
+  static async create(projectId: string) {
+    const logger = pino({ enabled: false });
+    const core = new Core({
+      projectId,
+      customStoragePrefix: "wren-mobile-0.1",
+      logger,
+      telemetryEnabled: false,
+    });
+    const client = await WalletKit.init({
+      // These packages resolve the same @walletconnect/types release, but its
+      // Core declarations conflict under exactOptionalPropertyTypes.
+      core: core as WalletKitTypes.Options["core"],
+      metadata: {
+        name: "Wren",
+        description: "Standalone EVM wallet for iOS and Android",
+        url: "https://github.com/jorphex/wren-mobile",
+        icons: [
+          "https://raw.githubusercontent.com/jorphex/wren/main/asset/brand/exports/app/wren-app-icon-512.png",
+        ],
+        redirect: { native: "wren://" },
+      },
+    });
+
+    const requestJournal = new WalletConnectRequestJournal({
+      storage: AsyncStorage,
+    });
+    const revocationStore = new WalletConnectRevocationStore(AsyncStorage);
+    let revokedTopics = await revocationStore.list();
+    if (!revokedTopics) {
+      throw new Error("WalletConnect revocation state is unavailable");
+    }
+    for (const topic of revokedTopics) {
+      if (
+        !client.getActiveSessions()[topic] &&
+        !(await revocationStore.confirmRemoved(topic))
+      ) {
+        throw new Error("WalletConnect revocation state is unavailable");
+      }
+    }
+    revokedTopics = await revocationStore.list();
+    if (!revokedTopics) {
+      throw new Error("WalletConnect revocation state is unavailable");
+    }
+    return new WalletConnectTransport(
+      client,
+      requestJournal,
+      revocationStore,
+      revokedTopics,
+    );
+  }
+
+  setAccount(
+    account: Account | undefined,
+    signingHandler?: WalletConnectSigningHandler,
+    supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
+  ) {
+    const nextSupportedChains = normalizeSupportedChains(supportedChains);
+    const signerChanged = !sameSigningAccount(this.account, account);
+    const handlerChanged = this.signingHandler !== signingHandler;
+    const shouldRevokeSessions =
+      this.accountConfigured && (signerChanged || handlerChanged);
+    this.accountConfigured = true;
+    this.account = account;
+    this.supportedChains = nextSupportedChains;
+    this.signingHandler =
+      account?.type !== "watch" ? signingHandler : undefined;
+    if (signerChanged || handlerChanged || !this.signingHandler) {
+      this.cancelActiveSigning();
+    }
+    const activeSessions = this.client.getActiveSessions();
+    const topicsToRevoke = shouldRevokeSessions
+      ? Object.keys(activeSessions)
+      : Object.entries(activeSessions)
+          .filter(
+            ([topic, session]) =>
+              this.revokedTopics.has(topic) ||
+              !account ||
+              !sessionMatchesCapabilities(
+                session,
+                account,
+                this.canSign(),
+                this.supportedChains,
+              ),
+          )
+          .map(([topic]) => topic);
+    if (topicsToRevoke.length > 0) {
+      void this.disconnectTopics(topicsToRevoke);
+    }
+    if (!this.restoredRequestsQueued) {
+      this.restoredRequestsQueued = true;
+      const restored: WalletKitTypes.SessionRequest[] = [];
+      for (const request of this.deferredRequests.values()) {
+        if (restored.length >= MAX_DEFERRED_REQUESTS) break;
+        restored.push(request);
+      }
+      const pending = this.client.getPendingSessionRequests();
+      for (
+        let index = 0;
+        index < pending.length && restored.length < MAX_DEFERRED_REQUESTS;
+        index += 1
+      ) {
+        const request = pending[index];
+        if (request) restored.push(request);
+      }
+      this.deferredRequests.clear();
+      const validated = restored.flatMap((request) => {
+        const metadata = restoredRequestMetadata(request);
+        return metadata ? [{ request, ...metadata }] : [];
+      });
+      const uniqueRestored = [
+        ...new Map(validated.map((entry) => [entry.identity, entry])).values(),
+      ]
+        .sort(
+          (left, right) =>
+            left.expiresAt - right.expiresAt || left.id - right.id,
+        )
+        .map((entry) => entry.request);
+      uniqueRestored.forEach((request) => this.enqueueRequest(request));
+    }
+    void this.retryPendingSettlements();
+
+    for (const pending of Object.values(
+      this.client.getPendingSessionProposals(),
+    )) {
+      const knownProposal = this.proposals.get(pending.id);
+      this.emit({
+        type: "proposal",
+        proposal: inspectProposal(
+          knownProposal ?? {
+            id: pending.id,
+            params: pending,
+            verifyContext: {
+              verified: { origin: "", validation: "UNKNOWN", verifyUrl: "" },
+            },
+          },
+          account,
+          this.canSign(),
+          this.supportedChains,
+        ),
+      });
+    }
+  }
+
+  subscribe(listener: TransportListener) {
+    this.listeners.add(listener);
+    listener({ type: "sessions-changed", count: this.sessionCount() });
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  async pair(candidate: string) {
+    const uri = validatePairingUri(candidate);
+    await this.client.pair({ uri });
+  }
+
+  async approveProposal(id: number) {
+    const proposal = this.client.getPendingSessionProposals()[id];
+    if (!proposal)
+      throw new Error("WalletConnect proposal is no longer available");
+    const account = this.account;
+    if (!account) throw new Error("No account is selected");
+
+    const namespaces = buildApprovedNamespaces({
+      proposal,
+      supportedNamespaces: supportedNamespaces(
+        account,
+        this.canSign(),
+        this.supportedChains,
+      ),
+    });
+    await this.client.approveSession({ id, namespaces });
+    this.proposals.delete(id);
+    this.emit({ type: "proposal-closed", id });
+    this.emitSessionCount();
+  }
+
+  async rejectProposal(id: number) {
+    await this.client.rejectSession({
+      id,
+      reason: getSdkError("USER_REJECTED"),
+    });
+    this.proposals.delete(id);
+    this.emit({ type: "proposal-closed", id });
+  }
+
+  async disconnectAllSessions() {
+    const topics = Object.keys(this.client.getActiveSessions());
+    const results = await this.disconnectTopics(topics);
+    if (results.some((result) => result.status === "rejected")) {
+      throw new Error(
+        "One or more WalletConnect sessions could not disconnect",
+      );
+    }
+  }
+
+  /**
+   * Fence and durably withdraw the authority of every session for the selected
+   * account.  It is the account/vault-removal boundary; callers may proceed
+   * only after its successful result, never after `setAccount`'s best-effort
+   * asynchronous cleanup.
+   */
+  async withdrawAllSessionsForCurrentAccount(
+    expectedAccountId?: string,
+  ): Promise<WalletConnectAuthorityWithdrawal> {
+    const accountId = this.account?.id ?? null;
+    if (expectedAccountId !== undefined && accountId !== expectedAccountId) {
+      throw new Error("WalletConnect account authority changed");
+    }
+    const topics = this.activeSessionTopics();
+
+    // This synchronous fence prevents an in-flight or queued request from
+    // reaching the signer while AsyncStorage is being updated.
+    this.fenceTopics(topics);
+    this.account = undefined;
+    this.signingHandler = undefined;
+
+    await this.serializeWithdrawal(() => this.prepareTopicRevocations(topics));
+    for (const topic of topics) this.scheduleRemoteDisconnect(topic);
+
+    return Object.freeze({
+      localAuthorityDenied: true,
+      accountId,
+      topics: Object.freeze([...topics]),
+      remoteDisconnect: topics.length === 0 ? "not-needed" : "scheduled",
+    });
+  }
+
+  sessionCount() {
+    return Object.keys(this.client.getActiveSessions()).filter(
+      (topic) => !this.revokedTopics.has(topic),
+    ).length;
+  }
+
+  private emit(event: WalletConnectTransportEvent) {
+    this.listeners.forEach((listener) => listener(event));
+  }
+
+  private emitSessionCount() {
+    this.emit({ type: "sessions-changed", count: this.sessionCount() });
+  }
+
+  private enqueueRequest(event: WalletKitTypes.SessionRequest) {
+    if (!this.accountConfigured) {
+      const target = requestResponseTarget(event);
+      if (!target) return;
+      const identity = `${target.topic}:${target.id}`;
+      if (
+        this.deferredRequests.has(identity) ||
+        this.deferredRequests.size < MAX_DEFERRED_REQUESTS
+      ) {
+        this.deferredRequests.set(identity, event);
+      }
+      return;
+    }
+    const method = readRequestMethod(event);
+    if (method === PERSONAL_SIGN_METHOD || method === EIP712_V4_METHOD) {
+      const run = this.signingQueue.then(() => this.handleRequest(event));
+      this.signingQueue = run.catch(() => undefined);
+    } else {
+      void this.handleRequest(event);
+    }
+  }
+
+  private async handleRequest(event: WalletKitTypes.SessionRequest) {
+    const responseTarget = requestResponseTarget(event);
+    if (!responseTarget || this.revokedTopics.has(responseTarget.topic)) return;
+    const now = Math.floor(Date.now() / 1000);
+    const snapshot = requestJournalSnapshot(event, now);
+    if (!snapshot) {
+      await this.respond(
+        responseTarget.topic,
+        unauthorizedResponse(
+          responseTarget.id,
+          "Request payload is too large or malformed.",
+        ),
+      );
+      return;
+    }
+    const { identity, request } = snapshot;
+    const activeIdentity = `${identity.topic}:${identity.id}`;
+    if (this.activeRequests.has(activeIdentity)) return;
+    this.activeRequests.add(activeIdentity);
+    try {
+      const claim = await this.requestJournal.claim(identity);
+      if (
+        claim.state === "settled" ||
+        claim.state === "conflict" ||
+        claim.state === "capacity"
+      ) {
+        return;
+      }
+      if (claim.state === "terminal") {
+        await this.settleJournalEntry(identity);
+        return;
+      }
+      if (claim.state === "unavailable") {
+        await this.respond(
+          identity.topic,
+          unauthorizedResponse(identity.id, "Request state is unavailable."),
+        );
+        return;
+      }
+      if (claim.state === "indeterminate") {
+        const recorded = await this.requestJournal.recordTerminal(
+          identity,
+          unauthorizedResponse(
+            identity.id,
+            "Request review was interrupted before settlement.",
+          ),
+        );
+        if (recorded.state === "recorded" || recorded.state === "terminal") {
+          await this.settleJournalEntry(identity);
+        }
+        return;
+      }
+
+      const resolution = await resolveWalletConnectRequest(request, {
+        nowSeconds: () => Math.floor(Date.now() / 1_000),
+        readRuntime: (topic) => this.readRequestRuntime(topic),
+        personalSign: (account, review) =>
+          this.runPersonalSign(account, review),
+        eip712V4: (account, review) => this.runEip712V4(account, review),
+      });
+      const response =
+        resolution.outcome === "result"
+          ? formatJsonRpcResult(identity.id, resolution.value)
+          : formatJsonRpcError(identity.id, {
+              code: resolution.code,
+              message: resolution.message,
+            });
+      const recorded = await this.requestJournal.recordTerminal(
+        identity,
+        response,
+      );
+      if (recorded.state === "recorded" || recorded.state === "terminal") {
+        await this.settleJournalEntry(identity);
+      }
+    } finally {
+      this.activeRequests.delete(activeIdentity);
+    }
+  }
+
+  private canSign() {
+    return this.account?.type !== "watch" && this.signingHandler !== undefined;
+  }
+
+  private readRequestRuntime(
+    topic: string,
+  ): WalletConnectRequestRuntime | undefined {
+    const session = this.client.getActiveSessions()[topic];
+    const account = this.account;
+    if (!session || !account || this.revokedTopics.has(topic)) return;
+    const metadata = session.peer.metadata;
+    return Object.freeze({
+      grant: createSessionGrant(
+        session.topic,
+        session.expiry,
+        session.namespaces,
+      ),
+      account,
+      supportedMethods: supportedSessionMethods(account, this.canSign(), false),
+      requester: Object.freeze({
+        label: typeof metadata.name === "string" ? metadata.name : "",
+        ...(typeof metadata.url === "string" && { url: metadata.url }),
+      }),
+    });
+  }
+
+  private async runPersonalSign(
+    account: SecretAccount,
+    review: PersonalSignReview,
+  ) {
+    const handler = this.signingHandler;
+    if (!handler || !sameSigningAccount(this.account, account)) {
+      throw new Error("Signing capability is unavailable");
+    }
+
+    return this.runSigningReview(
+      review.identity,
+      review.expiresAt,
+      handler,
+      () => handler.personalSign(account, review),
+    );
+  }
+
+  private async runEip712V4(account: SecretAccount, review: Eip712Review) {
+    const handler = this.signingHandler;
+    if (!handler?.eip712V4 || !sameSigningAccount(this.account, account)) {
+      throw new Error("EIP-712 signing capability is unavailable");
+    }
+
+    return this.runSigningReview(
+      review.identity,
+      review.expiresAt,
+      handler,
+      () => handler.eip712V4!(account, review),
+    );
+  }
+
+  private async runSigningReview<Result>(
+    identity: string,
+    expiresAt: number,
+    handler: WalletConnectSigningHandler,
+    operation: () => Promise<Result>,
+  ): Promise<Result> {
+    const delay = Math.max(0, expiresAt * 1_000 - Date.now());
+    const separator = identity.lastIndexOf(":");
+    const active = {
+      identity,
+      requestId: Number(identity.slice(separator + 1)),
+      topic: identity.slice(0, separator),
+      cancel: () => handler.cancel(),
+      timer: setTimeout(() => this.cancelActiveSigning(), delay),
+      cancelled: false,
+    };
+    this.activeSigning = active;
+    try {
+      const result = await operation();
+      if (active.cancelled) {
+        throw new Error("Signing review was cancelled");
+      }
+      return result;
+    } finally {
+      clearTimeout(active.timer);
+      if (this.activeSigning?.identity === active.identity) {
+        this.activeSigning = undefined;
+      }
+    }
+  }
+
+  private cancelActiveSigning(topic?: string, requestId?: number) {
+    const active = this.activeSigning;
+    if (
+      !active ||
+      active.cancelled ||
+      (topic && active.topic !== topic) ||
+      (requestId !== undefined && active.requestId !== requestId)
+    )
+      return;
+    active.cancelled = true;
+    void active.cancel().catch(() => undefined);
+  }
+
+  private async settleJournalEntry(identity: WalletConnectRequestIdentity) {
+    const lease = await this.requestJournal.beginSettlement(identity);
+    if (!lease) return false;
+    if (
+      this.revokedTopics.has(identity.topic) ||
+      !this.client.getActiveSessions()[identity.topic]
+    ) {
+      await lease.settle(false);
+      await this.requestJournal.clearTopic(identity.topic);
+      return false;
+    }
+    const delivered = await this.respond(identity.topic, lease.response);
+    const recorded = await lease.settle(delivered);
+    if (!delivered || !recorded) this.scheduleSettlementRetry();
+    return delivered && recorded;
+  }
+
+  private scheduleSettlementRetry() {
+    if (this.settlementRetryTimer !== undefined) return;
+    this.settlementRetryTimer = setTimeout(() => {
+      this.settlementRetryTimer = undefined;
+      void this.retryPendingSettlements();
+    }, SETTLEMENT_RETRY_DELAY_MS);
+    const timer = this.settlementRetryTimer as unknown as {
+      unref?: () => void;
+    };
+    timer.unref?.();
+  }
+
+  private async retryPendingSettlements() {
+    if (!this.accountConfigured || this.settlementRetryRunning) return;
+    this.settlementRetryRunning = true;
+    try {
+      const pending = await this.requestJournal.listPendingSettlements();
+      if (!pending) return;
+      for (const identity of pending) {
+        if (this.revokedTopics.has(identity.topic)) continue;
+        await this.settleJournalEntry(identity);
+      }
+    } finally {
+      this.settlementRetryRunning = false;
+    }
+  }
+
+  private async respond(
+    topic: string,
+    response: JsonRpcResponse | WalletKitJsonRpcResponse,
+  ) {
+    try {
+      await this.client.respondSessionRequest({
+        topic,
+        response: response as WalletKitJsonRpcResponse,
+      });
+      return true;
+    } catch {
+      // Keep the terminal response cached so an SDK redelivery retries only
+      // transport settlement and never repeats native review or signing.
+      return false;
+    }
+  }
+
+  private activeSessionTopics() {
+    const topics = Object.keys(this.client.getActiveSessions()).sort();
+    if (topics.some((topic) => !TOPIC.test(topic))) {
+      throw new Error("WalletConnect session state is malformed");
+    }
+    return Object.freeze(topics);
+  }
+
+  private fenceTopics(topics: readonly string[]) {
+    const denied = new Set(topics);
+    topics.forEach((topic) => this.revokedTopics.add(topic));
+    this.cancelActiveSigning();
+    for (const identity of this.deferredRequests.keys()) {
+      if (denied.has(identity.slice(0, identity.lastIndexOf(":")))) {
+        this.deferredRequests.delete(identity);
+      }
+    }
+    this.emitSessionCount();
+  }
+
+  private serializeWithdrawal(operation: () => Promise<void>) {
+    const next = this.withdrawalTransition.then(operation, operation);
+    this.withdrawalTransition = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  /** Complete every local durable step before making any remote SDK call. */
+  private async prepareTopicRevocations(topics: readonly string[]) {
+    for (const topic of topics) {
+      if (!(await this.revocationStore.revoke(topic))) {
+        throw new Error("WalletConnect revocation could not be persisted");
+      }
+    }
+    for (const topic of topics) {
+      const cleared = await this.requestJournal.clearTopic(topic);
+      if (cleared.state !== "cleared") {
+        throw new Error("WalletConnect request state could not be cleared");
+      }
+    }
+  }
+
+  private scheduleRemoteDisconnect(topic: string) {
+    const inFlight = this.remoteDisconnects.get(topic);
+    if (inFlight) return inFlight;
+    if (
+      this.attemptedRemoteDisconnects.has(topic) &&
+      !this.failedRemoteDisconnects.has(topic)
+    ) {
+      return Promise.resolve();
+    }
+
+    this.attemptedRemoteDisconnects.add(topic);
+    const disconnect = this.client
+      .disconnectSession({
+        topic,
+        reason: getSdkError("USER_DISCONNECTED"),
+      })
+      .then(
+        () => {
+          this.failedRemoteDisconnects.delete(topic);
+        },
+        (error: unknown) => {
+          this.failedRemoteDisconnects.add(topic);
+          throw error;
+        },
+      );
+    const tracked = disconnect.finally(() => {
+      if (this.remoteDisconnects.get(topic) === tracked) {
+        this.remoteDisconnects.delete(topic);
+      }
+      this.emitSessionCount();
+    });
+    this.remoteDisconnects.set(topic, tracked);
+    // The caller has already received (or will receive) durable local-denial
+    // evidence.  A relay failure is retained for a later explicit retry.
+    void tracked.catch(() => undefined);
+    return tracked;
+  }
+
+  private async disconnectTopics(topics: readonly string[]) {
+    const uniqueTopics = Object.freeze([...new Set(topics)].sort());
+    if (uniqueTopics.some((topic) => !TOPIC.test(topic))) {
+      return [
+        {
+          status: "rejected" as const,
+          reason: new Error("WalletConnect session state is malformed"),
+        },
+      ];
+    }
+    this.fenceTopics(uniqueTopics);
+    try {
+      await this.serializeWithdrawal(() =>
+        this.prepareTopicRevocations(uniqueTopics),
+      );
+    } catch (error) {
+      return [{ status: "rejected" as const, reason: error }];
+    }
+    return Promise.allSettled(
+      uniqueTopics.map((topic) => this.scheduleRemoteDisconnect(topic)),
+    );
+  }
+}
+
+function unauthorizedResponse(id: number, message: string) {
+  return formatJsonRpcError(id, { code: 4100, message });
+}
+
+function requestJournalSnapshot(
+  event: WalletKitTypes.SessionRequest,
+  nowSeconds: number,
+):
+  | {
+      readonly identity: WalletConnectRequestIdentity;
+      readonly request: IncomingSessionRequest;
+    }
+  | undefined {
+  const envelope = event as unknown as {
+    readonly topic?: unknown;
+    readonly id?: unknown;
+    readonly params?: unknown;
+  };
+  if (!isRecord(envelope.params)) return;
+  const chainId = envelope.params.chainId;
+  const request = envelope.params.request;
+  if (
+    typeof envelope.topic !== "string" ||
+    !TOPIC.test(envelope.topic) ||
+    typeof envelope.id !== "number" ||
+    !Number.isSafeInteger(envelope.id) ||
+    envelope.id < 0 ||
+    typeof chainId !== "string" ||
+    chainId.length > 64 ||
+    !isRecord(request) ||
+    typeof request.method !== "string"
+  ) {
+    return;
+  }
+  const { method, params } = request;
+  let normalizedParams: readonly string[];
+  if (method === "eth_accounts" || method === "eth_requestAccounts") {
+    if (!Array.isArray(params) || params.length !== 0) return;
+    normalizedParams = Object.freeze([]);
+  } else if (method === PERSONAL_SIGN_METHOD) {
+    if (
+      !Array.isArray(params) ||
+      params.length !== 2 ||
+      typeof params[0] !== "string" ||
+      typeof params[1] !== "string"
+    ) {
+      return;
+    }
+    const message = EVM_ADDRESS_PARAM.test(params[1])
+      ? params[0]
+      : EVM_ADDRESS_PARAM.test(params[0])
+        ? params[1]
+        : undefined;
+    if (message === undefined) return;
+    const maximumCharacters = message.startsWith("0x")
+      ? MAX_PERSONAL_SIGN_MESSAGE_BYTES * 2 + 2
+      : MAX_PERSONAL_SIGN_MESSAGE_BYTES;
+    if (message.length > maximumCharacters) return;
+    normalizedParams = Object.freeze([params[0], params[1]]);
+  } else if (method === EIP712_V4_METHOD) {
+    if (
+      !Array.isArray(params) ||
+      params.length !== 2 ||
+      typeof params[0] !== "string" ||
+      !EVM_ADDRESS_PARAM.test(params[0]) ||
+      typeof params[1] !== "string" ||
+      params[1].length > MAX_EIP712_PAYLOAD_BYTES
+    ) {
+      return;
+    }
+    try {
+      if (toUtf8Bytes(params[1]).length > MAX_EIP712_PAYLOAD_BYTES) return;
+    } catch {
+      return;
+    }
+    normalizedParams = Object.freeze([params[0], params[1]]);
+  } else {
+    return;
+  }
+
+  const rawExpiry = request.expiryTimestamp;
+  if (
+    rawExpiry !== undefined &&
+    (typeof rawExpiry !== "number" || !Number.isSafeInteger(rawExpiry))
+  )
+    return;
+  const expiresAt =
+    typeof rawExpiry === "number" && rawExpiry > nowSeconds
+      ? Math.min(rawExpiry, nowSeconds + 15 * 60)
+      : nowSeconds + 5 * 60;
+  let source: string;
+  try {
+    source = JSON.stringify([
+      chainId,
+      method,
+      normalizedParams,
+      rawExpiry ?? null,
+    ]);
+  } catch {
+    return;
+  }
+  const identity = Object.freeze({
+    topic: envelope.topic,
+    id: envelope.id,
+    fingerprint: keccak256(toUtf8Bytes(source)),
+    expiresAt,
+  });
+  const incomingRequest: IncomingSessionRequest = Object.freeze({
+    topic: identity.topic,
+    id: identity.id,
+    chainId,
+    method,
+    params: normalizedParams,
+    expiresAt: typeof rawExpiry === "number" ? rawExpiry : 0,
+  });
+  return Object.freeze({ identity, request: incomingRequest });
+}
+
+function readRequestMethod(
+  event: WalletKitTypes.SessionRequest,
+): string | undefined {
+  const params = (event as unknown as { readonly params?: unknown }).params;
+  if (!isRecord(params) || !isRecord(params.request)) return;
+  return typeof params.request.method === "string"
+    ? params.request.method
+    : undefined;
+}
+
+function requestResponseTarget(
+  event: WalletKitTypes.SessionRequest,
+): { readonly topic: string; readonly id: number } | undefined {
+  const envelope = event as unknown as {
+    readonly topic?: unknown;
+    readonly id?: unknown;
+  };
+  if (
+    typeof envelope.topic !== "string" ||
+    !TOPIC.test(envelope.topic) ||
+    typeof envelope.id !== "number" ||
+    !Number.isSafeInteger(envelope.id) ||
+    envelope.id < 0
+  ) {
+    return;
+  }
+  return { topic: envelope.topic, id: envelope.id };
+}
+
+function restoredRequestMetadata(event: WalletKitTypes.SessionRequest):
+  | {
+      readonly identity: string;
+      readonly expiresAt: number;
+      readonly id: number;
+    }
+  | undefined {
+  const envelope = event as unknown as {
+    readonly topic?: unknown;
+    readonly id?: unknown;
+    readonly params?: unknown;
+  };
+  if (
+    typeof envelope.topic !== "string" ||
+    !TOPIC.test(envelope.topic) ||
+    typeof envelope.id !== "number" ||
+    !Number.isSafeInteger(envelope.id) ||
+    envelope.id < 0 ||
+    !isRecord(envelope.params) ||
+    !isRecord(envelope.params.request)
+  ) {
+    return;
+  }
+  const expiry = envelope.params.request.expiryTimestamp;
+  if (
+    expiry !== undefined &&
+    (typeof expiry !== "number" || !Number.isSafeInteger(expiry))
+  ) {
+    return;
+  }
+  return {
+    identity: `${envelope.topic}:${envelope.id}`,
+    expiresAt: typeof expiry === "number" ? expiry : 0,
+    id: envelope.id,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function sessionMatchesCapabilities(
+  session: ReturnType<Client["getActiveSessions"]>[string],
+  account: Account,
+  canSign: boolean,
+  supportedChains: readonly string[],
+) {
+  if (
+    !Number.isSafeInteger(session.expiry) ||
+    session.expiry <= Date.now() / 1_000
+  ) {
+    return false;
+  }
+  const allowedMethods = new Set(supportedSessionMethods(account, canSign));
+  const expectedAddress = account.address.toLowerCase();
+  let accountCount = 0;
+
+  for (const [namespace, approval] of Object.entries(session.namespaces)) {
+    if (namespace !== "eip155" && !EIP155_NAMESPACE.test(namespace)) {
+      return false;
+    }
+    const scopedChain = namespace === "eip155" ? undefined : namespace;
+    if (scopedChain && !supportedChains.includes(scopedChain)) return false;
+    if (
+      approval.chains?.some((chain) => !supportedChains.includes(chain)) ||
+      approval.methods.some(
+        (method) => !allowedMethods.has(method as SupportedSessionMethod),
+      ) ||
+      approval.events.some((event) => !SUPPORTED_EVENTS.includes(event))
+    ) {
+      return false;
+    }
+    for (const approvedAccount of approval.accounts) {
+      const separator = approvedAccount.lastIndexOf(":");
+      const chain = approvedAccount.slice(0, separator);
+      const address = approvedAccount.slice(separator + 1).toLowerCase();
+      if (
+        !supportedChains.includes(chain) ||
+        (scopedChain !== undefined && chain !== scopedChain) ||
+        address !== expectedAddress
+      ) {
+        return false;
+      }
+      accountCount += 1;
+    }
+  }
+
+  return accountCount > 0;
+}
+
+function sameSigningAccount(
+  left: Account | undefined,
+  right: Account | undefined,
+) {
+  if (!left || !right) return left === right;
+  if (
+    left.id !== right.id ||
+    left.type !== right.type ||
+    left.address !== right.address
+  ) {
+    return false;
+  }
+  if (left.type === "watch" || right.type === "watch") {
+    return left.type === right.type;
+  }
+  return (
+    left.vaultId === right.vaultId &&
+    left.derivationPath === right.derivationPath
+  );
+}
+
+let sharedTransport: Promise<WalletConnectTransport> | undefined;
+
+export function getWalletConnectTransport(projectId: string) {
+  sharedTransport ??= WalletConnectTransport.create(projectId);
+  return sharedTransport;
+}

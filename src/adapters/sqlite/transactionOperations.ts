@@ -1,0 +1,943 @@
+import type { SQLiteDatabase } from "expo-sqlite";
+import { getAddress, keccak256, Transaction, ZeroAddress } from "ethers";
+
+import { canonicalizeEip155ChainId } from "../../domain/chain";
+
+export const MAX_TRANSACTION_OPERATIONS = 1_000;
+export const MAX_RAW_TRANSACTION_BYTES = 1_024;
+export const NATIVE_TRANSFER_TRANSACTION_PROFILE =
+  "native-transfer-type2-v1" as const;
+export const CONTRACT_CALL_TRANSACTION_PROFILE =
+  "single-contract-call-type2-v1" as const;
+/** New reviews trim the oldest safe terminal rows toward this bounded total. */
+export const TRANSACTION_OPERATION_RETENTION_TARGET = 900;
+
+export type TransactionOperationProfile =
+  | typeof NATIVE_TRANSFER_TRANSACTION_PROFILE
+  | typeof CONTRACT_CALL_TRANSACTION_PROFILE;
+
+export type TransactionOperationState =
+  | "reviewing"
+  | "interrupted"
+  | "signed"
+  | "submitting"
+  | "submission-uncertain"
+  | "submitted";
+
+export interface TransactionOperation {
+  readonly operationId: `txop:${string}`;
+  readonly profile: TransactionOperationProfile;
+  readonly chainId: `eip155:${string}`;
+  readonly configFingerprint: `0x${string}`;
+  readonly preflightFingerprint: `0x${string}`;
+  readonly signerId: `local:${string}:${string}`;
+  readonly signerAddress: string;
+  readonly unsignedTransaction: `0x02${string}`;
+  readonly state: TransactionOperationState;
+  readonly rawTransaction: `0x02${string}` | null;
+  readonly hash: `0x${string}` | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface TransactionOperationRow {
+  readonly operation_id: unknown;
+  readonly profile: unknown;
+  readonly chain_id: unknown;
+  readonly config_fingerprint: unknown;
+  readonly preflight_fingerprint: unknown;
+  readonly signer_id: unknown;
+  readonly signer_address: unknown;
+  readonly unsigned_transaction: unknown;
+  readonly state: unknown;
+  readonly raw_transaction: unknown;
+  readonly hash: unknown;
+  readonly created_at: unknown;
+  readonly updated_at: unknown;
+}
+
+export interface BeginTransactionReviewInput {
+  readonly operationId: string;
+  readonly profile: TransactionOperationProfile;
+  readonly chainId: string;
+  readonly configFingerprint: string;
+  readonly preflightFingerprint: string;
+  readonly signerId: string;
+  readonly signerAddress: string;
+  readonly unsignedTransaction: string;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface RecordSignedTransactionInput {
+  readonly operationId: string;
+  readonly expectedUpdatedAt: number;
+  readonly rawTransaction: string;
+  readonly hash: string;
+  readonly updatedAt: number;
+}
+
+export interface TransactionOperationTransitionInput {
+  readonly operationId: string;
+  readonly expectedUpdatedAt: number;
+  readonly updatedAt: number;
+}
+
+export interface BeginTransactionSubmissionInput extends TransactionOperationTransitionInput {
+  readonly expectedState: "signed" | "submission-uncertain";
+}
+
+const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
+const FINGERPRINT = /^0x[0-9a-f]{64}$/;
+const SIGNER_ID = /^local:([0-9a-f]{32}):(0x[0-9a-f]{40})$/;
+const TYPE_2_TRANSACTION = /^0x02(?:[0-9a-f]{2})+$/;
+const SECP256K1_HALF_ORDER =
+  0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
+const MAX_NATIVE_TRANSFER_GAS_LIMIT = 12_500_000n;
+const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
+const MAX_CONTRACT_CALL_DATA_BYTES = 768;
+const SUPPORTED_EXECUTION_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
+const SIGNED_STATES = new Set<TransactionOperationState>([
+  "signed",
+  "submitting",
+  "submission-uncertain",
+  "submitted",
+]);
+const STATES = new Set<TransactionOperationState>([
+  "reviewing",
+  "interrupted",
+  ...SIGNED_STATES,
+]);
+
+function invalid(message: string): never {
+  throw new Error(`Invalid transaction operation: ${message}`);
+}
+
+function canonicalizeOperationId(value: unknown): `txop:${string}` {
+  if (
+    typeof value !== "string" ||
+    value.length !== 37 ||
+    !OPERATION_ID.test(value)
+  ) {
+    invalid("operation id");
+  }
+  return value as `txop:${string}`;
+}
+
+function canonicalizeFingerprint(value: unknown, label: string): `0x${string}` {
+  if (
+    typeof value !== "string" ||
+    value.length !== 66 ||
+    !FINGERPRINT.test(value)
+  )
+    invalid(label);
+  return value as `0x${string}`;
+}
+
+function canonicalizeSigner(
+  candidateId: unknown,
+  candidateAddress: unknown,
+): {
+  readonly id: `local:${string}:${string}`;
+  readonly address: string;
+} {
+  if (typeof candidateId !== "string" || typeof candidateAddress !== "string") {
+    invalid("signer");
+  }
+  if (candidateId.length !== 81 || candidateAddress.length !== 42) {
+    invalid("signer");
+  }
+  const match = SIGNER_ID.exec(candidateId);
+  let address: string;
+  try {
+    address = getAddress(candidateAddress);
+  } catch {
+    invalid("signer address");
+  }
+  if (
+    !match?.[2] ||
+    address !== candidateAddress ||
+    match[2] !== address.toLowerCase()
+  ) {
+    invalid("signer identity");
+  }
+  return {
+    id: candidateId as `local:${string}:${string}`,
+    address,
+  };
+}
+
+function canonicalizeProfile(value: unknown): TransactionOperationProfile {
+  if (
+    value !== NATIVE_TRANSFER_TRANSACTION_PROFILE &&
+    value !== CONTRACT_CALL_TRANSACTION_PROFILE
+  ) {
+    invalid("profile");
+  }
+  return value;
+}
+
+function canonicalizeTime(value: unknown, label: string): number {
+  if (!Number.isSafeInteger(value) || (value as number) <= 0) invalid(label);
+  return value as number;
+}
+
+function canonicalizeState(value: unknown): TransactionOperationState {
+  if (
+    typeof value !== "string" ||
+    !STATES.has(value as TransactionOperationState)
+  ) {
+    invalid("state");
+  }
+  return value as TransactionOperationState;
+}
+
+function canonicalizeUnsignedTransaction(
+  candidate: unknown,
+  chainId: `eip155:${string}`,
+  profile: TransactionOperationProfile,
+): `0x02${string}` {
+  if (
+    typeof candidate !== "string" ||
+    candidate.length < 6 ||
+    candidate.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
+    candidate.length % 2 !== 0 ||
+    !TYPE_2_TRANSACTION.test(candidate)
+  ) {
+    invalid("unsigned transaction");
+  }
+  let transaction: Transaction;
+  try {
+    transaction = Transaction.from(candidate);
+  } catch {
+    invalid("unsigned transaction");
+  }
+  if (
+    transaction.type !== 2 ||
+    transaction.signature !== null ||
+    transaction.chainId !== BigInt(chainId.slice("eip155:".length)) ||
+    !Number.isSafeInteger(transaction.nonce) ||
+    transaction.nonce < 0 ||
+    transaction.to === null ||
+    transaction.to === ZeroAddress ||
+    transaction.gasLimit < 1n ||
+    transaction.gasLimit > MAX_NATIVE_TRANSFER_GAS_LIMIT ||
+    transaction.maxPriorityFeePerGas === null ||
+    transaction.maxFeePerGas === null ||
+    transaction.maxPriorityFeePerGas < 0n ||
+    transaction.maxFeePerGas < transaction.maxPriorityFeePerGas ||
+    transaction.maxFeePerGas > MAX_NATIVE_TRANSFER_FEE_PER_GAS ||
+    transaction.accessList === null ||
+    transaction.accessList.length !== 0 ||
+    transaction.unsignedSerialized !== candidate
+  ) {
+    invalid("unsigned transaction authority");
+  }
+  if (!SUPPORTED_EXECUTION_CHAINS.has(chainId)) {
+    invalid("unsupported transaction chain");
+  }
+  if (
+    (profile === NATIVE_TRANSFER_TRANSACTION_PROFILE &&
+      (transaction.value <= 0n || transaction.data !== "0x")) ||
+    (profile === CONTRACT_CALL_TRANSACTION_PROFILE &&
+      (transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2 ||
+        transaction.data.length % 2 !== 0))
+  ) {
+    invalid("unsigned transaction profile");
+  }
+  return candidate as `0x02${string}`;
+}
+
+function canonicalizeSignedPayload(
+  rawCandidate: unknown,
+  hashCandidate: unknown,
+  unsignedTransaction: `0x02${string}`,
+  chainId: `eip155:${string}`,
+  signerAddress: string,
+): {
+  readonly rawTransaction: `0x02${string}`;
+  readonly hash: `0x${string}`;
+} {
+  if (
+    typeof rawCandidate !== "string" ||
+    rawCandidate.length < 6 ||
+    rawCandidate.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
+    rawCandidate.length % 2 !== 0 ||
+    !TYPE_2_TRANSACTION.test(rawCandidate)
+  ) {
+    invalid("raw transaction");
+  }
+  if (
+    typeof hashCandidate !== "string" ||
+    hashCandidate.length !== 66 ||
+    !FINGERPRINT.test(hashCandidate)
+  ) {
+    invalid("transaction hash");
+  }
+  let transaction: Transaction;
+  try {
+    transaction = Transaction.from(rawCandidate);
+  } catch {
+    invalid("raw transaction");
+  }
+  let authorityValid = false;
+  try {
+    const signature = transaction.signature;
+    authorityValid =
+      transaction.type === 2 &&
+      signature !== null &&
+      transaction.isValid() &&
+      BigInt(signature.r) !== 0n &&
+      BigInt(signature._s) !== 0n &&
+      BigInt(signature._s) <= SECP256K1_HALF_ORDER &&
+      transaction.serialized === rawCandidate &&
+      transaction.unsignedSerialized === unsignedTransaction &&
+      transaction.chainId === BigInt(chainId.slice("eip155:".length)) &&
+      transaction.from === signerAddress &&
+      transaction.hash === hashCandidate &&
+      keccak256(rawCandidate) === hashCandidate;
+  } catch {
+    invalid("signed transaction authority");
+  }
+  if (!authorityValid) {
+    invalid("signed transaction authority");
+  }
+  return {
+    rawTransaction: rawCandidate as `0x02${string}`,
+    hash: hashCandidate as `0x${string}`,
+  };
+}
+
+export function revalidateTransactionOperation(
+  candidate: TransactionOperation | TransactionOperationRow,
+): TransactionOperation {
+  const isRow = Object.hasOwn(candidate, "operation_id");
+  const value = candidate as TransactionOperation & TransactionOperationRow;
+  const operationId = canonicalizeOperationId(
+    isRow ? value.operation_id : value.operationId,
+  );
+  const profile = canonicalizeProfile(value.profile);
+  const chainId = canonicalizeEip155ChainId(
+    isRow ? value.chain_id : value.chainId,
+  );
+  const configFingerprint = canonicalizeFingerprint(
+    isRow ? value.config_fingerprint : value.configFingerprint,
+    "config fingerprint",
+  );
+  const preflightFingerprint = canonicalizeFingerprint(
+    isRow ? value.preflight_fingerprint : value.preflightFingerprint,
+    "preflight fingerprint",
+  );
+  const signer = canonicalizeSigner(
+    isRow ? value.signer_id : value.signerId,
+    isRow ? value.signer_address : value.signerAddress,
+  );
+  const unsignedTransaction = canonicalizeUnsignedTransaction(
+    isRow ? value.unsigned_transaction : value.unsignedTransaction,
+    chainId,
+    profile,
+  );
+  const state = canonicalizeState(value.state);
+  const rawCandidate = isRow ? value.raw_transaction : value.rawTransaction;
+  const hashCandidate = value.hash;
+  const createdAt = canonicalizeTime(
+    isRow ? value.created_at : value.createdAt,
+    "creation time",
+  );
+  const updatedAt = canonicalizeTime(
+    isRow ? value.updated_at : value.updatedAt,
+    "update time",
+  );
+  if (updatedAt < createdAt) invalid("update time precedes creation");
+
+  let rawTransaction: `0x02${string}` | null = null;
+  let hash: `0x${string}` | null = null;
+  if (SIGNED_STATES.has(state)) {
+    const payload = canonicalizeSignedPayload(
+      rawCandidate,
+      hashCandidate,
+      unsignedTransaction,
+      chainId,
+      signer.address,
+    );
+    rawTransaction = payload.rawTransaction;
+    hash = payload.hash;
+  } else if (rawCandidate !== null || hashCandidate !== null) {
+    invalid("unsigned state contains a signed payload");
+  }
+
+  return Object.freeze({
+    operationId,
+    profile,
+    chainId,
+    configFingerprint,
+    preflightFingerprint,
+    signerId: signer.id,
+    signerAddress: signer.address,
+    unsignedTransaction,
+    state,
+    rawTransaction,
+    hash,
+    createdAt,
+    updatedAt,
+  });
+}
+
+function operationEquals(
+  left: TransactionOperation,
+  right: TransactionOperation,
+) {
+  return (
+    left.operationId === right.operationId &&
+    left.profile === right.profile &&
+    left.chainId === right.chainId &&
+    left.configFingerprint === right.configFingerprint &&
+    left.preflightFingerprint === right.preflightFingerprint &&
+    left.signerId === right.signerId &&
+    left.signerAddress === right.signerAddress &&
+    left.unsignedTransaction === right.unsignedTransaction &&
+    left.state === right.state &&
+    left.rawTransaction === right.rawTransaction &&
+    left.hash === right.hash &&
+    left.createdAt === right.createdAt &&
+    left.updatedAt === right.updatedAt
+  );
+}
+
+async function listInTransaction(
+  database: SQLiteDatabase,
+): Promise<readonly TransactionOperation[]> {
+  const rows = await database.getAllAsync<TransactionOperationRow>(
+    `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+            signer_id, signer_address, unsigned_transaction, state,
+            raw_transaction, hash,
+            created_at, updated_at
+     FROM transaction_operations
+     ORDER BY created_at ASC, operation_id ASC
+     LIMIT ${MAX_TRANSACTION_OPERATIONS + 1}`,
+  );
+  if (rows.length > MAX_TRANSACTION_OPERATIONS) {
+    throw new Error("Transaction operation capacity exceeded");
+  }
+  const seen = new Set<string>();
+  const operations = rows.map((row) => {
+    const operation = revalidateTransactionOperation(row);
+    if (seen.has(operation.operationId)) {
+      throw new Error("Duplicate transaction operation identity");
+    }
+    seen.add(operation.operationId);
+    return operation;
+  });
+  return Object.freeze(operations);
+}
+
+export async function listTransactionOperations(
+  database: SQLiteDatabase,
+): Promise<readonly TransactionOperation[]> {
+  let operations: readonly TransactionOperation[] | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    operations = await listInTransaction(transaction);
+  });
+  if (!operations) throw new Error("Unable to read transaction operations");
+  return operations;
+}
+
+export async function readTransactionOperation(
+  database: SQLiteDatabase,
+  candidateId: string,
+): Promise<TransactionOperation | null> {
+  let operation: TransactionOperation | null | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    operation = await readTransactionOperationInTransaction(
+      transaction,
+      candidateId,
+    );
+  });
+  if (operation === undefined) {
+    throw new Error("Unable to read transaction operation");
+  }
+  return operation;
+}
+
+/** Reads one fully validated operation through an already-exclusive transaction. */
+export async function readTransactionOperationInTransaction(
+  database: SQLiteDatabase,
+  candidateId: string,
+): Promise<TransactionOperation | null> {
+  const operationId = canonicalizeOperationId(candidateId);
+  const operations = await listInTransaction(database);
+  return (
+    operations.find((operation) => operation.operationId === operationId) ??
+    null
+  );
+}
+
+function parameters(operation: TransactionOperation) {
+  return {
+    $operationId: operation.operationId,
+    $profile: operation.profile,
+    $chainId: operation.chainId,
+    $configFingerprint: operation.configFingerprint,
+    $preflightFingerprint: operation.preflightFingerprint,
+    $signerId: operation.signerId,
+    $signerAddress: operation.signerAddress,
+    $unsignedTransaction: operation.unsignedTransaction,
+    $state: operation.state,
+    $rawTransaction: operation.rawTransaction,
+    $hash: operation.hash,
+    $createdAt: operation.createdAt,
+    $updatedAt: operation.updatedAt,
+  };
+}
+
+function compareRetentionAge(
+  left: TransactionOperation,
+  right: TransactionOperation,
+): number {
+  return (
+    left.updatedAt - right.updatedAt ||
+    left.createdAt - right.createdAt ||
+    (left.operationId < right.operationId
+      ? -1
+      : left.operationId > right.operationId
+        ? 1
+        : 0)
+  );
+}
+
+async function pruneForNewReview(
+  database: SQLiteDatabase,
+  operations: readonly TransactionOperation[],
+  newReviewCreatedAt: number,
+): Promise<readonly TransactionOperation[]> {
+  if (operations.length < TRANSACTION_OPERATION_RETENTION_TARGET) {
+    return operations;
+  }
+  const requested =
+    operations.length - TRANSACTION_OPERATION_RETENTION_TARGET + 1;
+  const prunable = operations
+    .filter(
+      (operation) =>
+        (operation.state === "interrupted" ||
+          operation.state === "submitted") &&
+        operation.updatedAt < newReviewCreatedAt,
+    )
+    .sort(compareRetentionAge)
+    .slice(0, requested);
+  for (const operation of prunable) {
+    const result = await database.runAsync(
+      `DELETE FROM transaction_operations
+       WHERE operation_id = $operationId AND state = $state
+         AND updated_at = $updatedAt`,
+      {
+        $operationId: operation.operationId,
+        $state: operation.state,
+        $updatedAt: operation.updatedAt,
+      },
+    );
+    if (result.changes !== 1) {
+      throw new Error("Transaction operation changed during retention pruning");
+    }
+  }
+  if (prunable.length === 0) return operations;
+  const retained = await listInTransaction(database);
+  if (
+    prunable.some((removed) =>
+      retained.some(
+        (operation) => operation.operationId === removed.operationId,
+      ),
+    )
+  ) {
+    throw new Error("Transaction operation retention pruning was incomplete");
+  }
+  return retained;
+}
+
+export async function beginTransactionReview(
+  database: SQLiteDatabase,
+  input: BeginTransactionReviewInput,
+): Promise<TransactionOperation> {
+  const candidate = revalidateTransactionOperation({
+    operationId: input.operationId,
+    profile: input.profile,
+    chainId: input.chainId,
+    configFingerprint: input.configFingerprint,
+    preflightFingerprint: input.preflightFingerprint,
+    signerId: input.signerId,
+    signerAddress: input.signerAddress,
+    unsignedTransaction: input.unsignedTransaction,
+    state: "reviewing",
+    rawTransaction: null,
+    hash: null,
+    createdAt: input.createdAt,
+    updatedAt: input.updatedAt,
+  } as TransactionOperation);
+  let persisted: TransactionOperation | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    let operations = await listInTransaction(transaction);
+    const existing = operations.find(
+      (operation) => operation.operationId === candidate.operationId,
+    );
+    if (existing) {
+      if (!operationEquals(existing, candidate)) {
+        throw new Error("Transaction operation identity already exists");
+      }
+      persisted = existing;
+      return;
+    }
+    operations = await pruneForNewReview(
+      transaction,
+      operations,
+      candidate.createdAt,
+    );
+    if (operations.length >= MAX_TRANSACTION_OPERATIONS) {
+      throw new Error("Transaction operation capacity reached");
+    }
+    const result = await transaction.runAsync(
+      `INSERT INTO transaction_operations (
+         operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+         signer_id, signer_address, unsigned_transaction, state,
+         raw_transaction, hash,
+         created_at, updated_at
+       ) VALUES (
+         $operationId, $profile, $chainId, $configFingerprint, $preflightFingerprint,
+         $signerId, $signerAddress, $unsignedTransaction, $state,
+         $rawTransaction, $hash,
+         $createdAt, $updatedAt
+       )`,
+      parameters(candidate),
+    );
+    if (result.changes !== 1)
+      throw new Error("Transaction review was not recorded");
+    const after = await listInTransaction(transaction);
+    persisted = after.find(
+      (operation) => operation.operationId === candidate.operationId,
+    );
+    if (!persisted || !operationEquals(persisted, candidate)) {
+      throw new Error("Persisted transaction review verification failed");
+    }
+  });
+  if (!persisted) throw new Error("Transaction review was not persisted");
+  return persisted;
+}
+
+function canonicalizeTransitionTime(
+  expectedCandidate: unknown,
+  updatedCandidate: unknown,
+): { readonly expectedUpdatedAt: number; readonly updatedAt: number } {
+  const expectedUpdatedAt = canonicalizeTime(
+    expectedCandidate,
+    "expected update time",
+  );
+  const updatedAt = canonicalizeTime(updatedCandidate, "update time");
+  if (updatedAt <= expectedUpdatedAt) invalid("update time must advance");
+  return { expectedUpdatedAt, updatedAt };
+}
+
+async function transitionInTransaction(
+  database: SQLiteDatabase,
+  candidateId: string,
+  expectedState: TransactionOperationState,
+  nextState: TransactionOperationState,
+  expectedCandidate: number,
+  updatedCandidate: number,
+): Promise<TransactionOperation> {
+  const operationId = canonicalizeOperationId(candidateId);
+  const { expectedUpdatedAt, updatedAt } = canonicalizeTransitionTime(
+    expectedCandidate,
+    updatedCandidate,
+  );
+  const operations = await listInTransaction(database);
+  const existing = operations.find(
+    (operation) => operation.operationId === operationId,
+  );
+  if (!existing) throw new Error("Transaction operation does not exist");
+  if (
+    existing.state !== expectedState ||
+    existing.updatedAt !== expectedUpdatedAt
+  ) {
+    throw new Error("Transaction operation changed since it was loaded");
+  }
+  const candidate = revalidateTransactionOperation({
+    ...existing,
+    state: nextState,
+    updatedAt,
+  });
+  const result = await database.runAsync(
+    `UPDATE transaction_operations SET state = $nextState, updated_at = $updatedAt
+       WHERE operation_id = $operationId AND state = $expectedState
+         AND updated_at = $expectedUpdatedAt`,
+    {
+      $operationId: operationId,
+      $expectedState: expectedState,
+      $nextState: nextState,
+      $expectedUpdatedAt: expectedUpdatedAt,
+      $updatedAt: updatedAt,
+    },
+  );
+  if (result.changes !== 1)
+    throw new Error("Transaction operation was not updated");
+  const after = await listInTransaction(database);
+  const persisted = after.find(
+    (operation) => operation.operationId === operationId,
+  );
+  if (!persisted || !operationEquals(persisted, candidate)) {
+    throw new Error("Persisted transaction operation verification failed");
+  }
+  return persisted;
+}
+
+async function transition(
+  database: SQLiteDatabase,
+  candidateId: string,
+  expectedState: TransactionOperationState,
+  nextState: TransactionOperationState,
+  expectedCandidate: number,
+  updatedCandidate: number,
+): Promise<TransactionOperation> {
+  let persisted: TransactionOperation | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    persisted = await transitionInTransaction(
+      transaction,
+      candidateId,
+      expectedState,
+      nextState,
+      expectedCandidate,
+      updatedCandidate,
+    );
+  });
+  if (!persisted) throw new Error("Transaction operation was not persisted");
+  return persisted;
+}
+
+type RecoveryClock = () => number;
+
+/**
+ * Atomically removes every process-local outbox state that cannot survive a
+ * restart. One clock sample advances all recovered rows together; when no row
+ * needs recovery, the clock is not read and the database is not mutated.
+ */
+export async function recoverRestoredTransactionOperations(
+  database: SQLiteDatabase,
+  now: RecoveryClock = Date.now,
+): Promise<readonly TransactionOperation[]> {
+  let persisted: readonly TransactionOperation[] | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    const operations = await listInTransaction(transaction);
+    const recoverable = operations.filter(
+      (operation) =>
+        operation.state === "reviewing" || operation.state === "submitting",
+    );
+    if (recoverable.length === 0) {
+      persisted = operations;
+      return;
+    }
+
+    const latestUpdatedAt = recoverable.reduce(
+      (latest, operation) => Math.max(latest, operation.updatedAt),
+      0,
+    );
+    if (latestUpdatedAt >= Number.MAX_SAFE_INTEGER) {
+      throw new Error("Transaction recovery time cannot advance safely");
+    }
+    const currentTime = canonicalizeTime(now(), "recovery time");
+    const updatedAt = Math.max(currentTime, latestUpdatedAt + 1);
+    if (!Number.isSafeInteger(updatedAt) || updatedAt <= latestUpdatedAt) {
+      throw new Error("Transaction recovery time cannot advance safely");
+    }
+
+    const result = await transaction.runAsync(
+      `UPDATE transaction_operations
+       SET state = CASE state
+         WHEN 'reviewing' THEN 'interrupted'
+         WHEN 'submitting' THEN 'submission-uncertain'
+       END,
+       updated_at = $updatedAt
+       WHERE state IN ('reviewing', 'submitting')`,
+      { $updatedAt: updatedAt },
+    );
+    if (result.changes !== recoverable.length) {
+      throw new Error("Transaction crash recovery was incomplete");
+    }
+
+    persisted = await listInTransaction(transaction);
+    const expected = operations.map((operation) => {
+      if (operation.state === "reviewing") {
+        return revalidateTransactionOperation({
+          ...operation,
+          state: "interrupted",
+          updatedAt,
+        });
+      }
+      if (operation.state === "submitting") {
+        return revalidateTransactionOperation({
+          ...operation,
+          state: "submission-uncertain",
+          updatedAt,
+        });
+      }
+      return operation;
+    });
+    if (
+      persisted.length !== expected.length ||
+      persisted.some(
+        (operation, index) => !operationEquals(operation, expected[index]!),
+      )
+    ) {
+      throw new Error(
+        "Persisted transaction crash recovery verification failed",
+      );
+    }
+  });
+  if (!persisted)
+    throw new Error("Transaction crash recovery did not complete");
+  return persisted;
+}
+
+/** Irrevocably closes one live review after rejection, lifecycle loss, or error. */
+export async function interruptTransactionReview(
+  database: SQLiteDatabase,
+  input: TransactionOperationTransitionInput,
+): Promise<TransactionOperation> {
+  return transition(
+    database,
+    input.operationId,
+    "reviewing",
+    "interrupted",
+    input.expectedUpdatedAt,
+    input.updatedAt,
+  );
+}
+
+export async function recordSignedTransaction(
+  database: SQLiteDatabase,
+  input: RecordSignedTransactionInput,
+): Promise<TransactionOperation> {
+  const operationId = canonicalizeOperationId(input.operationId);
+  const { expectedUpdatedAt, updatedAt } = canonicalizeTransitionTime(
+    input.expectedUpdatedAt,
+    input.updatedAt,
+  );
+  let persisted: TransactionOperation | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    const operations = await listInTransaction(transaction);
+    const existing = operations.find(
+      (operation) => operation.operationId === operationId,
+    );
+    if (!existing) throw new Error("Transaction operation does not exist");
+    if (
+      existing.state !== "reviewing" ||
+      existing.updatedAt !== expectedUpdatedAt
+    ) {
+      throw new Error("Transaction operation changed since it was loaded");
+    }
+    const payload = canonicalizeSignedPayload(
+      input.rawTransaction,
+      input.hash,
+      existing.unsignedTransaction,
+      existing.chainId,
+      existing.signerAddress,
+    );
+    const candidate = revalidateTransactionOperation({
+      ...existing,
+      state: "signed",
+      ...payload,
+      updatedAt,
+    });
+    const result = await transaction.runAsync(
+      `UPDATE transaction_operations
+       SET state = 'signed', raw_transaction = $rawTransaction,
+           hash = $hash, updated_at = $updatedAt
+       WHERE operation_id = $operationId AND state = 'reviewing'
+         AND updated_at = $expectedUpdatedAt
+         AND raw_transaction IS NULL AND hash IS NULL`,
+      {
+        $operationId: operationId,
+        $rawTransaction: payload.rawTransaction,
+        $hash: payload.hash,
+        $expectedUpdatedAt: expectedUpdatedAt,
+        $updatedAt: updatedAt,
+      },
+    );
+    if (result.changes !== 1)
+      throw new Error("Signed transaction was not recorded");
+    const after = await listInTransaction(transaction);
+    persisted = after.find(
+      (operation) => operation.operationId === operationId,
+    );
+    if (!persisted || !operationEquals(persisted, candidate)) {
+      throw new Error("Persisted signed transaction verification failed");
+    }
+  });
+  if (!persisted) throw new Error("Signed transaction was not persisted");
+  return persisted;
+}
+
+export async function beginTransactionSubmission(
+  database: SQLiteDatabase,
+  input: BeginTransactionSubmissionInput,
+): Promise<TransactionOperation> {
+  if (
+    input.expectedState !== "signed" &&
+    input.expectedState !== "submission-uncertain"
+  ) {
+    invalid("submission prior state");
+  }
+  return transition(
+    database,
+    input.operationId,
+    input.expectedState,
+    "submitting",
+    input.expectedUpdatedAt,
+    input.updatedAt,
+  );
+}
+
+/** Performs the submission CAS inside an already-exclusive transaction. */
+export async function beginTransactionSubmissionInTransaction(
+  database: SQLiteDatabase,
+  input: BeginTransactionSubmissionInput,
+): Promise<TransactionOperation> {
+  if (
+    input.expectedState !== "signed" &&
+    input.expectedState !== "submission-uncertain"
+  ) {
+    invalid("submission prior state");
+  }
+  return transitionInTransaction(
+    database,
+    input.operationId,
+    input.expectedState,
+    "submitting",
+    input.expectedUpdatedAt,
+    input.updatedAt,
+  );
+}
+
+export async function markTransactionSubmissionUncertain(
+  database: SQLiteDatabase,
+  input: TransactionOperationTransitionInput,
+): Promise<TransactionOperation> {
+  return transition(
+    database,
+    input.operationId,
+    "submitting",
+    "submission-uncertain",
+    input.expectedUpdatedAt,
+    input.updatedAt,
+  );
+}
+
+export async function markTransactionSubmitted(
+  database: SQLiteDatabase,
+  input: TransactionOperationTransitionInput,
+): Promise<TransactionOperation> {
+  return transition(
+    database,
+    input.operationId,
+    "submitting",
+    "submitted",
+    input.expectedUpdatedAt,
+    input.updatedAt,
+  );
+}

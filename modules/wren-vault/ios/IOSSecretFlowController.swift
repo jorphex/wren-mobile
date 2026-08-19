@@ -1,0 +1,1335 @@
+import Foundation
+import LocalAuthentication
+import Security
+import UIKit
+
+/// The only request grammar accepted by the native secret-flow boundary.  In
+/// particular, it has no phrase, private-key, ciphertext, or seed fields.
+enum IOSSecretFlowRequest {
+  case createSeed(wordCount: Int)
+  case importMnemonic
+  case importPrivateKey
+  case revealMnemonic(vaultId: String)
+  case revealPrivateKey(vaultId: String)
+  case recoverInterrupted(vaultId: String)
+  case verifySeedBackup(vaultId: String)
+  /// Public identifier only; native owns deletion confirmation and auth.
+  case deleteVault(vaultId: String)
+
+  init(record: [String: Any]) throws {
+    guard let kind = record["kind"] as? String else { throw IOSSecretFlowRequestError.invalid }
+    switch kind {
+    case "createSeed":
+      guard record.keys.allSatisfy({ $0 == "kind" || $0 == "wordCount" }),
+        let wordCount = record["wordCount"] as? Int,
+        wordCount == 12 || wordCount == 24
+      else { throw IOSSecretFlowRequestError.invalid }
+      self = .createSeed(wordCount: wordCount)
+    case "importMnemonic":
+      guard record.keys.allSatisfy({ $0 == "kind" }) else { throw IOSSecretFlowRequestError.invalid }
+      self = .importMnemonic
+    case "importPrivateKey":
+      guard record.keys.allSatisfy({ $0 == "kind" }) else { throw IOSSecretFlowRequestError.invalid }
+      self = .importPrivateKey
+    case "revealMnemonic", "revealPrivateKey", "recoverInterrupted", "verifySeedBackup", "deleteVault":
+      guard record.keys.allSatisfy({ $0 == "kind" || $0 == "vaultId" }),
+        let vaultId = record["vaultId"] as? String,
+        IOSVaultCryptography.isValidVaultId(vaultId)
+      else { throw IOSSecretFlowRequestError.invalid }
+      switch kind {
+      case "revealMnemonic":
+        self = .revealMnemonic(vaultId: vaultId)
+      case "revealPrivateKey":
+        self = .revealPrivateKey(vaultId: vaultId)
+      case "recoverInterrupted":
+        self = .recoverInterrupted(vaultId: vaultId)
+      case "verifySeedBackup":
+        self = .verifySeedBackup(vaultId: vaultId)
+      default:
+        self = .deleteVault(vaultId: vaultId)
+      }
+    default:
+      throw IOSSecretFlowRequestError.invalid
+    }
+  }
+}
+
+enum IOSSecretFlowRequestError: Error { case invalid }
+
+enum IOSSecretFlowTerminal {
+  case created(vaultId: String, accountType: String, address: String, derivationPath: String?)
+  case completed
+  case authorized(vaultId: String)
+  case cancelled
+  case rejected(code: String)
+}
+
+private enum IOSSeedBackupComparison {
+  case matched
+  case mismatch(position: Int)
+  case invalid
+  case authenticationFailed(IOSVaultOpenResult<IOSNativeSecret>)
+}
+
+/// UIKit owns every visual and mutable secret for this flow. UIKit text fields
+/// necessarily make framework-owned display copies; they are cleared as soon
+/// as the flow advances, backgrounds, or closes. This is best-effort memory
+/// hygiene, not a screenshot-prevention claim.
+final class IOSSecretFlowController: NSObject, @unchecked Sendable {
+  private let coordinator: IOSVaultCoordinator
+  private let backupMarkers: IOSVaultBackupMarkerStore?
+  private let request: IOSSecretFlowRequest
+  private let terminal: (IOSSecretFlowTerminal) -> Void
+  private let monitor = NSLock()
+  private var terminalDelivered = false
+  private var authenticationInFlight = false
+  private var observers: [NSObjectProtocol] = []
+  private var navigationController: UINavigationController?
+  private var screen: IOSSecretFlowViewController?
+  private var privacyCover: UIView?
+  private var backupSampledPositions = [Int]()
+  private var backupVerificationFailures = 0
+  private var deleteAuthorizationInFlight = false
+  private var deleteAuthorizationContext: LAContext?
+
+  init(
+    coordinator: IOSVaultCoordinator,
+    backupMarkers: IOSVaultBackupMarkerStore?,
+    request: IOSSecretFlowRequest,
+    terminal: @escaping (IOSSecretFlowTerminal) -> Void
+  ) {
+    self.coordinator = coordinator
+    self.backupMarkers = backupMarkers
+    self.request = request
+    self.terminal = terminal
+  }
+
+  func present(from controller: UIViewController) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let screen = IOSSecretFlowViewController(flow: self)
+    self.screen = screen
+    let navigation = UINavigationController(rootViewController: screen)
+    navigation.modalPresentationStyle = .fullScreen
+    navigation.isModalInPresentation = true
+    navigationController = navigation
+    installInterruptionObservers()
+    controller.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
+      guard let self else { return }
+      if UIScreen.main.isCaptured {
+        self.interruptForSecurity()
+      } else {
+        self.renderInitialScreen()
+      }
+    }
+  }
+
+  func cancelByUser() {
+    deleteAuthorizationContext?.invalidate()
+    setDeleteAuthorizationInFlight(false)
+    screen?.invalidateRecoveryTimer()
+    finish(.cancelled)
+  }
+
+  /// Module lifecycle entry point; no secret data leaves the native flow.
+  func interruptForSecurityFromModule() {
+    DispatchQueue.main.async { [weak self] in
+      self?.interruptForSecurity()
+    }
+  }
+
+  func submitInput(_ text: String) {
+    switch request {
+    case .importMnemonic:
+      screen?.clearSecretInput()
+      let normalized = text
+        .split(whereSeparator: { $0.isWhitespace })
+        .joined(separator: " ")
+      guard !normalized.isEmpty else {
+        screen?.showInputError("That recovery phrase is invalid.")
+        return
+      }
+      var utf8 = Array(normalized.utf8)
+      let result = utf8.withUnsafeMutableBytes { input in
+        IOSVaultSecretOperations.encodeMnemonic(phrase: input)
+      }
+      // The Rust boundary wipes `utf8`; clear its capacity as a second layer.
+      utf8.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+      beginCreate(plaintextResult: result, accountType: "seed", derivationPath: Self.seedPath)
+    case .importPrivateKey:
+      screen?.clearSecretInput()
+      let normalized = text
+        .split(whereSeparator: { $0.isWhitespace })
+        .joined()
+      let withoutPrefix = normalized.hasPrefix("0x") || normalized.hasPrefix("0X")
+        ? String(normalized.dropFirst(2))
+        : normalized
+      guard var keyBytes = Self.decodeHexPrivateKey(withoutPrefix) else {
+        screen?.showInputError("That private key is invalid.")
+        return
+      }
+      let result = keyBytes.withUnsafeMutableBytes { input in
+        IOSVaultSecretOperations.encodePrivateKey(privateKey: input)
+      }
+      keyBytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+      beginCreate(plaintextResult: result, accountType: "private-key", derivationPath: Data())
+    default:
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+    }
+  }
+
+  func submitCreateSeed() {
+    guard case .createSeed(let wordCount) = request else {
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+      return
+    }
+    beginCreate(
+      plaintextResult: IOSVaultSecretOperations.generateMnemonic(wordCount: wordCount),
+      accountType: "seed",
+      derivationPath: Self.seedPath
+    )
+  }
+
+  func confirmReveal() {
+    switch request {
+    case .revealMnemonic(let vaultId):
+      beginReveal(vaultId: vaultId, isMnemonic: true)
+    case .revealPrivateKey(let vaultId):
+      beginReveal(vaultId: vaultId, isMnemonic: false)
+    default:
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+    }
+  }
+
+  func completeReveal() {
+    screen?.invalidateRecoveryTimer()
+    finish(.completed)
+  }
+
+  /// Phase one of vault deletion. The fresh `LAContext` is native-only; its
+  /// success becomes an exact, one-use native authorization in the module,
+  /// not a token supplied or retained by JavaScript.
+  func authorizeVaultDeletion() {
+    guard case .deleteVault(let vaultId) = request, !isTerminal else {
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+      return
+    }
+    screen?.setWorking(true)
+    setDeleteAuthorizationInFlight(true)
+    let context = LAContext()
+    deleteAuthorizationContext = context
+    context.evaluatePolicy(
+      .deviceOwnerAuthentication,
+      localizedReason: "Authorize vault deletion"
+    ) { [weak self] success, error in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.deleteAuthorizationContext = nil
+        self.setDeleteAuthorizationInFlight(false)
+        guard !self.isTerminal else { return }
+        guard success else {
+          self.screen?.setWorking(false)
+          if Self.isAuthenticationCancellation(error) {
+            self.finish(.cancelled)
+            return
+          }
+          self.finish(.rejected(code: "E_SECRET_FLOW_AUTHENTICATION"))
+          return
+        }
+        self.finish(.authorized(vaultId: vaultId))
+      }
+    }
+  }
+
+  func recoveryDisplayTimedOut() {
+    screen?.invalidateRecoveryTimer()
+    finish(.rejected(code: "E_SECRET_FLOW_INTERRUPTED"))
+  }
+
+  func beginSeedBackupReveal() {
+    guard case .verifySeedBackup(let vaultId) = request else {
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+      return
+    }
+    screen?.setWorking(true)
+    setAuthenticationInFlight(true)
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self else { return }
+      let result = self.coordinator.exportMnemonic(
+        vaultId: vaultId,
+        authenticationReason: "Authorize recovery phrase access"
+      )
+      self.setAuthenticationInFlight(false)
+      DispatchQueue.main.async { [weak self] in
+        self?.handleSeedBackupReveal(result)
+      }
+    }
+  }
+
+  func proceedToSeedBackupVerification() {
+    guard case .verifySeedBackup = request, !backupSampledPositions.isEmpty else {
+      finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+      return
+    }
+    screen?.hideSeedBackupPhrase()
+    screen?.showSeedBackupVerification(positions: backupSampledPositions)
+  }
+
+  func submitSeedBackupVerification(answers: [String]) {
+    guard case .verifySeedBackup(let vaultId) = request,
+      answers.count == backupSampledPositions.count,
+      let backupMarkers
+    else {
+      finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+      return
+    }
+    screen?.setWorking(true)
+    setAuthenticationInFlight(true)
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self else { return }
+      let result = self.coordinator.exportMnemonic(
+        vaultId: vaultId,
+        authenticationReason: "Authorize backup verification"
+      )
+      self.setAuthenticationInFlight(false)
+      let comparison: IOSSeedBackupComparison
+      switch result {
+      case .failed:
+        comparison = .authenticationFailed(result)
+      case .opened(let secret):
+        comparison = Self.compareSeedBackup(
+          secret: secret,
+          positions: self.backupSampledPositions,
+          answers: answers
+        )
+      }
+      DispatchQueue.main.async { [weak self] in
+        self?.handleSeedBackupComparison(comparison, vaultId: vaultId, markerStore: backupMarkers)
+      }
+    }
+  }
+
+  func continueInterruptedSetup() {
+    guard case .recoverInterrupted(let vaultId) = request else {
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+      return
+    }
+    screen?.setWorking(true)
+    setAuthenticationInFlight(true)
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self else { return }
+      let result = self.coordinator.identifyAndDerive(
+        vaultId: vaultId,
+        authenticationReason: "Authorize wallet setup"
+      )
+      self.setAuthenticationInFlight(false)
+      DispatchQueue.main.async { [weak self] in
+        self?.handleInterruptedSetupResult(result)
+      }
+    }
+  }
+
+  private func renderInitialScreen() {
+    switch request {
+    case .createSeed:
+      screen?.showCreateIntro()
+    case .importMnemonic:
+      screen?.showMnemonicImport()
+    case .importPrivateKey:
+      screen?.showPrivateKeyImport()
+    case .revealMnemonic, .revealPrivateKey:
+      screen?.showRevealConfirmation(isMnemonic: isMnemonicReveal)
+    case .recoverInterrupted:
+      screen?.showInterruptedSetup()
+    case .verifySeedBackup:
+      screen?.showSeedBackupWarning()
+    case .deleteVault:
+      screen?.showVaultDeletionWarning()
+    }
+  }
+
+  private func beginCreate(
+    plaintextResult: IOSCorePlaintextResult,
+    accountType: String,
+    derivationPath: Data
+  ) {
+    guard hasDeviceLock else {
+      if case .ready(let plaintext) = plaintextResult { plaintext.close() }
+      screen?.showInputError("Set a device lock. A device passcode or biometric lock is required to protect this wallet.")
+      return
+    }
+    guard case .ready(let plaintext) = plaintextResult else {
+      if case .createSeed = request {
+        finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+      } else {
+        let message = accountType == "seed" ? "That recovery phrase is invalid." : "That private key is invalid."
+        screen?.showInputError(message)
+      }
+      return
+    }
+    screen?.setWorking(true)
+    setAuthenticationInFlight(true)
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self else { plaintext.close(); return }
+      let result = self.coordinator.createAndDerive(
+        policy: .userPresence,
+        plaintext: plaintext,
+        authenticationReason: accountType == "seed" ? "Authorize wallet creation" : "Authorize wallet import",
+        path: derivationPath
+      )
+      self.setAuthenticationInFlight(false)
+      DispatchQueue.main.async { [weak self] in
+        self?.handleCreateResult(result, accountType: accountType, derivationPath: derivationPath)
+      }
+    }
+  }
+
+  private func handleCreateResult(
+    _ result: IOSVaultCreateAndDeriveResult,
+    accountType: String,
+    derivationPath: Data
+  ) {
+    guard !isTerminal else { return }
+    switch result {
+    case .stored(let vaultId, let address):
+      finish(.created(
+        vaultId: vaultId,
+        accountType: accountType,
+        address: Self.lowerHexAddress(address),
+        derivationPath: derivationPath.isEmpty ? nil : Self.seedPathText
+      ))
+    case .failed(let failure):
+      screen?.setWorking(false)
+      handleCoordinatorFailure(failure)
+    }
+  }
+
+  private func handleInterruptedSetupResult(
+    _ result: IOSVaultOpenResult<IOSVaultIdentifiedAccount>
+  ) {
+    guard !isTerminal else { return }
+    switch result {
+    case .opened(let account):
+      finish(.created(
+        vaultId: currentRecoveryVaultId,
+        accountType: account.accountType,
+        address: Self.lowerHexAddress(account.address),
+        derivationPath: account.derivationPath
+      ))
+    case .failed(let failure):
+      screen?.setWorking(false)
+      handleCoordinatorFailure(failure)
+    }
+  }
+
+  private func handleSeedBackupReveal(_ result: IOSVaultOpenResult<IOSNativeSecret>) {
+    guard !isTerminal else {
+      if case .opened(let secret) = result { secret.close() }
+      return
+    }
+    switch result {
+    case .failed(let failure):
+      screen?.setWorking(false)
+      handleCoordinatorFailure(failure)
+    case .opened(let secret):
+      let phrase = secret.consume { buffer -> String in
+        String(decoding: buffer.bindMemory(to: UInt8.self), as: UTF8.self)
+      }
+      let wordCount = phrase.split(separator: " ").count
+      guard let positions = Self.sampleBackupPositions(wordCount: wordCount) else {
+        screen?.clearSensitiveUI()
+        finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+        return
+      }
+      backupSampledPositions = positions
+      backupVerificationFailures = 0
+      screen?.showSeedBackupPhrase(phrase)
+    }
+  }
+
+  private func handleSeedBackupComparison(
+    _ comparison: IOSSeedBackupComparison,
+    vaultId: String,
+    markerStore: IOSVaultBackupMarkerStore
+  ) {
+    guard !isTerminal else { return }
+    switch comparison {
+    case .authenticationFailed(let result):
+      screen?.setWorking(false)
+      if case .failed(let failure) = result,
+        case .crypto(.authenticationRequired) = failure
+      {
+        screen?.showInputError("Authentication is required. Try again.")
+      } else if case .failed(let failure) = result,
+        case .crypto(.authenticationFailed) = failure
+      {
+        screen?.showInputError("Authentication did not complete. Try again.")
+      } else if case .failed(let failure) = result {
+        handleCoordinatorFailure(failure)
+      }
+    case .mismatch(let position):
+      backupVerificationFailures += 1
+      if backupVerificationFailures >= 3 {
+        screen?.clearSensitiveUI()
+        finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+        return
+      }
+      screen?.setWorking(false)
+      screen?.showBackupMismatch(at: position)
+    case .invalid:
+      screen?.clearSensitiveUI()
+      finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+    case .matched:
+      guard markerStore.markVerified(vaultId: vaultId) else {
+        screen?.clearSensitiveUI()
+        finish(.rejected(code: "E_SECRET_FLOW_STORAGE"))
+        return
+      }
+      screen?.clearSensitiveUI()
+      finish(.completed)
+    }
+  }
+
+  private func beginReveal(vaultId: String, isMnemonic: Bool) {
+    screen?.setWorking(true)
+    setAuthenticationInFlight(true)
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self else { return }
+      let result = isMnemonic
+        ? self.coordinator.exportMnemonic(vaultId: vaultId, authenticationReason: "Authorize recovery phrase access")
+        : self.coordinator.exportPrivateKey(vaultId: vaultId, authenticationReason: "Authorize private key access")
+      self.setAuthenticationInFlight(false)
+      DispatchQueue.main.async { [weak self] in
+        self?.handleRevealResult(result, isMnemonic: isMnemonic)
+      }
+    }
+  }
+
+  private func handleRevealResult(_ result: IOSVaultOpenResult<IOSNativeSecret>, isMnemonic: Bool) {
+    guard !isTerminal else {
+      if case .opened(let secret) = result { secret.close() }
+      return
+    }
+    switch result {
+    case .failed(let failure):
+      screen?.setWorking(false)
+      handleCoordinatorFailure(failure)
+    case .opened(let secret):
+      let display = secret.consume { buffer -> String in
+        if isMnemonic {
+          return String(decoding: buffer.bindMemory(to: UInt8.self), as: UTF8.self)
+        }
+        return buffer.map { String(format: "%02x", $0) }.joined()
+      }
+      screen?.showRecovery(display, isMnemonic: isMnemonic)
+    }
+  }
+
+  private func handleCoordinatorFailure(_ failure: IOSVaultCoordinatorFailure) {
+    switch failure {
+    case .cancelled:
+      finish(.rejected(code: "E_SECRET_FLOW_INTERRUPTED"))
+    case .crypto(.authenticationRequired), .crypto(.authenticationFailed):
+      finish(.rejected(code: "E_SECRET_FLOW_AUTHENTICATION"))
+    case .busy:
+      finish(.rejected(code: "E_SECRET_FLOW_BUSY"))
+    case .storage, .cleanupFailed:
+      finish(.rejected(code: "E_SECRET_FLOW_STORAGE"))
+    case .crypto, .core:
+      finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+    }
+  }
+
+  private func installInterruptionObservers() {
+    let center = NotificationCenter.default
+    observers = [
+      center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        guard let self, !self.isAuthenticationInFlight else { return }
+        self.interruptForSecurity()
+      },
+      center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        self?.interruptForSecurity()
+      },
+      center.addObserver(forName: UIScreen.capturedDidChangeNotification, object: UIScreen.main, queue: .main) { [weak self] _ in
+        guard UIScreen.main.isCaptured else { return }
+        self?.interruptForSecurity()
+      },
+      center.addObserver(forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main) { [weak self] _ in
+        // This notification is necessarily post-hoc: it cannot prevent the
+        // screenshot that triggered it. It is warning-only before a secret is
+        // visible; once one is visible, fail closed to limit repeat capture.
+        self?.screen?.showScreenshotWarning()
+        if self?.screen?.hasVisibleSecret == true {
+          self?.interruptForSecurity()
+        }
+      },
+    ]
+  }
+
+  private func interruptForSecurity() {
+    deleteAuthorizationContext?.invalidate()
+    deleteAuthorizationContext = nil
+    setDeleteAuthorizationInFlight(false)
+    showPrivacyCover()
+    screen?.invalidateRecoveryTimer()
+    screen?.clearSensitiveUI()
+    coordinator.lock()
+    finish(.rejected(code: "E_SECRET_FLOW_INTERRUPTED"))
+  }
+
+  private func showPrivacyCover() {
+    guard privacyCover == nil, let view = navigationController?.view else { return }
+    let cover = UIView(frame: view.bounds)
+    cover.backgroundColor = .systemBackground
+    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    cover.isAccessibilityElement = true
+    cover.accessibilityLabel = "Sensitive wallet information hidden"
+    view.addSubview(cover)
+    privacyCover = cover
+  }
+
+  private func finish(_ result: IOSSecretFlowTerminal) {
+    let shouldDeliver = monitor.wrenWithLock { () -> Bool in
+      guard !terminalDelivered else { return false }
+      terminalDelivered = true
+      return true
+    }
+    guard shouldDeliver else { return }
+    coordinator.lock()
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.removeObservers()
+      self.backupSampledPositions.removeAll(keepingCapacity: false)
+      self.backupVerificationFailures = 0
+      self.screen?.invalidateRecoveryTimer()
+      self.screen?.clearSensitiveUI()
+      if let navigationController = self.navigationController {
+        navigationController.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) {
+          self.terminal(result)
+        }
+      } else {
+        self.terminal(result)
+      }
+    }
+  }
+
+  private var isTerminal: Bool {
+    monitor.wrenWithLock { terminalDelivered }
+  }
+
+  private var isAuthenticationInFlight: Bool {
+    monitor.wrenWithLock { authenticationInFlight }
+  }
+
+  private func setAuthenticationInFlight(_ value: Bool) {
+    monitor.wrenWithLock { authenticationInFlight = value }
+  }
+
+  private func setDeleteAuthorizationInFlight(_ value: Bool) {
+    monitor.wrenWithLock { deleteAuthorizationInFlight = value }
+  }
+
+  private var hasDeviceLock: Bool {
+    let context = LAContext()
+    var error: NSError?
+    return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+  }
+
+  private var isMnemonicReveal: Bool {
+    if case .revealMnemonic = request { return true }
+    return false
+  }
+
+  private var currentRecoveryVaultId: String {
+    guard case .recoverInterrupted(let vaultId) = request else {
+      preconditionFailure("interrupted setup must have a vault identifier")
+    }
+    return vaultId
+  }
+
+  private func removeObservers() {
+    let center = NotificationCenter.default
+    observers.forEach(center.removeObserver)
+    observers.removeAll(keepingCapacity: false)
+  }
+
+  deinit {
+    removeObservers()
+  }
+
+  private static func decodeHexPrivateKey(_ text: String) -> [UInt8]? {
+    guard text.utf8.count == 64 else { return nil }
+    var bytes = [UInt8]()
+    bytes.reserveCapacity(32)
+    var index = text.startIndex
+    while index < text.endIndex {
+      let next = text.index(index, offsetBy: 2)
+      guard let value = UInt8(text[index..<next], radix: 16) else {
+        bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+        return nil
+      }
+      bytes.append(value)
+      index = next
+    }
+    return bytes
+  }
+
+  private static func isAuthenticationCancellation(_ error: Error?) -> Bool {
+    guard let error else { return false }
+    let nativeError = error as NSError
+    guard nativeError.domain == LAError.errorDomain,
+      let code = LAError.Code(rawValue: nativeError.code)
+    else { return false }
+    return code == .userCancel || code == .systemCancel || code == .appCancel
+  }
+
+  private static func sampleBackupPositions(wordCount: Int) -> [Int]? {
+    if wordCount == 12 { return Array(1...12) }
+    guard wordCount == 24 else { return nil }
+    var candidates = Array(1...24)
+    var selected = [Int]()
+    selected.reserveCapacity(6)
+    while selected.count < 6 {
+      let unbiasedLimit = 256 - (256 % candidates.count)
+      var randomByte: UInt8 = 0
+      repeat {
+        let status = withUnsafeMutableBytes(of: &randomByte) { bytes in
+          SecRandomCopyBytes(kSecRandomDefault, 1, bytes.baseAddress!)
+        }
+        guard status == errSecSuccess else { return nil }
+      } while Int(randomByte) >= unbiasedLimit
+      selected.append(candidates.remove(at: Int(randomByte) % candidates.count))
+    }
+    return selected.sorted()
+  }
+
+  private static func compareSeedBackup(
+    secret: IOSNativeSecret,
+    positions: [Int],
+    answers: [String]
+  ) -> IOSSeedBackupComparison {
+    guard positions.count == answers.count, !positions.isEmpty else {
+      secret.close()
+      return .invalid
+    }
+    var answerBytes = answers.map {
+      Array($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().utf8)
+    }
+    defer {
+      for index in answerBytes.indices {
+        answerBytes[index].withUnsafeMutableBytes {
+          $0.initializeMemory(as: UInt8.self, repeating: 0)
+        }
+      }
+    }
+    return secret.consume { phrase in
+      let bytes = phrase.bindMemory(to: UInt8.self)
+      var requestedIndex = 0
+      var wordIndex = 1
+      var wordStart = 0
+      for index in 0...bytes.count {
+        guard index == bytes.count || bytes[index] == 0x20 else { continue }
+        guard index > wordStart else { return .invalid }
+        if requestedIndex < positions.count, wordIndex == positions[requestedIndex] {
+          let submitted = answerBytes[requestedIndex]
+          let expectedLength = index - wordStart
+          guard submitted.count == expectedLength else {
+            return .mismatch(position: wordIndex)
+          }
+          for byteIndex in 0..<expectedLength where submitted[byteIndex] != bytes[wordStart + byteIndex] {
+            return .mismatch(position: wordIndex)
+          }
+          requestedIndex += 1
+        }
+        wordIndex += 1
+        wordStart = index + 1
+      }
+      let wordCount = wordIndex - 1
+      guard wordCount == 12 || wordCount == 24, requestedIndex == positions.count else {
+        return .invalid
+      }
+      return .matched
+    }
+  }
+
+  private static func lowerHexAddress(_ address: Data) -> String {
+    "0x" + address.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static let seedPathText = "m/44'/60'/0'/0/0"
+  private static let seedPath = Data(seedPathText.utf8)
+}
+
+private extension NSLock {
+  func wrenWithLock<T>(_ operation: () -> T) -> T {
+    lock()
+    defer { unlock() }
+    return operation()
+  }
+}
+
+/// A compact UIKit surface intentionally kept outside React Native so secret
+/// fields and recovery text never cross the JS bridge.
+private final class IOSSecretFlowViewController: UIViewController {
+  private weak var flow: IOSSecretFlowController?
+  private let scrollView = UIScrollView()
+  private let stack = UIStackView()
+  private let errorLabel = UILabel()
+  private let screenshotWarning = UILabel()
+  private var secretTextView: UITextView?
+  private var secretTextField: UITextField?
+  private var primaryButton: UIButton?
+  private var recoveryTextView: UITextView?
+  private var backupAcknowledgement: UISwitch?
+  private var vaultDeletionAcknowledgement: UIButton?
+  private var backupVerificationFields: [(position: Int, field: UITextField)] = []
+  private var recoveryTimer: Timer?
+  private var keyboardObservers: [NSObjectProtocol] = []
+
+  init(flow: IOSSecretFlowController) {
+    self.flow = flow
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+    scrollView.translatesAutoresizingMaskIntoConstraints = false
+    scrollView.alwaysBounceVertical = true
+    scrollView.keyboardDismissMode = .interactive
+    view.addSubview(scrollView)
+    stack.axis = .vertical
+    stack.spacing = 16
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    stack.isLayoutMarginsRelativeArrangement = true
+    stack.layoutMargins = UIEdgeInsets(top: 24, left: 20, bottom: 24, right: 20)
+    scrollView.addSubview(stack)
+    NSLayoutConstraint.activate([
+      scrollView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+      scrollView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+      scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+      stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+      stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+      stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+    ])
+    installKeyboardObservers()
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if isBeingDismissed || navigationController?.isBeingDismissed == true {
+      removeKeyboardObservers()
+    }
+  }
+
+  func showCreateIntro() {
+    title = "Create your wallet"
+    reset()
+    addTitle("Create your wallet")
+    addBody("You control the keys. Wren cannot recover them.")
+    addWarning("Write down your recovery phrase and store it safely. Anyone with it can access your funds.")
+    addPrimary("Create wallet", action: #selector(createSeed))
+    announce("Create your wallet")
+  }
+
+  func showMnemonicImport() {
+    title = "Import recovery phrase"
+    reset()
+    addTitle("Import recovery phrase")
+    addWarning("Never share your phrase. Wren cannot recover it if lost.")
+    let input = UITextView()
+    input.font = .preferredFont(forTextStyle: .body)
+    input.adjustsFontForContentSizeCategory = true
+    input.autocorrectionType = .no
+    input.autocapitalizationType = .none
+    input.spellCheckingType = .no
+    input.smartDashesType = .no
+    input.smartQuotesType = .no
+    input.smartInsertDeleteType = .no
+    input.textContentType = nil
+    input.keyboardType = .asciiCapable
+    input.accessibilityLabel = "Recovery phrase"
+    input.layer.borderWidth = 1
+    input.layer.borderColor = UIColor.separator.cgColor
+    input.layer.cornerRadius = 10
+    input.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
+    secretTextView = input
+    stack.addArrangedSubview(input)
+    addPrimary("Import wallet", action: #selector(submitText))
+    announce("Import recovery phrase")
+  }
+
+  func showPrivateKeyImport() {
+    title = "Import private key"
+    reset()
+    addTitle("Import private key")
+    addWarning("Never share your key. Wren cannot recover it if lost.")
+    let input = UITextField()
+    input.font = .preferredFont(forTextStyle: .body)
+    input.adjustsFontForContentSizeCategory = true
+    input.autocorrectionType = .no
+    input.autocapitalizationType = .none
+    input.spellCheckingType = .no
+    input.smartDashesType = .no
+    input.smartQuotesType = .no
+    input.smartInsertDeleteType = .no
+    input.textContentType = nil
+    input.keyboardType = .asciiCapable
+    input.isSecureTextEntry = true
+    input.placeholder = "Private key"
+    input.accessibilityLabel = "Private key"
+    input.borderStyle = .roundedRect
+    input.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    secretTextField = input
+    stack.addArrangedSubview(input)
+    addPrimary("Import wallet", action: #selector(submitText))
+    announce("Import private key")
+  }
+
+  func showRevealConfirmation(isMnemonic: Bool) {
+    title = "Reveal recovery"
+    reset()
+    addTitle(isMnemonic ? "Reveal recovery phrase?" : "Reveal private key?")
+    addWarning("Anyone who sees it can access your wallet. Keep it private.")
+    addBody("Authentication is required. Recovery text cannot be copied or shared from Wren.")
+    addPrimary("Reveal", action: #selector(reveal))
+    announce(isMnemonic ? "Reveal recovery phrase" : "Reveal private key")
+  }
+
+  func showInterruptedSetup() {
+    title = "Finish wallet setup"
+    reset()
+    addTitle("Finish wallet setup")
+    addBody("Your wallet is stored securely, but setup was interrupted.")
+    addPrimary("Continue setup", action: #selector(continueInterruptedSetup))
+    addSecondary("Cancel", action: #selector(cancel))
+    announce("Finish wallet setup")
+  }
+
+  func showSeedBackupWarning() {
+    title = "Back up your recovery phrase"
+    reset()
+    addTitle("Back up your recovery phrase")
+    addWarning("Your recovery phrase controls your funds. Anyone who sees it can take them. Wren never sees it and cannot recover it.")
+    let acknowledgementLabel = UILabel()
+    acknowledgementLabel.text = "I understand that anyone who sees my phrase can take my funds."
+    acknowledgementLabel.font = .preferredFont(forTextStyle: .body)
+    acknowledgementLabel.adjustsFontForContentSizeCategory = true
+    acknowledgementLabel.numberOfLines = 0
+    let acknowledgement = UISwitch()
+    acknowledgement.isOn = false
+    acknowledgement.accessibilityLabel = acknowledgementLabel.text
+    acknowledgement.addTarget(self, action: #selector(backupAcknowledgementChanged), for: .valueChanged)
+    let acknowledgementRow = UIStackView(arrangedSubviews: [acknowledgementLabel, acknowledgement])
+    acknowledgementRow.axis = .horizontal
+    acknowledgementRow.spacing = 12
+    acknowledgementRow.alignment = .center
+    acknowledgementRow.isLayoutMarginsRelativeArrangement = true
+    acknowledgementRow.layoutMargins = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+    backupAcknowledgement = acknowledgement
+    stack.addArrangedSubview(acknowledgementRow)
+    addPrimary("Show my phrase", action: #selector(showSeedBackupPhrase))
+    primaryButton?.isEnabled = false
+    announce("Back up your recovery phrase")
+  }
+
+  func showVaultDeletionWarning() {
+    title = "Permanently delete vault?"
+    reset()
+    addTitle("Permanently delete vault?")
+    addWarning("This permanently deletes this vault and all of its derived accounts from this device.")
+    addBody("This does not delete funds or activity recorded on the blockchain.")
+    addWarning("Wren cannot recover this vault.")
+
+    var configuration = UIButton.Configuration.plain()
+    configuration.title = "I understand this cannot be undone."
+    configuration.image = UIImage(systemName: "square")
+    configuration.imagePadding = 10
+    configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
+    let acknowledgement = UIButton(configuration: configuration, primaryAction: nil)
+    acknowledgement.contentHorizontalAlignment = .leading
+    acknowledgement.titleLabel?.font = .preferredFont(forTextStyle: .body)
+    acknowledgement.titleLabel?.adjustsFontForContentSizeCategory = true
+    acknowledgement.accessibilityLabel = "I understand this cannot be undone."
+    acknowledgement.accessibilityValue = "Unchecked"
+    acknowledgement.accessibilityHint = "Double tap to acknowledge permanent vault deletion."
+    acknowledgement.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    acknowledgement.addTarget(self, action: #selector(vaultDeletionAcknowledgementChanged), for: .touchUpInside)
+    vaultDeletionAcknowledgement = acknowledgement
+    stack.addArrangedSubview(acknowledgement)
+
+    addSecondary("Keep vault", action: #selector(cancel))
+    // The irreversible action remains last in visual, reading, and focus order.
+    addDestructive("Permanently delete vault", action: #selector(authorizeVaultDeletion))
+    primaryButton?.isEnabled = false
+    announce("Permanently delete vault")
+  }
+
+  func showSeedBackupPhrase(_ phrase: String) {
+    title = "Back up your recovery phrase"
+    reset()
+    navigationItem.leftBarButtonItem = UIBarButtonItem(
+      barButtonSystemItem: .cancel,
+      target: self,
+      action: #selector(cancel)
+    )
+    addWarning("Your recovery phrase controls your funds. Anyone who sees it can take them.")
+    let phraseView = UITextView()
+    phraseView.text = phrase
+    phraseView.font = .preferredFont(forTextStyle: .body)
+    phraseView.adjustsFontForContentSizeCategory = true
+    phraseView.isEditable = false
+    phraseView.isSelectable = false
+    phraseView.isScrollEnabled = true
+    phraseView.accessibilityLabel = "Recovery phrase shown"
+    phraseView.accessibilityValue = phrase
+    phraseView.layer.borderWidth = 1
+    phraseView.layer.borderColor = UIColor.separator.cgColor
+    phraseView.layer.cornerRadius = 10
+    phraseView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
+    recoveryTextView = phraseView
+    stack.addArrangedSubview(phraseView)
+    addBody("Write these words down in order and store them somewhere private and secure. Do not copy or share them.")
+    addBody("This screen closes automatically after 60 seconds.")
+    addPrimary("I've written it down", action: #selector(proceedToSeedBackupVerification))
+    scheduleRecoveryTimer()
+    announce("Recovery phrase shown")
+  }
+
+  func hideSeedBackupPhrase() {
+    invalidateRecoveryTimer()
+    recoveryTextView?.text = ""
+    recoveryTextView?.accessibilityValue = nil
+  }
+
+  func showSeedBackupVerification(positions: [Int]) {
+    title = "Verify backup"
+    reset()
+    navigationItem.leftBarButtonItem = UIBarButtonItem(
+      barButtonSystemItem: .cancel,
+      target: self,
+      action: #selector(cancel)
+    )
+    addTitle("Verify backup")
+    addBody("The phrase is now hidden. Enter the requested words from your written copy.")
+    backupVerificationFields = positions.map { position in
+      let label = UILabel()
+      label.text = "Word \(position)"
+      label.font = .preferredFont(forTextStyle: .headline)
+      label.adjustsFontForContentSizeCategory = true
+      label.accessibilityTraits = .header
+      stack.addArrangedSubview(label)
+      let field = UITextField()
+      field.font = .preferredFont(forTextStyle: .body)
+      field.adjustsFontForContentSizeCategory = true
+      field.autocorrectionType = .no
+      field.autocapitalizationType = .none
+      field.spellCheckingType = .no
+      field.smartDashesType = .no
+      field.smartQuotesType = .no
+      field.smartInsertDeleteType = .no
+      field.textContentType = nil
+      field.keyboardType = .asciiCapable
+      field.isSecureTextEntry = true
+      field.accessibilityLabel = "Word \(position)"
+      field.borderStyle = .roundedRect
+      field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+      field.addTarget(self, action: #selector(backupVerificationTextChanged), for: .editingChanged)
+      stack.addArrangedSubview(field)
+      return (position, field)
+    }
+    addPrimary("Verify backup", action: #selector(submitSeedBackupVerification))
+    primaryButton?.isEnabled = false
+    announce("Verify backup")
+  }
+
+  func showBackupMismatch(at position: Int) {
+    showInputError("Word \(position) does not match. Try again.")
+    guard let field = backupVerificationFields.first(where: { $0.position == position })?.field else { return }
+    field.accessibilityHint = "Incorrect word. Try again."
+    field.becomeFirstResponder()
+    UIAccessibility.post(notification: .layoutChanged, argument: field)
+  }
+
+  func showRecovery(_ recovery: String, isMnemonic: Bool) {
+    title = isMnemonic ? "Recovery phrase" : "Private key"
+    reset()
+    navigationItem.leftBarButtonItem = nil
+    addWarning("Keep this private. Anyone who sees it can access your wallet.")
+    let recoveryView = UITextView()
+    recoveryView.text = recovery
+    recoveryView.font = .preferredFont(forTextStyle: .body)
+    recoveryView.adjustsFontForContentSizeCategory = true
+    recoveryView.isEditable = false
+    recoveryView.isSelectable = false
+    recoveryView.isScrollEnabled = true
+    recoveryView.accessibilityLabel = isMnemonic ? "Recovery phrase shown" : "Private key shown"
+    // When VoiceOver is enabled, the platform accessibility service must
+    // receive the recovery text the user explicitly asked to reveal. Clear it
+    // together with the native view when the flow exits or is interrupted.
+    recoveryView.accessibilityValue = recovery
+    recoveryView.layer.borderWidth = 1
+    recoveryView.layer.borderColor = UIColor.separator.cgColor
+    recoveryView.layer.cornerRadius = 10
+    recoveryView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
+    recoveryTextView = recoveryView
+    stack.addArrangedSubview(recoveryView)
+    addBody("This screen closes automatically after 60 seconds.")
+    addPrimary("Done", action: #selector(done))
+    scheduleRecoveryTimer()
+    announce("Sensitive recovery information is visible")
+  }
+
+  func showInputError(_ message: String) {
+    prepareStatusLabel(errorLabel)
+    errorLabel.text = message
+    errorLabel.isHidden = false
+    UIAccessibility.post(notification: .announcement, argument: message)
+  }
+
+  func showScreenshotWarning() {
+    prepareStatusLabel(screenshotWarning)
+    screenshotWarning.text = "A screenshot was detected. Treat any captured recovery information as exposed."
+    screenshotWarning.isHidden = false
+    UIAccessibility.post(notification: .announcement, argument: screenshotWarning.text)
+  }
+
+  func setWorking(_ working: Bool) {
+    primaryButton?.isEnabled = !working
+    if var configuration = primaryButton?.configuration {
+      configuration.showsActivityIndicator = working
+      primaryButton?.configuration = configuration
+    }
+    navigationItem.leftBarButtonItem?.isEnabled = !working
+  }
+
+  func clearSecretInput() {
+    secretTextView?.text = ""
+    secretTextField?.text = ""
+  }
+
+  var hasVisibleSecret: Bool {
+    !(recoveryTextView?.text ?? "").isEmpty ||
+      !(secretTextView?.text ?? "").isEmpty ||
+      !(secretTextField?.text ?? "").isEmpty ||
+      backupVerificationFields.contains { !($0.field.text ?? "").isEmpty }
+  }
+
+  func clearSensitiveUI() {
+    clearSecretInput()
+    recoveryTextView?.text = ""
+    recoveryTextView?.accessibilityValue = nil
+    backupVerificationFields.forEach { $0.field.text = "" }
+  }
+
+  func invalidateRecoveryTimer() {
+    recoveryTimer?.invalidate()
+    recoveryTimer = nil
+  }
+
+  private func reset() {
+    invalidateRecoveryTimer()
+    clearSensitiveUI()
+    stack.arrangedSubviews.forEach {
+      stack.removeArrangedSubview($0)
+      $0.removeFromSuperview()
+    }
+    secretTextView = nil
+    secretTextField = nil
+    primaryButton = nil
+    recoveryTextView = nil
+    backupAcknowledgement = nil
+    vaultDeletionAcknowledgement = nil
+    backupVerificationFields = []
+    errorLabel.text = nil
+    screenshotWarning.text = nil
+  }
+
+  private func addTitle(_ value: String) {
+    let label = UILabel()
+    label.text = value
+    label.font = .preferredFont(forTextStyle: .title2)
+    label.adjustsFontForContentSizeCategory = true
+    label.numberOfLines = 0
+    label.accessibilityTraits = .header
+    stack.addArrangedSubview(label)
+  }
+
+  private func addBody(_ value: String) {
+    let label = UILabel()
+    label.text = value
+    label.font = .preferredFont(forTextStyle: .body)
+    label.adjustsFontForContentSizeCategory = true
+    label.numberOfLines = 0
+    stack.addArrangedSubview(label)
+  }
+
+  private func addWarning(_ value: String) {
+    let label = UILabel()
+    label.text = value
+    label.font = .preferredFont(forTextStyle: .body)
+    label.adjustsFontForContentSizeCategory = true
+    label.textColor = .label // Meaning is in the words, never color alone.
+    label.numberOfLines = 0
+    label.accessibilityTraits = .staticText
+    stack.addArrangedSubview(label)
+  }
+
+  private func addPrimary(_ title: String, action: Selector) {
+    var configuration = UIButton.Configuration.filled()
+    configuration.title = title
+    configuration.cornerStyle = .medium
+    let button = UIButton(configuration: configuration, primaryAction: nil)
+    button.addTarget(self, action: action, for: .touchUpInside)
+    button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+    button.titleLabel?.adjustsFontForContentSizeCategory = true
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    primaryButton = button
+    stack.addArrangedSubview(button)
+  }
+
+  private func addSecondary(_ title: String, action: Selector) {
+    var configuration = UIButton.Configuration.tinted()
+    configuration.title = title
+    let button = UIButton(configuration: configuration, primaryAction: nil)
+    button.addTarget(self, action: action, for: .touchUpInside)
+    button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+    button.titleLabel?.adjustsFontForContentSizeCategory = true
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    stack.addArrangedSubview(button)
+  }
+
+  private func addDestructive(_ title: String, action: Selector) {
+    var configuration = UIButton.Configuration.filled()
+    configuration.title = title
+    configuration.baseBackgroundColor = .systemRed
+    configuration.baseForegroundColor = .white
+    configuration.cornerStyle = .medium
+    let button = UIButton(configuration: configuration, primaryAction: nil)
+    button.addTarget(self, action: action, for: .touchUpInside)
+    button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+    button.titleLabel?.adjustsFontForContentSizeCategory = true
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    primaryButton = button
+    stack.addArrangedSubview(button)
+  }
+
+  private func prepareStatusLabel(_ label: UILabel) {
+    if label.superview == nil {
+      label.font = .preferredFont(forTextStyle: .body)
+      label.adjustsFontForContentSizeCategory = true
+      label.textColor = .label
+      label.numberOfLines = 0
+      stack.addArrangedSubview(label)
+    }
+  }
+
+  private func announce(_ value: String) {
+    UIAccessibility.post(notification: .screenChanged, argument: value)
+  }
+
+  private func installKeyboardObservers() {
+    let center = NotificationCenter.default
+    keyboardObservers = [
+      center.addObserver(
+        forName: UIResponder.keyboardWillChangeFrameNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] notification in
+        self?.updateKeyboardInsets(notification)
+      },
+      center.addObserver(
+        forName: UIResponder.keyboardWillHideNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] notification in
+        self?.updateKeyboardInsets(notification)
+      },
+    ]
+  }
+
+  private func updateKeyboardInsets(_ notification: Notification) {
+    guard let userInfo = notification.userInfo,
+      let frameValue = userInfo[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue
+    else { return }
+    let keyboardFrame = view.convert(frameValue.cgRectValue, from: nil)
+    let overlap = scrollView.frame.intersection(keyboardFrame).height
+    let duration = (userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.25
+    let curve = (userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue
+      ?? UInt(UIView.AnimationCurve.easeInOut.rawValue)
+    var options: UIView.AnimationOptions = [.beginFromCurrentState]
+    options.formUnion(UIView.AnimationOptions(rawValue: curve << 16))
+    let applyInsets = { [weak self] in
+      self?.scrollView.contentInset.bottom = overlap
+      self?.scrollView.verticalScrollIndicatorInsets.bottom = overlap
+    }
+    if UIAccessibility.isReduceMotionEnabled {
+      applyInsets()
+    } else {
+      UIView.animate(withDuration: duration, delay: 0, options: options, animations: applyInsets)
+    }
+  }
+
+  private func removeKeyboardObservers() {
+    let center = NotificationCenter.default
+    keyboardObservers.forEach(center.removeObserver)
+    keyboardObservers.removeAll(keepingCapacity: false)
+  }
+
+  deinit {
+    invalidateRecoveryTimer()
+    removeKeyboardObservers()
+  }
+
+  private func scheduleRecoveryTimer() {
+    invalidateRecoveryTimer()
+    let timer = Timer(timeInterval: 60, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      UIAccessibility.post(
+        notification: .announcement,
+        argument: "For your security, this screen closed."
+      )
+      self.clearSensitiveUI()
+      self.flow?.recoveryDisplayTimedOut()
+    }
+    recoveryTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  @objc private func cancel() { flow?.cancelByUser() }
+  @objc private func createSeed() { flow?.submitCreateSeed() }
+  @objc private func submitText() {
+    flow?.submitInput(secretTextView?.text ?? secretTextField?.text ?? "")
+  }
+  @objc private func reveal() { flow?.confirmReveal() }
+  @objc private func continueInterruptedSetup() { flow?.continueInterruptedSetup() }
+  @objc private func backupAcknowledgementChanged() {
+    primaryButton?.isEnabled = backupAcknowledgement?.isOn == true
+  }
+  @objc private func vaultDeletionAcknowledgementChanged() {
+    guard let acknowledgement = vaultDeletionAcknowledgement else { return }
+    acknowledgement.isSelected.toggle()
+    var configuration = acknowledgement.configuration ?? UIButton.Configuration.plain()
+    configuration.image = UIImage(systemName: acknowledgement.isSelected ? "checkmark.square.fill" : "square")
+    acknowledgement.configuration = configuration
+    acknowledgement.accessibilityValue = acknowledgement.isSelected ? "Checked" : "Unchecked"
+    primaryButton?.isEnabled = acknowledgement.isSelected
+  }
+  @objc private func showSeedBackupPhrase() { flow?.beginSeedBackupReveal() }
+  @objc private func proceedToSeedBackupVerification() { flow?.proceedToSeedBackupVerification() }
+  @objc private func backupVerificationTextChanged() {
+    primaryButton?.isEnabled = backupVerificationFields.allSatisfy {
+      !($0.field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+  }
+  @objc private func submitSeedBackupVerification() {
+    flow?.submitSeedBackupVerification(answers: backupVerificationFields.map { $0.field.text ?? "" })
+  }
+  @objc private func authorizeVaultDeletion() { flow?.authorizeVaultDeletion() }
+  @objc private func done() { flow?.completeReveal() }
+}

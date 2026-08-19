@@ -1,0 +1,903 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { describe, test } from "node:test";
+
+import type { SQLiteDatabase } from "expo-sqlite";
+import { encodeRlp, keccak256, toBeHex, Transaction, Wallet } from "ethers";
+
+import { migratePublicDatabase } from "./migrations";
+import {
+  beginTransactionReview,
+  beginTransactionSubmission,
+  beginTransactionSubmissionInTransaction,
+  interruptTransactionReview,
+  listTransactionOperations,
+  markTransactionSubmissionUncertain,
+  markTransactionSubmitted,
+  readTransactionOperation,
+  readTransactionOperationInTransaction,
+  recordSignedTransaction,
+  recoverRestoredTransactionOperations,
+  type TransactionOperation,
+} from "./transactionOperations";
+
+function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
+  const adapter = {
+    async execAsync(sql: string) {
+      database.exec(sql);
+    },
+    async runAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.run()
+        : statement.run(parameters as Record<string, string | number | null>);
+    },
+    async getFirstAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.get()
+        : statement.get(parameters as Record<string, string | number | null>);
+    },
+    async getAllAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.all()
+        : statement.all(parameters as Record<string, string | number | null>);
+    },
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      database.exec("BEGIN EXCLUSIVE");
+      try {
+        await operation(adapter as unknown as SQLiteDatabase);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return adapter as unknown as SQLiteDatabase;
+}
+
+const configFingerprint = `0x${"11".repeat(32)}`;
+const preflightFingerprint = `0x${"22".repeat(32)}`;
+const signer = new Wallet(
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+);
+const signerAddress = signer.address;
+const signerId = `local:${"ab".repeat(16)}:${signerAddress.toLowerCase()}`;
+const recipient = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+
+function unsignedWith(overrides: Record<string, unknown> = {}) {
+  return Transaction.from({
+    type: 2,
+    chainId: 1,
+    nonce: 7,
+    to: recipient,
+    value: 1n,
+    gasLimit: 21_000n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    data: "0x",
+    accessList: [],
+    ...overrides,
+  }).unsignedSerialized;
+}
+
+const unsignedTransaction = unsignedWith();
+const signedTransaction = Transaction.from(unsignedTransaction);
+signedTransaction.signature = signer.signingKey.sign(
+  signedTransaction.unsignedHash,
+);
+const rawTransaction = signedTransaction.serialized;
+const hash = keccak256(rawTransaction);
+
+function signUnsigned(unsigned: string) {
+  const transaction = Transaction.from(unsigned);
+  transaction.signature = signer.signingKey.sign(transaction.unsignedHash);
+  return {
+    rawTransaction: transaction.serialized,
+    hash: keccak256(transaction.serialized),
+  };
+}
+
+function reviewInput(index: number, createdAt = index + 1) {
+  return {
+    operationId: `txop:${index.toString(16).padStart(32, "0")}`,
+    profile: "native-transfer-type2-v1" as const,
+    chainId: "eip155:1",
+    configFingerprint,
+    preflightFingerprint,
+    signerId,
+    signerAddress,
+    unsignedTransaction,
+    createdAt,
+    updatedAt: createdAt,
+  };
+}
+
+async function setup() {
+  const database = new DatabaseSync(":memory:");
+  const adapter = sqliteAdapter(database);
+  await migratePublicDatabase(adapter);
+  return { database, adapter };
+}
+
+describe("SQLite transaction operation outbox", () => {
+  test("reads a validated operation inside a caller-owned transaction", async () => {
+    const { database, adapter } = await setup();
+    const expected = await beginTransactionReview(adapter, reviewInput(31));
+    let actual: TransactionOperation | null | undefined;
+    await adapter.withExclusiveTransactionAsync(async (transaction) => {
+      actual = await readTransactionOperationInTransaction(
+        transaction,
+        expected.operationId,
+      );
+    });
+    assert.deepEqual(actual, expected);
+
+    database.exec("PRAGMA ignore_check_constraints = ON");
+    database
+      .prepare(
+        "UPDATE transaction_operations SET hash = ? WHERE operation_id = ?",
+      )
+      .run(`0x${"00".repeat(32)}`, expected.operationId);
+    database.exec("PRAGMA ignore_check_constraints = OFF");
+    await assert.rejects(() =>
+      adapter.withExclusiveTransactionAsync(async (transaction) => {
+        await readTransactionOperationInTransaction(
+          transaction,
+          expected.operationId,
+        );
+      }),
+    );
+    database.close();
+  });
+
+  test("persists the one-way signed transaction lifecycle and immutable bytes", async () => {
+    const { database, adapter } = await setup();
+    const initial = await beginTransactionReview(adapter, reviewInput(1));
+    const duplicate = await beginTransactionReview(adapter, reviewInput(1));
+    assert.deepEqual(duplicate, initial);
+    assert.ok(Object.isFrozen(initial));
+
+    const signed = await recordSignedTransaction(adapter, {
+      operationId: initial.operationId,
+      expectedUpdatedAt: initial.updatedAt,
+      rawTransaction,
+      hash,
+      updatedAt: 3,
+    });
+    assert.equal(signed.state, "signed");
+    assert.equal(signed.rawTransaction, rawTransaction);
+
+    const submitting = await beginTransactionSubmission(adapter, {
+      operationId: signed.operationId,
+      expectedState: "signed",
+      expectedUpdatedAt: signed.updatedAt,
+      updatedAt: 4,
+    });
+    const uncertain = await markTransactionSubmissionUncertain(adapter, {
+      operationId: submitting.operationId,
+      expectedUpdatedAt: submitting.updatedAt,
+      updatedAt: 5,
+    });
+    const retrying = await beginTransactionSubmission(adapter, {
+      operationId: uncertain.operationId,
+      expectedState: "submission-uncertain",
+      expectedUpdatedAt: uncertain.updatedAt,
+      updatedAt: 6,
+    });
+    const submitted = await markTransactionSubmitted(adapter, {
+      operationId: retrying.operationId,
+      expectedUpdatedAt: retrying.updatedAt,
+      updatedAt: 7,
+    });
+    assert.equal(submitted.state, "submitted");
+    assert.equal(submitted.unsignedTransaction, unsignedTransaction);
+    assert.equal(submitted.rawTransaction, rawTransaction);
+    assert.equal(submitted.hash, hash);
+    assert.equal(
+      (await readTransactionOperation(adapter, initial.operationId))?.state,
+      "submitted",
+    );
+    const listed = await listTransactionOperations(adapter);
+    assert.ok(Object.isFrozen(listed));
+    assert.deepEqual(listed, [submitted]);
+    database.close();
+  });
+
+  test("persists a profile-discriminated contract call with zero value and calldata", async () => {
+    const { database, adapter } = await setup();
+    const contractUnsigned = unsignedWith({ value: 0n, data: "0x1234" });
+    const signedPayload = signUnsigned(contractUnsigned);
+    const initial = await beginTransactionReview(adapter, {
+      ...reviewInput(29, 100),
+      profile: "single-contract-call-type2-v1",
+      unsignedTransaction: contractUnsigned,
+    });
+    assert.equal(initial.profile, "single-contract-call-type2-v1");
+    const signed = await recordSignedTransaction(adapter, {
+      operationId: initial.operationId,
+      expectedUpdatedAt: initial.updatedAt,
+      rawTransaction: signedPayload.rawTransaction,
+      hash: signedPayload.hash,
+      updatedAt: 101,
+    });
+    assert.equal(signed.profile, "single-contract-call-type2-v1");
+    assert.equal(Transaction.from(signed.rawTransaction!).data, "0x1234");
+    assert.equal(Transaction.from(signed.rawTransaction!).value, 0n);
+    database.close();
+  });
+
+  test("enforces each transaction profile without accepting profile relabeling", async () => {
+    const { database, adapter } = await setup();
+    const contractUnsigned = unsignedWith({ value: 0n, data: "0x1234" });
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(32),
+        unsignedTransaction: contractUnsigned,
+      }),
+    );
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(33),
+        profile: "native-transfer-type2-v1",
+        unsignedTransaction: unsignedWith({ value: 1n, data: "0x12" }),
+      }),
+    );
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(34),
+        profile: "single-contract-call-type2-v1",
+        unsignedTransaction: unsignedWith({
+          value: 0n,
+          data: `0x${"aa".repeat(769)}`,
+        }),
+      }),
+    );
+
+    const native = await beginTransactionReview(adapter, reviewInput(35));
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(35),
+        profile: "single-contract-call-type2-v1",
+      }),
+    );
+    database.exec("PRAGMA ignore_check_constraints = ON");
+    database
+      .prepare(
+        "UPDATE transaction_operations SET profile = 'forged-profile' WHERE operation_id = ?",
+      )
+      .run(native.operationId);
+    database.exec("PRAGMA ignore_check_constraints = OFF");
+    await assert.rejects(() => listTransactionOperations(adapter));
+    database.close();
+  });
+
+  test("performs a submission CAS inside a caller-owned exclusive transaction", async () => {
+    const { database, adapter } = await setup();
+    const initial = await beginTransactionReview(adapter, reviewInput(30, 200));
+    const signed = await recordSignedTransaction(adapter, {
+      operationId: initial.operationId,
+      expectedUpdatedAt: initial.updatedAt,
+      rawTransaction,
+      hash,
+      updatedAt: 201,
+    });
+    let submitting: TransactionOperation | undefined;
+    await adapter.withExclusiveTransactionAsync(async (transaction) => {
+      submitting = await beginTransactionSubmissionInTransaction(transaction, {
+        operationId: signed.operationId,
+        expectedState: "signed",
+        expectedUpdatedAt: signed.updatedAt,
+        updatedAt: 202,
+      });
+    });
+    assert.equal(submitting?.state, "submitting");
+    assert.equal(
+      (await readTransactionOperation(adapter, signed.operationId))?.state,
+      "submitting",
+    );
+    database.close();
+  });
+
+  test("recovers reviews and submissions at one timestamp without changing other states", async () => {
+    const { database, adapter } = await setup();
+    const reviewing = await beginTransactionReview(adapter, reviewInput(2, 10));
+    const submissionReview = await beginTransactionReview(
+      adapter,
+      reviewInput(3, 12),
+    );
+    const signed = await recordSignedTransaction(adapter, {
+      operationId: submissionReview.operationId,
+      expectedUpdatedAt: submissionReview.updatedAt,
+      rawTransaction,
+      hash,
+      updatedAt: 13,
+    });
+    const submitting = await beginTransactionSubmission(adapter, {
+      operationId: signed.operationId,
+      expectedState: "signed",
+      expectedUpdatedAt: signed.updatedAt,
+      updatedAt: 14,
+    });
+    const unchangedReview = await beginTransactionReview(
+      adapter,
+      reviewInput(4, 16),
+    );
+    const unchanged = await interruptTransactionReview(adapter, {
+      operationId: unchangedReview.operationId,
+      expectedUpdatedAt: unchangedReview.updatedAt,
+      updatedAt: 17,
+    });
+    const uncertainReview = await beginTransactionReview(
+      adapter,
+      reviewInput(5, 18),
+    );
+    const uncertainSigned = await recordSignedTransaction(adapter, {
+      operationId: uncertainReview.operationId,
+      expectedUpdatedAt: uncertainReview.updatedAt,
+      rawTransaction,
+      hash,
+      updatedAt: 19,
+    });
+    const uncertainSubmitting = await beginTransactionSubmission(adapter, {
+      operationId: uncertainSigned.operationId,
+      expectedState: "signed",
+      expectedUpdatedAt: uncertainSigned.updatedAt,
+      updatedAt: 20,
+    });
+    const uncertain = await markTransactionSubmissionUncertain(adapter, {
+      operationId: uncertainSubmitting.operationId,
+      expectedUpdatedAt: uncertainSubmitting.updatedAt,
+      updatedAt: 21,
+    });
+    const submittedReview = await beginTransactionReview(
+      adapter,
+      reviewInput(6, 22),
+    );
+    const submittedSigned = await recordSignedTransaction(adapter, {
+      operationId: submittedReview.operationId,
+      expectedUpdatedAt: submittedReview.updatedAt,
+      rawTransaction,
+      hash,
+      updatedAt: 23,
+    });
+    const submittedSubmitting = await beginTransactionSubmission(adapter, {
+      operationId: submittedSigned.operationId,
+      expectedState: "signed",
+      expectedUpdatedAt: submittedSigned.updatedAt,
+      updatedAt: 24,
+    });
+    const submitted = await markTransactionSubmitted(adapter, {
+      operationId: submittedSubmitting.operationId,
+      expectedUpdatedAt: submittedSubmitting.updatedAt,
+      updatedAt: 25,
+    });
+
+    let clockCalls = 0;
+    const restored = await recoverRestoredTransactionOperations(adapter, () => {
+      clockCalls += 1;
+      return 13;
+    });
+    assert.equal(clockCalls, 1);
+    assert.deepEqual(restored, [
+      { ...reviewing, state: "interrupted", updatedAt: 15 },
+      { ...submitting, state: "submission-uncertain", updatedAt: 15 },
+      unchanged,
+      uncertain,
+      submitted,
+    ]);
+    await assert.rejects(() =>
+      recordSignedTransaction(adapter, {
+        operationId: reviewing.operationId,
+        expectedUpdatedAt: 15,
+        rawTransaction,
+        hash,
+        updatedAt: 18,
+      }),
+    );
+    database.close();
+  });
+
+  test("does not sample time or mutate when no crash state exists", async () => {
+    const { database, adapter } = await setup();
+    const review = await beginTransactionReview(adapter, reviewInput(5, 20));
+    const interrupted = await interruptTransactionReview(adapter, {
+      operationId: review.operationId,
+      expectedUpdatedAt: review.updatedAt,
+      updatedAt: 21,
+    });
+    const restored = await recoverRestoredTransactionOperations(adapter, () => {
+      throw new Error("clock must not be read");
+    });
+    assert.deepEqual(restored, [interrupted]);
+    assert.deepEqual(await listTransactionOperations(adapter), [interrupted]);
+    database.close();
+  });
+
+  test("fails crash recovery atomically on time overflow or corrupt rows", async () => {
+    const { database, adapter } = await setup();
+    const reviewing = await beginTransactionReview(adapter, reviewInput(6, 30));
+    const submissionReview = await beginTransactionReview(
+      adapter,
+      reviewInput(7, 31),
+    );
+    const signed = await recordSignedTransaction(adapter, {
+      operationId: submissionReview.operationId,
+      expectedUpdatedAt: submissionReview.updatedAt,
+      rawTransaction,
+      hash,
+      updatedAt: 32,
+    });
+    const submitting = await beginTransactionSubmission(adapter, {
+      operationId: signed.operationId,
+      expectedState: "signed",
+      expectedUpdatedAt: signed.updatedAt,
+      updatedAt: 33,
+    });
+    database
+      .prepare(
+        "UPDATE transaction_operations SET updated_at = ? WHERE operation_id = ?",
+      )
+      .run(Number.MAX_SAFE_INTEGER, submitting.operationId);
+
+    let clockCalls = 0;
+    await assert.rejects(
+      () =>
+        recoverRestoredTransactionOperations(adapter, () => {
+          clockCalls += 1;
+          return 40;
+        }),
+      /cannot advance safely/,
+    );
+    assert.equal(clockCalls, 0);
+    assert.deepEqual(
+      (await listTransactionOperations(adapter)).map((operation) => ({
+        state: operation.state,
+        updatedAt: operation.updatedAt,
+      })),
+      [
+        { state: "reviewing", updatedAt: reviewing.updatedAt },
+        { state: "submitting", updatedAt: Number.MAX_SAFE_INTEGER },
+      ],
+    );
+
+    database.exec("PRAGMA ignore_check_constraints = ON");
+    database
+      .prepare(
+        "UPDATE transaction_operations SET raw_transaction = NULL WHERE operation_id = ?",
+      )
+      .run(submitting.operationId);
+    database.exec("PRAGMA ignore_check_constraints = OFF");
+    await assert.rejects(() =>
+      recoverRestoredTransactionOperations(adapter, () => 40),
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT state FROM transaction_operations WHERE operation_id = ?",
+        )
+        .get(reviewing.operationId)?.state,
+      "reviewing",
+    );
+    database.close();
+  });
+
+  test("rolls back every recovery transition when the atomic update fails", async () => {
+    const { database, adapter } = await setup();
+    await beginTransactionReview(adapter, reviewInput(8, 40));
+    const submissionReview = await beginTransactionReview(
+      adapter,
+      reviewInput(9, 41),
+    );
+    const signed = await recordSignedTransaction(adapter, {
+      operationId: submissionReview.operationId,
+      expectedUpdatedAt: submissionReview.updatedAt,
+      rawTransaction,
+      hash,
+      updatedAt: 42,
+    });
+    await beginTransactionSubmission(adapter, {
+      operationId: signed.operationId,
+      expectedState: "signed",
+      expectedUpdatedAt: signed.updatedAt,
+      updatedAt: 43,
+    });
+    database.exec(`CREATE TRIGGER reject_submission_recovery
+      BEFORE UPDATE ON transaction_operations
+      WHEN OLD.state = 'submitting'
+      BEGIN
+        SELECT RAISE(ABORT, 'injected recovery failure');
+      END`);
+
+    await assert.rejects(
+      () => recoverRestoredTransactionOperations(adapter, () => 50),
+      /injected recovery failure/,
+    );
+    assert.deepEqual(
+      (await listTransactionOperations(adapter)).map((entry) => entry.state),
+      ["reviewing", "submitting"],
+    );
+    database.close();
+  });
+
+  test("optimistically interrupts one live rejected review", async () => {
+    const { database, adapter } = await setup();
+    const first = await beginTransactionReview(adapter, reviewInput(20, 100));
+    const second = await beginTransactionReview(adapter, reviewInput(21, 101));
+    await assert.rejects(() =>
+      interruptTransactionReview(adapter, {
+        operationId: first.operationId,
+        expectedUpdatedAt: 99,
+        updatedAt: 102,
+      }),
+    );
+    const interrupted = await interruptTransactionReview(adapter, {
+      operationId: first.operationId,
+      expectedUpdatedAt: 100,
+      updatedAt: 102,
+    });
+    assert.equal(interrupted.state, "interrupted");
+    assert.equal(
+      (await readTransactionOperation(adapter, second.operationId))?.state,
+      "reviewing",
+    );
+    await assert.rejects(() =>
+      interruptTransactionReview(adapter, {
+        operationId: first.operationId,
+        expectedUpdatedAt: 102,
+        updatedAt: 103,
+      }),
+    );
+    database.close();
+  });
+
+  test("rejects stale writers and invalid prior states", async () => {
+    const { database, adapter } = await setup();
+    const initial = await beginTransactionReview(adapter, reviewInput(4, 20));
+    const signed = await recordSignedTransaction(adapter, {
+      operationId: initial.operationId,
+      expectedUpdatedAt: 20,
+      rawTransaction,
+      hash,
+      updatedAt: 21,
+    });
+    await assert.rejects(() =>
+      recordSignedTransaction(adapter, {
+        operationId: initial.operationId,
+        expectedUpdatedAt: 20,
+        rawTransaction,
+        hash,
+        updatedAt: 22,
+      }),
+    );
+    await assert.rejects(() =>
+      beginTransactionSubmission(adapter, {
+        operationId: signed.operationId,
+        expectedState: "signed",
+        expectedUpdatedAt: 20,
+        updatedAt: 22,
+      }),
+    );
+    const submitting = await beginTransactionSubmission(adapter, {
+      operationId: signed.operationId,
+      expectedState: "signed",
+      expectedUpdatedAt: 21,
+      updatedAt: 22,
+    });
+    await assert.rejects(() =>
+      beginTransactionSubmission(adapter, {
+        operationId: submitting.operationId,
+        expectedState: "signed",
+        expectedUpdatedAt: 22,
+        updatedAt: 23,
+      }),
+    );
+    const uncertain = await markTransactionSubmissionUncertain(adapter, {
+      operationId: submitting.operationId,
+      expectedUpdatedAt: 22,
+      updatedAt: 23,
+    });
+    await assert.rejects(() =>
+      markTransactionSubmitted(adapter, {
+        operationId: uncertain.operationId,
+        expectedUpdatedAt: 23,
+        updatedAt: 24,
+      }),
+    );
+    database.close();
+  });
+
+  test("rejects noncanonical metadata, oversized bytes, and hash mismatches", async () => {
+    const { database, adapter } = await setup();
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(5, 30),
+        chainId: "eip155:01",
+      }),
+    );
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(5, 30),
+        signerAddress: signerAddress.toLowerCase(),
+      }),
+    );
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(5, 30),
+        chainId: "eip155:5",
+      }),
+    );
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(5, 30),
+        unsignedTransaction: rawTransaction,
+      }),
+    );
+    const initial = await beginTransactionReview(adapter, reviewInput(5, 30));
+    await assert.rejects(() =>
+      recordSignedTransaction(adapter, {
+        operationId: initial.operationId,
+        expectedUpdatedAt: 30,
+        rawTransaction,
+        hash: `0x${"00".repeat(32)}`,
+        updatedAt: 31,
+      }),
+    );
+    const differentUnsigned = Transaction.from(unsignedTransaction);
+    differentUnsigned.nonce = 8;
+    differentUnsigned.signature = signer.signingKey.sign(
+      differentUnsigned.unsignedHash,
+    );
+    await assert.rejects(() =>
+      recordSignedTransaction(adapter, {
+        operationId: initial.operationId,
+        expectedUpdatedAt: 30,
+        rawTransaction: differentUnsigned.serialized,
+        hash: keccak256(differentUnsigned.serialized),
+        updatedAt: 31,
+      }),
+    );
+    const otherSigner = Wallet.createRandom();
+    const wrongSignerTransaction = Transaction.from(unsignedTransaction);
+    wrongSignerTransaction.signature = otherSigner.signingKey.sign(
+      wrongSignerTransaction.unsignedHash,
+    );
+    await assert.rejects(() =>
+      recordSignedTransaction(adapter, {
+        operationId: initial.operationId,
+        expectedUpdatedAt: 30,
+        rawTransaction: wrongSignerTransaction.serialized,
+        hash: keccak256(wrongSignerTransaction.serialized),
+        updatedAt: 31,
+      }),
+    );
+    await assert.rejects(() =>
+      recordSignedTransaction(adapter, {
+        operationId: initial.operationId,
+        expectedUpdatedAt: 30,
+        rawTransaction: `0x02${"00".repeat(1024)}`,
+        hash: keccak256(`0x02${"00".repeat(1024)}`),
+        updatedAt: 31,
+      }),
+    );
+    database.close();
+  });
+
+  test("rejects unsigned authority outside the reachable native-transfer profile", async () => {
+    const { database, adapter } = await setup();
+    const invalidProfiles: readonly [string, Record<string, unknown>][] = [
+      ["contract creation", { to: null }],
+      ["calldata", { data: "0x01" }],
+      [
+        "access list",
+        { accessList: [{ address: recipient, storageKeys: [] }] },
+      ],
+      ["zero recipient", { to: "0x0000000000000000000000000000000000000000" }],
+      ["zero value", { value: 0n }],
+      ["zero gas", { gasLimit: 0n }],
+      ["gas limit cap", { gasLimit: 12_500_001n }],
+      ["max fee cap", { maxFeePerGas: 9_999_000_000_001n }],
+    ];
+    for (const [label, overrides] of invalidProfiles) {
+      const candidate = unsignedWith(overrides);
+      await assert.rejects(
+        () =>
+          beginTransactionReview(adapter, {
+            ...reviewInput(7, 50),
+            unsignedTransaction: candidate,
+          }),
+        label,
+      );
+    }
+    const unsafeNonce = `0x02${encodeRlp([
+      "0x01",
+      toBeHex(BigInt(Number.MAX_SAFE_INTEGER) + 1n),
+      toBeHex(1_000_000_000n),
+      toBeHex(2_000_000_000n),
+      toBeHex(21_000),
+      recipient,
+      "0x01",
+      "0x",
+      [],
+    ]).slice(2)}`;
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(8, 51),
+        unsignedTransaction: unsafeNonce,
+      }),
+    );
+    const invertedFees = `0x02${encodeRlp([
+      "0x01",
+      "0x07",
+      "0x03",
+      "0x02",
+      toBeHex(21_000),
+      recipient,
+      "0x01",
+      "0x",
+      [],
+    ]).slice(2)}`;
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(9, 52),
+        unsignedTransaction: invertedFees,
+      }),
+    );
+    assert.equal((await listTransactionOperations(adapter)).length, 0);
+    database.close();
+  });
+
+  test("fails closed on malformed rows", async () => {
+    const { database, adapter } = await setup();
+    const initial = await beginTransactionReview(adapter, reviewInput(6, 40));
+    await recordSignedTransaction(adapter, {
+      operationId: initial.operationId,
+      expectedUpdatedAt: 40,
+      rawTransaction,
+      hash,
+      updatedAt: 41,
+    });
+    const differentAuthority = Transaction.from(unsignedTransaction);
+    differentAuthority.nonce = 9;
+    database
+      .prepare(
+        "UPDATE transaction_operations SET unsigned_transaction = ? WHERE operation_id = ?",
+      )
+      .run(differentAuthority.unsignedSerialized, initial.operationId);
+    await assert.rejects(() => listTransactionOperations(adapter));
+    database
+      .prepare(
+        "UPDATE transaction_operations SET unsigned_transaction = ? WHERE operation_id = ?",
+      )
+      .run(unsignedTransaction, initial.operationId);
+    database.exec("PRAGMA ignore_check_constraints = ON");
+    database
+      .prepare(
+        "UPDATE transaction_operations SET hash = ? WHERE operation_id = ?",
+      )
+      .run(`0x${"00".repeat(32)}`, initial.operationId);
+    database.exec("PRAGMA ignore_check_constraints = OFF");
+    await assert.rejects(() => listTransactionOperations(adapter));
+    await assert.rejects(() =>
+      readTransactionOperation(adapter, initial.operationId),
+    );
+    database.close();
+  });
+
+  test("enforces the 1000-row capacity while preserving exact idempotence", async () => {
+    const { database, adapter } = await setup();
+    database
+      .prepare(
+        `INSERT INTO transaction_operations (
+           operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+           signer_id, signer_address, unsigned_transaction, state,
+           raw_transaction, hash, created_at, updated_at
+         )
+         WITH RECURSIVE sequence(value) AS (
+           VALUES (0) UNION ALL SELECT value + 1 FROM sequence WHERE value < 999
+         )
+         SELECT 'txop:' || printf('%032x', value), 'native-transfer-type2-v1',
+                'eip155:1', ?, ?, ?, ?, ?,
+                'reviewing', NULL, NULL, value + 1, value + 1
+         FROM sequence`,
+      )
+      .run(
+        configFingerprint,
+        preflightFingerprint,
+        signerId,
+        signerAddress,
+        unsignedTransaction,
+      );
+
+    assert.equal((await listTransactionOperations(adapter)).length, 1000);
+    assert.equal(
+      (await beginTransactionReview(adapter, reviewInput(0, 1))).operationId,
+      reviewInput(0).operationId,
+    );
+    for (const [index, state] of [
+      [0, "signed"],
+      [1, "submitting"],
+      [2, "submission-uncertain"],
+    ] as const) {
+      database
+        .prepare(
+          `UPDATE transaction_operations
+           SET state = ?, raw_transaction = ?, hash = ?
+           WHERE operation_id = ?`,
+        )
+        .run(
+          state,
+          rawTransaction,
+          hash,
+          `txop:${index.toString(16).padStart(32, "0")}`,
+        );
+    }
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(0xffff, 1001),
+        operationId: `txop:${"ff".repeat(16)}`,
+      }),
+    );
+    assert.deepEqual(
+      (await listTransactionOperations(adapter))
+        .slice(0, 3)
+        .map((operation) => operation.state),
+      ["signed", "submitting", "submission-uncertain"],
+    );
+    database.close();
+  });
+
+  test("deterministically prunes only older safe terminal rows", async () => {
+    const { database, adapter } = await setup();
+    const old = await beginTransactionReview(adapter, reviewInput(30, 1));
+    await interruptTransactionReview(adapter, {
+      operationId: old.operationId,
+      expectedUpdatedAt: 1,
+      updatedAt: 2,
+    });
+    database
+      .prepare(
+        `INSERT INTO transaction_operations (
+           operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+           signer_id, signer_address, unsigned_transaction, state,
+           raw_transaction, hash, created_at, updated_at
+         )
+         WITH RECURSIVE sequence(value) AS (
+           VALUES (100) UNION ALL SELECT value + 1 FROM sequence WHERE value < 998
+         )
+         SELECT 'txop:' || printf('%032x', value), 'native-transfer-type2-v1',
+                'eip155:1', ?, ?, ?, ?, ?,
+                'reviewing', NULL, NULL, value + 10, value + 10
+         FROM sequence`,
+      )
+      .run(
+        configFingerprint,
+        preflightFingerprint,
+        signerId,
+        signerAddress,
+        unsignedTransaction,
+      );
+    assert.equal((await listTransactionOperations(adapter)).length, 900);
+
+    const admitted = await beginTransactionReview(
+      adapter,
+      reviewInput(50_000, 2_000),
+    );
+    assert.equal(admitted.state, "reviewing");
+    const retained = await listTransactionOperations(adapter);
+    assert.equal(retained.length, 900);
+    assert.equal(
+      retained.some((operation) => operation.operationId === old.operationId),
+      false,
+    );
+    assert.equal(
+      retained.filter((operation) => operation.state === "reviewing").length,
+      900,
+    );
+    database.close();
+  });
+});

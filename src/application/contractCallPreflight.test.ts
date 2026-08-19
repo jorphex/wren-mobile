@@ -1,0 +1,902 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { describe, test } from "node:test";
+import type { SQLiteDatabase } from "expo-sqlite";
+
+import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
+import { createSecretAccount } from "../domain/account";
+import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
+import {
+  buildContractCallPreflight,
+  ContractCallPreflightAuthorityError,
+} from "./contractCallPreflight";
+
+const SIGNER_ADDRESS = "0x000000000000000000000000000000000000dEaD";
+const TARGET_ADDRESS = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+const ANCHOR_HASH = `0x${"a".repeat(64)}`;
+const SIMULATION_HASH = `0x${"b".repeat(64)}`;
+const RPC_ENDPOINT = Object.freeze({
+  id: "rpc-1",
+  url: "https://ethereum-rpc.publicnode.com",
+  enabled: true,
+});
+
+function sqliteAdapter(database: DatabaseSync) {
+  const adapter = {
+    async execAsync(sql: string) {
+      database.exec(sql);
+    },
+    async runAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.run()
+        : statement.run(parameters as Record<string, string | number | null>);
+    },
+    async getFirstAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.get()
+        : statement.get(parameters as Record<string, string | number | null>);
+    },
+    async getAllAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.all()
+        : statement.all(parameters as Record<string, string | number | null>);
+    },
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      database.exec("BEGIN EXCLUSIVE");
+      try {
+        await operation(adapter as unknown as SQLiteDatabase);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return adapter;
+}
+
+type RpcCall = Readonly<{ method: string; params: unknown }>;
+type RequestHook = (call: RpcCall, index: number) => Promise<void> | void;
+
+class FakeReadSession implements RpcReadSession {
+  readonly calls: RpcCall[] = [];
+  closed = false;
+
+  constructor(
+    private readonly replies: readonly unknown[],
+    private readonly onRequest?: RequestHook,
+  ) {}
+
+  async request(method: string, params?: unknown): Promise<unknown> {
+    const call = Object.freeze({ method, params });
+    const index = this.calls.push(call) - 1;
+    await this.onRequest?.(call, index);
+    const reply = this.replies[index];
+    if (reply instanceof Error) throw reply;
+    return reply;
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
+class FakeRpc implements RpcPort {
+  openCalls = 0;
+  cancelCalls = 0;
+  ordinaryCalls = 0;
+  allowedMethods: readonly string[] | undefined;
+  openOverride?: () => Promise<RpcReadSession>;
+
+  constructor(
+    readonly session: FakeReadSession,
+    private chainId = "eip155:1",
+    private fingerprint = computeRpcConfigFingerprint({
+      chainId: "eip155:1",
+      endpoints: [RPC_ENDPOINT],
+    }),
+  ) {}
+
+  getChainId(): string {
+    return this.chainId;
+  }
+  getConfigFingerprint(): string {
+    return this.fingerprint;
+  }
+  setConfigFingerprint(fingerprint: string): void {
+    this.fingerprint = fingerprint;
+  }
+  probe(): Promise<readonly RpcEndpointHealth[]> {
+    return Promise.resolve([]);
+  }
+  getHealth(): readonly RpcEndpointHealth[] {
+    return [];
+  }
+  getActiveEndpointId(): string | null {
+    return "fake";
+  }
+  cancelPending(): void {
+    this.cancelCalls += 1;
+  }
+  async openReadSession(
+    allowedMethods: readonly string[],
+  ): Promise<RpcReadSession> {
+    this.openCalls += 1;
+    this.allowedMethods = [...allowedMethods];
+    return this.openOverride ? this.openOverride() : this.session;
+  }
+  async request(): Promise<unknown> {
+    this.ordinaryCalls += 1;
+    throw new Error("ordinary RPC is forbidden");
+  }
+}
+
+async function fixture() {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(sqlite);
+  await migratePublicDatabase(database as never);
+  const signer = createSecretAccount({
+    type: "seed",
+    address: SIGNER_ADDRESS,
+    vaultId: "1".repeat(32),
+    derivationPath: "m/44'/60'/0'/0/0",
+  });
+  await admitSecretAccount(database as never, signer);
+  return { sqlite, database, signer };
+}
+
+function authority(address = SIGNER_ADDRESS) {
+  return {
+    requestIdentity: "topic:42",
+    approvedChainId: "eip155:1",
+    approvedAccount: address,
+    expiresAt: 61,
+  };
+}
+
+function params(overrides: Record<string, unknown> = {}) {
+  return [
+    {
+      version: "2.0.0",
+      chainId: "0x1",
+      atomicRequired: false,
+      calls: [{ to: TARGET_ADDRESS, value: "0x1", data: "0x1234" }],
+      ...overrides,
+    },
+  ];
+}
+
+function feeHistory() {
+  return {
+    oldestBlock: "0xd",
+    baseFeePerGas: Array.from({ length: 21 }, () => "0x3b9aca00"),
+    gasUsedRatio: Array.from({ length: 20 }, () => 0.5),
+    reward: Array.from({ length: 20 }, () => ["0x3b9aca0", "0x77359400"]),
+  };
+}
+
+function block(hash = ANCHOR_HASH) {
+  return {
+    number: "0x20",
+    hash,
+    gasLimit: "0x1c9c380",
+    baseFeePerGas: "0x3b9aca00",
+  };
+}
+
+function successfulReplies(): readonly unknown[] {
+  return [
+    block(),
+    "0x1bc16d674ec80000",
+    "0x2",
+    "0x",
+    "0x6000",
+    "0x1bc16d674ec80000",
+    "0x2",
+    block(),
+    feeHistory(),
+    "0xc350",
+    block(),
+    [
+      {
+        number: "0x21",
+        hash: SIMULATION_HASH,
+        parentHash: ANCHOR_HASH,
+        calls: [
+          {
+            status: "0x1",
+            gasUsed: "0xc350",
+            returnData: "0x1234",
+            logs: [],
+          },
+        ],
+      },
+    ],
+    block(),
+    "0x1",
+  ];
+}
+
+function assertCode(error: unknown, code: string): boolean {
+  assert.ok(error instanceof ContractCallPreflightAuthorityError);
+  assert.equal(error.code, code);
+  assert.equal(error.message.includes("https://"), false);
+  assert.equal(error.message.includes("remote"), false);
+  return true;
+}
+
+describe("contract call preflight application composition", () => {
+  test("uses the exact 14-call pinned sequence with real calldata and value", async () => {
+    const { sqlite, database } = await fixture();
+    const session = new FakeReadSession(successfulReplies());
+    const rpc = new FakeRpc(session);
+    const preflight = await buildContractCallPreflight(
+      database as never,
+      rpc,
+      authority(),
+      params(),
+      { nowMs: () => 1_000 },
+    );
+
+    assert.equal(preflight.confirmable, false);
+    assert.deepEqual(preflight.intent, {
+      identity: "topic:42",
+      fingerprint: preflight.intent.fingerprint,
+      expiresAtMs: 61_000,
+      account: SIGNER_ADDRESS,
+      chainId: "eip155:1",
+      call: { to: TARGET_ADDRESS, value: 1n, data: "0x1234" },
+    });
+    assert.equal(preflight.evidence.code.target.code, "0x6000");
+    assert.equal(rpc.openCalls, 1);
+    assert.equal(rpc.ordinaryCalls, 0);
+    assert.equal(rpc.cancelCalls, 0);
+    assert.equal(session.closed, true);
+    assert.deepEqual(rpc.allowedMethods, [
+      "eth_getBlockByNumber",
+      "eth_getBalance",
+      "eth_getTransactionCount",
+      "eth_getCode",
+      "eth_feeHistory",
+      "eth_estimateGas",
+      "eth_simulateV1",
+      "eth_chainId",
+    ]);
+    assert.deepEqual(
+      session.calls.map((call) => call.method),
+      [
+        "eth_getBlockByNumber",
+        "eth_getBalance",
+        "eth_getTransactionCount",
+        "eth_getCode",
+        "eth_getCode",
+        "eth_getBalance",
+        "eth_getTransactionCount",
+        "eth_getBlockByNumber",
+        "eth_feeHistory",
+        "eth_estimateGas",
+        "eth_getBlockByNumber",
+        "eth_simulateV1",
+        "eth_getBlockByNumber",
+        "eth_chainId",
+      ],
+    );
+    assert.deepEqual(session.calls[0]?.params, ["latest", false]);
+    const anchoredSelector = {
+      blockHash: ANCHOR_HASH,
+      requireCanonical: true,
+    };
+    assert.deepEqual(session.calls[1]?.params, [
+      SIGNER_ADDRESS,
+      anchoredSelector,
+    ]);
+    assert.deepEqual(session.calls[2]?.params, [
+      SIGNER_ADDRESS,
+      anchoredSelector,
+    ]);
+    assert.deepEqual(session.calls[3]?.params, [
+      SIGNER_ADDRESS,
+      anchoredSelector,
+    ]);
+    assert.deepEqual(session.calls[4]?.params, [
+      TARGET_ADDRESS,
+      anchoredSelector,
+    ]);
+    assert.deepEqual(session.calls[5]?.params, [SIGNER_ADDRESS, "pending"]);
+    assert.deepEqual(session.calls[6]?.params, [SIGNER_ADDRESS, "pending"]);
+    assert.deepEqual(session.calls[7]?.params, ["0x20", false]);
+    assert.deepEqual(session.calls[8]?.params, ["0x14", "0x20", [10, 60]]);
+    const estimate = session.calls[9]?.params as readonly unknown[];
+    assert.equal(estimate[1], "0x20");
+    assert.deepEqual(estimate[0], {
+      from: SIGNER_ADDRESS,
+      to: TARGET_ADDRESS,
+      value: "0x1",
+      nonce: "0x2",
+      input: "0x1234",
+      type: "0x2",
+      maxFeePerGas: "0x4f299448",
+      maxPriorityFeePerGas: "0x3b9aca0",
+      accessList: [],
+    });
+    const simulation = session.calls[11]?.params as readonly unknown[];
+    const simulationEnvelope = simulation[0] as {
+      validation: boolean;
+      blockStateCalls: readonly [{ calls: readonly [Record<string, unknown>] }];
+    };
+    assert.equal(simulationEnvelope.validation, true);
+    assert.deepEqual(simulationEnvelope.blockStateCalls[0].calls[0], {
+      type: "0x2",
+      nonce: "0x2",
+      from: SIGNER_ADDRESS,
+      to: TARGET_ADDRESS,
+      gas: "0x124f8",
+      value: "0x1",
+      input: "0x1234",
+      maxFeePerGas: "0x4f299448",
+      maxPriorityFeePerGas: "0x3b9aca0",
+      accessList: [],
+    });
+    assert.equal(simulation[1], ANCHOR_HASH);
+    assert.deepEqual(session.calls[10]?.params, ["0x20", false]);
+    assert.deepEqual(session.calls[12]?.params, ["0x20", false]);
+    assert.deepEqual(session.calls[13]?.params, []);
+    sqlite.close();
+  });
+
+  test("rejects capabilities, multiple calls, and non-admitted signers before RPC", async () => {
+    const { sqlite, database } = await fixture();
+    for (const request of [
+      params({ capabilities: { paymaster: { optional: true } } }),
+      params({
+        calls: [{ to: TARGET_ADDRESS }, { to: TARGET_ADDRESS }],
+      }),
+    ]) {
+      const rpc = new FakeRpc(new FakeReadSession(successfulReplies()));
+      await assert.rejects(
+        buildContractCallPreflight(
+          database as never,
+          rpc,
+          authority(),
+          request,
+          { nowMs: () => 1_000 },
+        ),
+        (error) => assertCode(error, "invalid-request"),
+      );
+      assert.equal(rpc.openCalls, 0);
+    }
+    const rpc = new FakeRpc(new FakeReadSession(successfulReplies()));
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        rpc,
+        authority("0x000000000000000000000000000000000000bEEF"),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "signer-unavailable"),
+    );
+    assert.equal(rpc.openCalls, 0);
+    sqlite.close();
+  });
+
+  test("fails closed on wrong configuration, empty target code, and an anchor race", async () => {
+    const { sqlite, database } = await fixture();
+    const wrongRpc = new FakeRpc(
+      new FakeReadSession(successfulReplies()),
+      "eip155:1",
+      `0x${"f".repeat(64)}`,
+    );
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        wrongRpc,
+        authority(),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "network-changed"),
+    );
+    assert.equal(wrongRpc.openCalls, 0);
+
+    const noCodeReplies = [...successfulReplies()];
+    noCodeReplies[4] = "0x";
+    const noCodeSession = new FakeReadSession(noCodeReplies);
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(noCodeSession),
+        authority(),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "target-not-contract"),
+    );
+    assert.equal(noCodeSession.closed, true);
+
+    const raceReplies = [...successfulReplies()];
+    raceReplies[12] = block(`0x${"c".repeat(64)}`);
+    const raceSession = new FakeReadSession(raceReplies);
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(raceSession),
+        authority(),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "anchor-changed"),
+    );
+    assert.equal(raceSession.closed, true);
+    sqlite.close();
+  });
+
+  test("rechecks signer authority after estimation and before preparation", async () => {
+    const { sqlite, database } = await fixture();
+    const replacement = createSecretAccount({
+      type: "private-key",
+      address: "0x000000000000000000000000000000000000bEEF",
+      vaultId: "3".repeat(32),
+      derivationPath: null,
+    });
+    await admitSecretAccount(database as never, replacement);
+    const session = new FakeReadSession(
+      successfulReplies(),
+      async (_call, index) => {
+        if (index === 9) {
+          await database.runAsync(
+            `UPDATE account_settings
+             SET selected_account_id = $id
+             WHERE singleton = 1`,
+            { $id: replacement.id },
+          );
+        }
+      },
+    );
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(session),
+        authority(),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "signer-unavailable"),
+    );
+    assert.equal(session.calls.length, 11);
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("rejects hostile options without invoking getters", async () => {
+    const { sqlite, database } = await fixture();
+    let reads = 0;
+    const options = Object.defineProperty({}, "nowMs", {
+      enumerable: true,
+      get() {
+        reads += 1;
+        return () => 1_000;
+      },
+    });
+    const rpc = new FakeRpc(new FakeReadSession(successfulReplies()));
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        rpc,
+        authority(),
+        params(),
+        options,
+      ),
+      (error) => assertCode(error, "invalid-request"),
+    );
+    assert.equal(reads, 0);
+    assert.equal(rpc.openCalls, 0);
+    sqlite.close();
+  });
+
+  test("cancellation closes only the owned session and rejects late work", async () => {
+    const { sqlite, database } = await fixture();
+    const controller = new AbortController();
+    const session = new FakeReadSession(successfulReplies(), (_call, index) => {
+      if (index === 0) controller.abort();
+    });
+    const rpc = new FakeRpc(session);
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        rpc,
+        authority(),
+        params(),
+        { signal: controller.signal, nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "cancelled"),
+    );
+    assert.equal(session.closed, true);
+    assert.equal(rpc.cancelCalls, 0);
+    assert.equal(session.calls.length, 1);
+    sqlite.close();
+  });
+
+  test("cancellation during session acquisition uses router cancellation", async () => {
+    const { sqlite, database } = await fixture();
+    const controller = new AbortController();
+    const session = new FakeReadSession(successfulReplies());
+    const rpc = new FakeRpc(session);
+    rpc.openOverride = () =>
+      new Promise<RpcReadSession>((resolve) => {
+        controller.abort();
+        resolve(session);
+      });
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        rpc,
+        authority(),
+        params(),
+        { signal: controller.signal, nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "cancelled"),
+    );
+    assert.equal(rpc.cancelCalls, 1);
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("stops before acquisition when a provenance getter triggers abort", async () => {
+    const { sqlite, database } = await fixture();
+    const controller = new AbortController();
+    const session = new FakeReadSession(successfulReplies());
+    const rpc = new FakeRpc(session);
+    const expectedFingerprint = rpc.getConfigFingerprint();
+    rpc.getConfigFingerprint = () => {
+      controller.abort();
+      return expectedFingerprint;
+    };
+    rpc.openOverride = () => new Promise<RpcReadSession>(() => undefined);
+
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const stuck = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(
+        () => reject(new Error("session acquisition stuck")),
+        100,
+      );
+    });
+    try {
+      await assert.rejects(
+        Promise.race([
+          buildContractCallPreflight(
+            database as never,
+            rpc,
+            authority(),
+            params(),
+            { signal: controller.signal, nowMs: () => 1_000 },
+          ),
+          stuck,
+        ]),
+        (error) => assertCode(error, "cancelled"),
+      );
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+    assert.equal(rpc.openCalls, 0);
+    assert.equal(rpc.cancelCalls, 0);
+    assert.equal(session.closed, false);
+    sqlite.close();
+  });
+
+  test("uses stable expiry and rejects regressing clocks", async () => {
+    const { sqlite, database } = await fixture();
+    for (const [times, code] of [
+      [[1_000, 61_000], "expired"],
+      [[1_000, 999], "invalid-clock"],
+    ] as const) {
+      const remaining = [...times];
+      const session = new FakeReadSession(successfulReplies());
+      await assert.rejects(
+        buildContractCallPreflight(
+          database as never,
+          new FakeRpc(session),
+          authority(),
+          params(),
+          { nowMs: () => remaining.shift() ?? times.at(-1)! },
+        ),
+        (error) => assertCode(error, code),
+      );
+      assert.equal(session.calls.length, 11);
+      assert.equal(session.closed, true);
+    }
+    const rpc = new FakeRpc(new FakeReadSession(successfulReplies()));
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        rpc,
+        authority(),
+        params(),
+        { nowMs: () => 61_000 },
+      ),
+      (error) => assertCode(error, "expired"),
+    );
+    assert.equal(rpc.openCalls, 0);
+    sqlite.close();
+  });
+
+  test("uses captured abort intrinsics across clock and shadowed signal members", async () => {
+    const { sqlite, database } = await fixture();
+    const clockController = new AbortController();
+    const clockRpc = new FakeRpc(new FakeReadSession(successfulReplies()));
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        clockRpc,
+        authority(),
+        params(),
+        {
+          signal: clockController.signal,
+          nowMs: () => {
+            clockController.abort();
+            return 1_000;
+          },
+        },
+      ),
+      (error) => assertCode(error, "cancelled"),
+    );
+    assert.equal(clockRpc.openCalls, 0);
+
+    const hostileController = new AbortController();
+    let abortedReads = 0;
+    Object.defineProperty(hostileController.signal, "aborted", {
+      get() {
+        abortedReads += 1;
+        throw new Error("aborted details");
+      },
+    });
+    Object.defineProperty(hostileController.signal, "addEventListener", {
+      value() {
+        throw new Error("listener details");
+      },
+    });
+    Object.defineProperty(hostileController.signal, "removeEventListener", {
+      value() {
+        throw new Error("removal details");
+      },
+    });
+    const hostileSession = new FakeReadSession(successfulReplies());
+    const hostileResult = await buildContractCallPreflight(
+      database as never,
+      new FakeRpc(hostileSession),
+      authority(),
+      params(),
+      { signal: hostileController.signal, nowMs: () => 1_000 },
+    );
+    assert.equal(hostileResult.confirmable, false);
+    assert.equal(hostileSession.closed, true);
+    assert.equal(abortedReads, 0);
+
+    const changingController = new AbortController();
+    let changingReads = 0;
+    Object.defineProperty(changingController.signal, "aborted", {
+      get() {
+        changingReads += 1;
+        return changingReads % 2 === 0;
+      },
+    });
+    const changingSession = new FakeReadSession(successfulReplies());
+    const changingResult = await buildContractCallPreflight(
+      database as never,
+      new FakeRpc(changingSession),
+      authority(),
+      params(),
+      { signal: changingController.signal, nowMs: () => 1_000 },
+    );
+    assert.equal(changingResult.confirmable, false);
+    assert.equal(changingSession.closed, true);
+    assert.equal(changingReads, 0);
+
+    const shadowedController = new AbortController();
+    Object.defineProperty(shadowedController.signal, "aborted", {
+      value: false,
+    });
+    Object.defineProperty(shadowedController.signal, "addEventListener", {
+      value() {
+        // A caller-controlled no-op must not mask the real abort listener.
+      },
+    });
+    const shadowedSession = new FakeReadSession(
+      successfulReplies(),
+      (_call, index) => {
+        if (index === 0) shadowedController.abort();
+      },
+    );
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(shadowedSession),
+        authority(),
+        params(),
+        { signal: shadowedController.signal, nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "cancelled"),
+    );
+    assert.equal(shadowedSession.calls.length, 1);
+    assert.equal(shadowedSession.closed, true);
+    sqlite.close();
+  });
+
+  test("fails final chain and configuration changes before releasing evidence", async () => {
+    const { sqlite, database } = await fixture();
+    const wrongChainReplies = [...successfulReplies()];
+    wrongChainReplies[13] = "0x2";
+    const wrongChainSession = new FakeReadSession(wrongChainReplies);
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(wrongChainSession),
+        authority(),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "network-changed"),
+    );
+    assert.equal(wrongChainSession.calls.length, 14);
+    assert.equal(wrongChainSession.closed, true);
+
+    let changedRpc: FakeRpc;
+    const changedSession = new FakeReadSession(
+      successfulReplies(),
+      (_call, index) => {
+        if (index === 13) {
+          changedRpc.setConfigFingerprint(`0x${"f".repeat(64)}`);
+        }
+      },
+    );
+    changedRpc = new FakeRpc(changedSession);
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        changedRpc,
+        authority(),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "network-changed"),
+    );
+    assert.equal(changedSession.calls.length, 14);
+    assert.equal(changedSession.closed, true);
+
+    const clockSession = new FakeReadSession(successfulReplies());
+    const clockRpc = new FakeRpc(clockSession);
+    let clockReads = 0;
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        clockRpc,
+        authority(),
+        params(),
+        {
+          nowMs: () => {
+            clockReads += 1;
+            if (clockReads === 3) {
+              clockRpc.setConfigFingerprint(`0x${"e".repeat(64)}`);
+            }
+            return 1_000;
+          },
+        },
+      ),
+      (error) => assertCode(error, "network-changed"),
+    );
+    assert.equal(clockReads, 3);
+    assert.equal(clockSession.calls.length, 14);
+    assert.equal(clockSession.closed, true);
+    sqlite.close();
+  });
+
+  test("bounds and discards hostile simulation return data and logs", async () => {
+    const { sqlite, database } = await fixture();
+    const variants = [
+      {
+        returnData: `0x${"00".repeat(8 * 1_024 + 1)}`,
+        logs: [],
+      },
+      {
+        returnData: "0x",
+        logs: Array.from({ length: 257 }, () => ({})),
+      },
+    ];
+    for (const variant of variants) {
+      const replies = [...successfulReplies()];
+      const simulation = (replies[11] as readonly [Record<string, unknown>])[0];
+      replies[11] = [
+        {
+          ...simulation,
+          calls: [
+            {
+              status: "0x1",
+              gasUsed: "0xc350",
+              ...variant,
+            },
+          ],
+        },
+      ];
+      const session = new FakeReadSession(replies);
+      await assert.rejects(
+        buildContractCallPreflight(
+          database as never,
+          new FakeRpc(session),
+          authority(),
+          params(),
+          { nowMs: () => 1_000 },
+        ),
+        (error) => assertCode(error, "rpc-failed"),
+      );
+      assert.equal(session.calls.length, 12);
+      assert.equal(session.closed, true);
+    }
+    sqlite.close();
+  });
+
+  test("rejects cancellation after the final RPC result without releasing evidence", async () => {
+    const { sqlite, database } = await fixture();
+    const controller = new AbortController();
+    const session = new FakeReadSession(successfulReplies(), (_call, index) => {
+      if (index === 13) controller.abort();
+    });
+    const rpc = new FakeRpc(session);
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        rpc,
+        authority(),
+        params(),
+        { signal: controller.signal, nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "cancelled"),
+    );
+    assert.equal(session.calls.length, 14);
+    assert.equal(session.closed, true);
+    assert.equal(rpc.cancelCalls, 0);
+    sqlite.close();
+  });
+
+  test("bounds hostile RPC data and exposes only a coarse failure", async () => {
+    const { sqlite, database } = await fixture();
+    const replies = [...successfulReplies()];
+    replies[4] = `0x${"00".repeat(24_577)}`;
+    const session = new FakeReadSession(replies);
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(session),
+        authority(),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "rpc-failed"),
+    );
+    assert.equal(session.closed, true);
+
+    const spoof = new ContractCallPreflightAuthorityError("network-changed");
+    spoof.message = "remote https://secret.invalid";
+    const spoofReplies = [...successfulReplies()];
+    spoofReplies[1] = spoof;
+    const spoofSession = new FakeReadSession(spoofReplies);
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(spoofSession),
+        authority(),
+        params(),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "rpc-failed"),
+    );
+    assert.equal(spoofSession.closed, true);
+    sqlite.close();
+  });
+});

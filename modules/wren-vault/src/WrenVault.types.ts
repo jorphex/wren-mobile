@@ -1,0 +1,272 @@
+export interface WrenVaultStatus {
+  readonly schemaVersion: 2;
+  readonly implementation: "foundation-core-canary";
+  readonly coreAbiVersion: 1;
+  readonly coreSelfTestPassed: true;
+  readonly locked: true;
+  readonly walletCount: 0;
+  readonly canStoreSecrets: false;
+  readonly canSign: false;
+}
+
+export type WrenVaultSecretFlowRequest =
+  | { readonly kind: "createSeed"; readonly wordCount: 12 | 24 }
+  | { readonly kind: "importMnemonic" | "importPrivateKey" }
+  | {
+      readonly kind:
+        | "recoverInterrupted"
+        | "revealMnemonic"
+        | "revealPrivateKey"
+        | "verifySeedBackup"
+        | "deleteVault";
+      readonly vaultId: string;
+    };
+
+export interface WrenVaultReconciliationResult {
+  readonly recoverableVaultIds: readonly string[];
+  readonly pendingBackupVaultIds: readonly string[];
+}
+
+export interface WrenVaultAdmission {
+  readonly vaultId: string;
+  readonly accountType: "seed" | "private-key";
+  readonly address: string;
+  readonly derivationPath: string | null;
+}
+
+/** Public-only maintenance inventory; it must never contain key material. */
+export interface WrenVaultReconciliationSnapshot {
+  readonly operationalSigners: readonly WrenVaultAdmission[];
+  readonly selectedSigner: WrenVaultAdmission | null;
+  readonly preservedVaultIds: readonly string[];
+  readonly deletingVaultIds: readonly string[];
+  readonly selectedChainAuthority: Readonly<{
+    readonly chainId: `eip155:${string}`;
+    readonly configFingerprint: `0x${string}`;
+  }>;
+}
+
+export type WrenVaultSecretFlowResult =
+  | {
+      readonly outcome: "created";
+      readonly vaultId: string;
+      readonly accountType: "seed" | "private-key";
+      readonly address: string;
+      readonly derivationPath: string | null;
+    }
+  | { readonly outcome: "authorized" | "completed" | "cancelled" };
+
+export interface WrenVaultDeletionResult {
+  readonly outcome: "completed";
+}
+
+export interface WrenVaultPersonalSignRequest {
+  readonly kind: "personalSign";
+  readonly identity: string;
+  readonly vaultId: string;
+  readonly accountType: "seed" | "private-key";
+  readonly address: string;
+  readonly derivationPath: string | null;
+  readonly chainId: string;
+  readonly expiresAt: number;
+  readonly requesterLabel: string;
+  readonly requesterUrl: string | null;
+  readonly messageHex: string;
+}
+
+export interface WrenVaultEip712V4SignRequest {
+  readonly kind: "eip712V4";
+  readonly identity: string;
+  readonly vaultId: string;
+  readonly accountType: "seed" | "private-key";
+  readonly address: string;
+  readonly derivationPath: string | null;
+  readonly chainId: string;
+  readonly expiresAt: number;
+  readonly requesterLabel: string;
+  readonly requesterUrl: string | null;
+  /** Exact admitted UTF-8 JSON bytes. No digest or parsed review crosses this boundary. */
+  readonly typedDataHex: string;
+}
+
+export type WrenVaultSigningRequest =
+  WrenVaultPersonalSignRequest | WrenVaultEip712V4SignRequest;
+
+export type WrenVaultSigningResult =
+  | {
+      readonly outcome: "signed";
+      readonly identity: string;
+      readonly signature: string;
+    }
+  | {
+      readonly outcome: "rejected" | "expired" | "interrupted";
+      readonly identity: string;
+    };
+
+export type WrenVaultPersonalSignResult = WrenVaultSigningResult;
+export type WrenVaultEip712V4SignResult = WrenVaultSigningResult;
+
+export interface WrenVaultNativeTransferSigningRequest {
+  readonly kind: "nativeTransfer";
+  readonly phase: "native-transfer-signing-request";
+  readonly confirmable: false;
+  readonly operationId: string;
+  readonly signer: Readonly<{
+    readonly id: string;
+    readonly type: "seed" | "private-key";
+    readonly address: string;
+    readonly vaultId: string;
+    readonly derivationPath: string | null;
+  }>;
+  readonly chain: Readonly<{
+    readonly id: string;
+    readonly name: string;
+    readonly testnet: boolean;
+    readonly currency: Readonly<{
+      readonly symbol: string;
+      readonly decimals: number;
+    }>;
+  }>;
+  readonly recipient: Readonly<{
+    readonly address: string;
+    readonly contact?: Readonly<{
+      readonly contactId: string;
+      readonly label: string;
+      readonly address: string;
+      readonly contactUpdatedAt: number;
+      readonly trust: "local-unverified";
+    }>;
+  }>;
+  readonly transaction: Readonly<{
+    readonly type: "eip1559";
+    readonly chainId: string;
+    readonly nonce: string;
+    readonly to: string;
+    readonly value: string;
+    readonly gasLimit: string;
+    readonly maxFeePerGas: string;
+    readonly maxPriorityFeePerGas: string;
+    readonly data: "0x";
+    readonly accessList: readonly [];
+    readonly unsignedSerialized: string;
+  }>;
+  readonly reviewEvidence: Readonly<{
+    readonly availableBalance: string;
+    readonly simulation: Readonly<{
+      readonly blockNumber: string;
+      readonly gasUsed: string;
+      readonly succeeded: true;
+    }>;
+    readonly recipientCode: "no-code" | "contract" | "eip-7702-delegation";
+  }>;
+  readonly preflightFingerprint: string;
+  readonly configFingerprint: string;
+  readonly evidenceExpiresAtMs: number;
+  readonly createdAtMs: number;
+}
+
+export type WrenVaultNativeTransferSigningResult =
+  | {
+      readonly outcome: "signed";
+      readonly identity: string;
+      readonly rawTransaction: string;
+    }
+  | {
+      readonly outcome: "rejected" | "expired" | "interrupted";
+      readonly identity: string;
+    };
+
+export interface WrenVaultContractCallSigningRequest {
+  readonly kind: "contractCall";
+  readonly phase: "contract-call-signing-request";
+  readonly profile: "single-contract-call-type2-v1";
+  readonly confirmable: false;
+  readonly operationId: string;
+  readonly intent: Readonly<{
+    readonly identity: string;
+    readonly fingerprint: `0x${string}`;
+    readonly expiresAtMs: number;
+    readonly account: string;
+    readonly chainId: "eip155:1" | "eip155:11155111";
+    readonly call: Readonly<{
+      readonly to: string;
+      readonly value: string;
+      readonly data: `0x${string}`;
+    }>;
+  }>;
+  readonly signer: Readonly<{
+    readonly id: string;
+    readonly type: "seed" | "private-key";
+    readonly address: string;
+    readonly vaultId: string;
+    readonly derivationPath: string | null;
+  }>;
+  readonly chain: Readonly<{
+    readonly id: "eip155:1" | "eip155:11155111";
+    readonly name: "Mainnet" | "Sepolia";
+    readonly testnet: boolean;
+    readonly currency: Readonly<{
+      readonly symbol: "ETH" | "sepETH";
+      readonly decimals: 18;
+    }>;
+  }>;
+  readonly transaction: Readonly<{
+    readonly type: "eip1559";
+    readonly chainId: string;
+    readonly nonce: string;
+    readonly to: string;
+    readonly value: string;
+    readonly gasLimit: string;
+    readonly maxFeePerGas: string;
+    readonly maxPriorityFeePerGas: string;
+    readonly data: `0x${string}`;
+    readonly accessList: readonly [];
+    readonly unsignedSerialized: `0x02${string}`;
+  }>;
+  readonly reviewEvidence: Readonly<{
+    readonly anchor: Readonly<{
+      readonly number: string;
+      readonly hash: `0x${string}`;
+      readonly gasLimit: string;
+    }>;
+    readonly balances: Readonly<{
+      readonly anchored: string;
+      readonly pending: string;
+    }>;
+    readonly nonces: Readonly<{
+      readonly anchored: string;
+      readonly pending: string;
+    }>;
+    readonly gasEstimated: string;
+    readonly nextBaseFeePerGas: string;
+    readonly code: Readonly<{
+      readonly sender: "0x";
+      readonly target: `0x${string}`;
+    }>;
+    readonly simulation: Readonly<{
+      readonly blockNumber: string;
+      readonly blockHash: `0x${string}`;
+      readonly parentHash: `0x${string}`;
+      readonly gasUsed: string;
+      readonly callCount: 1;
+      readonly succeeded: true;
+    }>;
+  }>;
+  readonly preflightFingerprint: `0x${string}`;
+  readonly configFingerprint: `0x${string}`;
+  readonly observedAtMs: number;
+  readonly evaluatedAtMs: number;
+  readonly evidenceExpiresAtMs: number;
+  readonly createdAtMs: number;
+}
+
+export type WrenVaultContractCallSigningResult =
+  | {
+      readonly outcome: "signed";
+      readonly identity: string;
+      readonly rawTransaction: string;
+    }
+  | {
+      readonly outcome: "rejected" | "expired" | "interrupted";
+      readonly identity: string;
+    };

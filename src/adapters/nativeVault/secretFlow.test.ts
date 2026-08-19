@@ -1,0 +1,485 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import {
+  assertVaultId,
+  decodeCreatedSecretFlowResult,
+  decodeReconciliationResult,
+  decodeRecoverySecretFlowResult,
+  decodeRecoveredSecretFlowResult,
+  decodeVaultDeletionAuthorizationResult,
+  decodeVaultDeletionResult,
+  buildVaultReconciliationSnapshot,
+  normalizeVaultAdmissions,
+  normalizeVaultReconciliationSnapshot,
+} from "./secretFlow";
+
+const SEED_RESULT = {
+  outcome: "created" as const,
+  vaultId: "01".repeat(16),
+  accountType: "seed" as const,
+  address: `0x${"ab".repeat(20)}`,
+  derivationPath: "m/44'/60'/0'/0/0",
+};
+const SELECTED_CHAIN_AUTHORITY = Object.freeze({
+  chainId: "eip155:1" as const,
+  configFingerprint: `0x${"12".repeat(32)}` as const,
+});
+
+describe("native secret flow result validation", () => {
+  test("fails closed on non-object native values", () => {
+    assert.throws(() => decodeCreatedSecretFlowResult("seed", null));
+    assert.throws(() => decodeRecoverySecretFlowResult([]));
+  });
+
+  test("accepts only canonical public seed metadata", () => {
+    assert.deepEqual(
+      decodeCreatedSecretFlowResult("seed", SEED_RESULT),
+      SEED_RESULT,
+    );
+    assert.throws(() =>
+      decodeCreatedSecretFlowResult("private-key", SEED_RESULT),
+    );
+    assert.throws(() =>
+      decodeCreatedSecretFlowResult("seed", {
+        ...SEED_RESULT,
+        derivationPath: "m/44'/60'/0'/0/1",
+      }),
+    );
+    assert.throws(() =>
+      decodeCreatedSecretFlowResult("seed", {
+        ...SEED_RESULT,
+        address: `0x${"AB".repeat(20)}`,
+      }),
+    );
+    assert.throws(() =>
+      decodeCreatedSecretFlowResult("seed", {
+        ...SEED_RESULT,
+        phrase: "must never cross the bridge",
+      } as typeof SEED_RESULT),
+    );
+    assert.throws(() =>
+      decodeCreatedSecretFlowResult("seed", {
+        outcome: "cancelled",
+        phrase: "must never cross the bridge",
+      } as { outcome: "cancelled" }),
+    );
+  });
+
+  test("accepts canonical private-key metadata without a path", () => {
+    assert.doesNotThrow(() =>
+      decodeCreatedSecretFlowResult("private-key", {
+        ...SEED_RESULT,
+        accountType: "private-key",
+        derivationPath: null,
+      }),
+    );
+  });
+
+  test("recovers either canonical native account kind", () => {
+    assert.deepEqual(decodeRecoveredSecretFlowResult(SEED_RESULT), SEED_RESULT);
+    assert.doesNotThrow(() =>
+      decodeRecoveredSecretFlowResult({
+        ...SEED_RESULT,
+        accountType: "private-key",
+        derivationPath: null,
+      }),
+    );
+    assert.throws(() =>
+      decodeRecoveredSecretFlowResult({
+        ...SEED_RESULT,
+        accountType: "watch",
+        derivationPath: null,
+      }),
+    );
+  });
+
+  test("accepts only sorted unique recoverable vault identifiers", () => {
+    const first = "01".repeat(16);
+    const second = "02".repeat(16);
+    const decoded = decodeReconciliationResult({
+      recoverableVaultIds: [first, second],
+      pendingBackupVaultIds: [],
+    });
+    assert.deepEqual(decoded.recoverableVaultIds, [first, second]);
+    assert.equal(Object.isFrozen(decoded.recoverableVaultIds), true);
+    assert.throws(() =>
+      decodeReconciliationResult({
+        recoverableVaultIds: [second, first],
+        pendingBackupVaultIds: [],
+      }),
+    );
+    assert.throws(() =>
+      decodeReconciliationResult({
+        recoverableVaultIds: [first, first],
+        pendingBackupVaultIds: [],
+      }),
+    );
+    assert.throws(() =>
+      decodeReconciliationResult({
+        recoverableVaultIds: [first],
+        pendingBackupVaultIds: [],
+        phrase: "must never cross the bridge",
+      }),
+    );
+    assert.throws(() =>
+      decodeReconciliationResult({
+        recoverableVaultIds: [first],
+        pendingBackupVaultIds: [first],
+      }),
+    );
+    assert.throws(() =>
+      decodeReconciliationResult({
+        recoverableVaultIds: [],
+        pendingBackupVaultIds: [second, first],
+      }),
+    );
+  });
+
+  test("canonicalizes and validates admitted vault provenance", () => {
+    const first = "01".repeat(16);
+    const second = "02".repeat(16);
+    const firstAddress = `0x${"11".repeat(20)}`;
+    const secondAddress = `0x${"22".repeat(20)}`;
+    assert.deepEqual(
+      normalizeVaultAdmissions([
+        {
+          vaultId: second,
+          accountType: "private-key",
+          address: secondAddress,
+          derivationPath: null,
+        },
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: firstAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+        },
+      ]),
+      [
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: firstAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+        },
+        {
+          vaultId: second,
+          accountType: "private-key",
+          address: secondAddress,
+          derivationPath: null,
+        },
+      ],
+    );
+    assert.throws(() =>
+      normalizeVaultAdmissions([
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: firstAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+        },
+        {
+          vaultId: first,
+          accountType: "private-key",
+          address: secondAddress,
+          derivationPath: null,
+        },
+      ]),
+    );
+    assert.throws(() =>
+      normalizeVaultAdmissions([
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: firstAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+          phrase: "must never cross the bridge",
+        } as never,
+      ]),
+    );
+    assert.throws(() =>
+      normalizeVaultAdmissions([
+        {
+          vaultId: first,
+          accountType: "watch" as "seed",
+          address: firstAddress,
+          derivationPath: null,
+        },
+      ]),
+    );
+    assert.deepEqual(
+      normalizeVaultAdmissions([
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: secondAddress,
+          derivationPath: "m/44'/60'/0'/0/1",
+        },
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: firstAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+        },
+      ]).map(({ address, derivationPath }) => ({ address, derivationPath })),
+      [
+        { address: firstAddress, derivationPath: "m/44'/60'/0'/0/0" },
+        { address: secondAddress, derivationPath: "m/44'/60'/0'/0/1" },
+      ],
+    );
+    assert.throws(() =>
+      normalizeVaultAdmissions([
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: firstAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+        },
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: secondAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+        },
+      ]),
+    );
+  });
+
+  test("builds a canonical public-only reconciliation snapshot", () => {
+    const first = "01".repeat(16);
+    const second = "02".repeat(16);
+    const firstAddress = `0x${"11".repeat(20)}`;
+    const secondAddress = `0x${"22".repeat(20)}`;
+
+    const snapshot = buildVaultReconciliationSnapshot(
+      [
+        {
+          vaultId: second,
+          accountType: "private-key",
+          address: secondAddress,
+          derivationPath: null,
+        },
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: firstAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+        },
+      ],
+      {
+        vaultId: first,
+        accountType: "seed",
+        address: firstAddress,
+        derivationPath: "m/44'/60'/0'/0/0",
+      },
+      SELECTED_CHAIN_AUTHORITY,
+      ["03".repeat(16)],
+    );
+
+    assert.deepEqual(snapshot, {
+      operationalSigners: [
+        {
+          vaultId: first,
+          accountType: "seed",
+          address: firstAddress,
+          derivationPath: "m/44'/60'/0'/0/0",
+        },
+        {
+          vaultId: second,
+          accountType: "private-key",
+          address: secondAddress,
+          derivationPath: null,
+        },
+      ],
+      selectedSigner: {
+        vaultId: first,
+        accountType: "seed",
+        address: firstAddress,
+        derivationPath: "m/44'/60'/0'/0/0",
+      },
+      preservedVaultIds: [first, second, "03".repeat(16)],
+      deletingVaultIds: ["03".repeat(16)],
+      selectedChainAuthority: SELECTED_CHAIN_AUTHORITY,
+    });
+    assert.equal(Object.isFrozen(snapshot), true);
+    assert.equal(Object.isFrozen(snapshot.operationalSigners), true);
+    assert.equal(Object.isFrozen(snapshot.preservedVaultIds), true);
+    assert.equal(Object.isFrozen(snapshot.deletingVaultIds), true);
+  });
+
+  test("preserves one vault id for multiple operational seed signers", () => {
+    const vaultId = "01".repeat(16);
+    const first = {
+      vaultId,
+      accountType: "seed" as const,
+      address: `0x${"11".repeat(20)}`,
+      derivationPath: "m/44'/60'/0'/0/0",
+    };
+    const second = {
+      ...first,
+      address: `0x${"22".repeat(20)}`,
+      derivationPath: "m/44'/60'/0'/0/1",
+    };
+
+    const snapshot = buildVaultReconciliationSnapshot(
+      [first, second],
+      second,
+      SELECTED_CHAIN_AUTHORITY,
+    );
+
+    assert.deepEqual(snapshot.preservedVaultIds, [vaultId]);
+    assert.deepEqual(snapshot.selectedSigner, second);
+  });
+
+  test("rejects malformed or contradictory reconciliation snapshots", () => {
+    const signerVaultId = "01".repeat(16);
+    const deletingVaultId = "02".repeat(16);
+    const orphanVaultId = "03".repeat(16);
+    const signer = {
+      vaultId: signerVaultId,
+      accountType: "seed" as const,
+      address: `0x${"11".repeat(20)}`,
+      derivationPath: "m/44'/60'/0'/0/0",
+    };
+    const valid = {
+      operationalSigners: [signer],
+      selectedSigner: signer,
+      preservedVaultIds: [signerVaultId, deletingVaultId],
+      deletingVaultIds: [deletingVaultId],
+      selectedChainAuthority: SELECTED_CHAIN_AUTHORITY,
+    };
+
+    assert.doesNotThrow(() => normalizeVaultReconciliationSnapshot(valid));
+    assert.doesNotThrow(() =>
+      normalizeVaultReconciliationSnapshot({ ...valid, selectedSigner: null }),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        selectedSigner: {
+          ...signer,
+          address: `0x${"22".repeat(20)}`,
+        },
+      }),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        recoveryPhrase: "must never cross the bridge",
+      } as never),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        operationalSigners: "not an array",
+      } as never),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        get operationalSigners() {
+          throw new Error("must not be read");
+        },
+        preservedVaultIds: valid.preservedVaultIds,
+        deletingVaultIds: valid.deletingVaultIds,
+        selectedChainAuthority: valid.selectedChainAuthority,
+      } as never),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        preservedVaultIds: [deletingVaultId],
+      }),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        deletingVaultIds: [orphanVaultId],
+      }),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        deletingVaultIds: [signerVaultId],
+      }),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        operationalSigners: [],
+        selectedSigner: null,
+        preservedVaultIds: [orphanVaultId],
+        deletingVaultIds: [],
+        selectedChainAuthority: SELECTED_CHAIN_AUTHORITY,
+      }),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        preservedVaultIds: [signerVaultId, signerVaultId, deletingVaultId],
+      }),
+    );
+    for (const selectedChainAuthority of [
+      { chainId: "eip155:0", configFingerprint: `0x${"12".repeat(32)}` },
+      { chainId: "eip155:01", configFingerprint: `0x${"12".repeat(32)}` },
+      { chainId: "eip155:1", configFingerprint: `0x${"AB".repeat(32)}` },
+      {
+        chainId: "eip155:1",
+        configFingerprint: `0x${"12".repeat(32)}`,
+        extra: true,
+      },
+    ]) {
+      assert.throws(() =>
+        normalizeVaultReconciliationSnapshot({
+          ...valid,
+          selectedChainAuthority,
+        } as never),
+      );
+    }
+  });
+
+  test("permits only terminal non-secret recovery outcomes", () => {
+    assert.deepEqual(decodeRecoverySecretFlowResult({ outcome: "completed" }), {
+      outcome: "completed",
+    });
+    assert.deepEqual(decodeRecoverySecretFlowResult({ outcome: "cancelled" }), {
+      outcome: "cancelled",
+    });
+    assert.throws(() => decodeRecoverySecretFlowResult(SEED_RESULT));
+    assert.throws(() =>
+      decodeRecoverySecretFlowResult({
+        outcome: "completed",
+        recovery: "must never cross the bridge",
+      } as { outcome: "completed" }),
+    );
+  });
+
+  test("accepts only exact public vault-deletion outcomes", () => {
+    assert.deepEqual(
+      decodeVaultDeletionAuthorizationResult({ outcome: "authorized" }),
+      { outcome: "authorized" },
+    );
+    assert.deepEqual(
+      decodeVaultDeletionAuthorizationResult({ outcome: "cancelled" }),
+      { outcome: "cancelled" },
+    );
+    assert.deepEqual(decodeVaultDeletionResult({ outcome: "completed" }), {
+      outcome: "completed",
+    });
+    assert.throws(() =>
+      decodeVaultDeletionAuthorizationResult({ outcome: "completed" }),
+    );
+    assert.throws(() => decodeVaultDeletionResult({ outcome: "cancelled" }));
+    assert.throws(() =>
+      decodeVaultDeletionResult({
+        outcome: "completed",
+        vaultId: "01".repeat(16),
+      }),
+    );
+  });
+
+  test("rejects noncanonical vault identifiers", () => {
+    assert.doesNotThrow(() => assertVaultId("01".repeat(16)));
+    assert.throws(() => assertVaultId("01".repeat(15)));
+    assert.throws(() => assertVaultId("AB".repeat(16)));
+  });
+});

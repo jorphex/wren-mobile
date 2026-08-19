@@ -1,0 +1,567 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { describe, test } from "node:test";
+import type { SQLiteDatabase } from "expo-sqlite";
+
+import {
+  insertContact,
+  updateContactMetadata,
+} from "../adapters/sqlite/contacts";
+import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
+import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { createSecretAccount } from "../domain/account";
+import { createContact } from "../domain/contact";
+import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
+import { resolveSendRecipient } from "./sendRecipient";
+import {
+  buildNativeTransferPreflight,
+  NativeTransferPreflightAuthorityError,
+} from "./nativeTransferPreflight";
+
+const SIGNER_ADDRESS = "0x000000000000000000000000000000000000dEaD";
+const RECIPIENT_ADDRESS = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+const ANCHOR_HASH = `0x${"a".repeat(64)}`;
+const SIMULATION_HASH = `0x${"b".repeat(64)}`;
+
+function sqliteAdapter(database: DatabaseSync) {
+  const adapter = {
+    async execAsync(sql: string) {
+      database.exec(sql);
+    },
+    async runAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.run()
+        : statement.run(parameters as Record<string, string | number | null>);
+    },
+    async getFirstAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.get()
+        : statement.get(parameters as Record<string, string | number | null>);
+    },
+    async getAllAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.all()
+        : statement.all(parameters as Record<string, string | number | null>);
+    },
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      database.exec("BEGIN EXCLUSIVE");
+      try {
+        await operation(adapter as unknown as SQLiteDatabase);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return adapter;
+}
+
+type RpcCall = Readonly<{ method: string; params: unknown }>;
+type RequestHook = (call: RpcCall) => Promise<void> | void;
+
+class FakeReadSession implements RpcReadSession {
+  readonly calls: RpcCall[] = [];
+  closed = false;
+
+  constructor(
+    private readonly replies: readonly unknown[],
+    private readonly onRequest?: RequestHook,
+  ) {}
+
+  async request(method: string, params?: unknown): Promise<unknown> {
+    const call = Object.freeze({ method, params });
+    this.calls.push(call);
+    await this.onRequest?.(call);
+    const reply = this.replies[this.calls.length - 1];
+    if (reply instanceof Error) throw reply;
+    return reply;
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
+class FakeRpc implements RpcPort {
+  openCalls = 0;
+  ordinaryCalls = 0;
+  allowedMethods: readonly string[] | undefined;
+
+  constructor(
+    readonly session: FakeReadSession,
+    private readonly chainId = "eip155:1",
+    private readonly configFingerprint?: string,
+  ) {}
+
+  getChainId(): string {
+    return this.chainId;
+  }
+
+  getConfigFingerprint(): string {
+    return (
+      this.configFingerprint ??
+      computeRpcConfigFingerprint({
+        chainId: this.chainId,
+        endpoints: [
+          {
+            id: "rpc-1",
+            url: "https://ethereum-rpc.publicnode.com",
+            enabled: true,
+          },
+        ],
+      })
+    );
+  }
+
+  probe(): Promise<readonly RpcEndpointHealth[]> {
+    return Promise.resolve([]);
+  }
+
+  getHealth(): readonly RpcEndpointHealth[] {
+    return [];
+  }
+
+  getActiveEndpointId(): string | null {
+    return "fake";
+  }
+
+  cancelPending(): void {}
+
+  async openReadSession(
+    allowedMethods: readonly string[],
+  ): Promise<RpcReadSession> {
+    this.openCalls += 1;
+    this.allowedMethods = [...allowedMethods];
+    return this.session;
+  }
+
+  async request(): Promise<unknown> {
+    this.ordinaryCalls += 1;
+    throw new Error("ordinary request is forbidden in preflight");
+  }
+}
+
+async function fixture() {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(sqlite);
+  await migratePublicDatabase(database as never);
+  const signer = createSecretAccount({
+    type: "seed",
+    address: SIGNER_ADDRESS,
+    vaultId: "1".repeat(32),
+    derivationPath: "m/44'/60'/0'/0/0",
+  });
+  const contact = createContact({
+    id: `contact:${"2".repeat(32)}`,
+    label: "Recipient",
+    address: RECIPIENT_ADDRESS,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  await admitSecretAccount(database as never, signer);
+  await insertContact(database as never, contact);
+  return { sqlite, database, signer, contact };
+}
+
+function feeHistory() {
+  return {
+    oldestBlock: "0xd",
+    baseFeePerGas: Array.from({ length: 21 }, () => "0x3b9aca00"),
+    gasUsedRatio: Array.from({ length: 20 }, () => 0.5),
+    reward: Array.from({ length: 20 }, () => ["0x3b9aca0", "0x77359400"]),
+  };
+}
+
+function block(hash = ANCHOR_HASH) {
+  return {
+    number: "0x20",
+    hash,
+    gasLimit: "0x1c9c380",
+    baseFeePerGas: "0x3b9aca00",
+  };
+}
+
+function successfulReplies(): readonly unknown[] {
+  return [
+    block(),
+    "0x1bc16d674ec80000",
+    "0x2",
+    "0x",
+    "0x",
+    "0x1bc16d674ec80000",
+    "0x2",
+    block(),
+    feeHistory(),
+    "0x5208",
+    block(),
+    [
+      {
+        number: "0x21",
+        hash: SIMULATION_HASH,
+        parentHash: ANCHOR_HASH,
+        calls: [
+          { status: "0x1", gasUsed: "0x5208", returnData: "0x", logs: [] },
+        ],
+      },
+    ],
+    block(),
+    "0x1",
+  ];
+}
+
+describe("native transfer preflight orchestration", () => {
+  test("uses one pinned session and the exact bounded read sequence", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const session = new FakeReadSession(successfulReplies());
+    const rpc = new FakeRpc(session);
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    const preflight = await buildNativeTransferPreflight(
+      database as never,
+      rpc,
+      { signerId: signer.id, recipient, amountDecimal: "1" },
+      () => 1_000,
+    );
+
+    assert.equal(preflight.phase, "priced-preflight-evidence");
+    assert.equal(preflight.confirmable, false);
+    assert.equal(rpc.openCalls, 1);
+    assert.equal(rpc.ordinaryCalls, 0);
+    assert.deepEqual(rpc.allowedMethods, [
+      "eth_getBlockByNumber",
+      "eth_getBalance",
+      "eth_getTransactionCount",
+      "eth_getCode",
+      "eth_feeHistory",
+      "eth_estimateGas",
+      "eth_simulateV1",
+      "eth_chainId",
+    ]);
+    assert.equal(session.closed, true);
+    assert.deepEqual(
+      session.calls.map((call) => call.method),
+      [
+        "eth_getBlockByNumber",
+        "eth_getBalance",
+        "eth_getTransactionCount",
+        "eth_getCode",
+        "eth_getCode",
+        "eth_getBalance",
+        "eth_getTransactionCount",
+        "eth_getBlockByNumber",
+        "eth_feeHistory",
+        "eth_estimateGas",
+        "eth_getBlockByNumber",
+        "eth_simulateV1",
+        "eth_getBlockByNumber",
+        "eth_chainId",
+      ],
+    );
+    assert.deepEqual(session.calls[0]?.params, ["latest", false]);
+    for (const index of [1, 2, 3, 4]) {
+      assert.equal(
+        (session.calls[index]?.params as readonly unknown[])[1],
+        ANCHOR_HASH,
+      );
+    }
+    assert.deepEqual(session.calls[7]?.params, ["0x20", false]);
+    assert.deepEqual(session.calls[8]?.params, ["0x14", "0x20", [10, 60]]);
+    const estimateParams = session.calls[9]?.params as readonly unknown[];
+    assert.deepEqual(estimateParams[1], "0x20");
+    assert.deepEqual(
+      (estimateParams[0] as { accessList: readonly unknown[] }).accessList,
+      [],
+    );
+    assert.deepEqual(session.calls[10]?.params, ["0x20", false]);
+    assert.deepEqual(session.calls[12]?.params, ["0x20", false]);
+    assert.deepEqual(session.calls[13]?.params, []);
+    const simulationParams = session.calls[11]?.params as readonly unknown[];
+    assert.equal(
+      (simulationParams[0] as { validation: boolean }).validation,
+      true,
+    );
+    assert.equal(simulationParams[1], ANCHOR_HASH);
+    assert.equal(preflight.evidence.simulation.gasUsed, 21_000n);
+    assert.equal(preflight.evidence.evaluatedAtMs, 1_000);
+    sqlite.close();
+  });
+
+  test("fails closed and closes the pinned session when final anchor reread reorgs", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const replies = [...successfulReplies()];
+    replies[12] = block(`0x${"c".repeat(64)}`);
+    const session = new FakeReadSession(replies);
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    await assert.rejects(() =>
+      buildNativeTransferPreflight(database as never, new FakeRpc(session), {
+        signerId: signer.id,
+        recipient,
+        amountDecimal: "1",
+      }),
+    );
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("rejects a simulated block whose parent is not the anchored block", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const replies = [...successfulReplies()];
+    const simulation = replies[11] as {
+      readonly [index: number]: {
+        readonly number: string;
+        readonly hash: string;
+        readonly parentHash: string;
+        readonly calls: readonly unknown[];
+      };
+    };
+    replies[11] = [
+      {
+        ...simulation[0],
+        parentHash: `0x${"d".repeat(64)}`,
+      },
+    ];
+    const session = new FakeReadSession(replies);
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    await assert.rejects(() =>
+      buildNativeTransferPreflight(database as never, new FakeRpc(session), {
+        signerId: signer.id,
+        recipient,
+        amountDecimal: "1",
+      }),
+    );
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("does not fallback when fee history returns a remote error", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const replies = [...successfulReplies()];
+    replies[8] = new Error("remote-error");
+    const session = new FakeReadSession(replies);
+    const rpc = new FakeRpc(session);
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    await assert.rejects(() =>
+      buildNativeTransferPreflight(database as never, rpc, {
+        signerId: signer.id,
+        recipient,
+        amountDecimal: "1",
+      }),
+    );
+    assert.equal(session.closed, true);
+    assert.equal(rpc.ordinaryCalls, 0);
+    assert.deepEqual(
+      session.calls.map((call) => call.method),
+      [
+        "eth_getBlockByNumber",
+        "eth_getBalance",
+        "eth_getTransactionCount",
+        "eth_getCode",
+        "eth_getCode",
+        "eth_getBalance",
+        "eth_getTransactionCount",
+        "eth_getBlockByNumber",
+        "eth_feeHistory",
+      ],
+    );
+    sqlite.close();
+  });
+
+  test("rejects a pinned endpoint whose chain changes before return", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const replies = [...successfulReplies()];
+    replies[13] = "0xaa36a7";
+    const session = new FakeReadSession(replies);
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    await assert.rejects(
+      () =>
+        buildNativeTransferPreflight(database as never, new FakeRpc(session), {
+          signerId: signer.id,
+          recipient,
+          amountDecimal: "1",
+        }),
+      (error: unknown) =>
+        error instanceof NativeTransferPreflightAuthorityError &&
+        error.code === "network-changed",
+    );
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("rejects an RPC port built from a different endpoint configuration", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const session = new FakeReadSession(successfulReplies());
+    const wrongFingerprint = computeRpcConfigFingerprint({
+      chainId: "eip155:1",
+      endpoints: [
+        { id: "other", url: "https://example.com/rpc", enabled: true },
+      ],
+    });
+    const rpc = new FakeRpc(session, "eip155:1", wrongFingerprint);
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    await assert.rejects(
+      () =>
+        buildNativeTransferPreflight(database as never, rpc, {
+          signerId: signer.id,
+          recipient,
+          amountDecimal: "1",
+        }),
+      (error: unknown) =>
+        error instanceof NativeTransferPreflightAuthorityError &&
+        error.code === "network-changed",
+    );
+    assert.equal(rpc.openCalls, 0);
+    sqlite.close();
+  });
+
+  test("rejects evidence that expires before final assembly", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const session = new FakeReadSession(successfulReplies());
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+    const times = [1_000, 61_000];
+
+    await assert.rejects(() =>
+      buildNativeTransferPreflight(
+        database as never,
+        new FakeRpc(session),
+        { signerId: signer.id, recipient, amountDecimal: "1" },
+        () => times.shift() ?? 61_000,
+      ),
+    );
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("rejects a contact revision changed during preflight", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    let changed = false;
+    const session = new FakeReadSession(successfulReplies(), async (call) => {
+      if (!changed && call.method === "eth_estimateGas") {
+        changed = true;
+        await updateContactMetadata(database as never, contact.id, {
+          label: "Changed",
+          expectedUpdatedAt: 1,
+          updatedAt: 2,
+        });
+      }
+    });
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    await assert.rejects(() =>
+      buildNativeTransferPreflight(database as never, new FakeRpc(session), {
+        signerId: signer.id,
+        recipient,
+        amountDecimal: "1",
+      }),
+    );
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("rejects a selected chain configuration changed during preflight", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    let changed = false;
+    const session = new FakeReadSession(successfulReplies(), (call) => {
+      if (!changed && call.method === "eth_estimateGas") {
+        changed = true;
+        sqlite.exec(
+          "UPDATE chains SET name = 'Changed network' WHERE id = 'eip155:1'",
+        );
+      }
+    });
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    await assert.rejects(
+      () =>
+        buildNativeTransferPreflight(database as never, new FakeRpc(session), {
+          signerId: signer.id,
+          recipient,
+          amountDecimal: "1",
+        }),
+      (error: unknown) =>
+        error instanceof NativeTransferPreflightAuthorityError &&
+        error.code === "network-changed",
+    );
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("rejects an admitted signer changed during preflight", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const replacement = createSecretAccount({
+      type: "private-key",
+      address: "0x000000000000000000000000000000000000bEEF",
+      vaultId: "3".repeat(32),
+      derivationPath: null,
+    });
+    await admitSecretAccount(database as never, replacement);
+    let changed = false;
+    const session = new FakeReadSession(successfulReplies(), async (call) => {
+      if (!changed && call.method === "eth_estimateGas") {
+        changed = true;
+        await database.runAsync(
+          `UPDATE account_settings
+           SET selected_account_id = $id
+           WHERE singleton = 1`,
+          { $id: replacement.id },
+        );
+      }
+    });
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    await assert.rejects(
+      () =>
+        buildNativeTransferPreflight(database as never, new FakeRpc(session), {
+          signerId: signer.id,
+          recipient,
+          amountDecimal: "1",
+        }),
+      (error: unknown) =>
+        error instanceof NativeTransferPreflightAuthorityError &&
+        error.code === "signer-unavailable",
+    );
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+});

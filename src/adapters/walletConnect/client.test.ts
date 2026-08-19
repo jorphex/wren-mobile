@@ -1,0 +1,1078 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import { createSecretAccount } from "../../domain/account";
+import {
+  WalletConnectTransport,
+  type WalletConnectSigningHandler,
+} from "./client";
+import {
+  WalletConnectRequestJournal,
+  type AsyncStringKeyValueStore,
+} from "./requestJournal";
+import { WalletConnectRevocationStore } from "./revocationStore";
+
+const topic = "a".repeat(64);
+const account = createSecretAccount({
+  type: "seed",
+  address: "0x000000000000000000000000000000000000dEaD",
+  vaultId: "0123456789abcdef0123456789abcdef",
+  derivationPath: "m/44'/60'/0'/0/0",
+});
+
+type Handler = (event: never) => void;
+
+class MemoryStore implements AsyncStringKeyValueStore {
+  private readonly values = new Map<string, string>();
+  failWrites = false;
+
+  async getItem(key: string) {
+    return this.values.get(key) ?? null;
+  }
+
+  async setItem(key: string, value: string) {
+    if (this.failWrites) throw new Error("storage unavailable");
+    this.values.set(key, value);
+  }
+
+  async removeItem(key: string) {
+    this.values.delete(key);
+  }
+}
+
+class BlockingWriteStore extends MemoryStore {
+  private releaseWrite: (() => void) | undefined;
+  private readonly release = new Promise<void>((resolve) => {
+    this.releaseWrite = resolve;
+  });
+  private markWriting: (() => void) | undefined;
+  readonly writing = new Promise<void>((resolve) => {
+    this.markWriting = resolve;
+  });
+
+  override async setItem(key: string, value: string) {
+    this.markWriting?.();
+    await this.release;
+    await super.setItem(key, value);
+  }
+
+  allowWrite() {
+    this.releaseWrite?.();
+  }
+}
+
+class FakeWalletKitClient {
+  readonly responses: { topic: string; response: unknown }[] = [];
+  readonly disconnects: string[] = [];
+  failResponses = 0;
+  failDisconnects = false;
+  holdDisconnects = false;
+  pendingRequests: ReturnType<typeof personalSignEvent>[] = [];
+  private readonly handlers = new Map<string, Handler[]>();
+  private disconnectRelease: (() => void) | undefined;
+
+  readonly session = {
+    topic,
+    expiry: Math.floor(Date.now() / 1_000) + 3_600,
+    namespaces: {
+      eip155: {
+        chains: ["eip155:1"],
+        accounts: [`eip155:1:${account.address}`],
+        methods: ["eth_accounts", "eth_requestAccounts", "personal_sign"],
+        events: [],
+      },
+    },
+    peer: {
+      metadata: {
+        name: "Example",
+        description: "",
+        url: "https://example.com",
+        icons: [],
+      },
+    },
+  };
+
+  on(name: string, handler: Handler) {
+    const handlers = this.handlers.get(name) ?? [];
+    handlers.push(handler);
+    this.handlers.set(name, handlers);
+  }
+
+  emit(name: string, event: unknown) {
+    this.handlers.get(name)?.forEach((handler) => handler(event as never));
+  }
+
+  getActiveSessions() {
+    return { [topic]: this.session };
+  }
+
+  getPendingSessionRequests() {
+    return this.pendingRequests;
+  }
+
+  getPendingSessionProposals() {
+    return {};
+  }
+
+  async respondSessionRequest(input: { topic: string; response: unknown }) {
+    this.responses.push(input);
+    if (this.failResponses > 0) {
+      this.failResponses -= 1;
+      throw new Error("transport unavailable");
+    }
+  }
+
+  async disconnectSession(input: { topic: string }) {
+    this.disconnects.push(input.topic);
+    if (this.failDisconnects) throw new Error("disconnect failed");
+    if (this.holdDisconnects) {
+      await new Promise<void>((resolve) => {
+        this.disconnectRelease = resolve;
+      });
+    }
+  }
+
+  releaseDisconnects() {
+    this.disconnectRelease?.();
+  }
+}
+
+function createTransport(
+  client: FakeWalletKitClient,
+  journal = new WalletConnectRequestJournal({ storage: new MemoryStore() }),
+  revocations = new WalletConnectRevocationStore(new MemoryStore()),
+  revokedTopics: readonly string[] = [],
+) {
+  const Constructor = WalletConnectTransport as unknown as new (
+    client: FakeWalletKitClient,
+    journal: WalletConnectRequestJournal,
+    revocations: WalletConnectRevocationStore,
+    revokedTopics: readonly string[],
+  ) => WalletConnectTransport;
+  return new Constructor(client, journal, revocations, revokedTopics);
+}
+
+function personalSignEvent(id = 7) {
+  return {
+    topic,
+    id,
+    params: {
+      chainId: "eip155:1",
+      request: {
+        method: "personal_sign",
+        params: ["hello", account.address],
+        expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+      },
+    },
+  };
+}
+
+function eip712V4Event(payload: string, id = 70) {
+  return {
+    topic,
+    id,
+    params: {
+      chainId: "eip155:1",
+      request: {
+        method: "eth_signTypedData_v4",
+        params: [account.address, payload],
+        expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+      },
+    },
+  };
+}
+
+async function waitFor(predicate: () => boolean) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.fail("Timed out waiting for WalletConnect transport state");
+}
+
+describe("WalletConnect transport settlement", () => {
+  test("keeps compatible sessions when another chain is enabled", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const handler: WalletConnectSigningHandler = {
+      personalSign: async (_account, review) => ({
+        outcome: "rejected",
+        identity: review.identity,
+      }),
+      cancel: async () => undefined,
+    };
+
+    transport.setAccount(account, handler, ["eip155:1"]);
+    transport.setAccount(account, handler, ["eip155:1", "eip155:10"]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const withdrawal = await transport.withdrawAllSessionsForCurrentAccount(
+      account.id,
+    );
+    assert.equal(withdrawal.accountId, account.id);
+  });
+
+  test("keeps configured EIP-155 capabilities exact and revokes on withdrawal", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.chains = ["eip155:10"];
+    client.session.namespaces.eip155.accounts = [
+      `eip155:10:${account.address}`,
+    ];
+    const transport = createTransport(client);
+    const handler: WalletConnectSigningHandler = {
+      personalSign: async (_account, review) => ({
+        outcome: "rejected",
+        identity: review.identity,
+      }),
+      cancel: async () => undefined,
+    };
+
+    transport.setAccount(account, handler, ["eip155:10", "eip155:1"]);
+    assert.equal(transport.sessionCount(), 1);
+    assert.deepEqual(client.disconnects, []);
+
+    transport.setAccount(account, handler, ["eip155:1"]);
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => client.disconnects.length === 1);
+  });
+
+  test("rejects malformed or duplicate chain capabilities before mutation", () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+
+    assert.throws(() => transport.setAccount(account, undefined, []));
+    assert.throws(() =>
+      transport.setAccount(account, undefined, ["eip155:01"]),
+    );
+    assert.throws(() =>
+      transport.setAccount(account, undefined, ["eip155:1", "eip155:1"]),
+    );
+    assert.equal(transport.sessionCount(), 1);
+    assert.deepEqual(client.disconnects, []);
+  });
+
+  test("keeps a failed disconnect durably revoked across restart", async () => {
+    const storage = new MemoryStore();
+    const firstClient = new FakeWalletKitClient();
+    firstClient.failDisconnects = true;
+    const first = createTransport(
+      firstClient,
+      new WalletConnectRequestJournal({ storage }),
+      new WalletConnectRevocationStore(storage),
+    );
+    first.setAccount(account, {
+      personalSign: async (_account, review) => ({
+        outcome: "rejected",
+        identity: review.identity,
+      }),
+      cancel: async () => undefined,
+    });
+    await assert.rejects(first.disconnectAllSessions());
+
+    const restoredRevocations = new WalletConnectRevocationStore(storage);
+    const revoked = await restoredRevocations.list();
+    assert.deepEqual(revoked, [topic]);
+    if (!revoked) assert.fail("revocation state must reload");
+    const restoredClient = new FakeWalletKitClient();
+    const restored = createTransport(
+      restoredClient,
+      new WalletConnectRequestJournal({ storage }),
+      restoredRevocations,
+      revoked,
+    );
+    let signingCalls = 0;
+    restored.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    assert.equal(restored.sessionCount(), 0);
+    restoredClient.emit("session_request", personalSignEvent());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(signingCalls, 0);
+    assert.equal(restoredClient.responses.length, 0);
+  });
+
+  test("does not call the SDK when durable revocation fails", async () => {
+    const revocationStorage = new MemoryStore();
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(
+      client,
+      new WalletConnectRequestJournal({ storage: new MemoryStore() }),
+      new WalletConnectRevocationStore(revocationStorage),
+    );
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => ({
+        outcome: "rejected",
+        identity: review.identity,
+      }),
+      cancel: async () => undefined,
+    });
+    revocationStorage.failWrites = true;
+
+    await assert.rejects(transport.disconnectAllSessions());
+
+    assert.equal(transport.sessionCount(), 0);
+    assert.deepEqual(client.disconnects, []);
+  });
+
+  test("fingerprints all bounded content of equal-length requests", async () => {
+    const client = new FakeWalletKitClient();
+    client.failResponses = 1;
+    const transport = createTransport(client);
+    let signingCalls = 0;
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    const first = personalSignEvent(88);
+    first.params.request.params = ["a".repeat(8_000), account.address];
+    client.emit("session_request", first);
+    await waitFor(() => client.responses.length === 1);
+
+    const second = personalSignEvent(88);
+    second.params.request.params = ["b".repeat(8_000), account.address];
+    client.emit("session_request", second);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.responses.length, 1);
+    assert.equal(signingCalls, 1);
+  });
+
+  test("uses one immutable request snapshot for journaling and review", async () => {
+    const storage = new BlockingWriteStore();
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(
+      client,
+      new WalletConnectRequestJournal({ storage }),
+    );
+    let signingCalls = 0;
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        assert.equal(review.messageHex, "0x68656c6c6f");
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    const event = personalSignEvent(87);
+    client.emit("session_request", event);
+    await storage.writing;
+    event.params.request.params[0] = "changed after fingerprint";
+    event.id = 999;
+    event.topic = "b".repeat(64);
+    storage.allowWrite();
+
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(signingCalls, 1);
+    assert.equal(client.responses[0]?.topic, topic);
+    assert.equal((client.responses[0]?.response as { id?: unknown }).id, 87);
+  });
+
+  test("rejects oversized requests before native review", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    let signingCalls = 0;
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    const event = personalSignEvent(89);
+    event.params.request.params = ["a".repeat(8 * 1_024 + 1), account.address];
+
+    client.emit("session_request", event);
+    await waitFor(() => client.responses.length === 1);
+
+    assert.equal(signingCalls, 0);
+    const response = client.responses[0]?.response as {
+      error?: { code?: unknown };
+    };
+    assert.equal(response.error?.code, 4100);
+  });
+
+  test("rejects a malformed oversized expiry before fingerprinting", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    let signingCalls = 0;
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    const event = personalSignEvent(90) as unknown as {
+      params: { request: { expiryTimestamp: unknown } };
+    };
+    event.params.request.expiryTimestamp = "9".repeat(100_000);
+
+    client.emit("session_request", event);
+    await waitFor(() => client.responses.length === 1);
+
+    assert.equal(signingCalls, 0);
+    const response = client.responses[0]?.response as {
+      error?: { code?: unknown };
+    };
+    assert.equal(response.error?.code, 4100);
+  });
+
+  test("keeps typed-data signing dormant and unadvertised", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_signTypedData_v4");
+    const transport = createTransport(client);
+    let typedSigningCalls = 0;
+
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => ({
+        outcome: "rejected",
+        identity: review.identity,
+      }),
+      eip712V4: async (_account, review) => {
+        typedSigningCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => client.disconnects.length === 1);
+    client.emit("session_request", eip712V4Event("{}"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(typedSigningCalls, 0);
+    assert.equal(client.responses.length, 0);
+  });
+
+  test("bounds exact typed-data UTF-8 bytes before journaling", async () => {
+    const acceptedStorage = new MemoryStore();
+    const acceptedClient = new FakeWalletKitClient();
+    acceptedClient.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+    ];
+    const accepted = createTransport(
+      acceptedClient,
+      new WalletConnectRequestJournal({ storage: acceptedStorage }),
+    );
+    accepted.setAccount(account);
+    acceptedClient.emit(
+      "session_request",
+      eip712V4Event("a".repeat(32 * 1_024), 91),
+    );
+    await waitFor(() => acceptedClient.responses.length === 1);
+    assert.notEqual(
+      await acceptedStorage.getItem("wren.walletconnect.request-journal.v1"),
+      null,
+    );
+
+    const rejectedStorage = new MemoryStore();
+    const rejectedClient = new FakeWalletKitClient();
+    rejectedClient.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+    ];
+    const rejected = createTransport(
+      rejectedClient,
+      new WalletConnectRequestJournal({ storage: rejectedStorage }),
+    );
+    rejected.setAccount(account);
+    rejectedClient.emit(
+      "session_request",
+      eip712V4Event("😀".repeat(8_193), 92),
+    );
+    await waitFor(() => rejectedClient.responses.length === 1);
+    assert.equal(
+      await rejectedStorage.getItem("wren.walletconnect.request-journal.v1"),
+      null,
+    );
+    rejectedClient.emit("session_request", eip712V4Event("\ud800", 95));
+    await waitFor(() => rejectedClient.responses.length === 2);
+    assert.equal(
+      await rejectedStorage.getItem("wren.walletconnect.request-journal.v1"),
+      null,
+    );
+  });
+
+  test("fingerprints all bounded typed-data content", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+    ];
+    const transport = createTransport(client);
+    transport.setAccount(account);
+
+    client.emit("session_request", eip712V4Event('{"value":"a"}', 94));
+    await waitFor(() => client.responses.length === 1);
+    client.emit("session_request", eip712V4Event('{"value":"b"}', 94));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(client.responses.length, 1);
+  });
+
+  test("rejects malformed restored request envelopes without throwing", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+    ];
+    const transport = createTransport(client);
+    transport.setAccount(account);
+    const malformed = personalSignEvent(93) as unknown as {
+      params: { chainId: unknown };
+    };
+    malformed.params.chainId = { oversized: "x".repeat(100_000) };
+
+    client.emit("session_request", malformed);
+    await waitFor(() => client.responses.length === 1);
+    const response = client.responses[0]?.response as {
+      error?: { code?: unknown };
+    };
+    assert.equal(response.error?.code, 4100);
+  });
+
+  test("never relaunches an indeterminate review after durable reload", async () => {
+    const store = new MemoryStore();
+    const firstClient = new FakeWalletKitClient();
+    const first = createTransport(
+      firstClient,
+      new WalletConnectRequestJournal({ storage: store }),
+    );
+    let firstSigningCalls = 0;
+    let finish: (() => void) | undefined;
+    const approval = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    first.setAccount(account, {
+      personalSign: async (_account, review) => {
+        firstSigningCalls += 1;
+        await approval;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    const event = personalSignEvent();
+    firstClient.emit("session_request", event);
+    await waitFor(() => firstSigningCalls === 1);
+
+    const restoredClient = new FakeWalletKitClient();
+    restoredClient.pendingRequests = [event];
+    const restored = createTransport(
+      restoredClient,
+      new WalletConnectRequestJournal({ storage: store }),
+    );
+    let restoredSigningCalls = 0;
+    restored.setAccount(account, {
+      personalSign: async (_account, review) => {
+        restoredSigningCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    await waitFor(() => restoredClient.responses.length === 1);
+
+    assert.equal(restoredSigningCalls, 0);
+    const response = restoredClient.responses[0]?.response as {
+      error?: { code?: unknown };
+    };
+    assert.equal(response.error?.code, 4100);
+    finish?.();
+  });
+
+  test("proactively retries a durable terminal response after reload", async () => {
+    const store = new MemoryStore();
+    const firstClient = new FakeWalletKitClient();
+    firstClient.failResponses = 1;
+    const first = createTransport(
+      firstClient,
+      new WalletConnectRequestJournal({ storage: store }),
+    );
+    let signingCalls = 0;
+    first.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    firstClient.emit("session_request", personalSignEvent());
+    await waitFor(() => firstClient.responses.length === 1);
+
+    const restoredClient = new FakeWalletKitClient();
+    const restored = createTransport(
+      restoredClient,
+      new WalletConnectRequestJournal({ storage: store }),
+    );
+    restored.setAccount(account, {
+      personalSign: async () => {
+        assert.fail("terminal settlement must not reopen native review");
+      },
+      cancel: async () => undefined,
+    });
+    await waitFor(() => restoredClient.responses.length === 1);
+
+    assert.equal(signingCalls, 1);
+    assert.deepEqual(restoredClient.responses[0], firstClient.responses[0]);
+  });
+
+  test("buffers restored requests until authoritative account state is ready", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    let signingCalls = 0;
+    const event = personalSignEvent();
+    client.pendingRequests = [event];
+    client.emit("session_request", event);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.responses.length, 0);
+
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(signingCalls, 1);
+  });
+
+  test("ignores malformed restored request envelopes", async () => {
+    const client = new FakeWalletKitClient();
+    client.pendingRequests = [
+      {
+        topic,
+        id: 105,
+        params: null,
+      } as never,
+    ];
+    const transport = createTransport(client);
+
+    assert.doesNotThrow(() =>
+      transport.setAccount(account, {
+        personalSign: async (_account, review) => ({
+          outcome: "rejected",
+          identity: review.identity,
+        }),
+        cancel: async () => undefined,
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.responses.length, 0);
+  });
+
+  test("reads only a bounded prefix of restored SDK requests", async () => {
+    const client = new FakeWalletKitClient();
+    const pending = Array.from({ length: 257 }, () => personalSignEvent(106));
+    Object.defineProperty(pending, 256, {
+      configurable: true,
+      get: () => {
+        throw new Error("unbounded pending request access");
+      },
+    });
+    client.pendingRequests = pending;
+    const transport = createTransport(client);
+    let signingCalls = 0;
+
+    assert.doesNotThrow(() =>
+      transport.setAccount(account, {
+        personalSign: async (_account, review) => {
+          signingCalls += 1;
+          return { outcome: "rejected", identity: review.identity };
+        },
+        cancel: async () => undefined,
+      }),
+    );
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(signingCalls, 1);
+  });
+
+  test("revokes a restored session incompatible with initial capabilities", async () => {
+    const client = new FakeWalletKitClient();
+    client.holdDisconnects = true;
+    const transport = createTransport(client);
+
+    transport.setAccount(account);
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => client.disconnects.length === 1);
+    client.releaseDisconnects();
+  });
+
+  test("retries a cached terminal response without repeating native signing", async () => {
+    const client = new FakeWalletKitClient();
+    client.failResponses = 1;
+    const transport = createTransport(client);
+    let signingCalls = 0;
+    const handler: WalletConnectSigningHandler = {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        return {
+          outcome: "signed",
+          identity: review.identity,
+          signature: `0x${"11".repeat(64)}1b`,
+        };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(account, handler);
+
+    const event = personalSignEvent();
+    client.emit("session_request", event);
+    await waitFor(() => client.responses.length === 1);
+    client.emit("session_request", event);
+    await waitFor(() => client.responses.length === 2);
+
+    assert.equal(signingCalls, 1);
+    assert.deepEqual(client.responses[1], client.responses[0]);
+
+    client.emit("session_request", event);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.responses.length, 2);
+    assert.equal(signingCalls, 1);
+  });
+
+  test("serializes duplicate signing requests and runs native approval once", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    let signingCalls = 0;
+    let release: (() => void) | undefined;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        await wait;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+
+    const event = personalSignEvent();
+    client.emit("session_request", event);
+    client.emit("session_request", event);
+    await waitFor(() => signingCalls === 1);
+    release?.();
+    await waitFor(() => client.responses.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(signingCalls, 1);
+    assert.equal(client.responses.length, 1);
+  });
+
+  test("revokes synchronously and discards an in-flight signature", async () => {
+    const client = new FakeWalletKitClient();
+    client.holdDisconnects = true;
+    const transport = createTransport(client);
+    let cancelCalls = 0;
+    let signingCalls = 0;
+    let finish: (() => void) | undefined;
+    const approval = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        await approval;
+        return {
+          outcome: "signed",
+          identity: review.identity,
+          signature: `0x${"11".repeat(64)}1b`,
+        };
+      },
+      cancel: async () => {
+        cancelCalls += 1;
+      },
+    });
+    client.emit("session_request", personalSignEvent());
+    await waitFor(() => signingCalls === 1);
+
+    transport.setAccount(undefined);
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => cancelCalls === 1 && client.disconnects.length === 1);
+    finish?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(client.responses.length, 0);
+    client.releaseDisconnects();
+  });
+
+  test("disconnect revokes before the SDK disconnect promise settles", async () => {
+    const client = new FakeWalletKitClient();
+    client.holdDisconnects = true;
+    const transport = createTransport(client);
+    let cancelCalls = 0;
+    let signingCalls = 0;
+    let finish: (() => void) | undefined;
+    const approval = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        await approval;
+        return {
+          outcome: "signed",
+          identity: review.identity,
+          signature: `0x${"11".repeat(64)}1b`,
+        };
+      },
+      cancel: async () => {
+        cancelCalls += 1;
+      },
+    });
+    client.emit("session_request", personalSignEvent());
+    await waitFor(() => signingCalls === 1);
+
+    const disconnecting = transport.disconnectAllSessions();
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => cancelCalls === 1 && client.disconnects.length === 1);
+    finish?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.responses.length, 0);
+
+    client.releaseDisconnects();
+    await disconnecting;
+    assert.equal(transport.sessionCount(), 0);
+  });
+
+  test("withdrawal returns durable local-denial evidence before remote disconnect settles", async () => {
+    const storage = new MemoryStore();
+    const client = new FakeWalletKitClient();
+    client.holdDisconnects = true;
+    const transport = createTransport(
+      client,
+      new WalletConnectRequestJournal({ storage }),
+      new WalletConnectRevocationStore(storage),
+    );
+    let cancelCalls = 0;
+    let signingCalls = 0;
+    let finish: (() => void) | undefined;
+    const approval = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        await approval;
+        return {
+          outcome: "signed",
+          identity: review.identity,
+          signature: `0x${"11".repeat(64)}1b`,
+        };
+      },
+      cancel: async () => {
+        cancelCalls += 1;
+      },
+    });
+    client.emit("session_request", personalSignEvent());
+    await waitFor(() => signingCalls === 1);
+
+    const withdrawal = await transport.withdrawAllSessionsForCurrentAccount();
+
+    assert.deepEqual(withdrawal, {
+      localAuthorityDenied: true,
+      accountId: account.id,
+      topics: [topic],
+      remoteDisconnect: "scheduled",
+    });
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => cancelCalls === 1 && client.disconnects.length === 1);
+    assert.deepEqual(await new WalletConnectRevocationStore(storage).list(), [
+      topic,
+    ]);
+    const journal = JSON.parse(
+      (await storage.getItem("wren.walletconnect.request-journal.v1")) ??
+        '{"entries":[]}',
+    ) as { entries?: unknown[] };
+    assert.deepEqual(journal.entries, []);
+
+    finish?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.responses.length, 0);
+    client.releaseDisconnects();
+  });
+
+  test("withdrawal is bound to the expected current account", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    transport.setAccount(account);
+
+    await assert.rejects(
+      transport.withdrawAllSessionsForCurrentAccount(
+        `watch:0x${"22".repeat(20)}`,
+      ),
+      /account authority changed/u,
+    );
+    assert.deepEqual(client.disconnects, []);
+
+    const withdrawal = await transport.withdrawAllSessionsForCurrentAccount(
+      account.id,
+    );
+    assert.equal(withdrawal.accountId, account.id);
+    assert.equal(withdrawal.localAuthorityDenied, true);
+  });
+
+  test("withdrawal denies queued and restored requests without reopening signing", async () => {
+    const storage = new MemoryStore();
+    const firstClient = new FakeWalletKitClient();
+    firstClient.failDisconnects = true;
+    const first = createTransport(
+      firstClient,
+      new WalletConnectRequestJournal({ storage }),
+      new WalletConnectRevocationStore(storage),
+    );
+    let signingCalls = 0;
+    let finish: (() => void) | undefined;
+    const approval = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    first.setAccount(account, {
+      personalSign: async (_account, review) => {
+        signingCalls += 1;
+        await approval;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    });
+    firstClient.emit("session_request", personalSignEvent(31));
+    firstClient.emit("session_request", personalSignEvent(32));
+    await waitFor(() => signingCalls === 1);
+
+    await first.withdrawAllSessionsForCurrentAccount();
+    finish?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(signingCalls, 1);
+    assert.equal(firstClient.responses.length, 0);
+
+    const revoked = await new WalletConnectRevocationStore(storage).list();
+    if (!revoked) assert.fail("revocation state must reload");
+    const restoredClient = new FakeWalletKitClient();
+    restoredClient.pendingRequests = [personalSignEvent(33)];
+    const restored = createTransport(
+      restoredClient,
+      new WalletConnectRequestJournal({ storage }),
+      new WalletConnectRevocationStore(storage),
+      revoked,
+    );
+    restored.setAccount(account, {
+      personalSign: async () => {
+        assert.fail("a withdrawn session must never regain signing authority");
+      },
+      cancel: async () => undefined,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(restoredClient.responses.length, 0);
+  });
+
+  test("withdrawal never calls the SDK when its tombstone cannot persist", async () => {
+    const revocationStorage = new MemoryStore();
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(
+      client,
+      new WalletConnectRequestJournal({ storage: new MemoryStore() }),
+      new WalletConnectRevocationStore(revocationStorage),
+    );
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => ({
+        outcome: "rejected",
+        identity: review.identity,
+      }),
+      cancel: async () => undefined,
+    });
+    revocationStorage.failWrites = true;
+
+    await assert.rejects(transport.withdrawAllSessionsForCurrentAccount());
+
+    assert.equal(transport.sessionCount(), 0);
+    assert.deepEqual(client.disconnects, []);
+  });
+
+  test("withdrawal keeps remote disconnect failures retryable without restoring authority", async () => {
+    const client = new FakeWalletKitClient();
+    client.failDisconnects = true;
+    const transport = createTransport(client);
+    transport.setAccount(account, {
+      personalSign: async () => {
+        assert.fail("a withdrawn session must never sign");
+      },
+      cancel: async () => undefined,
+    });
+
+    await transport.withdrawAllSessionsForCurrentAccount();
+    await waitFor(() => client.disconnects.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(transport.sessionCount(), 0);
+    client.emit("session_request", personalSignEvent(41));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.responses.length, 0);
+
+    client.failDisconnects = false;
+    await transport.withdrawAllSessionsForCurrentAccount();
+    await waitFor(() => client.disconnects.length === 2);
+    assert.equal(transport.sessionCount(), 0);
+  });
+
+  test("repeat withdrawal is locally idempotent and does not repeat a successful disconnect", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => ({
+        outcome: "rejected",
+        identity: review.identity,
+      }),
+      cancel: async () => undefined,
+    });
+
+    const first = await transport.withdrawAllSessionsForCurrentAccount();
+    await waitFor(() => client.disconnects.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = await transport.withdrawAllSessionsForCurrentAccount();
+
+    assert.deepEqual(first.topics, [topic]);
+    assert.deepEqual(second.topics, [topic]);
+    assert.equal(second.localAuthorityDenied, true);
+    assert.deepEqual(client.disconnects, [topic]);
+  });
+
+  test("cancels the matching native review on the SDK expiry event", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    let cancelCalls = 0;
+    let finish: (() => void) | undefined;
+    const approval = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => {
+        await approval;
+        return {
+          outcome: "signed",
+          identity: review.identity,
+          signature: `0x${"11".repeat(64)}1b`,
+        };
+      },
+      cancel: async () => {
+        cancelCalls += 1;
+      },
+    });
+    client.emit("session_request", personalSignEvent(9));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    client.emit("session_request_expire", { id: 9 });
+    await waitFor(() => cancelCalls === 1);
+    finish?.();
+    await waitFor(() => client.responses.length === 1);
+    const response = client.responses[0]?.response as {
+      error?: { code?: unknown };
+      result?: unknown;
+    };
+    assert.equal(response.error?.code, 4100);
+    assert.equal(response.result, undefined);
+  });
+});

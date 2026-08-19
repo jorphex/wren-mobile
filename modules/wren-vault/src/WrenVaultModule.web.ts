@@ -1,0 +1,41 @@
+import { NativeModule, registerWebModule } from "expo";
+
+import type {
+  WrenVaultSecretFlowRequest,
+  WrenVaultSecretFlowResult,
+  WrenVaultDeletionResult,
+  WrenVaultReconciliationSnapshot,
+  WrenVaultReconciliationResult,
+  WrenVaultStatus,
+} from "./WrenVault.types";
+
+// WrenVaultModule is not available on the web platform.
+class WrenVaultModule extends NativeModule {
+  async getStatusAsync(): Promise<WrenVaultStatus> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async reconcileAsync(
+    _snapshot: WrenVaultReconciliationSnapshot,
+  ): Promise<WrenVaultReconciliationResult> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async presentSecretFlowAsync(
+    _request: WrenVaultSecretFlowRequest,
+  ): Promise<WrenVaultSecretFlowResult> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async deleteAuthorizedVaultAsync(
+    _vaultId: string,
+  ): Promise<WrenVaultDeletionResult> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async lockAsync(): Promise<void> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+}
+
+export default registerWebModule(WrenVaultModule, "WrenVault");

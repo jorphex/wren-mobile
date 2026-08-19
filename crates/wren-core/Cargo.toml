@@ -1,0 +1,27 @@
+[package]
+name = "wren-core"
+description = "Narrow secret-bearing EVM cryptography core for Wren Mobile"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+alloy-rlp.workspace = true
+bip32.workspace = true
+bip39.workspace = true
+getrandom.workspace = true
+k256.workspace = true
+sha3.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+aes-gcm.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "deny"
+pedantic = "deny"

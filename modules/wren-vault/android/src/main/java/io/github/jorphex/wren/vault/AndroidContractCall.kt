@@ -1,0 +1,614 @@
+package io.github.jorphex.wren.vault
+
+import java.io.ByteArrayOutputStream
+import java.math.BigInteger
+import java.nio.ByteBuffer
+import kotlin.math.abs
+
+internal data class AndroidContractCallRequest(
+  val operationId: String,
+  val intentIdentity: String,
+  val intentFingerprint: String,
+  val intentExpiresAtMs: Long,
+  val signer: AndroidNativeTransferSigner,
+  val chain: AndroidNativeTransferChain,
+  val transactionChainId: BigInteger,
+  val nonce: BigInteger,
+  val destinationAddress: String,
+  val destination: ByteArray,
+  val value: BigInteger,
+  val gasLimit: BigInteger,
+  val maxFeePerGas: BigInteger,
+  val maxPriorityFeePerGas: BigInteger,
+  val calldataHex: String,
+  val calldata: ByteArray,
+  val unsignedTransaction: ByteArray,
+  val anchorNumber: BigInteger,
+  val anchorHash: String,
+  val anchorGasLimit: BigInteger,
+  val anchoredBalance: BigInteger,
+  val pendingBalance: BigInteger,
+  val gasEstimated: BigInteger,
+  val nextBaseFeePerGas: BigInteger,
+  val senderCode: ByteArray,
+  val targetCodeHex: String,
+  val targetCode: ByteArray,
+  val simulationBlockNumber: BigInteger,
+  val simulationBlockHash: String,
+  val simulationParentHash: String,
+  val simulationGasUsed: BigInteger,
+  val preflightFingerprint: String,
+  val configFingerprint: String,
+  val observedAtMs: Long,
+  val evaluatedAtMs: Long,
+  val evidenceExpiresAtMs: Long,
+  val createdAtMs: Long,
+) {
+  fun admittedSigner() = AndroidAdmittedSigner(
+    signer.vaultId,
+    signer.accountType,
+    signer.address.lowercase(),
+    signer.derivationPath,
+  )
+
+  fun selectedChainAuthority() = AndroidSelectedChainAuthority(chain.id, configFingerprint)
+
+  fun clear() {
+    signer.addressBytes.fill(0)
+    destination.fill(0)
+    calldata.fill(0)
+    unsignedTransaction.fill(0)
+    senderCode.fill(0)
+    targetCode.fill(0)
+  }
+}
+
+/** Exact, fail-closed parser for the public ContractCallSigningRequest bridge record. */
+internal object AndroidContractCallRequestParser {
+  fun parse(value: Map<String, Any?>, nowMs: Long): AndroidContractCallRequest? {
+    if (value.size != ROOT_KEYS.size || value.keys != ROOT_KEYS || value["kind"] != "contractCall" ||
+      value["phase"] != "contract-call-signing-request" ||
+      value["profile"] != "single-contract-call-type2-v1" || value["confirmable"] != false
+    ) return null
+    val operationId = string(value["operationId"], 37)?.takeIf(OPERATION_ID::matches) ?: return null
+    val intent = record(value["intent"], INTENT_KEYS) ?: return null
+    val intentCall = record(intent["call"], CALL_KEYS) ?: return null
+    val identity = string(intent["identity"], 256)?.takeIf(IDENTITY::matches) ?: return null
+    val intentFingerprint = hash(intent["fingerprint"]) ?: return null
+    val intentExpires = safeTime(intent["expiresAtMs"] as? Number) ?: return null
+    val intentAccount = address(intent["account"]) ?: return null
+    val intentChain = intent["chainId"] as? String ?: return null
+    if (intentChain != "eip155:1" && intentChain != "eip155:11155111") return null
+    val intentTo = address(intentCall["to"]) ?: return null
+    val intentValue = decimal(intentCall["value"], 78, MAX_UINT256) ?: return null
+    val intentDataHex = data(intentCall["data"], MAX_DATA_BYTES, true) ?: return null
+
+    val signer = parseSigner(record(value["signer"], SIGNER_KEYS) ?: return null) ?: return null
+    val chain = parseChain(record(value["chain"], CHAIN_KEYS) ?: return null) ?: return null
+    if (signer.address != intentAccount || chain.id != intentChain) return null
+
+    val transaction = record(value["transaction"], TRANSACTION_KEYS) ?: return null
+    if (transaction["type"] != "eip1559") return null
+    val chainId = decimal(transaction["chainId"], 8, MAX_UINT256) ?: return null
+    val nonce = decimal(transaction["nonce"], 16, BigInteger.valueOf(MAX_SAFE)) ?: return null
+    val to = address(transaction["to"]) ?: return null
+    val amount = decimal(transaction["value"], 78, MAX_UINT256) ?: return null
+    val gas = decimal(transaction["gasLimit"], 8, MAX_GAS) ?: return null
+    val maximum = decimal(transaction["maxFeePerGas"], 78, MAX_FEE) ?: return null
+    val priority = decimal(transaction["maxPriorityFeePerGas"], 78, MAX_FEE) ?: return null
+    val calldataHex = data(transaction["data"], MAX_DATA_BYTES, true) ?: return null
+    val accessList = transaction["accessList"] as? List<*> ?: return null
+    if (accessList.isNotEmpty()) return null
+    val unsignedHex = data(transaction["unsignedSerialized"], MAX_TRANSACTION_BYTES, false)
+      ?.takeIf { it.startsWith("0x02") } ?: return null
+    val unsigned = decodeHex(unsignedHex) ?: return null
+    if (chainId.toString() != chain.id.substringAfter(':') || to != intentTo ||
+      amount != intentValue || calldataHex != intentDataHex || priority > maximum
+    ) return null
+
+    val evidence = record(value["reviewEvidence"], EVIDENCE_KEYS) ?: return null
+    val anchor = record(evidence["anchor"], ANCHOR_KEYS) ?: return null
+    val balances = record(evidence["balances"], BALANCE_KEYS) ?: return null
+    val nonces = record(evidence["nonces"], NONCE_KEYS) ?: return null
+    val code = record(evidence["code"], CODE_KEYS) ?: return null
+    val simulation = record(evidence["simulation"], SIMULATION_KEYS) ?: return null
+    val anchorNumber = decimal(anchor["number"], 20, MAX_UINT64) ?: return null
+    val anchorHash = hash(anchor["hash"]) ?: return null
+    val anchorGas = decimal(anchor["gasLimit"], 20, MAX_UINT64) ?: return null
+    val anchoredBalance = decimal(balances["anchored"], 78, MAX_UINT256) ?: return null
+    val pendingBalance = decimal(balances["pending"], 78, MAX_UINT256) ?: return null
+    val anchoredNonce = decimal(nonces["anchored"], 20, MAX_UINT64) ?: return null
+    val pendingNonce = decimal(nonces["pending"], 20, MAX_UINT64) ?: return null
+    val estimated = decimal(evidence["gasEstimated"], 20, MAX_UINT64) ?: return null
+    val nextBase = decimal(evidence["nextBaseFeePerGas"], 78, MAX_UINT256) ?: return null
+    if (code["sender"] != "0x") return null
+    val targetCodeHex = data(code["target"], MAX_CODE_BYTES, false) ?: return null
+    val targetCode = decodeHex(targetCodeHex) ?: return null
+    val simulationBlock = decimal(simulation["blockNumber"], 20, MAX_UINT64) ?: return null
+    val simulationHash = hash(simulation["blockHash"]) ?: return null
+    val simulationParent = hash(simulation["parentHash"]) ?: return null
+    val simulationGas = decimal(simulation["gasUsed"], 20, MAX_UINT64) ?: return null
+    if (safeLong(simulation["callCount"] as? Number) != 1L || simulation["succeeded"] != true) return null
+
+    val cap = anchorGas.min(MAX_GAS)
+    if (anchorGas == BigInteger.ZERO || anchoredNonce != pendingNonce || nonce != pendingNonce ||
+      estimated == BigInteger.ZERO || estimated > cap || nextBase > MAX_FEE
+    ) return null
+    val expectedGas = estimated.multiply(THREE).add(BigInteger.ONE).divide(TWO).min(cap)
+    val maxBase = nextBase.multiply(EIGHTY_ONE).add(SIXTY_THREE).divide(SIXTY_FOUR)
+    if (gas != expectedGas || maximum != maxBase.add(priority) || maximum > MAX_FEE) return null
+    val maximumFee = gas.multiply(maximum)
+    val maximumCost = amount.add(maximumFee)
+    if (maximumFee > MAX_UINT256 || maximumCost > MAX_UINT256 ||
+      maximumCost > anchoredBalance.min(pendingBalance)
+    ) return null
+    if (anchorNumber == MAX_UINT64 || simulationBlock != anchorNumber.add(BigInteger.ONE) ||
+      simulationParent != anchorHash || simulationGas == BigInteger.ZERO || simulationGas > gas
+    ) return null
+
+    val preflightFingerprint = hash(value["preflightFingerprint"]) ?: return null
+    val configFingerprint = hash(value["configFingerprint"]) ?: return null
+    val observedAt = safeTime(value["observedAtMs"] as? Number) ?: return null
+    val evaluatedAt = safeTime(value["evaluatedAtMs"] as? Number) ?: return null
+    val evidenceExpires = safeTime(value["evidenceExpiresAtMs"] as? Number) ?: return null
+    val createdAt = safeTime(value["createdAtMs"] as? Number) ?: return null
+    if (nowMs < 0 || intentExpires < 0 || observedAt < 0 || observedAt > evaluatedAt ||
+      evaluatedAt > createdAt || createdAt > nowMs || createdAt >= evidenceExpires ||
+      evidenceExpires > intentExpires || evidenceExpires - observedAt > MAX_TTL_MS
+    ) return null
+
+    return AndroidContractCallRequest(
+      operationId, identity, intentFingerprint, intentExpires, signer, chain, chainId, nonce, to,
+      decodeHex(to) ?: return null, amount, gas, maximum, priority, calldataHex,
+      decodeHex(calldataHex) ?: return null, unsigned, anchorNumber, anchorHash, anchorGas,
+      anchoredBalance, pendingBalance, estimated, nextBase, ByteArray(0), targetCodeHex, targetCode,
+      simulationBlock, simulationHash, simulationParent, simulationGas, preflightFingerprint,
+      configFingerprint, observedAt, evaluatedAt, evidenceExpires, createdAt,
+    )
+  }
+
+  private fun parseSigner(value: Map<String, Any?>): AndroidNativeTransferSigner? {
+    val vaultId = string(value["vaultId"], 32)?.takeIf(VAULT_ID::matches) ?: return null
+    val type = (value["type"] as? String)?.takeIf { it == "seed" || it == "private-key" } ?: return null
+    val address = address(value["address"]) ?: return null
+    val path = value["derivationPath"]
+    if ((type == "seed" && (path !is String || !canonicalPath(path))) ||
+      (type == "private-key" && path != null)
+    ) return null
+    val id = "local:$vaultId:${address.lowercase()}"
+    if (value["id"] != id) return null
+    return AndroidNativeTransferSigner(id, vaultId, type, address, decodeHex(address) ?: return null, path as String?)
+  }
+
+  private fun parseChain(value: Map<String, Any?>): AndroidNativeTransferChain? {
+    val currency = record(value["currency"], CURRENCY_KEYS) ?: return null
+    return when {
+      value["id"] == "eip155:1" && value["name"] == "Mainnet" && value["testnet"] == false &&
+        currency["symbol"] == "ETH" && safeLong(currency["decimals"] as? Number) == 18L ->
+        AndroidNativeTransferChain("eip155:1", "Mainnet", false, "ETH", 18)
+      value["id"] == "eip155:11155111" && value["name"] == "Sepolia" && value["testnet"] == true &&
+        currency["symbol"] == "sepETH" && safeLong(currency["decimals"] as? Number) == 18L ->
+        AndroidNativeTransferChain("eip155:11155111", "Sepolia", true, "sepETH", 18)
+      else -> null
+    }
+  }
+
+  private fun record(value: Any?, keys: Set<String>): Map<String, Any?>? {
+    val raw = value as? Map<*, *> ?: return null
+    if (raw.size != keys.size || raw.keys.any { it !is String } || raw.keys != keys) return null
+    @Suppress("UNCHECKED_CAST") return raw as Map<String, Any?>
+  }
+
+  private fun string(value: Any?, maxLength: Int): String? =
+    (value as? String)?.takeIf { it.length in 1..maxLength }
+
+  private fun hash(value: Any?): String? = string(value, 66)?.takeIf(HASH::matches)
+
+  private fun address(value: Any?): String? = string(value, 42)?.takeIf {
+    AndroidSiweReviewPolicy.isCanonicalEip55Address(it) && it.substring(2).any { digit -> digit != '0' }
+  }
+
+  private fun data(value: Any?, maxBytes: Int, allowEmpty: Boolean): String? {
+    val text = value as? String ?: return null
+    if (text.length !in 2..(2 + maxBytes * 2) || text.length % 2 != 0 || !text.startsWith("0x") ||
+      text.substring(2).any { it !in '0'..'9' && it !in 'a'..'f' } || (!allowEmpty && text.length == 2)
+    ) return null
+    return text
+  }
+
+  private fun decimal(value: Any?, maxDigits: Int, maximum: BigInteger): BigInteger? {
+    val text = value as? String ?: return null
+    if (text.length !in 1..maxDigits || !DECIMAL.matches(text)) return null
+    return try { BigInteger(text).takeIf { it <= maximum } } catch (_: NumberFormatException) { null }
+  }
+
+  private fun safeLong(value: Number?): Long? = when (value) {
+    is Byte, is Short, is Int -> value.toLong()
+    is Long -> value.takeIf { abs(it) <= MAX_SAFE }
+    is Float, is Double -> value.toDouble().takeIf {
+      it.isFinite() && abs(it) <= MAX_SAFE.toDouble() && it == it.toLong().toDouble()
+    }?.toLong()
+    else -> null
+  }
+
+  private fun safeTime(value: Number?): Long? = safeLong(value)?.takeIf { it in 0..MAX_DATE_MS }
+
+  private fun canonicalPath(value: String): Boolean = value.length in 3..128 &&
+    value.startsWith("m/") && value.substring(2).split('/').all {
+      val match = PATH_SEGMENT.matchEntire(it) ?: return@all false
+      (match.groupValues[1].toLongOrNull() ?: return@all false) <= 0x7fff_ffffL
+    }
+
+  private fun decodeHex(value: String): ByteArray? = ByteArray((value.length - 2) / 2).also { output ->
+    for (index in output.indices) {
+      val high = value[index * 2 + 2].digitToIntOrNull(16) ?: return null
+      val low = value[index * 2 + 3].digitToIntOrNull(16) ?: return null
+      output[index] = ((high shl 4) or low).toByte()
+    }
+  }
+
+  private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "intent", "signer", "chain", "transaction", "reviewEvidence", "preflightFingerprint", "configFingerprint", "observedAtMs", "evaluatedAtMs", "evidenceExpiresAtMs", "createdAtMs")
+  private val INTENT_KEYS = setOf("identity", "fingerprint", "expiresAtMs", "account", "chainId", "call")
+  private val CALL_KEYS = setOf("to", "value", "data")
+  private val SIGNER_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
+  private val CURRENCY_KEYS = setOf("symbol", "decimals")
+  private val TRANSACTION_KEYS = setOf("type", "chainId", "nonce", "to", "value", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "data", "accessList", "unsignedSerialized")
+  private val EVIDENCE_KEYS = setOf("anchor", "balances", "nonces", "gasEstimated", "nextBaseFeePerGas", "code", "simulation")
+  private val ANCHOR_KEYS = setOf("number", "hash", "gasLimit")
+  private val BALANCE_KEYS = setOf("anchored", "pending")
+  private val NONCE_KEYS = setOf("anchored", "pending")
+  private val CODE_KEYS = setOf("sender", "target")
+  private val SIMULATION_KEYS = setOf("blockNumber", "blockHash", "parentHash", "gasUsed", "callCount", "succeeded")
+  private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
+  private val IDENTITY = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,255}")
+  private val VAULT_ID = Regex("[0-9a-f]{32}")
+  private val HASH = Regex("0x[0-9a-f]{64}")
+  private val DECIMAL = Regex("0|[1-9][0-9]*")
+  private val PATH_SEGMENT = Regex("(0|[1-9][0-9]*)(')?")
+  private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+  private val MAX_UINT64 = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE)
+  private val MAX_GAS = BigInteger.valueOf(12_500_000)
+  private val MAX_FEE = BigInteger.valueOf(9_999_000_000_000)
+  private val MAX_SAFE = 9_007_199_254_740_991L
+  private const val MAX_DATE_MS = 8_640_000_000_000_000L
+  private val TWO = BigInteger.valueOf(2)
+  private val THREE = BigInteger.valueOf(3)
+  private val SIXTY_THREE = BigInteger.valueOf(63)
+  private val SIXTY_FOUR = BigInteger.valueOf(64)
+  private val EIGHTY_ONE = BigInteger.valueOf(81)
+  private const val MAX_DATA_BYTES = 768
+  private const val MAX_TRANSACTION_BYTES = 1_024
+  private const val MAX_CODE_BYTES = 24_576
+  private const val MAX_TTL_MS = 60_000L
+}
+
+internal data class AndroidContractCallAnalysis(
+  val wireBytes: ByteArray,
+  val chainId: BigInteger,
+  val nonce: BigInteger,
+  val maxPriorityFeePerGas: BigInteger,
+  val maxFeePerGas: BigInteger,
+  val gasLimit: BigInteger,
+  val value: BigInteger,
+  val destination: ByteArray,
+  val calldataHash: ByteArray,
+  val targetCodeHash: ByteArray,
+  val digest: ByteArray,
+  val reviewCommitment: ByteArray,
+  val calldata: ByteArray,
+  val riskFlags: Int,
+  val targetClass: Int,
+)
+
+internal sealed interface AndroidContractCallAnalysisResult {
+  data class Ready(val analysis: AndroidContractCallAnalysis) : AndroidContractCallAnalysisResult
+  data class Failed(val reason: AndroidNativeCoreFailure) : AndroidContractCallAnalysisResult
+}
+
+internal object AndroidContractCallAnalyzer {
+  fun analyze(request: AndroidContractCallRequest): AndroidContractCallAnalysisResult {
+    val unsigned = direct(request.unsignedTransaction)
+    val sender = direct(request.senderCode)
+    val target = direct(request.targetCode)
+    val output = ByteBuffer.allocateDirect(ANALYSIS_LENGTH)
+    return try {
+      val status = WrenCoreNative.analyzeContractCall(
+        unsigned, request.unsignedTransaction.size, sender, request.senderCode.size,
+        target, request.targetCode.size, output,
+      )
+      if (status != CORE_OK) return AndroidContractCallAnalysisResult.Failed(AndroidNativeCoreFailure(status))
+      val bytes = ByteArray(ANALYSIS_LENGTH)
+      output.duplicate().apply { position(0); limit(ANALYSIS_LENGTH) }.get(bytes)
+      decode(bytes, request)?.takeIf { AndroidContractCallFingerprint.matches(request, it) }
+        ?.let(AndroidContractCallAnalysisResult::Ready) ?: run {
+        bytes.fill(0)
+        AndroidContractCallAnalysisResult.Failed(AndroidNativeCoreFailure(CORE_INVALID_ARGUMENT))
+      }
+    } catch (_: RuntimeException) {
+      AndroidContractCallAnalysisResult.Failed(AndroidNativeCoreFailure(CORE_INVALID_ARGUMENT))
+    } finally {
+      wipe(unsigned); wipe(sender); wipe(target); wipe(output)
+    }
+  }
+
+  fun decode(bytes: ByteArray, request: AndroidContractCallRequest): AndroidContractCallAnalysis? {
+    if (bytes.size != ANALYSIS_LENGTH || bytes[344].toInt() != SCHEMA_VERSION || bytes[347].toInt() != 0) return null
+    val calldataLength = ((bytes[340].toInt() and 0xff) shl 24) or
+      ((bytes[341].toInt() and 0xff) shl 16) or ((bytes[342].toInt() and 0xff) shl 8) or
+      (bytes[343].toInt() and 0xff)
+    if (calldataLength !in 0..MAX_DATA_BYTES ||
+      bytes.copyOfRange(348 + calldataLength, ANALYSIS_LENGTH).any { it.toInt() != 0 }
+    ) return null
+    val chainId = word(bytes, 0)
+    val nonce = word(bytes, 32)
+    val priority = word(bytes, 64)
+    val maximum = word(bytes, 96)
+    val gas = word(bytes, 128)
+    val value = word(bytes, 160)
+    val destination = bytes.copyOfRange(192, 212)
+    val calldata = bytes.copyOfRange(348, 348 + calldataLength)
+    val targetClass = bytes[346].toInt() and 0xff
+    val expectedClass = if (isDelegation(request.targetCode)) 2 else 1
+    val expectedRisk = 1 or (if (value.signum() > 0) 2 else 0) or
+      (if (calldata.isEmpty()) 4 else 0) or (if (request.chain.testnet) 8 else 0) or
+      (if (expectedClass == 2) 16 else 0)
+    if (chainId != request.transactionChainId || nonce != request.nonce ||
+      priority != request.maxPriorityFeePerGas || maximum != request.maxFeePerGas ||
+      gas != request.gasLimit || value != request.value ||
+      !destination.contentEquals(request.destination) || !calldata.contentEquals(request.calldata) ||
+      (bytes[345].toInt() and 0xff) != expectedRisk || targetClass != expectedClass
+    ) {
+      destination.fill(0); calldata.fill(0)
+      return null
+    }
+    return AndroidContractCallAnalysis(
+      bytes, chainId, nonce, priority, maximum, gas, value, destination,
+      bytes.copyOfRange(212, 244), bytes.copyOfRange(244, 276),
+      bytes.copyOfRange(276, 308), bytes.copyOfRange(308, 340), calldata,
+      expectedRisk, expectedClass,
+    )
+  }
+
+  fun same(first: AndroidContractCallAnalysis, second: AndroidContractCallAnalysis) =
+    first.wireBytes.contentEquals(second.wireBytes)
+
+  fun clear(value: AndroidContractCallAnalysis) {
+    value.wireBytes.fill(0); value.destination.fill(0); value.calldataHash.fill(0)
+    value.targetCodeHash.fill(0); value.digest.fill(0); value.reviewCommitment.fill(0); value.calldata.fill(0)
+  }
+
+  private fun isDelegation(code: ByteArray) = code.size == 23 && code[0] == 0xef.toByte() &&
+    code[1] == 0x01.toByte() && code[2] == 0x00.toByte()
+  private fun word(bytes: ByteArray, offset: Int) = BigInteger(1, bytes.copyOfRange(offset, offset + 32))
+  private fun direct(bytes: ByteArray) = ByteBuffer.allocateDirect(bytes.size.coerceAtLeast(1)).apply { put(bytes); flip() }
+  private fun wipe(buffer: ByteBuffer) { for (index in 0 until buffer.capacity()) buffer.put(index, 0) }
+  private const val CORE_OK = 0
+  private const val CORE_INVALID_ARGUMENT = 1
+  private const val ANALYSIS_LENGTH = 1_116
+  private const val MAX_DATA_BYTES = 768
+  private const val SCHEMA_VERSION = 1
+}
+
+/**
+ * Reproduces the TypeScript preflight fingerprint from native-owned parsed
+ * fields and Rust analysis. Each UTF-8 field is prefixed by a 32-bit
+ * big-endian byte length; the versioned domain is the first field.
+ */
+internal object AndroidContractCallFingerprint {
+  fun matches(request: AndroidContractCallRequest, analysis: AndroidContractCallAnalysis): Boolean =
+    compute(request, analysis) == request.preflightFingerprint
+
+  fun compute(request: AndroidContractCallRequest, analysis: AndroidContractCallAnalysis): String {
+    val maxBaseFee = request.nextBaseFeePerGas.multiply(EIGHTY_ONE)
+      .add(SIXTY_THREE).divide(SIXTY_FOUR)
+    val maximumFee = request.gasLimit.multiply(request.maxFeePerGas)
+    val maximumCost = request.value.add(maximumFee)
+    val targetClassification = if (analysis.targetClass == 2) {
+      "eip-7702-delegation"
+    } else {
+      "contract"
+    }
+    val preparation = digest(
+      listOf(
+        PREPARATION_DOMAIN,
+        request.intentIdentity,
+        request.intentFingerprint,
+        request.intentExpiresAtMs.toString(),
+        request.signer.address,
+        request.chain.id.substringAfter(':'),
+        request.destinationAddress,
+        request.value.toString(),
+        request.calldataHex,
+        request.signer.id,
+        request.signer.accountType,
+        request.signer.address,
+        request.signer.vaultId,
+        if (request.signer.derivationPath == null) "1" else "0",
+        request.signer.derivationPath ?: "",
+        request.chain.id.substringAfter(':'),
+        request.chain.name,
+        if (request.chain.testnet) "1" else "0",
+        request.chain.currencySymbol,
+        request.chain.currencyDecimals.toString(),
+        request.destinationAddress,
+        request.value.toString(),
+        request.calldataHex,
+        request.configFingerprint,
+        request.anchorNumber.toString(),
+        request.anchorHash,
+        request.anchorGasLimit.toString(),
+        request.anchoredBalance.toString(),
+        request.pendingBalance.toString(),
+        request.nonce.toString(),
+        request.nonce.toString(),
+        hex(AndroidSiweReviewPolicy.keccak256(ByteArray(0))),
+        "no-code",
+        hex(analysis.targetCodeHash),
+        targetClassification,
+        request.gasEstimated.toString(),
+        request.gasLimit.toString(),
+        request.nextBaseFeePerGas.toString(),
+        maxBaseFee.toString(),
+        request.maxPriorityFeePerGas.toString(),
+        request.maxFeePerGas.toString(),
+        maximumFee.toString(),
+        maximumCost.toString(),
+        hex(request.unsignedTransaction),
+        request.observedAtMs.toString(),
+        request.evidenceExpiresAtMs.toString(),
+      ),
+    )
+    val risks = buildList {
+      add("opaque-contract-call")
+      if (analysis.riskFlags and 2 != 0) add("native-value")
+      if (analysis.riskFlags and 4 != 0) add("empty-calldata")
+      if (analysis.riskFlags and 8 != 0) add("testnet")
+      if (analysis.riskFlags and 16 != 0) add("target-eip-7702-delegation")
+    }
+    return digest(
+      listOf(
+        EVIDENCE_DOMAIN,
+        preparation,
+        request.simulationBlockNumber.toString(),
+        request.simulationBlockHash,
+        request.simulationParentHash,
+        request.simulationGasUsed.toString(),
+        "1",
+        "1",
+        request.evaluatedAtMs.toString(),
+        risks.size.toString(),
+      ) + risks,
+    )
+  }
+
+  private fun digest(fields: List<String>): String {
+    val framed = ByteArrayOutputStream()
+    for (field in fields) {
+      val bytes = field.toByteArray(Charsets.UTF_8)
+      framed.write((bytes.size ushr 24) and 0xff)
+      framed.write((bytes.size ushr 16) and 0xff)
+      framed.write((bytes.size ushr 8) and 0xff)
+      framed.write(bytes.size and 0xff)
+      framed.write(bytes)
+    }
+    return hex(AndroidSiweReviewPolicy.keccak256(framed.toByteArray()))
+  }
+
+  private fun hex(bytes: ByteArray): String = buildString(2 + bytes.size * 2) {
+    append("0x")
+    bytes.forEach {
+      val value = it.toInt() and 0xff
+      append(HEX[value ushr 4])
+      append(HEX[value and 0x0f])
+    }
+  }
+
+  private const val PREPARATION_DOMAIN =
+    "wren.contract-call-preflight.preparation.framed.v1"
+  private const val EVIDENCE_DOMAIN =
+    "wren.contract-call-preflight.evidence.framed.v1"
+  private val EIGHTY_ONE = BigInteger.valueOf(81)
+  private val SIXTY_FOUR = BigInteger.valueOf(64)
+  private val SIXTY_THREE = BigInteger.valueOf(63)
+  private const val HEX = "0123456789abcdef"
+}
+
+internal data class AndroidContractCallReview(
+  val nativeValue: String,
+  val maximumFee: String,
+  val maximumTotal: String,
+  val balanceAfter: String,
+  val warnings: List<String>,
+)
+
+internal object AndroidContractCallReviewPolicy {
+  fun review(request: AndroidContractCallRequest, analysis: AndroidContractCallAnalysis, pendingBackup: Boolean): AndroidContractCallReview? {
+    val maximumFee = analysis.gasLimit.multiply(analysis.maxFeePerGas)
+    val maximumTotal = analysis.value.add(maximumFee)
+    val balance = request.anchoredBalance.min(request.pendingBalance)
+    if (maximumFee > MAX_UINT256 || maximumTotal > MAX_UINT256 || maximumTotal > balance ||
+      request.simulationGasUsed > analysis.gasLimit
+    ) return null
+    val warnings = buildList {
+      add("This is an opaque contract call. Wren cannot explain what the contract will do.")
+      add(RPC_EVIDENCE_WARNING)
+      if (analysis.riskFlags and 2 != 0) add("This call also transfers native currency.")
+      if (analysis.riskFlags and 4 != 0) add("This call has empty calldata.")
+      if (analysis.riskFlags and 8 != 0) add("This call is on a test network.")
+      if (analysis.riskFlags and 16 != 0) add("The target uses an EIP-7702 delegation marker.")
+      if (pendingBackup) add("This wallet backup has not been verified.")
+    }
+    return AndroidContractCallReview(
+      AndroidNativeTransferReviewPolicy.formatUnits(analysis.value, 18, request.chain.currencySymbol),
+      AndroidNativeTransferReviewPolicy.formatUnits(maximumFee, 18, request.chain.currencySymbol),
+      AndroidNativeTransferReviewPolicy.formatUnits(maximumTotal, 18, request.chain.currencySymbol),
+      AndroidNativeTransferReviewPolicy.formatUnits(balance.subtract(maximumTotal), 18, request.chain.currencySymbol),
+      warnings,
+    )
+  }
+  const val RPC_EVIDENCE_WARNING =
+    "Balances, code, gas and fee inputs, and simulation come from the app's configured RPC. " +
+      "Wren has not verified this evidence, and it does not guarantee current state or execution."
+  private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+}
+
+internal data class AndroidFinalizedContractCall(
+  val rawTransaction: ByteArray,
+  val transactionHash: ByteArray,
+  val recoveredSigner: ByteArray,
+)
+
+internal sealed interface AndroidContractCallFinalizationResult {
+  data class Ready(val finalized: AndroidFinalizedContractCall) : AndroidContractCallFinalizationResult
+  data class Failed(val reason: AndroidNativeCoreFailure) : AndroidContractCallFinalizationResult
+}
+
+internal object AndroidContractCallFinalizer {
+  fun finalize(request: AndroidContractCallRequest, reviewedCommitment: ByteArray, signature: ByteBuffer): AndroidContractCallFinalizationResult {
+    if (reviewedCommitment.size != 32 || !signature.isDirect || signature.remaining() != 65) {
+      return AndroidContractCallFinalizationResult.Failed(AndroidNativeCoreFailure(CORE_INVALID_ARGUMENT))
+    }
+    val unsigned = direct(request.unsignedTransaction)
+    val sender = direct(request.senderCode)
+    val target = direct(request.targetCode)
+    val commitment = direct(reviewedCommitment)
+    val rawOut = ByteBuffer.allocateDirect(MAX_TRANSACTION_BYTES)
+    val hashOut = ByteBuffer.allocateDirect(32)
+    val signerOut = ByteBuffer.allocateDirect(20)
+    return try {
+      val packed = WrenCoreNative.finalizeContractCall(
+        unsigned, request.unsignedTransaction.size, sender, request.senderCode.size,
+        target, request.targetCode.size, commitment, signature.duplicate(), rawOut, hashOut, signerOut,
+      )
+      val status = (packed ushr 32).toInt()
+      val written = (packed and 0xffff_ffffL).toInt()
+      if (status != CORE_OK || written !in 1..MAX_TRANSACTION_BYTES) {
+        return AndroidContractCallFinalizationResult.Failed(AndroidNativeCoreFailure(if (status == CORE_OK) CORE_INVALID_ARGUMENT else status))
+      }
+      val raw = ByteArray(written)
+      val hash = ByteArray(32)
+      val signer = ByteArray(20)
+      rawOut.duplicate().apply { position(0); limit(written) }.get(raw)
+      hashOut.duplicate().apply { position(0); limit(32) }.get(hash)
+      signerOut.duplicate().apply { position(0); limit(20) }.get(signer)
+      if (raw.firstOrNull()?.toInt() != 2) {
+        raw.fill(0); hash.fill(0); signer.fill(0)
+        AndroidContractCallFinalizationResult.Failed(AndroidNativeCoreFailure(CORE_INVALID_ARGUMENT))
+      } else AndroidContractCallFinalizationResult.Ready(AndroidFinalizedContractCall(raw, hash, signer))
+    } catch (_: RuntimeException) {
+      AndroidContractCallFinalizationResult.Failed(AndroidNativeCoreFailure(CORE_INVALID_ARGUMENT))
+    } finally {
+      wipe(unsigned); wipe(sender); wipe(target); wipe(commitment); wipe(rawOut); wipe(hashOut); wipe(signerOut)
+    }
+  }
+
+  fun clear(value: AndroidFinalizedContractCall) {
+    value.rawTransaction.fill(0); value.transactionHash.fill(0); value.recoveredSigner.fill(0)
+  }
+  private fun direct(bytes: ByteArray) = ByteBuffer.allocateDirect(bytes.size.coerceAtLeast(1)).apply { put(bytes); flip() }
+  private fun wipe(buffer: ByteBuffer) { for (index in 0 until buffer.capacity()) buffer.put(index, 0) }
+  private const val CORE_OK = 0
+  private const val CORE_INVALID_ARGUMENT = 1
+  private const val MAX_TRANSACTION_BYTES = 1_024
+}

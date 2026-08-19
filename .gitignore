@@ -34,6 +34,11 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
+# Rust
+/target/
+/modules/wren-vault/android/src/main/jniLibs/
+/modules/wren-vault/android/build/
+
 # local agent working memory
 /PLAN.md
 /NOTES.md

@@ -1,0 +1,346 @@
+import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
+
+const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
+const MAX_USD_MICRODOLLARS = 1_000_000_000_000_000n;
+const MAX_PORTFOLIO_ASSETS = 17;
+const ERC20_ASSET_ID = /^(eip155:[1-9][0-9]*)\/erc20:(0x[0-9a-f]{40})$/u;
+
+export type AssetPortfolioPriceUnavailableReason =
+  "testnet" | "unsupported-chain";
+
+export type AssetPortfolioPriceEntryInput =
+  | Readonly<{
+      assetId: string;
+      kind: "native" | "erc20";
+      phase: "priced";
+      currentUsdMicrodollars: bigint;
+      previousUsdMicrodollars: bigint | null;
+    }>
+  | Readonly<{
+      assetId: string;
+      kind: "native" | "erc20";
+      phase: "missing";
+    }>
+  | Readonly<{
+      assetId: string;
+      kind: "native" | "erc20";
+      phase: "unavailable";
+      reason: AssetPortfolioPriceUnavailableReason;
+    }>;
+
+export type AssetPortfolioPriceEntry = AssetPortfolioPriceEntryInput;
+
+export interface AssetPortfolioPriceObservationInput {
+  readonly chainId: string;
+  readonly observedAtMs: number | null;
+  readonly entries: readonly AssetPortfolioPriceEntryInput[];
+}
+
+/**
+ * Account-free, non-authorizing display evidence. DefiLlama observes only the
+ * fixed chain-native identifier and admitted token contract identifiers.
+ */
+export interface AssetPortfolioPriceObservation {
+  readonly kind: "asset-portfolio-price-observation";
+  readonly version: 1;
+  readonly chainId: Eip155ChainId;
+  readonly source: "defillama";
+  readonly trust: "third-party-unverified";
+  readonly observedAtMs: number | null;
+  readonly entries: readonly AssetPortfolioPriceEntry[];
+}
+
+export class AssetPortfolioPriceValidationError extends Error {
+  constructor() {
+    super("Invalid asset portfolio price observation");
+    this.name = "AssetPortfolioPriceValidationError";
+  }
+}
+
+type ExactRecord = Record<string, unknown>;
+
+function fail(): never {
+  throw new AssetPortfolioPriceValidationError();
+}
+
+function captureRecord(candidate: unknown, maximumKeys = 10): ExactRecord {
+  if (!candidate || typeof candidate !== "object") return fail();
+  let prototype: object | null;
+  let keys: readonly PropertyKey[];
+  try {
+    if (Array.isArray(candidate)) return fail();
+    prototype = Object.getPrototypeOf(candidate) as object | null;
+    keys = Reflect.ownKeys(candidate);
+  } catch {
+    return fail();
+  }
+  if (
+    (prototype !== Object.prototype && prototype !== null) ||
+    keys.length > maximumKeys ||
+    keys.some((key) => typeof key !== "string" || key.length > 64)
+  ) {
+    return fail();
+  }
+  const captured = Object.create(null) as ExactRecord;
+  for (const key of keys) {
+    let descriptor: PropertyDescriptor | undefined;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(candidate, key);
+    } catch {
+      return fail();
+    }
+    if (!descriptor?.enumerable || !("value" in descriptor)) return fail();
+    captured[key as string] = descriptor.value;
+  }
+  return captured;
+}
+
+function captureArray(candidate: unknown): readonly unknown[] {
+  let lengthDescriptor: PropertyDescriptor | undefined;
+  let prototype: object | null;
+  try {
+    if (!Array.isArray(candidate)) return fail();
+    prototype = Object.getPrototypeOf(candidate) as object | null;
+    lengthDescriptor = Object.getOwnPropertyDescriptor(candidate, "length");
+  } catch {
+    return fail();
+  }
+  if (
+    prototype !== Array.prototype ||
+    !lengthDescriptor ||
+    lengthDescriptor.enumerable ||
+    !("value" in lengthDescriptor) ||
+    !Number.isSafeInteger(lengthDescriptor.value) ||
+    lengthDescriptor.value < 1 ||
+    lengthDescriptor.value > MAX_PORTFOLIO_ASSETS
+  ) {
+    return fail();
+  }
+  const length = lengthDescriptor.value as number;
+  let keys: readonly PropertyKey[];
+  try {
+    keys = Reflect.ownKeys(candidate);
+  } catch {
+    return fail();
+  }
+  if (
+    keys.length !== length + 1 ||
+    keys.some(
+      (key) =>
+        key !== "length" &&
+        (typeof key !== "string" ||
+          !/^(?:0|[1-9][0-9]*)$/u.test(key) ||
+          Number(key) >= length),
+    )
+  ) {
+    return fail();
+  }
+  const captured: unknown[] = [];
+  for (let index = 0; index < length; index += 1) {
+    let descriptor: PropertyDescriptor | undefined;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(candidate, String(index));
+    } catch {
+      return fail();
+    }
+    if (!descriptor?.enumerable || !("value" in descriptor)) return fail();
+    captured.push(descriptor.value);
+  }
+  return captured;
+}
+
+function requireExactKeys(
+  record: ExactRecord,
+  expected: readonly string[],
+): void {
+  const keys = Object.keys(record);
+  if (
+    keys.length !== expected.length ||
+    keys.some((key) => !expected.includes(key))
+  ) {
+    fail();
+  }
+}
+
+function canonicalChainId(candidate: unknown): Eip155ChainId {
+  if (
+    typeof candidate !== "string" ||
+    candidate.length === 0 ||
+    candidate.length > 64
+  ) {
+    return fail();
+  }
+  try {
+    return canonicalizeEip155ChainId(candidate);
+  } catch {
+    return fail();
+  }
+}
+
+function canonicalTime(candidate: unknown): number | null {
+  if (candidate === null) return null;
+  if (
+    typeof candidate !== "number" ||
+    !Number.isSafeInteger(candidate) ||
+    candidate < 0 ||
+    candidate > MAX_DATE_MILLISECONDS
+  ) {
+    return fail();
+  }
+  return candidate;
+}
+
+function canonicalPrice(candidate: unknown): bigint {
+  if (
+    typeof candidate !== "bigint" ||
+    candidate <= 0n ||
+    candidate > MAX_USD_MICRODOLLARS
+  ) {
+    return fail();
+  }
+  return candidate;
+}
+
+function canonicalEntry(
+  candidate: unknown,
+  chainId: Eip155ChainId,
+): AssetPortfolioPriceEntry {
+  const record = captureRecord(candidate, 6);
+  if (
+    record.phase !== "priced" &&
+    record.phase !== "missing" &&
+    record.phase !== "unavailable"
+  ) {
+    return fail();
+  }
+  requireExactKeys(
+    record,
+    record.phase === "priced"
+      ? [
+          "assetId",
+          "kind",
+          "phase",
+          "currentUsdMicrodollars",
+          "previousUsdMicrodollars",
+        ]
+      : record.phase === "unavailable"
+        ? ["assetId", "kind", "phase", "reason"]
+        : ["assetId", "kind", "phase"],
+  );
+  if (record.kind !== "native" && record.kind !== "erc20") return fail();
+  if (typeof record.assetId !== "string" || record.assetId.length > 128) {
+    return fail();
+  }
+  if (record.kind === "native") {
+    if (record.assetId !== `${chainId}/native`) return fail();
+  } else {
+    const match = ERC20_ASSET_ID.exec(record.assetId);
+    if (!match || match[1] !== chainId || match[2] === `0x${"0".repeat(40)}`) {
+      return fail();
+    }
+  }
+  if (record.phase === "priced") {
+    return Object.freeze({
+      assetId: record.assetId,
+      kind: record.kind,
+      phase: "priced" as const,
+      currentUsdMicrodollars: canonicalPrice(record.currentUsdMicrodollars),
+      previousUsdMicrodollars:
+        record.previousUsdMicrodollars === null
+          ? null
+          : canonicalPrice(record.previousUsdMicrodollars),
+    }) as AssetPortfolioPriceEntry;
+  }
+  if (record.phase === "unavailable") {
+    if (record.reason !== "testnet" && record.reason !== "unsupported-chain") {
+      return fail();
+    }
+    return Object.freeze({
+      assetId: record.assetId,
+      kind: record.kind,
+      phase: "unavailable" as const,
+      reason: record.reason,
+    });
+  }
+  return Object.freeze({
+    assetId: record.assetId,
+    kind: record.kind,
+    phase: "missing" as const,
+  });
+}
+
+function fromInput(candidate: unknown): AssetPortfolioPriceObservation {
+  const input = captureRecord(candidate, 3);
+  requireExactKeys(input, ["chainId", "observedAtMs", "entries"]);
+  const chainId = canonicalChainId(input.chainId);
+  const observedAtMs = canonicalTime(input.observedAtMs);
+  const entries = captureArray(input.entries).map((entry) =>
+    canonicalEntry(entry, chainId),
+  );
+  if (
+    entries[0]?.kind !== "native" ||
+    new Set(entries.map((entry) => entry.assetId)).size !== entries.length
+  ) {
+    return fail();
+  }
+  const firstEntry = entries[0];
+  if (firstEntry === undefined) return fail();
+  const unavailable = firstEntry.phase === "unavailable";
+  const unavailableReason =
+    firstEntry.phase === "unavailable" ? firstEntry.reason : undefined;
+  if (
+    (observedAtMs === null) !== unavailable ||
+    entries.some((entry) => (entry.phase === "unavailable") !== unavailable) ||
+    (unavailable &&
+      entries.some(
+        (entry) =>
+          entry.phase !== "unavailable" || entry.reason !== unavailableReason,
+      ))
+  ) {
+    return fail();
+  }
+  return Object.freeze({
+    kind: "asset-portfolio-price-observation" as const,
+    version: 1 as const,
+    chainId,
+    source: "defillama" as const,
+    trust: "third-party-unverified" as const,
+    observedAtMs,
+    entries: Object.freeze(entries),
+  });
+}
+
+export function createAssetPortfolioPriceObservation(
+  input: AssetPortfolioPriceObservationInput,
+): AssetPortfolioPriceObservation {
+  return fromInput(input);
+}
+
+/** Rebuilds an exact, newly owned observation from retained evidence. */
+export function revalidateAssetPortfolioPriceObservation(
+  candidate: unknown,
+): AssetPortfolioPriceObservation {
+  const record = captureRecord(candidate, 8);
+  requireExactKeys(record, [
+    "kind",
+    "version",
+    "chainId",
+    "source",
+    "trust",
+    "observedAtMs",
+    "entries",
+  ]);
+  if (
+    record.kind !== "asset-portfolio-price-observation" ||
+    record.version !== 1 ||
+    record.source !== "defillama" ||
+    record.trust !== "third-party-unverified"
+  ) {
+    return fail();
+  }
+  return fromInput({
+    chainId: record.chainId,
+    observedAtMs: record.observedAtMs,
+    entries: record.entries,
+  });
+}
