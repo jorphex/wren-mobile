@@ -1,0 +1,409 @@
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
+import { useSQLiteContext } from "expo-sqlite";
+import { getAddress } from "ethers";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, RefreshControl, StyleSheet, Text, View } from "react-native";
+
+import {
+  deleteCustomErc20Definition,
+  listCustomErc20Definitions,
+  type StoredCustomErc20Definition,
+} from "../../src/adapters/sqlite/customErc20Definitions";
+import { readChainRegistry } from "../../src/application/chainRegistry";
+import { formatAssetAmount } from "../../src/application/assetPortfolio";
+import { useAssetPortfolio } from "../../src/application/useAssetPortfolio";
+import {
+  AssetFact,
+  AssetSectionLabel,
+} from "../../src/components/assets/AssetFacts";
+import { AssetMark } from "../../src/components/assets/AssetMark";
+import { WrenButton } from "../../src/components/WrenButton";
+import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
+import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenStateView } from "../../src/components/WrenStateView";
+import { canonicalizeEip155ChainId } from "../../src/domain/chain";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { networkPresentationName } from "../../src/design/networkPresentation";
+
+interface DetailState {
+  readonly record: StoredCustomErc20Definition;
+  readonly networkName: string;
+  readonly networkEnabled: boolean;
+}
+
+function one(value: string | string[] | undefined): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+export default function AssetDetailScreen() {
+  const database = useSQLiteContext();
+  const navigation = useNavigation();
+  const router = useRouter();
+  const params = useLocalSearchParams<{
+    contractAddress?: string | string[];
+    chainId?: string | string[];
+  }>();
+  const portfolio = useAssetPortfolio(database);
+  const [detail, setDetail] = useState<DetailState>();
+  const [message, setMessage] = useState<string>();
+  const [loading, setLoading] = useState(true);
+  const [loadRetryable, setLoadRetryable] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const generation = useRef(0);
+  const focused = useRef(false);
+  const allowRemoval = useRef(false);
+
+  const identity = useMemo(() => {
+    const chainIdCandidate = one(params.chainId);
+    const candidate = one(params.contractAddress);
+    if (
+      !chainIdCandidate ||
+      chainIdCandidate.length > 85 ||
+      !candidate ||
+      candidate.length !== 42
+    ) {
+      return;
+    }
+    try {
+      const chainId = canonicalizeEip155ChainId(chainIdCandidate);
+      const contractAddress = getAddress(candidate);
+      return Object.freeze({ chainId, contractAddress });
+    } catch {
+      return;
+    }
+  }, [params.chainId, params.contractAddress]);
+
+  const load = useCallback(
+    async (preserveMessage = false) => {
+      const requestGeneration = ++generation.current;
+      setLoading(true);
+      if (!preserveMessage) setMessage(undefined);
+      setLoadRetryable(false);
+      if (!identity) {
+        setDetail(undefined);
+        setMessage("Invalid token route.");
+        setLoading(false);
+        return;
+      }
+      try {
+        const [records, registry] = await Promise.all([
+          listCustomErc20Definitions(database),
+          readChainRegistry(database),
+        ]);
+        if (requestGeneration !== generation.current) return;
+        const record = records.find(
+          (candidate) =>
+            candidate.observation.definition.chainId === identity.chainId &&
+            candidate.observation.definition.contractAddress ===
+              identity.contractAddress,
+        );
+        const chain = registry.chains.find(
+          (candidate) => candidate.id === identity.chainId,
+        );
+        if (!record || !chain) {
+          setDetail(undefined);
+          setMessage("This local token is no longer available.");
+        } else {
+          setDetail({
+            record,
+            networkName: networkPresentationName(chain.id, chain.name),
+            networkEnabled: chain.enabled,
+          });
+        }
+      } catch {
+        if (requestGeneration !== generation.current) return;
+        setDetail(undefined);
+        setMessage("Token details could not be loaded.");
+        setLoadRetryable(true);
+      } finally {
+        if (requestGeneration === generation.current) setLoading(false);
+      }
+    },
+    [database, identity],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      void load();
+      return () => {
+        focused.current = false;
+        generation.current += 1;
+      };
+    }, [load]),
+  );
+
+  useEffect(
+    () =>
+      navigation.addListener("beforeRemove", (event) => {
+        if (removing && !allowRemoval.current) event.preventDefault();
+      }),
+    [navigation, removing],
+  );
+
+  const remove = useCallback(() => {
+    if (!detail || removing) return;
+    const definition = detail.record.observation.definition;
+    Alert.alert(
+      `Remove ${definition.symbol}?`,
+      "This stops tracking the local token in Wren. On-chain assets are not affected.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove token",
+          style: "destructive",
+          onPress: () => {
+            allowRemoval.current = false;
+            setRemoving(true);
+            setMessage(undefined);
+            void deleteCustomErc20Definition(database, {
+              chainId: definition.chainId,
+              contractAddress: definition.contractAddress,
+              evidenceFingerprint:
+                detail.record.observation.evidenceFingerprint,
+              expectedUpdatedAtMs: detail.record.updatedAtMs,
+            })
+              .then(() => {
+                if (focused.current) {
+                  allowRemoval.current = true;
+                  router.replace("/assets");
+                }
+              })
+              .catch(() => {
+                allowRemoval.current = false;
+                setRemoving(false);
+                setMessage(
+                  "Token changed or was already removed. Review the current record before trying again.",
+                );
+                void load(true);
+              });
+          },
+        },
+      ],
+    );
+  }, [database, detail, load, removing, router]);
+
+  const definition = detail?.record.observation.definition;
+  const selectedBalance =
+    portfolio.phase === "ready" && definition
+      ? portfolio.portfolio.tokens.find(
+          (candidate) =>
+            candidate.record.observation.definition.assetId ===
+            definition.assetId,
+        )?.balance
+      : undefined;
+  const selectedNetworkMatches =
+    portfolio.phase === "ready" &&
+    definition !== undefined &&
+    portfolio.portfolio.chain.id === definition.chainId;
+  const goBack = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/assets");
+  }, [router]);
+
+  return (
+    <WrenScreen
+      backDisabled={removing}
+      onBack={goBack}
+      refreshControl={
+        detail ? (
+          <RefreshControl
+            colors={[wrenColors.gold]}
+            onRefresh={() => {
+              void load();
+              portfolio.refresh();
+            }}
+            progressBackgroundColor={wrenColors.panelStrong}
+            refreshing={loading || portfolio.phase === "loading"}
+            tintColor={wrenColors.gold}
+          />
+        ) : undefined
+      }
+      title={definition?.symbol ?? "Token"}
+    >
+      {loading ? (
+        <WrenStateView
+          kind="loading"
+          message="Reading the locally accepted token record."
+          title="Loading token…"
+        />
+      ) : !detail || !definition ? (
+        <WrenStateView
+          actionLabel={loadRetryable ? "Try again" : "Back to assets"}
+          kind="error"
+          message={message ?? "Token unavailable."}
+          onAction={() => {
+            if (loadRetryable) void load();
+            else router.replace("/assets");
+          }}
+          title="Token unavailable"
+        />
+      ) : (
+        <View style={styles.flow}>
+          <View style={styles.hero}>
+            <AssetMark
+              chainId={definition.chainId}
+              contractAddress={definition.contractAddress}
+              symbol={definition.symbol}
+            />
+            <View style={styles.heroCopy}>
+              <Text style={styles.network}>{detail.networkName}</Text>
+              <Text style={styles.name}>{definition.name}</Text>
+              <Text style={styles.symbol}>{definition.symbol}</Text>
+            </View>
+          </View>
+          <View
+            accessibilityLiveRegion="polite"
+            accessibilityState={{ busy: portfolio.phase === "loading" }}
+            style={styles.balanceGroup}
+          >
+            <Text style={styles.balance}>
+              {selectedBalance?.phase === "ready"
+                ? formatAssetAmount(
+                    selectedBalance.snapshot.baseUnits,
+                    definition.decimals,
+                    definition.symbol,
+                  )
+                : portfolio.phase === "loading"
+                  ? "Reading balance…"
+                  : portfolio.phase === "ready" && !selectedNetworkMatches
+                    ? "Not on Home network"
+                    : "Balance unavailable"}
+            </Text>
+            {selectedBalance?.phase === "ready" ? (
+              <Text style={styles.anchor}>
+                Block {String(selectedBalance.snapshot.anchor.number)}
+              </Text>
+            ) : null}
+            {portfolio.phase === "error" ? (
+              <View style={styles.inlineError}>
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {portfolio.message}
+                </Text>
+                <WrenButton
+                  label="Try balance again"
+                  onPress={portfolio.refresh}
+                  variant="secondary"
+                />
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.section}>
+            <AssetSectionLabel>Token details</AssetSectionLabel>
+            <View style={styles.facts}>
+              <AssetFact
+                label="Contract"
+                mono
+                value={definition.contractAddress}
+              />
+              <AssetFact label="Network" value={detail.networkName} />
+              <AssetFact label="Decimals" value={String(definition.decimals)} />
+            </View>
+          </View>
+
+          <View style={styles.section}>
+            <AssetSectionLabel>Added to Wren</AssetSectionLabel>
+            <View style={styles.facts}>
+              <AssetFact
+                label="Observed block"
+                mono
+                value={String(detail.record.observation.anchor.number)}
+              />
+              <AssetFact
+                label="Added"
+                value={new Date(
+                  detail.record.userAcceptedAtMs,
+                ).toLocaleString()}
+              />
+            </View>
+          </View>
+          <View style={styles.sourceNote}>
+            <WrenEvidenceText trust="configured-rpc">
+              Contract-reported token
+            </WrenEvidenceText>
+            <Text style={styles.note}>
+              Name and symbol were read from this contract through your RPC.
+              They are not verified by Wren.
+            </Text>
+          </View>
+          {!selectedNetworkMatches && portfolio.phase === "ready" ? (
+            <Text style={styles.note}>
+              {detail.networkEnabled
+                ? `Select ${detail.networkName} as the Home network to read this balance.`
+                : `Enable ${detail.networkName}, then select it as Home to read this balance.`}
+            </Text>
+          ) : null}
+          {message ? (
+            <Text accessibilityRole="alert" style={styles.errorInline}>
+              {message}
+            </Text>
+          ) : null}
+          <View style={styles.removeAction}>
+            <WrenButton
+              busy={removing}
+              busyLabel="Removing…"
+              label="Remove local token"
+              onPress={remove}
+              variant="danger"
+            />
+          </View>
+        </View>
+      )}
+    </WrenScreen>
+  );
+}
+
+const styles = StyleSheet.create({
+  flow: { gap: wrenSpace[6] },
+  hero: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[3],
+    minHeight: 64,
+  },
+  heroCopy: { flex: 1, minWidth: 0 },
+  network: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+    textTransform: "uppercase",
+  },
+  name: {
+    ...wrenTextStyles.heading,
+    marginTop: 2,
+  },
+  symbol: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+    marginTop: 2,
+  },
+  balanceGroup: { gap: 2 },
+  inlineError: { alignItems: "flex-start", gap: wrenSpace[2], marginTop: wrenSpace[2] },
+  error: { ...wrenTextStyles.small, color: wrenColors.danger },
+  balance: {
+    ...wrenTextStyles.heading,
+    fontFamily: wrenTextStyles.mono.fontFamily,
+  },
+  anchor: {
+    ...wrenTextStyles.mono,
+    color: wrenColors.textMuted,
+  },
+  section: { gap: wrenSpace[3] },
+  facts: { borderTopColor: wrenColors.borderSubtle, borderTopWidth: 1 },
+  sourceNote: { gap: wrenSpace[2] },
+  note: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+  },
+  errorInline: {
+    ...wrenTextStyles.small,
+    color: wrenColors.danger,
+    marginTop: wrenSpace[4],
+  },
+  removeAction: { marginTop: wrenSpace[2] },
+});

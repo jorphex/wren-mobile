@@ -7,14 +7,17 @@
     "scheme": "wren",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
     "updates": {
       "enabled": false
     },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "io.github.jorphex.wren.mobile",
-      "buildNumber": "1"
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Face ID authorizes access to your self-custodial wallet."
+      }
     },
     "android": {
       "package": "io.github.jorphex.wren.mobile",
@@ -27,6 +30,18 @@
       },
       "predictiveBackGestureEnabled": false
     },
-    "plugins": ["expo-router", "expo-sqlite"]
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Wren to use the camera to scan WalletConnect QR codes.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ]
+    ]
   }
 }

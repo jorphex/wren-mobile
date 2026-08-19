@@ -1,0 +1,7 @@
+earn-garden-header-v1.png
+  Copied byte-for-byte from ../wren/app/dash/Earn/assets/earn-garden-header-v1.png.
+  Decorative desktop Wren artwork; never used as vault, network, or action authority.
+
+yearn-logo-white.svg
+  Copied byte-for-byte from ../wren/app/dash/Earn/assets/yearn-logo-white.svg.
+  Official Yearn press-kit mark pinned by desktop Wren; presentation only.

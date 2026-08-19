@@ -1,0 +1,9 @@
+Artwork source: https://github.com/yearn/tokenAssets
+Pinned source commit: 8d11453565e1abcbaba76334649281a97383b882
+
+The bundled 128px artwork is selected only by canonical chain and contract
+address. It is presentation data and never establishes token identity.
+
+The `desktop/` masters are copied from Wren desktop's fixed AssetMark artwork
+at `/home/j/projects/wren/resources/Components/AssetMark/assets`. They retain
+the same exact chain-and-contract mapping; no symbol selects these images.

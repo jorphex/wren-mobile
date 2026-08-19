@@ -1,0 +1,282 @@
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
+import { useSQLiteContext } from "expo-sqlite";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert } from "react-native";
+
+import {
+  deleteContact,
+  listContacts,
+  updateContactMetadata,
+} from "../../src/adapters/sqlite/contacts";
+import { ContactEditor } from "../../src/components/ContactEditor";
+import { WrenButton } from "../../src/components/WrenButton";
+import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenStateView } from "../../src/components/WrenStateView";
+import { canonicalizeContactId, type Contact } from "../../src/domain/contact";
+
+export default function ContactDetailScreen() {
+  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const contactId = useMemo(() => {
+    if (typeof id !== "string") return undefined;
+    try {
+      return canonicalizeContactId(id);
+    } catch {
+      return undefined;
+    }
+  }, [id]);
+  const database = useSQLiteContext();
+  const navigation = useNavigation();
+  const router = useRouter();
+  const [contact, setContact] = useState<Contact>();
+  const [resolvedId, setResolvedId] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [status, setStatus] = useState<string>();
+  const mounted = useRef(true);
+  const inFlight = useRef(false);
+  const loadGeneration = useRef(0);
+  const allowRemoval = useRef(false);
+  const currentContactId = useRef(contactId);
+  useEffect(() => {
+    currentContactId.current = contactId;
+  }, [contactId]);
+  const load = useCallback(
+    async (idToLoad: string) => {
+      const generation = ++loadGeneration.current;
+      setContact(undefined);
+      setResolvedId(undefined);
+      setStatus(undefined);
+      setError(undefined);
+      setLoadFailed(false);
+      try {
+        const all = await listContacts(database);
+        if (generation !== loadGeneration.current || !mounted.current) return;
+        const found = all.find((item) => item.id === idToLoad);
+        setContact(found);
+        setError(found ? undefined : "Contact not found.");
+        setResolvedId(idToLoad);
+      } catch {
+        if (generation !== loadGeneration.current || !mounted.current) return;
+        setLoadFailed(true);
+        setError("Contact could not be loaded.");
+        setResolvedId(idToLoad);
+      }
+    },
+    [database],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      mounted.current = true;
+      if (contactId) void load(contactId);
+      return () => {
+        mounted.current = false;
+        loadGeneration.current += 1;
+      };
+    }, [contactId, load]),
+  );
+  useEffect(
+    () =>
+      navigation.addListener("beforeRemove", (event) => {
+        if (busy && !allowRemoval.current) event.preventDefault();
+      }),
+    [busy, navigation],
+  );
+  const save = async (value: {
+    label: string;
+    address: string;
+    note: string;
+  }) => {
+    if (!contact || inFlight.current) return;
+    const operationContactId = contact.id;
+    inFlight.current = true;
+    setBusy(true);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      const next = await updateContactMetadata(database, contact.id, {
+        label: value.label,
+        ...(value.note.trim() ? { note: value.note } : {}),
+        expectedUpdatedAt: contact.updatedAt,
+        updatedAt: Math.max(Date.now(), contact.updatedAt + 1),
+      });
+      if (mounted.current && currentContactId.current === operationContactId) {
+        setContact(next);
+        setStatus("Contact saved.");
+      }
+    } catch {
+      if (mounted.current && currentContactId.current === operationContactId) {
+        try {
+          const latest = (await listContacts(database)).find(
+            (item) => item.id === operationContactId,
+          );
+          if (
+            !mounted.current ||
+            currentContactId.current !== operationContactId
+          )
+            return;
+          if (latest && latest.updatedAt !== contact.updatedAt) {
+            setLoadFailed(false);
+            setContact(latest);
+            setError(
+              "Contact changed on another screen. Review and try again.",
+            );
+          } else if (!latest) {
+            setLoadFailed(false);
+            setContact(undefined);
+            setResolvedId(contact.id);
+            setError("Contact not found.");
+          } else {
+            setError("Couldn’t save contact. Try again.");
+          }
+        } catch {
+          if (
+            mounted.current &&
+            currentContactId.current === operationContactId
+          ) {
+            setError("Couldn’t save contact. Try again.");
+          }
+        }
+      }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
+  const remove = () => {
+    if (!contact || inFlight.current) return;
+    const operationContactId = contact.id;
+    Alert.alert(
+      `Delete ${contact.label}?`,
+      "This removes the saved name and note from this device. It doesn’t affect any wallet or funds.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            if (inFlight.current) return;
+            allowRemoval.current = false;
+            inFlight.current = true;
+            setBusy(true);
+            void deleteContact(database, operationContactId, contact.updatedAt)
+              .then(() => {
+                inFlight.current = false;
+                if (mounted.current) setBusy(false);
+                if (
+                  mounted.current &&
+                  currentContactId.current === operationContactId
+                ) {
+                  allowRemoval.current = true;
+                  if (router.canGoBack()) router.back();
+                  else router.replace("/contacts");
+                }
+              })
+              .catch(async () => {
+                allowRemoval.current = false;
+                inFlight.current = false;
+                if (
+                  mounted.current &&
+                  currentContactId.current === operationContactId
+                ) {
+                  setBusy(false);
+                  try {
+                    const latest = (await listContacts(database)).find(
+                      (item) => item.id === operationContactId,
+                    );
+                    if (
+                      !mounted.current ||
+                      currentContactId.current !== operationContactId
+                    )
+                      return;
+                    if (!latest) {
+                      setContact(undefined);
+                      setResolvedId(operationContactId);
+                      setError("Contact not found.");
+                    } else if (latest.updatedAt !== contact.updatedAt) {
+                      setContact(latest);
+                      setError(
+                        "Contact changed on another screen. Review it before deleting.",
+                      );
+                    } else {
+                      setError("Couldn’t delete contact. Try again.");
+                    }
+                  } catch {
+                    if (mounted.current) {
+                      setError("Couldn’t delete contact. Try again.");
+                    }
+                  }
+                }
+              });
+          },
+        },
+      ],
+    );
+  };
+  const leaveContact = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/contacts");
+  };
+  return (
+    <WrenScreen
+      backDisabled={busy}
+      backLabel="Contacts"
+      onBack={leaveContact}
+      subtitle="A local label. It does not verify this address."
+      title={contact?.label ?? "Contact"}
+    >
+      {contactId && resolvedId === contactId && contact?.id === contactId ? (
+        <>
+          <ContactEditor
+            key={`${contact.id}:${contact.updatedAt}`}
+            initialLabel={contact.label}
+            initialAddress={contact.address}
+            initialNote={contact.note}
+            addressEditable={false}
+            busy={busy}
+            error={error}
+            status={status}
+            onChange={() => {
+              setError(undefined);
+              setStatus(undefined);
+            }}
+            onSave={(value) => void save(value)}
+          />
+          <WrenButton
+            disabled={busy}
+            label="Delete contact"
+            onPress={remove}
+            variant="danger"
+          />
+        </>
+      ) : resolvedId !== contactId && contactId ? (
+        <WrenStateView
+          kind="loading"
+          message="Reading the saved record from this device."
+          title="Loading contact…"
+        />
+      ) : loadFailed && contactId ? (
+        <WrenStateView
+          actionLabel="Try again"
+          icon="alert"
+          kind="error"
+          message="Wren could not read this saved contact from the device."
+          onAction={() => void load(contactId)}
+          title="Contact unavailable"
+        />
+      ) : (
+        <WrenStateView
+          icon="alert"
+          kind="error"
+          message={error ?? "This saved contact does not exist."}
+          title="Contact not found"
+        />
+      )}
+    </WrenScreen>
+  );
+}
