@@ -42,7 +42,7 @@ test("keeps transfer execution production-wired and native-gated", () => {
   assert.match(sendRoute, /const selected = accountRegistry\.selected/);
   assert.doesNotMatch(sendRoute, /signers\[0\]|secretAccounts\[0\]/);
   assert.match(homeRoute, /disabled=\{!canSend\}/);
-  assert.match(homeRoute, /router\.push\("\/send"\)/);
+  assert.match(homeRoute, /navigateOnce\("\/send"\)/);
 
   for (const forbiddenIdentifier of [
     "presentSigningFlowAsync",

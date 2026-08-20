@@ -14,6 +14,12 @@ const networkMark = readFileSync(
 );
 const screen = readFileSync("src/components/WrenScreen.tsx", "utf8");
 const emptyState = readFileSync("src/components/WrenEmptyState.tsx", "utf8");
+const background = readFileSync("src/components/WrenBackground.tsx", "utf8");
+const button = readFileSync("src/components/WrenButton.tsx", "utf8");
+const input = readFileSync("src/components/WrenInput.tsx", "utf8");
+const listRow = readFileSync("src/components/WrenListRow.tsx", "utf8");
+const tokens = readFileSync("src/design/wren.ts", "utf8");
+const tabs = readFileSync("app/(tabs)/_layout.tsx", "utf8");
 
 test("Contacts use the approved ledger, empty art, and exact retry states", () => {
   assert.match(contacts, /WrenEmptyState/u);
@@ -40,9 +46,46 @@ test("Contact review cannot expose an enabled no-op back action", () => {
 });
 
 test("shared route shells preserve the safe area without adding a second top band", () => {
-  assert.match(screen, /header: \{[\s\S]*?minHeight: 48,/u);
+  assert.match(screen, /header: \{[\s\S]*?minHeight: wrenTargets\.action,/u);
+  assert.match(tokens, /action: 48,/u);
   assert.match(screen, /content: \{[\s\S]*?paddingTop: wrenSpace\[2\],/u);
   assert.match(screen, /tabContent: \{[\s\S]*?paddingTop: wrenSpace\[2\],/u);
+});
+
+test("shared primitives respect system motion, text scale, and accessible control contracts", () => {
+  assert.match(tokens, /export function useWrenReducedMotion\(\): boolean/u);
+  assert.match(tokens, /AccessibilityInfo\.isReduceMotionEnabled\(\)/u);
+  assert.match(tokens, /"reduceMotionChanged"/u);
+  assert.match(
+    tokens,
+    /const reduceMotionSubscribers = new Set<\(\) => void>\(\)/u,
+  );
+  assert.match(
+    tokens,
+    /if \(reduceMotionSubscribers\.size === 1\) beginReducedMotionObservation\(\);/u,
+  );
+  assert.match(tokens, /reduceMotionSubscription\?\.remove\(\)/u);
+  assert.match(tokens, /useSyncExternalStore\(/u);
+  assert.match(tokens, /page: 560,/u);
+  assert.match(background, /const reduceMotion = useWrenReducedMotion\(\)/u);
+  assert.match(background, /duration: wrenMotion\.page/u);
+  assert.match(background, /duration: wrenMotion\.fast/u);
+  assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
+  assert.match(tabs, /tabBarAllowFontScaling: true/u);
+  assert.match(tabs, /fontScale >= wrenTextScale\.extraLarge/u);
+  assert.match(button, /accessibilityRole="button"/u);
+  assert.match(button, /minHeight: wrenTargets\.action/u);
+  assert.match(listRow, /accessibilityRole="button"/u);
+  assert.match(listRow, /minHeight: wrenTargets\.action/u);
+  assert.match(input, /accessibilityLabel=\{accessibilityLabel \?\? label\}/u);
+  assert.match(
+    input,
+    /accessibilityHint=\{error \?\? accessibilityHint \?\? supportingText\}/u,
+  );
+  assert.match(
+    input,
+    /disabled: accessibilityState\?\.disabled \?\? !editable,/u,
+  );
 });
 
 test("Network mutations and endpoint verification are synchronously fenced", () => {

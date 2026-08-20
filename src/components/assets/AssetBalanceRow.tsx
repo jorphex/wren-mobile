@@ -6,7 +6,12 @@ import {
   View,
 } from "react-native";
 
-import { wrenColors, wrenFonts, wrenSpace } from "../../design/wren";
+import {
+  wrenColors,
+  wrenFonts,
+  wrenSpace,
+  wrenTextScale,
+} from "../../design/wren";
 import { AssetMark, assetChainColorFor } from "./AssetMark";
 
 export interface AssetBalanceQuote {
@@ -45,7 +50,7 @@ export function AssetBalanceRow({
   readonly quote?: AssetBalanceQuote;
 }) {
   const { fontScale } = useWindowDimensions();
-  const stacked = fontScale >= 1.35;
+  const stacked = fontScale >= wrenTextScale.large;
   const amountSuffix = ` ${symbol}`;
   const amountHasSymbol = amount.endsWith(amountSuffix);
   const amountValue = amountHasSymbol

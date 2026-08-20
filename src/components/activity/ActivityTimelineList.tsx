@@ -9,6 +9,7 @@ import {
   wrenColors,
   wrenFonts,
   wrenSpace,
+  wrenTextScale,
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
@@ -129,7 +130,7 @@ export function ActivityTimelineRow({
   readonly recoveryDisabled?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
-  const largeText = fontScale >= 1.4;
+  const largeText = fontScale >= wrenTextScale.extraLarge;
   const copy = STATUS_COPY[entry.status];
   const identity =
     entry.kind === "native-transfer" ? "Native transfer" : "Contract call";

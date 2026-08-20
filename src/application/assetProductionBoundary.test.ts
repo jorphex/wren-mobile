@@ -38,7 +38,7 @@ describe("Assets production boundary", () => {
 
     assert.match(manage, /<AssetBalanceRow/);
     assert.match(row, /minHeight: 60/);
-    assert.match(row, /fontScale >= 1\.35/);
+    assert.match(row, /fontScale >= wrenTextScale\.large/);
     assert.match(row, /styles\.primaryRowStacked/);
     assert.match(row, /styles\.quoteRowStacked/);
     assert.match(row, /assetChainColorFor\(chainId\)/u);
@@ -107,7 +107,7 @@ describe("Assets production boundary", () => {
     const manage = source("../../app/assets/manage.tsx");
     assert.match(detail, /evidenceFingerprint/);
     assert.match(detail, /expectedUpdatedAtMs/);
-    assert.match(detail, /On-chain assets are not affected/);
+    assert.match(detail, /It does not change on-chain assets/);
     assert.doesNotMatch(`${detail}\n${manage}`, /price|logoURI|eth_send/iu);
     assert.doesNotMatch(index, /logoURI|eth_send|send token/iu);
   });

@@ -15,6 +15,7 @@ import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAc
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
@@ -35,6 +36,7 @@ const compareChains = (left: EvmChainConfig, right: EvmChainConfig) => {
 export default function NetworksScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const deleteAlert = useSingleAction();
   const navigateOnce = useSingleNavigation();
   const [snapshot, setSnapshot] = useState<ChainRegistrySnapshot | undefined>(
     peekChainRegistryPresentationSnapshot,
@@ -149,20 +151,29 @@ export default function NetworksScreen() {
       });
       return;
     }
-    Alert.alert(
-      `Delete ${displayNameFor(chain)}?`,
-      "This removes its public network and RPC settings. Apps using it will disconnect.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () =>
-            void runMutation(chain.id, "delete", () =>
-              deleteCustomChain(database, nativeAuthorityCoordinator, chain.id),
-            ),
-        },
-      ],
+    deleteAlert.run(() =>
+      Alert.alert(
+        `Delete ${displayNameFor(chain)}?`,
+        "This removes the network and its configured RPC settings. Apps using it will disconnect.",
+        [
+          { onPress: deleteAlert.release, text: "Cancel", style: "cancel" },
+          {
+            text: "Delete",
+            style: "destructive",
+            onPress: () => {
+              deleteAlert.release();
+              void runMutation(chain.id, "delete", () =>
+                deleteCustomChain(
+                  database,
+                  nativeAuthorityCoordinator,
+                  chain.id,
+                ),
+              );
+            },
+          },
+        ],
+        { onDismiss: deleteAlert.release },
+      ),
     );
   };
 

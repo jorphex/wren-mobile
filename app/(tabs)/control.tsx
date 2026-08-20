@@ -1,4 +1,3 @@
-import { useRouter } from "expo-router";
 import {
   Image,
   StyleSheet,
@@ -10,6 +9,7 @@ import {
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 type ControlRow = Readonly<{
@@ -20,7 +20,7 @@ type ControlRow = Readonly<{
 }>;
 
 export default function ControlScreen() {
-  const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const { fontScale } = useWindowDimensions();
   const showWren = fontScale < 1.35;
   const walletRows: readonly ControlRow[] = [
@@ -28,33 +28,33 @@ export default function ControlScreen() {
       title: "Accounts",
       subtitle: "Manage wallets and read-only accounts",
       icon: "account",
-      open: () => router.push("/accounts"),
+      open: () => navigateOnce("/accounts"),
     },
     {
       title: "WalletConnect",
       subtitle: "Pair an app with WalletConnect",
       icon: "qr",
       open: () =>
-        router.push({ pathname: "/", params: { sheet: "walletconnect" } }),
+        navigateOnce({ pathname: "/", params: { sheet: "walletconnect" } }),
     },
     {
       title: "Earn",
       subtitle: "Explore selected Yearn vaults",
       icon: "earn",
-      open: () => router.push("/earn"),
+      open: () => navigateOnce("/earn"),
     },
     {
       title: "Contacts",
       subtitle: "Save names for addresses",
       icon: "contacts",
-      open: () => router.push("/contacts"),
+      open: () => navigateOnce("/contacts"),
     },
     {
       title: "Connected apps",
       subtitle: "Review access and disconnect apps",
       icon: "apps",
       open: () =>
-        router.push({ pathname: "/", params: { sheet: "connections" } }),
+        navigateOnce({ pathname: "/", params: { sheet: "connections" } }),
     },
   ];
   const configurationRows: readonly ControlRow[] = [
@@ -62,13 +62,13 @@ export default function ControlScreen() {
       title: "Networks",
       subtitle: "Choose networks and manage connections",
       icon: "network",
-      open: () => router.push("/networks"),
+      open: () => navigateOnce("/networks"),
     },
     {
       title: "Tokens",
       subtitle: "Manage tokens shown in Wren",
       icon: "tokens",
-      open: () => router.push("/assets"),
+      open: () => navigateOnce("/assets"),
     },
   ];
 

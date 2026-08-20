@@ -21,6 +21,8 @@ import {
   wrenColors,
   wrenFonts,
   wrenSpace,
+  wrenTargets,
+  wrenTextScale,
   wrenTextStyles,
 } from "../../design/wren";
 import { AssetMark } from "../assets/AssetMark";
@@ -41,7 +43,10 @@ export function EarnHero() {
       accessibilityRole="header"
       resizeMode="cover"
       source={earnGarden}
-      style={[styles.earnHero, fontScale >= 1.35 && styles.earnHeroLarge]}
+      style={[
+        styles.earnHero,
+        fontScale >= wrenTextScale.large && styles.earnHeroLarge,
+      ]}
     >
       <LinearGradient
         colors={[
@@ -58,12 +63,15 @@ export function EarnHero() {
       />
       <View
         accessibilityElementsHidden
-        style={[styles.heroCopy, fontScale >= 1.35 && styles.heroCopyLarge]}
+        style={[
+          styles.heroCopy,
+          fontScale >= wrenTextScale.large && styles.heroCopyLarge,
+        ]}
       >
         <View style={styles.heroProvider}>
           <Text style={styles.heroEyebrow}>VAULTS BY</Text>
           <View style={styles.yearnLogo}>
-            <YearnLogo width={fontScale >= 1.35 ? 88 : 85} />
+            <YearnLogo width={fontScale >= wrenTextScale.large ? 88 : 85} />
           </View>
         </View>
         <Text style={styles.heroTitle}>Earn</Text>
@@ -106,7 +114,7 @@ export function EarnVaultRow({
   readonly onPress: () => void;
 }) {
   const { fontScale, width } = useWindowDimensions();
-  const stacked = fontScale >= 1.35 || width < 360;
+  const stacked = fontScale >= wrenTextScale.large || width < 360;
   const observation = earnVariantObservation(item);
   const apy = observation
     ? formatUntrustedEarnPercent(observation.apy.value)
@@ -217,7 +225,7 @@ export function EarnFact({
   readonly selectable?: boolean;
 }) {
   const { fontScale, width } = useWindowDimensions();
-  const stacked = fontScale >= 1.35 || width < 360;
+  const stacked = fontScale >= wrenTextScale.large || width < 360;
   const accessibleValue =
     typeof value === "string" || typeof value === "number"
       ? `${label}: ${value}`
@@ -426,7 +434,7 @@ const styles = StyleSheet.create({
     borderColor: wrenColors.borderSubtle,
     borderWidth: 1,
     justifyContent: "center",
-    minHeight: 48,
+    minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[3],
   },
   accountChoiceSelected: {
@@ -497,7 +505,7 @@ const styles = StyleSheet.create({
   noticeAction: {
     alignSelf: "flex-start",
     justifyContent: "center",
-    minHeight: 48,
+    minHeight: wrenTargets.action,
   },
   noticeActionText: {
     color: wrenColors.gold,

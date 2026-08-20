@@ -20,6 +20,9 @@ This map defines behavior to preserve without coupling mobile to desktop impleme
 | Tray, windows, keyboard shortcuts, updater        | Exclude                                                                           |
 | Ledger, Trezor, GridPlus                          | Exclude from runtime; document a future Trezor-first external-signer boundary     |
 | Desktop profile import/share                      | Exclude; mobile recovery/import is independent                                    |
+| Desktop first-run shell                           | Replace with durable mobile onboarding and protected returning routes             |
+| Desktop window/navigation behavior                | Replace with a global mobile single-flight route and platform-action fence        |
+| Receive address presentation                      | Full address copy plus an exact address-and-chain EIP-681 QR/share URI            |
 
 Code is copied or extracted only when it is platform-free, has meaningful regression tests, and can
 be made independent of Electron, desktop store singletons, Node built-ins, and desktop UI types.

@@ -5,6 +5,7 @@ import {
   wrenColors,
   wrenFonts,
   wrenSpace,
+  wrenTextScale,
   wrenTextStyles,
 } from "../../design/wren";
 
@@ -26,7 +27,7 @@ export function AssetFact({
   readonly mono?: boolean;
 }) {
   const { fontScale, width } = useWindowDimensions();
-  const stacked = fontScale >= 1.35 || width < 360;
+  const stacked = fontScale >= wrenTextScale.large || width < 360;
   return (
     <View style={[styles.fact, stacked && styles.factStacked]}>
       <Text accessibilityElementsHidden style={styles.factLabel}>

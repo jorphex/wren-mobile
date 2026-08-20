@@ -28,6 +28,8 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleAction } from "../../src/components/useSingleAction";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { Account } from "../../src/domain/account";
 import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
@@ -47,6 +49,8 @@ export default function AccountDetailScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
+  const removalAlert = useSingleAction();
+  const navigateOnce = useSingleNavigation();
   const dependencies = useMemo<AccountRemovalDependencies>(
     () => createProductionAccountRemovalDependencies(database),
     [database],
@@ -181,21 +185,27 @@ export default function AccountDetailScreen() {
 
   const confirmRemoval = () => {
     if (!detail || busy) return;
-    Alert.alert(
-      detail.account.type === "watch"
-        ? "Remove this watch account?"
-        : "Remove this account from Wren?",
-      detail.account.type === "watch"
-        ? "This removes the tracked address and its local label from this device. It cannot affect blockchain funds."
-        : "This removes the account from this device. It does not delete the vault or blockchain funds.",
-      [
-        { style: "cancel", text: "Cancel" },
-        {
-          onPress: () => void remove(),
-          style: "destructive",
-          text: "Remove account",
-        },
-      ],
+    removalAlert.run(() =>
+      Alert.alert(
+        detail.account.type === "watch"
+          ? "Remove this Watch account?"
+          : "Remove this account from Wren?",
+        detail.account.type === "watch"
+          ? "This removes only the tracked address and local label from this device. Blockchain funds remain on-chain."
+          : "This removes the account from this device. It does not delete the vault or blockchain funds.",
+        [
+          { onPress: removalAlert.release, style: "cancel", text: "Cancel" },
+          {
+            onPress: () => {
+              removalAlert.release();
+              void remove();
+            },
+            style: "destructive",
+            text: "Remove account",
+          },
+        ],
+        { onDismiss: removalAlert.release },
+      ),
     );
   };
 
@@ -264,7 +274,7 @@ export default function AccountDetailScreen() {
               label="Account type"
               value={
                 detail.account.type === "watch"
-                  ? "Watch-only account"
+                  ? "Watch account"
                   : detail.account.type === "seed"
                     ? "Recovery phrase account"
                     : "Imported private-key account"
@@ -307,7 +317,7 @@ export default function AccountDetailScreen() {
               label="Vault settings"
               onPress={() => {
                 if (detail.account.type === "watch") return;
-                router.push(`/vaults/${detail.account.vaultId}`);
+                navigateOnce(`/vaults/${detail.account.vaultId}`);
               }}
               variant="secondary"
             />

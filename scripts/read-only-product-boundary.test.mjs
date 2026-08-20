@@ -22,7 +22,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
     wallet,
     /homeSection|setHomeSection|activeSheet === "control"/u,
   );
-  assert.match(wallet, /href="\/assets"/u);
+  assert.match(wallet, /navigateOnce\("\/assets"\)/u);
   assert.match(wallet, /useAssetPortfolio\(database\)/u);
   assert.match(wallet, /useAssetPortfolioPrices/u);
   assert.doesNotMatch(wallet, /useNativeBalance|useNativeAssetPrice/u);
@@ -75,7 +75,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
     /\{displayAccount \? \([\s\S]*?<View style=\{styles\.headerActions\}>/u,
   );
   assert.match(wallet, /networkPresentationName/u);
-  assert.match(control, /router\.push\("\/earn"\)/u);
+  assert.match(control, /navigateOnce\("\/earn"\)/u);
   assert.match(control, /showChevron=\{false\}/u);
   assert.match(wallet, /useAccountRegistry\(database\)/u);
   assert.match(wallet, /accountRegistry\.snapshot\.selected/u);
@@ -127,7 +127,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(layout, /largeText \? insets\.bottom \+ 4 : 4/u);
   assert.match(wallet, /walletConnect\.busy/u);
   assert.match(activity, /useActivityTimeline/u);
-  assert.match(control, /router\.push\("\/accounts"\)/u);
+  assert.match(control, /navigateOnce\("\/accounts"\)/u);
   assert.match(control, /sheet: "connections"/u);
 });
 
@@ -151,7 +151,7 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(addAccount, /createSeedAccount/u);
   assert.match(addAccount, /importMnemonicAccount/u);
   assert.match(addAccount, /importPrivateKeyAccount/u);
-  assert.match(addAccount, /router\.push\("\/accounts\/add-watch"\)/u);
+  assert.match(addAccount, /navigateOnce\("\/accounts\/add-watch"\)/u);
   assert.match(addAccount, /vault\.status\.canStoreSecrets/u);
   assert.match(
     addAccount,
@@ -161,10 +161,10 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(addAccount, /Secure storage status could not be checked/u);
   assert.match(addAccount, /onPress=\{vault\.refresh\}/u);
   assert.match(addWatch, /saveWatchOnlyAccount/u);
-  assert.match(addWatch, /label="Add watch account"/u);
+  assert.match(addWatch, /label="Add Watch account"/u);
   assert.match(addWatch, /Track an EVM address without signing/u);
-  assert.match(wallet, /router\.push\("\/accounts"\)/u);
-  assert.match(control, /router\.push\("\/accounts"\)/u);
+  assert.match(wallet, /navigateOnce\("\/accounts"\)/u);
+  assert.match(control, /navigateOnce\("\/accounts"\)/u);
 });
 
 test("account removal and pending vault recovery remain distinct", async () => {
@@ -301,21 +301,29 @@ test("pushed routes optically align only the back glyph", async () => {
     screen,
     /backChevron: \{ transform: \[\{ translateX: -wrenSpace\[1\] \}\] \}/u,
   );
-  assert.match(screen, /back:[\s\S]*minHeight: 48/u);
+  assert.match(screen, /back:[\s\S]*minHeight: wrenTargets\.action/u);
 });
 
 test("shared route motion is brief and respects Reduce Motion", async () => {
-  const background = await source("src/components/WrenBackground.tsx");
+  const [background, design, assets, send] = await Promise.all([
+    source("src/components/WrenBackground.tsx"),
+    source("src/design/wren.ts"),
+    source("app/assets/index.tsx"),
+    source("app/send/index.tsx"),
+  ]);
 
-  assert.match(background, /AccessibilityInfo\.isReduceMotionEnabled/u);
-  assert.match(background, /reduceMotionChanged/u);
+  assert.match(design, /AccessibilityInfo\.isReduceMotionEnabled/u);
+  assert.match(design, /reduceMotionChanged/u);
+  assert.match(background, /useWrenReducedMotion/u);
   assert.match(background, /contentTransition\.setValue\(0\.08\)/u);
-  assert.match(background, /duration: 110/u);
+  assert.match(background, /duration: wrenMotion\.fast/u);
   assert.match(background, /\{ opacity: contentTransition \}/u);
   assert.match(
     background,
-    /if \(reduceMotion !== false\)[\s\S]*contentTransition\.setValue\(1\)/u,
+    /if \(reduceMotion\)[\s\S]*contentTransition\.setValue\(1\)/u,
   );
+  assert.match(assets, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
+  assert.match(send, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
 });
 
 test("Trezor remains design-only and explicitly non-broadcasting", async () => {

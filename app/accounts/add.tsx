@@ -14,6 +14,7 @@ import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 type NativeAccountFlow = "create" | "mnemonic" | "private-key";
@@ -21,6 +22,7 @@ type NativeAccountFlow = "create" | "mnemonic" | "private-key";
 export default function AddAccountScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const vault = useVaultLifecycle(database);
   const operationPending = useRef(false);
   const [activeFlow, setActiveFlow] = useState<NativeAccountFlow>();
@@ -115,8 +117,8 @@ export default function AddAccountScreen() {
         <AccountTypeRow
           disabled={activeFlow !== undefined}
           icon="account"
-          label="Watch address"
-          onPress={() => router.push("/accounts/add-watch")}
+          label="Watch account"
+          onPress={() => navigateOnce("/accounts/add-watch")}
           subtitle="Track an EVM address without signing."
         />
       </AccountTypeGroup>

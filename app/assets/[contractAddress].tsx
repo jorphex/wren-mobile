@@ -29,6 +29,7 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleAction } from "../../src/components/useSingleAction";
 import { canonicalizeEip155ChainId } from "../../src/domain/chain";
 import type { Erc20AssetDefinition } from "../../src/domain/asset";
 import {
@@ -62,6 +63,7 @@ export default function AssetDetailScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
+  const removalAlert = useSingleAction();
   const params = useLocalSearchParams<{
     contractAddress?: string | string[];
     chainId?: string | string[];
@@ -181,44 +183,48 @@ export default function AssetDetailScreen() {
   const remove = useCallback(() => {
     if (!detail || detail.kind !== "custom" || removing) return;
     const definition = detail.definition;
-    Alert.alert(
-      `Remove ${definition.symbol}?`,
-      "This stops tracking the local token in Wren. On-chain assets are not affected.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove token",
-          style: "destructive",
-          onPress: () => {
-            allowRemoval.current = false;
-            setRemoving(true);
-            setMessage(undefined);
-            void deleteCustomErc20Definition(database, {
-              chainId: definition.chainId,
-              contractAddress: definition.contractAddress,
-              evidenceFingerprint:
-                detail.record.observation.evidenceFingerprint,
-              expectedUpdatedAtMs: detail.record.updatedAtMs,
-            })
-              .then(() => {
-                if (focused.current) {
-                  allowRemoval.current = true;
-                  router.replace("/assets");
-                }
+    removalAlert.run(() =>
+      Alert.alert(
+        `Remove ${definition.symbol}?`,
+        "This removes the local token record from Wren. It does not change on-chain assets.",
+        [
+          { onPress: removalAlert.release, text: "Cancel", style: "cancel" },
+          {
+            text: "Remove token",
+            style: "destructive",
+            onPress: () => {
+              removalAlert.release();
+              allowRemoval.current = false;
+              setRemoving(true);
+              setMessage(undefined);
+              void deleteCustomErc20Definition(database, {
+                chainId: definition.chainId,
+                contractAddress: definition.contractAddress,
+                evidenceFingerprint:
+                  detail.record.observation.evidenceFingerprint,
+                expectedUpdatedAtMs: detail.record.updatedAtMs,
               })
-              .catch(() => {
-                allowRemoval.current = false;
-                setRemoving(false);
-                setMessage(
-                  "Token changed or was already removed. Review the current record before trying again.",
-                );
-                void load(true);
-              });
+                .then(() => {
+                  if (focused.current) {
+                    allowRemoval.current = true;
+                    router.replace("/assets");
+                  }
+                })
+                .catch(() => {
+                  allowRemoval.current = false;
+                  setRemoving(false);
+                  setMessage(
+                    "Token changed or was already removed. Review the current record before trying again.",
+                  );
+                  void load(true);
+                });
+            },
           },
-        },
-      ],
+        ],
+        { onDismiss: removalAlert.release },
+      ),
     );
-  }, [database, detail, load, removing, router]);
+  }, [database, detail, load, removalAlert, removing, router]);
 
   const definition = detail?.definition;
   const selectedBalance =

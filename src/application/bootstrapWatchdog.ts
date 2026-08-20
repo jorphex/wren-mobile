@@ -1,0 +1,1 @@
+export const BOOTSTRAP_WATCHDOG_MS = 5_000;

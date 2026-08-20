@@ -24,6 +24,27 @@ React Native UI
   types.
 - **UI** renders application-owned snapshots and returns only bounded user decisions.
 
+## Product bootstrap and navigation
+
+Expo SplashScreen is prevented from auto-hiding at module load and remains visible until fonts and
+the strict public-database product state have settled. A five-second watchdog changes only the
+presentation: it may reveal a stable system-font waiting surface, but it never cancels or races
+SQLite initialization. Provider initialization failures close their SQLite handle before retry.
+
+Schema v13 stores a singleton public `product_state` row. A newly created database starts in
+onboarding; every intact pre-v13 database migrates as returning, including a wallet whose last
+account was deliberately removed. Completing onboarding is a durable write. Create/import controls
+remain unavailable while native secret gates are false; Watch account and account-free entry reuse
+the existing returning-wallet routes. The root owns the post-commit route replacement so protected
+route admission cannot race an unmounting onboarding screen.
+
+All user-initiated forward routes, modal launches, alerts, shares, and external actions pass through
+one process-wide, owner-aware single-flight fence. Route admission is acknowledged by pathname
+change; visible modals acknowledge on show; alerts and asynchronous platform actions release only
+on dismissal or settlement. Backgrounding clears stale ownership and a bounded recovery timeout
+prevents a failed launch from wedging navigation. Shared motion reads use one fail-closed native
+Reduce Motion subscription and disable nonessential fades when requested.
+
 The first signing-domain slice parses only `personal_sign` into an immutable, short-lived review
 snapshot. It accepts standard `[message, address]` and Wren-compatible legacy
 `[address, message]` ordering, preserves exact message bytes, bounds payload and requester metadata,
@@ -119,6 +140,12 @@ pairing URI before WalletKit, processes only one scan at a time, and retains no 
 or persistence; bounded secure paste remains the fallback. Successful pairing moves to a waiting
 state until WalletKit supplies a separate proposal, whose account/chain/method authority is still
 reviewed through the request path above.
+
+Receive is a wallet-owned presentation surface, not payment authority. It always presents the full
+checksummed address first and permits direct copy. When the selected EVM network is valid, it may
+also render and share exactly `ethereum:<checksummed-address>@<decimal-chain-id>` as an EIP-681 URI.
+There are no amount, token, function, or query fields. URI construction failure degrades only the QR
+and URI controls; the independently validated address remains available.
 
 The chain registry distinguishes the selected **Home network** from the enabled WalletConnect
 capability set. Home selection drives wallet-owned reads such as balances; it does not silently

@@ -13,7 +13,12 @@ import {
   View,
 } from "react-native";
 
-import { wrenColors, wrenSpace, wrenTextStyles } from "../design/wren";
+import {
+  wrenColors,
+  wrenSpace,
+  wrenTextScale,
+  wrenTextStyles,
+} from "../design/wren";
 
 export type WrenEmptyStateProps = Readonly<{
   title: string;
@@ -39,7 +44,7 @@ export function WrenEmptyState({
   title,
 }: WrenEmptyStateProps) {
   const { fontScale } = useWindowDimensions();
-  const largeText = fontScale >= 1.35;
+  const largeText = fontScale >= wrenTextScale.large;
   return (
     <View
       style={[

@@ -1,11 +1,6 @@
 import { StatusBar } from "expo-status-bar";
 import * as Clipboard from "expo-clipboard";
-import {
-  Link,
-  useFocusEffect,
-  useLocalSearchParams,
-  useRouter,
-} from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import type { PropsWithChildren } from "react";
 import {
@@ -27,6 +22,7 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -66,12 +62,14 @@ import {
 } from "../../src/application/assetPricePresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
 import type { Eip155ChainId } from "../../src/domain/chain";
+import { createReceivePaymentUri } from "../../src/domain/receiveEip681";
 import { supportedSessionMethods } from "../../src/domain/walletConnect";
 import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenQrCode } from "../../src/components/WrenQrCode";
 import { AssetMark } from "../../src/components/assets/AssetMark";
@@ -82,6 +80,7 @@ import {
   wrenRadii,
   wrenShadows,
   wrenSpace,
+  useWrenReducedMotion,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 
@@ -205,6 +204,8 @@ export default function HomeScreen() {
     typeof routeParams.origin === "string" ? routeParams.origin : undefined;
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
+  const sheetFlight = useSingleAction();
+  const systemActionFlight = useSingleAction();
   const [pairingUri, setPairingUri] = useState("");
   const [pairingMode, setPairingMode] =
     useState<WalletConnectPairingMode>("scanner");
@@ -222,7 +223,9 @@ export default function HomeScreen() {
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
   const [balancesVisible, setBalancesVisible] = useState(true);
-  const [addressCopied, setAddressCopied] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<
+    "address" | "payment-uri" | undefined
+  >();
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
   const [walletRefreshing, setWalletRefreshing] = useState(false);
@@ -268,11 +271,13 @@ export default function HomeScreen() {
       nextSheet: Exclude<HomeSheet, null>,
       launcher?: React.ElementRef<typeof Pressable> | null,
     ) => {
-      sheetLauncher.current = launcher ? findNodeHandle(launcher) : null;
-      if (nextSheet === "walletconnect") setPairingMode("scanner");
-      setActiveSheet(nextSheet);
+      sheetFlight.run(() => {
+        sheetLauncher.current = launcher ? findNodeHandle(launcher) : null;
+        if (nextSheet === "walletconnect") setPairingMode("scanner");
+        setActiveSheet(nextSheet);
+      });
     },
-    [],
+    [sheetFlight],
   );
 
   useFocusEffect(
@@ -359,7 +364,7 @@ export default function HomeScreen() {
       );
     } catch {
       setAccountSelectionError(
-        "This account could not be selected safely. Try again.",
+        "This account could not be selected. Try again.",
       );
     } finally {
       setSelectingAccountId(undefined);
@@ -374,9 +379,7 @@ export default function HomeScreen() {
       await selectHomeChain(database, nativeAuthorityCoordinator, chainId);
       setActiveSheet(null);
     } catch {
-      setChainSelectionError(
-        "This network could not be selected safely. Try again.",
-      );
+      setChainSelectionError("This network could not be selected. Try again.");
     } finally {
       setSelectingChainId(undefined);
     }
@@ -434,17 +437,27 @@ export default function HomeScreen() {
 
   const confirmDisconnectAllSessions = () => {
     if (walletConnect.busy || walletConnect.state.sessions === 0) return;
-    Alert.alert(
-      "Disconnect all apps?",
-      "Every WalletConnect session for this account will be disconnected.",
-      [
-        { style: "cancel", text: "Cancel" },
-        {
-          onPress: () => void disconnectAllSessions(),
-          style: "destructive",
-          text: "Disconnect all",
-        },
-      ],
+    systemActionFlight.run(() =>
+      Alert.alert(
+        "Disconnect all apps?",
+        "Every WalletConnect session for this account will be disconnected.",
+        [
+          {
+            onPress: systemActionFlight.release,
+            style: "cancel",
+            text: "Cancel",
+          },
+          {
+            onPress: () => {
+              systemActionFlight.release();
+              void disconnectAllSessions();
+            },
+            style: "destructive",
+            text: "Disconnect all",
+          },
+        ],
+        { onDismiss: systemActionFlight.release },
+      ),
     );
   };
 
@@ -454,17 +467,29 @@ export default function HomeScreen() {
     origin: string,
   ) => {
     if (walletConnect.busy) return;
-    Alert.alert(
-      `Disconnect ${name}?`,
-      `This ends the WalletConnect session for ${origin || "Origin not provided"}.`,
-      [
-        { style: "cancel", text: "Cancel" },
-        {
-          onPress: () => void disconnectSession(id),
-          style: "destructive",
-          text: "Disconnect",
-        },
-      ],
+    systemActionFlight.run(() =>
+      Alert.alert(
+        `Disconnect ${name}?`,
+        origin
+          ? `This ends the WalletConnect session for ${origin}.`
+          : "This disconnects this WalletConnect session.",
+        [
+          {
+            onPress: systemActionFlight.release,
+            style: "cancel",
+            text: "Cancel",
+          },
+          {
+            onPress: () => {
+              systemActionFlight.release();
+              void disconnectSession(id);
+            },
+            style: "destructive",
+            text: "Disconnect",
+          },
+        ],
+        { onDismiss: systemActionFlight.release },
+      ),
     );
   };
 
@@ -760,20 +785,62 @@ export default function HomeScreen() {
         chainSnapshot.selected.name,
       )
     : "Network";
+  const addressCopied = copyFeedback === "address";
+  const receivePaymentUri = useMemo(() => {
+    if (!displayAccount || !chainSnapshot) return undefined;
+    try {
+      return createReceivePaymentUri(
+        displayAccount.address,
+        chainSnapshot.selected.id,
+      );
+    } catch {
+      return undefined;
+    }
+  }, [chainSnapshot, displayAccount]);
+  const setCopiedFeedback = (target: "address" | "payment-uri") => {
+    setCopyFeedback(target);
+    if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+    copyFeedbackTimer.current = setTimeout(() => {
+      setCopyFeedback(undefined);
+      copyFeedbackTimer.current = null;
+    }, 1_800);
+  };
   const copyDisplayAddress = async () => {
     if (!displayAccount) return;
     try {
       await Clipboard.setStringAsync(displayAccount.address);
-      setAddressCopied(true);
+      setCopiedFeedback("address");
       AccessibilityInfo.announceForAccessibility("Address copied");
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-      copyFeedbackTimer.current = setTimeout(() => {
-        setAddressCopied(false);
-        copyFeedbackTimer.current = null;
-      }, 1_800);
     } catch {
       AccessibilityInfo.announceForAccessibility("Address could not be copied");
     }
+  };
+  const copyReceivePaymentUri = async () => {
+    if (!receivePaymentUri) return;
+    try {
+      await Clipboard.setStringAsync(receivePaymentUri);
+      setCopiedFeedback("payment-uri");
+      AccessibilityInfo.announceForAccessibility("Payment URI copied");
+    } catch {
+      AccessibilityInfo.announceForAccessibility(
+        "Payment URI could not be copied",
+      );
+    }
+  };
+  const shareReceivePaymentUri = async () => {
+    if (!receivePaymentUri) return;
+    systemActionFlight.run(async () => {
+      try {
+        await Share.share(
+          { message: receivePaymentUri },
+          { dialogTitle: "Share payment URI" },
+        );
+      } catch {
+        AccessibilityInfo.announceForAccessibility(
+          "Payment URI could not be shared",
+        );
+      }
+    });
   };
   const backUpNextWallet = async () => {
     const vaultId = pendingBackupVaultIds[0];
@@ -812,6 +879,7 @@ export default function HomeScreen() {
       (activeSheet === "connections" || activeSheet === "walletconnect")
     )
       return;
+    sheetFlight.release();
     setPairingUri("");
     setPairingMode("scanner");
     setActiveSheet(null);
@@ -983,7 +1051,7 @@ export default function HomeScreen() {
                     Finish wallet setup
                   </Text>
                   <Text style={styles.backupBody}>
-                    Your wallet is stored securely. Setup was interrupted.
+                    Wallet setup was interrupted. Continue setup to finish.
                   </Text>
                   {recoveryError ? (
                     <Text accessibilityRole="alert" style={styles.error}>
@@ -1186,7 +1254,7 @@ export default function HomeScreen() {
                     disabled={!canSend}
                     icon="send"
                     label="Send"
-                    onPress={() => router.push("/send")}
+                    onPress={() => navigateOnce("/send")}
                     wide={fontScale >= 1.4}
                   />
                   <QuickAction
@@ -1201,7 +1269,7 @@ export default function HomeScreen() {
                   <QuickAction
                     icon="earn"
                     label="Earn"
-                    onPress={() => router.push("/earn")}
+                    onPress={() => navigateOnce("/earn")}
                     wide={fontScale >= 1.4}
                   />
                   <QuickAction
@@ -1226,19 +1294,18 @@ export default function HomeScreen() {
                       />
                       <Text style={styles.sectionHeading}>Balances</Text>
                     </View>
-                    <Link href="/assets" asChild>
-                      <Pressable
-                        accessibilityLabel={`View all ${walletAssetInventory.length} assets`}
-                        accessibilityHint="View and manage the complete asset list"
-                        accessibilityRole="button"
-                        style={({ pressed }) => [
-                          styles.sectionActionButton,
-                          pressed && styles.rowPressed,
-                        ]}
-                      >
-                        <Text style={styles.sectionAction}>Assets</Text>
-                      </Pressable>
-                    </Link>
+                    <Pressable
+                      accessibilityLabel={`View all ${walletAssetInventory.length} assets`}
+                      accessibilityHint="View and manage the complete asset list"
+                      accessibilityRole="button"
+                      onPress={() => navigateOnce("/assets")}
+                      style={({ pressed }) => [
+                        styles.sectionActionButton,
+                        pressed && styles.rowPressed,
+                      ]}
+                    >
+                      <Text style={styles.sectionAction}>Assets</Text>
+                    </Pressable>
                   </View>
                   {walletAssetPreview.map((item) => {
                     if (item.kind === "native") {
@@ -1318,7 +1385,7 @@ export default function HomeScreen() {
                 action={
                   <WrenButton
                     label="Add account"
-                    onPress={() => router.push("/accounts")}
+                    onPress={() => navigateOnce("/accounts")}
                     style={styles.emptyAction}
                   />
                 }
@@ -1338,6 +1405,7 @@ export default function HomeScreen() {
               (activeSheet === "connections" || activeSheet === "walletconnect")
             }
             onClose={closeSheet}
+            onShown={sheetFlight.release}
             title={
               activeSheet === "accounts"
                 ? "Accounts"
@@ -1382,7 +1450,8 @@ export default function HomeScreen() {
                     message="Open Accounts to add a watch account."
                     onAction={() => {
                       setActiveSheet(null);
-                      router.replace("/accounts");
+                      if (sheet) router.setParams({ origin: "", sheet: "" });
+                      navigateOnce("/accounts");
                     }}
                     title="No accounts"
                   />
@@ -1528,17 +1597,18 @@ export default function HomeScreen() {
               </>
             ) : activeSheet === "receive" && displayAccount ? (
               <>
-                <View style={styles.receiveQrFrame}>
-                  <WrenQrCode
-                    label={`QR code for account address ${displayAccount.address}`}
-                    size={Math.min(232, width - wrenSpace[10])}
-                    value={displayAccount.address}
-                  />
-                </View>
-                <Text style={styles.sheetSectionTitle}>Account address</Text>
+                {receivePaymentUri ? (
+                  <View style={styles.receiveQrFrame}>
+                    <WrenQrCode
+                      label={`Payment URI QR code for ${displayAccount.address} on ${selectedNetworkName}`}
+                      size={Math.min(232, width - wrenSpace[10])}
+                      value={receivePaymentUri}
+                    />
+                  </View>
+                ) : null}
+                <Text style={styles.sheetSectionTitle}>Address</Text>
                 <Text style={styles.sheetBody}>
-                  Share this address to receive assets on compatible EVM
-                  networks.
+                  Full checksummed address for this account.
                 </Text>
                 <Pressable
                   accessibilityHint="Copies the full account address"
@@ -1569,7 +1639,46 @@ export default function HomeScreen() {
                 >
                   {addressCopied ? "Address copied" : "Tap the address to copy"}
                 </Text>
+                {receivePaymentUri ? (
+                  <>
+                    <Text style={styles.sheetSectionTitle}>Payment URI</Text>
+                    <Text style={styles.sheetBody}>
+                      The QR includes this address and {selectedNetworkName}. It
+                      requests no amount.
+                    </Text>
+                    <Text selectable style={styles.receivePaymentUri}>
+                      {receivePaymentUri}
+                    </Text>
+                    <View style={styles.receiveActions}>
+                      <WrenButton
+                        label={
+                          copyFeedback === "payment-uri"
+                            ? "Payment URI copied"
+                            : "Copy payment URI"
+                        }
+                        onPress={() => void copyReceivePaymentUri()}
+                        variant="secondary"
+                      />
+                      <WrenButton
+                        label="Share payment URI"
+                        onPress={() => void shareReceivePaymentUri()}
+                        variant="secondary"
+                      />
+                    </View>
+                  </>
+                ) : (
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    Wren could not load the selected network. You can still copy
+                    the address.
+                  </Text>
+                )}
               </>
+            ) : activeSheet === "receive" ? (
+              <WrenStateView
+                kind="error"
+                message="Wren could not load your account or selected network."
+                title="Receive unavailable"
+              />
             ) : activeSheet === "connections" ? (
               proposal ? (
                 <>
@@ -1636,7 +1745,7 @@ export default function HomeScreen() {
                   ) : null}
                   {proposal.verification === "UNKNOWN" ? (
                     <Text style={styles.warning}>
-                      WalletConnect could not verify this origin. Confirm the
+                      WalletConnect could not verify this origin. Review the
                       full origin before connecting.
                     </Text>
                   ) : null}
@@ -2132,6 +2241,7 @@ function WalletAssetAmount({
 type HomeSheetModalProps = PropsWithChildren<{
   dismissDisabled?: boolean;
   onClose: () => void;
+  onShown: () => void;
   title: string;
   visible: boolean;
 }>;
@@ -2140,30 +2250,16 @@ function HomeSheetModal({
   children,
   dismissDisabled = false,
   onClose,
+  onShown,
   title,
   visible,
 }: HomeSheetModalProps) {
   const titleRef = useRef<Text>(null);
   const previousTitle = useRef(title);
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotion = useWrenReducedMotion();
   const focusTitle = useCallback(() => {
     const node = findNodeHandle(titleRef.current);
     if (node) AccessibilityInfo.setAccessibilityFocus(node);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
-      if (active) setReduceMotion(enabled);
-    });
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceMotionChanged",
-      setReduceMotion,
-    );
-    return () => {
-      active = false;
-      subscription.remove();
-    };
   }, []);
 
   useEffect(() => {
@@ -2183,7 +2279,10 @@ function HomeSheetModal({
       onRequestClose={() => {
         if (!dismissDisabled) onClose();
       }}
-      onShow={focusTitle}
+      onShow={() => {
+        onShown();
+        focusTitle();
+      }}
       statusBarTranslucent
       transparent
       visible={visible}
@@ -2762,6 +2861,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[3],
     marginTop: wrenSpace[4],
+    minHeight: 48,
     padding: wrenSpace[4],
   },
   receiveAddressText: {
@@ -2770,6 +2870,22 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.monoRegular,
     fontSize: 12,
     lineHeight: 18,
+  },
+  receivePaymentUri: {
+    backgroundColor: wrenColors.inset,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: wrenRadii.sm,
+    borderWidth: 1,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.monoRegular,
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: wrenSpace[4],
+    padding: wrenSpace[4],
+  },
+  receiveActions: {
+    gap: wrenSpace[3],
+    marginTop: wrenSpace[3],
   },
   copyStatus: {
     color: wrenColors.textMuted,

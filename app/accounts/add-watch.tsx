@@ -87,7 +87,7 @@ export default function AddWatchAccountScreen() {
       keyboardShouldPersistTaps="handled"
       onBack={leave}
       subtitle="Track an EVM address without signing."
-      title="Watch address"
+      title="Watch account"
     >
       <WrenInput
         autoCapitalize="words"
@@ -126,8 +126,8 @@ export default function AddWatchAccountScreen() {
       ) : null}
       <WrenButton
         busy={adding}
-        busyLabel="Adding watch account…"
-        label="Add watch account"
+        busyLabel="Adding Watch account…"
+        label="Add Watch account"
         onPress={() => void addWatchAccount()}
       />
       <Text style={styles.note}>This account cannot sign transactions.</Text>

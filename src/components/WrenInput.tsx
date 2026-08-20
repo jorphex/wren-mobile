@@ -7,6 +7,7 @@ import {
   wrenFonts,
   wrenRadii,
   wrenSpace,
+  wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
 
@@ -21,6 +22,9 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
   function WrenInput(
     {
       accessibilityLabel,
+      accessibilityHint,
+      accessibilityState,
+      editable = true,
       error,
       label,
       placeholderTextColor = wrenColors.textDisabled,
@@ -36,7 +40,13 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
         <TextInput
           {...props}
           ref={ref}
+          accessibilityHint={error ?? accessibilityHint ?? supportingText}
           accessibilityLabel={accessibilityLabel ?? label}
+          accessibilityState={{
+            ...accessibilityState,
+            disabled: accessibilityState?.disabled ?? !editable,
+          }}
+          editable={editable}
           placeholderTextColor={placeholderTextColor}
           style={[styles.input, error && styles.inputError, style]}
         />
@@ -68,7 +78,7 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.monoRegular,
     fontSize: 15,
     lineHeight: 21,
-    minHeight: 52,
+    minHeight: wrenTargets.input,
     paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[3],
   },

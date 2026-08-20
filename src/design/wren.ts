@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import { AccessibilityInfo } from "react-native";
 import type { TextStyle, ViewStyle } from "react-native";
 
 /**
@@ -63,6 +65,17 @@ export const wrenSpace = {
   8: 32,
   10: 40,
   12: 48,
+} as const;
+
+/** Minimum dimensions for controls that perform an action. */
+export const wrenTargets = {
+  action: 48,
+  input: 52,
+} as const;
+
+export const wrenTextScale = {
+  large: 1.35,
+  extraLarge: 1.4,
 } as const;
 
 export const wrenRadii = {
@@ -178,5 +191,74 @@ export const wrenMotion = {
   fast: 120,
   standard: 180,
   slow: 240,
-  page: 260,
+  /** Deliberate route atmosphere transition; never run before preference resolves. */
+  page: 560,
 } as const;
+
+let reduceMotion = true;
+let reduceMotionSubscription:
+  ReturnType<typeof AccessibilityInfo.addEventListener> | undefined;
+let reduceMotionQueryVersion = 0;
+const reduceMotionSubscribers = new Set<() => void>();
+
+function publishReducedMotion(nextValue: boolean) {
+  if (reduceMotion === nextValue) return;
+  reduceMotion = nextValue;
+  for (const notify of reduceMotionSubscribers) notify();
+}
+
+function beginReducedMotionObservation() {
+  const queryVersion = ++reduceMotionQueryVersion;
+  const publishObservedValue = (enabled: boolean) => {
+    if (
+      reduceMotionSubscribers.size > 0 &&
+      queryVersion === reduceMotionQueryVersion
+    ) {
+      publishReducedMotion(enabled);
+    }
+  };
+  reduceMotionSubscription = AccessibilityInfo.addEventListener(
+    "reduceMotionChanged",
+    publishObservedValue,
+  );
+  void AccessibilityInfo.isReduceMotionEnabled()
+    .then((enabled) => {
+      publishObservedValue(enabled);
+    })
+    .catch(() => {
+      publishObservedValue(true);
+    });
+}
+
+function subscribeReducedMotion(notify: () => void) {
+  reduceMotionSubscribers.add(notify);
+  if (reduceMotionSubscribers.size === 1) beginReducedMotionObservation();
+
+  return () => {
+    reduceMotionSubscribers.delete(notify);
+    if (reduceMotionSubscribers.size !== 0) return;
+
+    reduceMotionQueryVersion += 1;
+    reduceMotionSubscription?.remove();
+    reduceMotionSubscription = undefined;
+    publishReducedMotion(true);
+  };
+}
+
+function getReducedMotionSnapshot() {
+  return reduceMotion;
+}
+
+/**
+ * Keeps visual motion aligned with the system preference on both supported
+ * native platforms. Until the asynchronous native value is known, default to
+ * reduced motion so loading cannot introduce an unexpected transition. A
+ * shared external store holds only one native subscription while needed.
+ */
+export function useWrenReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotionSnapshot,
+    getReducedMotionSnapshot,
+  );
+}

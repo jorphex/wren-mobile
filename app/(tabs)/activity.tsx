@@ -9,6 +9,7 @@ import {
   updateCheckedUncertain,
 } from "../../src/application/activityRecoveryPolicy";
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
+import { useSingleAction } from "../../src/components/useSingleAction";
 import {
   reconcileProductionUncertainTransaction,
   retryProductionUncertainTransaction,
@@ -24,6 +25,7 @@ type RecoveryState = Readonly<{
 
 export default function ActivityRoute() {
   const database = useSQLiteContext();
+  const retryAlert = useSingleAction();
   const timeline = useActivityTimeline(database);
   const refreshTimeline = timeline.refresh;
   const mountedRef = useRef(true);
@@ -145,31 +147,35 @@ export default function ActivityRoute() {
       ) {
         return;
       }
-      Alert.alert(
-        "Retry identical signed transaction?",
-        "Wren will resend the exact signed bytes shown by this transaction hash. It will not sign again.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Retry identical bytes",
-            style: "destructive",
-            onPress: () => {
-              if (
-                canStartIdenticalByteRetry(
-                  checkedUncertain,
-                  operationId,
-                  controllerRef.current !== undefined,
-                  true,
-                )
-              ) {
-                void runRecovery("retry", operationId);
-              }
+      retryAlert.run(() =>
+        Alert.alert(
+          "Retry identical signed transaction?",
+          "Wren will resend the exact signed bytes recorded for this transaction. It will not sign again.",
+          [
+            { onPress: retryAlert.release, text: "Cancel", style: "cancel" },
+            {
+              text: "Retry identical bytes",
+              style: "destructive",
+              onPress: () => {
+                retryAlert.release();
+                if (
+                  canStartIdenticalByteRetry(
+                    checkedUncertain,
+                    operationId,
+                    controllerRef.current !== undefined,
+                    true,
+                  )
+                ) {
+                  void runRecovery("retry", operationId);
+                }
+              },
             },
-          },
-        ],
+          ],
+          { onDismiss: retryAlert.release },
+        ),
       );
     },
-    [checkedUncertain, runRecovery],
+    [checkedUncertain, retryAlert, runRecovery],
   );
 
   return (

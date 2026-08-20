@@ -56,8 +56,10 @@ import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
+import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
+  useWrenReducedMotion,
   wrenColors,
   wrenFonts,
   wrenRadii,
@@ -101,6 +103,7 @@ export default function AssetsScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
+  const networkSelectorFlight = useSingleAction();
   const { scope: scopeParameter } = useLocalSearchParams<{
     scope?: string | string[];
   }>();
@@ -258,17 +261,19 @@ export default function AssetsScreen() {
 
   const closeNetworkSelector = useCallback(() => {
     if (networkMutationPending.current) return;
+    networkSelectorFlight.release();
     setNetworkSelectorOpen(false);
     restoreNetworkFocus();
-  }, [restoreNetworkFocus]);
+  }, [networkSelectorFlight, restoreNetworkFocus]);
 
   const chooseAllNetworks = useCallback(() => {
     if (networkMutationPending.current) return;
     setNetworkFeedback(undefined);
     router.setParams({ scope: "all" });
+    networkSelectorFlight.release();
     setNetworkSelectorOpen(false);
     restoreNetworkFocus();
-  }, [restoreNetworkFocus, router]);
+  }, [networkSelectorFlight, restoreNetworkFocus, router]);
 
   const chooseHomeNetwork = useCallback(
     async (chain: EvmChainConfig) => {
@@ -276,6 +281,7 @@ export default function AssetsScreen() {
       setNetworkFeedback(undefined);
       if (chainSnapshot?.selected.id === chain.id) {
         router.setParams({ scope: "" });
+        networkSelectorFlight.release();
         setNetworkSelectorOpen(false);
         restoreNetworkFocus();
         return;
@@ -300,6 +306,7 @@ export default function AssetsScreen() {
 
       if (authoritative?.selected.id === chain.id) {
         router.setParams({ scope: "" });
+        networkSelectorFlight.release();
         setNetworkSelectorOpen(false);
         if (mutationRejected) {
           setNetworkFeedback(
@@ -318,6 +325,7 @@ export default function AssetsScreen() {
     [
       chainSnapshot?.selected.id,
       database,
+      networkSelectorFlight,
       restoreNetworkFocus,
       router,
     ],
@@ -777,7 +785,11 @@ export default function AssetsScreen() {
                   busy: chainRegistry.phase === "loading",
                 }}
                 disabled={networkSelectionBusy !== undefined}
-                onPress={() => setNetworkSelectorOpen(true)}
+                onPress={() =>
+                  networkSelectorFlight.run(() => {
+                    setNetworkSelectorOpen(true);
+                  })
+                }
                 style={({ pressed }) => [
                   styles.selector,
                   stacked && styles.selectorStacked,
@@ -875,8 +887,10 @@ export default function AssetsScreen() {
         onChooseAll={chooseAllNetworks}
         onChooseHome={(chain) => void chooseHomeNetwork(chain)}
         onClose={closeNetworkSelector}
+        onShown={networkSelectorFlight.release}
         onManage={() => {
           if (networkMutationPending.current) return;
+          networkSelectorFlight.release();
           setNetworkSelectorOpen(false);
           navigateOnce("/networks");
         }}
@@ -946,6 +960,7 @@ function NetworkScopeModal({
   onClose,
   onManage,
   onRetry,
+  onShown,
   scope,
   snapshot,
   visible,
@@ -958,11 +973,13 @@ function NetworkScopeModal({
   onClose: () => void;
   onManage: () => void;
   onRetry: () => void;
+  onShown: () => void;
   scope: AssetScope;
   snapshot: ChainRegistrySnapshot | undefined;
   visible: boolean;
 }>) {
   const titleRef = useRef<Text>(null);
+  const reduceMotion = useWrenReducedMotion();
   const enabled = useMemo(
     () => snapshot?.chains.filter((chain) => chain.enabled) ?? [],
     [snapshot],
@@ -1014,9 +1031,12 @@ function NetworkScopeModal({
 
   return (
     <Modal
-      animationType="slide"
+      animationType={reduceMotion ? "none" : "slide"}
       onRequestClose={onClose}
-      onShow={focusTitle}
+      onShow={() => {
+        onShown();
+        focusTitle();
+      }}
       statusBarTranslucent
       transparent
       visible={visible}

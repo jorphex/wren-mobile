@@ -25,8 +25,9 @@ import {
   MAX_CUSTOM_ERC20_DEFINITIONS,
   type CustomErc20DefinitionRow,
 } from "./customErc20Definitions";
+import { revalidateProductState } from "../../domain/productState";
 
-const DATABASE_VERSION = 12;
+const DATABASE_VERSION = 13;
 
 interface UserVersionRow {
   readonly user_version: number;
@@ -152,6 +153,25 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     await validateAssetBalanceObservationPersistence(transaction);
     await validateAssetPriceObservationPersistence(transaction);
 
+    if (currentVersion < 13) {
+      if (!(await productStateExists(transaction))) {
+        await transaction.execAsync(CREATE_PRODUCT_STATE_SCHEMA);
+        await transaction.runAsync(
+          `INSERT INTO product_state (
+             singleton, onboarding_state, onboarding_completed_at
+           ) VALUES (1, $onboardingState, $completedAt)`,
+          currentVersion === 0
+            ? { $onboardingState: "fresh", $completedAt: null }
+            : {
+                $onboardingState: "complete",
+                $completedAt: validatedMigrationTimestamp(),
+              },
+        );
+      }
+    }
+
+    await validateProductStatePersistence(transaction);
+
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
 }
@@ -259,6 +279,27 @@ const CREATE_ASSET_PRICE_OBSERVATION_SCHEMA = `
     )
   ) STRICT;
 `;
+
+const CREATE_PRODUCT_STATE_SCHEMA = `
+  CREATE TABLE product_state (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    onboarding_state TEXT NOT NULL CHECK (onboarding_state IN ('fresh', 'complete')),
+    onboarding_completed_at INTEGER
+      CHECK (onboarding_completed_at IS NULL OR onboarding_completed_at > 0),
+    CHECK (
+      (onboarding_state = 'fresh' AND onboarding_completed_at IS NULL) OR
+      (onboarding_state = 'complete' AND onboarding_completed_at IS NOT NULL)
+    )
+  ) STRICT;
+`;
+
+function validatedMigrationTimestamp(): number {
+  const timestamp = Date.now();
+  if (!Number.isSafeInteger(timestamp) || timestamp <= 0) {
+    throw new Error("Invalid product-state migration timestamp");
+  }
+  return timestamp;
+}
 
 const ADD_VAULT_DELETION_INTENT = `
   ALTER TABLE vaults ADD COLUMN deletion_requested_at INTEGER
@@ -1809,6 +1850,95 @@ async function validateAssetPriceObservationPersistence(
   if (!Number.isSafeInteger(count?.count) || (count?.count ?? 5_001) > 5_000) {
     throw new Error("Public asset price observation capacity is corrupt");
   }
+}
+
+async function productStateExists(database: SQLiteDatabase): Promise<boolean> {
+  const object = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name FROM sqlite_master
+       UNION ALL
+       SELECT name FROM sqlite_temp_master
+     )
+     WHERE name = 'product_state' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  return object !== null && object !== undefined;
+}
+
+async function validateProductStatePersistence(database: SQLiteDatabase) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('product_state')`,
+  );
+  const expected = [
+    ["singleton", "INTEGER", 1, 1],
+    ["onboarding_state", "TEXT", 1, 0],
+    ["onboarding_completed_at", "INTEGER", 0, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error("Public product state schema is missing or corrupt");
+  }
+  if (
+    (await tableSql(database, "product_state")) !==
+    normalizeOwnedTableSql(CREATE_PRODUCT_STATE_SCHEMA.split(";")[0] ?? "")
+  ) {
+    throw new Error("Public product state constraints are missing or corrupt");
+  }
+  const foreignKeys = await database.getAllAsync<{ readonly table: string }>(
+    'SELECT "table" AS "table" FROM pragma_foreign_key_list(\'product_state\')',
+  );
+  if (foreignKeys.length !== 0) {
+    throw new Error("Public product state foreign keys are not permitted");
+  }
+  const indexes = await database.getAllAsync<{ readonly name: string }>(
+    "SELECT name FROM pragma_index_list('product_state')",
+  );
+  if (indexes.length !== 0) {
+    throw new Error("Public product state indexes are not permitted");
+  }
+  const trigger = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger'
+       UNION ALL
+       SELECT name, tbl_name FROM sqlite_temp_master WHERE type = 'trigger'
+     )
+     WHERE tbl_name = 'product_state' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (trigger) {
+    throw new Error("Public product state triggers are not permitted");
+  }
+  const rows = await database.getAllAsync<{
+    readonly singleton: number;
+    readonly onboarding_state: string;
+    readonly onboarding_completed_at: number | null;
+  }>(
+    `SELECT singleton, onboarding_state, onboarding_completed_at
+     FROM product_state`,
+  );
+  if (rows.length !== 1 || rows[0]?.singleton !== 1) {
+    throw new Error("Public product state is missing or corrupt");
+  }
+  revalidateProductState({
+    onboarding: rows[0].onboarding_state,
+    completedAt: rows[0].onboarding_completed_at,
+  });
 }
 
 async function backfillSelectedAccount(database: SQLiteDatabase) {

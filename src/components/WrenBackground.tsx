@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { PropsWithChildren } from "react";
 import { useFocusEffect } from "expo-router";
 import type { StyleProp, ViewStyle } from "react-native";
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   Image,
@@ -13,7 +12,7 @@ import {
 } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 
-import { wrenColors } from "../design/wren";
+import { useWrenReducedMotion, wrenColors, wrenMotion } from "../design/wren";
 
 export type WrenBackgroundProps = PropsWithChildren<{
   style?: StyleProp<ViewStyle>;
@@ -41,7 +40,7 @@ export function WrenBackground({
   const { height, width } = useWindowDimensions();
   const [transition] = useState(() => new Animated.Value(1));
   const [contentTransition] = useState(() => new Animated.Value(1));
-  const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
+  const reduceMotion = useWrenReducedMotion();
   const dashboard = variant === "dashboard";
   const horizontalShift = ((Math.abs(motionSeed) % 3) - 1) * width * 0.1;
   const verticalShift = ((Math.abs(motionSeed + 1) % 3) - 1) * height * 0.045;
@@ -54,26 +53,11 @@ export function WrenBackground({
   const entryX = (motionSeed % 2 === 0 ? -1 : 1) * width * 0.12;
   const entryY = (motionSeed % 3 === 0 ? 1 : -1) * height * 0.035;
 
-  useEffect(() => {
-    let active = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
-      if (active) setReduceMotion(enabled);
-    });
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceMotionChanged",
-      setReduceMotion,
-    );
-    return () => {
-      active = false;
-      subscription.remove();
-    };
-  }, []);
-
   useFocusEffect(
     useCallback(() => {
       transition.stopAnimation();
       contentTransition.stopAnimation();
-      if (reduceMotion !== false) {
+      if (reduceMotion) {
         transition.setValue(1);
         contentTransition.setValue(1);
         return;
@@ -82,13 +66,13 @@ export function WrenBackground({
       contentTransition.setValue(0.08);
       const animation = Animated.parallel([
         Animated.timing(transition, {
-          duration: 560,
+          duration: wrenMotion.page,
           easing: Easing.out(Easing.cubic),
           toValue: 1,
           useNativeDriver: true,
         }),
         Animated.timing(contentTransition, {
-          duration: 110,
+          duration: wrenMotion.fast,
           easing: Easing.out(Easing.quad),
           toValue: 1,
           useNativeDriver: true,

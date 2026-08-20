@@ -2,7 +2,13 @@ import type { ReactNode } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { wrenColors, wrenSpace, wrenTextStyles } from "../design/wren";
+import {
+  useWrenReducedMotion,
+  wrenColors,
+  wrenSpace,
+  wrenTargets,
+  wrenTextStyles,
+} from "../design/wren";
 import { WrenIcon } from "./WrenIcon";
 
 export type WrenListRowProps = Readonly<{
@@ -32,6 +38,7 @@ export function WrenListRow({
   title,
   trailing,
 }: WrenListRowProps) {
+  const reduceMotion = useWrenReducedMotion();
   const body = (
     <>
       {leading ? (
@@ -67,7 +74,10 @@ export function WrenListRow({
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [rowStyle, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        rowStyle,
+        pressed && !reduceMotion && styles.pressed,
+      ]}
     >
       {body}
     </Pressable>
@@ -89,7 +99,7 @@ const styles = StyleSheet.create({
   leading: {
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 48,
+    minHeight: wrenTargets.action,
     width: 32,
   },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },

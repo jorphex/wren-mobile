@@ -11,7 +11,12 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { wrenColors, wrenSpace, wrenTextStyles } from "../design/wren";
+import {
+  wrenColors,
+  wrenSpace,
+  wrenTargets,
+  wrenTextStyles,
+} from "../design/wren";
 import { WrenBackground } from "./WrenBackground";
 import { WrenIcon } from "./WrenIcon";
 
@@ -105,9 +110,7 @@ export function WrenScreen({
                   size={19}
                   style={styles.backChevron}
                 />
-                <Text numberOfLines={1} style={styles.backLabel}>
-                  {backLabel}
-                </Text>
+                <Text style={styles.backLabel}>{backLabel}</Text>
               </Pressable>
             ) : (
               <View style={styles.headerSide} />
@@ -146,27 +149,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "space-between",
-    minHeight: 48,
+    minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[5],
   },
-  headerSide: { minHeight: 48, minWidth: 72 },
+  headerSide: { minHeight: wrenTargets.action, minWidth: 72 },
   headerAction: {
     alignItems: "flex-end",
     justifyContent: "center",
-    minHeight: 48,
+    minHeight: wrenTargets.action,
     minWidth: 72,
   },
   back: {
     alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[1],
-    minHeight: 48,
+    minHeight: wrenTargets.action,
     maxWidth: "60%",
   },
   backChevron: { transform: [{ translateX: -wrenSpace[1] }] },
   backLabel: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
+    flexShrink: 1,
     fontFamily: wrenTextStyles.caption.fontFamily,
   },
   scrollContent: { flexGrow: 1 },
@@ -190,8 +194,8 @@ const styles = StyleSheet.create({
   tabHeaderAction: {
     alignItems: "flex-end",
     justifyContent: "flex-start",
-    minHeight: 48,
-    minWidth: 48,
+    minHeight: wrenTargets.action,
+    minWidth: wrenTargets.action,
   },
   titleBlock: { gap: wrenSpace[2] },
   title: wrenTextStyles.title,

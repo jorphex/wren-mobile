@@ -7,6 +7,7 @@ const source = readFileSync(
   "utf8",
 );
 const buttonSource = readFileSync("src/components/WrenButton.tsx", "utf8");
+const designSource = readFileSync("src/design/wren.ts", "utf8");
 
 test("scanner mounts one QR-only back camera only while visible, focused, and foregrounded", () => {
   assert.match(source, /const active = visible && focused && foreground/u);
@@ -30,7 +31,8 @@ test("scanner has explicit permission, failure, and accessible action states", (
   assert.match(source, /Allow camera/u);
   assert.match(source, /accessibilityRole="alert"/u);
   assert.match(source, /<WrenButton/u);
-  assert.match(buttonSource, /minHeight: 48/u);
+  assert.match(buttonSource, /minHeight: wrenTargets\.action/u);
+  assert.match(designSource, /action: 48/u);
   assert.doesNotMatch(source, /console\./u);
   assert.doesNotMatch(source, /AsyncStorage|SecureStore/u);
 });

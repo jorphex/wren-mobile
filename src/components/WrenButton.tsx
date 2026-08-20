@@ -2,7 +2,14 @@ import type { ReactNode } from "react";
 import type { PressableProps, StyleProp, ViewStyle } from "react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { wrenColors, wrenFonts, wrenRadii, wrenSpace } from "../design/wren";
+import {
+  useWrenReducedMotion,
+  wrenColors,
+  wrenFonts,
+  wrenRadii,
+  wrenSpace,
+  wrenTargets,
+} from "../design/wren";
 
 export type WrenButtonProps = Readonly<{
   label: string;
@@ -29,6 +36,7 @@ export function WrenButton({
   testID,
   variant = "primary",
 }: WrenButtonProps) {
+  const reduceMotion = useWrenReducedMotion();
   const unavailable = disabled || busy;
   return (
     <Pressable
@@ -43,7 +51,7 @@ export function WrenButton({
         styles[variant],
         unavailable && styles.disabled,
         pressed && !unavailable && styles[`${variant}Pressed`],
-        pressed && !unavailable && styles.pressed,
+        pressed && !unavailable && !reduceMotion && styles.pressed,
         style,
       ]}
       testID={testID}
@@ -63,7 +71,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[2],
     justifyContent: "center",
-    minHeight: 48,
+    minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[4],
     paddingVertical: wrenSpace[3],
   },
@@ -85,9 +93,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   label: {
+    flexShrink: 1,
     fontFamily: wrenFonts.uiSemibold,
     fontSize: 14,
     lineHeight: 19,
+    textAlign: "center",
   },
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },

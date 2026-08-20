@@ -17,6 +17,7 @@ import { ContactEditor } from "../../src/components/ContactEditor";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleAction } from "../../src/components/useSingleAction";
 import { canonicalizeContactId, type Contact } from "../../src/domain/contact";
 
 export default function ContactDetailScreen() {
@@ -32,6 +33,7 @@ export default function ContactDetailScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
+  const deleteAlert = useSingleAction();
   const [contact, setContact] = useState<Contact>();
   const [resolvedId, setResolvedId] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -151,71 +153,79 @@ export default function ContactDetailScreen() {
   const remove = () => {
     if (!contact || inFlight.current) return;
     const operationContactId = contact.id;
-    Alert.alert(
-      `Delete ${contact.label}?`,
-      "This removes the saved name and note from this device. It doesn’t affect any wallet or funds.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => {
-            if (inFlight.current) return;
-            allowRemoval.current = false;
-            inFlight.current = true;
-            setBusy(true);
-            void deleteContact(database, operationContactId, contact.updatedAt)
-              .then(() => {
-                inFlight.current = false;
-                if (mounted.current) setBusy(false);
-                if (
-                  mounted.current &&
-                  currentContactId.current === operationContactId
-                ) {
-                  allowRemoval.current = true;
-                  if (router.canGoBack()) router.back();
-                  else router.replace("/contacts");
-                }
-              })
-              .catch(async () => {
-                allowRemoval.current = false;
-                inFlight.current = false;
-                if (
-                  mounted.current &&
-                  currentContactId.current === operationContactId
-                ) {
-                  setBusy(false);
-                  try {
-                    const latest = (await listContacts(database)).find(
-                      (item) => item.id === operationContactId,
-                    );
-                    if (
-                      !mounted.current ||
-                      currentContactId.current !== operationContactId
-                    )
-                      return;
-                    if (!latest) {
-                      setContact(undefined);
-                      setResolvedId(operationContactId);
-                      setError("Contact not found.");
-                    } else if (latest.updatedAt !== contact.updatedAt) {
-                      setContact(latest);
-                      setError(
-                        "Contact changed on another screen. Review it before deleting.",
+    deleteAlert.run(() =>
+      Alert.alert(
+        `Delete ${contact.label}?`,
+        "This removes only the saved name and note from this device. It does not remove a wallet or funds.",
+        [
+          { onPress: deleteAlert.release, text: "Cancel", style: "cancel" },
+          {
+            text: "Delete",
+            style: "destructive",
+            onPress: () => {
+              deleteAlert.release();
+              if (inFlight.current) return;
+              allowRemoval.current = false;
+              inFlight.current = true;
+              setBusy(true);
+              void deleteContact(
+                database,
+                operationContactId,
+                contact.updatedAt,
+              )
+                .then(() => {
+                  inFlight.current = false;
+                  if (mounted.current) setBusy(false);
+                  if (
+                    mounted.current &&
+                    currentContactId.current === operationContactId
+                  ) {
+                    allowRemoval.current = true;
+                    if (router.canGoBack()) router.back();
+                    else router.replace("/contacts");
+                  }
+                })
+                .catch(async () => {
+                  allowRemoval.current = false;
+                  inFlight.current = false;
+                  if (
+                    mounted.current &&
+                    currentContactId.current === operationContactId
+                  ) {
+                    setBusy(false);
+                    try {
+                      const latest = (await listContacts(database)).find(
+                        (item) => item.id === operationContactId,
                       );
-                    } else {
-                      setError("Couldn’t delete contact. Try again.");
-                    }
-                  } catch {
-                    if (mounted.current) {
-                      setError("Couldn’t delete contact. Try again.");
+                      if (
+                        !mounted.current ||
+                        currentContactId.current !== operationContactId
+                      )
+                        return;
+                      if (!latest) {
+                        setContact(undefined);
+                        setResolvedId(operationContactId);
+                        setError("Contact not found.");
+                      } else if (latest.updatedAt !== contact.updatedAt) {
+                        setContact(latest);
+                        setError(
+                          "Contact changed on another screen. Review it before deleting.",
+                        );
+                      } else {
+                        setError("Couldn’t delete contact. Try again.");
+                      }
+                    } catch {
+                      if (mounted.current) {
+                        setError("Couldn’t delete contact. Try again.");
+                      }
                     }
                   }
-                }
-              });
+                });
+            },
           },
-        },
-      ],
+        ],
+        { onDismiss: deleteAlert.release },
+      ),
     );
   };
   const leaveContact = () => {

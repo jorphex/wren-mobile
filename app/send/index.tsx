@@ -51,6 +51,8 @@ import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleAction } from "../../src/components/useSingleAction";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { SecretAccount } from "../../src/domain/account";
 import { formatBaseUnits } from "../../src/domain/balance";
 import type { EvmChainConfig } from "../../src/domain/chain";
@@ -65,6 +67,7 @@ import {
   type ResolvedSendRecipient,
 } from "../../src/application/sendRecipient";
 import {
+  useWrenReducedMotion,
   wrenColors,
   wrenFonts,
   wrenRadii,
@@ -137,6 +140,8 @@ function riskText(risk: NativeTransferPreflight["risks"][number]): string {
 export default function SendScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
+  const contactPickerFlight = useSingleAction();
   const [publicState, setPublicState] = useState<PublicState>();
   const [publicError, setPublicError] = useState<string>();
   const [manualAddress, setManualAddress] = useState("");
@@ -247,6 +252,19 @@ export default function SendScreen() {
     }
   }, [database, router]);
 
+  const closeContactPicker = useCallback(() => {
+    contactPickerFlight.release();
+    setContactPickerOpen(false);
+  }, [contactPickerFlight]);
+
+  const openContactPicker = useCallback(
+    () =>
+      contactPickerFlight.run(() => {
+        setContactPickerOpen(true);
+      }),
+    [contactPickerFlight],
+  );
+
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
@@ -256,7 +274,7 @@ export default function SendScreen() {
         if (nextState !== "active") {
           loadGeneration.current += 1;
           invalidateReview();
-          setContactPickerOpen(false);
+          closeContactPicker();
           setPublicState(undefined);
         } else if (focused.current) {
           invalidateReview();
@@ -280,11 +298,11 @@ export default function SendScreen() {
         unsubscribeAccount();
         unsubscribeChain();
         loadGeneration.current += 1;
-        setContactPickerOpen(false);
+        closeContactPicker();
         invalidateReview();
         setPublicState(undefined);
       };
-    }, [invalidateReview, loadPublicData]),
+    }, [closeContactPicker, invalidateReview, loadPublicData]),
   );
 
   useEffect(() => {
@@ -547,7 +565,7 @@ export default function SendScreen() {
   const chooseContact = (contact: Contact) => {
     setContactId(contact.id);
     setManualAddress("");
-    setContactPickerOpen(false);
+    closeContactPicker();
   };
 
   if (publicError) {
@@ -652,7 +670,7 @@ export default function SendScreen() {
                 setContactId(undefined);
                 setManualAddress("");
               }}
-              onOpenContacts={() => setContactPickerOpen(true)}
+              onOpenContacts={openContactPicker}
               onRefreshBalance={nativeBalance.refresh}
               onReview={() => void buildReview()}
               onSetManualAddress={(value) => {
@@ -694,7 +712,7 @@ export default function SendScreen() {
           ) : stage === "outcome" && executionOutcome ? (
             <TransferOutcome
               onDone={leaveSend}
-              onViewActivity={() => router.replace("/activity")}
+              onViewActivity={() => navigateOnce("/activity")}
               outcome={executionOutcome}
               ref={stageHeading}
             />
@@ -704,7 +722,8 @@ export default function SendScreen() {
       <ContactPicker
         contacts={publicState.contacts}
         onChoose={chooseContact}
-        onClose={() => setContactPickerOpen(false)}
+        onClose={closeContactPicker}
+        onShown={contactPickerFlight.release}
         open={contactPickerOpen}
       />
     </SendCanvas>
@@ -999,14 +1018,17 @@ function ContactPicker({
   contacts,
   onChoose,
   onClose,
+  onShown,
   open,
 }: {
   readonly contacts: readonly Contact[];
   readonly onChoose: (contact: Contact) => void;
   readonly onClose: () => void;
+  readonly onShown: () => void;
   readonly open: boolean;
 }) {
   const titleRef = useRef<React.ElementRef<typeof Text>>(null);
+  const reduceMotion = useWrenReducedMotion();
 
   useEffect(() => {
     if (!open) return;
@@ -1019,8 +1041,9 @@ function ContactPicker({
 
   return (
     <Modal
-      animationType="slide"
+      animationType={reduceMotion ? "none" : "slide"}
       onRequestClose={onClose}
+      onShow={onShown}
       statusBarTranslucent
       transparent
       visible={open}

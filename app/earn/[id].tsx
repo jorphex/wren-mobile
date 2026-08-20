@@ -31,6 +31,7 @@ import { useEarnPosition } from "../../src/components/earn/useEarnPosition";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import {
@@ -46,6 +47,7 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 export default function EarnVaultDetailScreen() {
   const router = useRouter();
+  const externalLauncher = useSingleAction();
   const navigateOnce = useSingleNavigation();
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const vaultId =
@@ -116,12 +118,15 @@ export default function EarnVaultDetailScreen() {
     position.phase === "ready"
       ? position.snapshot.variants.find(({ id }) => id === "locked")?.cooldown
       : null;
-  const openExternal = (url: string) => {
-    setExternalError(undefined);
-    void Linking.openURL(url).catch(() => {
-      setExternalError("The external link could not be opened.");
+  const openExternal = (url: string) =>
+    externalLauncher.run(async () => {
+      setExternalError(undefined);
+      try {
+        await Linking.openURL(url);
+      } catch {
+        setExternalError("The external link could not be opened.");
+      }
     });
-  };
   return (
     <WrenScreen
       backLabel="Earn"

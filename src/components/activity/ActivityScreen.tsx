@@ -1,7 +1,12 @@
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { ActivityTimelineSnapshot } from "../../application/activityTimeline";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
+import {
+  wrenColors,
+  wrenSpace,
+  wrenTargets,
+  wrenTextStyles,
+} from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
@@ -184,8 +189,8 @@ const styles = StyleSheet.create({
   headerAction: {
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 48,
-    width: 48,
+    minHeight: wrenTargets.action,
+    width: wrenTargets.action,
   },
   content: {
     flexGrow: 1,

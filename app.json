@@ -35,6 +35,14 @@
       "expo-sqlite",
       "expo-font",
       [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#070907",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 120
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Allow Wren to use the camera to scan WalletConnect QR codes.",
