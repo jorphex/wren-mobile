@@ -154,7 +154,7 @@ class AndroidEip712V4PolicyTest {
     )
     assertEquals(CONTRACT, AndroidEip2612PermitPolicy.reviewRows(permit).first().second)
     assertEquals("Sign permit", AndroidEip2612PermitPolicy.approvalLabel(permit))
-    assertEquals("Approve", AndroidEip2612PermitPolicy.approvalLabel(null))
+    assertEquals("Sign typed data", AndroidEip2612PermitPolicy.approvalLabel(null))
     assertEquals("I reviewed every token permit detail above.", AndroidEip2612PermitPolicy.detailAcknowledgement())
     AndroidEip2612PermitRisk.entries.forEach { risk ->
       assertTrue(AndroidEip2612PermitPolicy.riskAcknowledgement(risk).startsWith("I understand"))

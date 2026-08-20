@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -131,13 +132,17 @@ internal class AndroidContractCallSigningFlowController(
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var expiry: Runnable? = null
+  private var expiryWarning: Runnable? = null
+  private var delayedClose: Runnable? = null
   private var approve: Button? = null
   private var detailsContainer: LinearLayout? = null
   private var detailsButton: Button? = null
+  private var reviewRoot: View? = null
   private val acknowledgments = mutableListOf<CheckBox>()
 
   fun present() {
     if (expired()) return settle("expired")
+    if (!isSignerAdmitted()) return settle("interrupted")
     if (activity.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) return reject(Failure.DEVICE_LOCK)
     try {
       AndroidContractCallSigningFlowRegistry.register(this)
@@ -164,7 +169,7 @@ internal class AndroidContractCallSigningFlowController(
       section(context, "Native value", review.nativeValue, mono = true, strong = true)
       section(context, "Transaction maximum fee", review.maximumFee, mono = true)
       section(context, "Transaction maximum total", review.maximumTotal, mono = true)
-      section(context, "Advisory balance after maximum · configured RPC", review.balanceAfter, mono = true)
+      section(context, "Network balance after maximum (unverified)", review.balanceAfter, mono = true)
       // Calldata is consequential authority and is never collapsed or truncated.
       section(context, "Full calldata", request.calldataHex, mono = true)
 
@@ -172,13 +177,13 @@ internal class AndroidContractCallSigningFlowController(
         background = sharpBackground(Color.rgb(7, 10, 8), 0, Color.rgb(61, 73, 63))
       }
       detailsContainer = details
-      detailsButton = button(context, "Show transaction and advisory details", secondary = true) { revealDetails(context) }
+      detailsButton = button(context, "Show transaction details and network observations", secondary = true) { revealDetails(context) }
         .also(details::addView)
       addView(details)
 
       section(
-        context, "Advisory app preflight · configured RPC",
-        "The app reports that simulation succeeded at block ${request.simulationBlockNumber} using " +
+        context, "Network check from the app (unverified)",
+        "The app reports that a network simulation succeeded at block ${request.simulationBlockNumber} using " +
           "${request.simulationGasUsed} gas. Wren has not verified this evidence. It does not guarantee " +
           "current state or execution.",
       )
@@ -193,7 +198,7 @@ internal class AndroidContractCallSigningFlowController(
         layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(16) }
       })
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
-      approve = button(context, "Approve contract call", action = ::approve).also(::addView)
+      approve = button(context, "Sign contract call", action = ::approve).also(::addView)
       updateApproval()
     }
   }
@@ -220,7 +225,7 @@ internal class AndroidContractCallSigningFlowController(
     val cipher = open.cipher
     val info = BiometricPrompt.PromptInfo.Builder()
       .setTitle("Wren")
-      .setDescription("Authenticate to approve this contract call")
+      .setDescription("Authenticate to sign this contract call")
       .setAllowedAuthenticators(
         BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
       ).build()
@@ -231,7 +236,12 @@ internal class AndroidContractCallSigningFlowController(
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometric = null
           if (settled.get()) return
-          if (result.cryptoObject?.cipher !== cipher || !securityActive() || !isSignerAdmitted()) {
+          if (result.cryptoObject?.cipher !== cipher) {
+            runCatching { coordinator.cancel(open) }
+            operation = null
+            return reject(Failure.AUTHENTICATION)
+          }
+          if (!securityActive() || !isSignerAdmitted()) {
             runCatching { coordinator.cancel(open) }
             operation = null
             return settle("interrupted")
@@ -257,7 +267,20 @@ internal class AndroidContractCallSigningFlowController(
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
           biometric = null
-          if (!settled.get()) settle("interrupted")
+          if (settled.get()) return
+          if (isUserAuthenticationCancellation(errorCode)) {
+            runCatching { coordinator.cancel(open) }
+            operation = null
+            if (expired()) settle("expired")
+            else {
+              updateApproval()
+              announceReview("Authentication cancelled. This contract-call review is unchanged.")
+            }
+          } else {
+            runCatching { coordinator.cancel(open) }
+            operation = null
+            reject(Failure.AUTHENTICATION)
+          }
         }
         },
       ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
@@ -291,8 +314,20 @@ internal class AndroidContractCallSigningFlowController(
     section(context, "Advisory simulation gas used", request.simulationGasUsed.toString(), true, receiver = container)
     section(context, "Advisory target code hash", hex(initialAnalysis.targetCodeHash), true, receiver = container)
     section(context, "Advisory full target bytecode", request.targetCodeHex, true, receiver = container)
-    section(context, "Preflight fingerprint · independently recomputed", request.preflightFingerprint, true, receiver = container)
-    section(context, "Configuration fingerprint · current authority matched", request.configFingerprint, true, receiver = container)
+    section(
+      context,
+      "Preflight fingerprint · recomputed by Wren from advisory inputs",
+      request.preflightFingerprint,
+      true,
+      receiver = container,
+    )
+    section(
+      context,
+      "Configuration fingerprint · advisory, matched current selection at review",
+      request.configFingerprint,
+      true,
+      receiver = container,
+    )
     announce(container, "Technical details shown")
   }
 
@@ -306,12 +341,13 @@ internal class AndroidContractCallSigningFlowController(
 
   private fun settle(outcome: String) {
     if (!settled.compareAndSet(false, true)) return
-    clear()
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    runCatching { biometric?.cancelAuthentication() }
+    biometric = null
     if (outcome == "interrupted") runCatching(coordinator::lock)
-    closeAndRelease()
-    promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId))
+    if (outcome == "expired" && announceExpiryAndDelayClose()) return
+    finishOutcome(outcome)
   }
 
   private fun reject(failure: Failure) {
@@ -324,6 +360,24 @@ internal class AndroidContractCallSigningFlowController(
     promise.reject(failure.code, failure.message, null)
   }
 
+  private fun finishOutcome(outcome: String) {
+    clear()
+    closeAndRelease()
+    promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId))
+  }
+
+  private fun announceExpiryAndDelayClose(): Boolean {
+    val root = reviewRoot ?: return false
+    announce(root, "This contract-call review expired. It will close shortly.")
+    val task = Runnable {
+      delayedClose = null
+      finishOutcome("expired")
+    }
+    delayedClose = task
+    mainHandler.postDelayed(task, EXPIRY_CLOSE_DELAY_MILLIS)
+    return true
+  }
+
   private fun closeAndRelease() {
     AndroidContractCallSigningFlowRegistry.remove(sessionId)
     runCatching { fragment?.closeFromController() }
@@ -334,6 +388,10 @@ internal class AndroidContractCallSigningFlowController(
   private fun clear() {
     expiry?.let { runCatching { mainHandler.removeCallbacks(it) } }
     expiry = null
+    expiryWarning?.let { runCatching { mainHandler.removeCallbacks(it) } }
+    expiryWarning = null
+    delayedClose?.let { runCatching { mainHandler.removeCallbacks(it) } }
+    delayedClose = null
     if (Build.VERSION.SDK_INT >= 34) runCatching { stopCapture?.invoke() }
     stopCapture = null
     runCatching { biometric?.cancelAuthentication() }
@@ -342,6 +400,7 @@ internal class AndroidContractCallSigningFlowController(
     detailsButton = null
     runCatching { detailsContainer?.removeAllViews() }
     detailsContainer = null
+    reviewRoot = null
     acknowledgments.clear()
     AndroidContractCallAnalyzer.clear(initialAnalysis)
     request.clear()
@@ -350,7 +409,16 @@ internal class AndroidContractCallSigningFlowController(
   private fun scheduleExpiry() {
     val task = Runnable { if (!settled.get()) settle("expired") }
     expiry = task
-    mainHandler.postDelayed(task, (request.evidenceExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(0))
+    val remaining = request.evidenceExpiresAtMs - System.currentTimeMillis()
+    if (remaining > EXPIRY_WARNING_MILLIS) {
+      val warning = Runnable {
+        expiryWarning = null
+        if (!settled.get()) announceReview("This contract-call review expires in 30 seconds.")
+      }
+      expiryWarning = warning
+      mainHandler.postDelayed(warning, remaining - EXPIRY_WARNING_MILLIS)
+    }
+    mainHandler.postDelayed(task, remaining.coerceAtLeast(0))
   }
   private fun expired() = request.evidenceExpiresAtMs <= System.currentTimeMillis()
   private fun securityActive() = !captureDetected.get() && !expired() &&
@@ -360,8 +428,16 @@ internal class AndroidContractCallSigningFlowController(
   private fun updateApproval(announce: Boolean = false) {
     val enabled = ready()
     approve?.isEnabled = enabled
-    if (announce && !enabled) approve?.let { announce(it, "Acknowledge every warning first") }
+    if (announce && !enabled) approve?.let { announce(it, "Acknowledge every warning before signing") }
   }
+
+  private fun announceReview(message: String) {
+    reviewRoot?.let { announce(it, message) }
+  }
+
+  private fun isUserAuthenticationCancellation(errorCode: Int) = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+    errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+    errorCode == BiometricPrompt.ERROR_CANCELED
 
   private fun LinearLayout.section(context: Context, heading: String, content: String, mono: Boolean = false, strong: Boolean = false) =
     section(context, heading, content, mono, strong, this)
@@ -383,7 +459,7 @@ internal class AndroidContractCallSigningFlowController(
         title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
         title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
       }
-    }
+    }.also { reviewRoot = it }
   }
   private fun vertical(context: Context) = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(-1, -2) }
   private fun label(context: Context, content: String, size: Int, heading: Boolean) = TextView(context).apply {
@@ -410,9 +486,25 @@ internal class AndroidContractCallSigningFlowController(
   }
   private fun button(context: Context, content: String, secondary: Boolean = false, action: () -> Unit) = Button(context).apply {
     text = content; minHeight = dp(48); typeface = UI_TYPEFACE
-    setTextColor(if (secondary) Color.rgb(242, 244, 239) else Color.rgb(18, 21, 15))
-    background = sharpBackground(if (secondary) Color.rgb(29, 37, 31) else Color.rgb(135, 168, 128), if (secondary) 5 else 7)
+    setTextColor(android.content.res.ColorStateList(
+      arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+      intArrayOf(
+        if (secondary) Color.rgb(142, 151, 141) else Color.rgb(184, 195, 181),
+        if (secondary) Color.rgb(242, 244, 239) else Color.rgb(18, 21, 15),
+      ),
+    ))
+    background = buttonBackground(secondary)
     setOnClickListener { action() }; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+  }
+  private fun buttonBackground(secondary: Boolean) = StateListDrawable().apply {
+    addState(
+      intArrayOf(-android.R.attr.state_enabled),
+      sharpBackground(if (secondary) Color.rgb(21, 27, 23) else Color.rgb(66, 81, 64), if (secondary) 5 else 7),
+    )
+    addState(
+      intArrayOf(),
+      sharpBackground(if (secondary) Color.rgb(29, 37, 31) else Color.rgb(135, 168, 128), if (secondary) 5 else 7),
+    )
   }
   private fun sharpBackground(color: Int, radiusDp: Int, stroke: Int? = null) = GradientDrawable().apply {
     setColor(color); cornerRadius = dp(radiusDp).toFloat(); stroke?.let { setStroke(dp(1), it) }
@@ -432,15 +524,24 @@ internal class AndroidContractCallSigningFlowController(
   @Suppress("DEPRECATION") private fun announce(view: View, message: String) = view.announceForAccessibility(message)
   private fun mapFailure(failure: AndroidVaultCoordinatorFailure) = when (failure) {
     AndroidVaultCoordinatorFailure.Busy -> Failure.BUSY
-    is AndroidVaultCoordinatorFailure.Crypto -> if (failure.reason == VaultCryptoFailure.DEVICE_NOT_SECURE) Failure.DEVICE_LOCK else Failure.FAILED
+    is AndroidVaultCoordinatorFailure.Crypto -> when (failure.reason) {
+      VaultCryptoFailure.DEVICE_NOT_SECURE -> Failure.DEVICE_LOCK
+      VaultCryptoFailure.AUTHENTICATION_REQUIRED,
+      VaultCryptoFailure.AUTHENTICATION_FAILED,
+      VaultCryptoFailure.KEY_INVALIDATED -> Failure.AUTHENTICATION
+      else -> Failure.FAILED
+    }
     else -> Failure.FAILED
   }
   private enum class Failure(val code: String, val message: String) {
     BUSY("E_CONTRACT_CALL_BUSY", "A secure wallet operation is already in progress."),
     DEVICE_LOCK("E_CONTRACT_CALL_DEVICE_LOCK_REQUIRED", "Set a device lock to protect this wallet."),
-    FAILED("E_CONTRACT_CALL_FAILED", "The contract call could not be signed."),
+    AUTHENTICATION("E_CONTRACT_CALL_AUTHENTICATION", "Authentication did not complete. No signature was returned."),
+    FAILED("E_CONTRACT_CALL_FAILED", "Contract-call signing did not finish. No signature was returned. Try again."),
   }
   private companion object {
+    const val EXPIRY_WARNING_MILLIS = 30_000L
+    const val EXPIRY_CLOSE_DELAY_MILLIS = 2_000L
     // Expo fonts are not native resources; keep deterministic system fallbacks until deliberately bundled.
     val UI_TYPEFACE: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     val MONO_TYPEFACE: Typeface = Typeface.create("monospace", Typeface.NORMAL)

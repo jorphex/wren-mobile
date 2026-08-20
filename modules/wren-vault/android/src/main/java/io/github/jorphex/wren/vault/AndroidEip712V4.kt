@@ -286,7 +286,7 @@ internal object AndroidEip2612PermitPolicy {
   }
 
   fun approvalLabel(authority: AndroidEip2612PermitAuthority?): String =
-    if (authority == null) "Approve" else "Sign permit"
+    if (authority == null) "Sign typed data" else "Sign permit"
 
   fun detailAcknowledgement(): String = "I reviewed every token permit detail above."
 
@@ -314,9 +314,9 @@ internal object AndroidEip2612PermitPolicy {
 
   fun warning(risk: AndroidEip2612PermitRisk): String = when (risk) {
     AndroidEip2612PermitRisk.TOKEN_SPEND_AUTHORITY -> "Grants token spending authority"
-    AndroidEip2612PermitRisk.MAXIMUM_AMOUNT -> "Maximum token amount"
+    AndroidEip2612PermitRisk.MAXIMUM_AMOUNT -> "This permit allows the maximum token amount."
     AndroidEip2612PermitRisk.EXPIRED -> "Permit deadline has passed"
-    AndroidEip2612PermitRisk.ZERO_SPENDER -> "Spender is the zero address"
+    AndroidEip2612PermitRisk.ZERO_SPENDER -> "The spender is the zero address."
   }
 
   private const val ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"

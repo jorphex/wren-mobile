@@ -226,7 +226,15 @@ class WrenVaultModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("presentSigningFlowAsync") { request: Map<String, Any?>, promise: Promise ->
-      if (!SIGNING_FLOWS_ENABLED) {
+      // Each request kind has an independent literal gate. Inspecting this one
+      // discriminant selects no signing authority and keeps the disabled kind
+      // from reaching its parser, analyzer, or native UI.
+      val signingEnabled = when (request["kind"] as? String) {
+        "personalSign" -> PERSONAL_SIGNING_ENABLED
+        "eip712V4" -> EIP712_V4_SIGNING_ENABLED
+        else -> false
+      }
+      if (!signingEnabled) {
         promise.reject(
           "E_SIGNING_FLOW_UNAVAILABLE",
           "Signing flows are not enabled in this build.",
@@ -251,14 +259,29 @@ class WrenVaultModule : Module() {
             )
           }
           else -> {
-            val selectedSigner = vaultSnapshots.current().selectedSigner
+            val snapshot = vaultSnapshots.current()
+            val selectedSigner = snapshot.selectedSigner
             when (request["kind"] as? String) {
               "personalSign" -> {
                 val parsed = AndroidPersonalSignRequestParser.parse(request, System.currentTimeMillis() / 1_000L)
                 if (parsed == null || AndroidAdmittedSigner(parsed.vaultId, parsed.accountType, parsed.address, parsed.derivationPath) != selectedSigner) {
                   promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid", null)
                 } else {
-                  AndroidSigningFlowController(activity, activeCoordinator, parsed, promise) { signingFlow = null }.also { signingFlow = it; it.present() }
+                  AndroidSigningFlowController(
+                    activity,
+                    activeCoordinator,
+                    parsed,
+                    {
+                      vaultSnapshots.current() === snapshot &&
+                        AndroidAdmittedSigner(
+                          parsed.vaultId,
+                          parsed.accountType,
+                          parsed.address,
+                          parsed.derivationPath,
+                        ) == snapshot.selectedSigner
+                    },
+                    promise,
+                  ) { signingFlow = null }.also { signingFlow = it; it.present() }
                 }
               }
               "eip712V4" -> {
@@ -274,7 +297,20 @@ class WrenVaultModule : Module() {
                     promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid", null)
                   }
                   is AndroidEip712V4AnalysisResult.Ready -> AndroidEip712V4SigningFlowController(
-                    activity, activeCoordinator, parsed, analysis.analysis, promise,
+                    activity,
+                    activeCoordinator,
+                    parsed,
+                    analysis.analysis,
+                    {
+                      vaultSnapshots.current() === snapshot &&
+                        AndroidAdmittedSigner(
+                          parsed.vaultId,
+                          parsed.accountType,
+                          parsed.address,
+                          parsed.derivationPath,
+                        ) == snapshot.selectedSigner
+                    },
+                    promise,
                   ) { signingFlow = null }.also { signingFlow = it; it.present() }
                 }
               }
@@ -317,7 +353,14 @@ class WrenVaultModule : Module() {
               nowMs,
             )
             val snapshot = vaultSnapshots.current()
-            if (parsed == null || parsed.admittedSigner() != snapshot.selectedSigner) {
+            if (
+              parsed == null ||
+              parsed.admittedSigner() != snapshot.selectedSigner ||
+              AndroidSelectedChainAuthority(
+                parsed.chain.id,
+                parsed.configFingerprint,
+              ) != snapshot.selectedChainAuthority
+            ) {
               parsed?.clear()
               promise.reject(
                 "E_NATIVE_TRANSFER_INVALID_REQUEST",
@@ -365,7 +408,11 @@ class WrenVaultModule : Module() {
                       // identical signer republished after authority was cleared must start a
                       // fresh review instead of reviving this one.
                       vaultSnapshots.current() === snapshot &&
-                        parsed.admittedSigner() == snapshot.selectedSigner
+                        parsed.admittedSigner() == snapshot.selectedSigner &&
+                        AndroidSelectedChainAuthority(
+                          parsed.chain.id,
+                          parsed.configFingerprint,
+                        ) == snapshot.selectedChainAuthority
                     },
                     promise,
                   ) { signingFlow = null }.also {
@@ -474,7 +521,8 @@ class WrenVaultModule : Module() {
   private companion object {
     // Device-qualified release work must enable this with the public capability gates together.
     const val SECRET_FLOWS_ENABLED = false
-    const val SIGNING_FLOWS_ENABLED = false
+    const val PERSONAL_SIGNING_ENABLED = false
+    const val EIP712_V4_SIGNING_ENABLED = false
     const val NATIVE_TRANSFER_SIGNING_ENABLED = false
     const val CONTRACT_CALL_SIGNING_ENABLED = false
     const val DELETE_AUTHORIZATION_TTL_MILLIS = 60_000L

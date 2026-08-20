@@ -249,6 +249,12 @@ private struct IOSNativeTransferAdmissionToken: Sendable {
   let epoch: UInt64
   let signer: IOSAdmittedVaultRecord
   let pendingBackup: Bool
+  let selectedChainAuthority: IOSSelectedChainAuthority
+}
+
+private struct IOSSigningAdmissionToken: Sendable {
+  let epoch: UInt64
+  let signer: IOSAdmittedVaultRecord
 }
 
 private struct IOSContractCallAdmissionToken: Sendable {
@@ -262,7 +268,8 @@ public class WrenVaultModule: Module {
   /// Native flows remain unreachable until device qualification flips this
   /// gate and the public status capability in the same reviewed change.
   private static let secretFlowsEnabled = false
-  private static let signingFlowsEnabled = false
+  private static let personalSigningEnabled = false
+  private static let eip712V4SigningEnabled = false
   private static let nativeTransferSigningFlowsEnabled = false
   // Pre-enable blocker: configured-RPC observations remain advisory and are not
   // repeated by native code. Native independently derives the exact preflight
@@ -530,8 +537,15 @@ public class WrenVaultModule: Module {
     }.runOnQueue(.main)
 
     AsyncFunction("presentSigningFlowAsync") { (request: [String: Any], promise: Promise) in
-      // This gate intentionally precedes parsing, storage access, and UIKit.
-      guard Self.signingFlowsEnabled else {
+      // Inspecting only the public discriminant chooses one independent literal
+      // gate. Disabled methods never reach parsing, storage, analysis, or UIKit.
+      let signingEnabled: Bool
+      switch request["kind"] as? String {
+      case "personalSign": signingEnabled = Self.personalSigningEnabled
+      case "eip712V4": signingEnabled = Self.eip712V4SigningEnabled
+      default: signingEnabled = false
+      }
+      guard signingEnabled else {
         promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "Native signing flows are not enabled in this build.")
         return
       }
@@ -557,8 +571,10 @@ public class WrenVaultModule: Module {
           promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "Request is invalid.")
           return
         }
-        guard isLatestSelectedSigner(vaultId: parsedRequest.vaultId, accountType: parsedRequest.accountType,
-          address: parsedRequest.address, derivationPath: parsedRequest.derivationPath) else {
+        guard let admission = signingAdmission(
+          vaultId: parsedRequest.vaultId, accountType: parsedRequest.accountType,
+          address: parsedRequest.address, derivationPath: parsedRequest.derivationPath
+        ) else {
           parsedRequest.clearBuffers()
           var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
           promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "The selected signing account is unavailable.")
@@ -570,7 +586,12 @@ public class WrenVaultModule: Module {
           promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "A native presentation context is unavailable.")
           return
         }
-        let flow = IOSEIP712V4FlowController(coordinator: coordinator, request: parsedRequest, analysis: analysis) { [weak self] terminal in
+        let flow = IOSEIP712V4FlowController(
+          coordinator: coordinator, request: parsedRequest, analysis: analysis,
+          admissionValidation: { [weak self] in
+            self?.signingAdmissionIsCurrent(admission) == true
+          }
+        ) { [weak self] terminal in
           self?.eip712SigningFlow = nil
           switch terminal {
           case .signed(let identity, let signature): promise.resolve(["outcome": "signed", "identity": identity, "signature": signature])
@@ -590,14 +611,21 @@ public class WrenVaultModule: Module {
         promise.reject("E_SIGNING_FLOW_INVALID_REQUEST", "The signing request is invalid.")
         return
       }
-      guard isLatestSelectedSigner(vaultId: parsedRequest.vaultId, accountType: parsedRequest.accountType,
-        address: parsedRequest.address, derivationPath: parsedRequest.derivationPath) else {
+      guard let admission = signingAdmission(
+        vaultId: parsedRequest.vaultId, accountType: parsedRequest.accountType,
+        address: parsedRequest.address, derivationPath: parsedRequest.derivationPath
+      ) else {
         parsedRequest.clearBuffers(); promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "The selected signing account is unavailable."); return
       }
       guard let viewController = appContext?.utilities?.currentViewController() else {
         parsedRequest.clearBuffers(); promise.reject("E_SIGNING_FLOW_UNAVAILABLE", "A native presentation context is unavailable."); return
       }
-      let flow = IOSPersonalSignFlowController(coordinator: coordinator, request: parsedRequest) { [weak self] terminal in
+      let flow = IOSPersonalSignFlowController(
+        coordinator: coordinator, request: parsedRequest,
+        admissionValidation: { [weak self] in
+          self?.signingAdmissionIsCurrent(admission) == true
+        }
+      ) { [weak self] terminal in
         self?.signingFlow = nil
         switch terminal {
         case .signed(let identity, let signature): promise.resolve(["outcome": "signed", "identity": identity, "signature": signature])
@@ -884,20 +912,27 @@ public class WrenVaultModule: Module {
     let authorizedAt: Date
   }
 
-  private func isLatestSelectedSigner(
+  private func signingAdmission(
     vaultId: String,
     accountType: String,
     address: String,
     derivationPath: String?
-  ) -> Bool {
+  ) -> IOSSigningAdmissionToken? {
     recoverableVaultIdsMonitor.lock()
     defer { recoverableVaultIdsMonitor.unlock() }
-    return latestSelectedSigner == IOSAdmittedVaultRecord(
-        vaultId: vaultId,
-        accountType: accountType,
-        address: address,
-        derivationPath: derivationPath
-      )
+    let signer = IOSAdmittedVaultRecord(
+      vaultId: vaultId, accountType: accountType,
+      address: address.lowercased(), derivationPath: derivationPath
+    )
+    guard latestSelectedSigner == signer else { return nil }
+    return IOSSigningAdmissionToken(epoch: reconciliationEpoch.epoch, signer: signer)
+  }
+
+  private func signingAdmissionIsCurrent(_ token: IOSSigningAdmissionToken) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return reconciliationEpoch.mayPublish(epoch: token.epoch) &&
+      latestSelectedSigner == token.signer
   }
 
   private func isLatestPendingBackupVaultId(_ vaultId: String) -> Bool {
@@ -919,11 +954,19 @@ public class WrenVaultModule: Module {
       address: request.signer.address.lowercased(),
       derivationPath: request.signer.derivationPath
     )
-    guard latestSelectedSigner == signer else { return nil }
+    let requestedAuthority = IOSSelectedChainAuthority([
+      "chainId": request.chain.id,
+      "configFingerprint": request.configFingerprint,
+    ])
+    guard latestSelectedSigner == signer,
+      let requestedAuthority,
+      requestedAuthority == latestSelectedChainAuthority
+    else { return nil }
     return IOSNativeTransferAdmissionToken(
       epoch: reconciliationEpoch.epoch,
       signer: signer,
-      pendingBackup: latestPendingBackupVaultIds.contains(request.signer.vaultId)
+      pendingBackup: latestPendingBackupVaultIds.contains(request.signer.vaultId),
+      selectedChainAuthority: requestedAuthority
     )
   }
 
@@ -941,7 +984,10 @@ public class WrenVaultModule: Module {
     )
     return candidate == token.signer &&
       reconciliationEpoch.mayPublish(epoch: token.epoch) &&
+      request.chain.id == token.selectedChainAuthority.chainId &&
+      request.configFingerprint == token.selectedChainAuthority.configFingerprint &&
       latestSelectedSigner == token.signer &&
+      latestSelectedChainAuthority == token.selectedChainAuthority &&
       latestPendingBackupVaultIds.contains(request.signer.vaultId) == token.pendingBackup
   }
 

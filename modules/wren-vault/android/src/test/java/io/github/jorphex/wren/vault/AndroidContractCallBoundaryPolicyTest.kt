@@ -76,17 +76,40 @@ class AndroidContractCallBoundaryPolicyTest {
     assertTrue(flow.contains("Rust transaction facts"))
     assertTrue(flow.contains("Transaction gas limit"))
     assertTrue(flow.contains("App/configured-RPC advisory evidence"))
-    assertTrue(flow.contains("Advisory balance after maximum · configured RPC"))
+    assertTrue(flow.contains("Network balance after maximum (unverified)"))
+    assertTrue(flow.contains("Advisory anchored balance"))
+    assertTrue(flow.contains("Advisory pending balance"))
     assertTrue(flow.contains("Advisory gas estimate"))
     assertTrue(flow.contains("Advisory next base fee per gas"))
     assertTrue(flow.contains("Advisory simulation block"))
     assertTrue(flow.contains("Advisory target code hash"))
     assertTrue(flow.contains("Advisory full target bytecode"))
-    assertTrue(flow.contains("independently recomputed"))
-    assertTrue(flow.contains("current authority matched"))
+    assertTrue(flow.contains("recomputed by Wren from advisory inputs"))
+    assertTrue(flow.contains("advisory, matched current selection at review"))
     assertTrue(policy.contains("add(RPC_EVIDENCE_WARNING)"))
     assertTrue(policy.contains("Wren has not verified this evidence"))
     assertTrue(policy.contains("does not guarantee current state or execution"))
+  }
+
+  @Test
+  fun `contract call review keeps signer and accessible authentication expiry boundaries`() {
+    val flow = source("AndroidContractCallSigningFlow.kt")
+    val present = flow.substring(flow.indexOf("fun present()"))
+      .substringBefore("fun createView")
+    assertOrdered(present, "if (expired())", "if (!isSignerAdmitted())", "AndroidContractCallSigningFlowRegistry.register")
+    assertTrue(flow.contains("BiometricPrompt.ERROR_USER_CANCELED"))
+    assertTrue(flow.contains("BiometricPrompt.ERROR_NEGATIVE_BUTTON"))
+    assertTrue(flow.contains("BiometricPrompt.ERROR_CANCELED"))
+    assertTrue(flow.contains("Authentication cancelled. This contract-call review is unchanged."))
+    assertTrue(flow.contains("updateApproval()"))
+    assertTrue(flow.contains("This contract-call review expires in 30 seconds."))
+    assertTrue(flow.contains("This contract-call review expired. It will close shortly."))
+    assertTrue(flow.contains("EXPIRY_CLOSE_DELAY_MILLIS"))
+    assertTrue(flow.contains("StateListDrawable"))
+    assertTrue(flow.contains("E_CONTRACT_CALL_AUTHENTICATION"))
+    assertTrue(flow.contains("VaultCryptoFailure.AUTHENTICATION_REQUIRED"))
+    assertTrue(flow.contains("VaultCryptoFailure.AUTHENTICATION_FAILED"))
+    assertTrue(flow.contains("VaultCryptoFailure.KEY_INVALIDATED"))
   }
 
   @Test

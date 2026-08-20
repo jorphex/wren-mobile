@@ -487,6 +487,7 @@ internal class AndroidSigningFlowController(
   private val activity: FragmentActivity,
   private val coordinator: AndroidVaultCoordinator,
   private val request: AndroidPersonalSignRequest,
+  private val isSignerAdmitted: () -> Boolean,
   private val promise: Promise,
   private val onSettled: () -> Unit,
 ) : AndroidSigningFlowLifecycle {
@@ -499,7 +500,10 @@ internal class AndroidSigningFlowController(
   private var biometricPrompt: BiometricPrompt? = null
   private var stopCaptureProtection: (() -> Unit)? = null
   private var expiryTimeout: Runnable? = null
+  private var expiryWarningTimeout: Runnable? = null
+  private var expiryCloseTimeout: Runnable? = null
   private var siweExpiryTimeout: Runnable? = null
+  private var reviewRoot: ScrollView? = null
   private var warningContainer: LinearLayout? = null
   private var acknowledgmentContainer: LinearLayout? = null
   private var messageFormatText: TextView? = null
@@ -508,6 +512,8 @@ internal class AndroidSigningFlowController(
   private var hexButton: Button? = null
   private var approveButton: Button? = null
   private var approvalGuidance: TextView? = null
+  private var reviewStatus: TextView? = null
+  private var expiryClosePending = false
   private val acknowledgmentBoxes = mutableListOf<CheckBox>()
   private var showingHex = review.format == AndroidPersonalSignFormat.HEX
   private val expandedFormats = mutableSetOf<AndroidPersonalSignFormat>()
@@ -519,6 +525,10 @@ internal class AndroidSigningFlowController(
     }
     if (!isSigningDeviceSecure(activity)) {
       reject(Failure.DEVICE_LOCK_REQUIRED)
+      return
+    }
+    if (!isSignerAdmitted()) {
+      settleOutcome("interrupted")
       return
     }
     try {
@@ -534,7 +544,7 @@ internal class AndroidSigningFlowController(
 
   fun createView(context: Context, fragment: AndroidSigningFlowFragment): View {
     this.fragment = fragment
-    return root(context) {
+    val root = root(context) {
       addView(label(context, "Sign message", 26))
       addSection(
         context,
@@ -575,24 +585,33 @@ internal class AndroidSigningFlowController(
       acknowledgmentContainer = acknowledgments
       addView(acknowledgments)
       renderAcknowledgments()
-      val guidance = value(context, "Expand the full message before approving.")
+      val guidance = value(context, "Show the full message before signing.")
       approvalGuidance = guidance
       addView(guidance)
+      val status = value(context, "").apply { visibility = View.GONE }
+      reviewStatus = status
+      addView(status)
       addView(button(context, "Reject", ::rejectByUser, secondary = true))
-      val approve = button(context, "Approve", ::approve)
+      val approve = button(context, "Sign message", ::approve)
       approveButton = approve
       addView(approve)
       updateMessage()
     }
+    reviewRoot = root
+    return root
   }
 
-  fun rejectByUser() = settleOutcome("rejected")
+  fun rejectByUser() {
+    if (!expiryClosePending) settleOutcome("rejected")
+  }
 
   fun dismissedUnexpectedly() {
-    if (!settled.get()) settleOutcome("interrupted")
+    if (!settled.get() && !expiryClosePending) settleOutcome("interrupted")
   }
 
-  override fun interruptForLifecycle() = settleOutcome("interrupted")
+  override fun interruptForLifecycle() {
+    if (!expiryClosePending) settleOutcome("interrupted")
+  }
 
   private fun LinearLayout.addSection(
     context: Context,
@@ -627,14 +646,18 @@ internal class AndroidSigningFlowController(
   }
 
   private fun approve() {
+    clearReviewStatus()
     if (refreshSiweReviewIfChanged()) return
     if (!approvalReady()) {
       approvalGuidance?.announceForAccessibility(approvalGuidance?.text)
       return
     }
     if (isExpired()) {
-      announceExpired()
-      settleOutcome("expired")
+      expireWithAnnouncement()
+      return
+    }
+    if (!isSignerAdmitted()) {
+      settleOutcome("interrupted")
       return
     }
     approveButton?.isEnabled = false
@@ -668,18 +691,23 @@ internal class AndroidSigningFlowController(
             reject(Failure.AUTHENTICATION)
             return
           }
+          if (!isSignerAdmitted()) {
+            coordinator.cancel(operation)
+            openAuthorization = null
+            settleOutcome("interrupted")
+            return
+          }
           if (isExpired()) {
             coordinator.cancel(operation)
             openAuthorization = null
-            announceExpired()
-            settleOutcome("expired")
+            expireWithAnnouncement()
             return
           }
           if (refreshSiweReviewIfChanged() || !approvalReady()) {
             coordinator.cancel(operation)
             openAuthorization = null
             approvalGuidance?.announceForAccessibility(
-              "Review the updated warnings before approving again.",
+              "Review the updated warnings before signing again.",
             )
             return
           }
@@ -690,21 +718,33 @@ internal class AndroidSigningFlowController(
             request.addressBytes,
             request.messageBytes,
             request.expiresAt,
+            isSignerAdmitted,
           )
           openAuthorization = null
           when (signing) {
             AndroidVaultPersonalSignResult.Expired -> {
-              announceExpired()
-              settleOutcome("expired")
+              expireWithAnnouncement()
             }
-            is AndroidVaultPersonalSignResult.Failed -> reject(mapFailure(signing.reason))
-            is AndroidVaultPersonalSignResult.Signed -> settleSigned(signing.signature)
+            is AndroidVaultPersonalSignResult.Failed -> {
+              if (!isSignerAdmitted()) settleOutcome("interrupted")
+              else reject(mapFailure(signing.reason))
+            }
+            is AndroidVaultPersonalSignResult.Signed -> {
+              if (!isSignerAdmitted()) settleOutcome("interrupted")
+              else if (isExpired()) expireWithAnnouncement()
+              else settleSigned(signing.signature)
+            }
           }
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
           biometricPrompt = null
-          if (!settled.get()) settleOutcome("interrupted")
+          if (settled.get() || expiryClosePending) return
+          if (isUserCancellation(errorCode)) {
+            cancelAuthorizationAfterAuthenticationCancellation(operation)
+          } else {
+            reject(Failure.AUTHENTICATION)
+          }
         }
       },
     ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
@@ -743,22 +783,20 @@ internal class AndroidSigningFlowController(
     approveButton?.apply {
       val becameEnabled = ready && !isEnabled
       isEnabled = ready
-      if (becameEnabled) announceForAccessibility("Approve is now available.")
+      if (becameEnabled) announceForAccessibility("Sign message is now available.")
     }
     approvalGuidance?.apply {
-      text = if (!messageInspectionReady()) {
-        if (
-        AndroidPersonalSignRisk.NON_PRINTING_CHARACTERS in review.risks && !showingHex
-        ) {
-          "Show as hex before approving."
-        } else {
-          "Expand the full message before approving."
-        }
-      } else {
-        "Confirm each acknowledgment before approving."
-      }
+      text = approvalGuidanceText()
       visibility = if (ready) View.GONE else View.VISIBLE
     }
+  }
+
+  private fun approvalGuidanceText(): String = when {
+    !messageInspectionReady() &&
+      AndroidPersonalSignRisk.NON_PRINTING_CHARACTERS in review.risks && !showingHex ->
+      "Show as hex before signing."
+    !messageInspectionReady() -> "Show the full message before signing."
+    else -> "Confirm each acknowledgment before signing."
   }
 
   private fun approvalReady(): Boolean {
@@ -812,6 +850,10 @@ internal class AndroidSigningFlowController(
   private fun clear() {
     expiryTimeout?.let(mainHandler::removeCallbacks)
     expiryTimeout = null
+    expiryWarningTimeout?.let(mainHandler::removeCallbacks)
+    expiryWarningTimeout = null
+    expiryCloseTimeout?.let(mainHandler::removeCallbacks)
+    expiryCloseTimeout = null
     siweExpiryTimeout?.let(mainHandler::removeCallbacks)
     siweExpiryTimeout = null
     unregisterCaptureProtection()
@@ -825,6 +867,9 @@ internal class AndroidSigningFlowController(
     hexButton = null
     approveButton = null
     approvalGuidance = null
+    reviewStatus?.text = ""
+    reviewStatus = null
+    reviewRoot = null
     warningContainer?.removeAllViews()
     acknowledgmentContainer?.removeAllViews()
     warningContainer = null
@@ -835,16 +880,23 @@ internal class AndroidSigningFlowController(
   }
 
   private fun scheduleExpiry() {
-    val delay = (request.expiresAt * 1_000L - System.currentTimeMillis()).coerceAtLeast(0L)
+    val remaining = request.expiresAt * 1_000L - System.currentTimeMillis()
+    if (remaining > EXPIRY_WARNING_LEAD_MILLIS) {
+      val warning = Runnable {
+        expiryWarningTimeout = null
+        if (!settled.get() && !expiryClosePending) {
+          announceReviewStatus("This signing request expires in about 30 seconds.")
+        }
+      }
+      expiryWarningTimeout = warning
+      mainHandler.postDelayed(warning, (remaining - EXPIRY_WARNING_LEAD_MILLIS).coerceAtLeast(0L))
+    }
     val timeout = Runnable {
       expiryTimeout = null
-      if (!settled.get()) {
-        announceExpired()
-        settleOutcome("expired")
-      }
+      if (!settled.get()) expireWithAnnouncement()
     }
     expiryTimeout = timeout
-    mainHandler.postDelayed(timeout, delay)
+    mainHandler.postDelayed(timeout, remaining.coerceAtLeast(0L))
   }
 
   private fun scheduleSiweExpiry() {
@@ -879,9 +931,61 @@ internal class AndroidSigningFlowController(
     renderWarnings()
     renderAcknowledgments()
     updateMessage()
-    warningContainer?.announceForAccessibility("Warnings changed. Review them before approving.")
+    announceReviewStatus("Warnings changed. Review the new acknowledgments before signing.")
+    acknowledgmentBoxes.firstOrNull()?.apply {
+      requestFocus()
+      performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    }
     scheduleSiweExpiry()
     return true
+  }
+
+  private fun cancelAuthorizationAfterAuthenticationCancellation(operation: AndroidVaultOpenAuthorization) {
+    if (openAuthorization !== operation) return
+    coordinator.cancel(operation)
+    openAuthorization = null
+    approveButton?.isEnabled = approvalReady()
+    announceReviewStatus("Authentication was cancelled. You can try again.")
+  }
+
+  private fun isUserCancellation(errorCode: Int): Boolean =
+    errorCode == BiometricPrompt.ERROR_CANCELED ||
+      errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+      errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+
+  private fun expireWithAnnouncement() {
+    if (settled.get() || expiryClosePending) return
+    expiryClosePending = true
+    expiryWarningTimeout?.let(mainHandler::removeCallbacks)
+    expiryWarningTimeout = null
+    openAuthorization?.let(coordinator::cancel)
+    openAuthorization = null
+    biometricPrompt?.cancelAuthentication()
+    biometricPrompt = null
+    approveButton?.isEnabled = false
+    approvalGuidance?.visibility = View.GONE
+    announceReviewStatus("This signing request expired.")
+    val close = Runnable {
+      expiryCloseTimeout = null
+      settleOutcome("expired")
+    }
+    expiryCloseTimeout = close
+    mainHandler.postDelayed(close, ACCESSIBILITY_ANNOUNCEMENT_MILLIS)
+  }
+
+  private fun announceReviewStatus(message: String) {
+    reviewStatus?.apply {
+      text = message
+      visibility = View.VISIBLE
+    }
+    reviewRoot?.announceForAccessibility(message)
+  }
+
+  private fun clearReviewStatus() {
+    reviewStatus?.apply {
+      text = ""
+      visibility = View.GONE
+    }
   }
 
   private fun renderWarnings() {
@@ -911,10 +1015,6 @@ internal class AndroidSigningFlowController(
   }
 
   private fun isExpired(): Boolean = request.expiresAt <= System.currentTimeMillis() / 1_000L
-
-  private fun announceExpired() {
-    messageText?.announceForAccessibility("This signing request expired.")
-  }
 
   private fun registerCaptureProtection() {
     if (Build.VERSION.SDK_INT < 34) return
@@ -992,8 +1092,17 @@ internal class AndroidSigningFlowController(
   ): Button = Button(context).apply {
     text = content
     minHeight = dp(48)
-    setTextColor(Color.WHITE)
-    setBackgroundColor(if (secondary) SECONDARY_BACKGROUND else PRIMARY_BACKGROUND)
+    val enabledBackground = if (secondary) SECONDARY_BACKGROUND else PRIMARY_BACKGROUND
+    backgroundTintList = ColorStateList(
+      arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+      intArrayOf(DISABLED_BACKGROUND, enabledBackground),
+    )
+    setTextColor(
+      ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(DISABLED_TEXT, Color.WHITE),
+      ),
+    )
     setOnClickListener { action() }
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1068,8 +1177,12 @@ internal class AndroidSigningFlowController(
 
   private companion object {
     const val MESSAGE_PREVIEW_CHARS = 512
+    const val EXPIRY_WARNING_LEAD_MILLIS = 30_000L
+    const val ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L
     val PRIMARY_BACKGROUND: Int = Color.rgb(54, 85, 184)
     val SECONDARY_BACKGROUND: Int = Color.rgb(65, 65, 70)
+    val DISABLED_BACKGROUND: Int = Color.rgb(45, 45, 48)
+    val DISABLED_TEXT: Int = Color.rgb(150, 150, 155)
     val ACKNOWLEDGMENT_CHECKED: Int = Color.rgb(170, 195, 255)
     val SIWE_ELEVATED_RISKS = setOf(
       AndroidPersonalSignRisk.SIWE_ORIGIN_MISMATCH,

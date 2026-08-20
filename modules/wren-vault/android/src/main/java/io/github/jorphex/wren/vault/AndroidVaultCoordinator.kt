@@ -401,6 +401,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     expectedAddress: ByteArray,
     message: ByteArray,
     expiresAt: Long,
+    finalValidation: () -> Boolean,
   ): AndroidVaultPersonalSignResult =
     when (
       val opened = finishOpen(
@@ -413,6 +414,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
             expectedAddress,
             message,
             expiresAt,
+            finalValidation,
           )
         },
       )
@@ -715,6 +717,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     expectedAddress: ByteArray,
     message: ByteArray,
     expiresAt: Long,
+    finalValidation: () -> Boolean,
   ): AndroidVaultPersonalSignExecution {
     val path = when {
       accountType == "seed" && derivationPath != null && isCanonicalDerivationPath(derivationPath) ->
@@ -764,6 +767,14 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       if (expiresAt <= System.currentTimeMillis() / 1_000L) {
         return AndroidVaultPersonalSignExecution.Expired
       }
+      if (expiresAt <= System.currentTimeMillis() / 1_000L) {
+        return AndroidVaultPersonalSignExecution.Expired
+      }
+      if (!runCatching(finalValidation).getOrDefault(false)) {
+        return AndroidVaultPersonalSignExecution.Failed(
+          AndroidVaultCoordinatorFailure.InvalidOperation,
+        )
+      }
 
       val signingCopy = copyPlaintext(plaintext)
       try {
@@ -777,6 +788,12 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         wipeRejectedPlaintext(signingCopy)
       }
 
+      if (!runCatching(finalValidation).getOrDefault(false)) {
+        return AndroidVaultPersonalSignExecution.Failed(
+          AndroidVaultCoordinatorFailure.InvalidOperation,
+        )
+      }
+
       when (val recovered = AndroidVaultSecretOperations.recoverEvmAddress(digest!!, signature!!)) {
         is AndroidVaultPublicBytesResult.Failed -> return AndroidVaultPersonalSignExecution.Failed(
           AndroidVaultCoordinatorFailure.Core(recovered.reason),
@@ -785,6 +802,14 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       }
       if (!matchesAddress(recoveredAddress!!, expectedAddress)) {
         return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      }
+      if (expiresAt <= System.currentTimeMillis() / 1_000L) {
+        return AndroidVaultPersonalSignExecution.Expired
+      }
+      if (!runCatching(finalValidation).getOrDefault(false)) {
+        return AndroidVaultPersonalSignExecution.Failed(
+          AndroidVaultCoordinatorFailure.InvalidOperation,
+        )
       }
       val rpcSignature = AndroidPersonalSignSignaturePolicy.toRpc(signature!!)
         ?: return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
@@ -871,6 +896,20 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         is AndroidVaultPublicBytesResult.Ready -> recoveredAddress = recovered.bytes
       }
       if (!matchesAddress(recoveredAddress!!, expectedAddress)) return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      when (
+        AndroidEip712FinalValidationPolicy.evaluate(
+          operation.cancelled.get(),
+          expiresAt,
+          System.currentTimeMillis() / 1_000L,
+          finalValidation,
+        )
+      ) {
+        AndroidEip712FinalValidationVerdict.EXPIRED -> return AndroidVaultPersonalSignExecution.Expired
+        AndroidEip712FinalValidationVerdict.REJECTED -> return AndroidVaultPersonalSignExecution.Failed(
+          AndroidVaultCoordinatorFailure.InvalidOperation,
+        )
+        AndroidEip712FinalValidationVerdict.ALLOWED -> Unit
+      }
       val rpc = AndroidPersonalSignSignaturePolicy.toRpc(signature!!)
         ?: return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
       AndroidVaultPersonalSignExecution.Signed(rpc)

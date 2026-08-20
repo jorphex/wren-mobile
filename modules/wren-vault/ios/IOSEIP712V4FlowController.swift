@@ -560,6 +560,7 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
   private var typedData: Data
   private var expectedAddress: Data
   private var analysis: IOSEIP712V4Analysis
+  private let admissionValidation: () -> Bool
   private let terminal: (IOSEIP712V4Terminal) -> Void
   private let monitor = NSLock()
   private var terminalDelivered = false
@@ -570,18 +571,21 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
   private var privacyCover: UIView?
 
   init(coordinator: IOSVaultCoordinator, request: IOSEIP712V4Request, analysis: IOSEIP712V4Analysis,
+       admissionValidation: @escaping () -> Bool,
        terminal: @escaping (IOSEIP712V4Terminal) -> Void) {
     self.coordinator = coordinator
     identity = request.identity; vaultId = request.vaultId; address = request.address
     derivationPath = request.derivationPath; chainId = request.chainId; expiresAt = request.expiresAt
     requesterLabel = request.requesterLabel; requesterURL = request.requesterURL
     typedData = request.typedData; expectedAddress = request.expectedAddress; self.analysis = analysis
+    self.admissionValidation = admissionValidation
     self.terminal = terminal
   }
 
   func present(from controller: UIViewController) {
     dispatchPrecondition(condition: .onQueue(.main))
     guard !isExpired else { finish(.expired(identity: identity)); return }
+    guard admissionValidation() else { finish(.interrupted(identity: identity)); return }
     guard let fresh = IOSEIP712V4Analyzer.analyze(
       typedData: typedData, chainId: chainId
     ), fresh.permit.admitsOwner(address) else {
@@ -619,6 +623,7 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
 
   func approve() {
     guard !isExpired else { finish(.expired(identity: identity)); return }
+    guard admissionValidation() else { finish(.interrupted(identity: identity)); return }
     guard analysisStillMatchesExactBytes() else { screen?.announceAnalysisChanged(); return }
     guard screen?.approvalRequirementsSatisfied == true else { screen?.announceRequirements(); return }
     screen?.setWorking(true); setAuthenticationInFlight(true)
@@ -626,13 +631,16 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
     let result = coordinator.eip712V4Sign(
       vaultId: vaultId,
       authenticationReason: analysis.permit.isRecognized
-        ? "Authenticate to sign this token permit" : "Authenticate to approve this request",
+        ? "Authenticate to sign this token permit" : "Authenticate to sign this typed-data request",
       path: path,
       digest: analysis.digest, expectedAddress: expectedAddress, expiresAt: expiresAt,
-      finalValidation: { [weak self] in self?.analysisStillMatchesExactBytes() == true }
+      finalValidation: { [weak self] in
+        self?.admissionValidation() == true && self?.analysisStillMatchesExactBytes() == true
+      }
     )
     setAuthenticationInFlight(false)
     guard !isTerminal else { return }
+    guard admissionValidation() else { finish(.interrupted(identity: identity)); return }
     switch result {
     case .failed(.cancelled), .failed(.crypto(.authenticationRequired)), .failed(.crypto(.authenticationFailed)):
       finish(.interrupted(identity: identity))
@@ -656,12 +664,12 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
   }
 
   private func analysisStillMatchesExactBytes() -> Bool {
-    guard signingSecurityBoundaryIsCurrent(),
+    guard admissionValidation(), signingSecurityBoundaryIsCurrent(),
       let fresh = IOSEIP712V4Analyzer.analyze(typedData: typedData, chainId: chainId)
     else { return false }
     var mutableFresh = fresh
     defer { mutableFresh.clearBuffers() }
-    return signingSecurityBoundaryIsCurrent() && fresh.permit.admitsOwner(address) &&
+    return admissionValidation() && signingSecurityBoundaryIsCurrent() && fresh.permit.admitsOwner(address) &&
       fresh == analysis && fresh.digest == analysis.digest
   }
 
@@ -829,11 +837,18 @@ private final class IOSEIP712V4ViewController: UIViewController {
 
   func announceRequirements() {
     let reason = !rawDisclosed || !requiredBranches.isSubset(of: expandedBranches)
-      ? "Expand to review all data" : "Complete all required acknowledgements before approving."
+      ? "Expand to review all data" : "Complete all required acknowledgements before signing."
     UIAccessibility.post(notification: .announcement, argument: reason)
   }
   func announceAnalysisChanged() { UIAccessibility.post(notification: .announcement, argument: "Request is invalid") }
-  func setWorking(_ working: Bool) { approveButton?.isEnabled = !working && approvalRequirementsSatisfied; rawButton?.isEnabled = !working }
+  func setWorking(_ working: Bool) {
+    approveButton?.isEnabled = !working && approvalRequirementsSatisfied
+    rawButton?.isEnabled = !working
+    [requesterCheck, structuralCheck, hiddenCheck, permitDetailsCheck]
+      .compactMap { $0 }
+      .forEach { $0.isEnabled = !working }
+    permitRiskChecks.values.forEach { $0.isEnabled = !working }
+  }
   func clearRequestUI() {
     expiryTimer?.invalidate(); expiryTimer = nil; rawDisclosed = false; requesterAcknowledged = false
     structuralAcknowledged = false; hiddenAcknowledged = false; requiredBranches.removeAll(); expandedBranches.removeAll()
@@ -848,11 +863,11 @@ private final class IOSEIP712V4ViewController: UIViewController {
     permitRiskChecks.removeAll(); permitDetailsCheck = nil
     title = "Review typed data"
     addHeading("Review typed data", .title1)
-    addHeading("Requester not verified", .headline); addValue(input.requesterLabel); if let url = input.requesterURL { addValue(url) }
+    addHeading("Unverified requester", .headline); addValue(input.requesterLabel); if let url = input.requesterURL { addValue(url) }
     addHeading("Account", .headline); addValue(input.address, mono: true)
     addHeading("Network", .headline); addValue(input.chainId, mono: true)
     addHeading("Domain", .headline); addTree(input.review["domain"]!, label: "domain", path: "domain", forceExpanded: true, into: stack)
-    addHeading("Structural warnings", .headline); warningTexts(input.risks).forEach(addWarning)
+    addHeading("Warnings", .headline); warningTexts(input.risks).forEach(addWarning)
     if case .recognized(let verdict) = input.permit { addPermit(verdict) }
     addHeading("Message", .headline)
     addValue("primaryType: \(input.review["primaryType"] as? String ?? "invalid")", mono: true)
@@ -863,7 +878,7 @@ private final class IOSEIP712V4ViewController: UIViewController {
     rawButton = addButton("Reveal exact typed-data hex", .tinted(), #selector(revealRaw))
     rawButton?.isHidden = rawDisclosed
     let raw = makeValue(input.rawSource, mono: true); raw.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .monospacedSystemFont(ofSize: 12, weight: .regular)); raw.isHidden = !rawDisclosed; stack.addArrangedSubview(raw); rawLabel = raw
-    addHeading("Before approving", .headline)
+    addHeading("Before signing", .headline)
     requesterCheck = addCheck("I understand the requester is unverified.", checked: requesterAcknowledged, #selector(toggleRequester))
     if requiresStructural { structuralCheck = addCheck("I reviewed every structural warning above.", checked: structuralAcknowledged, #selector(toggleStructural)) }
     if requiresHidden { hiddenCheck = addCheck("I understand hidden or non-printing characters were escaped above, and I inspected the raw data.", checked: hiddenAcknowledged, #selector(toggleHidden)) }
@@ -878,7 +893,7 @@ private final class IOSEIP712V4ViewController: UIViewController {
       }
     }
     let formatter = DateFormatter(); formatter.dateStyle = .medium; formatter.timeStyle = .medium
-    addHeading("Expires \(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(input.expiresAt))))", .headline)
+    addHeading("Review valid until \(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(input.expiresAt))))", .headline)
     _ = addButton("Reject", .tinted(), #selector(reject))
     approveButton = addButton(input.permit.isRecognized ? "Sign permit" : "Sign typed data", .filled(), #selector(approve))
     updateApproval(); scheduleExpiry(input.expiresAt)

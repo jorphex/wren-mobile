@@ -3,6 +3,7 @@ package io.github.jorphex.wren.vault
 import android.app.KeyguardManager
 import android.app.Dialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
@@ -13,6 +14,7 @@ import android.text.InputType
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.inputmethod.EditorInfo
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.WindowManager
@@ -104,6 +106,7 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
     android.R.style.Theme_DeviceDefault_NoActionBar,
   ).also {
     it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    it.window?.setWindowAnimations(0)
     it.setCanceledOnTouchOutside(false)
   }
 
@@ -191,6 +194,7 @@ internal class AndroidSecretFlowController(
   private var verificationInputs: List<EditText> = emptyList()
   private var verificationFailures = 0
   private val mainHandler = Handler(Looper.getMainLooper())
+  private var recoveryWarning: Runnable? = null
   private var recoveryTimeout: Runnable? = null
 
   fun present() {
@@ -247,7 +251,7 @@ internal class AndroidSecretFlowController(
       is AndroidSecretFlowRequest.RecoverInterrupted -> actionScreen(
         context,
         "Finish wallet setup",
-        "Your wallet is stored securely, but setup was interrupted.",
+        "Your wallet is stored securely. Setup was interrupted.",
         "Continue setup",
         ::startRecoverInterrupted,
       )
@@ -291,6 +295,11 @@ internal class AndroidSecretFlowController(
     addView(label(context, title, 26))
     addView(label(context, body, 17))
     val field = hardenedSecretInput(context, privateKey)
+    field.setOnEditorActionListener { _, actionId, _ ->
+      if (actionId != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
+      if (privateKey) startImportPrivateKey() else startImportMnemonic()
+      true
+    }
     input = field
     addView(label(context, if (privateKey) "Private key" else "Recovery phrase", 16).apply {
       labelFor = field.id
@@ -313,6 +322,10 @@ internal class AndroidSecretFlowController(
       text = "I understand that anyone who sees my phrase can take my funds."
       setTextColor(Color.WHITE)
       minHeight = dp(48)
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+      ).apply { bottomMargin = dp(12) }
     }
     val show = button(context, "Show my phrase", ::startBackupReveal).apply { isEnabled = false }
     acknowledgement.setOnCheckedChangeListener { _, checked ->
@@ -328,15 +341,19 @@ internal class AndroidSecretFlowController(
     addView(label(context, "Permanently delete vault?", 26))
     addView(label(
       context,
-      "This permanently deletes this vault and all of its derived accounts from this device. It does not delete funds or activity recorded on the blockchain. Wren cannot recover this vault.",
+      "This permanently deletes this vault and all accounts in it on this device. It does not delete blockchain funds or activity. Wren cannot recover the deleted secret.",
       17,
     ))
     val acknowledgement = CheckBox(context).apply {
-      text = "I understand this cannot be undone."
+      text = "I understand this permanently deletes the vault and cannot be undone."
       setTextColor(Color.WHITE)
       minHeight = dp(48)
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+      ).apply { bottomMargin = dp(12) }
     }
-    val remove = button(context, "Permanently delete vault", ::startDeleteVault, destructive = true).apply {
+    val remove = button(context, "Delete vault permanently", ::startDeleteVault, destructive = true).apply {
       isEnabled = false
     }
     acknowledgement.setOnCheckedChangeListener { _, checked -> remove.isEnabled = checked }
@@ -395,9 +412,17 @@ internal class AndroidSecretFlowController(
   ): Button = Button(context).apply {
     this.text = text
     minHeight = dp(48)
-    setTextColor(Color.WHITE)
-    setBackgroundColor(
-      if (secondary) CANCEL_BACKGROUND else if (destructive) DESTRUCTIVE_BACKGROUND else PRIMARY_BACKGROUND,
+    val enabledBackground =
+      if (secondary) CANCEL_BACKGROUND else if (destructive) DESTRUCTIVE_BACKGROUND else PRIMARY_BACKGROUND
+    backgroundTintList = ColorStateList(
+      arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+      intArrayOf(DISABLED_BACKGROUND, enabledBackground),
+    )
+    setTextColor(
+      ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(DISABLED_TEXT, Color.WHITE),
+      ),
     )
     setOnClickListener { action() }
     layoutParams = LinearLayout.LayoutParams(
@@ -424,9 +449,9 @@ internal class AndroidSecretFlowController(
         InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
         InputType.TYPE_TEXT_FLAG_MULTI_LINE
     }
-    imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or
-      android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-      android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    imeOptions = EditorInfo.IME_ACTION_DONE or
+      EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+      EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
     setPrivateImeOptions("nm")
     isLongClickable = false
     setTextIsSelectable(false)
@@ -453,47 +478,53 @@ internal class AndroidSecretFlowController(
   }
 
   private fun startImportMnemonic() {
-    val phrase = takeInputUtf8(normalizeMnemonic(takeAndClearInput()))
+    val phrase = takeInputUtf8(normalizeMnemonic(input?.text?.toString().orEmpty()))
     if (phrase == null) {
       showInputError("That recovery phrase is invalid.")
       return
     }
     pendingSecretInput = phrase
     authenticateCreate("Authorize wallet import", importMnemonic@{
-      val input = pendingSecretInput ?: run {
+      val secretInput = pendingSecretInput ?: run {
         reject(Failure.INTERRUPTED)
         return@importMnemonic
       }
       pendingSecretInput = null
-      when (val encoded = AndroidVaultSecretOperations.encodeMnemonic(input)) {
+      when (val encoded = AndroidVaultSecretOperations.encodeMnemonic(secretInput)) {
         is AndroidVaultPlaintextResult.Failed -> {
           abandonInvalidCreate()
           showInputError("That recovery phrase is invalid.")
         }
-        is AndroidVaultPlaintextResult.Ready -> commitCreated(encoded.plaintext, "seed", CANONICAL_PATH)
+        is AndroidVaultPlaintextResult.Ready -> {
+          input?.text?.clear()
+          commitCreated(encoded.plaintext, "seed", CANONICAL_PATH)
+        }
       }
     })
   }
 
   private fun startImportPrivateKey() {
-    val key = takePrivateKey(takeAndClearInput())
+    val key = takePrivateKey(input?.text?.toString().orEmpty())
     if (key == null) {
       showInputError("That private key is invalid.")
       return
     }
     pendingSecretInput = key
     authenticateCreate("Authorize wallet import", importPrivateKey@{
-      val input = pendingSecretInput ?: run {
+      val secretInput = pendingSecretInput ?: run {
         reject(Failure.INTERRUPTED)
         return@importPrivateKey
       }
       pendingSecretInput = null
-      when (val encoded = AndroidVaultSecretOperations.encodePrivateKey(input)) {
+      when (val encoded = AndroidVaultSecretOperations.encodePrivateKey(secretInput)) {
         is AndroidVaultPlaintextResult.Failed -> {
           abandonInvalidCreate()
           showInputError("That private key is invalid.")
         }
-        is AndroidVaultPlaintextResult.Ready -> commitCreated(encoded.plaintext, "private-key", null)
+        is AndroidVaultPlaintextResult.Ready -> {
+          input?.text?.clear()
+          commitCreated(encoded.plaintext, "private-key", null)
+        }
       }
     })
   }
@@ -503,7 +534,18 @@ internal class AndroidSecretFlowController(
       is AndroidVaultCreateStart.Failed -> reject(mapFailure(started.reason))
       is AndroidVaultCreateStart.Authorize -> {
         createAuthorization = started.operation
-        authenticate(reason, started.operation.cipher, completed = afterAuthentication)
+        authenticate(
+          reason,
+          started.operation.cipher,
+          onUserCancellation = {
+            createAuthorization?.let(coordinator::cancel)
+            createAuthorization = null
+            pendingSecretInput?.let(::wipeNativeSecret)
+            pendingSecretInput = null
+            showAuthenticationCancelled()
+          },
+          completed = afterAuthentication,
+        )
       }
     }
   }
@@ -606,7 +648,16 @@ internal class AndroidSecretFlowController(
       is AndroidVaultOpenStart.Failed -> reject(mapFailure(started.reason))
       is AndroidVaultOpenStart.Authorize -> {
         openAuthorization = started.operation
-        authenticate(reason, started.operation.cipher, onAuthenticationError) {
+        authenticate(
+          reason,
+          started.operation.cipher,
+          onAuthenticationError,
+          onUserCancellation = {
+            openAuthorization?.let(coordinator::cancel)
+            openAuthorization = null
+            onAuthenticationError?.invoke() ?: showAuthenticationCancelled()
+          },
+        ) {
           afterAuthentication(started.operation)
         }
       }
@@ -617,6 +668,7 @@ internal class AndroidSecretFlowController(
     reason: String,
     cipher: javax.crypto.Cipher,
     onAuthenticationError: (() -> Unit)? = null,
+    onUserCancellation: (() -> Unit)? = null,
     completed: () -> Unit,
   ) {
     val info = BiometricPrompt.PromptInfo.Builder()
@@ -640,7 +692,16 @@ internal class AndroidSecretFlowController(
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
           biometricPrompt = null
-          if (!settled.get()) onAuthenticationError?.invoke() ?: reject(Failure.AUTHENTICATION)
+          if (settled.get()) return
+          if (
+            errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+          ) {
+            onUserCancellation?.invoke() ?: onAuthenticationError?.invoke()
+            ?: reject(Failure.AUTHENTICATION)
+          } else {
+            onAuthenticationError?.invoke() ?: reject(Failure.AUTHENTICATION)
+          }
         }
       },
     ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
@@ -688,7 +749,7 @@ internal class AndroidSecretFlowController(
     val view = root(activity) {
       addView(label(activity, title, 26))
       addView(label(activity, "Keep this private. Anyone who sees it can access your wallet.", 17))
-      addView(label(activity, "This screen closes automatically after 60 seconds.", 16))
+      addView(label(activity, recoveryTimeoutCopy(), 16))
       val visibleRecovery = label(activity, value, 18).also {
         it.setTextIsSelectable(false)
         it.isLongClickable = false
@@ -718,7 +779,7 @@ internal class AndroidSecretFlowController(
         "Write these words down in order and store them somewhere private and secure. Do not copy or share them.",
         17,
       ))
-      addView(label(activity, "This screen closes automatically after 60 seconds.", 16))
+      addView(label(activity, recoveryTimeoutCopy(), 16))
       recoveryText = label(activity, phrase, 18).also {
         it.setTextIsSelectable(false)
         it.isLongClickable = false
@@ -807,12 +868,36 @@ internal class AndroidSecretFlowController(
     verificationFailures += 1
     wrong.forEach { index -> verificationInputs[index].error = "Word does not match." }
     verificationInputs[wrong.first()].requestFocus()
-    if (verificationFailures >= MAX_BACKUP_COMPARISON_FAILURES) reject(Failure.FAILED)
+    if (verificationFailures >= MAX_BACKUP_COMPARISON_FAILURES) {
+      showBackupVerificationFailure()
+    }
   }
 
   private fun showVerificationAuthenticationError() {
-    verificationInputs.firstOrNull()?.error = "Authentication did not complete. Try again."
+    verificationInputs.firstOrNull()?.error =
+      "Authentication was cancelled or did not complete. Try again."
     verificationInputs.firstOrNull()?.requestFocus()
+  }
+
+  private fun showAuthenticationCancelled() {
+    val message = "Authentication was cancelled. You can try again."
+    input?.let {
+      it.error = message
+      it.requestFocus()
+    } ?: fragment?.view?.announceForAccessibility(message)
+  }
+
+  private fun showBackupVerificationFailure() {
+    verificationInputs.forEach { it.text?.clear() }
+    verificationInputs = emptyList()
+    sampledWordPositions?.fill(-1)
+    sampledWordPositions = null
+    backupVaultId = null
+    dialogView(root(activity) {
+      addView(label(activity, "Backup could not be verified", 26))
+      addView(label(activity, "Your wallet is unchanged.", 17))
+      addView(button(activity, "Dismiss", { reject(Failure.FAILED) }))
+    })
   }
 
   private fun dialogView(view: android.view.View) {
@@ -853,13 +938,6 @@ internal class AndroidSecretFlowController(
   private fun abandonInvalidCreate() {
     createAuthorization?.let(coordinator::cancel)
     createAuthorization = null
-  }
-
-  private fun takeAndClearInput(): String {
-    val editable = input?.text ?: return ""
-    val value = editable.toString()
-    editable.clear()
-    return value
   }
 
   private fun resolve(value: Map<String, Any?>) {
@@ -955,21 +1033,50 @@ internal class AndroidSecretFlowController(
   /** Recovery is intentionally the only screen with a timer; setup metadata remains untimed. */
   private fun scheduleRecoveryTimeout() {
     cancelRecoveryTimeout()
+    val duration = recoveryTimeoutMillis()
+    val warning = Runnable {
+      recoveryWarning = null
+      if (!settled.get() && recoveryText != null) {
+        recoveryText?.announceForAccessibility("This screen will close in 30 seconds.")
+      }
+    }
     val timeout = Runnable {
       recoveryTimeout = null
       if (!settled.get() && recoveryText != null) {
-        recoveryText?.announceForAccessibility("For your security, this screen closed.")
-        reject(Failure.INTERRUPTED)
+        recoveryText?.announceForAccessibility("For your security, this screen is closing.")
+        val close = Runnable {
+          recoveryTimeout = null
+          if (!settled.get() && recoveryText != null) reject(Failure.INTERRUPTED)
+        }
+        recoveryTimeout = close
+        mainHandler.postDelayed(close, ACCESSIBILITY_ANNOUNCEMENT_MILLIS)
       }
     }
+    recoveryWarning = warning
     recoveryTimeout = timeout
-    mainHandler.postDelayed(timeout, RECOVERY_TIMEOUT_MILLIS)
+    mainHandler.postDelayed(warning, duration - RECOVERY_WARNING_LEAD_MILLIS)
+    mainHandler.postDelayed(timeout, duration)
   }
 
   private fun cancelRecoveryTimeout() {
+    recoveryWarning?.let(mainHandler::removeCallbacks)
+    recoveryWarning = null
     recoveryTimeout?.let(mainHandler::removeCallbacks)
     recoveryTimeout = null
   }
+
+  private fun recoveryTimeoutMillis(): Long {
+    val accessibility =
+      activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+    return if (accessibility?.isTouchExplorationEnabled == true) {
+      ACCESSIBLE_RECOVERY_TIMEOUT_MILLIS
+    } else {
+      RECOVERY_TIMEOUT_MILLIS
+    }
+  }
+
+  private fun recoveryTimeoutCopy(): String =
+    "This screen closes automatically after ${recoveryTimeoutMillis() / 1_000} seconds."
 
   private fun mapFailure(failure: AndroidVaultCoordinatorFailure): Failure = when (failure) {
     is AndroidVaultCoordinatorFailure.Busy -> Failure.BUSY
@@ -1016,11 +1123,16 @@ internal class AndroidSecretFlowController(
   private companion object {
     const val CANONICAL_PATH = "m/44'/60'/0'/0/0"
     const val RECOVERY_TIMEOUT_MILLIS = 60_000L
+    const val ACCESSIBLE_RECOVERY_TIMEOUT_MILLIS = 120_000L
+    const val RECOVERY_WARNING_LEAD_MILLIS = 30_000L
+    const val ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L
     const val MAX_BACKUP_COMPARISON_FAILURES = 3
     const val SPACE_BYTE = 0x20
     val PRIMARY_BACKGROUND: Int = Color.rgb(54, 85, 184)
     val CANCEL_BACKGROUND: Int = Color.rgb(65, 65, 70)
     val DESTRUCTIVE_BACKGROUND: Int = Color.rgb(165, 42, 42)
+    val DISABLED_BACKGROUND: Int = Color.rgb(45, 45, 48)
+    val DISABLED_TEXT: Int = Color.rgb(150, 150, 155)
     val secureRandom = SecureRandom()
   }
 }

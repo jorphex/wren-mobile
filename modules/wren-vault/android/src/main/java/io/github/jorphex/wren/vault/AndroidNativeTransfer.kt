@@ -46,6 +46,8 @@ internal data class AndroidNativeTransferRequest(
   val simulationBlockNumber: BigInteger,
   val simulationGasUsed: BigInteger,
   val recipientCode: String,
+  val preflightFingerprint: String,
+  val configFingerprint: String,
   val evidenceExpiresAtMs: Long,
   val createdAtMs: Long,
 ) {
@@ -97,9 +99,10 @@ internal object AndroidNativeTransferRequestParser {
     val code = (evidence["recipientCode"] as? String)?.takeIf {
       it == "no-code" || it == "contract" || it == "eip-7702-delegation"
     } ?: return null
-    if (!(value["preflightFingerprint"] as? String).isHash() ||
-      !(value["configFingerprint"] as? String).isHash()
-    ) return null
+    val preflightFingerprint = (value["preflightFingerprint"] as? String)
+      ?.takeIf { it.isHash() } ?: return null
+    val configFingerprint = (value["configFingerprint"] as? String)
+      ?.takeIf { it.isHash() } ?: return null
     val createdAt = safeLong(value["createdAtMs"] as? Number) ?: return null
     val expiresAt = safeLong(value["evidenceExpiresAtMs"] as? Number) ?: return null
     if (nowMs < 0 || createdAt < 0 || createdAt > nowMs ||
@@ -124,6 +127,8 @@ internal object AndroidNativeTransferRequestParser {
       block,
       gasUsed,
       code,
+      preflightFingerprint,
+      configFingerprint,
       expiresAt,
       createdAt,
     )

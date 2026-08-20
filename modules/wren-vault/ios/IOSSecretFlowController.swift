@@ -140,7 +140,6 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
   func submitInput(_ text: String) {
     switch request {
     case .importMnemonic:
-      screen?.clearSecretInput()
       let normalized = text
         .split(whereSeparator: { $0.isWhitespace })
         .joined(separator: " ")
@@ -156,7 +155,6 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
       utf8.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
       beginCreate(plaintextResult: result, accountType: "seed", derivationPath: Self.seedPath)
     case .importPrivateKey:
-      screen?.clearSecretInput()
       let normalized = text
         .split(whereSeparator: { $0.isWhitespace })
         .joined()
@@ -229,7 +227,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
         guard success else {
           self.screen?.setWorking(false)
           if Self.isAuthenticationCancellation(error) {
-            self.finish(.cancelled)
+            self.screen?.showInputError("Authentication was cancelled. Try again.")
             return
           }
           self.finish(.rejected(code: "E_SECRET_FLOW_AUTHENTICATION"))
@@ -243,6 +241,11 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
   func recoveryDisplayTimedOut() {
     screen?.invalidateRecoveryTimer()
     finish(.rejected(code: "E_SECRET_FLOW_INTERRUPTED"))
+  }
+
+  func dismissSeedBackupVerificationFailure() {
+    screen?.clearSensitiveUI()
+    finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
   }
 
   func beginSeedBackupReveal() {
@@ -469,8 +472,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     case .mismatch(let position):
       backupVerificationFailures += 1
       if backupVerificationFailures >= 3 {
-        screen?.clearSensitiveUI()
-        finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+        screen?.showBackupVerificationFailure()
         return
       }
       screen?.setWorking(false)
@@ -529,7 +531,9 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     case .cancelled:
       finish(.rejected(code: "E_SECRET_FLOW_INTERRUPTED"))
     case .crypto(.authenticationRequired), .crypto(.authenticationFailed):
-      finish(.rejected(code: "E_SECRET_FLOW_AUTHENTICATION"))
+      // Keychain reports an explicit biometric cancellation as an authentication
+      // failure. Keep the native review or input screen intact for a retry.
+      screen?.showInputError("Authentication was cancelled or did not complete. Try again.")
     case .busy:
       finish(.rejected(code: "E_SECRET_FLOW_BUSY"))
     case .storage, .cleanupFailed:
@@ -769,6 +773,35 @@ private extension NSLock {
 
 /// A compact UIKit surface intentionally kept outside React Native so secret
 /// fields and recovery text never cross the JS bridge.
+private final class IOSSecretMnemonicTextView: UITextView {
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    switch action {
+    case #selector(UIResponderStandardEditActions.copy(_:)),
+      #selector(UIResponderStandardEditActions.cut(_:)),
+      #selector(UIResponderStandardEditActions.select(_:)),
+      #selector(UIResponderStandardEditActions.selectAll(_:)):
+      return false
+    default:
+      // Preserve paste, keyboard entry, dictation, and VoiceOver editing.
+      return super.canPerformAction(action, withSender: sender)
+    }
+  }
+}
+
+private final class IOSSecretTextField: UITextField {
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    switch action {
+    case #selector(UIResponderStandardEditActions.copy(_:)),
+      #selector(UIResponderStandardEditActions.cut(_:)),
+      #selector(UIResponderStandardEditActions.select(_:)),
+      #selector(UIResponderStandardEditActions.selectAll(_:)):
+      return false
+    default:
+      return super.canPerformAction(action, withSender: sender)
+    }
+  }
+}
+
 private final class IOSSecretFlowViewController: UIViewController {
   private weak var flow: IOSSecretFlowController?
   private let scrollView = UIScrollView()
@@ -783,7 +816,10 @@ private final class IOSSecretFlowViewController: UIViewController {
   private var vaultDeletionAcknowledgement: UIButton?
   private var backupVerificationFields: [(position: Int, field: UITextField)] = []
   private var recoveryTimer: Timer?
+  private var recoveryWarningTimer: Timer?
+  private var recoveryDismissalTimer: Timer?
   private var keyboardObservers: [NSObjectProtocol] = []
+  private weak var screenFocusTarget: UIView?
 
   init(flow: IOSSecretFlowController) {
     self.flow = flow
@@ -842,9 +878,41 @@ private final class IOSSecretFlowViewController: UIViewController {
     reset()
     addTitle("Import recovery phrase")
     addWarning("Never share your phrase. Wren cannot recover it if lost.")
-    let input = UITextView()
-    input.font = .preferredFont(forTextStyle: .body)
-    input.adjustsFontForContentSizeCategory = true
+    if #available(iOS 17.0, *) {
+      let input = IOSSecretMnemonicTextView()
+      input.font = .preferredFont(forTextStyle: .body)
+      input.adjustsFontForContentSizeCategory = true
+      configureSecretTraits(input)
+      input.isSecureTextEntry = true
+      input.accessibilityLabel = "Recovery phrase"
+      input.accessibilityHint = "Paste or type your recovery phrase. Copying and selecting are unavailable for security."
+      input.layer.borderWidth = 1
+      input.layer.borderColor = UIColor.separator.cgColor
+      input.layer.cornerRadius = 10
+      input.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
+      secretTextView = input
+      stack.addArrangedSubview(input)
+    } else {
+      // UITextView did not support secure entry before iOS 17. Keep the
+      // deployment-target fallback in the established secure text-field path.
+      let input = IOSSecretTextField()
+      input.font = .preferredFont(forTextStyle: .body)
+      input.adjustsFontForContentSizeCategory = true
+      configureSecretTraits(input)
+      input.isSecureTextEntry = true
+      input.placeholder = "Recovery phrase"
+      input.accessibilityLabel = "Recovery phrase"
+      input.accessibilityHint = "Paste or type your recovery phrase."
+      input.borderStyle = .roundedRect
+      input.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+      secretTextField = input
+      stack.addArrangedSubview(input)
+    }
+    addPrimary("Import wallet", action: #selector(submitText))
+    announce("Import recovery phrase")
+  }
+
+  private func configureSecretTraits(_ input: UITextInputTraits) {
     input.autocorrectionType = .no
     input.autocapitalizationType = .none
     input.spellCheckingType = .no
@@ -853,15 +921,6 @@ private final class IOSSecretFlowViewController: UIViewController {
     input.smartInsertDeleteType = .no
     input.textContentType = nil
     input.keyboardType = .asciiCapable
-    input.accessibilityLabel = "Recovery phrase"
-    input.layer.borderWidth = 1
-    input.layer.borderColor = UIColor.separator.cgColor
-    input.layer.cornerRadius = 10
-    input.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
-    secretTextView = input
-    stack.addArrangedSubview(input)
-    addPrimary("Import wallet", action: #selector(submitText))
-    announce("Import recovery phrase")
   }
 
   func showPrivateKeyImport() {
@@ -869,7 +928,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     reset()
     addTitle("Import private key")
     addWarning("Never share your key. Wren cannot recover it if lost.")
-    let input = UITextField()
+    let input = IOSSecretTextField()
     input.font = .preferredFont(forTextStyle: .body)
     input.adjustsFontForContentSizeCategory = true
     input.autocorrectionType = .no
@@ -905,7 +964,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     title = "Finish wallet setup"
     reset()
     addTitle("Finish wallet setup")
-    addBody("Your wallet is stored securely, but setup was interrupted.")
+    addBody("Your wallet is stored securely. Setup was interrupted. Continue setup.")
     addPrimary("Continue setup", action: #selector(continueInterruptedSetup))
     addSecondary("Cancel", action: #selector(cancel))
     announce("Finish wallet setup")
@@ -942,12 +1001,12 @@ private final class IOSSecretFlowViewController: UIViewController {
     title = "Permanently delete vault?"
     reset()
     addTitle("Permanently delete vault?")
-    addWarning("This permanently deletes this vault and all of its derived accounts from this device.")
-    addBody("This does not delete funds or activity recorded on the blockchain.")
-    addWarning("Wren cannot recover this vault.")
+    addWarning("This permanently deletes this vault and all accounts in it on this device.")
+    addBody("This does not delete blockchain funds or activity.")
+    addWarning("Wren cannot recover the deleted secret.")
 
     var configuration = UIButton.Configuration.plain()
-    configuration.title = "I understand this cannot be undone."
+    configuration.title = "I understand this permanently deletes the vault and cannot be undone."
     configuration.image = UIImage(systemName: "square")
     configuration.imagePadding = 10
     configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
@@ -955,9 +1014,10 @@ private final class IOSSecretFlowViewController: UIViewController {
     acknowledgement.contentHorizontalAlignment = .leading
     acknowledgement.titleLabel?.font = .preferredFont(forTextStyle: .body)
     acknowledgement.titleLabel?.adjustsFontForContentSizeCategory = true
-    acknowledgement.accessibilityLabel = "I understand this cannot be undone."
+    acknowledgement.accessibilityLabel = "I understand this permanently deletes the vault and cannot be undone."
     acknowledgement.accessibilityValue = "Unchecked"
     acknowledgement.accessibilityHint = "Double tap to acknowledge permanent vault deletion."
+    acknowledgement.accessibilityTraits = [.button]
     acknowledgement.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     acknowledgement.addTarget(self, action: #selector(vaultDeletionAcknowledgementChanged), for: .touchUpInside)
     vaultDeletionAcknowledgement = acknowledgement
@@ -965,9 +1025,9 @@ private final class IOSSecretFlowViewController: UIViewController {
 
     addSecondary("Keep vault", action: #selector(cancel))
     // The irreversible action remains last in visual, reading, and focus order.
-    addDestructive("Permanently delete vault", action: #selector(authorizeVaultDeletion))
+    addDestructive("Delete vault permanently", action: #selector(authorizeVaultDeletion))
     primaryButton?.isEnabled = false
-    announce("Permanently delete vault")
+    announce("Delete vault permanently")
   }
 
   func showSeedBackupPhrase(_ phrase: String) {
@@ -978,6 +1038,7 @@ private final class IOSSecretFlowViewController: UIViewController {
       target: self,
       action: #selector(cancel)
     )
+    addTitle("Back up your recovery phrase")
     addWarning("Your recovery phrase controls your funds. Anyone who sees it can take them.")
     let phraseView = UITextView()
     phraseView.text = phrase
@@ -995,7 +1056,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     recoveryTextView = phraseView
     stack.addArrangedSubview(phraseView)
     addBody("Write these words down in order and store them somewhere private and secure. Do not copy or share them.")
-    addBody("This screen closes automatically after 60 seconds.")
+    addBody(recoveryTimeoutCopy())
     addPrimary("I've written it down", action: #selector(proceedToSeedBackupVerification))
     scheduleRecoveryTimer()
     announce("Recovery phrase shown")
@@ -1056,10 +1117,21 @@ private final class IOSSecretFlowViewController: UIViewController {
     UIAccessibility.post(notification: .layoutChanged, argument: field)
   }
 
+  func showBackupVerificationFailure() {
+    title = "Backup could not be verified"
+    reset()
+    navigationItem.leftBarButtonItem = nil
+    addTitle("Backup could not be verified")
+    addBody("Your wallet is unchanged.")
+    addPrimary("Dismiss", action: #selector(dismissSeedBackupVerificationFailure))
+    announce("Backup could not be verified")
+  }
+
   func showRecovery(_ recovery: String, isMnemonic: Bool) {
     title = isMnemonic ? "Recovery phrase" : "Private key"
     reset()
     navigationItem.leftBarButtonItem = nil
+    addTitle(isMnemonic ? "Recovery phrase" : "Private key")
     addWarning("Keep this private. Anyone who sees it can access your wallet.")
     let recoveryView = UITextView()
     recoveryView.text = recovery
@@ -1079,7 +1151,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     recoveryView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
     recoveryTextView = recoveryView
     stack.addArrangedSubview(recoveryView)
-    addBody("This screen closes automatically after 60 seconds.")
+    addBody(recoveryTimeoutCopy())
     addPrimary("Done", action: #selector(done))
     scheduleRecoveryTimer()
     announce("Sensitive recovery information is visible")
@@ -1130,6 +1202,10 @@ private final class IOSSecretFlowViewController: UIViewController {
   func invalidateRecoveryTimer() {
     recoveryTimer?.invalidate()
     recoveryTimer = nil
+    recoveryWarningTimer?.invalidate()
+    recoveryWarningTimer = nil
+    recoveryDismissalTimer?.invalidate()
+    recoveryDismissalTimer = nil
   }
 
   private func reset() {
@@ -1146,6 +1222,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     backupAcknowledgement = nil
     vaultDeletionAcknowledgement = nil
     backupVerificationFields = []
+    screenFocusTarget = nil
     errorLabel.text = nil
     screenshotWarning.text = nil
   }
@@ -1158,6 +1235,9 @@ private final class IOSSecretFlowViewController: UIViewController {
     label.numberOfLines = 0
     label.accessibilityTraits = .header
     stack.addArrangedSubview(label)
+    if screenFocusTarget == nil {
+      screenFocusTarget = label
+    }
   }
 
   private func addBody(_ value: String) {
@@ -1230,7 +1310,11 @@ private final class IOSSecretFlowViewController: UIViewController {
   }
 
   private func announce(_ value: String) {
-    UIAccessibility.post(notification: .screenChanged, argument: value)
+    guard let target = screenFocusTarget ?? stack.arrangedSubviews.first else {
+      UIAccessibility.post(notification: .screenChanged, argument: value)
+      return
+    }
+    UIAccessibility.post(notification: .screenChanged, argument: target)
   }
 
   private func installKeyboardObservers() {
@@ -1288,17 +1372,47 @@ private final class IOSSecretFlowViewController: UIViewController {
 
   private func scheduleRecoveryTimer() {
     invalidateRecoveryTimer()
-    let timer = Timer(timeInterval: 60, repeats: false) { [weak self] _ in
+    let duration = recoveryTimeoutDuration
+    let warning = Timer(timeInterval: duration - Self.recoveryWarningLead, repeats: false) { [weak self] _ in
       guard let self else { return }
+      self.recoveryWarningTimer = nil
+      guard !(self.recoveryTextView?.text ?? "").isEmpty else { return }
       UIAccessibility.post(
         notification: .announcement,
-        argument: "For your security, this screen closed."
+        argument: "This screen will close in 30 seconds."
       )
-      self.clearSensitiveUI()
-      self.flow?.recoveryDisplayTimedOut()
     }
+    let timer = Timer(timeInterval: duration, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      self.recoveryTimer = nil
+      guard !(self.recoveryTextView?.text ?? "").isEmpty else { return }
+      UIAccessibility.post(
+        notification: .announcement,
+        argument: "For your security, this screen is closing."
+      )
+      let dismissal = Timer(timeInterval: Self.accessibilityAnnouncementDelay, repeats: false) { [weak self] _ in
+        guard let self else { return }
+        self.recoveryDismissalTimer = nil
+        guard !(self.recoveryTextView?.text ?? "").isEmpty else { return }
+        self.flow?.recoveryDisplayTimedOut()
+      }
+      self.recoveryDismissalTimer = dismissal
+      RunLoop.main.add(dismissal, forMode: .common)
+    }
+    recoveryWarningTimer = warning
     recoveryTimer = timer
+    RunLoop.main.add(warning, forMode: .common)
     RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private var recoveryTimeoutDuration: TimeInterval {
+    UIAccessibility.isVoiceOverRunning
+      ? Self.accessibleRecoveryDisplayDuration
+      : Self.defaultRecoveryDisplayDuration
+  }
+
+  private func recoveryTimeoutCopy() -> String {
+    "This screen closes automatically after \(Int(recoveryTimeoutDuration)) seconds."
   }
 
   @objc private func cancel() { flow?.cancelByUser() }
@@ -1318,6 +1432,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     configuration.image = UIImage(systemName: acknowledgement.isSelected ? "checkmark.square.fill" : "square")
     acknowledgement.configuration = configuration
     acknowledgement.accessibilityValue = acknowledgement.isSelected ? "Checked" : "Unchecked"
+    acknowledgement.accessibilityTraits = acknowledgement.isSelected ? [.button, .selected] : [.button]
     primaryButton?.isEnabled = acknowledgement.isSelected
   }
   @objc private func showSeedBackupPhrase() { flow?.beginSeedBackupReveal() }
@@ -1330,6 +1445,14 @@ private final class IOSSecretFlowViewController: UIViewController {
   @objc private func submitSeedBackupVerification() {
     flow?.submitSeedBackupVerification(answers: backupVerificationFields.map { $0.field.text ?? "" })
   }
+  @objc private func dismissSeedBackupVerificationFailure() {
+    flow?.dismissSeedBackupVerificationFailure()
+  }
   @objc private func authorizeVaultDeletion() { flow?.authorizeVaultDeletion() }
   @objc private func done() { flow?.completeReveal() }
+
+  private static let defaultRecoveryDisplayDuration: TimeInterval = 60
+  private static let accessibleRecoveryDisplayDuration: TimeInterval = 120
+  private static let recoveryWarningLead: TimeInterval = 30
+  private static let accessibilityAnnouncementDelay: TimeInterval = 1
 }

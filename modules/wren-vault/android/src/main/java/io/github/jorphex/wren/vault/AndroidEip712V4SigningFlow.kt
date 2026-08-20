@@ -3,9 +3,11 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,6 +33,7 @@ import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import expo.modules.kotlin.Promise
+import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -51,6 +54,18 @@ internal class AndroidEip712TerminalOnce {
     actions.forEach { runCatching(it) }
     return true
   }
+}
+
+/** Schedules the first instant strictly after an EIP-2612 deadline, without overflowing. */
+internal object AndroidEip712PermitDeadlineSchedule {
+  fun delayMillis(deadline: BigInteger, nowSeconds: BigInteger): Long? {
+    val delaySeconds = deadline.subtract(nowSeconds).add(BigInteger.ONE)
+    if (delaySeconds.signum() <= 0) return 0L
+    if (delaySeconds > MAX_DELAY_SECONDS) return null
+    return delaySeconds.longValueExact() * 1_000L
+  }
+
+  private val MAX_DELAY_SECONDS = BigInteger.valueOf(Long.MAX_VALUE / 1_000L)
 }
 
 internal class AndroidEip712V4SigningFlowFragment : DialogFragment() {
@@ -84,6 +99,7 @@ internal class AndroidEip712V4SigningFlowController(
   private val coordinator: AndroidVaultCoordinator,
   private val request: AndroidEip712V4Request,
   private val initialAnalysis: AndroidEip712V4Analysis,
+  private val isSignerAdmitted: () -> Boolean,
   private val promise: Promise,
   private val onSettled: () -> Unit,
 ) : AndroidSigningFlowLifecycle {
@@ -96,6 +112,10 @@ internal class AndroidEip712V4SigningFlowController(
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var expiry: Runnable? = null
+  private var expiryWarning: Runnable? = null
+  private var permitExpiry: Runnable? = null
+  private var finalClose: Runnable? = null
+  private var stableAccessibilityRoot: View? = null
   private var rawShown = false
   private var approve: Button? = null
   private var guidance: TextView? = null
@@ -120,7 +140,9 @@ internal class AndroidEip712V4SigningFlowController(
 
   fun present() {
     if (expired()) return settle("expired")
+    if (permitExpired()) return settle("expired")
     if (!permitVerdictStable()) return settle("interrupted")
+    if (!isSignerAdmitted()) return settle("interrupted")
     if (activity.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) return reject(Failure.DEVICE_LOCK)
     try {
       AndroidEip712V4SigningFlowRegistry.register(this)
@@ -130,6 +152,7 @@ internal class AndroidEip712V4SigningFlowController(
       }
       fragment = AndroidEip712V4SigningFlowFragment.show(activity, sessionId)
       scheduleExpiry()
+      schedulePermitExpiry()
     } catch (_: RuntimeException) { settle("interrupted") }
   }
 
@@ -190,14 +213,16 @@ internal class AndroidEip712V4SigningFlowController(
     // This dedicated container is directly beneath the Raw data disclosure action.
     raw?.let { rawDisclosure?.addView(it) }
     raw?.announceForAccessibility("Raw exact typed data is now shown as hex.")
+    raw?.let(::focusForAccessibility)
     updateApproval()
   }
 
   private fun approve() {
-    if (!permitVerdictStable()) return settle("interrupted")
     if (!ready()) return updateApproval(announce = true)
     if (expired()) return settle("expired")
-    if (!securityActive()) return settle("interrupted")
+    if (permitExpired()) return settle("expired")
+    if (!permitVerdictStable()) return settle("interrupted")
+    if (!securityActive() || !isSignerAdmitted()) return settle("interrupted")
     approve?.isEnabled = false
     when (val started = coordinator.beginOpen(request.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(mapFailure(started.reason))
@@ -216,21 +241,31 @@ internal class AndroidEip712V4SigningFlowController(
       .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
     biometric = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
       override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+        if (terminal.isDelivered() || operation !== open) return
         biometric = null
-        if (terminal.isDelivered()) return
         if (result.cryptoObject?.cipher !== cipher) return reject(Failure.AUTH)
         if (expired()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("expired") }
-        if (!securityActive()) return settle("interrupted")
+        if (permitExpired()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("expired") }
+        if (!securityActive() || !isSignerAdmitted()) {
+          runCatching { coordinator.cancel(open) }
+          operation = null
+          return settle("interrupted")
+        }
         if (!permitVerdictStable()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("interrupted") }
         // This second pass is intentionally after fresh auth and immediately before signing.
         when (val rerun = AndroidEip712V4Analyzer.analyze(request)) {
           is AndroidEip712V4AnalysisResult.Failed -> { runCatching { coordinator.cancel(open) }; operation = null; reject(Failure.FAILED) }
           is AndroidEip712V4AnalysisResult.Ready -> {
             try {
-              if (!AndroidEip712V4Analyzer.same(initialAnalysis, rerun.analysis) || expired() || !permitVerdictStable()) {
+              if (
+                !AndroidEip712V4Analyzer.same(initialAnalysis, rerun.analysis) ||
+                expired() ||
+                !permitVerdictStable() ||
+                !isSignerAdmitted()
+              ) {
                 runCatching { coordinator.cancel(open) }; operation = null
                 return when {
-                  expired() -> settle("expired")
+                  expired() || permitExpired() -> settle("expired")
                   !permitVerdictStable() -> settle("interrupted")
                   else -> reject(Failure.FAILED)
                 }
@@ -247,16 +282,44 @@ internal class AndroidEip712V4SigningFlowController(
                 )
               ) {
                 AndroidVaultPersonalSignResult.Expired -> settle("expired")
-                is AndroidVaultPersonalSignResult.Failed -> reject(mapFailure(signed.reason))
-                is AndroidVaultPersonalSignResult.Signed -> signed(signed.signature)
+                is AndroidVaultPersonalSignResult.Failed -> {
+                  if (!isSignerAdmitted()) settle("interrupted")
+                  else if (permitExpired()) settle("expired")
+                  else reject(mapFailure(signed.reason))
+                }
+                is AndroidVaultPersonalSignResult.Signed -> {
+                  if (!isSignerAdmitted()) settle("interrupted")
+                  else if (expired()) settle("expired")
+                  else if (permitExpired()) settle("expired")
+                  else signed(signed.signature)
+                }
               }
               operation = null
             } finally { AndroidEip712V4Analyzer.clear(rerun.analysis) }
           }
         }
       }
-      override fun onAuthenticationError(code: Int, message: CharSequence) { biometric = null; if (!terminal.isDelivered()) settle("interrupted") }
+      override fun onAuthenticationError(code: Int, message: CharSequence) {
+        if (terminal.isDelivered() || operation !== open) return
+        biometric = null
+        when (code) {
+          BiometricPrompt.ERROR_USER_CANCELED,
+          BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+          BiometricPrompt.ERROR_CANCELED -> authenticationCancelled(open)
+          else -> reject(Failure.AUTH)
+        }
+      }
     }).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
+  }
+
+  /** A person declining or dismissing auth leaves the reviewed request available to retry. */
+  private fun authenticationCancelled(open: AndroidVaultOpenAuthorization) {
+    runCatching { coordinator.cancel(open) }
+    if (operation === open) operation = null
+    updateApproval()
+    stableAccessibilityRoot?.announceForAccessibility(
+      "Authentication was canceled. Your review is unchanged.",
+    )
   }
 
   private fun LinearLayout.riskAcknowledgements(context: Context) {
@@ -342,7 +405,10 @@ internal class AndroidEip712V4SigningFlowController(
       hiddenBranches.remove(id)
       branch.reveal()
       updateApproval()
-      control.announceForAccessibility("Expanded $id")
+      branch.announceForAccessibility(
+        "Expanded ${humanBranchLabel(id)}. Review the revealed data.",
+      )
+      branch.getChildAt(1)?.let(::focusForAccessibility)
     }
     branch.addView(control)
     addView(branch)
@@ -362,13 +428,15 @@ internal class AndroidEip712V4SigningFlowController(
     }
   }
 
+  private fun humanBranchLabel(path: String): String = BRANCH_INDEX.replace(path, " item $1")
+    .replace('.', ' ')
+
   private fun signed(signature: String) {
     terminal.deliver(
       ::clear,
       { operation = null },
       { AndroidEip712V4SigningFlowRegistry.remove(sessionId) },
-      { fragment?.closeFromController() },
-      { fragment = null },
+      { announceThenClose("Typed data signed. This screen will close.") },
       onSettled,
       { promise.resolve(mapOf("outcome" to "signed", "identity" to request.identity, "signature" to signature)) },
     )
@@ -381,8 +449,7 @@ internal class AndroidEip712V4SigningFlowController(
       { operation = null },
       { if (outcome == "interrupted") coordinator.lock() },
       { AndroidEip712V4SigningFlowRegistry.remove(sessionId) },
-      { fragment?.closeFromController() },
-      { fragment = null },
+      { announceThenClose(finalAnnouncement(outcome)) },
       onSettled,
       { promise.resolve(mapOf("outcome" to outcome, "identity" to request.identity)) },
     )
@@ -395,14 +462,15 @@ internal class AndroidEip712V4SigningFlowController(
       { operation = null },
       coordinator::lock,
       { AndroidEip712V4SigningFlowRegistry.remove(sessionId) },
-      { fragment?.closeFromController() },
-      { fragment = null },
+      { announceThenClose("The signing request could not be completed. This screen will close.") },
       onSettled,
       { promise.reject(failure.code, failure.message, null) },
     )
   }
   private fun clear() {
     expiry?.let { runCatching { mainHandler.removeCallbacks(it) } }; expiry = null
+    expiryWarning?.let { runCatching { mainHandler.removeCallbacks(it) } }; expiryWarning = null
+    permitExpiry?.let { runCatching { mainHandler.removeCallbacks(it) } }; permitExpiry = null
     if (Build.VERSION.SDK_INT >= 34) runCatching { stopCapture?.invoke() }; stopCapture = null
     runCatching { biometric?.cancelAuthentication() }; biometric = null
     runCatching { raw?.text = "" }; raw = null
@@ -413,8 +481,43 @@ internal class AndroidEip712V4SigningFlowController(
     runCatching { request.typedDataBytes.fill(0) }
     runCatching { request.addressBytes.fill(0) }
   }
-  private fun scheduleExpiry() { val task = Runnable { if (!terminal.isDelivered()) settle("expired") }; expiry = task; mainHandler.postDelayed(task, (request.expiresAt * 1000 - System.currentTimeMillis()).coerceAtLeast(0)) }
+  private fun scheduleExpiry() {
+    val expiryMillis = request.expiresAt * 1_000L
+    val remaining = expiryMillis - System.currentTimeMillis()
+    if (remaining > EXPIRY_WARNING_MILLIS) {
+      val warning = Runnable {
+        expiryWarning = null
+        if (!terminal.isDelivered() && !expired()) {
+          stableAccessibilityRoot?.announceForAccessibility(
+            "This signing request will expire in 30 seconds.",
+          )
+        }
+      }
+      expiryWarning = warning
+      mainHandler.postDelayed(warning, remaining - EXPIRY_WARNING_MILLIS)
+    }
+    val task = Runnable { if (!terminal.isDelivered()) settle("expired") }
+    expiry = task
+    mainHandler.postDelayed(task, remaining.coerceAtLeast(0L))
+  }
+  /** Permit deadlines use the same monotonic-derived clock as the signing gates. */
+  private fun schedulePermitExpiry() {
+    val authority = initialAnalysis.permit ?: return
+    val deadline = runCatching { BigInteger(authority.deadline) }.getOrNull() ?: return
+    val delay = AndroidEip712PermitDeadlineSchedule.delayMillis(deadline, permitClock.nowSeconds())
+      ?: return
+    if (delay == 0L) return settle("expired")
+    val task = Runnable {
+      permitExpiry = null
+      if (!terminal.isDelivered() && permitExpired()) settle("expired")
+    }
+    permitExpiry = task
+    mainHandler.postDelayed(task, delay)
+  }
   private fun expired() = request.expiresAt <= System.currentTimeMillis() / 1000
+  private fun permitExpired() = initialAnalysis.permit?.let {
+    AndroidEip2612PermitPolicy.evaluate(it, permitClock.nowSeconds()).expired
+  } ?: false
   private fun permitVerdictStable(): Boolean = initialAnalysis.permit?.let {
     AndroidEip2612PermitPolicy.evaluate(it, permitClock.nowSeconds()) == initialPermitVerdict
   } ?: true
@@ -424,12 +527,12 @@ internal class AndroidEip712V4SigningFlowController(
       ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
 
   private fun finalValidation(): Boolean {
-    if (!securityActive() || !permitVerdictStable()) return false
+    if (!securityActive() || permitExpired() || !permitVerdictStable() || !isSignerAdmitted()) return false
     return when (val rerun = AndroidEip712V4Analyzer.analyze(request)) {
       is AndroidEip712V4AnalysisResult.Failed -> false
       is AndroidEip712V4AnalysisResult.Ready -> try {
         AndroidEip712V4Analyzer.same(initialAnalysis, rerun.analysis) &&
-          securityActive() && permitVerdictStable()
+          securityActive() && !permitExpired() && permitVerdictStable() && isSignerAdmitted()
       } finally {
         AndroidEip712V4Analyzer.clear(rerun.analysis)
       }
@@ -437,9 +540,23 @@ internal class AndroidEip712V4SigningFlowController(
   }
   private fun ready() = rawShown && hiddenBranches.isEmpty() && acknowledgments.all { it.isChecked }
   private fun updateApproval(announce: Boolean = false) {
-    val active = ready(); approve?.isEnabled = active
-    guidance?.apply { visibility = if (active) View.GONE else View.VISIBLE; if (announce) announceForAccessibility(text) }
+    val active = ready()
+    approve?.apply {
+      val becameEnabled = active && !isEnabled
+      isEnabled = active
+      if (becameEnabled) announceForAccessibility("${text} is now available.")
+    }
+    guidance?.apply {
+      text = unmetApprovalGuidance()
+      visibility = if (active) View.GONE else View.VISIBLE
+      if (announce) announceForAccessibility(text)
+    }
   }
+  private fun unmetApprovalGuidance(): String = buildList {
+    if (!rawShown) add("Show the raw exact typed data in hex.")
+    if (hiddenBranches.isNotEmpty()) add("Expand every collapsed data section.")
+    if (acknowledgments.any { !it.isChecked }) add("Confirm every acknowledgment.")
+  }.joinToString(" ").ifEmpty { "Review requirements are complete." }
   private fun LinearLayout.section(context: Context, heading: String, content: String, mono: Boolean = false) { addView(label(context, heading, 18)); addView(value(context, content, mono)) }
   private fun LinearLayout.acknowledgement(context: Context, text: String) { addView(android.widget.CheckBox(context).apply {
     this.text = text; minHeight = dp(48); setTextColor(Color.WHITE); textSize = 16f
@@ -449,21 +566,69 @@ internal class AndroidEip712V4SigningFlowController(
   }) }
   private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
     val layout = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(24), dp(24), dp(24), dp(24)); setBackgroundColor(Color.rgb(20,20,22)); content() }
-    return ScrollView(context).apply { isFillViewport = true; addView(layout, FrameLayout.LayoutParams(-1, -2)); val title = layout.getChildAt(0); title.isFocusable = true; post { title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED); title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) } }
+    return ScrollView(context).apply {
+      stableAccessibilityRoot = this
+      isFillViewport = true; addView(layout, FrameLayout.LayoutParams(-1, -2)); val title = layout.getChildAt(0); title.isFocusable = true; post { title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED); title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+    }
   }
   private fun label(context: Context, content: String, size: Int): TextView = TextView(context).apply { text = content; setTextColor(Color.WHITE); textSize = size.toFloat(); ViewCompat.setAccessibilityHeading(this, true); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) } }
   private fun value(context: Context, content: String, mono: Boolean = false): TextView = label(context, content, 16).apply { ViewCompat.setAccessibilityHeading(this, false); if (mono) typeface = Typeface.MONOSPACE; setTextIsSelectable(false); isLongClickable = false }
   private fun button(context: Context, text: String, secondary: Boolean = false, action: () -> Unit): Button = Button(context).apply {
-    this.text = text; minHeight = dp(48); setTextColor(Color.WHITE)
-    background = sharpBackground(if (secondary) Color.rgb(65,65,70) else Color.rgb(54,85,184))
+    this.text = text; minHeight = dp(48)
+    setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(DISABLED_TEXT, Color.WHITE)))
+    background = StateListDrawable().apply {
+      addState(intArrayOf(-android.R.attr.state_enabled), sharpBackground(DISABLED_BACKGROUND))
+      addState(intArrayOf(), sharpBackground(if (secondary) Color.rgb(65,65,70) else Color.rgb(54,85,184)))
+    }
     setOnClickListener { action() }; setOnFocusChangeListener { view, focused -> view.isSelected = focused }
     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
   }
   private fun sharpBackground(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(3).toFloat() }
   private fun formatExpiry(seconds: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(seconds * 1000))
+  private fun focusForAccessibility(view: View) {
+    view.isFocusable = true
+    view.post { view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+  }
+  private fun announceThenClose(message: String) {
+    val close = Runnable {
+      runCatching { fragment?.closeFromController() }
+      fragment = null
+      stableAccessibilityRoot = null
+      finalClose = null
+    }
+    val root = stableAccessibilityRoot
+    if (root == null) close.run()
+    else {
+      root.announceForAccessibility(message)
+      finalClose = close
+      mainHandler.postDelayed(close, FINAL_ANNOUNCEMENT_CLOSE_DELAY_MILLIS)
+    }
+  }
+  private fun finalAnnouncement(outcome: String) = when (outcome) {
+    "expired" -> "This signing request expired. This screen will close."
+    "rejected" -> "Signing request rejected. This screen will close."
+    else -> "Signing request interrupted. This screen will close."
+  }
   private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
-  private fun mapFailure(failure: AndroidVaultCoordinatorFailure) = when (failure) { is AndroidVaultCoordinatorFailure.Busy -> Failure.BUSY; is AndroidVaultCoordinatorFailure.Crypto -> if (failure.reason == VaultCryptoFailure.DEVICE_NOT_SECURE) Failure.DEVICE_LOCK else Failure.FAILED; else -> Failure.FAILED }
+  private fun mapFailure(failure: AndroidVaultCoordinatorFailure) = when (failure) {
+    is AndroidVaultCoordinatorFailure.Busy -> Failure.BUSY
+    is AndroidVaultCoordinatorFailure.Crypto -> when (failure.reason) {
+      VaultCryptoFailure.DEVICE_NOT_SECURE -> Failure.DEVICE_LOCK
+      VaultCryptoFailure.AUTHENTICATION_REQUIRED,
+      VaultCryptoFailure.AUTHENTICATION_FAILED,
+      VaultCryptoFailure.KEY_INVALIDATED -> Failure.AUTH
+      else -> Failure.FAILED
+    }
+    else -> Failure.FAILED
+  }
   private enum class Failure(val code: String, val message: String) { BUSY("E_SIGNING_FLOW_BUSY", "A secure wallet operation is already in progress."), DEVICE_LOCK("E_SIGNING_FLOW_DEVICE_LOCK_REQUIRED", "Set a device lock to protect this wallet."), AUTH("E_SIGNING_FLOW_AUTHENTICATION", "Authentication did not complete."), FAILED("E_SIGNING_FLOW_FAILED", "The signing request could not be completed.") }
+  private companion object {
+    val BRANCH_INDEX = Regex("\\[([0-9]+)]")
+    const val EXPIRY_WARNING_MILLIS = 30_000L
+    const val FINAL_ANNOUNCEMENT_CLOSE_DELAY_MILLIS = 1_000L
+    val DISABLED_BACKGROUND = Color.rgb(82, 82, 88)
+    val DISABLED_TEXT = Color.rgb(184, 184, 190)
+  }
 }
 
 internal object AndroidEip712V4SigningFlowRegistry {

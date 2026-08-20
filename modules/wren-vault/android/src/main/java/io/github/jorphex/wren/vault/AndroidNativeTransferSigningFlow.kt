@@ -188,8 +188,8 @@ internal class AndroidNativeTransferSigningFlowController(
 
       section(
         context,
-        "Preflight evidence",
-        "The app preflight reported success at block ${request.simulationBlockNumber}, using " +
+        "Network check (not a guarantee)",
+        "The app network check reported success at block ${request.simulationBlockNumber}, using " +
           "${request.simulationGasUsed} gas. This does not guarantee execution.",
       )
       addView(label(context, "Warnings", 18, heading = true))
@@ -210,7 +210,7 @@ internal class AndroidNativeTransferSigningFlowController(
         }
       })
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
-      approve = button(context, "Approve transfer", action = ::approve).also { addView(it) }
+      approve = button(context, "Sign transfer", action = ::approve).also { addView(it) }
       updateApproval()
     }
   }
@@ -241,7 +241,7 @@ internal class AndroidNativeTransferSigningFlowController(
     val cipher = open.cipher
     val info = BiometricPrompt.PromptInfo.Builder()
       .setTitle("Wren")
-      .setDescription("Authenticate to approve this transfer")
+      .setDescription("Authenticate to sign this transfer")
       .setAllowedAuthenticators(
         BiometricManager.Authenticators.BIOMETRIC_STRONG or
           BiometricManager.Authenticators.DEVICE_CREDENTIAL,
@@ -400,7 +400,7 @@ internal class AndroidNativeTransferSigningFlowController(
   private fun updateApproval(announce: Boolean = false) {
     val enabled = ready()
     approve?.isEnabled = enabled
-    if (announce && !enabled) approve?.let { announce(it, "Acknowledge every warning first") }
+    if (announce && !enabled) approve?.let { announce(it, "Acknowledge every warning before signing") }
   }
 
   private fun LinearLayout.section(

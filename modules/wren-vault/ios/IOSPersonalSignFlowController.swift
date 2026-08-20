@@ -413,6 +413,7 @@ final class IOSPersonalSignFlowController: NSObject, @unchecked Sendable {
   private var risks: [IOSPersonalSignRisk]
   private var message: Data
   private var expectedAddress: Data
+  private let admissionValidation: () -> Bool
   private let terminal: (IOSPersonalSignTerminal) -> Void
   private let monitor = NSLock()
   private var terminalDelivered = false
@@ -425,6 +426,7 @@ final class IOSPersonalSignFlowController: NSObject, @unchecked Sendable {
   init(
     coordinator: IOSVaultCoordinator,
     request: IOSPersonalSignRequest,
+    admissionValidation: @escaping () -> Bool,
     terminal: @escaping (IOSPersonalSignTerminal) -> Void
   ) {
     self.coordinator = coordinator
@@ -444,6 +446,7 @@ final class IOSPersonalSignFlowController: NSObject, @unchecked Sendable {
     risks = request.risks
     message = request.message
     expectedAddress = request.expectedAddress
+    self.admissionValidation = admissionValidation
     self.terminal = terminal
   }
 
@@ -451,6 +454,10 @@ final class IOSPersonalSignFlowController: NSObject, @unchecked Sendable {
     dispatchPrecondition(condition: .onQueue(.main))
     guard !isExpired else {
       finish(.expired(identity: identity))
+      return
+    }
+    guard admissionValidation() else {
+      finish(.interrupted(identity: identity))
       return
     }
     let screen = IOSPersonalSignViewController(flow: self)
@@ -491,6 +498,10 @@ final class IOSPersonalSignFlowController: NSObject, @unchecked Sendable {
       finish(.expired(identity: identity))
       return
     }
+    guard admissionValidation() else {
+      finish(.interrupted(identity: identity))
+      return
+    }
     if refreshSIWEReviewIfChanged() { return }
     guard screen?.approvalRequirementsSatisfied == true else {
       screen?.announceExpansionRequired()
@@ -506,10 +517,16 @@ final class IOSPersonalSignFlowController: NSObject, @unchecked Sendable {
       message: message,
       expectedAddress: expectedAddress,
       expiresAt: expiresAt,
-      finalValidation: { [weak self] in self?.siweReviewMatchesCurrent() == true }
+      finalValidation: { [weak self] in
+        self?.admissionValidation() == true && self?.siweReviewMatchesCurrent() == true
+      }
     )
     setAuthenticationInFlight(false)
     guard !isTerminal else { return }
+    guard admissionValidation() else {
+      finish(.interrupted(identity: identity))
+      return
+    }
     switch result {
     case .failed(.cancelled),
       .failed(.crypto(.authenticationRequired)),
@@ -855,7 +872,7 @@ private final class IOSPersonalSignViewController: UIViewController {
     addValue(formatter.string(from: expiryDate))
 
     if messageLooksLikeSIWE {
-      addHeading("Before approving", style: .headline)
+      addHeading("Before signing", style: .headline)
       requesterAcknowledgementButton = addAcknowledgementButton(
         "I understand the requester is unverified.",
         action: #selector(toggleRequesterAcknowledgement)
@@ -870,7 +887,7 @@ private final class IOSPersonalSignViewController: UIViewController {
     }
 
     _ = addButton("Reject", style: .tinted(), action: #selector(reject))
-    approveButton = addButton("Approve", style: .filled(), action: #selector(approve))
+    approveButton = addButton("Sign message", style: .filled(), action: #selector(approve))
     updateApprovalState()
     scheduleExpiryTimer(expiresAt: expiresAt)
     UIAccessibility.post(notification: .screenChanged, argument: titleLabel)
@@ -890,11 +907,11 @@ private final class IOSPersonalSignViewController: UIViewController {
   func announceExpansionRequired() {
     let message: String
     if !expanded {
-      message = "Expand the full message before approving."
+      message = "Show the full message before signing."
     } else if needsHexInspection && !hasViewedHex {
-      message = "Show and inspect the raw hex before approving."
+      message = "Show and inspect the raw hex before signing."
     } else {
-      message = "Check both acknowledgments before approving."
+      message = "Check both acknowledgments before signing."
     }
     UIAccessibility.post(
       notification: .announcement,
@@ -959,7 +976,7 @@ private final class IOSPersonalSignViewController: UIViewController {
   func announceSIWEReviewChanged() {
     UIAccessibility.post(
       notification: .announcement,
-      argument: "Sign-In with Ethereum warnings changed. Review them before approving again."
+      argument: "Sign-In with Ethereum warnings changed. Review them before signing again."
     )
   }
 
@@ -987,7 +1004,7 @@ private final class IOSPersonalSignViewController: UIViewController {
     approveButton?.isEnabled = approvalRequirementsSatisfied
     approveButton?.accessibilityHint = approvalRequirementsSatisfied
       ? "Signs the exact message shown"
-      : "Inspect the full message and complete required acknowledgments first"
+      : "Show the full message and complete required acknowledgments before signing"
   }
 
   private func addSIWEClaims(_ siwe: IOSPersonalSignSIWE) {
@@ -1046,7 +1063,7 @@ private final class IOSPersonalSignViewController: UIViewController {
     case .siweIssuedInFuture:
       return "Warning: the Sign-In with Ethereum claim was issued in the future."
     case .siweMalformed:
-      return "Warning: this looks like Sign-In with Ethereum but is malformed. Do not approve unless you fully understand the raw message."
+      return "Warning: this looks like Sign-In with Ethereum but is malformed. Do not sign unless you fully understand the raw message."
     }
   }
 

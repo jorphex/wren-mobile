@@ -497,8 +497,18 @@ describe("native core boundary", () => {
     assert.match(flow, /WindowManager\.LayoutParams\.FLAG_SECURE/);
     assert.match(flow, /result\.cryptoObject\?\.cipher === cipher/);
     assert.match(flow, /IME_FLAG_NO_PERSONALIZED_LEARNING/);
+    assert.match(flow, /setOnEditorActionListener/);
     assert.match(flow, /isSaveEnabled = false/);
     assert.match(flow, /ScrollView/);
+    assert.match(flow, /setWindowAnimations\(0\)/);
+    assert.match(flow, /onUserCancellation/);
+    assert.match(flow, /pendingSecretInput\?\.let\(::wipeNativeSecret\)/);
+    assert.match(flow, /ColorStateList/);
+    assert.match(flow, /DISABLED_BACKGROUND/);
+    assert.match(flow, /Backup could not be verified/);
+    assert.match(flow, /Your wallet is unchanged/);
+    assert.match(flow, /ACCESSIBLE_RECOVERY_TIMEOUT_MILLIS = 120_000L/);
+    assert.match(flow, /This screen will close in 30 seconds/);
     assert.match(manifest, /android\.permission\.DETECT_SCREEN_CAPTURE/);
     assert.match(module, /recoverableVaultIds/);
     assert.match(module, /parsed\.vaultId !in recoverableVaultIds/);
@@ -557,14 +567,19 @@ describe("native core boundary", () => {
     const androidCoordinator = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidVaultCoordinator.kt",
     );
-    assert.match(androidModule, /const val SIGNING_FLOWS_ENABLED = false/);
+    assert.match(androidModule, /const val PERSONAL_SIGNING_ENABLED = false/);
+    assert.match(androidModule, /const val EIP712_V4_SIGNING_ENABLED = false/);
     assert.match(androidModule, /AsyncFunction\("presentSigningFlowAsync"\)/);
     assert.ok(
-      androidModule.indexOf("if (!SIGNING_FLOWS_ENABLED)") <
+      androidModule.indexOf('"personalSign" -> PERSONAL_SIGNING_ENABLED') <
         androidModule.indexOf("AndroidPersonalSignRequestParser.parse"),
     );
     assert.match(androidModule, /AndroidAdmittedSigner\(/);
     assert.match(androidModule, /!= selectedSigner/);
+    assert.match(
+      androidModule,
+      /vaultSnapshots\.current\(\) === snapshot[\s\S]*snapshot\.selectedSigner/,
+    );
     assert.match(
       androidModule,
       /OnActivityEntersBackground[\s\S]*signingFlow\?\.interruptForLifecycle\(\)/,
@@ -574,7 +589,13 @@ describe("native core boundary", () => {
     assert.match(androidFlow, /WindowManager\.LayoutParams\.FLAG_SECURE/);
     assert.match(androidFlow, /result\.cryptoObject\?\.cipher !== cipher/);
     assert.match(androidFlow, /approvalReady\(\)/);
+    assert.match(androidFlow, /isSignerAdmitted\(\)/);
     assert.match(androidCoordinator, /fun finishPersonalSign\(/);
+    assert.match(androidCoordinator, /finalValidation: \(\) -> Boolean/);
+    assert.match(
+      androidCoordinator,
+      /signEvmDigest\([\s\S]*runCatching\(finalValidation\)/,
+    );
     assert.match(
       androidCoordinator,
       /deriveFromPlaintextCopy\(plaintext, path\)/,
@@ -590,6 +611,10 @@ describe("native core boundary", () => {
       androidCoordinator,
       /matchesAddress\(recoveredAddress!!, expectedAddress\)/,
     );
+    assert.match(
+      androidCoordinator,
+      /recoverEvmAddress\(digest!!, signature!!\)[\s\S]*expiresAt <= System\.currentTimeMillis\(\) \/ 1_000L[\s\S]*AndroidPersonalSignSignaturePolicy\.toRpc/,
+    );
 
     const iosModule = read("modules/wren-vault/ios/WrenVaultModule.swift");
     const iosFlow = read(
@@ -598,13 +623,22 @@ describe("native core boundary", () => {
     const iosCoordinator = read(
       "modules/wren-vault/ios/IOSVaultCoordinator.swift",
     );
-    assert.match(iosModule, /private static let signingFlowsEnabled = false/);
+    assert.match(
+      iosModule,
+      /private static let personalSigningEnabled = false/,
+    );
+    assert.match(
+      iosModule,
+      /private static let eip712V4SigningEnabled = false/,
+    );
     assert.match(iosModule, /AsyncFunction\("presentSigningFlowAsync"\)/);
     assert.ok(
-      iosModule.indexOf("guard Self.signingFlowsEnabled") <
-        iosModule.indexOf("IOSPersonalSignRequest(record: request)"),
+      iosModule.indexOf(
+        'case "personalSign": signingEnabled = Self.personalSigningEnabled',
+      ) < iosModule.indexOf("IOSPersonalSignRequest(record: request)"),
     );
-    assert.match(iosModule, /isLatestSelectedSigner\(/);
+    assert.match(iosModule, /signingAdmission\(/);
+    assert.match(iosModule, /signingAdmissionIsCurrent\(admission\)/);
     assert.match(iosModule, /selectedSigner: snapshot\.selectedSigner/);
     assert.match(
       iosModule,
@@ -613,6 +647,11 @@ describe("native core boundary", () => {
     assert.match(iosFlow, /Set\(record\.keys\) == expectedKeys/);
     assert.match(iosFlow, /maxTTLSeconds: Int64 = 15 \* 60/);
     assert.match(iosFlow, /approvalRequirementsSatisfied/);
+    assert.match(iosFlow, /admissionValidation\(\)/);
+    assert.match(
+      iosFlow,
+      /finalValidation:[\s\S]*admissionValidation\(\)[\s\S]*siweReviewMatchesCurrent/,
+    );
     assert.match(iosFlow, /UIScreen\.capturedDidChangeNotification/);
     assert.match(iosCoordinator, /func personalSign\(/);
     assert.match(
@@ -659,8 +698,8 @@ describe("native core boundary", () => {
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidVaultCoordinator.kt",
     );
     assert.ok(
-      androidModule.indexOf("if (!SIGNING_FLOWS_ENABLED)") <
-        androidModule.indexOf('"eip712V4" ->'),
+      androidModule.indexOf('"eip712V4" -> EIP712_V4_SIGNING_ENABLED') <
+        androidModule.indexOf("AndroidEip712V4RequestParser.parse"),
     );
     assert.match(androidPolicy, /value\.keys != REQUEST_KEYS/);
     assert.match(androidPolicy, /WrenCoreNative\.analyzeEip712V4\(/);
@@ -669,13 +708,21 @@ describe("native core boundary", () => {
     assert.match(androidFlow, /AndroidEip712V4Analyzer\.analyze\(request\)/);
     assert.match(androidFlow, /AndroidEip712V4Analyzer\.same\(/);
     assert.match(androidFlow, /finishEip712V4Sign\(/);
+    assert.match(androidFlow, /isSignerAdmitted\(\)/);
     assert.match(androidFlow, /FLAG_SECURE/);
     assert.match(androidFlow, /hiddenBranches\.isEmpty\(\)/);
     assert.match(androidFlow, /rawDisclosure\?\.addView/);
+    assert.match(androidFlow, /else -> reject\(Failure\.AUTH\)/);
+    assert.match(androidFlow, /humanBranchLabel\(id\)/);
+    assert.match(androidFlow, /if \(remaining > EXPIRY_WARNING_MILLIS\)/);
     assert.match(androidCoordinator, /fun finishEip712V4Sign\(/);
     assert.match(
       androidCoordinator,
       /recoverEvmAddress\(digest, signature!!\)/,
+    );
+    assert.match(
+      androidCoordinator,
+      /recoverEvmAddress\(digest, signature!!\)[\s\S]*AndroidEip712FinalValidationPolicy\.evaluate\([\s\S]*AndroidPersonalSignSignaturePolicy\.toRpc/,
     );
 
     const iosModule = read("modules/wren-vault/ios/WrenVaultModule.swift");
@@ -686,8 +733,9 @@ describe("native core boundary", () => {
       "modules/wren-vault/ios/IOSVaultCoordinator.swift",
     );
     assert.ok(
-      iosModule.indexOf("guard Self.signingFlowsEnabled") <
-        iosModule.indexOf('if kind == "eip712V4"'),
+      iosModule.indexOf(
+        'case "eip712V4": signingEnabled = Self.eip712V4SigningEnabled',
+      ) < iosModule.indexOf('if kind == "eip712V4"'),
     );
     assert.match(iosFlow, /Set\(record\.keys\) == keys/);
     assert.match(iosFlow, /wren_eip712_v4_analyze\(/);
@@ -696,12 +744,17 @@ describe("native core boundary", () => {
     assert.match(iosFlow, /IOSStrictJSONDuplicateKeyScanner\.accepts\(json\)/);
     assert.match(iosFlow, /IOSEIP712V4Analyzer\.analyze\(typedData: typedData/);
     assert.match(iosFlow, /fresh == analysis/);
+    assert.match(iosFlow, /admissionValidation\(\)/);
     assert.match(
       iosFlow,
       /UIApplication\.shared\.applicationState == \.active/,
     );
     assert.match(iosFlow, /!UIScreen\.main\.isCaptured/);
     assert.match(iosFlow, /coordinator\.eip712V4Sign\(/);
+    assert.match(
+      iosFlow,
+      /func setWorking[\s\S]*requesterCheck[\s\S]*permitRiskChecks\.values/,
+    );
     assert.match(iosFlow, /UIScreen\.capturedDidChangeNotification/);
     assert.match(iosFlow, /DispatchQueue\.main\.async \{ \[self\] in/);
     assert.match(iosCoordinator, /func eip712V4Sign\(/);
@@ -821,6 +874,14 @@ describe("native core boundary", () => {
         iosModule.indexOf("IOSNativeTransferRequestParser.parse"),
     );
     assert.match(iosModule, /nativeTransferAdmission\(for: parsed\)/);
+    assert.match(
+      iosModule,
+      /nativeTransferAdmission[\s\S]*requestedAuthority == latestSelectedChainAuthority/,
+    );
+    assert.match(
+      iosModule,
+      /nativeTransferAdmissionIsCurrent[\s\S]*request\.chain\.id == token\.selectedChainAuthority\.chainId[\s\S]*request\.configFingerprint == token\.selectedChainAuthority\.configFingerprint/,
+    );
     assert.match(iosFlow, /Set\(value\.keys\) == rootKeys/);
     assert.match(iosFlow, /wren_native_transfer_analyze\(/);
     assert.match(iosFlow, /bytes\[244\] == 1/);
@@ -1172,6 +1233,29 @@ describe("native core boundary", () => {
     assert.match(flow, /UIApplication\.userDidTakeScreenshotNotification/);
     assert.match(flow, /UIScrollView/);
     assert.match(flow, /isSelectable = false/);
+    assert.match(flow, /IOSSecretMnemonicTextView/);
+    assert.match(flow, /IOSSecretTextField/);
+    assert.match(flow, /if #available\(iOS 17\.0, \*\)/);
+    assert.match(flow, /UIResponderStandardEditActions\.copy/);
+    assert.match(flow, /UIResponderStandardEditActions\.cut/);
+    assert.match(flow, /UIResponderStandardEditActions\.select\(_:\)/);
+    assert.match(flow, /UIResponderStandardEditActions\.selectAll/);
+    assert.match(flow, /input\.isSecureTextEntry = true/);
+    assert.match(
+      flow,
+      /Authentication was cancelled or did not complete\. Try again\./,
+    );
+    assert.match(
+      flow,
+      /authorizeVaultDeletion[\s\S]*isAuthenticationCancellation\(error\)[\s\S]*showInputError\("Authentication was cancelled\. Try again\."\)/,
+    );
+    assert.match(flow, /showBackupVerificationFailure\(\)/);
+    assert.match(flow, /Backup could not be verified/);
+    assert.match(flow, /Your wallet is unchanged\./);
+    assert.match(flow, /UIAccessibility\.isVoiceOverRunning/);
+    assert.match(flow, /This screen will close in 30 seconds\./);
+    assert.match(flow, /accessibilityAnnouncementDelay: TimeInterval = 1/);
+    assert.match(flow, /screenChanged, argument: target/);
     assert.match(coordinator, /let derivationCopy = plaintext\.duplicate\(\)/);
     assert.match(
       coordinator,
@@ -1198,8 +1282,11 @@ describe("native core boundary", () => {
       module,
       /revealPrivateKey[\s\S]*latestAdmittedVaultType\(for: vaultId\) != "private-key"/,
     );
-    assert.match(flow, /Timer\(timeInterval: 60, repeats: false\)/);
+    assert.match(flow, /defaultRecoveryDisplayDuration: TimeInterval = 60/);
+    assert.match(flow, /accessibleRecoveryDisplayDuration: TimeInterval = 120/);
     assert.match(flow, /recoveryTimer\?\.invalidate\(\)/);
+    assert.match(flow, /recoveryWarningTimer\?\.invalidate\(\)/);
+    assert.match(flow, /recoveryDismissalTimer\?\.invalidate\(\)/);
     assert.match(coordinator, /func identifyAndDerive\(/);
     assert.match(
       coordinator,
@@ -1378,6 +1465,10 @@ describe("native core boundary", () => {
       /submitSeedBackupVerification[\s\S]*Authorize backup verification[\s\S]*compareSeedBackup/,
     );
     assert.match(flow, /answerBytes\[index\]\.withUnsafeMutableBytes/);
+    assert.match(
+      flow,
+      /backupVerificationFailures >= 3[\s\S]*showBackupVerificationFailure\(\)/,
+    );
     assert.ok(
       flow.indexOf("markerStore.markVerified") <
         flow.indexOf(

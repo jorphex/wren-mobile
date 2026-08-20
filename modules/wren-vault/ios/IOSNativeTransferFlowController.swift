@@ -773,7 +773,7 @@ final class IOSNativeTransferFlowController: NSObject, @unchecked Sendable {
     workQueue.async { [self] in
       let result = coordinator.nativeTransferSign(
         vaultId: operationRequest.signer.vaultId,
-        authenticationReason: "Authenticate to approve this transfer",
+        authenticationReason: "Authenticate to sign this transfer",
         path: Data((operationRequest.signer.derivationPath ?? "").utf8),
         request: operationRequest,
         reviewedAnalysis: operationAnalysis,
@@ -953,7 +953,7 @@ private final class IOSNativeTransferViewController: UIViewController {
     details.isAccessibilityElement = true; details.isHidden = true
     stack.addArrangedSubview(details); detailsLabel = details
     addField(
-      "Preflight evidence",
+      "Network check (not a guarantee)",
       "RPC simulation reported success for proposed block \(request.simulationBlockNumber.decimal). This is not a guarantee."
     )
     if !review.warnings.isEmpty {
@@ -972,7 +972,7 @@ private final class IOSNativeTransferViewController: UIViewController {
     let separator = UIView(); separator.backgroundColor = UIColor(red: 61.0 / 255.0, green: 73.0 / 255.0, blue: 63.0 / 255.0, alpha: 1)
     separator.heightAnchor.constraint(equalToConstant: 1).isActive = true; stack.addArrangedSubview(separator)
     let reject = makeButton("Reject", filled: false); reject.addTarget(self, action: #selector(reject), for: .touchUpInside); stack.addArrangedSubview(reject)
-    let approve = makeButton("Approve transfer", filled: true); approve.addTarget(self, action: #selector(approve), for: .touchUpInside)
+    let approve = makeButton("Sign transfer", filled: true); approve.addTarget(self, action: #selector(approve), for: .touchUpInside)
     stack.addArrangedSubview(approve); approveButton = approve; updateApproval()
     scheduleExpiry(request.evidenceExpiresAtMs)
     UIAccessibility.post(notification: .screenChanged, argument: stack.arrangedSubviews.first)
@@ -981,7 +981,7 @@ private final class IOSNativeTransferViewController: UIViewController {
   var approvalRequirementsSatisfied: Bool {
     IOSNativeTransferApprovalRequirements(warningAcknowledgements: warningAcknowledged).satisfied
   }
-  func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Acknowledge each warning before approving.") }
+  func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Acknowledge each warning before signing.") }
   func setWorking(_ working: Bool) { approveButton?.isEnabled = !working && approvalRequirementsSatisfied; warningChecks.forEach { $0.isEnabled = !working } }
   func clearRequestUI() { expiryTimer?.invalidate(); expiryTimer = nil; warningAcknowledged.removeAll(); warningChecks.removeAll(); detailsButton = nil; detailsLabel = nil; stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
 
