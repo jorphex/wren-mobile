@@ -249,7 +249,7 @@ const styles = StyleSheet.create({
   quotePositive: { color: wrenColors.success },
   quoteNegative: { color: wrenColors.danger },
   positionValue: {
-    color: wrenColors.textSecondary,
+    color: wrenColors.textMuted,
     flexShrink: 1,
     fontFamily: wrenFonts.monoMedium,
     fontSize: 12,

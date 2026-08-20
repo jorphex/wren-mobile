@@ -27,7 +27,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.doesNotMatch(wallet, /useNativeBalance|useNativeAssetPrice/u);
   assert.match(wallet, /useAssetPortfolioPrices\(visiblePortfolio\)/u);
   assert.doesNotMatch(wallet, /MAX_QUOTED_CUSTOM_TOKENS/u);
-  assert.match(wallet, /MAX_WALLET_ASSET_PREVIEW = 4/u);
+  assert.match(wallet, /MAX_WALLET_ASSET_PREVIEW = 7/u);
   assert.match(
     wallet,
     /\[nativeItem, \.\.\.tokenItems\]\.sort\(compareWalletAssetInventory\)/u,
@@ -41,7 +41,8 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(wallet, /left\.totalUsdMicros \?\? 0n/u);
   assert.match(wallet, /compareNormalizedAmounts/u);
   assert.match(wallet, /left\.assetId\.localeCompare\(right\.assetId\)/u);
-  assert.match(wallet, /`Assets · \+\$\{walletAssetOverflow\}`/u);
+  assert.doesNotMatch(wallet, /walletAssetOverflow|Assets · \+/u);
+  assert.match(wallet, /<Text style=\{styles\.sectionAction\}>Assets<\/Text>/u);
   assert.match(
     wallet,
     /accessibilityLabel=\{`View all \$\{walletAssetInventory\.length\} assets`\}/u,
@@ -78,20 +79,45 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.doesNotMatch(wallet, /accounts\[0\]|secretAccounts\[0\]/u);
   assert.match(wallet, /accountSheetLabels\[account\.id\]/u);
   assert.match(wallet, /totals\[kind\] > 1/u);
-  assert.match(wallet, /totalBalanceHeadingSpacer/u);
+  assert.doesNotMatch(wallet, /totalBalanceHeadingSpacer/u);
+  assert.match(wallet, />TOTAL BALANCE<\/Text>/u);
   assert.doesNotMatch(wallet, /totalBalanceVisibilityButton/u);
   assert.match(wallet, /hitSlop=\{12\}/u);
   assert.match(wallet, /maxFontSizeMultiplier=\{1\.4\}/u);
+  assert.match(wallet, /adjustsFontSizeToFit/u);
   assert.match(
     wallet,
-    /totalBalance: \{[\s\S]*?gap: wrenSpace\[1\][\s\S]*?marginTop: wrenSpace\[1\]/u,
+    /totalBalance: \{[\s\S]*?marginTop: wrenSpace\[4\][\s\S]*?minHeight: 60/u,
+  );
+  assert.match(
+    wallet,
+    /totalBalanceValue: \{[\s\S]*?fontFamily: wrenFonts\.monoRegular[\s\S]*?fontSize: 28/u,
   );
   assert.doesNotMatch(wallet, /marginTop: -16/u);
   assert.match(
     wallet,
-    /quickActions: \{[\s\S]*?minHeight: 64[\s\S]*?quickActionsLarge: \{ flexWrap: "wrap" \}[\s\S]*?quickAction: \{[\s\S]*?gap: wrenSpace\[1\][\s\S]*?minHeight: 64/u,
+    /quickActions: \{[\s\S]*?marginTop: wrenSpace\[4\][\s\S]*?minHeight: 58[\s\S]*?quickActionsLarge: \{ flexWrap: "wrap" \}[\s\S]*?quickAction: \{[\s\S]*?gap: wrenSpace\[2\][\s\S]*?minHeight: 58/u,
   );
-  assert.match(wallet, /name=\{icon\} size=\{20\}/u);
+  assert.match(wallet, /name=\{icon\} size=\{24\}/u);
+  assert.match(
+    wallet,
+    /accountName: \{[\s\S]*?color: wrenColors\.textSecondary[\s\S]*?fontFamily: wrenFonts\.uiMedium[\s\S]*?fontSize: 15/u,
+  );
+  assert.match(
+    wallet,
+    /networkPill: \{[\s\S]*?minHeight: 48[\s\S]*?paddingHorizontal: wrenSpace\[2\]/u,
+  );
+  assert.doesNotMatch(
+    wallet.slice(
+      wallet.indexOf("networkPill: {"),
+      wallet.indexOf("networkPillContent: {"),
+    ),
+    /borderWidth/u,
+  );
+  assert.match(
+    wallet,
+    /assetFiatValue: \{[\s\S]*?color: wrenColors\.textMuted/u,
+  );
   assert.match(layout, /useSafeAreaInsets/u);
   assert.match(layout, /largeText \? 72 \+ insets\.bottom : 56/u);
   assert.match(layout, /largeText \? insets\.bottom \+ 4 : 4/u);

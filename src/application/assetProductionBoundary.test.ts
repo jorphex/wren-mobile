@@ -46,6 +46,15 @@ describe("Assets production boundary", () => {
     assert.match(row, /styles\.amountSymbol/u);
     assert.match(row, /width: "100%"/);
     assert.match(row, /accessibilityRole="button"/);
+    assert.match(row, /amount: \{[\s\S]*?color: wrenColors\.textPrimary/u);
+    assert.match(
+      row,
+      /amountSymbol: \{[\s\S]*?color: wrenColors\.textSecondary/u,
+    );
+    assert.match(row, /quoteText: \{[\s\S]*?color: wrenColors\.textMuted/u);
+    assert.match(row, /positionValue: \{[\s\S]*?color: wrenColors\.textMuted/u);
+    assert.match(row, /quotePositive: \{ color: wrenColors\.success \}/u);
+    assert.match(row, /quoteNegative: \{ color: wrenColors\.danger \}/u);
   });
 
   test("uses grouped four-decimal presentation rather than raw token precision", () => {

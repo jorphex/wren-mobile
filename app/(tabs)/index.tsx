@@ -87,7 +87,7 @@ const emptyAccountsImage =
 const EMPTY_PORTFOLIO_TOKENS = Object.freeze(
   [],
 ) as AssetPortfolioSnapshot["tokens"];
-const MAX_WALLET_ASSET_PREVIEW = 4;
+const MAX_WALLET_ASSET_PREVIEW = 7;
 
 type WalletAssetInventoryItem =
   | Readonly<{
@@ -623,10 +623,6 @@ export default function HomeScreen() {
     0,
     MAX_WALLET_ASSET_PREVIEW,
   );
-  const walletAssetOverflow = Math.max(
-    0,
-    walletAssetInventory.length - walletAssetPreview.length,
-  );
   const portfolioTotalUsdMicros = useMemo(() => {
     if (!nativeBalanceSnapshot) {
       return undefined;
@@ -972,12 +968,7 @@ export default function HomeScreen() {
                       fontScale >= 1.4 && styles.totalBalanceHeadingLarge,
                     ]}
                   >
-                    <View
-                      accessibilityElementsHidden
-                      importantForAccessibility="no-hide-descendants"
-                      style={styles.totalBalanceHeadingSpacer}
-                    />
-                    <Text style={styles.totalBalanceLabel}>Total balance</Text>
+                    <Text style={styles.totalBalanceLabel}>TOTAL BALANCE</Text>
                     <Pressable
                       accessibilityHint={
                         balancesVisible
@@ -1021,7 +1012,10 @@ export default function HomeScreen() {
                     ]}
                   >
                     <Text
+                      adjustsFontSizeToFit
                       maxFontSizeMultiplier={1.4}
+                      minimumFontScale={0.75}
+                      numberOfLines={1}
                       style={[
                         styles.totalBalanceValue,
                         nativeBalancePhase === "error" &&
@@ -1096,11 +1090,7 @@ export default function HomeScreen() {
                           pressed && styles.rowPressed,
                         ]}
                       >
-                        <Text style={styles.sectionAction}>
-                          {walletAssetOverflow > 0
-                            ? `Assets · +${walletAssetOverflow}`
-                            : "Assets"}
-                        </Text>
+                        <Text style={styles.sectionAction}>Assets</Text>
                       </Pressable>
                     </Link>
                   </View>
@@ -1673,7 +1663,7 @@ const QuickAction = forwardRef<
       ]}
     >
       <View style={styles.quickActionIcon}>
-        <WrenIcon color={wrenColors.gold} name={icon} size={20} />
+        <WrenIcon color={wrenColors.gold} name={icon} size={24} />
       </View>
       <Text style={styles.quickActionLabel}>{label}</Text>
     </Pressable>
@@ -1922,7 +1912,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[3],
-    minHeight: 56,
+    minHeight: 48,
   },
   headerSpacer: { flex: 1 },
   headerActions: {
@@ -1933,10 +1923,8 @@ const styles = StyleSheet.create({
   },
   networkPill: {
     backgroundColor: "transparent",
-    borderColor: wrenColors.borderSubtle,
     borderRadius: wrenRadii.sm,
-    borderWidth: 1,
-    height: 40,
+    minHeight: 48,
     justifyContent: "center",
     maxWidth: 118,
     paddingHorizontal: wrenSpace[2],
@@ -1955,7 +1943,8 @@ const styles = StyleSheet.create({
     color: wrenColors.textSecondary,
     flexShrink: 1,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
+    fontSize: 14,
+    lineHeight: 19,
   },
   visibilityButton: {
     alignItems: "center",
@@ -1977,7 +1966,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     gap: wrenSpace[2],
-    minHeight: 56,
+    minHeight: 48,
     minWidth: 0,
     paddingRight: wrenSpace[1],
   },
@@ -1985,22 +1974,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
     borderRadius: wrenRadii.sm,
-    height: 32,
+    height: 28,
     justifyContent: "center",
-    width: 32,
+    width: 28,
   },
   accountIdentity: { flex: 1, minWidth: 0 },
   accountName: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiHeadingSemibold,
-    fontSize: 20,
-    lineHeight: 25,
+    color: wrenColors.textSecondary,
+    fontFamily: wrenFonts.uiMedium,
+    fontSize: 15,
+    lineHeight: 20,
   },
   accountAddress: {
     color: wrenColors.textMuted,
     flexShrink: 1,
     fontFamily: wrenFonts.monoRegular,
-    fontSize: 12,
+    fontSize: 11,
+    lineHeight: 16,
   },
   accountAddressAction: {
     alignItems: "center",
@@ -2013,33 +2003,32 @@ const styles = StyleSheet.create({
   addressPressed: { opacity: 0.58 },
   totalBalance: {
     alignItems: "center",
-    gap: wrenSpace[1],
-    marginTop: wrenSpace[1],
-    minHeight: 70,
+    gap: 2,
+    marginTop: wrenSpace[4],
+    minHeight: 60,
   },
   totalBalanceHeading: {
     alignItems: "center",
     flexDirection: "row",
+    gap: wrenSpace[2],
     height: 24,
     justifyContent: "center",
-    width: 220,
   },
-  totalBalanceHeadingLarge: { maxWidth: "100%", width: 300 },
-  totalBalanceHeadingSpacer: { height: 24, width: 24 },
+  totalBalanceHeadingLarge: { maxWidth: "100%" },
   totalBalanceLabel: {
     color: wrenColors.textMuted,
-    flex: 1,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 12,
+    fontFamily: wrenFonts.monoMedium,
+    fontSize: 11,
+    letterSpacing: 1.5,
     lineHeight: 16,
     textAlign: "center",
   },
   totalBalanceValue: {
     color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.monoMedium,
-    fontSize: 34,
-    letterSpacing: -1.2,
-    lineHeight: 44,
+    fontFamily: wrenFonts.monoRegular,
+    fontSize: 28,
+    letterSpacing: -0.7,
+    lineHeight: 36,
     textAlign: "center",
   },
   totalBalanceValueButton: {
@@ -2054,17 +2043,17 @@ const styles = StyleSheet.create({
   quickActions: {
     flexDirection: "row",
     gap: wrenSpace[2],
-    marginTop: wrenSpace[2],
-    minHeight: 64,
+    marginTop: wrenSpace[4],
+    minHeight: 58,
   },
   quickActionsLarge: { flexWrap: "wrap" },
   quickAction: {
     alignItems: "center",
     borderRadius: wrenRadii.sm,
     flex: 1,
-    gap: wrenSpace[1],
+    gap: wrenSpace[2],
     justifyContent: "center",
-    minHeight: 64,
+    minHeight: 58,
     minWidth: 0,
   },
   quickActionWide: { flexBasis: "46%" },
@@ -2075,15 +2064,15 @@ const styles = StyleSheet.create({
   },
   quickActionIcon: {
     alignItems: "center",
-    height: 22,
+    height: 24,
     justifyContent: "center",
-    width: 22,
+    width: 24,
   },
   quickActionLabel: {
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
   balanceError: { color: wrenColors.danger, fontSize: 16, letterSpacing: 0 },
   sendButton: {
@@ -2181,9 +2170,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   sectionHeading: {
-    color: wrenColors.textTertiary,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiHeadingSemibold,
+    fontSize: 18,
+    lineHeight: 24,
   },
   balanceModule: { marginTop: wrenSpace[4] },
   sectionHeader: {
@@ -2295,7 +2285,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   assetFiatValue: {
-    color: wrenColors.textSecondary,
+    color: wrenColors.textMuted,
     fontFamily: wrenFonts.monoMedium,
     fontSize: 12,
     lineHeight: 16,
