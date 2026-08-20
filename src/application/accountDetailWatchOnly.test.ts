@@ -31,3 +31,44 @@ test("account detail copies the full address with an accessible bounded confirma
   assert.match(detail, /clearTimeout\(copyFeedbackTimer\.current\)/u);
   assert.match(button, /minHeight: wrenTargets\.action/u);
 });
+
+test("account detail renders only first-hop configured-RPC EIP-7702 awareness", () => {
+  assert.match(
+    detail,
+    /useEip7702Awareness\(database, detail\?\.account\.id\)/u,
+  );
+  assert.match(detail, /No EIP-7702 delegation observed\./u);
+  assert.match(detail, /Wren does not follow further delegations\./u);
+  assert.match(detail, /This can also be a precompile\./u);
+  assert.match(
+    detail,
+    /accessibilityRole="header" style=\{styles\.sectionTitle\}/u,
+  );
+  assert.match(detail, /name="alert"/u);
+  assert.match(
+    detail,
+    /Another contract&apos;s code runs when this account is used\. Its\s+address is shown below\./u,
+  );
+  assert.match(
+    detail,
+    /Delegated code can change how this account behaves\. Review it before\s+signing\./u,
+  );
+  assert.match(detail, /Configured RPC · eth_getCode/u);
+  assert.match(
+    detail,
+    /label=\{copied \? "Delegate address copied" : "Copy first delegate"\}/u,
+  );
+  assert.match(detail, /Clipboard\.setStringAsync\(observation\.delegate\)/u);
+  assert.match(
+    detail,
+    /AccessibilityInfo\.announceForAccessibility\("Delegate address copied"\)/u,
+  );
+  assert.doesNotMatch(
+    detail,
+    /Revoke delegation|revokeEip7702|Delegation removed/u,
+  );
+  assert.match(
+    detail,
+    /signerWarning: \{ \.\.\.wrenTextStyles\.small, color: wrenColors\.warning \}/u,
+  );
+});

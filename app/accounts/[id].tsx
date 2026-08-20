@@ -25,7 +25,10 @@ import {
 } from "../../src/adapters/sqlite/accountProfiles";
 import { removeWatchAccount } from "../../src/application/watchAccountRemoval";
 import { createWatchAccountRemovalDependencies } from "../../src/application/watchAccountRemovalRuntime.native";
+import { useEip7702Awareness } from "../../src/application/useEip7702Awareness";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
+import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -51,6 +54,7 @@ export default function AccountDetailScreen() {
   const navigation = useNavigation();
   const router = useRouter();
   const removalAlert = useSingleAction();
+  const delegationCopyAction = useSingleAction();
   const navigateOnce = useSingleNavigation();
   const dependencies = useMemo<AccountRemovalDependencies>(
     () => createProductionAccountRemovalDependencies(database),
@@ -66,6 +70,7 @@ export default function AccountDetailScreen() {
   const [labelDraft, setLabelDraft] = useState("");
   const [savingLabel, setSavingLabel] = useState(false);
   const [addressCopied, setAddressCopied] = useState(false);
+  const [delegateCopied, setDelegateCopied] = useState(false);
   const [error, setError] = useState<string>();
   const mounted = useRef(false);
   const generation = useRef(0);
@@ -74,6 +79,7 @@ export default function AccountDetailScreen() {
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  const awareness = useEip7702Awareness(database, detail?.account.id);
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
@@ -124,11 +130,13 @@ export default function AccountDetailScreen() {
     useCallback(() => {
       mounted.current = true;
       setAddressCopied(false);
+      setDelegateCopied(false);
       void load();
       return () => {
         mounted.current = false;
         generation.current += 1;
         copyGeneration.current += 1;
+        setDelegateCopied(false);
         if (copyFeedbackTimer.current) {
           clearTimeout(copyFeedbackTimer.current);
           copyFeedbackTimer.current = undefined;
@@ -213,6 +221,7 @@ export default function AccountDetailScreen() {
       copyGeneration.current += 1;
       const current = copyGeneration.current;
       if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+      setDelegateCopied(false);
       setAddressCopied(true);
       AccessibilityInfo.announceForAccessibility("Address copied");
       copyFeedbackTimer.current = setTimeout(() => {
@@ -225,6 +234,33 @@ export default function AccountDetailScreen() {
         );
       }
     }
+  };
+
+  const copyDelegate = () => {
+    if (awareness.phase !== "ready") return;
+    const observation = awareness.observation;
+    if (observation.status === "none") return;
+    delegationCopyAction.run(async () => {
+      try {
+        await Clipboard.setStringAsync(observation.delegate);
+        if (!mounted.current) return;
+        copyGeneration.current += 1;
+        const current = copyGeneration.current;
+        if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+        setAddressCopied(false);
+        setDelegateCopied(true);
+        AccessibilityInfo.announceForAccessibility("Delegate address copied");
+        copyFeedbackTimer.current = setTimeout(() => {
+          if (copyGeneration.current === current) setDelegateCopied(false);
+        }, 1_800);
+      } catch {
+        if (mounted.current) {
+          AccessibilityInfo.announceForAccessibility(
+            "Delegate address could not be copied",
+          );
+        }
+      }
+    });
   };
 
   const confirmRemoval = () => {
@@ -345,6 +381,12 @@ export default function AccountDetailScreen() {
               />
             ) : null}
           </View>
+          <Eip7702AwarenessFacts
+            account={detail.account}
+            copied={delegateCopied}
+            onCopyDelegate={copyDelegate}
+            state={awareness}
+          />
           {detail.account.type === "watch" ? (
             <View style={styles.watchOnlyControls}>
               <Text style={styles.note}>
@@ -398,6 +440,99 @@ export default function AccountDetailScreen() {
   );
 }
 
+function Eip7702AwarenessFacts({
+  account,
+  copied,
+  onCopyDelegate,
+  state,
+}: {
+  readonly account: Account;
+  readonly copied: boolean;
+  readonly onCopyDelegate: () => void;
+  readonly state: ReturnType<typeof useEip7702Awareness>;
+}) {
+  if (state.phase !== "ready") {
+    if (state.phase === "private") return null;
+    return (
+      <View style={[styles.awareness, styles.awarenessNeutral]}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>
+          EIP-7702 delegation
+        </Text>
+        <Text style={styles.note}>
+          {state.phase === "loading"
+            ? "Checking the selected Home network…"
+            : "Delegation check unavailable. No delegation status is shown."}
+        </Text>
+      </View>
+    );
+  }
+
+  const { observation } = state;
+  if (observation.status === "none") {
+    return (
+      <View style={[styles.awareness, styles.awarenessNeutral]}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>
+          EIP-7702 delegation
+        </Text>
+        <Text style={styles.note}>No EIP-7702 delegation observed.</Text>
+        <Fact label="Network" value={observation.chainName} />
+        <WrenEvidenceText trust="configured-rpc">
+          Configured RPC · eth_getCode
+        </WrenEvidenceText>
+      </View>
+    );
+  }
+
+  const detail =
+    observation.status === "nested"
+      ? "The first delegate also has a delegation marker. Wren does not follow further delegations."
+      : observation.status === "empty-delegate-code"
+        ? "The configured RPC returned empty code for this delegate. This can also be a precompile."
+        : "Calls to this account run the delegate's code in this account's context.";
+  return (
+    <View style={styles.awareness}>
+      <Text accessibilityRole="header" style={styles.sectionTitle}>
+        EIP-7702 delegation
+      </Text>
+      <View style={styles.awarenessAlert}>
+        <WrenIcon
+          accessibilityElementsHidden
+          color={wrenColors.warning}
+          name="alert"
+          size={18}
+        />
+        <Text accessibilityRole="alert" style={styles.awarenessWarning}>
+          Another contract&apos;s code runs when this account is used. Its
+          address is shown below.
+        </Text>
+      </View>
+      <Text style={styles.note}>{detail}</Text>
+      <Fact label="Network" value={observation.chainName} />
+      <View style={styles.fact}>
+        <Text style={styles.label}>First delegate</Text>
+        <Text selectable style={styles.mono}>
+          {observation.delegate}
+        </Text>
+        <WrenButton
+          accessibilityHint="Copies the full first delegate address"
+          label={copied ? "Delegate address copied" : "Copy first delegate"}
+          onPress={onCopyDelegate}
+          variant="secondary"
+        />
+      </View>
+      {account.type !== "watch" ? (
+        <Text style={styles.signerWarning}>
+          Delegated code can change how this account behaves. Review it before
+          signing.
+        </Text>
+      ) : null}
+      <WrenEvidenceText trust="configured-rpc">
+        Configured RPC · eth_getCode
+      </WrenEvidenceText>
+    </View>
+  );
+}
+
 function Fact({
   label,
   mono = false,
@@ -419,6 +554,14 @@ function Fact({
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[5] },
+  awareness: {
+    backgroundColor: wrenColors.warningSoft,
+    borderColor: wrenColors.borderSubtle,
+    borderWidth: 1,
+    gap: wrenSpace[3],
+    padding: wrenSpace[4],
+  },
+  awarenessNeutral: { backgroundColor: wrenColors.card },
   facts: { gap: wrenSpace[4] },
   watchOnlyControls: { gap: wrenSpace[3] },
   fact: {
@@ -428,5 +571,17 @@ const styles = StyleSheet.create({
   value: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
   mono: { ...wrenTextStyles.mono, color: wrenColors.textPrimary },
   note: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
+  sectionTitle: { ...wrenTextStyles.small, color: wrenColors.textPrimary },
+  awarenessAlert: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: wrenSpace[2],
+  },
+  awarenessWarning: {
+    ...wrenTextStyles.small,
+    color: wrenColors.warning,
+    flex: 1,
+  },
+  signerWarning: { ...wrenTextStyles.small, color: wrenColors.warning },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });
