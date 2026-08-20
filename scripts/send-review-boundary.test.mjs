@@ -27,7 +27,7 @@ test("keeps transfer execution production-wired and native-gated", () => {
     sendRoute,
     /Native signing is gated for this build or[\s\S]*device/,
   );
-  assert.match(sendRoute, /label="Continue to secure review"/);
+  assert.match(sendRoute, /label="Continue to native review"/);
   assert.match(sendRoute, /disabled=\{!canExecute\}/);
   assert.match(sendRoute, /evidenceStale[\s\S]*!vault\.status\.canSign/);
   assert.match(executionRuntime, /executeNativeTransfer\(/);

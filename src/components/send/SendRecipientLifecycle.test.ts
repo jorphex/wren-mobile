@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const sendRoute = fileURLToPath(
+  new URL("../../../app/send/index.tsx", import.meta.url),
+);
+
+test("recipient scanner rejects callbacks from a closing or inactive generation", async () => {
+  const source = await readFile(sendRoute, "utf8");
+  const close = source.slice(
+    source.indexOf("const closeScanner"),
+    source.indexOf("const openScanner"),
+  );
+  assert.match(close, /scanGeneration\.current \+= 1;/u);
+  assert.match(close, /scanConsumed\.current = true;/u);
+  const receive = source.slice(
+    source.indexOf("const processScan"),
+    source.indexOf("if \(publicError\)"),
+  );
+  assert.match(receive, /generation !== scanGeneration\.current/u);
+  assert.match(receive, /!scanOpen/u);
+  assert.match(receive, /!focused\.current/u);
+  assert.match(receive, /AppState\.currentState !== "active"/u);
+  assert.match(source, /processScan\(result\.data, renderedScanGeneration\)/u);
+});
+
+test("token-unavailable routes start no native balance read", async () => {
+  const source = await readFile(sendRoute, "utf8");
+  assert.match(
+    source,
+    /useNativeBalance\([\s\S]*Boolean\(publicState\) && routeAsset\.kind === "native",[\s\S]*\);/u,
+  );
+});
+
+test("recipient scanner restores accessibility focus to its launcher", async () => {
+  const source = await readFile(sendRoute, "utf8");
+  assert.match(source, /ref=\{scannerActionRef\}/u);
+  assert.match(
+    source,
+    /if \(props\.scannerOpen\)[\s\S]*scannerWasOpen\.current = true/u,
+  );
+  assert.match(
+    source,
+    /findNodeHandle\(scannerActionRef\.current\)[\s\S]*AccessibilityInfo\.setAccessibilityFocus/u,
+  );
+});

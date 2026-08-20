@@ -3,6 +3,7 @@ import { describe, test } from "node:test";
 
 import { createContact } from "../domain/contact";
 import {
+  classifyManualRecipientInput,
   revalidateSendRecipient,
   resolveSendRecipient,
   SendRecipientError,
@@ -17,6 +18,16 @@ const alice = createContact({
 });
 
 describe("Send recipient selection", () => {
+  test("does not allow malformed 0x input to fall back to ENS", () => {
+    assert.deepEqual(classifyManualRecipientInput("0xnot-an-address.eth"), {
+      kind: "invalid",
+      reason: "invalid-address",
+    });
+    assert.deepEqual(classifyManualRecipientInput("vitalik.eth"), {
+      kind: "ens",
+      name: "vitalik.eth",
+    });
+  });
   test("resolves an exact contact ID with explicitly unverified provenance", () => {
     const recipient = resolveSendRecipient(
       { kind: "contact", contactId: alice.id },

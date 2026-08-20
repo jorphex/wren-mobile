@@ -1,4 +1,6 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import type { BarcodeScanningResult } from "expo-camera";
+import * as Clipboard from "expo-clipboard";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
   forwardRef,
@@ -41,6 +43,10 @@ import {
   NativeTransferPreflightAuthorityError,
 } from "../../src/application/nativeTransferPreflight";
 import {
+  buildNativeMax,
+  revalidateNativeMaxForPreflight,
+} from "../../src/application/nativeMax";
+import {
   cancelProductionTransactionExecution,
   executeAndSubmitNativeTransfer,
 } from "../../src/application/transactionExecutionRuntime.native";
@@ -49,6 +55,7 @@ import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenCameraScanner } from "../../src/components/WrenCameraScanner";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -58,14 +65,30 @@ import { formatBaseUnits } from "../../src/domain/balance";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import type { Contact } from "../../src/domain/contact";
 import type { NativeTransferPreflight } from "../../src/domain/nativeTransferPreflight";
+import type { NativeMaxQuote } from "../../src/domain/nativeMaxQuote";
 import {
   parseNativeSendAmount,
   type NativeSendReview,
 } from "../../src/domain/send";
 import {
+  classifyManualRecipientInput,
   resolveSendRecipient,
   type ResolvedSendRecipient,
 } from "../../src/application/sendRecipient";
+import {
+  createEnsResolutionController,
+  reResolveEnsObservation,
+  resolveEnsName,
+  type EnsResolutionObservation,
+} from "../../src/application/ensResolution";
+import {
+  matchAddressQrChain,
+  parseAddressQr,
+  type AddressQrChainMatch,
+  type ParsedAddressQr,
+} from "../../src/domain/addressQr";
+import { addressQrRejectionCopy } from "../../src/components/send/addressScanCopy";
+import { networkPresentationName } from "../../src/design/networkPresentation";
 import {
   useWrenReducedMotion,
   wrenColors,
@@ -91,8 +114,14 @@ interface TransferOutcomeState {
 interface PublicState {
   readonly signer: SecretAccount;
   readonly chain: EvmChainConfig;
+  /** Configured names make scanned chain mismatches understandable without CAIP IDs. */
+  readonly chains: readonly EvmChainConfig[];
   readonly contacts: readonly Contact[];
 }
+
+type ManualRecipientProvenance = "manual" | "scanned" | "ens";
+type RecipientStatus = "empty" | "typing" | "resolving" | "resolved" | "error";
+type RecipientError = "invalid" | "ens-no-record" | "ens-unavailable";
 
 function amountText(
   value: bigint,
@@ -103,6 +132,26 @@ function amountText(
 
 function dateText(value: number): string {
   return new Date(value).toLocaleString();
+}
+
+function sameRecipient(
+  left: ResolvedSendRecipient,
+  right: ResolvedSendRecipient,
+): boolean {
+  return (
+    left.kind === right.kind &&
+    left.address === right.address &&
+    (left.kind !== "contact" ||
+      (right.kind === "contact" &&
+        left.contactId === right.contactId &&
+        left.contactUpdatedAt === right.contactUpdatedAt))
+  );
+}
+
+function ensFailureKind(error: unknown): RecipientError {
+  return error instanceof Error && error.message === "ENS name has no address"
+    ? "ens-no-record"
+    : "ens-unavailable";
 }
 
 function safeFailure(error: unknown, preflight = false): string {
@@ -140,20 +189,45 @@ function riskText(risk: NativeTransferPreflight["risks"][number]): string {
 export default function SendScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    asset?: string | string[];
+    chainId?: string | string[];
+    contractAddress?: string | string[];
+  }>();
   const navigateOnce = useSingleNavigation();
   const contactPickerFlight = useSingleAction();
+  const scanFlight = useSingleAction();
   const [publicState, setPublicState] = useState<PublicState>();
   const [publicError, setPublicError] = useState<string>();
   const [manualAddress, setManualAddress] = useState("");
+  const [manualRecipientProvenance, setManualRecipientProvenance] =
+    useState<ManualRecipientProvenance>("manual");
+  const [ensObservation, setEnsObservation] =
+    useState<EnsResolutionObservation>();
+  const [recipientStatus, setRecipientStatus] =
+    useState<RecipientStatus>("empty");
+  const [recipientError, setRecipientError] = useState<RecipientError>();
+  const [ensResolutionRevision, setEnsResolutionRevision] = useState(0);
   const [contactId, setContactId] = useState<string>();
   const [amountDecimal, setAmountDecimal] = useState("");
   const [contactPickerOpen, setContactPickerOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scannedMismatch, setScannedMismatch] = useState<
+    Extract<AddressQrChainMatch, { kind: "chain-mismatch" }> | undefined
+  >(undefined);
+  const [scanError, setScanError] = useState<string>();
+  const [scannedFormat, setScannedFormat] =
+    useState<ParsedAddressQr["format"]>();
+  const [copyFeedback, setCopyFeedback] = useState(false);
   const [stage, setStage] = useState<Stage>("new");
   const [reviewRequest, setReviewRequest] = useState<NativeSendReviewRequest>();
   const [review, setReview] = useState<NativeSendReview>();
+  const [reviewRecipientProvenance, setReviewRecipientProvenance] =
+    useState<string>();
   const [preflight, setPreflight] = useState<NativeTransferPreflight>();
+  const [maxQuote, setMaxQuote] = useState<NativeMaxQuote>();
   const [loading, setLoading] = useState<
-    "review" | "preflight" | "execution"
+    "max" | "review" | "preflight" | "execution"
   >();
   const [message, setMessage] = useState<SendMessage>();
   const [executionOutcome, setExecutionOutcome] =
@@ -162,10 +236,82 @@ export default function SendScreen() {
   const loadGeneration = useRef(0);
   const requestGeneration = useRef(0);
   const activeRouter = useRef<RpcRouter | undefined>(undefined);
+  const ensRevalidationAbort = useRef<AbortController | undefined>(undefined);
+  const maxAmountDerived = useRef(false);
   const executionAbort = useRef<AbortController | undefined>(undefined);
   const focused = useRef(false);
+  const [isFocused, setIsFocused] = useState(false);
+  const scanConsumed = useRef(false);
+  const scanGeneration = useRef(0);
+  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const stageHeading = useRef<Text>(null);
   const vault = useVaultLifecycle(database);
+  const ensController = useMemo(() => createEnsResolutionController(), []);
+
+  const routeAsset = useMemo(() => {
+    const one = (value: string | string[] | undefined) =>
+      typeof value === "string" ? value : undefined;
+    const asset = one(params.asset);
+    const chainId = one(params.chainId);
+    const contractAddress = one(params.contractAddress);
+    if (
+      asset === undefined &&
+      chainId === undefined &&
+      contractAddress === undefined
+    ) {
+      return Object.freeze({ kind: "native" as const });
+    }
+    if (
+      asset !== "erc20" ||
+      !chainId ||
+      chainId.length > 85 ||
+      !contractAddress ||
+      contractAddress.length !== 42
+    ) {
+      return Object.freeze({ kind: "invalid" as const });
+    }
+    return Object.freeze({ kind: "erc20" as const, chainId, contractAddress });
+  }, [params.asset, params.chainId, params.contractAddress]);
+
+  useEffect(() => () => ensController.dispose(), [ensController]);
+
+  useEffect(
+    () => () => {
+      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    ensController.withdraw();
+    if (!publicState || contactId) return;
+    const input = classifyManualRecipientInput(manualAddress);
+    if (input.kind !== "ens") return;
+    ensController.schedule<EnsResolutionObservation>({
+      candidate: input.name,
+      onRejected: (error) => {
+        setEnsObservation(undefined);
+        setRecipientError(ensFailureKind(error));
+        setRecipientStatus("error");
+      },
+      onResolved: (observation) => {
+        setEnsObservation(observation);
+        setManualRecipientProvenance("ens");
+        setRecipientStatus("resolved");
+      },
+      resolve: (candidate, signal) =>
+        resolveEnsName(database, candidate, signal),
+    });
+  }, [
+    contactId,
+    database,
+    ensController,
+    ensResolutionRevision,
+    manualAddress,
+    publicState,
+  ]);
 
   const selectedSigner = publicState?.signer;
   const selectedContact = useMemo(
@@ -175,13 +321,15 @@ export default function SendScreen() {
   const nativeBalance = useNativeBalance(
     selectedSigner,
     publicState?.chain,
-    Boolean(publicState),
+    Boolean(publicState) && routeAsset.kind === "native",
   );
 
   const cancelRequests = useCallback(() => {
     requestGeneration.current += 1;
     activeRouter.current?.cancelPending();
     activeRouter.current = undefined;
+    ensRevalidationAbort.current?.abort();
+    ensRevalidationAbort.current = undefined;
     const activeExecution = executionAbort.current;
     executionAbort.current = undefined;
     activeExecution?.abort();
@@ -191,16 +339,26 @@ export default function SendScreen() {
     setLoading(undefined);
   }, []);
 
+  const clearMaxAmount = useCallback(() => {
+    setMaxQuote(undefined);
+    if (maxAmountDerived.current) {
+      maxAmountDerived.current = false;
+      setAmountDecimal("");
+    }
+  }, []);
+
   const invalidateReview = useCallback(() => {
     cancelRequests();
     setStage("new");
     setReviewRequest(undefined);
     setReview(undefined);
+    setReviewRecipientProvenance(undefined);
     setPreflight(undefined);
+    clearMaxAmount();
     setExecutionOutcome(undefined);
     setEvidenceStale(false);
     setMessage(undefined);
-  }, [cancelRequests]);
+  }, [cancelRequests, clearMaxAmount]);
 
   const loadPublicData = useCallback(async () => {
     const generation = ++loadGeneration.current;
@@ -219,6 +377,7 @@ export default function SendScreen() {
         captured = Object.freeze({
           signer: selected,
           chain: registry.selected,
+          chains: registry.chains,
           contacts,
         });
       });
@@ -257,6 +416,25 @@ export default function SendScreen() {
     setContactPickerOpen(false);
   }, [contactPickerFlight]);
 
+  const closeScanner = useCallback(() => {
+    scanFlight.release();
+    scanGeneration.current += 1;
+    scanConsumed.current = true;
+    setScanOpen(false);
+    setScannedMismatch(undefined);
+    setScanError(undefined);
+  }, [scanFlight]);
+
+  const openScanner = useCallback(() => {
+    scanFlight.run(() => {
+      scanGeneration.current += 1;
+      scanConsumed.current = false;
+      setScannedMismatch(undefined);
+      setScanError(undefined);
+      setScanOpen(true);
+    });
+  }, [scanFlight]);
+
   const openContactPicker = useCallback(
     () =>
       contactPickerFlight.run(() => {
@@ -268,6 +446,7 @@ export default function SendScreen() {
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      setIsFocused(true);
       invalidateReview();
       setPublicState(undefined);
       const subscription = AppState.addEventListener("change", (nextState) => {
@@ -275,6 +454,7 @@ export default function SendScreen() {
           loadGeneration.current += 1;
           invalidateReview();
           closeContactPicker();
+          closeScanner();
           setPublicState(undefined);
         } else if (focused.current) {
           invalidateReview();
@@ -294,6 +474,7 @@ export default function SendScreen() {
       if (AppState.currentState === "active") void loadPublicData();
       return () => {
         focused.current = false;
+        setIsFocused(false);
         subscription.remove();
         unsubscribeAccount();
         unsubscribeChain();
@@ -302,7 +483,7 @@ export default function SendScreen() {
         invalidateReview();
         setPublicState(undefined);
       };
-    }, [closeContactPicker, invalidateReview, loadPublicData]),
+    }, [closeContactPicker, closeScanner, invalidateReview, loadPublicData]),
   );
 
   useEffect(() => {
@@ -316,6 +497,31 @@ export default function SendScreen() {
     if (delay === 0) expire();
     return () => clearTimeout(timer);
   }, [preflight]);
+
+  useEffect(() => {
+    if (!maxQuote) return;
+    const delay = Math.max(0, maxQuote.evidence.expiresAtMs - Date.now());
+    const timer = setTimeout(() => {
+      cancelRequests();
+      if (maxAmountDerived.current) {
+        maxAmountDerived.current = false;
+        setAmountDecimal("");
+      }
+      setMaxQuote(undefined);
+      setStage("new");
+      setReviewRequest(undefined);
+      setReview(undefined);
+      setReviewRecipientProvenance(undefined);
+      setPreflight(undefined);
+      setExecutionOutcome(undefined);
+      setEvidenceStale(false);
+      setMessage({
+        text: "Max quote expired. Calculate Max again.",
+        tone: "error",
+      });
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [cancelRequests, maxQuote]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -339,6 +545,12 @@ export default function SendScreen() {
           publicState.contacts,
         );
       }
+      if (manualRecipientProvenance === "ens" && ensObservation) {
+        return resolveSendRecipient(
+          { kind: "address", address: ensObservation.address },
+          publicState.contacts,
+        );
+      }
       return resolveSendRecipient(
         { kind: "address", address: manualAddress },
         publicState.contacts,
@@ -346,7 +558,46 @@ export default function SendScreen() {
     } catch {
       return undefined;
     }
-  }, [contactId, manualAddress, publicState]);
+  }, [
+    contactId,
+    ensObservation,
+    manualAddress,
+    manualRecipientProvenance,
+    publicState,
+  ]);
+
+  const withdrawEnsResolution = useCallback(() => {
+    ensController.withdraw();
+    if (recipientStatus === "resolving") setRecipientStatus("typing");
+  }, [ensController, recipientStatus]);
+
+  const resumeEnsResolution = useCallback(() => {
+    if (contactId || recipientStatus === "resolved") return;
+    if (classifyManualRecipientInput(manualAddress).kind === "ens") {
+      setRecipientStatus("resolving");
+      setEnsResolutionRevision((current) => current + 1);
+    }
+  }, [contactId, manualAddress, recipientStatus]);
+
+  const revalidateEnsForAdmission = useCallback(async (): Promise<boolean> => {
+    if (manualRecipientProvenance !== "ens" || !ensObservation) return true;
+    const controller = new AbortController();
+    ensRevalidationAbort.current = controller;
+    try {
+      const comparison = await reResolveEnsObservation(
+        ensObservation,
+        (name, signal) => resolveEnsName(database, name, signal),
+        controller.signal,
+      );
+      return comparison.kind === "unchanged";
+    } catch {
+      return false;
+    } finally {
+      if (ensRevalidationAbort.current === controller) {
+        ensRevalidationAbort.current = undefined;
+      }
+    }
+  }, [database, ensObservation, manualRecipientProvenance]);
 
   const amountBaseUnits = useMemo(() => {
     if (!publicState) return undefined;
@@ -361,6 +612,20 @@ export default function SendScreen() {
   }, [amountDecimal, publicState]);
   const balanceKnown = nativeBalance.phase === "ready";
   const resolvedRecipient = useMemo(() => recipientInput(), [recipientInput]);
+  const copyResolvedRecipient = useCallback(async () => {
+    if (!resolvedRecipient) return;
+    try {
+      await Clipboard.setStringAsync(resolvedRecipient.address);
+      setCopyFeedback(true);
+      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+      copyFeedbackTimer.current = setTimeout(
+        () => setCopyFeedback(false),
+        1_800,
+      );
+    } catch {
+      setMessage({ text: "Could not copy the full address.", tone: "error" });
+    }
+  }, [resolvedRecipient]);
   const amountInvalid =
     amountDecimal.trim().length > 0 && amountBaseUnits === undefined;
   const amountExceedsBalance =
@@ -370,30 +635,132 @@ export default function SendScreen() {
   const canReview =
     Boolean(selectedSigner) &&
     Boolean(resolvedRecipient) &&
+    recipientStatus === "resolved" &&
     amountBaseUnits !== undefined &&
     amountBaseUnits > 0n &&
     balanceKnown &&
     amountBaseUnits <= nativeBalance.balance.baseUnits;
+  const renderedScanGeneration = scanGeneration.current;
 
-  const buildReview = useCallback(async () => {
-    if (!publicState || !selectedSigner || !canReview) return;
+  const buildMax = useCallback(async () => {
+    if (!publicState || !selectedSigner || recipientStatus !== "resolved")
+      return;
     const recipient = recipientInput();
-    if (!recipient) return;
-    const request: NativeSendReviewRequest = Object.freeze({
-      signerId: selectedSigner.id,
-      recipient,
-      amountDecimal,
-    });
+    if (!recipient) {
+      setMessage({
+        text: "Enter a recipient before using Max so Wren can check the network fee.",
+        tone: "error",
+      });
+      return;
+    }
     cancelRequests();
     const generation = requestGeneration.current;
+    clearMaxAmount();
+    setLoading("max");
+    setMessage(undefined);
+    if (!(await revalidateEnsForAdmission())) {
+      if (generation === requestGeneration.current && focused.current) {
+        setMessage({
+          text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address and try again.",
+          tone: "error",
+        });
+      }
+      setLoading(undefined);
+      return;
+    }
+    if (
+      generation !== requestGeneration.current ||
+      !focused.current ||
+      AppState.currentState !== "active"
+    )
+      return;
+    const freshRecipient = recipientInput();
+    if (!freshRecipient) return;
     const rpc = new RpcRouter({
       chainId: publicState.chain.id,
       endpoints: publicState.chain.rpcEndpoints,
     });
     activeRouter.current = rpc;
+    try {
+      const quote = await buildNativeMax(database, rpc, {
+        recipient: freshRecipient,
+        signerId: selectedSigner.id,
+      });
+      if (
+        generation !== requestGeneration.current ||
+        !focused.current ||
+        AppState.currentState !== "active"
+      )
+        return;
+      const currentRecipient = recipientInput();
+      if (
+        !currentRecipient ||
+        !sameRecipient(currentRecipient, freshRecipient)
+      ) {
+        return;
+      }
+      setAmountDecimal(quote.amountDecimal);
+      maxAmountDerived.current = true;
+      setMaxQuote(quote);
+    } catch {
+      if (generation === requestGeneration.current && focused.current) {
+        clearMaxAmount();
+        setMessage({
+          text: "Max could not be calculated. No Max amount was kept.",
+          tone: "error",
+        });
+      }
+    } finally {
+      if (generation === requestGeneration.current) {
+        activeRouter.current = undefined;
+        setLoading(undefined);
+      }
+    }
+  }, [
+    cancelRequests,
+    clearMaxAmount,
+    database,
+    publicState,
+    recipientInput,
+    recipientStatus,
+    revalidateEnsForAdmission,
+    selectedSigner,
+  ]);
+
+  const buildReview = useCallback(async () => {
+    if (!publicState || !selectedSigner || !canReview) return;
+    cancelRequests();
+    const generation = requestGeneration.current;
     setLoading("review");
     setMessage(undefined);
     try {
+      if (!(await revalidateEnsForAdmission())) {
+        if (generation === requestGeneration.current && focused.current) {
+          setMessage({
+            text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address and try again.",
+            tone: "error",
+          });
+        }
+        return;
+      }
+      if (
+        generation !== requestGeneration.current ||
+        !focused.current ||
+        AppState.currentState !== "active"
+      )
+        return;
+      const recipient = recipientInput();
+      if (!recipient) return;
+      const request: NativeSendReviewRequest = Object.freeze({
+        signerId: selectedSigner.id,
+        recipient,
+        amountDecimal,
+      });
+      const rpc = new RpcRouter({
+        chainId: publicState.chain.id,
+        endpoints: publicState.chain.rpcEndpoints,
+      });
+      activeRouter.current = rpc;
       const next = await buildNativeSendReview(database, rpc, request);
       if (
         generation !== requestGeneration.current ||
@@ -403,6 +770,17 @@ export default function SendScreen() {
         return;
       setReviewRequest(request);
       setReview(next);
+      setReviewRecipientProvenance(
+        recipient.kind === "contact"
+          ? `${recipient.label} · local label`
+          : manualRecipientProvenance === "ens" && ensObservation
+            ? `ENS ${ensObservation.name} · resolved on Ethereum Mainnet`
+            : manualRecipientProvenance === "scanned"
+              ? scannedFormat === "ethereum-uri"
+                ? "Scanned address-only Ethereum URI"
+                : "Scanned bare address"
+              : "Manual address",
+      );
       setPreflight(undefined);
       setEvidenceStale(false);
       setStage("review");
@@ -422,6 +800,10 @@ export default function SendScreen() {
     cancelRequests,
     database,
     publicState,
+    ensObservation,
+    manualRecipientProvenance,
+    scannedFormat,
+    revalidateEnsForAdmission,
     recipientInput,
     selectedSigner,
   ]);
@@ -434,16 +816,36 @@ export default function SendScreen() {
     setMessage(undefined);
     try {
       if (generation !== requestGeneration.current || !focused.current) return;
+      if (!(await revalidateEnsForAdmission())) {
+        if (generation === requestGeneration.current && focused.current) {
+          setMessage({
+            text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address and try again.",
+            tone: "error",
+          });
+        }
+        return;
+      }
+      if (
+        generation !== requestGeneration.current ||
+        !focused.current ||
+        AppState.currentState !== "active"
+      )
+        return;
       const rpc = new RpcRouter({
         chainId: publicState.chain.id,
         endpoints: publicState.chain.rpcEndpoints,
       });
       activeRouter.current = rpc;
-      const next = await buildNativeTransferPreflight(
-        database,
-        rpc,
-        reviewRequest,
-      );
+      const currentRecipient = recipientInput();
+      if (!currentRecipient) return;
+      const next = maxQuote
+        ? await revalidateNativeMaxForPreflight(
+            database,
+            rpc,
+            maxQuote,
+            currentRecipient,
+          )
+        : await buildNativeTransferPreflight(database, rpc, reviewRequest);
       if (
         generation !== requestGeneration.current ||
         !focused.current ||
@@ -455,7 +857,15 @@ export default function SendScreen() {
       setStage("evidence");
     } catch (error) {
       if (generation === requestGeneration.current && focused.current) {
-        setMessage({ text: safeFailure(error, true), tone: "error" });
+        if (maxQuote) {
+          invalidateReview();
+          setMessage({
+            text: "Max quote expired. Calculate Max again.",
+            tone: "error",
+          });
+        } else {
+          setMessage({ text: safeFailure(error, true), tone: "error" });
+        }
       }
     } finally {
       if (generation === requestGeneration.current) {
@@ -463,12 +873,22 @@ export default function SendScreen() {
         setLoading(undefined);
       }
     }
-  }, [cancelRequests, database, publicState, reviewRequest]);
+  }, [
+    cancelRequests,
+    database,
+    invalidateReview,
+    publicState,
+    maxQuote,
+    revalidateEnsForAdmission,
+    recipientInput,
+    reviewRequest,
+  ]);
 
   const backToNew = () => {
     cancelRequests();
     setStage("new");
     setReview(undefined);
+    setReviewRecipientProvenance(undefined);
     setPreflight(undefined);
     setExecutionOutcome(undefined);
     setEvidenceStale(false);
@@ -493,6 +913,21 @@ export default function SendScreen() {
     setLoading("execution");
     setMessage(undefined);
     try {
+      if (!(await revalidateEnsForAdmission())) {
+        if (generation === requestGeneration.current && focused.current) {
+          setMessage({
+            text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address and try again.",
+            tone: "error",
+          });
+        }
+        return;
+      }
+      if (
+        generation !== requestGeneration.current ||
+        !focused.current ||
+        AppState.currentState !== "active"
+      )
+        return;
       const result = await executeAndSubmitNativeTransfer(
         database,
         reviewRequest,
@@ -515,7 +950,7 @@ export default function SendScreen() {
       if (result.outcome === "expired") {
         setEvidenceStale(true);
         setMessage({
-          text: "The secure review expired. Run the final check again.",
+          text: "The review expired. Run the final check again.",
           tone: "error",
         });
         return;
@@ -549,6 +984,7 @@ export default function SendScreen() {
     evidenceStale,
     loading,
     preflight,
+    revalidateEnsForAdmission,
     reviewRequest,
     vault,
   ]);
@@ -562,11 +998,94 @@ export default function SendScreen() {
     setMessage(undefined);
   };
 
+  const setManualRecipient = useCallback(
+    (value: string) => {
+      cancelRequests();
+      clearMaxAmount();
+      ensController.withdraw();
+      setCopyFeedback(false);
+      setEnsObservation(undefined);
+      setRecipientError(undefined);
+      setContactId(undefined);
+      setManualRecipientProvenance("manual");
+      setScannedFormat(undefined);
+      setManualAddress(value);
+      if (value.trim().length === 0) {
+        setRecipientStatus("empty");
+        return;
+      }
+      const input = classifyManualRecipientInput(value);
+      if (input.kind === "invalid") setRecipientError("invalid");
+      setRecipientStatus(
+        input.kind === "address"
+          ? "resolved"
+          : input.kind === "ens"
+            ? "resolving"
+            : "error",
+      );
+    },
+    [cancelRequests, clearMaxAmount, ensController],
+  );
+
   const chooseContact = (contact: Contact) => {
+    cancelRequests();
+    clearMaxAmount();
+    ensController.withdraw();
+    setCopyFeedback(false);
+    setEnsObservation(undefined);
+    setRecipientError(undefined);
+    setRecipientStatus("resolved");
     setContactId(contact.id);
     setManualAddress("");
+    setManualRecipientProvenance("manual");
+    setScannedFormat(undefined);
     closeContactPicker();
   };
+
+  const acceptScannedAddress = useCallback(
+    (scanned: ParsedAddressQr) => {
+      cancelRequests();
+      clearMaxAmount();
+      ensController.withdraw();
+      setCopyFeedback(false);
+      setEnsObservation(undefined);
+      setRecipientError(undefined);
+      setRecipientStatus("resolved");
+      setContactId(undefined);
+      setManualRecipientProvenance("scanned");
+      setScannedFormat(scanned.format);
+      setManualAddress(scanned.address);
+      closeScanner();
+    },
+    [cancelRequests, clearMaxAmount, closeScanner, ensController],
+  );
+
+  const processScan = useCallback(
+    (data: unknown, generation: number) => {
+      if (
+        !publicState ||
+        scanConsumed.current ||
+        generation !== scanGeneration.current ||
+        !scanOpen ||
+        !focused.current ||
+        AppState.currentState !== "active"
+      )
+        return;
+      scanConsumed.current = true;
+      const parsed = parseAddressQr(data);
+      if (parsed.kind === "rejected") {
+        setScanError(addressQrRejectionCopy(parsed.reason));
+        return;
+      }
+      const match = matchAddressQrChain(parsed, publicState.chain.id);
+      if (match.kind === "chain-mismatch") {
+        setScannedMismatch(match);
+        return;
+      }
+      acceptScannedAddress(match.value);
+    },
+    [acceptScannedAddress, publicState, scanOpen],
+  );
 
   if (publicError) {
     return (
@@ -601,11 +1120,36 @@ export default function SendScreen() {
     );
   }
 
+  if (routeAsset.kind !== "native") {
+    const title =
+      routeAsset.kind === "invalid"
+        ? "Token unavailable"
+        : "Token sending unavailable";
+    const message =
+      routeAsset.kind === "invalid"
+        ? "Invalid token route. No native transfer was created."
+        : "Token sending is unavailable in this build. No transfer was created.";
+    return (
+      <SendCanvas>
+        <Header label="Send" onBack={leaveSend} />
+        <View style={styles.centered}>
+          <WrenStateView
+            actionLabel="Back to assets"
+            kind="error"
+            message={message}
+            onAction={() => navigateOnce("/assets")}
+            title={title}
+          />
+        </View>
+      </SendCanvas>
+    );
+  }
+
   return (
     <SendCanvas>
       <View
         importantForAccessibility={
-          contactPickerOpen ? "no-hide-descendants" : "auto"
+          contactPickerOpen || scanOpen ? "no-hide-descendants" : "auto"
         }
         style={styles.screen}
       >
@@ -655,9 +1199,16 @@ export default function SendScreen() {
                     : "Balance unavailable"
               }
               canReview={canReview && loading !== "review"}
+              canUseMax={
+                Boolean(selectedSigner) &&
+                Boolean(resolvedRecipient) &&
+                recipientStatus === "resolved" &&
+                loading === undefined
+              }
               chain={publicState.chain}
               contact={selectedContact}
               contactPickerOpen={contactPickerOpen}
+              scannerOpen={scanOpen}
               loading={loading === "review"}
               manualAddress={manualAddress}
               manualCanonicalAddress={
@@ -665,20 +1216,42 @@ export default function SendScreen() {
                   ? resolvedRecipient.address
                   : undefined
               }
-              onAmountChange={setAmountDecimal}
+              manualRecipientProvenance={manualRecipientProvenance}
+              scannedFormat={scannedFormat}
+              maxQuote={maxQuote}
+              onAmountChange={(value) => {
+                cancelRequests();
+                clearMaxAmount();
+                setAmountDecimal(value);
+              }}
               onClearRecipient={() => {
+                cancelRequests();
+                clearMaxAmount();
+                ensController.withdraw();
+                setCopyFeedback(false);
+                setEnsObservation(undefined);
+                setRecipientError(undefined);
+                setRecipientStatus("empty");
                 setContactId(undefined);
+                setManualRecipientProvenance("manual");
+                setScannedFormat(undefined);
                 setManualAddress("");
               }}
               onOpenContacts={openContactPicker}
+              onOpenScanner={openScanner}
+              onCopyRecipient={() => void copyResolvedRecipient()}
               onRefreshBalance={nativeBalance.refresh}
               onReview={() => void buildReview()}
-              onSetManualAddress={(value) => {
-                setContactId(undefined);
-                setManualAddress(value);
-              }}
+              onUseMax={() => void buildMax()}
+              onSetManualAddress={setManualRecipient}
+              onRecipientBlur={withdrawEnsResolution}
+              onRecipientFocus={resumeEnsResolution}
               onSelectSigner={() => undefined}
               recipientValid={Boolean(resolvedRecipient)}
+              recipientStatus={recipientStatus}
+              recipientError={recipientError}
+              recipientCopied={copyFeedback}
+              usingMax={loading === "max"}
               ref={stageHeading}
               selectedSigner={selectedSigner}
               signers={[publicState.signer]}
@@ -688,6 +1261,7 @@ export default function SendScreen() {
               loading={loading === "preflight"}
               onBack={backToNew}
               onFinalCheck={() => void buildPreflight()}
+              recipientProvenance={reviewRecipientProvenance}
               review={review}
               ref={stageHeading}
             />
@@ -706,6 +1280,7 @@ export default function SendScreen() {
               onExecute={() => void executeTransfer()}
               onRetry={() => void buildPreflight()}
               preflight={preflight}
+              recipientProvenance={reviewRecipientProvenance}
               ref={stageHeading}
               signingAvailable={vault.phase === "ready" && vault.status.canSign}
             />
@@ -723,8 +1298,44 @@ export default function SendScreen() {
         contacts={publicState.contacts}
         onChoose={chooseContact}
         onClose={closeContactPicker}
-        onShown={contactPickerFlight.release}
+        onShown={() => contactPickerFlight.release()}
         open={contactPickerOpen}
+      />
+      <AddressScanSheet
+        error={scanError}
+        focused={isFocused}
+        mismatch={scannedMismatch}
+        onCancel={closeScanner}
+        onCameraError={() => {
+          scanConsumed.current = true;
+          setScanError(
+            "Camera preview could not be started. Close the scanner and try again.",
+          );
+        }}
+        onLifecycleInactive={() => {
+          scanConsumed.current = true;
+        }}
+        onScan={(result) => processScan(result.data, renderedScanGeneration)}
+        onTryAgain={() => {
+          scanConsumed.current = false;
+          setScannedMismatch(undefined);
+          setScanError(undefined);
+        }}
+        onShown={() => scanFlight.release()}
+        open={scanOpen}
+        selectedNetworkName={networkPresentationName(
+          publicState.chain.id,
+          publicState.chain.name,
+        )}
+        scannedNetworkName={(chainId) => {
+          const configured = publicState.chains.find(
+            (chain) => chain.id === chainId,
+          );
+          return networkPresentationName(
+            chainId,
+            configured?.name ?? "another network",
+          );
+        }}
       />
     </SendCanvas>
   );
@@ -787,27 +1398,43 @@ const NewTransfer = forwardRef<
     readonly balanceText: string;
     readonly balanceUnavailable: boolean;
     readonly canReview: boolean;
+    readonly canUseMax: boolean;
     readonly chain: EvmChainConfig;
     readonly contact: Contact | undefined;
     readonly contactPickerOpen: boolean;
     readonly loading: boolean;
     readonly manualAddress: string;
     readonly manualCanonicalAddress: string | undefined;
+    readonly manualRecipientProvenance: ManualRecipientProvenance;
+    readonly scannedFormat: ParsedAddressQr["format"] | undefined;
+    readonly maxQuote: NativeMaxQuote | undefined;
     readonly onAmountChange: (value: string) => void;
     readonly onClearRecipient: () => void;
+    readonly onCopyRecipient: () => void;
     readonly onOpenContacts: () => void;
+    readonly onOpenScanner: () => void;
+    readonly onRecipientBlur: () => void;
+    readonly onRecipientFocus: () => void;
     readonly onRefreshBalance: () => void;
     readonly onReview: () => void;
     readonly onSetManualAddress: (value: string) => void;
     readonly onSelectSigner: (id: string) => void;
+    readonly onUseMax: () => void;
     readonly selectedSigner: SecretAccount | undefined;
     readonly signers: readonly SecretAccount[];
     readonly recipientValid: boolean;
+    readonly recipientError: RecipientError | undefined;
+    readonly recipientCopied: boolean;
+    readonly recipientStatus: RecipientStatus;
+    readonly scannerOpen: boolean;
+    readonly usingMax: boolean;
   }
 >(function NewTransfer(props, headingRef) {
   const amountRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const recipientActionRef = useRef<React.ElementRef<typeof Pressable>>(null);
+  const scannerActionRef = useRef<React.ElementRef<typeof Pressable>>(null);
   const contactPickerWasOpen = useRef(false);
+  const scannerWasOpen = useRef(false);
   const [amountTouched, setAmountTouched] = useState(false);
   const [recipientTouched, setRecipientTouched] = useState(false);
 
@@ -824,6 +1451,20 @@ const NewTransfer = forwardRef<
     }, 50);
     return () => clearTimeout(timer);
   }, [props.contactPickerOpen]);
+
+  useEffect(() => {
+    if (props.scannerOpen) {
+      scannerWasOpen.current = true;
+      return;
+    }
+    if (!scannerWasOpen.current) return;
+    scannerWasOpen.current = false;
+    const timer = setTimeout(() => {
+      const node = findNodeHandle(scannerActionRef.current);
+      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [props.scannerOpen]);
 
   return (
     <>
@@ -900,6 +1541,21 @@ const NewTransfer = forwardRef<
             <Text style={styles.unverified}>
               {props.contact.label} · local label
             </Text>
+            <WrenButton
+              label={
+                props.recipientCopied
+                  ? "Full address copied"
+                  : "Copy full address"
+              }
+              onPress={props.onCopyRecipient}
+              style={styles.copyRecipientButton}
+              variant="secondary"
+            />
+            {props.recipientCopied ? (
+              <Text accessibilityLiveRegion="polite" style={styles.hint}>
+                Full address copied.
+              </Text>
+            ) : null}
             <Pressable
               ref={recipientActionRef}
               accessibilityRole="button"
@@ -916,7 +1572,11 @@ const NewTransfer = forwardRef<
               autoCapitalize="none"
               autoCorrect={false}
               onChangeText={props.onSetManualAddress}
-              onBlur={() => setRecipientTouched(true)}
+              onBlur={() => {
+                setRecipientTouched(true);
+                props.onRecipientBlur();
+              }}
+              onFocus={props.onRecipientFocus}
               onSubmitEditing={() => amountRef.current?.focus()}
               placeholder="0x…"
               placeholderTextColor={wrenColors.textDisabled}
@@ -925,25 +1585,75 @@ const NewTransfer = forwardRef<
               style={styles.input}
               value={props.manualAddress}
             />
-            <Text style={styles.unverified}>Manual address</Text>
+            <Text style={styles.unverified}>
+              Enter a full address or an ENS name.
+            </Text>
             {props.manualCanonicalAddress ? (
-              <Address value={props.manualCanonicalAddress} />
+              <>
+                <Text style={styles.unverified}>
+                  {props.manualRecipientProvenance === "ens"
+                    ? `ENS ${props.manualAddress.trim()} · resolved on Ethereum Mainnet`
+                    : props.manualRecipientProvenance === "scanned"
+                      ? props.scannedFormat === "ethereum-uri"
+                        ? "Scanned address-only Ethereum URI"
+                        : "Scanned bare address"
+                      : "Manual address"}
+                </Text>
+                <Address value={props.manualCanonicalAddress} />
+                <WrenButton
+                  label={
+                    props.recipientCopied
+                      ? "Full address copied"
+                      : "Copy full address"
+                  }
+                  onPress={props.onCopyRecipient}
+                  style={styles.copyRecipientButton}
+                  variant="secondary"
+                />
+                {props.recipientCopied ? (
+                  <Text accessibilityLiveRegion="polite" style={styles.hint}>
+                    Full address copied.
+                  </Text>
+                ) : null}
+              </>
             ) : null}
-            <Pressable
-              ref={recipientActionRef}
-              accessibilityRole="button"
-              onPress={props.onOpenContacts}
-              style={styles.secondaryButton}
-            >
-              <Text style={styles.secondaryText}>Choose saved contact</Text>
-            </Pressable>
+            <View style={styles.recipientActions}>
+              <Pressable
+                ref={recipientActionRef}
+                accessibilityRole="button"
+                onPress={props.onOpenContacts}
+                style={styles.secondaryButton}
+              >
+                <Text style={styles.secondaryText}>Choose saved contact</Text>
+              </Pressable>
+              <Pressable
+                ref={scannerActionRef}
+                accessibilityRole="button"
+                onPress={props.onOpenScanner}
+                style={styles.secondaryButton}
+              >
+                <Text style={styles.secondaryText}>Scan address</Text>
+              </Pressable>
+            </View>
+            {props.recipientStatus === "resolving" ? (
+              <Text accessibilityLiveRegion="polite" style={styles.hint}>
+                Resolving ENS…
+              </Text>
+            ) : null}
           </>
         )}
-        {!props.recipientValid && recipientTouched ? (
+        {!props.recipientValid &&
+        (recipientTouched || props.recipientStatus === "error") ? (
           <Text accessibilityRole="alert" style={styles.warning}>
-            {props.manualAddress.trim().length > 0
-              ? "Enter a valid, nonzero EVM address."
-              : "Enter a full EVM address or choose a saved contact."}
+            {props.recipientStatus === "error"
+              ? props.recipientError === "ens-unavailable"
+                ? "ENS lookup is unavailable. Enter the full address instead or try again."
+                : props.recipientError === "ens-no-record"
+                  ? "This ENS name has no address. Enter the full address instead."
+                  : "Enter a valid, nonzero EVM address or ENS name."
+              : props.manualAddress.trim().length > 0
+                ? "Enter a valid, nonzero EVM address or wait for ENS resolution."
+                : "Enter a full EVM address or choose a saved contact."}
           </Text>
         ) : null}
       </Field>
@@ -968,6 +1678,23 @@ const NewTransfer = forwardRef<
         />
         <Text accessibilityLiveRegion="polite" style={styles.hint}>
           Available: {props.balanceText}
+        </Text>
+        <WrenButton
+          busy={props.usingMax}
+          busyLabel="Calculating Max…"
+          disabled={!props.canUseMax}
+          label="Use Max"
+          onPress={props.onUseMax}
+          style={styles.maxButton}
+          variant="secondary"
+        />
+        <Text
+          accessibilityLiveRegion={props.maxQuote ? "polite" : undefined}
+          style={styles.hint}
+        >
+          {props.maxQuote
+            ? `Max reserves a worst-case network fee of ${amountText(props.maxQuote.evidence.maximumFee, props.chain.nativeCurrency)}. A remainder may stay if the actual fee is lower. Quote expires ${dateText(props.maxQuote.evidence.expiresAtMs)}.`
+            : "Max reserves the worst-case network fee. A remainder may stay if the actual fee is lower. The quote expires before final check."}
         </Text>
         {amountTouched &&
         props.amountBaseUnits !== undefined &&
@@ -1067,7 +1794,7 @@ function ContactPicker({
               Saved contacts
             </Text>
             <Text style={styles.modalBody}>
-              Names are local labels. Confirm the full address.
+              Names are local labels. Review the full address.
             </Text>
             <FlatList
               contentContainerStyle={styles.contactList}
@@ -1105,16 +1832,154 @@ function ContactPicker({
   );
 }
 
+function AddressScanSheet({
+  error,
+  focused,
+  mismatch,
+  onCancel,
+  onCameraError,
+  onLifecycleInactive,
+  onScan,
+  onShown,
+  onTryAgain,
+  open,
+  scannedNetworkName,
+  selectedNetworkName,
+}: {
+  readonly error: string | undefined;
+  readonly focused: boolean;
+  readonly mismatch:
+    Extract<AddressQrChainMatch, { kind: "chain-mismatch" }> | undefined;
+  readonly onCancel: () => void;
+  readonly onCameraError: () => void;
+  readonly onLifecycleInactive: () => void;
+  readonly onScan: (result: BarcodeScanningResult) => void;
+  readonly onShown: () => void;
+  readonly onTryAgain: () => void;
+  readonly open: boolean;
+  readonly scannedNetworkName: (chainId: string) => string;
+  readonly selectedNetworkName: string;
+}) {
+  const titleRef = useRef<React.ElementRef<typeof Text>>(null);
+  const reduceMotion = useWrenReducedMotion();
+  const paused = Boolean(error || mismatch);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(() => {
+      const node = findNodeHandle(titleRef.current);
+      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [open]);
+
+  return (
+    <Modal
+      animationType={reduceMotion ? "none" : "slide"}
+      onRequestClose={onCancel}
+      onShow={onShown}
+      statusBarTranslucent
+      transparent
+      visible={open}
+    >
+      <SafeAreaView style={styles.modalSafeArea}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={styles.modalBackdrop}
+        >
+          <View
+            accessibilityViewIsModal
+            importantForAccessibility="yes"
+            style={styles.modal}
+          >
+            <Text
+              ref={titleRef}
+              accessible
+              accessibilityRole="header"
+              style={styles.modalTitle}
+            >
+              Scan recipient address
+            </Text>
+            <WrenCameraScanner
+              focused={focused}
+              instruction="Scan a bare wallet address or address-only Ethereum URI."
+              onBarcodeScanned={onScan}
+              onCameraError={onCameraError}
+              onLifecycleInactive={() => {
+                // Native callbacks from a blurred/backgrounded preview must not apply.
+                onLifecycleInactive();
+              }}
+              onCancel={onCancel}
+              paused={paused}
+              title="Recipient QR"
+              visible={open}
+            >
+              {error ? (
+                <View style={styles.scanFeedback}>
+                  <Text accessibilityRole="alert" style={styles.warning}>
+                    {error}
+                  </Text>
+                  <WrenButton
+                    label="Scan again"
+                    onPress={onTryAgain}
+                    variant="secondary"
+                  />
+                  <WrenButton
+                    label="Cancel"
+                    onPress={onCancel}
+                    variant="secondary"
+                  />
+                </View>
+              ) : null}
+              {mismatch ? (
+                <View style={styles.scanFeedback}>
+                  <Text accessibilityRole="alert" style={styles.warning}>
+                    This QR names a different network. Its address cannot be
+                    used here.
+                  </Text>
+                  <Text style={styles.unverified}>
+                    This address URI is for{" "}
+                    {scannedNetworkName(mismatch.scannedChainId)}. Your selected
+                    network is {selectedNetworkName}.
+                  </Text>
+                  <WrenButton
+                    label="Keep scanning"
+                    onPress={onTryAgain}
+                    variant="secondary"
+                  />
+                  <WrenButton
+                    label="Cancel"
+                    onPress={onCancel}
+                    variant="secondary"
+                  />
+                </View>
+              ) : null}
+              {!paused ? (
+                <WrenButton
+                  label="Cancel"
+                  onPress={onCancel}
+                  variant="secondary"
+                />
+              ) : null}
+            </WrenCameraScanner>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
 const ReviewTransfer = forwardRef<
   Text,
   {
     readonly loading: boolean;
     readonly onBack: () => void;
     readonly onFinalCheck: () => void;
+    readonly recipientProvenance: string | undefined;
     readonly review: NativeSendReview;
   }
 >(function ReviewTransfer(
-  { loading, onBack, onFinalCheck, review },
+  { loading, onBack, onFinalCheck, recipientProvenance, review },
   headingRef,
 ) {
   return (
@@ -1138,13 +2003,9 @@ const ReviewTransfer = forwardRef<
       </Field>
       <Field label="Send to">
         <Address value={review.recipient.address} />
-        {review.recipient.contact ? (
-          <Text style={styles.unverified}>
-            {review.recipient.contact.label} · local label
-          </Text>
-        ) : (
-          <Text style={styles.unverified}>Manual address</Text>
-        )}
+        <Text style={styles.unverified}>
+          {recipientProvenance ?? "Manual address"}
+        </Text>
       </Field>
       <Field label="Amount">
         <Text style={styles.value}>
@@ -1187,6 +2048,7 @@ const FinalCheck = forwardRef<
     readonly onExecute: () => void;
     readonly onRetry: () => void;
     readonly preflight: NativeTransferPreflight;
+    readonly recipientProvenance: string | undefined;
     readonly signingAvailable: boolean;
   }
 >(function FinalCheck(
@@ -1200,6 +2062,7 @@ const FinalCheck = forwardRef<
     onExecute,
     onRetry,
     preflight,
+    recipientProvenance,
     signingAvailable,
   },
   headingRef,
@@ -1216,7 +2079,7 @@ const FinalCheck = forwardRef<
       </Text>
       {signingAvailable ? (
         <Text style={styles.body}>
-          Continue to secure review to approve or reject this transfer.
+          Continue to native review to approve or reject this transfer.
         </Text>
       ) : (
         <Text accessibilityRole="alert" style={styles.warning}>
@@ -1251,13 +2114,9 @@ const FinalCheck = forwardRef<
       </Field>
       <Field label="Send to">
         <Address value={preflight.recipient.address} />
-        {preflight.recipient.contact ? (
-          <Text style={styles.unverified}>
-            {preflight.recipient.contact.label} · local label
-          </Text>
-        ) : (
-          <Text style={styles.unverified}>Manual address</Text>
-        )}
+        <Text style={styles.unverified}>
+          {recipientProvenance ?? "Manual address"}
+        </Text>
       </Field>
       <Field label="Amount">
         <Text style={styles.value}>
@@ -1328,11 +2187,11 @@ const FinalCheck = forwardRef<
       ) : (
         <>
           <WrenButton
-            accessibilityHint="Rebuilds current evidence, then opens native review. Approval happens in the secure review"
+            accessibilityHint="Rebuilds current evidence, then opens native review. Approval happens there."
             busy={executing}
-            busyLabel="Opening secure review…"
+            busyLabel="Opening native review…"
             disabled={!canExecute}
-            label="Continue to secure review"
+            label="Continue to native review"
             onPress={onExecute}
             style={styles.primaryButton}
           />
@@ -1575,6 +2434,8 @@ const styles = StyleSheet.create({
   primaryButton: {
     marginTop: wrenSpace[6],
   },
+  maxButton: { alignSelf: "flex-start", marginTop: wrenSpace[2] },
+  copyRecipientButton: { alignSelf: "flex-start", marginTop: wrenSpace[2] },
   secondaryButton: {
     alignItems: "center",
     borderColor: wrenColors.borderStrong,
@@ -1590,6 +2451,7 @@ const styles = StyleSheet.create({
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiSemibold,
   },
+  recipientActions: { gap: wrenSpace[2] },
   inlineButton: {
     alignSelf: "flex-start",
     justifyContent: "center",
@@ -1660,6 +2522,7 @@ const styles = StyleSheet.create({
     marginTop: wrenSpace[2],
   },
   contactList: { paddingTop: wrenSpace[3] },
+  scanFeedback: { gap: wrenSpace[3], marginTop: wrenSpace[3] },
   contactRow: {
     borderBottomColor: wrenColors.borderSubtle,
     borderBottomWidth: 1,

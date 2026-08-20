@@ -14,6 +14,10 @@ import {
   listCustomErc20Definitions,
   type StoredCustomErc20Definition,
 } from "../../src/adapters/sqlite/customErc20Definitions";
+import {
+  readAccountRegistry,
+  subscribeToAccountRegistry,
+} from "../../src/application/accountRegistry";
 import { readChainRegistry } from "../../src/application/chainRegistry";
 import {
   assetPortfolioTokenDefinition,
@@ -30,6 +34,7 @@ import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { canonicalizeEip155ChainId } from "../../src/domain/chain";
 import type { Erc20AssetDefinition } from "../../src/domain/asset";
 import {
@@ -46,6 +51,7 @@ type DetailState =
       record: StoredCustomErc20Definition;
       networkName: string;
       networkEnabled: boolean;
+      sendAvailable: boolean;
     }>
   | Readonly<{
       kind: "reviewed";
@@ -53,6 +59,7 @@ type DetailState =
       catalog: ReviewedTokenCatalogEntry;
       networkName: string;
       networkEnabled: boolean;
+      sendAvailable: boolean;
     }>;
 
 function one(value: string | string[] | undefined): string | undefined {
@@ -64,6 +71,7 @@ export default function AssetDetailScreen() {
   const navigation = useNavigation();
   const router = useRouter();
   const removalAlert = useSingleAction();
+  const navigateOnce = useSingleNavigation();
   const params = useLocalSearchParams<{
     contractAddress?: string | string[];
     chainId?: string | string[];
@@ -111,9 +119,10 @@ export default function AssetDetailScreen() {
         return;
       }
       try {
-        const [records, registry] = await Promise.all([
+        const [records, registry, accountRegistry] = await Promise.all([
           listCustomErc20Definitions(database),
           readChainRegistry(database),
+          readAccountRegistry(database),
         ]);
         if (requestGeneration !== generation.current) return;
         const record = records.find(
@@ -129,6 +138,10 @@ export default function AssetDetailScreen() {
           identity.chainId,
           identity.contractAddress,
         );
+        const sendAvailable =
+          registry.selected.id === identity.chainId &&
+          accountRegistry.selected?.type !== undefined &&
+          accountRegistry.selected.type !== "watch";
         if ((!record && !catalog) || !chain) {
           setDetail(undefined);
           setMessage("This token is no longer available.");
@@ -139,6 +152,7 @@ export default function AssetDetailScreen() {
             record,
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
+            sendAvailable,
           });
         } else {
           setDetail({
@@ -147,6 +161,7 @@ export default function AssetDetailScreen() {
             catalog: catalog!,
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
+            sendAvailable,
           });
         }
       } catch {
@@ -170,6 +185,16 @@ export default function AssetDetailScreen() {
         generation.current += 1;
       };
     }, [load]),
+  );
+
+  useFocusEffect(
+    useCallback(
+      () =>
+        subscribeToAccountRegistry(() => {
+          if (focused.current) void load(true);
+        }),
+      [load],
+    ),
   );
 
   useEffect(
@@ -266,7 +291,7 @@ export default function AssetDetailScreen() {
       {loading ? (
         <WrenStateView
           kind="loading"
-          message="Reading the locally accepted token record."
+          message="Reading token details on this device."
           title="Loading token…"
         />
       ) : !detail || !definition ? (
@@ -378,7 +403,7 @@ export default function AssetDetailScreen() {
               trust={detail.kind === "custom" ? "configured-rpc" : "reviewed"}
             >
               {detail.kind === "custom"
-                ? "Contract-reported token"
+                ? "Contract-reported through your configured RPC"
                 : "Reviewed discovery candidate"}
             </WrenEvidenceText>
             <Text style={styles.note}>
@@ -398,6 +423,21 @@ export default function AssetDetailScreen() {
             <Text accessibilityRole="alert" style={styles.errorInline}>
               {message}
             </Text>
+          ) : null}
+          {detail.sendAvailable && selectedNetworkMatches ? (
+            <WrenButton
+              label={`Send ${definition.symbol}`}
+              onPress={() =>
+                navigateOnce({
+                  pathname: "/send",
+                  params: {
+                    asset: "erc20",
+                    chainId: definition.chainId,
+                    contractAddress: definition.contractAddress,
+                  },
+                })
+              }
+            />
           ) : null}
           {detail.kind === "custom" ? (
             <View style={styles.removeAction}>

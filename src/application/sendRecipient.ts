@@ -1,4 +1,4 @@
-import { getAddress } from "ethers";
+import { ensNormalize, getAddress } from "ethers";
 
 import {
   canonicalizeContactId,
@@ -35,6 +35,44 @@ export type ResolvedSendRecipient =
       contactUpdatedAt: number;
       trust: "local-unverified";
     }>;
+
+export type ManualRecipientInput =
+  | Readonly<{ readonly kind: "address"; readonly address: string }>
+  | Readonly<{ readonly kind: "ens"; readonly name: string }>
+  | Readonly<{
+      readonly kind: "invalid";
+      readonly reason: "invalid-address" | "invalid-ens";
+    }>;
+
+/**
+ * Classify manual input without resolving it. In particular, a 0x-prefixed
+ * value that fails address validation is never reinterpreted as an ENS name.
+ */
+export function classifyManualRecipientInput(
+  candidate: unknown,
+): ManualRecipientInput {
+  if (typeof candidate !== "string" || candidate.length > 255) {
+    return Object.freeze({ kind: "invalid", reason: "invalid-ens" });
+  }
+  const value = candidate.trim();
+  if (value.startsWith("0x")) {
+    try {
+      const address = getAddress(value);
+      if (address === ZERO_ADDRESS) throw new Error("zero address");
+      return Object.freeze({ kind: "address", address });
+    } catch {
+      return Object.freeze({ kind: "invalid", reason: "invalid-address" });
+    }
+  }
+  try {
+    const name = ensNormalize(value);
+    if (!name.includes(".") || Array.from(name).length > 255)
+      throw new Error("invalid");
+    return Object.freeze({ kind: "ens", name });
+  } catch {
+    return Object.freeze({ kind: "invalid", reason: "invalid-ens" });
+  }
+}
 
 function plainRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
