@@ -27,22 +27,20 @@ See [Architecture](docs/ARCHITECTURE.md), [Desktop parity](docs/DESKTOP_PARITY.m
 ## Development status
 
 The current milestone includes Wallet, Activity, and Control destinations; production read-only
-Assets and Earn routes; a profile-aware recent outgoing Activity observer; the watch-only
-WalletConnect slice; validated network, RPC, balance, custom-token, and contact persistence; and a
-signer-gated, read-only native-transfer review. It can assemble
-short-lived priced and simulated public evidence, but exposes no confirmation, signing, or broadcast
-operation. A dormant execution foundation now strictly analyzes canonical type-2 native transfers
-and persists exact reviewed/signed provenance in a crash-aware public outbox, but no production
-route can sign, submit, or broadcast it. A disabled account-removal foundation now distinguishes one seed child from an entire
-vault and uses durable deletion intent plus native two-phase authorization/deletion. No removal UI
-is exposed yet. A dormant strict EIP-712 V4 path now binds exact JSON bytes to canonical signed and
-safe display trees, journals bounded WalletConnect requests, and stages native review/signing. Its
-independent method and native gates remain false, so no typed-data capability is advertised or
-admitted. Native secret storage and all signing capabilities remain disabled pending platform and
-device qualification.
+Assets and Earn routes; validated network, RPC, balance, custom-token, and contact persistence; and
+production-plumbed transaction recovery. Send can rebuild native-transfer preflight, enter native
+review, persist exact signed bytes, and make one bounded submission attempt. Activity can submit a
+saved signed transaction or check and explicitly retry identical uncertain bytes without signing
+again. Account and vault detail routes separately remove one eligible seed child or resume an
+irreversible two-phase vault deletion. These paths are reachable product wiring, but native secret,
+personal-sign, EIP-712, transfer, and contract-call capability gates all remain false pending the
+documented physical-device qualification, so a release build still cannot store secrets or sign.
+A strict EIP-712 V4 path binds exact JSON bytes to canonical signed and safe display trees and
+journals bounded WalletConnect requests; its independent method remains unadvertised while its gate
+is false.
 
-The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node, npm, and
-application dependencies are exact-pinned. A local Swift/Kotlin vault module is linked but
+The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node and npm are
+exact-pinned; application versions are lockfile-resolved within Expo-compatible ranges. A local Swift/Kotlin vault module is linked but
 deliberately reports that it cannot store secrets or sign until the native cryptographic core and
 device-backed wrapping design are qualified.
 
