@@ -9,6 +9,7 @@ import {
   type AssetPortfolioPriceObservation,
 } from "../domain/assetPortfolioPrice";
 import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
+import { assetPortfolioTokenDefinition } from "./assetPortfolio";
 import type {
   AnchoredNativeBalanceSnapshot,
   AssetBalanceState,
@@ -183,8 +184,8 @@ function canonicalize(
     chainIds.add(portfolio.chain.id);
     tokenCount += portfolio.tokens.length;
     if (tokenCount > ASSET_PRICE_BATCH_MAX_TOKENS) fail("invalid-request");
-    for (const { record } of portfolio.tokens) {
-      const token = record.observation.definition;
+    for (const candidate of portfolio.tokens) {
+      const token = assetPortfolioTokenDefinition(candidate);
       if (token.chainId !== portfolio.chain.id || assetIds.has(token.assetId)) {
         fail("invalid-request");
       }
@@ -195,7 +196,7 @@ function canonicalize(
         ({ balance }) =>
           balance.phase === "ready" && balance.snapshot.baseUnits > 0n,
       )
-      .map(({ record }) => record.observation.definition)
+      .map(assetPortfolioTokenDefinition)
       .sort((left, right) => left.assetId.localeCompare(right.assetId));
     const nativeRequested =
       portfolio.nativeBalance.phase === "ready" &&

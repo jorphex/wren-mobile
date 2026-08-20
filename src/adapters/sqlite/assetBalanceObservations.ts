@@ -136,7 +136,7 @@ export async function readCachedAssetPortfolio(
        AND chain_id = $chainId
        AND config_fingerprint = $configFingerprint
      ORDER BY asset_id ASC
-     LIMIT 18`,
+     LIMIT 1006`,
     {
       $accountId: account.id,
       $accountAddress: account.address,
@@ -144,7 +144,7 @@ export async function readCachedAssetPortfolio(
       $configFingerprint: fingerprint,
     },
   );
-  if (rows.length === 0 || rows.length > 17) return undefined;
+  if (rows.length === 0 || rows.length > 1_005) return undefined;
   const byAsset = new Map(rows.map((row) => [row.asset_id, decodeRow(row)]));
   const native = byAsset.get(nativeAssetId(authority.chain.id));
   const nativeBalance =
@@ -169,8 +169,7 @@ export async function readCachedAssetPortfolio(
           }),
         })
       : Object.freeze({ phase: "unavailable" as const });
-  const tokens = Object.freeze(
-    authority.records.map((record) => {
+  const customTokens = authority.records.map((record) => {
       const definition = record.observation.definition;
       const row = byAsset.get(definition.assetId);
       return Object.freeze({
@@ -192,8 +191,34 @@ export async function readCachedAssetPortfolio(
               })
             : Object.freeze({ phase: "unavailable" as const }),
       });
-    }),
-  );
+    });
+  const catalogTokens = authority.catalog.flatMap((catalog) => {
+    const definition = catalog.definition;
+    const row = byAsset.get(definition.assetId);
+    return row?.kind === "erc20" &&
+      row.decimals === definition.decimals &&
+      row.baseUnits > 0n
+      ? [
+          Object.freeze({
+            catalog,
+            balance: Object.freeze({
+              phase: "ready" as const,
+              snapshot: createErc20BalanceSnapshot({
+                definition,
+                accountAddress: account.address,
+                baseUnits: row.baseUnits,
+                anchor: {
+                  number: row.blockNumber,
+                  hash: row.blockHash,
+                },
+                retrievedAtMs: row.retrievedAt,
+              }),
+            }),
+          }),
+        ]
+      : [];
+  });
+  const tokens = Object.freeze([...customTokens, ...catalogTokens]);
   const refreshedAtMs = Math.max(
     ...rows.map(({ retrieved_at }) => retrieved_at),
   );

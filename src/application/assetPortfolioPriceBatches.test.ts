@@ -6,6 +6,7 @@ import { getAddress, toBeHex } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import type { StoredCustomErc20Definition } from "../adapters/sqlite/customErc20Definitions";
+import type { Erc20AssetDefinition } from "../domain/asset";
 import { createUnverifiedErc20AssetDefinition } from "../domain/asset";
 import { createAssetPortfolioPriceObservation } from "../domain/assetPortfolioPrice";
 import { createCustomErc20MetadataObservation } from "../domain/customErc20Metadata";
@@ -108,7 +109,7 @@ function portfolio(
 
 function observation(
   selectedChain: EvmChainConfig,
-  tokens: readonly PriceableAssetPortfolio["tokens"][number]["record"]["observation"]["definition"][],
+  tokens: readonly Erc20AssetDefinition[],
 ) {
   return createAssetPortfolioPriceObservation({
     chainId: selectedChain.id,
@@ -188,7 +189,7 @@ describe("batched asset portfolio prices", () => {
       result.chains[0]?.assets.map((asset) => asset.assetId),
       [
         `${selected.chain.id}/native`,
-        selected.tokens[2]?.record.observation.definition.assetId,
+        selected.tokens[2]?.record?.observation.definition.assetId,
       ],
     );
 
@@ -296,7 +297,7 @@ describe("batched asset portfolio prices", () => {
     assert.equal(identity.includes(ACCOUNT), false);
     assert.deepEqual(batchedAssetPortfolioRequestedAssetIds([first]), [
       `${selectedChain.id}/native`,
-      first.tokens[0]?.record.observation.definition.assetId,
+      first.tokens[0]?.record?.observation.definition.assetId,
     ]);
   });
 

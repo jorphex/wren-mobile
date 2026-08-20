@@ -15,7 +15,10 @@ import {
   type StoredCustomErc20Definition,
 } from "../../src/adapters/sqlite/customErc20Definitions";
 import { readChainRegistry } from "../../src/application/chainRegistry";
-import { formatAssetAmount } from "../../src/application/assetPortfolio";
+import {
+  assetPortfolioTokenDefinition,
+  formatAssetAmount,
+} from "../../src/application/assetPortfolio";
 import { useAssetPortfolio } from "../../src/application/useAssetPortfolio";
 import {
   AssetFact,
@@ -27,14 +30,29 @@ import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { canonicalizeEip155ChainId } from "../../src/domain/chain";
+import type { Erc20AssetDefinition } from "../../src/domain/asset";
+import {
+  findReviewedTokenCatalogEntry,
+  type ReviewedTokenCatalogEntry,
+} from "../../src/domain/reviewedTokenCatalog";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 
-interface DetailState {
-  readonly record: StoredCustomErc20Definition;
-  readonly networkName: string;
-  readonly networkEnabled: boolean;
-}
+type DetailState =
+  | Readonly<{
+      kind: "custom";
+      definition: Erc20AssetDefinition;
+      record: StoredCustomErc20Definition;
+      networkName: string;
+      networkEnabled: boolean;
+    }>
+  | Readonly<{
+      kind: "reviewed";
+      definition: Erc20AssetDefinition;
+      catalog: ReviewedTokenCatalogEntry;
+      networkName: string;
+      networkEnabled: boolean;
+    }>;
 
 function one(value: string | string[] | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
@@ -105,12 +123,26 @@ export default function AssetDetailScreen() {
         const chain = registry.chains.find(
           (candidate) => candidate.id === identity.chainId,
         );
-        if (!record || !chain) {
+        const catalog = findReviewedTokenCatalogEntry(
+          identity.chainId,
+          identity.contractAddress,
+        );
+        if ((!record && !catalog) || !chain) {
           setDetail(undefined);
-          setMessage("This local token is no longer available.");
+          setMessage("This token is no longer available.");
+        } else if (record) {
+          setDetail({
+            kind: "custom",
+            definition: record.observation.definition,
+            record,
+            networkName: networkPresentationName(chain.id, chain.name),
+            networkEnabled: chain.enabled,
+          });
         } else {
           setDetail({
-            record,
+            kind: "reviewed",
+            definition: catalog!.definition,
+            catalog: catalog!,
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
           });
@@ -147,8 +179,8 @@ export default function AssetDetailScreen() {
   );
 
   const remove = useCallback(() => {
-    if (!detail || removing) return;
-    const definition = detail.record.observation.definition;
+    if (!detail || detail.kind !== "custom" || removing) return;
+    const definition = detail.definition;
     Alert.alert(
       `Remove ${definition.symbol}?`,
       "This stops tracking the local token in Wren. On-chain assets are not affected.",
@@ -188,13 +220,12 @@ export default function AssetDetailScreen() {
     );
   }, [database, detail, load, removing, router]);
 
-  const definition = detail?.record.observation.definition;
+  const definition = detail?.definition;
   const selectedBalance =
     portfolio.phase === "ready" && definition
       ? portfolio.portfolio.tokens.find(
           (candidate) =>
-            candidate.record.observation.definition.assetId ===
-            definition.assetId,
+            assetPortfolioTokenDefinition(candidate).assetId === definition.assetId,
         )?.balance
       : undefined;
   const selectedNetworkMatches =
@@ -307,29 +338,47 @@ export default function AssetDetailScreen() {
             </View>
           </View>
 
-          <View style={styles.section}>
-            <AssetSectionLabel>Added to Wren</AssetSectionLabel>
-            <View style={styles.facts}>
-              <AssetFact
-                label="Observed block"
-                mono
-                value={String(detail.record.observation.anchor.number)}
-              />
-              <AssetFact
-                label="Added"
-                value={new Date(
-                  detail.record.userAcceptedAtMs,
-                ).toLocaleString()}
-              />
+          {detail.kind === "custom" ? (
+            <View style={styles.section}>
+              <AssetSectionLabel>Added to Wren</AssetSectionLabel>
+              <View style={styles.facts}>
+                <AssetFact
+                  label="Observed block"
+                  mono
+                  value={String(detail.record.observation.anchor.number)}
+                />
+                <AssetFact
+                  label="Added"
+                  value={new Date(
+                    detail.record.userAcceptedAtMs,
+                  ).toLocaleString()}
+                />
+              </View>
             </View>
-          </View>
+          ) : (
+            <View style={styles.section}>
+              <AssetSectionLabel>Discovery</AssetSectionLabel>
+              <View style={styles.facts}>
+                <AssetFact label="Source" value="Wren reviewed catalog" />
+                <AssetFact
+                  label="Catalog revision"
+                  value={String(detail.catalog.catalogRevision)}
+                />
+              </View>
+            </View>
+          )}
           <View style={styles.sourceNote}>
-            <WrenEvidenceText trust="configured-rpc">
-              Contract-reported token
+            <WrenEvidenceText
+              trust={detail.kind === "custom" ? "configured-rpc" : "reviewed"}
+            >
+              {detail.kind === "custom"
+                ? "Contract-reported token"
+                : "Reviewed discovery candidate"}
             </WrenEvidenceText>
             <Text style={styles.note}>
-              Name and symbol were read from this contract through your RPC.
-              They are not verified by Wren.
+              {detail.kind === "custom"
+                ? "Name and symbol were read from this contract through your RPC. They are not verified by Wren."
+                : "Wren only shows this bundled candidate after your configured RPC reports a nonzero balance for the selected account."}
             </Text>
           </View>
           {!selectedNetworkMatches && portfolio.phase === "ready" ? (
@@ -344,15 +393,17 @@ export default function AssetDetailScreen() {
               {message}
             </Text>
           ) : null}
-          <View style={styles.removeAction}>
-            <WrenButton
-              busy={removing}
-              busyLabel="Removing…"
-              label="Remove local token"
-              onPress={remove}
-              variant="danger"
-            />
-          </View>
+          {detail.kind === "custom" ? (
+            <View style={styles.removeAction}>
+              <WrenButton
+                busy={removing}
+                busyLabel="Removing…"
+                label="Remove local token"
+                onPress={remove}
+                variant="danger"
+              />
+            </View>
+          ) : null}
         </View>
       )}
     </WrenScreen>

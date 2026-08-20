@@ -163,14 +163,19 @@ describe("asset amount display", () => {
   });
 });
 
-test("portfolio source permits no discovery, pricing, artwork, send, or unpinned read", () => {
+test("portfolio discovery stays reviewed, RPC-local, nonzero-only, and non-authorizing", () => {
   const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
   const implementation = readFileSync(
     fileURLToPath(new URL("./assetPortfolio.ts", import.meta.url)),
     "utf8",
   );
   assert.match(implementation, /listCustomErc20Definitions/);
+  assert.match(implementation, /reviewedTokenCatalogForChain/);
+  assert.match(implementation, /balance\.snapshot\.baseUnits > 0n/u);
   assert.match(implementation, /requireCanonical: true/);
-  assert.doesNotMatch(implementation, /tokenlist|price|logoURI|eth_send/u);
+  assert.doesNotMatch(
+    implementation,
+    /eth_getLogs|indexer|logoURI|eth_send|signTransaction/u,
+  );
   assert.doesNotMatch(source, /https?:\/\//u);
 });

@@ -11,9 +11,14 @@ import {
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import type { Account } from "../domain/account";
-import type { Erc20BalanceSnapshot } from "../domain/asset";
+import type {
+  Erc20AssetDefinition,
+  Erc20BalanceSnapshot,
+} from "../domain/asset";
 import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
+import { reviewedTokenCatalogForChain } from "../domain/reviewedTokenCatalog";
 import {
+  assetPortfolioTokenDefinition,
   readAnchoredNativeBalance,
   type AnchoredNativeBalanceSnapshot,
   type AssetBalanceState,
@@ -70,7 +75,7 @@ export interface EnabledAssetPortfolioReadPorts {
   readonly readToken: (
     account: Account,
     chain: EvmChainConfig,
-    record: StoredCustomErc20Definition,
+    definition: Erc20AssetDefinition,
     options: AssetPortfolioReadOptions,
   ) => Promise<Erc20BalanceSnapshot>;
 }
@@ -79,10 +84,7 @@ interface Authority {
   readonly account: Account | null;
   readonly selectedChainId: Eip155ChainId;
   readonly chains: readonly EvmChainConfig[];
-  readonly recordsByChain: ReadonlyMap<
-    string,
-    readonly StoredCustomErc20Definition[]
-  >;
+  readonly tokensByChain: ReadonlyMap<string, readonly AssetPortfolioToken[]>;
   readonly identity: string;
 }
 
@@ -188,14 +190,24 @@ async function readAuthority(database: SQLiteDatabase): Promise<Authority> {
     for (const record of visibleRecords) {
       mutableRecords.get(record.observation.definition.chainId)?.push(record);
     }
-    const recordsByChain = new Map<
-      string,
-      readonly StoredCustomErc20Definition[]
-    >();
+    const tokensByChain = new Map<string, readonly AssetPortfolioToken[]>();
     for (const chain of chains) {
-      recordsByChain.set(
+      const records = mutableRecords.get(chain.id) ?? [];
+      const customAssetIds = new Set(
+        records.map(({ observation }) => observation.definition.assetId),
+      );
+      tokensByChain.set(
         chain.id,
-        Object.freeze([...(mutableRecords.get(chain.id) ?? [])]),
+        Object.freeze([
+          ...records.map((record) =>
+            Object.freeze({ record, balance: unavailable }),
+          ),
+          ...reviewedTokenCatalogForChain(chain.id)
+            .filter(({ definition }) => !customAssetIds.has(definition.assetId))
+            .map((catalog) =>
+              Object.freeze({ catalog, balance: unavailable }),
+            ),
+        ]),
       );
     }
     const selectedChainId = registry.selected.id;
@@ -208,12 +220,19 @@ async function readAuthority(database: SQLiteDatabase): Promise<Authority> {
         record.observation.evidenceFingerprint,
         record.updatedAtMs,
       ]),
+      catalog: chains.flatMap((chain) =>
+        reviewedTokenCatalogForChain(chain.id).map((entry) => [
+          entry.definition.assetId,
+          entry.catalogRevision,
+          entry.catalogSource,
+        ]),
+      ),
     });
     authority = Object.freeze({
       account,
       selectedChainId,
       chains,
-      recordsByChain,
+      tokensByChain,
       identity,
     });
   });
@@ -225,10 +244,7 @@ function initializeResults(authority: Authority): MutableChainResult[] {
   return authority.chains.map((chain) => ({
     chain,
     nativeBalance: unavailable,
-    tokens: (authority.recordsByChain.get(chain.id) ?? []).map((record) => ({
-      record,
-      balance: unavailable,
-    })),
+    tokens: [...(authority.tokensByChain.get(chain.id) ?? [])],
   }));
 }
 
@@ -269,7 +285,7 @@ const productionPorts: EnabledAssetPortfolioReadPorts = Object.freeze({
   readToken(
     account: Account,
     chain: EvmChainConfig,
-    record: StoredCustomErc20Definition,
+    definition: Erc20AssetDefinition,
     options: AssetPortfolioReadOptions,
   ) {
     const rpc = createRpcRouter({
@@ -280,7 +296,7 @@ const productionPorts: EnabledAssetPortfolioReadPorts = Object.freeze({
       rpc,
       account,
       chain,
-      record.observation.definition,
+      definition,
       options,
     );
   },
@@ -342,16 +358,17 @@ export function createEnabledAssetPortfoliosReader(
             } else {
               const token = result.tokens[job.tokenIndex];
               if (!token) continue;
+              const definition = assetPortfolioTokenDefinition(token);
               const snapshot = await ports.readToken(
                 account,
                 result.chain,
-                token.record,
+                definition,
                 { signal: deadline.signal, nowMs },
               );
-              result.tokens[job.tokenIndex] = Object.freeze({
-                record: token.record,
-                balance: Object.freeze({ phase: "ready", snapshot }),
-              });
+              const balance = Object.freeze({ phase: "ready" as const, snapshot });
+              result.tokens[job.tokenIndex] = token.catalog
+                ? Object.freeze({ catalog: token.catalog, balance })
+                : Object.freeze({ record: token.record!, balance });
             }
           } catch {
             assertCallerActive(options.signal);
@@ -401,7 +418,14 @@ export function createEnabledAssetPortfoliosReader(
           Object.freeze({
             chain: result.chain,
             nativeBalance: result.nativeBalance,
-            tokens: Object.freeze(result.tokens),
+            tokens: Object.freeze(
+              result.tokens.filter(
+                (token) =>
+                  token.record !== undefined ||
+                  (token.balance.phase === "ready" &&
+                    token.balance.snapshot.baseUnits > 0n),
+              ),
+            ),
           }),
         ),
       ),

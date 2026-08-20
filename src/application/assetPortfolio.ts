@@ -11,13 +11,20 @@ import {
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import type { Account } from "../domain/account";
-import type { Erc20BalanceSnapshot } from "../domain/asset";
+import type {
+  Erc20AssetDefinition,
+  Erc20BalanceSnapshot,
+} from "../domain/asset";
 import {
   createNativeBalanceSnapshot,
   formatBaseUnits,
   type NativeBalanceSnapshot,
 } from "../domain/balance";
 import type { EvmChainConfig } from "../domain/chain";
+import {
+  reviewedTokenCatalogForChain,
+  type ReviewedTokenCatalogEntry,
+} from "../domain/reviewedTokenCatalog";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
 import { readErc20AssetBalance } from "./erc20AssetBalance";
 import {
@@ -46,9 +53,24 @@ export interface AnchoredNativeBalanceSnapshot {
   readonly anchor: Readonly<{ number: bigint; hash: `0x${string}` }>;
 }
 
-export interface AssetPortfolioToken {
-  readonly record: StoredCustomErc20Definition;
-  readonly balance: AssetBalanceState<Erc20BalanceSnapshot>;
+export type AssetPortfolioToken =
+  | Readonly<{
+      record: StoredCustomErc20Definition;
+      catalog?: never;
+      balance: AssetBalanceState<Erc20BalanceSnapshot>;
+    }>
+  | Readonly<{
+      record?: never;
+      catalog: ReviewedTokenCatalogEntry;
+      balance: AssetBalanceState<Erc20BalanceSnapshot>;
+    }>;
+
+export function assetPortfolioTokenDefinition(
+  token: AssetPortfolioToken,
+): Erc20AssetDefinition {
+  if (token.catalog) return token.catalog.definition;
+  if (token.record) return token.record.observation.definition;
+  throw new Error("Invalid portfolio token provenance");
 }
 
 export interface AssetPortfolioSnapshot {
@@ -79,6 +101,7 @@ export interface AssetPortfolioAuthority {
   readonly account: Account | null;
   readonly chain: EvmChainConfig;
   readonly records: readonly StoredCustomErc20Definition[];
+  readonly catalog: readonly ReviewedTokenCatalogEntry[];
   readonly identity: string;
 }
 
@@ -322,6 +345,14 @@ export async function readAssetPortfolioAuthority(
       (record) => record.observation.definition.chainId === chain.id,
     ),
   );
+  const customAssetIds = new Set(
+    records.map(({ observation }) => observation.definition.assetId),
+  );
+  const catalog = Object.freeze(
+    reviewedTokenCatalogForChain(chain.id).filter(
+      ({ definition }) => !customAssetIds.has(definition.assetId),
+    ),
+  );
   const identity = JSON.stringify({
     account: accountIdentity(account),
     chain: [
@@ -340,8 +371,13 @@ export async function readAssetPortfolioAuthority(
       record.observation.evidenceFingerprint,
       record.updatedAtMs,
     ]),
+    catalog: catalog.map((entry) => [
+      entry.definition.assetId,
+      entry.catalogRevision,
+      entry.catalogSource,
+    ]),
   });
-  return Object.freeze({ account, chain, records, identity });
+  return Object.freeze({ account, chain, records, catalog, identity });
 }
 
 const unavailable = Object.freeze({ phase: "unavailable" } as const);
@@ -359,16 +395,28 @@ async function readTokenBalances(
     );
   }
   const account = authority.account;
-  const results = new Array<AssetPortfolioToken>(authority.records.length);
+  const candidates = Object.freeze([
+    ...authority.records.map((record) =>
+      Object.freeze({ kind: "custom" as const, record }),
+    ),
+    ...authority.catalog.map((catalog) =>
+      Object.freeze({ kind: "catalog" as const, catalog }),
+    ),
+  ]);
+  const results = new Array<AssetPortfolioToken | undefined>(candidates.length);
   const startedAt = readTime(nowMs);
   let nextIndex = 0;
   const worker = async () => {
-    while (nextIndex < authority.records.length) {
+    while (nextIndex < candidates.length) {
       assertNotCancelled(signal);
       const index = nextIndex;
       nextIndex += 1;
-      const record = authority.records[index];
-      if (!record) continue;
+      const candidate = candidates[index];
+      if (!candidate) continue;
+      const definition =
+        candidate.kind === "custom"
+          ? candidate.record.observation.definition
+          : candidate.catalog.definition;
       let balance: AssetBalanceState<Erc20BalanceSnapshot> = unavailable;
       if (readTime(nowMs) - startedAt < TOKEN_REFRESH_BUDGET_MS) {
         try {
@@ -380,7 +428,7 @@ async function readTokenBalances(
             rpc,
             account,
             authority.chain,
-            record.observation.definition,
+            definition,
             signal ? { signal, nowMs } : { nowMs },
           );
           balance = Object.freeze({ phase: "ready", snapshot });
@@ -388,21 +436,36 @@ async function readTokenBalances(
           assertNotCancelled(signal);
         }
       }
-      results[index] = Object.freeze({ record, balance });
+      if (candidate.kind === "custom") {
+        results[index] = Object.freeze({ record: candidate.record, balance });
+      } else if (
+        balance.phase === "ready" &&
+        balance.snapshot.baseUnits > 0n
+      ) {
+        results[index] = Object.freeze({
+          catalog: candidate.catalog,
+          balance,
+        });
+      }
     }
   };
   await Promise.all(
     Array.from(
-      { length: Math.min(TOKEN_READ_CONCURRENCY, authority.records.length) },
+      { length: Math.min(TOKEN_READ_CONCURRENCY, candidates.length) },
       worker,
     ),
   );
-  return Object.freeze(results);
+  return Object.freeze(
+    results.filter(
+      (result): result is AssetPortfolioToken => result !== undefined,
+    ),
+  );
 }
 
 /**
- * Loads only locally admitted definitions for the current home account/network.
- * A final repository reread prevents stale labels surviving account/network edits.
+ * Loads locally admitted definitions plus the small reviewed discovery catalog.
+ * Catalog candidates are returned only for exact nonzero balance observations.
+ * A final repository reread prevents stale authority surviving registry edits.
  */
 export async function readAssetPortfolio(
   database: SQLiteDatabase,

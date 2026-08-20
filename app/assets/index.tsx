@@ -23,7 +23,10 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { formatAssetAmount } from "../../src/application/assetPortfolio";
+import {
+  assetPortfolioTokenDefinition,
+  formatAssetAmount,
+} from "../../src/application/assetPortfolio";
 import {
   ASSET_INVENTORY_SEARCH_MAX_LENGTH,
   filterAssetInventorySections,
@@ -389,8 +392,9 @@ export default function AssetsScreen() {
         totalUsdMicros: nativeQuote.totalUsdMicros,
         unverified: false,
       }),
-      ...assets.portfolio.tokens.map(({ record, balance }) => {
-        const definition = record.observation.definition;
+      ...assets.portfolio.tokens.map((token) => {
+        const { balance } = token;
+        const definition = assetPortfolioTokenDefinition(token);
         const balanceBaseUnits =
           balance.phase === "ready" ? balance.snapshot.baseUnits : undefined;
         const tokenQuote = quoteFor(
@@ -424,7 +428,7 @@ export default function AssetsScreen() {
           ]),
           symbol: definition.symbol,
           totalUsdMicros: tokenQuote.totalUsdMicros,
-          unverified: true,
+          unverified: token.record !== undefined,
         });
       }),
     ];
@@ -479,8 +483,9 @@ export default function AssetsScreen() {
             totalUsdMicros: nativeQuote.totalUsdMicros,
             unverified: false,
           }),
-          ...chainPortfolio.tokens.map(({ record, balance }) => {
-            const definition = record.observation.definition;
+          ...chainPortfolio.tokens.map((token) => {
+            const { balance } = token;
+            const definition = assetPortfolioTokenDefinition(token);
             const balanceBaseUnits =
               balance.phase === "ready"
                 ? balance.snapshot.baseUnits
@@ -518,7 +523,7 @@ export default function AssetsScreen() {
               ]),
               symbol: definition.symbol,
               totalUsdMicros: tokenQuote.totalUsdMicros,
-              unverified: true,
+              unverified: token.record !== undefined,
             });
           }),
         ];
@@ -699,7 +704,7 @@ export default function AssetsScreen() {
               assets.phase === "ready" &&
               assets.portfolio.tokens.length === 0 ? (
                 <Text style={styles.emptyNote}>
-                  No custom tokens on this network.
+                  No token balances found on this network.
                 </Text>
               ) : null}
               {balancesUnavailable ? (
@@ -717,8 +722,8 @@ export default function AssetsScreen() {
               ) : null}
               <Text style={styles.footnote}>
                 {scope === "all"
-                  ? "Balances via each enabled network connection. Prices by DefiLlama. Token names come from their contracts."
-                  : "Balances via your network connection. Prices by DefiLlama. Token names come from their contracts."}
+                  ? "Balances via each enabled network connection. Prices by DefiLlama. Tokens are locally added or found from Wren’s reviewed catalog."
+                  : "Balances via your network connection. Prices by DefiLlama. Tokens are locally added or found from Wren’s reviewed catalog."}
               </Text>
             </View>
           ) : null

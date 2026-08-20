@@ -9,7 +9,6 @@ import { getAddress, toBeHex } from "ethers";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
   insertAcceptedCustomErc20Definition,
-  type StoredCustomErc20Definition,
 } from "../adapters/sqlite/customErc20Definitions";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import {
@@ -26,6 +25,7 @@ import { createCustomErc20MetadataObservation } from "../domain/customErc20Metad
 import { createNativeBalanceSnapshot } from "../domain/balance";
 import { createEvmChain, DEFAULT_EVM_CHAINS } from "../domain/chain";
 import type { EvmChainConfig } from "../domain/chain";
+import type { Erc20AssetDefinition } from "../domain/asset";
 import type { EnabledAssetPortfolioReadPorts } from "./enabledAssetPortfolios";
 import {
   createEnabledAssetPortfoliosReader,
@@ -141,7 +141,7 @@ function ports(
   onRead?: (
     kind: "native" | "token",
     chain: EvmChainConfig,
-    record?: StoredCustomErc20Definition,
+    definition?: Erc20AssetDefinition,
   ) => Promise<void> | void,
 ): EnabledAssetPortfolioReadPorts {
   return {
@@ -149,12 +149,14 @@ function ports(
       await onRead?.("native", chain);
       return nativeSnapshot(owner, chain);
     },
-    async readToken(owner, chain, record) {
-      await onRead?.("token", chain, record);
+    async readToken(owner, chain, definition) {
+      await onRead?.("token", chain, definition);
       return createErc20BalanceSnapshot({
-        definition: record.observation.definition,
+        definition,
         accountAddress: owner.address,
-        baseUnits: BigInt(record.observation.definition.symbol.slice(1)),
+        baseUnits: definition.symbol.startsWith("T")
+          ? BigInt(definition.symbol.slice(1))
+          : 0n,
         anchor: { number: 1n, hash: HASH },
         retrievedAtMs: NOW,
       });
@@ -169,8 +171,8 @@ describe("enabled asset portfolios", () => {
     let active = 0;
     let maximum = 0;
     const reader = createEnabledAssetPortfoliosReader(
-      ports(async (kind, chain) => {
-        calls.push(`${kind}:${chain.id}`);
+      ports(async (kind, chain, definition) => {
+        calls.push(`${kind}:${chain.id}:${definition?.symbol ?? "native"}`);
         active += 1;
         maximum = Math.max(maximum, active);
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -191,14 +193,13 @@ describe("enabled asset portfolios", () => {
       calls.slice(0, 2).every((call) => call.startsWith("native")),
       true,
     );
-    assert.deepEqual(
-      calls.slice(2).map((call) => call.split(":").slice(1).join(":")),
-      [ethereum.id, base.id, ethereum.id, base.id].sort((left, right) => 0),
-    );
+    assert.equal(calls.length, 10);
+    assert.equal(calls.filter((call) => call.endsWith(":USDC")).length, 1);
     assert.equal(
       snapshot.chains.every(
         (chain) =>
           chain.nativeBalance.phase === "ready" &&
+          chain.tokens.length === 2 &&
           chain.tokens.every(({ balance }) => balance.phase === "ready"),
       ),
       true,
@@ -350,7 +351,7 @@ describe("enabled asset portfolios", () => {
     sqlite.close();
   });
 
-  test("production source creates a fresh router per job without mutation or discovery", () => {
+  test("production source keeps reviewed discovery RPC-local and non-authorizing", () => {
     const source = readFileSync(
       new URL("./enabledAssetPortfolios.ts", import.meta.url),
       "utf8",
@@ -359,9 +360,11 @@ describe("enabled asset portfolios", () => {
     assert.match(source, /ENABLED_ASSET_PORTFOLIO_DEADLINE_MS = 30_000/u);
     assert.match(source, /readNative[\s\S]*createRpcRouter/u);
     assert.match(source, /readToken[\s\S]*createRpcRouter/u);
+    assert.match(source, /reviewedTokenCatalogForChain/u);
+    assert.match(source, /snapshot\.baseUnits > 0n/u);
     assert.doesNotMatch(
       source,
-      /selectHomeChain|setSelectedEvmChain|tokenlist|logoURI|eth_send/u,
+      /selectHomeChain|setSelectedEvmChain|eth_getLogs|indexer|logoURI|eth_send/u,
     );
   });
 });

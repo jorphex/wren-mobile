@@ -45,6 +45,7 @@ import {
 } from "../../src/application/chainRegistry";
 import { useWalletConnect } from "../../src/application/useWalletConnect";
 import {
+  assetPortfolioTokenDefinition,
   formatAssetAmount,
   type AssetPortfolioSnapshot,
 } from "../../src/application/assetPortfolio";
@@ -631,8 +632,9 @@ export default function HomeScreen() {
     const entries = new Map(
       priceEntries.map((entry) => [entry.assetId, entry]),
     );
-    for (const { balance, record } of visibleTokens) {
-      const definition = record.observation.definition;
+    for (const token of visibleTokens) {
+      const { balance } = token;
+      const definition = assetPortfolioTokenDefinition(token);
       const price = entries.get(definition.assetId);
       if (balance.phase !== "ready" || price?.phase !== "priced") continue;
       presentations.set(
@@ -661,7 +663,7 @@ export default function HomeScreen() {
     };
     const tokenItems: WalletAssetInventoryItem[] = visibleTokens.map(
       (token) => {
-        const definition = token.record.observation.definition;
+        const definition = assetPortfolioTokenDefinition(token);
         return {
           assetId: definition.assetId,
           balanceBaseUnits:
@@ -700,11 +702,12 @@ export default function HomeScreen() {
       }
       total = nativePricePresentation.totalUsdMicros;
     }
-    for (const { balance, record } of visibleTokens) {
+    for (const token of visibleTokens) {
+      const { balance } = token;
       if (balance.phase !== "ready") return undefined;
       if (balance.snapshot.baseUnits === 0n) continue;
       const presentation = tokenPricePresentations.get(
-        record.observation.definition.assetId,
+        assetPortfolioTokenDefinition(token).assetId,
       );
       if (!presentation) return undefined;
       total += presentation.totalUsdMicros;
@@ -1264,8 +1267,8 @@ export default function HomeScreen() {
                         />
                       );
                     }
-                    const { balance, record } = item.token;
-                    const definition = record.observation.definition;
+                    const { balance } = item.token;
+                    const definition = assetPortfolioTokenDefinition(item.token);
                     return (
                       <WalletAssetPreviewRow
                         amount={

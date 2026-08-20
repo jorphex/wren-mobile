@@ -5,6 +5,7 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../design/wren";
 
 const trustCopy = {
   anchored: "Anchored network evidence",
+  reviewed: "Bundled Wren-reviewed catalog",
   "configured-rpc": "Observed via your configured RPC — unverified",
   "third-party": "Third-party data — not verified by Wren",
 } as const;
@@ -18,7 +19,10 @@ export function WrenEvidenceText({ children, trust }: WrenEvidenceTextProps) {
     <View accessible style={styles.row}>
       <View
         accessibilityElementsHidden
-        style={[styles.dot, trust !== "anchored" && styles.dotUnverified]}
+        style={[
+          styles.dot,
+          trust !== "anchored" && trust !== "reviewed" && styles.dotUnverified,
+        ]}
       />
       <Text style={styles.text}>
         {children ? `${String(children)} · ` : ""}
