@@ -1,12 +1,24 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { RefreshControl, StyleSheet, Text, View } from "react-native";
+import {
+  Linking,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
 import {
+  defaultEarnDisplayVariant,
+  earnVariantObservation,
+  earnVaultExternalUrls,
+  formatEarnDuration,
   formatEarnBaseUnits,
   formatUntrustedEarnPercent,
   formatUntrustedEarnRisk,
   formatUntrustedEarnUsd,
+  visibleEarnPositionVariants,
 } from "../../src/application/earnReadOnlyCatalog";
 import {
   EarnAccountSelector,
@@ -19,8 +31,13 @@ import { useEarnPosition } from "../../src/components/earn/useEarnPosition";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { AssetMark } from "../../src/components/assets/AssetMark";
-import { getEarnVariants, getEarnVault } from "../../src/domain/earn";
+import {
+  getEarnVariants,
+  getEarnVault,
+  type EarnVariantId,
+} from "../../src/domain/earn";
 import type {
   EarnPositionCooldown,
   EarnVaultPositionSnapshot,
@@ -29,6 +46,7 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 export default function EarnVaultDetailScreen() {
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const vaultId =
     typeof params.id === "string" &&
@@ -48,6 +66,9 @@ export default function EarnVaultDetailScreen() {
     vault?.id ?? "",
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [requestedVariant, setRequestedVariant] =
+    useState<EarnVariantId>();
+  const [externalError, setExternalError] = useState<string>();
   const positionObservedAt =
     position.phase === "ready" ? position.snapshot.retrievedAtMs : null;
   useEffect(() => {
@@ -80,9 +101,28 @@ export default function EarnVaultDetailScreen() {
   }
 
   const observation =
-    item?.metadata?.eligibility === "eligible"
-      ? item.metadata.observation
+    item && variants
+      ? earnVariantObservation(
+          item,
+          variants.some(({ id }) => id === requestedVariant)
+            ? requestedVariant
+            : defaultEarnDisplayVariant(vault),
+        )
       : null;
+  const selectedVariant = variants.some(({ id }) => id === requestedVariant)
+    ? requestedVariant!
+    : defaultEarnDisplayVariant(vault);
+  const externalUrls = earnVaultExternalUrls(vault, item?.chain ?? null);
+  const lockedCooldown =
+    position.phase === "ready"
+      ? position.snapshot.variants.find(({ id }) => id === "locked")?.cooldown
+      : null;
+  const openExternal = (url: string) => {
+    setExternalError(undefined);
+    void Linking.openURL(url).catch(() => {
+      setExternalError("The external link could not be opened.");
+    });
+  };
   return (
     <WrenScreen
       backLabel="Earn"
@@ -122,6 +162,48 @@ export default function EarnVaultDetailScreen() {
         <Text style={styles.description}>{vault.description}</Text>
 
         <EarnSection label="Yearn data">
+          {vault.kind === "yvUSD" ? (
+            <View style={styles.variantChoices}>
+              <Text style={styles.variantHeading}>Choose how to earn</Text>
+              {variants.map((variant) => {
+                const selected = selectedVariant === variant.id;
+                const variantObservation = earnVariantObservation(
+                  item,
+                  variant.id,
+                );
+                return (
+                  <Pressable
+                    accessibilityLabel={`${variant.id === "locked" ? "Locked" : "Flexible"}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    key={variant.id}
+                    onPress={() => setRequestedVariant(variant.id)}
+                    style={({ pressed }) => [
+                      styles.variantChoice,
+                      selected && styles.variantChoiceSelected,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.variantChoiceTitle}>
+                      {variant.id === "locked" ? "Locked" : "Flexible"}
+                    </Text>
+                    <Text style={styles.variantChoiceValue}>
+                      {formatUntrustedEarnPercent(
+                        variantObservation?.apy.value ?? null,
+                      )}
+                    </Text>
+                    <Text style={styles.variantChoiceDescription}>
+                      {variant.id === "locked"
+                        ? lockedCooldown
+                          ? `Higher displayed APY with a ${formatEarnDuration(lockedCooldown.cooldownDuration)} cooldown and ${formatEarnDuration(lockedCooldown.withdrawalWindow)} withdrawal window.`
+                          : "Higher displayed APY with a cooldown and a limited withdrawal window."
+                        : "Deposit and withdraw without a cooldown."}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
           {observation ? (
             <>
               <EarnFact
@@ -135,7 +217,9 @@ export default function EarnVaultDetailScreen() {
                 value={formatUntrustedEarnUsd(observation.tvlUsd)}
               />
               <EarnFact
-                label="Risk"
+                label={
+                  selectedVariant === "locked" ? "Underlying vault risk" : "Risk"
+                }
                 value={
                   observation.riskLevel === null
                     ? "Unrated"
@@ -153,6 +237,9 @@ export default function EarnVaultDetailScreen() {
           ) : (
             <EarnNotice text="APY, TVL, and risk are unavailable. Vault details remain local." />
           )}
+          {vault.kind === "yBOLD" ? (
+            <EarnNotice text="Deposits finish staked as ysyBOLD. Existing unstaked yBOLD is shown separately." />
+          ) : null}
         </EarnSection>
 
         <EarnSection label="Position">
@@ -168,7 +255,7 @@ export default function EarnVaultDetailScreen() {
             <>
               <EarnAccountSelector
                 onManage={() =>
-                  router.push({
+                  navigateOnce({
                     pathname: "/",
                     params: { origin: "earn", sheet: "accounts" },
                   })
@@ -194,9 +281,42 @@ export default function EarnVaultDetailScreen() {
                 }
                 state={position.phase}
                 vaultId={vault.id}
+                onManageNetworks={() => navigateOnce("/networks")}
               />
             </>
           )}
+        </EarnSection>
+
+        <EarnSection label="Risk and external references">
+          <Text style={styles.riskDisclosure}>
+            Yearn vaults involve smart-contract and strategy risk. APY and TVL
+            are third-party observations, not guarantees.
+          </Text>
+          <Pressable
+            accessibilityHint="Leaves Wren"
+            accessibilityRole="link"
+            onPress={() => openExternal(externalUrls.yearn)}
+            style={({ pressed }) => [styles.externalLink, pressed && styles.pressed]}
+          >
+            <Text style={styles.externalLinkText}>View on Yearn (external)</Text>
+          </Pressable>
+          {externalUrls.explorer ? (
+            <Pressable
+              accessibilityHint="Leaves Wren"
+              accessibilityRole="link"
+              onPress={() => openExternal(externalUrls.explorer!)}
+              style={({ pressed }) => [styles.externalLink, pressed && styles.pressed]}
+            >
+              <Text style={styles.externalLinkText}>
+                View vault contract (external)
+              </Text>
+            </Pressable>
+          ) : null}
+          {externalError ? (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {externalError}
+            </Text>
+          ) : null}
         </EarnSection>
 
         <EarnSection label="Technical details">
@@ -226,6 +346,7 @@ function PositionState({
   onRetry,
   vaultId,
   nowMs,
+  onManageNetworks,
 }: {
   readonly state:
     | "no-account"
@@ -238,13 +359,17 @@ function PositionState({
   readonly onRetry: () => void;
   readonly vaultId: string;
   readonly nowMs: number;
+  readonly onManageNetworks: () => void;
 }) {
   if (state === "no-account") {
     return <EarnNotice text="Add an account to read this position." />;
   }
   if (state === "network-unavailable") {
     return (
-      <EarnNotice text="This network is off. Position data was not requested." />
+      <EarnNotice
+        action={{ label: "Manage networks", onPress: onManageNetworks }}
+        text="This network is off. Position data was not requested."
+      />
     );
   }
   if (state === "suspended") {
@@ -269,6 +394,7 @@ function PositionState({
 
   const vault = getEarnVault(vaultId);
   const policies = getEarnVariants(vaultId) ?? [];
+  const visibleVariants = visibleEarnPositionVariants(snapshot);
   const stale = nowMs - snapshot.retrievedAtMs > 5 * 60_000;
   return (
     <>
@@ -286,20 +412,22 @@ function PositionState({
           vault?.asset.decimals ?? 0,
         )} ${vault?.asset.symbol ?? ""}`}
       />
-      {snapshot.hasPosition
-        ? snapshot.variants.map((variant) => {
+      {visibleVariants.length > 0
+        ? visibleVariants.map((variant) => {
             const policy = policies.find(({ id }) => id === variant.id);
             if (!policy) return null;
             return (
               <View key={variant.id} style={styles.variantBlock}>
-                <EarnFact
-                  label={variantLabel(vaultId, variant.id, policy.name)}
-                  mono
-                  value={`${formatEarnBaseUnits(
-                    variant.assetsBaseUnits,
-                    policy.asset.decimals,
-                  )} ${policy.asset.symbol}`}
-                />
+                {variant.sharesBaseUnits !== 0n ? (
+                  <EarnFact
+                    label={variantLabel(vaultId, variant.id, policy.name)}
+                    mono
+                    value={`${formatEarnBaseUnits(
+                      variant.assetsBaseUnits,
+                      policy.asset.decimals,
+                    )} ${policy.asset.symbol}`}
+                  />
+                ) : null}
                 {variant.sharesBaseUnits !== 0n ? (
                   <EarnFact
                     label="Vault shares"
@@ -321,7 +449,7 @@ function PositionState({
             );
           })
         : null}
-      {!snapshot.hasPosition ? (
+      {visibleVariants.length === 0 ? (
         <EarnNotice text="No vault shares were found for this account." />
       ) : null}
       <EarnFact label="Block" mono value={snapshot.anchor.number.toString()} />
@@ -346,11 +474,27 @@ function CooldownFacts({
   readonly symbol: string;
 }) {
   if (cooldown.status === "none") {
-    return <EarnFact label="Cooldown" value="None" />;
+    return (
+      <>
+        <EarnFact label="Cooldown" value="Not started" />
+        <EarnFact
+          label="Cooldown duration"
+          value={formatEarnDuration(cooldown.cooldownDuration)}
+        />
+        <EarnFact
+          label="Withdrawal window"
+          value={formatEarnDuration(cooldown.withdrawalWindow)}
+        />
+      </>
+    );
   }
   return (
     <>
       <EarnFact label="Cooldown" value={cooldownLabel(cooldown.status)} />
+      <EarnNotice
+        text={cooldownExplanation(cooldown.status)}
+        tone={cooldown.status === "expired" ? "warning" : "neutral"}
+      />
       <EarnFact
         label="Held shares"
         mono
@@ -366,6 +510,14 @@ function CooldownFacts({
       <EarnFact
         label="Window ends"
         value={formatUnixSeconds(cooldown.windowEnd)}
+      />
+      <EarnFact
+        label="Cooldown duration"
+        value={formatEarnDuration(cooldown.cooldownDuration)}
+      />
+      <EarnFact
+        label="Withdrawal window"
+        value={formatEarnDuration(cooldown.withdrawalWindow)}
       />
     </>
   );
@@ -391,6 +543,21 @@ function cooldownLabel(status: EarnPositionCooldown["status"]): string {
       return "Withdrawal window";
     case "expired":
       return "Window expired";
+  }
+}
+
+function cooldownExplanation(
+  status: EarnPositionCooldown["status"],
+): string {
+  switch (status) {
+    case "none":
+      return "No locked shares are cooling down.";
+    case "cooling-down":
+      return "Locked shares are cooling down and are not yet in the withdrawal window.";
+    case "withdrawal-window":
+      return "The withdrawal window is open for these cooled-down shares.";
+    case "expired":
+      return "The withdrawal window expired. A new cooldown is required before withdrawal.";
   }
 }
 
@@ -424,6 +591,52 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textTertiary,
   },
+  variantChoices: { gap: wrenSpace[2], marginBottom: wrenSpace[2] },
+  variantHeading: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+  },
+  variantChoice: {
+    borderColor: wrenColors.border,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 3,
+    minHeight: 76,
+    padding: wrenSpace[3],
+  },
+  variantChoiceSelected: {
+    backgroundColor: wrenColors.goldSoft,
+    borderColor: wrenColors.gold,
+  },
+  variantChoiceTitle: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textPrimary,
+  },
+  variantChoiceValue: {
+    ...wrenTextStyles.mono,
+    color: wrenColors.textPrimary,
+  },
+  variantChoiceDescription: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textTertiary,
+  },
+  riskDisclosure: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textTertiary,
+    marginBottom: wrenSpace[1],
+  },
+  externalLink: {
+    alignItems: "flex-start",
+    justifyContent: "center",
+    minHeight: 44,
+    paddingVertical: wrenSpace[2],
+  },
+  externalLinkText: {
+    ...wrenTextStyles.small,
+    color: wrenColors.gold,
+    textDecorationLine: "underline",
+  },
+  error: { ...wrenTextStyles.small, color: wrenColors.danger },
+  pressed: { opacity: 0.72 },
   privacy: {
     color: wrenColors.textMuted,
     fontFamily: wrenTextStyles.caption.fontFamily,

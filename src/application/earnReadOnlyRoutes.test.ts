@@ -75,7 +75,13 @@ test("Earn detail distinguishes catalog authority from an empty account book", (
   assert.match(detail, /Loading accounts and networks/u);
   assert.match(detail, /catalog\.phase === "error"/u);
   assert.match(detail, /Accounts and networks are unavailable/u);
-  assert.match(detail, /snapshot\.hasPosition/u);
+  assert.match(detail, /visibleEarnPositionVariants\(snapshot\)/u);
+  assert.match(detail, /Manage networks/u);
+  assert.match(detail, /View on Yearn \(external\)/u);
+  assert.match(detail, /smart-contract and strategy risk/u);
+  assert.match(detail, /useSingleNavigation/u);
+  assert.match(detail, /Choose how to earn/u);
+  assert.match(detail, /Deposits finish staked as ysyBOLD/u);
 });
 
 test("position reads are one-vault, focus-scoped, and cancelled on blur or background", () => {

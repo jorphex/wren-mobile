@@ -11,6 +11,7 @@ import { LinearGradient } from "expo-linear-gradient";
 
 import type { EarnReadOnlyCatalogItem } from "../../application/earnReadOnlyCatalog";
 import {
+  earnVariantObservation,
   formatUntrustedEarnPercent,
   formatUntrustedEarnRisk,
   formatUntrustedEarnUsd,
@@ -106,10 +107,7 @@ export function EarnVaultRow({
 }) {
   const { fontScale, width } = useWindowDimensions();
   const stacked = fontScale >= 1.35 || width < 360;
-  const observation =
-    item.metadata?.eligibility === "eligible"
-      ? item.metadata.observation
-      : null;
+  const observation = earnVariantObservation(item);
   const apy = observation
     ? formatUntrustedEarnPercent(observation.apy.value)
     : "—";

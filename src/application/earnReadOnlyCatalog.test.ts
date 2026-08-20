@@ -6,10 +6,15 @@ import { EARN_CATALOG } from "../domain/earn";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import {
   createEarnReadOnlyCatalogView,
+  defaultEarnDisplayVariant,
+  earnVariantObservation,
+  earnVaultExternalUrls,
+  formatEarnDuration,
   formatEarnBaseUnits,
   formatUntrustedEarnPercent,
   formatUntrustedEarnRisk,
   formatUntrustedEarnUsd,
+  visibleEarnPositionVariants,
 } from "./earnReadOnlyCatalog";
 
 function metadataEvidence(): EarnCatalogMetadataEvidence {
@@ -97,4 +102,98 @@ test("amount and untrusted-rate formatting avoids false zeroes", () => {
   assert.equal(formatUntrustedEarnRisk(2), "Moderate");
   assert.equal(formatUntrustedEarnRisk(4), "Aggressive");
   assert.equal(formatUntrustedEarnRisk(null), "Unrated");
+});
+
+test("product presentation selects the intended local variant", () => {
+  const yvUsd = EARN_CATALOG.find(({ id }) => id === "ethereum-yvusd")!;
+  const yBold = EARN_CATALOG.find(({ id }) => id === "ethereum-ybold")!;
+  assert.equal(defaultEarnDisplayVariant(yvUsd), "unlocked");
+  assert.equal(defaultEarnDisplayVariant(yBold), "staked");
+
+  const direct = Object.freeze({
+    name: "direct",
+    symbol: "direct",
+    assetName: "BOLD",
+    tvlUsd: 1,
+    apy: Object.freeze({ value: 0.01, label: "Est. APY" as const, source: "test" }),
+    riskLevel: 1,
+    performanceFeeBps: 0,
+    managementFeeBps: 0,
+    inceptionTime: null,
+  });
+  const staked = Object.freeze({ ...direct, name: "staked", tvlUsd: 2 });
+  const item = {
+    vault: yBold,
+    chain: DEFAULT_EVM_CHAINS[0]!,
+    networkAvailability: "enabled" as const,
+    metadata: {
+      vaultId: yBold.id,
+      chainId: yBold.chainId,
+      address: yBold.address,
+      eligibility: "eligible" as const,
+      reason: "eligible" as const,
+      observation: direct,
+      variants: [
+        { id: "direct" as const, address: yBold.address, observation: direct },
+        {
+          id: "staked" as const,
+          address: yBold.companions![0]!.address,
+          observation: staked,
+        },
+      ],
+    },
+  };
+  assert.equal(earnVariantObservation(item)?.name, "staked");
+  assert.equal(earnVariantObservation(item, "direct")?.name, "direct");
+});
+
+test("position and external-link helpers stay local and exact", () => {
+  const vault = EARN_CATALOG[0]!;
+  const variants = visibleEarnPositionVariants({
+    kind: "yearn-vault-position",
+    catalogVersion: 2,
+    vaultId: vault.id,
+    chainId: vault.chainId,
+    vaultAddress: vault.address,
+    accountAddress: "0x1111111111111111111111111111111111111111",
+    assetAddress: vault.asset.address,
+    assetBalanceBaseUnits: 0n,
+    variants: [
+      {
+        id: "unlocked",
+        address: vault.address,
+        assetAddress: vault.asset.address,
+        sharesBaseUnits: 0n,
+        assetsBaseUnits: 0n,
+        cooldown: null,
+      },
+      {
+        id: "locked",
+        address: vault.companions![0]!.address,
+        assetAddress: vault.address,
+        sharesBaseUnits: 0n,
+        assetsBaseUnits: 0n,
+        cooldown: {
+          status: "cooling-down",
+          sharesBaseUnits: 1n,
+          cooldownEnd: 1n,
+          windowEnd: 2n,
+          cooldownDuration: 14n * 86_400n,
+          withdrawalWindow: 5n * 86_400n,
+        },
+      },
+    ],
+    hasPosition: true,
+    anchor: { number: 1n, hash: `0x${"11".repeat(32)}` },
+    retrievedAtMs: 1,
+  });
+  assert.deepEqual(variants.map(({ id }) => id), ["locked"]);
+  assert.equal(formatEarnDuration(14n * 86_400n), "14 days");
+  assert.deepEqual(
+    earnVaultExternalUrls(vault, DEFAULT_EVM_CHAINS[0]!),
+    {
+      yearn: `https://yearn.fi/vaults/1/${vault.address}`,
+      explorer: `https://etherscan.io/address/${vault.address}`,
+    },
+  );
 });

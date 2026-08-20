@@ -3,7 +3,9 @@ import {
   EARN_CATALOG,
   EARN_CATALOG_VERSION,
   type EarnCatalogDefinition,
+  type EarnVariantId,
 } from "../domain/earn";
+import type { EarnVaultPositionSnapshot } from "../domain/earnPosition";
 import type {
   EarnCatalogMetadataEvidence,
   EarnProductMetadataEvidence,
@@ -25,6 +27,65 @@ export interface EarnReadOnlyCatalogView {
   readonly items: readonly EarnReadOnlyCatalogItem[];
   readonly metadataTrust: "third-party-unverified" | "unavailable";
   readonly metadataFetchedAtMs: number | null;
+}
+
+export function defaultEarnDisplayVariant(
+  vault: EarnCatalogDefinition,
+): EarnVariantId {
+  return vault.kind === "yvUSD"
+    ? "unlocked"
+    : vault.kind === "yBOLD"
+      ? "staked"
+      : "direct";
+}
+
+export function earnVariantObservation(
+  item: EarnReadOnlyCatalogItem | undefined,
+  variantId?: EarnVariantId,
+) {
+  if (item?.metadata?.eligibility !== "eligible") return null;
+  const selected = variantId ?? defaultEarnDisplayVariant(item.vault);
+  return (
+    item.metadata.variants.find(({ id }) => id === selected)?.observation ??
+    null
+  );
+}
+
+export function visibleEarnPositionVariants(
+  snapshot: EarnVaultPositionSnapshot,
+) {
+  return Object.freeze(
+    snapshot.variants.filter(
+      ({ sharesBaseUnits, cooldown }) =>
+        sharesBaseUnits > 0n || (cooldown?.sharesBaseUnits ?? 0n) > 0n,
+    ),
+  );
+}
+
+export function formatEarnDuration(seconds: bigint): string {
+  if (seconds < 0n) throw new Error("Invalid Earn duration");
+  if (seconds % 86_400n === 0n) {
+    const days = seconds / 86_400n;
+    return `${days.toString()} day${days === 1n ? "" : "s"}`;
+  }
+  if (seconds % 3_600n === 0n) {
+    const hours = seconds / 3_600n;
+    return `${hours.toString()} hour${hours === 1n ? "" : "s"}`;
+  }
+  return `${seconds.toString()} seconds`;
+}
+
+export function earnVaultExternalUrls(
+  vault: EarnCatalogDefinition,
+  chain: EvmChainConfig | null,
+) {
+  const numericChainId = vault.chainId.slice("eip155:".length);
+  const yearn = `https://yearn.fi/vaults/${numericChainId}/${vault.address}`;
+  const explorer =
+    chain?.id === vault.chainId && chain.explorer
+      ? `${chain.explorer.replace(/\/$/u, "")}/address/${vault.address}`
+      : null;
+  return Object.freeze({ yearn, explorer });
 }
 
 function metadataMatchesLocalCatalog(
