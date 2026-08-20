@@ -263,6 +263,16 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(session.id, topic);
     assert.equal(session.name.length, 120);
     assert.equal(session.url, "https://example.com");
+    assert.equal(session.accountAddress, account.address);
+    assert.equal(session.accountAvailability, "single");
+    assert.equal(session.permissionsAvailable, true);
+    assert.deepEqual(session.chains, ["eip155:1"]);
+    assert.deepEqual(session.methods, [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "personal_sign",
+    ]);
+    assert.equal(session.expiresAt, client.session.expiry);
 
     await transport.disconnectSession(topic);
 
@@ -279,6 +289,85 @@ describe("WalletConnect transport settlement", () => {
       ),
     );
     await assert.rejects(transport.disconnectSession("not-a-topic"));
+  });
+
+  test("fails closed on ambiguous session accounts", () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.accounts.push(
+      "eip155:1:0x0000000000000000000000000000000000000001",
+      "eip155:1:not-an-address",
+    );
+    client.session.expiry = Number.NaN;
+
+    const [session] = createTransport(client).sessionViews();
+    assert.ok(session);
+    assert.equal(session.accountAddress, null);
+    assert.equal(session.accountAvailability, "multiple");
+    assert.equal(session.permissionsAvailable, true);
+    assert.equal(session.expiresAt, null);
+  });
+
+  test("derives EIP-155 networks from accounts and ignores foreign methods", () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.chains = undefined as never;
+    const namespaces = client.session.namespaces as unknown as Record<
+      string,
+      {
+        chains?: string[];
+        accounts: string[];
+        methods: string[];
+        events: never[];
+      }
+    >;
+    namespaces.solana = {
+      chains: ["solana:mainnet"],
+      accounts: ["solana:mainnet:not-an-evm-address"],
+      methods: ["solana_signTransaction"],
+      events: [],
+    };
+
+    const [session] = createTransport(client).sessionViews();
+    assert.ok(session);
+    assert.equal(session.permissionsAvailable, true);
+    assert.deepEqual(session.chains, ["eip155:1"]);
+    assert.doesNotMatch(session.methods.join(","), /solana/u);
+  });
+
+  test("withdraws an oversized or malformed permission projection", () => {
+    const oversized = new FakeWalletKitClient();
+    oversized.session.namespaces.eip155.methods = Array.from(
+      { length: 33 },
+      () => "eth_accounts",
+    );
+    const [duplicateMethods] = createTransport(oversized).sessionViews();
+    assert.ok(duplicateMethods);
+    assert.equal(duplicateMethods.permissionsAvailable, false);
+    assert.deepEqual(duplicateMethods.methods, []);
+    assert.deepEqual(duplicateMethods.chains, []);
+
+    const malformed = new FakeWalletKitClient();
+    (
+      malformed.session.namespaces.eip155 as unknown as {
+        methods: unknown;
+      }
+    ).methods = "eth_accounts";
+    const [invalid] = createTransport(malformed).sessionViews();
+    assert.ok(invalid);
+    assert.equal(invalid.permissionsAvailable, false);
+  });
+
+  test("does not present a partial account from oversized session authority", () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.accounts = Array.from(
+      { length: 65 },
+      () => `eip155:1:${account.address}`,
+    );
+
+    const [session] = createTransport(client).sessionViews();
+    assert.ok(session);
+    assert.equal(session.accountAddress, null);
+    assert.equal(session.accountAvailability, "not-reported");
+    assert.equal(session.permissionsAvailable, false);
   });
 
   test("rejects malformed or duplicate chain capabilities before mutation", () => {

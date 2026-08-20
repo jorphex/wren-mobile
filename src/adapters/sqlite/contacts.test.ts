@@ -55,7 +55,11 @@ function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
 function contact(
   value: number,
   label: string,
-  options: { readonly note?: string; readonly updatedAt?: number } = {},
+  options: {
+    readonly note?: string;
+    readonly updatedAt?: number;
+    readonly checkedOutsideWrenAt?: number;
+  } = {},
 ) {
   const hex = value.toString(16);
   return createContact({
@@ -63,6 +67,9 @@ function contact(
     label,
     address: `0x${hex.padStart(40, "0")}`,
     ...(options.note === undefined ? {} : { note: options.note }),
+    ...(options.checkedOutsideWrenAt === undefined
+      ? {}
+      : { checkedOutsideWrenAt: options.checkedOutsideWrenAt }),
     createdAt: 1_000,
     updatedAt: options.updatedAt ?? 1_000,
   });
@@ -102,6 +109,7 @@ describe("SQLite contact repository", () => {
       note: undefined,
       expectedUpdatedAt: 1_000,
       updatedAt: 2_000,
+      checkedOutsideWrenAt: undefined,
     });
 
     assert.deepEqual(updated, {
@@ -122,7 +130,87 @@ describe("SQLite contact repository", () => {
         label: "Alice Cooper",
         expectedUpdatedAt: 2_000,
         updatedAt: 2_000,
+        checkedOutsideWrenAt: undefined,
       }),
+    );
+    database.close();
+  });
+
+  test("preserves or removes only the user's bounded outside-check attestation", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const original = contact(1, "Alice", {
+      checkedOutsideWrenAt: 1_000,
+    });
+    await insertContact(adapter, original);
+
+    const preserved = await updateContactMetadata(adapter, original.id, {
+      label: "Alice",
+      expectedUpdatedAt: original.updatedAt,
+      updatedAt: 2_000,
+      checkedOutsideWrenAt: original.checkedOutsideWrenAt,
+    });
+    assert.equal(preserved.checkedOutsideWrenAt, 1_000);
+    assert.equal(preserved.address, original.address);
+    assert.equal(preserved.createdAt, original.createdAt);
+
+    const unchecked = await updateContactMetadata(adapter, original.id, {
+      label: "Alice",
+      expectedUpdatedAt: preserved.updatedAt,
+      updatedAt: 3_000,
+      checkedOutsideWrenAt: undefined,
+    });
+    assert.equal(unchecked.checkedOutsideWrenAt, undefined);
+    assert.equal(
+      database
+        .prepare("SELECT checked_outside_wren_at FROM contacts WHERE id = ?")
+        .get(original.id)?.checked_outside_wren_at,
+      null,
+    );
+
+    await assert.rejects(() =>
+      updateContactMetadata(adapter, original.id, {
+        label: "Alice",
+        expectedUpdatedAt: unchecked.updatedAt,
+        updatedAt: 4_000,
+        checkedOutsideWrenAt: 4_001,
+      }),
+    );
+    await assert.rejects(
+      () =>
+        updateContactMetadata(adapter, original.id, {
+          label: "Alice",
+          expectedUpdatedAt: unchecked.updatedAt,
+          updatedAt: 4_000,
+          checkedOutsideWrenAt: unchecked.updatedAt,
+        }),
+      /transition/u,
+    );
+    const rechecked = await updateContactMetadata(adapter, original.id, {
+      label: "Alice",
+      expectedUpdatedAt: unchecked.updatedAt,
+      updatedAt: 4_000,
+      checkedOutsideWrenAt: 4_000,
+    });
+    assert.equal(rechecked.checkedOutsideWrenAt, 4_000);
+    database.close();
+  });
+
+  test("rejects a backdated attestation on first persistence", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    await assert.rejects(
+      () =>
+        insertContact(
+          adapter,
+          contact(1, "Alice", {
+            updatedAt: 2_000,
+            checkedOutsideWrenAt: 1_000,
+          }),
+        ),
+      /transition/u,
     );
     database.close();
   });
@@ -151,6 +239,7 @@ describe("SQLite contact repository", () => {
         label: "bob",
         expectedUpdatedAt: 1_000,
         updatedAt: 2_000,
+        checkedOutsideWrenAt: undefined,
       }),
     );
     assert.deepEqual(
@@ -171,6 +260,7 @@ describe("SQLite contact repository", () => {
       label: "Alice One",
       expectedUpdatedAt: alice.updatedAt,
       updatedAt: alice.updatedAt + 1,
+      checkedOutsideWrenAt: undefined,
     });
     await assert.rejects(
       () =>
@@ -178,6 +268,7 @@ describe("SQLite contact repository", () => {
           label: "Alice Two",
           expectedUpdatedAt: alice.updatedAt,
           updatedAt: alice.updatedAt + 2,
+          checkedOutsideWrenAt: undefined,
         }),
       /changed since/i,
     );
@@ -199,6 +290,7 @@ describe("SQLite contact repository", () => {
       label: "Alice updated",
       expectedUpdatedAt: alice.updatedAt,
       updatedAt: alice.updatedAt + 1,
+      checkedOutsideWrenAt: undefined,
     });
     await assert.rejects(() =>
       deleteContact(adapter, alice.id, alice.updatedAt),

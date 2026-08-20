@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 
 import { listContacts } from "../../src/adapters/sqlite/contacts";
+import { compactContactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
@@ -98,7 +99,7 @@ export default function ContactsScreen() {
               <WrenListRow
                 key={contact.id}
                 accessibilityHint="View or edit this saved contact"
-                accessibilityLabel={`${contact.label}, ${contact.address}${contact.note ? `, note: ${contact.note}` : ""}`}
+                accessibilityLabel={`${contact.label}, ${contact.address}, ${contactProvenance(contact)}, not verified by Wren${contact.note ? `, note: ${contact.note}` : ""}`}
                 divided={false}
                 leading={
                   <WrenIcon
@@ -114,11 +115,11 @@ export default function ContactsScreen() {
                   })
                 }
                 showChevron={false}
-                subtitle={
-                  largeText && contact.note
-                    ? `${compactAddress(contact.address)}\n${contact.note}`
-                    : compactAddress(contact.address)
-                }
+                subtitle={[
+                  compactAddress(contact.address),
+                  contactProvenance(contact),
+                  ...(largeText && contact.note ? [contact.note] : []),
+                ].join("\n")}
                 title={contact.label}
                 trailing={
                   contact.note && !largeText ? (
@@ -153,4 +154,8 @@ const styles = StyleSheet.create({
 
 function compactAddress(address: string): string {
   return `${address.slice(0, 6)}…${address.slice(-4)}`;
+}
+
+function contactProvenance(contact: Contact): string {
+  return compactContactOutsideWrenStatus(contact.checkedOutsideWrenAt);
 }

@@ -18,6 +18,7 @@ import {
   ContactPreparationError,
   prepareNewContact,
 } from "../../src/application/prepareContact";
+import { contactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
 import { resolveEnsName } from "../../src/application/ensResolution";
 import { ContactEditor } from "../../src/components/ContactEditor";
 import { WrenButton } from "../../src/components/WrenButton";
@@ -34,6 +35,7 @@ interface ContactDraft {
   readonly label: string;
   readonly address: string;
   readonly note: string;
+  readonly checkedOutsideWren: boolean;
 }
 
 export default function AddContactScreen() {
@@ -206,6 +208,9 @@ export default function AddContactScreen() {
             {candidate.note ? (
               <Text style={styles.reviewMetadata}>Note · {candidate.note}</Text>
             ) : null}
+            <Text style={styles.reviewMetadata}>
+              {contactOutsideWrenStatus(candidate.checkedOutsideWrenAt)}
+            </Text>
           </View>
           <Text style={styles.warning}>
             A saved name is a local label. It does not verify identity,
@@ -239,6 +244,7 @@ export default function AddContactScreen() {
                 initialAddress: draft.address,
                 initialLabel: draft.label,
                 initialNote: draft.note,
+                initialCheckedOutsideWren: draft.checkedOutsideWren,
               }
             : {})}
           actionLabel="Review"

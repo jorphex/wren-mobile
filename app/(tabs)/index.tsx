@@ -61,8 +61,9 @@ import {
   formatUsdMicros,
 } from "../../src/application/assetPricePresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
-import type { Eip155ChainId } from "../../src/domain/chain";
+import type { Eip155ChainId, EvmChainConfig } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
+import type { WalletConnectSessionView } from "../../src/adapters/walletConnect/client";
 import { createReceivePaymentUri } from "../../src/domain/receiveEip681";
 import { supportedSessionMethods } from "../../src/domain/walletConnect";
 import { WrenBackground } from "../../src/components/WrenBackground";
@@ -76,6 +77,7 @@ import { WrenQrCode } from "../../src/components/WrenQrCode";
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WalletConnectQrScanner } from "../../src/components/walletConnect";
+import { presentWalletConnectSessionPermissions } from "../../src/components/walletConnect/sessionPresentation";
 import {
   wrenColors,
   wrenFonts,
@@ -357,13 +359,22 @@ export default function HomeScreen() {
     setSelectingAccountId(accountId);
     setAccountSelectionError(undefined);
     try {
-      await selectCurrentAccount(
+      const selected = await selectCurrentAccount(
         database,
         nativeAuthorityCoordinator,
         walletConnect.withdrawAllSessionsForCurrentAccount,
         walletConnect.restoreCurrentAccount,
         accountId,
       );
+      const selectedAccount = selected.selected;
+      if (!selectedAccount || selectedAccount.id !== accountId) {
+        throw new Error("Selected account did not remain available");
+      }
+      const selectedLabel =
+        accountSheetLabels[selectedAccount.id] ??
+        (selectedAccount.type === "watch" ? "Watch account" : "Local wallet");
+      closeSheet();
+      AccessibilityInfo.announceForAccessibility(`${selectedLabel} selected`);
     } catch {
       setAccountSelectionError(
         "This account could not be selected. Try again.",
@@ -1888,44 +1899,19 @@ export default function HomeScreen() {
                   {walletConnect.state.sessions > 0 ? (
                     <View>
                       {walletConnect.state.sessionViews.map((session) => (
-                        <View key={session.id} style={styles.sessionRow}>
-                          <View style={styles.sheetRowCopy}>
-                            <Text style={styles.sheetRowTitle}>
-                              {session.name}
-                            </Text>
-                            <Text
-                              numberOfLines={fontScale >= 1.4 ? 2 : 1}
-                              style={styles.sheetBody}
-                            >
-                              {session.url || "Origin not provided"}
-                            </Text>
-                          </View>
-                          <Pressable
-                            accessibilityLabel={`Disconnect ${session.name}`}
-                            accessibilityRole="button"
-                            accessibilityState={{
-                              busy: walletConnect.busy,
-                              disabled: walletConnect.busy,
-                            }}
-                            disabled={walletConnect.busy}
-                            onPress={() =>
-                              confirmDisconnectSession(
-                                session.id,
-                                session.name,
-                                session.url,
-                              )
-                            }
-                            style={({ pressed }) => [
-                              styles.sessionDisconnect,
-                              walletConnect.busy && styles.disabled,
-                              pressed && !walletConnect.busy && styles.pressed,
-                            ]}
-                          >
-                            <Text style={styles.secondaryButtonText}>
-                              Disconnect
-                            </Text>
-                          </Pressable>
-                        </View>
+                        <SessionPermissionRow
+                          configuredChains={chainSnapshot?.chains ?? []}
+                          disconnectBusy={walletConnect.busy}
+                          key={session.id}
+                          onDisconnect={() =>
+                            confirmDisconnectSession(
+                              session.id,
+                              session.name,
+                              session.url,
+                            )
+                          }
+                          session={session}
+                        />
                       ))}
                       <Pressable
                         accessibilityHint="Shows a confirmation before disconnecting every app"
@@ -2272,6 +2258,82 @@ function WalletAssetAmount({
         <Text style={styles.assetAmountSymbol}> {symbol}</Text>
       ) : null}
     </Text>
+  );
+}
+
+function SessionPermissionRow({
+  configuredChains,
+  disconnectBusy,
+  onDisconnect,
+  session,
+}: Readonly<{
+  configuredChains: readonly EvmChainConfig[];
+  disconnectBusy: boolean;
+  onDisconnect: () => void;
+  session: WalletConnectSessionView;
+}>) {
+  const permissions = presentWalletConnectSessionPermissions(
+    session,
+    configuredChains,
+  );
+  return (
+    <View style={styles.sessionRow}>
+      <View style={styles.sessionHeaderRow}>
+        <View style={styles.sheetRowCopy}>
+          <Text accessibilityRole="header" style={styles.sheetRowTitle}>
+            {session.name}
+          </Text>
+          <Text selectable style={styles.sheetBody}>
+            {session.url || "Origin not provided"}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityLabel={`Disconnect ${session.name}`}
+          accessibilityRole="button"
+          accessibilityState={{
+            busy: disconnectBusy,
+            disabled: disconnectBusy,
+          }}
+          disabled={disconnectBusy}
+          onPress={onDisconnect}
+          style={({ pressed }) => [
+            styles.sessionDisconnect,
+            disconnectBusy && styles.disabled,
+            pressed && !disconnectBusy && styles.pressed,
+          ]}
+        >
+          <Text style={styles.secondaryButtonText}>Disconnect</Text>
+        </Pressable>
+      </View>
+      <View style={styles.sessionFacts}>
+        <SessionPermissionFact
+          label="Account"
+          selectable
+          value={permissions.account}
+        />
+        <SessionPermissionFact label="Networks" value={permissions.networks} />
+        <SessionPermissionFact
+          label="Granted methods"
+          value={permissions.methods}
+        />
+        <SessionPermissionFact label="Expires" value={permissions.expires} />
+      </View>
+    </View>
+  );
+}
+
+function SessionPermissionFact({
+  label,
+  selectable = false,
+  value,
+}: Readonly<{ label: string; selectable?: boolean; value: string }>) {
+  return (
+    <View style={styles.sessionFact}>
+      <Text style={styles.factLabel}>{label}</Text>
+      <Text selectable={selectable} style={styles.factValue}>
+        {value}
+      </Text>
+    </View>
   );
 }
 
@@ -2844,13 +2906,16 @@ const styles = StyleSheet.create({
   },
   sheetRowCopy: { flex: 1 },
   sessionRow: {
-    alignItems: "center",
     borderBottomColor: wrenColors.borderSubtle,
     borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: wrenSpace[3],
+    paddingVertical: wrenSpace[4],
+  },
+  sessionHeaderRow: {
+    alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[3],
-    minHeight: 64,
-    paddingVertical: wrenSpace[2],
+    minHeight: 48,
   },
   sessionDisconnect: {
     alignItems: "center",
@@ -2858,6 +2923,15 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: wrenSpace[3],
   },
+  sessionFacts: {
+    backgroundColor: wrenColors.inset,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: wrenRadii.sm,
+    borderWidth: 1,
+    gap: wrenSpace[2],
+    padding: wrenSpace[3],
+  },
+  sessionFact: { gap: wrenSpace[1] },
   sheetRowTitle: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiMedium,

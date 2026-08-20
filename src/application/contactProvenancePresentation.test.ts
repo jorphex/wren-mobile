@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  compactContactOutsideWrenStatus,
+  contactOutsideWrenStatus,
+  outsideWrenCheckDate,
+} from "./contactProvenancePresentation";
+
+const editor = readFileSync("src/components/ContactEditor.tsx", "utf8");
+const addContact = readFileSync("app/contacts/add.tsx", "utf8");
+const contactList = readFileSync("app/contacts/index.tsx", "utf8");
+const send = readFileSync("app/send/index.tsx", "utf8");
+
+test("contact provenance is a 48dp user-attestation control, not verification", () => {
+  assert.match(editor, /accessibilityRole="switch"/u);
+  assert.match(editor, /minHeight: 48/u);
+  assert.match(editor, /I checked this address outside Wren/u);
+  assert.match(
+    editor,
+    /Wren records only your statement\. It does not verify this address\./u,
+  );
+  assert.doesNotMatch(editor, /trusted|safe/iu);
+});
+
+test("contact provenance formatting cannot crash on invalid date evidence", () => {
+  assert.equal(
+    contactOutsideWrenStatus(undefined),
+    "Saved on this device — no outside check recorded",
+  );
+  assert.equal(
+    outsideWrenCheckDate(Number.MAX_SAFE_INTEGER),
+    "Date unavailable",
+  );
+  assert.equal(
+    contactOutsideWrenStatus(Number.MAX_SAFE_INTEGER),
+    "You marked this address as checked outside Wren · Date unavailable",
+  );
+  assert.equal(
+    compactContactOutsideWrenStatus(undefined),
+    "Saved — no outside check",
+  );
+  assert.equal(
+    compactContactOutsideWrenStatus(Number.MAX_SAFE_INTEGER),
+    "Checked outside Wren · Date unavailable",
+  );
+});
+
+test("contact review, list, and Send preserve conditional local provenance", () => {
+  assert.match(addContact, /contactOutsideWrenStatus/u);
+  assert.match(contactList, /compactContactOutsideWrenStatus/u);
+  assert.match(send, /compactContactOutsideWrenStatus/u);
+  assert.match(contactList, /not verified by Wren/u);
+  assert.match(send, /Wren does not verify contacts/u);
+  assert.match(send, /contactProvenance\(props\.contact\)/u);
+  assert.match(send, /contactProvenance\(item\)/u);
+  assert.match(send, /compactContactOutsideWrenStatus\(/u);
+  assert.match(send, /<Address value=\{props\.contact\.address\} \/>/u);
+});

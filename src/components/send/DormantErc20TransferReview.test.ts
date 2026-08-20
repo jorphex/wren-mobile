@@ -29,3 +29,22 @@ test("dormant ERC-20 review is evidence-only and transfer-shaped", async () => {
     /RpcRouter|build.*Preflight|executeProduction|router\.|WrenButton/,
   );
 });
+
+test("disabled token sending is an honest boundary state rather than an error", async () => {
+  const source = await readFile(
+    fileURLToPath(new URL("../../../app/send/index.tsx", import.meta.url)),
+    "utf8",
+  );
+  const boundary = source.slice(
+    source.indexOf('if (routeAsset.kind !== "native")'),
+    source.indexOf(
+      "return (",
+      source.indexOf('if (routeAsset.kind !== "native")') + 1,
+    ),
+  );
+  assert.match(source, /Token sending is unavailable in this build/u);
+  assert.match(source, /This token route is invalid/u);
+  assert.match(source, /No transfer was created/u);
+  assert.match(source, /kind="empty"/u);
+  assert.doesNotMatch(boundary, /execute|preflight/u);
+});

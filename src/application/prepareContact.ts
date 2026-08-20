@@ -25,6 +25,8 @@ export interface NewContactInput {
   readonly label: string;
   readonly address: string;
   readonly note: string;
+  /** User attestation only; Wren does not verify the address. */
+  readonly checkedOutsideWren: boolean;
 }
 
 /**
@@ -42,6 +44,9 @@ export async function prepareNewContact(
   }
   let canonical: Contact;
   try {
+    if (typeof input.checkedOutsideWren !== "boolean") {
+      throw new Error("Invalid outside-check attestation");
+    }
     canonical = createContact({
       id: "contact:00000000000000000000000000000000",
       label: input.label,
@@ -49,6 +54,7 @@ export async function prepareNewContact(
       ...(input.note.trim() ? { note: input.note } : {}),
       createdAt: now,
       updatedAt: now,
+      ...(input.checkedOutsideWren ? { checkedOutsideWrenAt: now } : {}),
     });
   } catch {
     throw new ContactPreparationError("invalid-input");

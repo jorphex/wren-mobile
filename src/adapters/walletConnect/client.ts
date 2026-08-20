@@ -12,7 +12,7 @@ import {
   parseUri,
 } from "@walletconnect/utils";
 import { WalletKit, type WalletKitTypes } from "@reown/walletkit";
-import { keccak256, toUtf8Bytes } from "ethers";
+import { getAddress, keccak256, toUtf8Bytes } from "ethers";
 
 import type { Account, SecretAccount } from "../../domain/account";
 import {
@@ -54,6 +54,11 @@ const EIP155_NAMESPACE = /^eip155:[1-9][0-9]*$/;
 const EIP155_CHAIN = /^eip155:([1-9][0-9]*)$/;
 const MAX_EIP155_CHAIN_ID = (1n << 256n) - 1n;
 const MAX_SUPPORTED_CHAINS = 32;
+const MAX_SESSION_NAMESPACES = 16;
+const MAX_SESSION_METHODS = 32;
+const MAX_SESSION_METHOD_LENGTH = 120;
+const MAX_SESSION_ACCOUNTS = 64;
+const MAX_SESSION_ACCOUNT_LENGTH = 160;
 const EVM_ADDRESS_PARAM = /^0x[0-9a-fA-F]{40}$/;
 const MAX_DEFERRED_REQUESTS = 256;
 const SETTLEMENT_RETRY_DELAY_MS = 2_000;
@@ -79,6 +84,15 @@ export interface WalletConnectSessionView {
   readonly id: string;
   readonly name: string;
   readonly url: string;
+  /** Exact granted account when the session contains one unambiguous EVM address. */
+  readonly accountAddress: string | null;
+  readonly accountAvailability: "single" | "multiple" | "not-reported";
+  /** False when an SDK session cannot be projected completely within bounds. */
+  readonly permissionsAvailable: boolean;
+  readonly chains: readonly string[];
+  readonly methods: readonly string[];
+  /** WalletConnect expiry in Unix seconds, or null when the SDK omits valid evidence. */
+  readonly expiresAt: number | null;
 }
 
 export interface WalletConnectSigningHandler {
@@ -610,10 +624,16 @@ export class WalletConnectTransport {
       .filter(([topic]) => !this.revokedTopics.has(topic))
       .map(([topic, session]) => {
         const metadata = session.peer.metadata;
+        const permissions = sessionViewPermissions(session.namespaces);
         return Object.freeze({
           id: topic,
           name: safeMetadataText(metadata.name, 120) || "Unknown app",
           url: safeMetadataText(metadata.url, 512),
+          ...permissions,
+          expiresAt:
+            Number.isSafeInteger(session.expiry) && session.expiry > 0
+              ? session.expiry
+              : null,
         });
       })
       .sort(
@@ -999,6 +1019,148 @@ export class WalletConnectTransport {
       uniqueTopics.map((topic) => this.scheduleRemoteDisconnect(topic)),
     );
   }
+}
+
+function sessionViewPermissions(
+  namespaces: ReturnType<Client["getActiveSessions"]>[string]["namespaces"],
+): Pick<
+  WalletConnectSessionView,
+  | "accountAddress"
+  | "accountAvailability"
+  | "chains"
+  | "methods"
+  | "permissionsAvailable"
+> {
+  const unavailable = () =>
+    Object.freeze({
+      accountAddress: null,
+      accountAvailability: "not-reported" as const,
+      chains: Object.freeze([] as string[]),
+      methods: Object.freeze([] as string[]),
+      permissionsAvailable: false,
+    });
+  let namespaceKeys: string[];
+  try {
+    namespaceKeys = Object.keys(namespaces);
+  } catch {
+    return unavailable();
+  }
+  if (namespaceKeys.length > MAX_SESSION_NAMESPACES) return unavailable();
+
+  const chains = new Set<string>();
+  const methods = new Set<string>();
+  const addresses = new Set<string>();
+  let accountCount = 0;
+  let methodCount = 0;
+  let chainCount = 0;
+
+  for (const namespace of namespaceKeys) {
+    const scopedChain =
+      namespace === "eip155" ? undefined : canonicalSessionChain(namespace);
+    if (namespace !== "eip155" && !scopedChain) continue;
+    const approval = namespaces[namespace] as unknown;
+    if (!approval || typeof approval !== "object" || Array.isArray(approval)) {
+      return unavailable();
+    }
+    const record = approval as Record<string, unknown>;
+    if (!Array.isArray(record.methods) || !Array.isArray(record.accounts)) {
+      return unavailable();
+    }
+    if (
+      namespace === "eip155" &&
+      record.chains !== undefined &&
+      !Array.isArray(record.chains)
+    ) {
+      return unavailable();
+    }
+
+    const localChains = new Set<string>();
+    if (scopedChain) localChains.add(scopedChain);
+    if (namespace === "eip155") {
+      for (const candidate of (record.chains ?? []) as unknown[]) {
+        chainCount += 1;
+        if (chainCount > MAX_SUPPORTED_CHAINS) return unavailable();
+        const chain = canonicalSessionChain(candidate);
+        if (chain) localChains.add(chain);
+      }
+    }
+
+    const localAccounts: {
+      readonly chain: string;
+      readonly address: string;
+    }[] = [];
+    for (const candidate of record.accounts) {
+      accountCount += 1;
+      if (accountCount > MAX_SESSION_ACCOUNTS) return unavailable();
+      if (
+        typeof candidate !== "string" ||
+        candidate.length === 0 ||
+        candidate.length > MAX_SESSION_ACCOUNT_LENGTH
+      ) {
+        continue;
+      }
+      const separator = candidate.lastIndexOf(":");
+      if (separator < 0) continue;
+      const chain = canonicalSessionChain(candidate.slice(0, separator));
+      if (!chain) continue;
+      try {
+        localAccounts.push({
+          chain,
+          address: getAddress(candidate.slice(separator + 1)),
+        });
+        if (namespace === "eip155") localChains.add(chain);
+      } catch {
+        // Invalid persisted accounts do not become display authority.
+      }
+    }
+
+    if (localChains.size === 0) continue;
+    for (const chain of localChains) {
+      chains.add(chain);
+      if (chains.size > MAX_SUPPORTED_CHAINS) return unavailable();
+    }
+    for (const account of localAccounts) {
+      if (localChains.has(account.chain)) addresses.add(account.address);
+    }
+    for (const method of record.methods) {
+      methodCount += 1;
+      if (methodCount > MAX_SESSION_METHODS) return unavailable();
+      if (
+        typeof method !== "string" ||
+        method.length === 0 ||
+        method.length > MAX_SESSION_METHOD_LENGTH
+      ) {
+        return unavailable();
+      }
+      methods.add(method);
+    }
+  }
+
+  return Object.freeze({
+    accountAddress:
+      addresses.size === 1 ? (addresses.values().next().value ?? null) : null,
+    accountAvailability:
+      addresses.size === 1
+        ? "single"
+        : addresses.size > 1
+          ? "multiple"
+          : "not-reported",
+    chains: Object.freeze([...chains].sort()),
+    methods: Object.freeze([...methods].sort()),
+    permissionsAvailable: true,
+  });
+}
+
+function canonicalSessionChain(candidate: unknown): string | null {
+  if (typeof candidate !== "string") return null;
+  const match = EIP155_CHAIN.exec(candidate);
+  if (!match?.[1] || match[1].length > 78) return null;
+  try {
+    if (BigInt(match[1]) > MAX_EIP155_CHAIN_ID) return null;
+  } catch {
+    return null;
+  }
+  return candidate;
 }
 
 function unauthorizedResponse(id: number, message: string) {

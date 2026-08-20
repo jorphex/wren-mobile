@@ -1,0 +1,48 @@
+import { getAddress, ZeroAddress } from "ethers";
+
+import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
+
+export type SendRouteAsset =
+  | { readonly kind: "native" }
+  | { readonly kind: "invalid" }
+  | {
+      readonly kind: "erc20";
+      readonly chainId: Eip155ChainId;
+      readonly contractAddress: string;
+    };
+
+/** Parses only the exact internal ERC-20 route identity; it grants no transfer authority. */
+export function parseSendRouteAsset(input: {
+  readonly asset: unknown;
+  readonly chainId: unknown;
+  readonly contractAddress: unknown;
+}): SendRouteAsset {
+  if (
+    input.asset === undefined &&
+    input.chainId === undefined &&
+    input.contractAddress === undefined
+  ) {
+    return Object.freeze({ kind: "native" });
+  }
+  const one = (value: unknown) =>
+    typeof value === "string" ? value : undefined;
+  const asset = one(input.asset);
+  const chainCandidate = one(input.chainId);
+  const contractCandidate = one(input.contractAddress);
+  if (asset !== "erc20" || !chainCandidate || !contractCandidate) {
+    return Object.freeze({ kind: "invalid" });
+  }
+  try {
+    const chainId = canonicalizeEip155ChainId(chainCandidate);
+    const contractAddress = getAddress(contractCandidate);
+    if (
+      contractAddress !== contractCandidate ||
+      contractAddress === ZeroAddress
+    ) {
+      return Object.freeze({ kind: "invalid" });
+    }
+    return Object.freeze({ kind: "erc20", chainId, contractAddress });
+  } catch {
+    return Object.freeze({ kind: "invalid" });
+  }
+}

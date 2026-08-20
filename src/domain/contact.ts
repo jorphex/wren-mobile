@@ -10,6 +10,7 @@ const CONTACT_KEYS = new Set([
   "note",
   "createdAt",
   "updatedAt",
+  "checkedOutsideWrenAt",
 ]);
 
 export const MAX_CONTACTS = 1_000;
@@ -30,6 +31,11 @@ export interface Contact {
   readonly note?: string;
   readonly createdAt: number;
   readonly updatedAt: number;
+  /**
+   * A local record of the user's own out-of-band check. This is not Wren
+   * verification, trust, or a safety assessment.
+   */
+  readonly checkedOutsideWrenAt?: number;
 }
 
 export interface ContactInput {
@@ -39,6 +45,7 @@ export interface ContactInput {
   readonly note?: string;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly checkedOutsideWrenAt?: number;
 }
 
 export type ContactBook = Readonly<Record<ContactId, Contact>>;
@@ -169,6 +176,7 @@ function immutableContact(
   note: string | undefined,
   createdAt: number,
   updatedAt: number,
+  checkedOutsideWrenAt: number | undefined,
 ): Contact {
   return Object.freeze({
     id,
@@ -177,6 +185,7 @@ function immutableContact(
     ...(note === undefined ? {} : { note }),
     createdAt,
     updatedAt,
+    ...(checkedOutsideWrenAt === undefined ? {} : { checkedOutsideWrenAt }),
   });
 }
 
@@ -199,6 +208,15 @@ export function createContact(input: ContactInput): Contact {
   const createdAt = canonicalizeTimestamp(record.createdAt, "created time");
   const updatedAt = canonicalizeTimestamp(record.updatedAt, "updated time");
   if (updatedAt < createdAt) fail("timestamp order");
+  const checkedOutsideWrenAt = Object.hasOwn(record, "checkedOutsideWrenAt")
+    ? canonicalizeTimestamp(record.checkedOutsideWrenAt, "outside check time")
+    : undefined;
+  if (
+    checkedOutsideWrenAt !== undefined &&
+    (checkedOutsideWrenAt < createdAt || checkedOutsideWrenAt > updatedAt)
+  ) {
+    fail("outside check time");
+  }
 
   return immutableContact(
     id,
@@ -207,6 +225,7 @@ export function createContact(input: ContactInput): Contact {
     normalizedNote.length === 0 ? undefined : normalizedNote,
     createdAt,
     updatedAt,
+    checkedOutsideWrenAt,
   );
 }
 
@@ -238,8 +257,29 @@ export function revalidateContact(input: unknown): Contact {
   const createdAt = canonicalizeTimestamp(record.createdAt, "created time");
   const updatedAt = canonicalizeTimestamp(record.updatedAt, "updated time");
   if (updatedAt < createdAt) fail("timestamp order");
+  let checkedOutsideWrenAt: number | undefined;
+  if (Object.hasOwn(record, "checkedOutsideWrenAt")) {
+    checkedOutsideWrenAt = canonicalizeTimestamp(
+      record.checkedOutsideWrenAt,
+      "outside check time",
+    );
+    if (record.checkedOutsideWrenAt !== checkedOutsideWrenAt) {
+      fail("canonical form");
+    }
+    if (checkedOutsideWrenAt < createdAt || checkedOutsideWrenAt > updatedAt) {
+      fail("outside check time");
+    }
+  }
 
-  return immutableContact(id, label, address, note, createdAt, updatedAt);
+  return immutableContact(
+    id,
+    label,
+    address,
+    note,
+    createdAt,
+    updatedAt,
+    checkedOutsideWrenAt,
+  );
 }
 
 /**

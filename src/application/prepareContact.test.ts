@@ -26,6 +26,7 @@ describe("new contact preparation", () => {
         label: " Bob ",
         address: "0x00000000000000000000000000000000000000aa",
         note: " work ",
+        checkedOutsideWren: true,
       },
       [existing],
       2,
@@ -36,12 +37,18 @@ describe("new contact preparation", () => {
     assert.equal(contact.address, "0x00000000000000000000000000000000000000AA");
     assert.equal(contact.label, "Bob");
     assert.equal(contact.note, "work");
+    assert.equal(contact.checkedOutsideWrenAt, 2);
   });
 
   test("classifies duplicate address and label without parsing error text", async () => {
     await assert.rejects(
       prepareNewContact(
-        { label: "Else", address: existing.address, note: "" },
+        {
+          label: "Else",
+          address: existing.address,
+          note: "",
+          checkedOutsideWren: false,
+        },
         [existing],
         2,
         async () => bytes(2),
@@ -56,6 +63,7 @@ describe("new contact preparation", () => {
           label: "ALICE",
           address: "0x0000000000000000000000000000000000000002",
           note: "",
+          checkedOutsideWren: false,
         },
         [existing],
         2,
@@ -74,6 +82,7 @@ describe("new contact preparation", () => {
           label: "Bob",
           address: "0x0000000000000000000000000000000000000002",
           note: "",
+          checkedOutsideWren: false,
         },
         [existing],
         2,
@@ -94,6 +103,7 @@ describe("new contact preparation", () => {
           label: "Bob",
           address: "0x0000000000000000000000000000000000000002",
           note: "",
+          checkedOutsideWren: false,
         },
         Array<Contact>(MAX_CONTACTS).fill(existing),
         2,
@@ -102,6 +112,25 @@ describe("new contact preparation", () => {
       (error: unknown) =>
         error instanceof ContactPreparationError &&
         error.code === "capacity-reached",
+    );
+  });
+
+  test("rejects a malformed attestation flag instead of inferring one", async () => {
+    await assert.rejects(
+      prepareNewContact(
+        {
+          label: "Bob",
+          address: "0x0000000000000000000000000000000000000002",
+          note: "",
+          checkedOutsideWren: "yes",
+        } as unknown as Parameters<typeof prepareNewContact>[0],
+        [existing],
+        2,
+        async () => bytes(2),
+      ),
+      (error: unknown) =>
+        error instanceof ContactPreparationError &&
+        error.code === "invalid-input",
     );
   });
 });

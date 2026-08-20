@@ -5,7 +5,10 @@ import { describe, test } from "node:test";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { keccak256, Transaction, Wallet } from "ethers";
 
-import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import {
+  migratePublicDatabase,
+  PUBLIC_DATABASE_SCHEMA_VERSION,
+} from "../adapters/sqlite/migrations";
 import {
   beginTransactionReview,
   beginTransactionSubmission,
@@ -106,7 +109,7 @@ describe("public database initialization", () => {
 
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      17,
+      PUBLIC_DATABASE_SCHEMA_VERSION,
     );
     assert.equal(
       database

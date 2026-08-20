@@ -39,6 +39,7 @@ describe("contacts", () => {
       label: "  Alice\u00a0\u00a0Smith  ",
       address: ADDRESS_A.toLowerCase(),
       note: "  Met\u00a0at   Devcon  ",
+      checkedOutsideWrenAt: UPDATED_AT,
       ...TIMES,
     });
 
@@ -47,6 +48,7 @@ describe("contacts", () => {
       label: "Alice Smith",
       address: ADDRESS_A,
       note: "Met at Devcon",
+      checkedOutsideWrenAt: UPDATED_AT,
       ...TIMES,
     });
     assert.equal(Object.isFrozen(contact), true);
@@ -152,6 +154,45 @@ describe("contacts", () => {
     });
     assert.throws(() => revalidateContact(accessor));
     assert.equal(getterRead, false);
+  });
+
+  test("records only a bounded, exact user outside-check timestamp", () => {
+    const checked = createContact({
+      id: ID_A,
+      label: "Alice",
+      address: ADDRESS_A,
+      checkedOutsideWrenAt: CREATED_AT,
+      ...TIMES,
+    });
+    assert.equal(checked.checkedOutsideWrenAt, CREATED_AT);
+    assert.equal(Object.isFrozen(checked), true);
+
+    for (const checkedOutsideWrenAt of [
+      0,
+      1.5,
+      CREATED_AT - 1,
+      UPDATED_AT + 1,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]) {
+      assert.throws(() =>
+        createContact({
+          id: ID_A,
+          label: "Alice",
+          address: ADDRESS_A,
+          checkedOutsideWrenAt,
+          ...TIMES,
+        }),
+      );
+    }
+    assert.throws(() =>
+      revalidateContact({
+        id: ID_A,
+        label: "Alice",
+        address: ADDRESS_A,
+        checkedOutsideWrenAt: "1700000000000",
+        ...TIMES,
+      }),
+    );
   });
 
   test("books use stable IDs and reject address or normalized-label collisions", () => {

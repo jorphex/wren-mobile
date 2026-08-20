@@ -34,6 +34,7 @@ import { readAccountRegistryInTransaction } from "../../src/adapters/sqlite/acco
 import type { TransactionOperation } from "../../src/adapters/sqlite/transactionOperations";
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
 import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
+import { compactContactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
 import {
   buildNativeSendReview,
   type NativeSendReviewRequest,
@@ -70,6 +71,7 @@ import type { EvmChainConfig } from "../../src/domain/chain";
 import type { Contact } from "../../src/domain/contact";
 import type { NativeTransferPreflight } from "../../src/domain/nativeTransferPreflight";
 import type { NativeMaxQuote } from "../../src/domain/nativeMaxQuote";
+import { parseSendRouteAsset } from "../../src/domain/sendRouteAsset";
 import {
   parseNativeSendAmount,
   type NativeSendReview,
@@ -137,6 +139,10 @@ function amountText(
 
 function dateText(value: number): string {
   return new Date(value).toLocaleString();
+}
+
+function contactProvenance(contact: Contact): string {
+  return compactContactOutsideWrenStatus(contact.checkedOutsideWrenAt);
 }
 
 function sameRecipient(
@@ -260,28 +266,11 @@ export default function SendScreen() {
   const ensController = useMemo(() => createEnsResolutionController(), []);
 
   const routeAsset = useMemo(() => {
-    const one = (value: string | string[] | undefined) =>
-      typeof value === "string" ? value : undefined;
-    const asset = one(params.asset);
-    const chainId = one(params.chainId);
-    const contractAddress = one(params.contractAddress);
-    if (
-      asset === undefined &&
-      chainId === undefined &&
-      contractAddress === undefined
-    ) {
-      return Object.freeze({ kind: "native" as const });
-    }
-    if (
-      asset !== "erc20" ||
-      !chainId ||
-      chainId.length > 85 ||
-      !contractAddress ||
-      contractAddress.length !== 42
-    ) {
-      return Object.freeze({ kind: "invalid" as const });
-    }
-    return Object.freeze({ kind: "erc20" as const, chainId, contractAddress });
+    return parseSendRouteAsset({
+      asset: params.asset,
+      chainId: params.chainId,
+      contractAddress: params.contractAddress,
+    });
   }, [params.asset, params.chainId, params.contractAddress]);
 
   useEffect(() => () => ensController.dispose(), [ensController]);
@@ -781,7 +770,11 @@ export default function SendScreen() {
       setReview(next);
       setReviewRecipientProvenance(
         recipient.kind === "contact"
-          ? `${recipient.label} · local label`
+          ? `${recipient.label} · local label · ${compactContactOutsideWrenStatus(
+              publicState.contacts.find(
+                (contact) => contact.id === recipient.contactId,
+              )?.checkedOutsideWrenAt,
+            )}`
           : manualRecipientProvenance === "ens" && ensObservation
             ? `ENS ${ensObservation.name} · resolved on Ethereum Mainnet`
             : manualRecipientProvenance === "scanned"
@@ -1132,11 +1125,11 @@ export default function SendScreen() {
   if (routeAsset.kind !== "native") {
     const title =
       routeAsset.kind === "invalid"
-        ? "Token unavailable"
+        ? "Invalid token route"
         : "Token sending unavailable";
     const message =
       routeAsset.kind === "invalid"
-        ? "Invalid token route. No native transfer was created."
+        ? "This token route is invalid. No transfer was created."
         : "Token sending is unavailable in this build. No transfer was created.";
     return (
       <SendCanvas>
@@ -1144,7 +1137,7 @@ export default function SendScreen() {
         <View style={styles.centered}>
           <WrenStateView
             actionLabel="Back to assets"
-            kind="error"
+            kind="empty"
             message={message}
             onAction={() => navigateOnce("/assets")}
             title={title}
@@ -1555,7 +1548,10 @@ const NewTransfer = forwardRef<
           <>
             <Address value={props.contact.address} />
             <Text style={styles.unverified}>
-              {props.contact.label} · local label
+              {props.contact.label} · local label · not verified by Wren
+            </Text>
+            <Text style={styles.unverified}>
+              {contactProvenance(props.contact)}
             </Text>
             <WrenButton
               label={
@@ -1819,7 +1815,8 @@ function ContactPicker({
               Saved contacts
             </Text>
             <Text style={styles.modalBody}>
-              Names are local labels. Review the full address.
+              Names are local labels. Wren does not verify contacts. Review the
+              full address.
             </Text>
             <FlatList
               contentContainerStyle={styles.contactList}
@@ -1831,7 +1828,7 @@ function ContactPicker({
               }
               renderItem={({ item }) => (
                 <Pressable
-                  accessibilityLabel={`${item.label}, ${item.address}, local label, not verified`}
+                  accessibilityLabel={`${item.label}, ${item.address}, local label, ${contactProvenance(item)}, not verified by Wren`}
                   accessibilityRole="button"
                   onPress={() => onChoose(item)}
                   style={({ pressed }) => [
@@ -1841,6 +1838,9 @@ function ContactPicker({
                 >
                   <Text style={styles.contactLabel}>{item.label}</Text>
                   <Address value={item.address} />
+                  <Text style={styles.unverified}>
+                    {contactProvenance(item)}
+                  </Text>
                 </Pressable>
               )}
             />

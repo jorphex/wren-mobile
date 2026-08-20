@@ -17,6 +17,7 @@ interface ContactRow {
   readonly note: string | null;
   readonly created_at: number;
   readonly updated_at: number;
+  readonly checked_outside_wren_at: number | null;
 }
 
 export interface ContactMetadataUpdate {
@@ -26,6 +27,8 @@ export interface ContactMetadataUpdate {
   /** Version observed by the editor; prevents a stale view from overwriting a newer edit. */
   readonly expectedUpdatedAt: number;
   readonly updatedAt: number;
+  /** `undefined` removes the user's local outside-Wren-check attestation. */
+  readonly checkedOutsideWrenAt: number | undefined;
 }
 
 function decodeContactRow(row: ContactRow): Contact {
@@ -36,6 +39,9 @@ function decodeContactRow(row: ContactRow): Contact {
     ...(row.note === null ? {} : { note: row.note }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.checked_outside_wren_at === null
+      ? {}
+      : { checkedOutsideWrenAt: row.checked_outside_wren_at }),
   });
 }
 
@@ -60,7 +66,8 @@ export async function listContactsInTransaction(
   database: SQLiteDatabase,
 ): Promise<readonly Contact[]> {
   const rows = await database.getAllAsync<ContactRow>(
-    `SELECT id, label, address, note, created_at, updated_at
+    `SELECT id, label, address, note, created_at, updated_at,
+            checked_outside_wren_at
      FROM contacts ORDER BY id ASC`,
   );
   const book = Object.create(null) as Record<ContactId, Contact>;
@@ -93,7 +100,8 @@ function contactEquals(left: Contact, right: Contact): boolean {
     left.address === right.address &&
     left.note === right.note &&
     left.createdAt === right.createdAt &&
-    left.updatedAt === right.updatedAt
+    left.updatedAt === right.updatedAt &&
+    left.checkedOutsideWrenAt === right.checkedOutsideWrenAt
   );
 }
 
@@ -102,6 +110,12 @@ export async function insertContact(
   contact: Contact,
 ): Promise<Contact> {
   const canonical = revalidateContact(contact);
+  if (
+    canonical.checkedOutsideWrenAt !== undefined &&
+    canonical.checkedOutsideWrenAt !== canonical.updatedAt
+  ) {
+    throw new Error("Contact outside-check transition is invalid");
+  }
   let persisted: Contact | undefined;
   await database.withExclusiveTransactionAsync(async (transaction) => {
     const contacts = await listContactsInTransaction(transaction);
@@ -130,8 +144,13 @@ export async function insertContact(
     }
 
     const result = await transaction.runAsync(
-      `INSERT INTO contacts (id, label, address, note, created_at, updated_at)
-       VALUES ($id, $label, $address, $note, $createdAt, $updatedAt)`,
+      `INSERT INTO contacts (
+         id, label, address, note, created_at, updated_at,
+         checked_outside_wren_at
+       ) VALUES (
+         $id, $label, $address, $note, $createdAt, $updatedAt,
+         $checkedOutsideWrenAt
+       )`,
       contactParameters(canonical),
     );
     if (result.changes !== 1) throw new Error("Contact was not inserted");
@@ -151,11 +170,18 @@ function metadataRecord(input: unknown): {
   readonly note: unknown;
   readonly expectedUpdatedAt: unknown;
   readonly updatedAt: unknown;
+  readonly checkedOutsideWrenAt: unknown;
 } {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("Invalid contact metadata");
   }
-  const allowed = new Set(["label", "note", "expectedUpdatedAt", "updatedAt"]);
+  const allowed = new Set([
+    "label",
+    "note",
+    "expectedUpdatedAt",
+    "updatedAt",
+    "checkedOutsideWrenAt",
+  ]);
   const values: Record<string, unknown> = {};
   try {
     const prototype = Object.getPrototypeOf(input);
@@ -178,7 +204,8 @@ function metadataRecord(input: unknown): {
   if (
     !Object.hasOwn(values, "label") ||
     !Object.hasOwn(values, "expectedUpdatedAt") ||
-    !Object.hasOwn(values, "updatedAt")
+    !Object.hasOwn(values, "updatedAt") ||
+    !Object.hasOwn(values, "checkedOutsideWrenAt")
   ) {
     throw new Error("Invalid contact metadata");
   }
@@ -187,6 +214,7 @@ function metadataRecord(input: unknown): {
     note: values.note,
     expectedUpdatedAt: values.expectedUpdatedAt,
     updatedAt: values.updatedAt,
+    checkedOutsideWrenAt: values.checkedOutsideWrenAt,
   };
 }
 
@@ -215,7 +243,19 @@ export async function updateContactMetadata(
       ...(update.note === undefined ? {} : { note: update.note }),
       createdAt: existing.createdAt,
       updatedAt: update.updatedAt,
+      ...(update.checkedOutsideWrenAt === undefined
+        ? {}
+        : { checkedOutsideWrenAt: update.checkedOutsideWrenAt }),
     });
+    if (
+      existing.checkedOutsideWrenAt === undefined
+        ? canonical.checkedOutsideWrenAt !== undefined &&
+          canonical.checkedOutsideWrenAt !== canonical.updatedAt
+        : canonical.checkedOutsideWrenAt !== undefined &&
+          canonical.checkedOutsideWrenAt !== existing.checkedOutsideWrenAt
+    ) {
+      throw new Error("Contact outside-check transition is invalid");
+    }
     if (canonical.updatedAt <= existing.updatedAt) {
       throw new Error("Contact update time must advance");
     }
@@ -231,7 +271,8 @@ export async function updateContactMetadata(
 
     const result = await transaction.runAsync(
       `UPDATE contacts
-       SET label = $label, note = $note, updated_at = $updatedAt
+       SET label = $label, note = $note, updated_at = $updatedAt,
+           checked_outside_wren_at = $checkedOutsideWrenAt
        WHERE id = $id AND address = $address AND created_at = $createdAt
          AND updated_at = $expectedUpdatedAt`,
       {
@@ -292,5 +333,6 @@ function contactParameters(contact: Contact) {
     $note: contact.note ?? null,
     $createdAt: contact.createdAt,
     $updatedAt: contact.updatedAt,
+    $checkedOutsideWrenAt: contact.checkedOutsideWrenAt ?? null,
   };
 }

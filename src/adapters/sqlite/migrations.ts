@@ -27,7 +27,7 @@ import {
 } from "./customErc20Definitions";
 import { revalidateProductState } from "../../domain/productState";
 
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 17;
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 18;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -100,9 +100,16 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     await validateChainPersistence(transaction);
 
-    if (currentVersion <= 4) {
+    const creatingContactSchema = currentVersion <= 4;
+    if (creatingContactSchema) {
       await rejectPreexistingContactTable(transaction);
       await transaction.execAsync(CREATE_CONTACT_SCHEMA);
+    }
+
+    // Contacts created before v18 have no user attestation. Migration leaves
+    // every legacy record unchecked rather than inferring a safety claim.
+    if (currentVersion > 0 && currentVersion < 18 && !creatingContactSchema) {
+      await migrateLegacyContactOutsideWrenCheck(transaction);
     }
 
     await validateContactPersistence(transaction);
@@ -511,12 +518,29 @@ const CREATE_CONTACT_SCHEMA = `
     address TEXT NOT NULL CHECK (length(address) = 42),
     note TEXT CHECK (note IS NULL OR (length(note) >= 1 AND length(note) <= 280)),
     created_at INTEGER NOT NULL CHECK (created_at > 0),
-    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at)
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),
+    checked_outside_wren_at INTEGER CHECK (
+      checked_outside_wren_at IS NULL OR (
+        checked_outside_wren_at > 0 AND
+        checked_outside_wren_at >= created_at AND
+        checked_outside_wren_at <= updated_at
+      )
+    )
   ) STRICT;
   CREATE UNIQUE INDEX contacts_address_unique
     ON contacts(address COLLATE NOCASE);
   CREATE UNIQUE INDEX contacts_label_unique
     ON contacts(label COLLATE NOCASE);
+`;
+
+const ADD_CONTACT_OUTSIDE_WREN_CHECK = `
+  ALTER TABLE contacts ADD COLUMN checked_outside_wren_at INTEGER CHECK (
+    checked_outside_wren_at IS NULL OR (
+      checked_outside_wren_at > 0 AND
+      checked_outside_wren_at >= created_at AND
+      checked_outside_wren_at <= updated_at
+    )
+  );
 `;
 
 const CREATE_LEGACY_TRANSACTION_OPERATION_SCHEMA = `
@@ -1105,6 +1129,7 @@ interface ContactRow {
   readonly note: string | null;
   readonly created_at: number;
   readonly updated_at: number;
+  readonly checked_outside_wren_at: number | null;
 }
 
 function decodeContactRow(row: ContactRow): Contact {
@@ -1115,6 +1140,9 @@ function decodeContactRow(row: ContactRow): Contact {
     ...(row.note === null ? {} : { note: row.note }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.checked_outside_wren_at === null
+      ? {}
+      : { checkedOutsideWrenAt: row.checked_outside_wren_at }),
   });
 }
 
@@ -1135,6 +1163,7 @@ async function validateContactPersistence(database: SQLiteDatabase) {
     ["note", "TEXT", 0, 0],
     ["created_at", "INTEGER", 1, 0],
     ["updated_at", "INTEGER", 1, 0],
+    ["checked_outside_wren_at", "INTEGER", 0, 0],
   ] as const;
   if (
     columns.length !== expected.length ||
@@ -1198,13 +1227,18 @@ async function validateContactPersistence(database: SQLiteDatabase) {
       "note is null or (length(note) >= 1 and length(note) <= 280)",
     ) ||
     !sql.includes("created_at > 0") ||
-    !sql.includes("updated_at >= created_at")
+    !sql.includes("updated_at >= created_at") ||
+    !sql.includes("checked_outside_wren_at is null or (") ||
+    !sql.includes("checked_outside_wren_at > 0") ||
+    !sql.includes("checked_outside_wren_at >= created_at") ||
+    !sql.includes("checked_outside_wren_at <= updated_at")
   ) {
     throw new Error("Public contact constraint schema is missing or corrupt");
   }
 
   const rows = await database.getAllAsync<ContactRow>(
-    `SELECT id, label, address, note, created_at, updated_at
+    `SELECT id, label, address, note, created_at, updated_at,
+            checked_outside_wren_at
      FROM contacts ORDER BY id ASC`,
   );
   const book = {} as Record<ContactId, Contact>;
@@ -1227,6 +1261,24 @@ async function rejectPreexistingContactTable(database: SQLiteDatabase) {
     throw new Error(
       "Pre-v5 public database contains unexpected contacts table",
     );
+  }
+}
+
+async function migrateLegacyContactOutsideWrenCheck(database: SQLiteDatabase) {
+  const column = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM pragma_table_info('contacts')
+     WHERE name = 'checked_outside_wren_at'`,
+  );
+  if (!column) {
+    await database.execAsync(ADD_CONTACT_OUTSIDE_WREN_CHECK);
+    return;
+  }
+  const checked = await database.getFirstAsync<{ readonly count: number }>(
+    `SELECT count(*) AS count FROM contacts
+     WHERE checked_outside_wren_at IS NOT NULL`,
+  );
+  if (checked?.count !== 0) {
+    throw new Error("Public contact provenance migration state is corrupt");
   }
 }
 

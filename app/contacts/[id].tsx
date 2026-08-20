@@ -93,6 +93,7 @@ export default function ContactDetailScreen() {
     label: string;
     address: string;
     note: string;
+    checkedOutsideWren: boolean;
   }) => {
     if (!contact || inFlight.current) return;
     const operationContactId = contact.id;
@@ -100,12 +101,16 @@ export default function ContactDetailScreen() {
     setBusy(true);
     setError(undefined);
     setStatus(undefined);
+    const updatedAt = Math.max(Date.now(), contact.updatedAt + 1);
     try {
       const next = await updateContactMetadata(database, contact.id, {
         label: value.label,
         ...(value.note.trim() ? { note: value.note } : {}),
         expectedUpdatedAt: contact.updatedAt,
-        updatedAt: Math.max(Date.now(), contact.updatedAt + 1),
+        updatedAt,
+        checkedOutsideWrenAt: value.checkedOutsideWren
+          ? (contact.checkedOutsideWrenAt ?? updatedAt)
+          : undefined,
       });
       if (mounted.current && currentContactId.current === operationContactId) {
         setContact(next);
@@ -237,7 +242,7 @@ export default function ContactDetailScreen() {
       backDisabled={busy}
       backLabel="Contacts"
       onBack={leaveContact}
-      subtitle="A local label. It does not verify this address."
+      subtitle="Local label only. Wren does not verify this address."
       title={contact?.label ?? "Contact"}
     >
       {contactId && resolvedId === contactId && contact?.id === contactId ? (
@@ -246,6 +251,8 @@ export default function ContactDetailScreen() {
             key={`${contact.id}:${contact.updatedAt}`}
             initialLabel={contact.label}
             initialAddress={contact.address}
+            initialCheckedOutsideWren={Boolean(contact.checkedOutsideWrenAt)}
+            initialCheckedOutsideWrenAt={contact.checkedOutsideWrenAt}
             initialNote={contact.note}
             addressEditable={false}
             busy={busy}
