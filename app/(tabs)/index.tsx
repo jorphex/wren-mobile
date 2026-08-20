@@ -36,8 +36,10 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { selectCurrentAccount } from "../../src/application/accountRegistry";
+import { accountDisplayLabels } from "../../src/application/accountLabels";
 import {
   readChainRegistry,
+  selectHomeChain,
   subscribeToChainRegistry,
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
@@ -55,18 +57,22 @@ import {
   verifySeedBackup,
 } from "../../src/application/nativeSecretAccounts";
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
+import { useAccountProfiles } from "../../src/application/useAccountProfiles";
 import {
   convertUsdMicrosToNativeBaseUnits,
   createAssetPricePresentation,
   formatUsdMicros,
 } from "../../src/application/assetPricePresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
+import type { Eip155ChainId } from "../../src/domain/chain";
 import { supportedSessionMethods } from "../../src/domain/walletConnect";
 import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { WrenQrCode } from "../../src/components/WrenQrCode";
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import { WalletConnectQrScanner } from "../../src/components/walletConnect";
 import {
@@ -79,7 +85,7 @@ import {
 import { networkPresentationName } from "../../src/design/networkPresentation";
 
 type HomeSheet =
-  "accounts" | "connections" | "receive" | "walletconnect" | null;
+  "accounts" | "connections" | "network" | "receive" | "walletconnect" | null;
 type BalanceDisplayUnit = "fiat" | "native";
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
 
@@ -187,7 +193,7 @@ const priceChangeColor = (basisPoints: bigint | null | undefined) =>
 
 export default function HomeScreen() {
   const database = useSQLiteContext();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const routeParams = useLocalSearchParams<{
     sheet?: string | string[];
     origin?: string | string[];
@@ -197,6 +203,7 @@ export default function HomeScreen() {
   const origin =
     typeof routeParams.origin === "string" ? routeParams.origin : undefined;
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const [pairingUri, setPairingUri] = useState("");
   const [pairingMode, setPairingMode] =
     useState<WalletConnectPairingMode>("scanner");
@@ -206,6 +213,8 @@ export default function HomeScreen() {
   const [chainSnapshot, setChainSnapshot] = useState<ChainRegistrySnapshot>();
   const [chainStateReady, setChainStateReady] = useState(false);
   const [chainLoadError, setChainLoadError] = useState(false);
+  const [selectingChainId, setSelectingChainId] = useState<Eip155ChainId>();
+  const [chainSelectionError, setChainSelectionError] = useState<string>();
   const chainRefreshGeneration = useRef(0);
   const [backupError, setBackupError] = useState<string>();
   const [backupInProgress, setBackupInProgress] = useState(false);
@@ -227,33 +236,19 @@ export default function HomeScreen() {
   const accountSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const requestSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const receiveSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
+  const networkSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const connectSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const vault = useVaultLifecycle(database);
   const accountRegistry = useAccountRegistry(database);
+  const accountProfiles = useAccountProfiles(database);
   const accounts =
     accountRegistry.phase === "ready"
       ? accountRegistry.snapshot.accounts
       : Object.freeze([]);
-  const accountSheetLabels = useMemo(() => {
-    const totals = { local: 0, watch: 0 };
-    for (const account of accounts) {
-      totals[account.type === "watch" ? "watch" : "local"] += 1;
-    }
-
-    const positions = { local: 0, watch: 0 };
-    const labels: Record<string, string> = Object.create(null) as Record<
-      string,
-      string
-    >;
-    for (const account of accounts) {
-      const kind = account.type === "watch" ? "watch" : "local";
-      positions[kind] += 1;
-      const base = kind === "watch" ? "Watch account" : "Local wallet";
-      labels[account.id] =
-        totals[kind] > 1 ? `${base} ${positions[kind]}` : base;
-    }
-    return Object.freeze(labels);
-  }, [accounts]);
+  const accountSheetLabels = useMemo(
+    () => accountDisplayLabels(accounts, accountProfiles),
+    [accountProfiles, accounts],
+  );
   const activeAccount =
     accountRegistry.phase === "ready"
       ? (accountRegistry.snapshot.selected ?? undefined)
@@ -367,6 +362,22 @@ export default function HomeScreen() {
       );
     } finally {
       setSelectingAccountId(undefined);
+    }
+  };
+
+  const chooseNetwork = async (chainId: Eip155ChainId) => {
+    if (selectingChainId || chainSnapshot?.selected.id === chainId) return;
+    setSelectingChainId(chainId);
+    setChainSelectionError(undefined);
+    try {
+      await selectHomeChain(database, nativeAuthorityCoordinator, chainId);
+      setActiveSheet(null);
+    } catch {
+      setChainSelectionError(
+        "This network could not be selected safely. Try again.",
+      );
+    } finally {
+      setSelectingChainId(undefined);
     }
   };
 
@@ -733,12 +744,10 @@ export default function HomeScreen() {
   const accountRegistryReady = accountRegistry.phase === "ready";
   const accountRegistryFailed = accountRegistry.phase === "error";
   const selectedChainColor = chainColor(chainSnapshot?.selected.id);
-  const displayAccountName =
-    activeAccount?.type === "watch"
-      ? "Watch account"
-      : activeAccount
-        ? "Local wallet"
-        : "No account";
+  const displayAccountName = activeAccount
+    ? (accountSheetLabels[activeAccount.id] ??
+      (activeAccount.type === "watch" ? "Watch account" : "Local wallet"))
+    : "No account";
   const selectedNetworkName = chainSnapshot
     ? networkPresentationName(
         chainSnapshot.selected.id,
@@ -907,35 +916,37 @@ export default function HomeScreen() {
                   </View>
                 </Pressable>
                 <View style={styles.headerActions}>
-                  <Link href="/networks" asChild>
-                    <Pressable
-                      accessibilityHint="Change the Home network"
-                      accessibilityRole="button"
-                      hitSlop={4}
-                      style={({ pressed }) => [
-                        styles.networkPill,
-                        pressed && styles.rowPressed,
-                      ]}
-                    >
-                      <View style={styles.networkPillContent}>
-                        <View
-                          accessibilityElementsHidden
-                          style={[
-                            styles.networkIndicator,
-                            { backgroundColor: selectedChainColor },
-                          ]}
-                        />
-                        <Text numberOfLines={1} style={styles.networkPillText}>
-                          {selectedNetworkName}
-                        </Text>
-                        <WrenIcon
-                          color={wrenColors.textMuted}
-                          name="chevron-down"
-                          size={14}
-                        />
-                      </View>
-                    </Pressable>
-                  </Link>
+                  <Pressable
+                    ref={networkSheetLauncher}
+                    accessibilityHint="Choose the wallet network"
+                    accessibilityRole="button"
+                    hitSlop={4}
+                    onPress={() =>
+                      openSheet("network", networkSheetLauncher.current)
+                    }
+                    style={({ pressed }) => [
+                      styles.networkPill,
+                      pressed && styles.rowPressed,
+                    ]}
+                  >
+                    <View style={styles.networkPillContent}>
+                      <View
+                        accessibilityElementsHidden
+                        style={[
+                          styles.networkIndicator,
+                          { backgroundColor: selectedChainColor },
+                        ]}
+                      />
+                      <Text numberOfLines={1} style={styles.networkPillText}>
+                        {selectedNetworkName}
+                      </Text>
+                      <WrenIcon
+                        color={wrenColors.textMuted}
+                        name="chevron-down"
+                        size={14}
+                      />
+                    </View>
+                  </Pressable>
                 </View>
               </View>
             ) : null}
@@ -1312,11 +1323,13 @@ export default function HomeScreen() {
                 ? "Accounts"
                 : activeSheet === "receive"
                   ? "Receive"
-                  : proposal && activeSheet === "connections"
-                    ? "Connection request"
-                    : activeSheet === "connections"
-                      ? "Connected apps"
-                      : "WalletConnect"
+                  : activeSheet === "network"
+                    ? "Choose network"
+                    : proposal && activeSheet === "connections"
+                      ? "Connection request"
+                      : activeSheet === "connections"
+                        ? "Connected apps"
+                        : "WalletConnect"
             }
             visible={activeSheet !== null}
           >
@@ -1409,22 +1422,132 @@ export default function HomeScreen() {
                   </Text>
                 ) : null}
               </>
+            ) : activeSheet === "network" ? (
+              <>
+                <Text style={styles.sheetBody}>
+                  Choose the network shown in Wallet. Enabled networks remain
+                  available to connected apps.
+                </Text>
+                {chainSnapshot ? (
+                  <View accessibilityRole="radiogroup">
+                    {chainSnapshot.chains
+                      .filter((chain) => chain.enabled)
+                      .map((chain) => {
+                        const selected = chain.id === chainSnapshot.selected.id;
+                        const busy = selectingChainId !== undefined;
+                        const name = networkPresentationName(
+                          chain.id,
+                          chain.name,
+                        );
+                        return (
+                          <Pressable
+                            accessibilityLabel={`${name}${selected ? ", selected" : ""}`}
+                            accessibilityRole="radio"
+                            accessibilityState={{
+                              busy: selectingChainId === chain.id,
+                              checked: selected,
+                              disabled: busy,
+                            }}
+                            disabled={busy}
+                            key={chain.id}
+                            onPress={() => void chooseNetwork(chain.id)}
+                            style={({ pressed }) => [
+                              styles.sheetAccountRow,
+                              pressed && !busy && styles.rowPressed,
+                            ]}
+                          >
+                            <View style={styles.networkChoiceMark}>
+                              <View
+                                style={[
+                                  styles.networkChoiceIndicator,
+                                  { backgroundColor: chainColor(chain.id) },
+                                ]}
+                              />
+                            </View>
+                            <View style={styles.sheetRowCopy}>
+                              <Text style={styles.sheetRowTitle}>{name}</Text>
+                              <Text style={styles.sheetMono}>{chain.id}</Text>
+                            </View>
+                            {selected ? (
+                              <Text style={styles.activeTag}>Selected</Text>
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                  </View>
+                ) : (
+                  <WrenStateView
+                    actionLabel="Try again"
+                    kind={chainLoadError ? "error" : "loading"}
+                    message={
+                      chainLoadError
+                        ? "Enabled networks could not be loaded."
+                        : "Reading enabled networks."
+                    }
+                    onAction={() => void refreshChains()}
+                    title={
+                      chainLoadError
+                        ? "Networks unavailable"
+                        : "Loading networks"
+                    }
+                  />
+                )}
+                {chainSelectionError ? (
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {chainSelectionError}
+                  </Text>
+                ) : null}
+                <WrenButton
+                  label="Manage networks"
+                  onPress={() => {
+                    setActiveSheet(null);
+                    navigateOnce("/networks");
+                  }}
+                  variant="secondary"
+                />
+              </>
             ) : activeSheet === "receive" && displayAccount ? (
               <>
-                <View style={styles.receiveMark}>
-                  <WrenIcon color={wrenColors.gold} name="receive" size={24} />
+                <View style={styles.receiveQrFrame}>
+                  <WrenQrCode
+                    label={`QR code for account address ${displayAccount.address}`}
+                    size={Math.min(232, width - wrenSpace[10])}
+                    value={displayAccount.address}
+                  />
                 </View>
                 <Text style={styles.sheetSectionTitle}>Account address</Text>
                 <Text style={styles.sheetBody}>
                   Share this address to receive assets on compatible EVM
                   networks.
                 </Text>
-                <Text
-                  accessibilityLabel={`Account address ${displayAccount.address}`}
-                  selectable
-                  style={styles.receiveAddress}
+                <Pressable
+                  accessibilityHint="Copies the full account address"
+                  accessibilityLabel={
+                    addressCopied
+                      ? "Address copied"
+                      : `Copy account address ${displayAccount.address}`
+                  }
+                  accessibilityRole="button"
+                  onPress={() => void copyDisplayAddress()}
+                  style={({ pressed }) => [
+                    styles.receiveAddress,
+                    pressed && styles.addressPressed,
+                  ]}
                 >
-                  {displayAccount.address}
+                  <Text selectable style={styles.receiveAddressText}>
+                    {displayAccount.address}
+                  </Text>
+                  <WrenIcon
+                    color={wrenColors.gold}
+                    name={addressCopied ? "verified" : "copy"}
+                    size={18}
+                  />
+                </Pressable>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={styles.copyStatus}
+                >
+                  {addressCopied ? "Address copied" : "Tap the address to copy"}
                 </Text>
               </>
             ) : activeSheet === "connections" ? (
@@ -2583,27 +2706,51 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 3,
   },
-  receiveMark: {
+  networkChoiceMark: {
     alignItems: "center",
-    alignSelf: "flex-start",
     backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.sm,
-    height: 44,
+    borderRadius: wrenRadii.md,
+    height: 38,
     justifyContent: "center",
-    marginBottom: wrenSpace[4],
-    width: 44,
+    marginRight: wrenSpace[3],
+    width: 38,
+  },
+  networkChoiceIndicator: {
+    borderRadius: 6,
+    height: 12,
+    width: 12,
+  },
+  receiveQrFrame: {
+    alignItems: "center",
+    alignSelf: "center",
+    backgroundColor: "#ffffff",
+    borderRadius: wrenRadii.md,
+    padding: wrenSpace[3],
   },
   receiveAddress: {
+    alignItems: "center",
     backgroundColor: wrenColors.inset,
     borderColor: wrenColors.borderSubtle,
     borderRadius: wrenRadii.sm,
     borderWidth: 1,
+    flexDirection: "row",
+    gap: wrenSpace[3],
+    marginTop: wrenSpace[4],
+    padding: wrenSpace[4],
+  },
+  receiveAddressText: {
     color: wrenColors.textPrimary,
+    flex: 1,
     fontFamily: wrenFonts.monoRegular,
     fontSize: 12,
     lineHeight: 18,
-    marginTop: wrenSpace[4],
-    padding: wrenSpace[4],
+  },
+  copyStatus: {
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiRegular,
+    fontSize: 12,
+    marginTop: wrenSpace[2],
+    textAlign: "center",
   },
   activeTag: {
     color: wrenColors.moss,

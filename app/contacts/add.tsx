@@ -18,6 +18,7 @@ import {
   ContactPreparationError,
   prepareNewContact,
 } from "../../src/application/prepareContact";
+import { resolveEnsName } from "../../src/application/ensResolution";
 import { ContactEditor } from "../../src/components/ContactEditor";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -46,10 +47,12 @@ export default function AddContactScreen() {
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const allowRemoval = useRef(false);
+  const resolver = useRef<AbortController | undefined>(undefined);
   const reviewHeading = useRef<Text>(null);
   useEffect(
     () => () => {
       mounted.current = false;
+      resolver.current?.abort();
     },
     [],
   );
@@ -75,19 +78,41 @@ export default function AddContactScreen() {
     allowRemoval.current = false;
     setBusy(true);
     setError(undefined);
+    const needsEnsResolution = !/^0x[0-9a-fA-F]{40}$/.test(
+      value.address.trim(),
+    );
     try {
       setDraft(value);
+      let resolvedAddress = value.address;
+      if (needsEnsResolution) {
+        const controller = new AbortController();
+        resolver.current = controller;
+        const observation = await resolveEnsName(
+          database,
+          value.address,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        resolvedAddress = observation.address;
+      }
       const contacts = await listContacts(database);
       const contact = await prepareNewContact(
-        value,
+        { ...value, address: resolvedAddress },
         contacts,
         Date.now(),
         getRandomBytesAsync,
       );
       if (mounted.current) setCandidate(contact);
     } catch (cause) {
-      if (mounted.current) setError(contactPreparationCopy(cause));
+      if (mounted.current) {
+        setError(
+          needsEnsResolution && !(cause instanceof ContactPreparationError)
+            ? "This ENS name could not be resolved through the configured Ethereum RPC."
+            : contactPreparationCopy(cause),
+        );
+      }
     } finally {
+      resolver.current = undefined;
       inFlight.current = false;
       if (mounted.current) setBusy(false);
     }
@@ -221,7 +246,10 @@ export default function AddContactScreen() {
           busy={busy}
           busyLabel="Preparing…"
           error={error}
-          onChange={() => setError(undefined)}
+          onChange={() => {
+            resolver.current?.abort();
+            setError(undefined);
+          }}
           onSave={(value) => void review(value)}
         />
       )}

@@ -10,12 +10,14 @@ import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenFonts, wrenTextStyles } from "../../src/design/wren";
 import type { Contact } from "../../src/domain/contact";
 
 export default function ContactsScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.35;
   const [contacts, setContacts] = useState<readonly Contact[]>([]);
@@ -81,7 +83,7 @@ export default function ContactsScreen() {
           action={
             <WrenButton
               label="Add contact"
-              onPress={() => router.push("/contacts/add")}
+              onPress={() => void navigateOnce("/contacts/add")}
             />
           }
           image={require("../../assets/ui/empty-contacts-v5.png") as number}
@@ -106,7 +108,7 @@ export default function ContactsScreen() {
                   />
                 }
                 onPress={() =>
-                  router.push({
+                  navigateOnce({
                     pathname: "/contacts/[id]",
                     params: { id: contact.id },
                   })
@@ -130,7 +132,7 @@ export default function ContactsScreen() {
           </View>
           <WrenButton
             label="Add contact"
-            onPress={() => router.push("/contacts/add")}
+            onPress={() => void navigateOnce("/contacts/add")}
           />
         </View>
       )}

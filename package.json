@@ -39,6 +39,7 @@
     "react-native-svg": "15.15.4",
     "react-native-web": "0.21.2",
     "siwe": "3.0.0",
+    "uqr": "0.1.3",
     "zod": "4.4.3"
   },
   "devDependencies": {

@@ -7,6 +7,7 @@ const addContact = readFileSync("app/contacts/add.tsx", "utf8");
 const contactDetail = readFileSync("app/contacts/[id].tsx", "utf8");
 const networks = readFileSync("app/networks/index.tsx", "utf8");
 const addNetwork = readFileSync("app/networks/add.tsx", "utf8");
+const editNetwork = readFileSync("app/networks/[chainId].tsx", "utf8");
 const networkMark = readFileSync(
   "src/components/networks/NetworkMark.tsx",
   "utf8",
@@ -46,22 +47,23 @@ test("shared route shells preserve the safe area without adding a second top ban
 
 test("Network mutations and endpoint verification are synchronously fenced", () => {
   assert.match(networks, /mutationInFlight\.current/u);
-  assert.match(networks, /action: "select" \| "toggle" \| "delete"/u);
-  assert.match(networks, /"Selecting…"/u);
+  assert.match(networks, /action: "toggle" \| "delete"/u);
   assert.match(networks, /"Deleting…"/u);
   assert.match(networks, /accessibilityRole="switch"/u);
   assert.match(addNetwork, /inFlight\.current/u);
   assert.match(addNetwork, /activeProbe\.current\?\.abort\(\)/u);
+  assert.match(editNetwork, /verifyAndSaveChainEndpoints/u);
+  assert.match(editNetwork, /probe\.current\?\.abort\(\)/u);
 });
 
-test("Networks retain the desktop grouping, marks, and locked Home control", () => {
+test("Networks retain desktop grouping and marks without duplicating Wallet selection", () => {
   assert.match(networks, /filter\(\(chain\) => !chain\.testnet\)/u);
   assert.match(networks, /filter\(\(chain\) => chain\.testnet\)/u);
   assert.match(networks, /left\.enabled !== right\.enabled/u);
   assert.match(networks, /BigInt\(left\.id\.slice/u);
   assert.match(networks, /Chain ID \{chain\.id\.slice/u);
-  assert.match(networks, /selected \? " · Home"/u);
-  assert.match(networks, /disabled=\{selected \|\| mutationBusy\}/u);
+  assert.doesNotMatch(networks, / · Home|Set Home|Selecting…/u);
+  assert.match(networks, /disabled=\{mutationBusy\}/u);
   assert.match(networks, /variant="secondary"/u);
   assert.doesNotMatch(networks, /footer=\{/u);
   assert.doesNotMatch(networks, /borderBottomWidth/u);

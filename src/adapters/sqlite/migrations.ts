@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { createWatchOnlyAccount } from "../../domain/account";
+import { canonicalizeAccountLabel } from "../../domain/accountProfile";
 import {
   createEvmChain,
   DEFAULT_EVM_CHAINS,
@@ -25,7 +26,7 @@ import {
   type CustomErc20DefinitionRow,
 } from "./customErc20Definitions";
 
-const DATABASE_VERSION = 10;
+const DATABASE_VERSION = 11;
 
 interface UserVersionRow {
   readonly user_version: number;
@@ -133,6 +134,13 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     await validateAccountSettingsPersistence(transaction);
 
+    if (currentVersion < 11) {
+      await rejectPreexistingAccountProfiles(transaction);
+      await transaction.execAsync(CREATE_ACCOUNT_PROFILE_SCHEMA);
+    }
+
+    await validateAccountProfilePersistence(transaction);
+
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
 }
@@ -189,6 +197,15 @@ const CREATE_ACCOUNT_SETTINGS_SCHEMA = `
     singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
     selected_account_id TEXT,
     FOREIGN KEY (selected_account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+  ) STRICT;
+`;
+
+const CREATE_ACCOUNT_PROFILE_SCHEMA = `
+  CREATE TABLE account_profiles (
+    account_id TEXT PRIMARY KEY NOT NULL,
+    label TEXT NOT NULL CHECK (length(label) >= 1 AND length(label) <= 80),
+    updated_at INTEGER NOT NULL CHECK (updated_at > 0),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
   ) STRICT;
 `;
 
@@ -1523,6 +1540,103 @@ async function rejectPreexistingAccountSettings(database: SQLiteDatabase) {
     throw new Error(
       "Pre-v10 public database contains unexpected account selection state",
     );
+  }
+}
+
+async function rejectPreexistingAccountProfiles(database: SQLiteDatabase) {
+  const object = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name FROM sqlite_master
+       UNION ALL
+       SELECT name FROM sqlite_temp_master
+     )
+     WHERE name = 'account_profiles' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (object) {
+    throw new Error(
+      "Pre-v11 public database contains unexpected account profile state",
+    );
+  }
+}
+
+async function validateAccountProfilePersistence(database: SQLiteDatabase) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('account_profiles')`,
+  );
+  const expected = [
+    ["account_id", "TEXT", 1, 1],
+    ["label", "TEXT", 1, 0],
+    ["updated_at", "INTEGER", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error("Public account profile schema is missing or corrupt");
+  }
+  if (
+    (await tableSql(database, "account_profiles")) !==
+    normalizeOwnedTableSql(CREATE_ACCOUNT_PROFILE_SCHEMA)
+  ) {
+    throw new Error(
+      "Public account profile constraints are missing or corrupt",
+    );
+  }
+  const foreignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('account_profiles')`,
+  );
+  if (
+    foreignKeys.length !== 1 ||
+    foreignKeys[0]?.table !== "accounts" ||
+    foreignKeys[0].from !== "account_id" ||
+    foreignKeys[0].to !== "id" ||
+    foreignKeys[0].on_delete !== "CASCADE"
+  ) {
+    throw new Error(
+      "Public account profile foreign-key schema is missing or corrupt",
+    );
+  }
+  const rows = await database.getAllAsync<{
+    readonly account_id: string;
+    readonly label: string;
+    readonly updated_at: number;
+  }>(
+    `SELECT account_id, label, updated_at
+     FROM account_profiles`,
+  );
+  if (rows.length > 10_000) {
+    throw new Error("Public account profile capacity is corrupt");
+  }
+  for (const row of rows) {
+    if (
+      typeof row.account_id !== "string" ||
+      canonicalizeAccountLabel(row.label) !== row.label ||
+      !Number.isSafeInteger(row.updated_at) ||
+      row.updated_at <= 0
+    ) {
+      throw new Error("Public account profile row is corrupt");
+    }
   }
 }
 

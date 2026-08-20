@@ -68,8 +68,8 @@ export function ContactEditor(props: ContactEditorProps) {
             setAddress(value);
             props.onChange?.();
           }}
-          maxLength={42}
-          placeholder="0x…"
+          maxLength={255}
+          placeholder="0x… or name.eth"
           returnKeyType="next"
           onSubmitEditing={() => noteRef.current?.focus()}
           autoCapitalize="none"

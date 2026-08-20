@@ -20,16 +20,25 @@ export interface ChainRegistrySnapshot {
 export type ChainRegistryListener = () => void;
 
 const listeners = new Set<ChainRegistryListener>();
+let lastPresentationSnapshot: ChainRegistrySnapshot | undefined;
+
+/** Last validated in-process snapshot for avoiding a route-transition flash. */
+export function peekChainRegistryPresentationSnapshot():
+  ChainRegistrySnapshot | undefined {
+  return lastPresentationSnapshot;
+}
 
 /** Reads the database-authoritative chain configuration in one snapshot. */
 export async function readChainRegistry(
   database: SQLiteDatabase,
 ): Promise<ChainRegistrySnapshot> {
   const snapshot = await readEvmChainRegistry(database);
-  return Object.freeze({
+  const validated = Object.freeze({
     chains: Object.freeze(snapshot.chains),
     selected: snapshot.selected,
   });
+  lastPresentationSnapshot = validated;
+  return validated;
 }
 
 /**
@@ -72,6 +81,38 @@ export async function verifyAndSaveCustomChain(
   signal?: AbortSignal,
 ): Promise<EvmChainConfig> {
   if (chain.source !== "custom") throw new RpcAdapterError("configuration");
+  await verifyReachableChainConfig(chain, signal);
+  return mutateAndNotify(database, nativeAuthority, () =>
+    saveEvmChainConfig(database, chain),
+  );
+}
+
+export async function verifyAndSaveChainEndpoints(
+  database: SQLiteDatabase,
+  nativeAuthority: NativeAuthorityCoordinator,
+  expected: EvmChainConfig,
+  edited: EvmChainConfig,
+  signal?: AbortSignal,
+): Promise<EvmChainConfig> {
+  if (!sameChainIdentity(expected, edited)) {
+    throw new RpcAdapterError("configuration");
+  }
+  await verifyReachableChainConfig(edited, signal);
+  return mutateAndNotify(database, nativeAuthority, async () => {
+    const current = (await readEvmChainRegistry(database)).chains.find(
+      ({ id }) => id === expected.id,
+    );
+    if (!current || !sameChainConfig(current, expected)) {
+      throw new RpcAdapterError("configuration");
+    }
+    return saveEvmChainConfig(database, edited);
+  });
+}
+
+async function verifyReachableChainConfig(
+  chain: EvmChainConfig,
+  signal?: AbortSignal,
+): Promise<void> {
   if (signal?.aborted) throw new RpcAdapterError("unavailable");
   const router = new RpcRouter({
     chainId: chain.id,
@@ -99,8 +140,37 @@ export async function verifyAndSaveCustomChain(
   ) {
     throw new RpcAdapterError("unavailable");
   }
-  return mutateAndNotify(database, nativeAuthority, () =>
-    saveEvmChainConfig(database, chain),
+}
+
+function sameChainIdentity(
+  left: EvmChainConfig,
+  right: EvmChainConfig,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.source === right.source &&
+    left.enabled === right.enabled &&
+    left.testnet === right.testnet &&
+    left.explorer === right.explorer &&
+    left.nativeCurrency.name === right.nativeCurrency.name &&
+    left.nativeCurrency.symbol === right.nativeCurrency.symbol &&
+    left.nativeCurrency.decimals === right.nativeCurrency.decimals
+  );
+}
+
+function sameChainConfig(left: EvmChainConfig, right: EvmChainConfig): boolean {
+  return (
+    sameChainIdentity(left, right) &&
+    left.rpcEndpoints.length === right.rpcEndpoints.length &&
+    left.rpcEndpoints.every((endpoint, index) => {
+      const candidate = right.rpcEndpoints[index];
+      return (
+        candidate?.id === endpoint.id &&
+        candidate.url === endpoint.url &&
+        candidate.enabled === endpoint.enabled
+      );
+    })
   );
 }
 

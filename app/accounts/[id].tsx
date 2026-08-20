@@ -8,22 +8,34 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
 
-import { readAccountRegistry } from "../../src/application/accountRegistry";
+import {
+  notifyAccountRegistryChanged,
+  readAccountRegistry,
+} from "../../src/application/accountRegistry";
 import {
   removeSeedChild,
   type AccountRemovalDependencies,
 } from "../../src/application/accountRemoval";
 import { createProductionAccountRemovalDependencies } from "../../src/application/accountRemovalRuntime.native";
 import { readManagedVaultAccountSnapshot } from "../../src/adapters/sqlite/secretAccounts";
+import {
+  readAccountProfile,
+  saveAccountLabel,
+} from "../../src/adapters/sqlite/accountProfiles";
+import { removeWatchAccount } from "../../src/application/watchAccountRemoval";
+import { createWatchAccountRemovalDependencies } from "../../src/application/watchAccountRemovalRuntime.native";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
-import type { SecretAccount } from "../../src/domain/account";
+import type { Account } from "../../src/domain/account";
+import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 interface DetailState {
-  readonly account: SecretAccount;
-  readonly vaultAccountCount: number;
+  readonly account: Account;
+  readonly label: string | undefined;
+  readonly vaultAccountCount: number | undefined;
 }
 
 export default function AccountDetailScreen() {
@@ -39,9 +51,15 @@ export default function AccountDetailScreen() {
     () => createProductionAccountRemovalDependencies(database),
     [database],
   );
+  const watchDependencies = useMemo(
+    () => createWatchAccountRemovalDependencies(database),
+    [database],
+  );
   const [detail, setDetail] = useState<DetailState>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [labelDraft, setLabelDraft] = useState("");
+  const [savingLabel, setSavingLabel] = useState(false);
   const [error, setError] = useState<string>();
   const mounted = useRef(false);
   const generation = useRef(0);
@@ -57,22 +75,28 @@ export default function AccountDetailScreen() {
       const account = registry.accounts.find(
         (candidate) => candidate.id === accountId,
       );
-      if (!account || account.type === "watch") {
+      if (!account) {
         if (mounted.current && requestGeneration === generation.current) {
           setDetail(undefined);
-          setError("This local account is not available.");
+          setError("This account is not available.");
         }
         return;
       }
-      const vault = await readManagedVaultAccountSnapshot(
-        database,
-        account.vaultId,
-      );
-      if (!vault || vault.vault.deletionRequestedAt !== null) {
-        throw new Error("account unavailable");
+      const profile = await readAccountProfile(database, account.id);
+      let vaultAccountCount: number | undefined;
+      if (account.type !== "watch") {
+        const vault = await readManagedVaultAccountSnapshot(
+          database,
+          account.vaultId,
+        );
+        if (!vault || vault.vault.deletionRequestedAt !== null) {
+          throw new Error("account unavailable");
+        }
+        vaultAccountCount = vault.accounts.length;
       }
       if (mounted.current && requestGeneration === generation.current) {
-        setDetail({ account, vaultAccountCount: vault.accounts.length });
+        setDetail({ account, label: profile?.label, vaultAccountCount });
+        setLabelDraft(profile?.label ?? "");
       }
     } catch {
       if (mounted.current && requestGeneration === generation.current) {
@@ -115,7 +139,11 @@ export default function AccountDetailScreen() {
     setBusy(true);
     setError(undefined);
     try {
-      await removeSeedChild(dependencies, detail.account);
+      if (detail.account.type === "watch") {
+        await removeWatchAccount(watchDependencies, detail.account);
+      } else {
+        await removeSeedChild(dependencies, detail.account);
+      }
       if (!mounted.current) return;
       allowNavigation.current = true;
       router.replace("/accounts");
@@ -130,11 +158,36 @@ export default function AccountDetailScreen() {
     }
   };
 
+  const saveLabel = async () => {
+    if (!detail || savingLabel || busy) return;
+    setSavingLabel(true);
+    setError(undefined);
+    try {
+      const profile = await saveAccountLabel(
+        database,
+        detail.account.id,
+        labelDraft,
+      );
+      if (!mounted.current) return;
+      setDetail({ ...detail, label: profile.label });
+      setLabelDraft(profile.label);
+      notifyAccountRegistryChanged();
+    } catch {
+      if (mounted.current) setError("Enter a valid account label.");
+    } finally {
+      if (mounted.current) setSavingLabel(false);
+    }
+  };
+
   const confirmRemoval = () => {
     if (!detail || busy) return;
     Alert.alert(
-      "Remove this account from Wren?",
-      "This removes the account from this device. It does not delete the vault or blockchain funds.",
+      detail.account.type === "watch"
+        ? "Remove this watch account?"
+        : "Remove this account from Wren?",
+      detail.account.type === "watch"
+        ? "This removes the tracked address and its local label from this device. It cannot affect blockchain funds."
+        : "This removes the account from this device. It does not delete the vault or blockchain funds.",
       [
         { style: "cancel", text: "Cancel" },
         {
@@ -151,7 +204,7 @@ export default function AccountDetailScreen() {
       backDisabled={busy}
       backLabel="Accounts"
       onBack={leave}
-      subtitle="Public account details and local wallet controls."
+      subtitle="Public account details and local controls."
       title="Account"
     >
       {loading ? (
@@ -180,16 +233,45 @@ export default function AccountDetailScreen() {
             </Text>
           ) : null}
           <View style={styles.facts}>
+            <WrenInput
+              autoCapitalize="words"
+              autoCorrect
+              editable={!busy && !savingLabel}
+              label="Label"
+              maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+              onChangeText={setLabelDraft}
+              placeholder={
+                detail.account.type === "watch"
+                  ? "Watch account"
+                  : "Local wallet"
+              }
+              value={labelDraft}
+            />
+            <WrenButton
+              busy={savingLabel}
+              busyLabel="Saving label…"
+              disabled={
+                busy ||
+                labelDraft.trim().length === 0 ||
+                labelDraft.trim() === detail.label
+              }
+              label="Save label"
+              onPress={() => void saveLabel()}
+              variant="secondary"
+            />
             <Fact label="Address" value={detail.account.address} mono />
             <Fact
               label="Account type"
               value={
-                detail.account.type === "seed"
-                  ? "Recovery phrase account"
-                  : "Imported private-key account"
+                detail.account.type === "watch"
+                  ? "Watch-only account"
+                  : detail.account.type === "seed"
+                    ? "Recovery phrase account"
+                    : "Imported private-key account"
               }
             />
-            {detail.account.derivationPath ? (
+            {detail.account.type !== "watch" &&
+            detail.account.derivationPath ? (
               <Fact
                 label="Derivation path"
                 value={detail.account.derivationPath}
@@ -197,9 +279,15 @@ export default function AccountDetailScreen() {
               />
             ) : null}
           </View>
-          {detail.account.type === "seed" && detail.vaultAccountCount > 1 ? (
+          {detail.account.type === "watch" ||
+          (detail.account.type === "seed" &&
+            (detail.vaultAccountCount ?? 0) > 1) ? (
             <WrenButton
-              accessibilityHint="Removes this account but keeps its recovery phrase vault"
+              accessibilityHint={
+                detail.account.type === "watch"
+                  ? "Stops tracking this public address"
+                  : "Removes this account but keeps its recovery phrase vault"
+              }
               busy={busy}
               busyLabel="Removing account…"
               label="Remove account"
@@ -212,13 +300,18 @@ export default function AccountDetailScreen() {
               the vault.
             </Text>
           )}
-          <WrenButton
-            accessibilityHint="Opens separate vault controls"
-            disabled={busy}
-            label="Vault settings"
-            onPress={() => router.push(`/vaults/${detail.account.vaultId}`)}
-            variant="secondary"
-          />
+          {detail.account.type !== "watch" ? (
+            <WrenButton
+              accessibilityHint="Opens separate vault controls"
+              disabled={busy}
+              label="Vault settings"
+              onPress={() => {
+                if (detail.account.type === "watch") return;
+                router.push(`/vaults/${detail.account.vaultId}`);
+              }}
+              variant="secondary"
+            />
+          ) : null}
         </View>
       )}
     </WrenScreen>

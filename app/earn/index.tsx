@@ -10,6 +10,7 @@ import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
   EARN_SUPPORTED_CHAIN_IDS,
   type EarnChainId,
@@ -24,6 +25,7 @@ const chainLabel: Readonly<Record<EarnChainId, string>> = Object.freeze({
 
 export default function EarnOverviewScreen() {
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const catalog = useEarnCatalog();
   const refreshing =
     catalog.phase === "loading" || catalog.metadataPhase === "loading";
@@ -84,7 +86,7 @@ export default function EarnOverviewScreen() {
                     key={item.vault.id}
                     item={item}
                     onPress={() =>
-                      router.push({
+                      navigateOnce({
                         pathname: "/earn/[id]",
                         params: { id: item.vault.id },
                       })

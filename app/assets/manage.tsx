@@ -27,6 +27,7 @@ import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import {
   wrenColors,
@@ -58,6 +59,7 @@ interface ManagedTokenRow {
 export default function ManageLocalTokensScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const [state, setState] = useState<LocalTokenManagementState>();
   const [message, setMessage] = useState<string>();
   const [query, setQuery] = useState("");
@@ -172,7 +174,10 @@ export default function ManageLocalTokensScreen() {
     query,
     "token",
   );
-  const addToken = useCallback(() => router.push("/assets/add"), [router]);
+  const addToken = useCallback(
+    () => void navigateOnce("/assets/add"),
+    [navigateOnce],
+  );
 
   const renderRow = useCallback(
     ({ item }: Readonly<{ item: ManagedTokenRow }>) => {
@@ -186,7 +191,7 @@ export default function ManageLocalTokensScreen() {
           name={definition.name}
           network={item.network}
           onPress={() =>
-            router.push({
+            navigateOnce({
               pathname: "/assets/[contractAddress]",
               params: {
                 contractAddress: definition.contractAddress,
@@ -199,7 +204,7 @@ export default function ManageLocalTokensScreen() {
         />
       );
     },
-    [router],
+    [navigateOnce],
   );
 
   return (

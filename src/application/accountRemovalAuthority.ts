@@ -83,7 +83,7 @@ export function createAccountRemovalAuthority(
         withdrawn: true as const,
       });
     },
-    async restoreAccount(account: SecretAccount) {
+    async restoreAccount(account: Account) {
       const registry = await runtime.readRegistry();
       const selected = registry.selected;
       if (
@@ -91,8 +91,10 @@ export function createAccountRemovalAuthority(
         selected.id !== account.id ||
         selected.type !== account.type ||
         selected.address !== account.address ||
-        selected.vaultId !== account.vaultId ||
-        selected.derivationPath !== account.derivationPath
+        (selected.type !== "watch" &&
+          account.type !== "watch" &&
+          (selected.vaultId !== account.vaultId ||
+            selected.derivationPath !== account.derivationPath))
       ) {
         throw new Error("Selected account authority changed");
       }

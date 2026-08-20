@@ -8,18 +8,23 @@ import {
   type ManagedVault,
 } from "../../src/adapters/sqlite/secretAccounts";
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
+import { accountDisplayLabels } from "../../src/application/accountLabels";
+import { useAccountProfiles } from "../../src/application/useAccountProfiles";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import type { Account } from "../../src/domain/account";
 
 export default function AccountsScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const registry = useAccountRegistry(database);
+  const profiles = useAccountProfiles(database);
   const [pendingVaults, setPendingVaults] = useState<readonly ManagedVault[]>(
     [],
   );
@@ -47,7 +52,7 @@ export default function AccountsScreen() {
   };
 
   const accounts = registry.phase === "ready" ? registry.snapshot.accounts : [];
-  const labels = accountLabels(accounts);
+  const labels = accountDisplayLabels(accounts, profiles);
 
   return (
     <WrenScreen
@@ -88,16 +93,13 @@ export default function AccountsScreen() {
                         size={20}
                       />
                     }
-                    {...(account.type === "watch"
-                      ? {}
-                      : {
-                          onPress: () =>
-                            router.push({
-                              pathname: "/accounts/[id]",
-                              params: { id: account.id },
-                            }),
-                        })}
-                    showChevron={account.type !== "watch"}
+                    onPress={() =>
+                      navigateOnce({
+                        pathname: "/accounts/[id]",
+                        params: { id: account.id },
+                      })
+                    }
+                    showChevron
                     subtitle={compactAddress(account.address)}
                     title={accountLabel(labels, account)}
                     trailing={
@@ -140,7 +142,7 @@ export default function AccountsScreen() {
                       />
                     }
                     onPress={() =>
-                      router.push({
+                      navigateOnce({
                         pathname: "/vaults/[vaultId]",
                         params: { vaultId: vault.vaultId },
                       })
@@ -158,33 +160,12 @@ export default function AccountsScreen() {
           ) : null}
           <WrenButton
             label="Add account"
-            onPress={() => router.push("/accounts/add")}
+            onPress={() => void navigateOnce("/accounts/add")}
           />
         </View>
       )}
     </WrenScreen>
   );
-}
-
-function accountLabels(
-  accounts: readonly Account[],
-): Readonly<Record<string, string>> {
-  const totals = { local: 0, watch: 0 };
-  for (const account of accounts) {
-    totals[account.type === "watch" ? "watch" : "local"] += 1;
-  }
-  const positions = { local: 0, watch: 0 };
-  const labels: Record<string, string> = Object.create(null) as Record<
-    string,
-    string
-  >;
-  for (const account of accounts) {
-    const kind = account.type === "watch" ? "watch" : "local";
-    positions[kind] += 1;
-    const base = kind === "watch" ? "Watch account" : "Local wallet";
-    labels[account.id] = totals[kind] > 1 ? `${base} ${positions[kind]}` : base;
-  }
-  return Object.freeze(labels);
 }
 
 function accountLabel(

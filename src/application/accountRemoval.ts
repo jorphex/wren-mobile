@@ -12,7 +12,11 @@ import {
   type RequestVaultDeletionResult,
 } from "../adapters/sqlite/secretAccounts";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
-import { createSecretAccount, type SecretAccount } from "../domain/account";
+import {
+  createSecretAccount,
+  type Account,
+  type SecretAccount,
+} from "../domain/account";
 import type { VaultReconciliationSnapshot } from "../ports/vault";
 import { notifyAccountRegistryChanged } from "./accountRegistryEvents";
 
@@ -34,14 +38,14 @@ export interface AccountRemovalAuthority {
    * target that is not this account must not withdraw that authority.
    */
   readSelectedAccountId(): Promise<string | null>;
-  withdrawAccount(account: SecretAccount): Promise<AccountWithdrawalProof>;
+  withdrawAccount(account: Account): Promise<AccountWithdrawalProof>;
   withdrawVault(
     vault: ManagedVault,
     accounts: readonly SecretAccount[],
     selectedAccount: SecretAccount,
   ): Promise<VaultWithdrawalProof>;
   /** Restores only a previously withdrawn selected account after a safe abort. */
-  restoreAccount(account: SecretAccount): Promise<void>;
+  restoreAccount(account: Account): Promise<void>;
 }
 
 export interface AccountWithdrawalProof {

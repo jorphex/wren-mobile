@@ -1,0 +1,47 @@
+import { useMemo } from "react";
+import Svg, { Path, Rect } from "react-native-svg";
+import { createQrMatrix } from "./qrCode";
+
+function matrixPath(data: readonly (readonly boolean[])[]): string {
+  return data
+    .flatMap((row, y) => {
+      const runs: string[] = [];
+      let start = -1;
+      row.forEach((dark, x) => {
+        if (dark && start === -1) start = x;
+        if (start !== -1 && (!dark || x === row.length - 1)) {
+          const end = dark && x === row.length - 1 ? x + 1 : x;
+          const width = end - start;
+          runs.push(`M${start} ${y}h${width}v1h-${width}z`);
+          start = -1;
+        }
+      });
+      return runs;
+    })
+    .join("");
+}
+
+export function WrenQrCode({
+  label,
+  size,
+  value,
+}: {
+  readonly label: string;
+  readonly size: number;
+  readonly value: string;
+}) {
+  const qr = useMemo(() => createQrMatrix(value), [value]);
+  const path = useMemo(() => matrixPath(qr.data), [qr.data]);
+  return (
+    <Svg
+      accessibilityLabel={label}
+      accessibilityRole="image"
+      height={size}
+      viewBox={`0 0 ${qr.size} ${qr.size}`}
+      width={size}
+    >
+      <Rect fill="#ffffff" height={qr.size} width={qr.size} />
+      <Path d={path} fill="#000000" />
+    </Svg>
+  );
+}

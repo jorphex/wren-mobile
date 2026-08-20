@@ -6,11 +6,12 @@ const source = async (path) =>
   readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
 test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
-  const [layout, wallet, activity, control] = await Promise.all([
+  const [layout, wallet, activity, control, accountLabels] = await Promise.all([
     source("app/(tabs)/_layout.tsx"),
     source("app/(tabs)/index.tsx"),
     source("app/(tabs)/activity.tsx"),
     source("app/(tabs)/control.tsx"),
+    source("src/application/accountLabels.ts"),
   ]);
 
   assert.match(layout, /import \{ Tabs \} from "expo-router"/u);
@@ -78,7 +79,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(wallet, /selectCurrentAccount/u);
   assert.doesNotMatch(wallet, /accounts\[0\]|secretAccounts\[0\]/u);
   assert.match(wallet, /accountSheetLabels\[account\.id\]/u);
-  assert.match(wallet, /totals\[kind\] > 1/u);
+  assert.match(accountLabels, /totals\[kind\] > 1/u);
   assert.doesNotMatch(wallet, /totalBalanceHeadingSpacer/u);
   assert.match(wallet, />TOTAL BALANCE<\/Text>/u);
   assert.doesNotMatch(wallet, /totalBalanceVisibilityButton/u);
@@ -143,7 +144,7 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.doesNotMatch(selector, /Choose the account used|Add an account/u);
   assert.doesNotMatch(selector, /saveWatchOnlyAccount|EVM address/u);
   assert.doesNotMatch(accounts, /saveWatchOnlyAccount|WrenInput|EVM address/u);
-  assert.match(accounts, /router\.push\("\/accounts\/add"\)/u);
+  assert.match(accounts, /navigateOnce\("\/accounts\/add"\)/u);
   assert.match(addAccount, /createSeedAccount/u);
   assert.match(addAccount, /importMnemonicAccount/u);
   assert.match(addAccount, /importPrivateKeyAccount/u);

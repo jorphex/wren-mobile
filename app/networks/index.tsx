@@ -5,8 +5,8 @@ import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   deleteCustomChain,
+  peekChainRegistryPresentationSnapshot,
   readChainRegistry,
-  selectHomeChain,
   setChainEnabled,
   subscribeToChainRegistry,
   type ChainRegistrySnapshot,
@@ -15,6 +15,7 @@ import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAc
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import type { EvmChainConfig } from "../../src/domain/chain";
@@ -34,11 +35,12 @@ const compareChains = (left: EvmChainConfig, right: EvmChainConfig) => {
 export default function NetworksScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
-  const [snapshot, setSnapshot] = useState<ChainRegistrySnapshot>();
+  const navigateOnce = useSingleNavigation();
+  const [snapshot, setSnapshot] = useState<ChainRegistrySnapshot | undefined>(
+    peekChainRegistryPresentationSnapshot,
+  );
   const [busy, setBusy] =
-    useState<
-      Readonly<{ id: string; action: "select" | "toggle" | "delete" }>
-    >();
+    useState<Readonly<{ id: string; action: "toggle" | "delete" }>>();
   const [loadError, setLoadError] = useState<string>();
   const [retrying, setRetrying] = useState(false);
   const [feedback, setFeedback] =
@@ -103,7 +105,7 @@ export default function NetworksScreen() {
 
   const runMutation = async (
     id: string,
-    action: "select" | "toggle" | "delete",
+    action: "toggle" | "delete",
     operation: () => Promise<void>,
     successMessage?: string,
   ) => {
@@ -128,44 +130,14 @@ export default function NetworksScreen() {
     }
   };
 
-  const chooseHome = (chain: EvmChainConfig) =>
-    runMutation(chain.id, "select", () =>
-      selectHomeChain(database, nativeAuthorityCoordinator, chain.id),
-    );
-
   const toggle = (chain: EvmChainConfig) => {
-    if (!chain.enabled) {
-      void runMutation(chain.id, "toggle", () =>
-        setChainEnabled(database, nativeAuthorityCoordinator, chain.id, true),
-      );
-      return;
-    }
-    if (snapshot?.selected.id === chain.id) {
-      setFeedback({
-        tone: "error",
-        text: "Choose another Home network before turning this one off.",
-      });
-      return;
-    }
-    Alert.alert(
-      `Turn off ${displayNameFor(chain)}?`,
-      "Apps using this network will disconnect. You can reconnect later.",
-      [
-        { text: "Keep on", style: "cancel" },
-        {
-          text: "Turn off and disconnect",
-          style: "destructive",
-          onPress: () =>
-            void runMutation(chain.id, "toggle", () =>
-              setChainEnabled(
-                database,
-                nativeAuthorityCoordinator,
-                chain.id,
-                false,
-              ),
-            ),
-        },
-      ],
+    void runMutation(chain.id, "toggle", () =>
+      setChainEnabled(
+        database,
+        nativeAuthorityCoordinator,
+        chain.id,
+        !chain.enabled,
+      ),
     );
   };
 
@@ -173,7 +145,7 @@ export default function NetworksScreen() {
     if (snapshot?.selected.id === chain.id) {
       setFeedback({
         tone: "error",
-        text: "Choose another Home network before deleting this one.",
+        text: "Choose another wallet network before deleting this one.",
       });
       return;
     }
@@ -204,40 +176,49 @@ export default function NetworksScreen() {
     const chainBusy = busy?.id === chain.id;
     const mutationBusy = busy !== undefined;
     const name = displayNameFor(chain);
-    const hasSecondaryActions =
-      (chain.enabled && !selected) || (chain.source === "custom" && !selected);
+    const hasSecondaryActions = chain.source === "custom" && !selected;
 
     return (
       <View key={chain.id} style={styles.chain}>
         <View style={styles.chainPrimary}>
-          <View style={styles.chainIdentity}>
+          <Pressable
+            accessibilityHint="Edit RPC endpoints"
+            accessibilityLabel={`${name}, Chain ID ${chain.id.slice("eip155:".length)}`}
+            accessibilityRole="button"
+            disabled={mutationBusy}
+            onPress={() =>
+              navigateOnce({
+                pathname: "/networks/[chainId]",
+                params: { chainId: chain.id },
+              })
+            }
+            style={({ pressed }) => [
+              styles.chainIdentity,
+              pressed && styles.pressed,
+            ]}
+          >
             <NetworkMark chainId={chain.id} size={28} testnet={chain.testnet} />
             <View style={styles.identity}>
               <Text style={styles.name}>{name}</Text>
               <Text style={styles.id}>
                 Chain ID {chain.id.slice("eip155:".length)}
-                {selected ? " · Home" : ""}
               </Text>
             </View>
-          </View>
+          </Pressable>
           <Pressable
-            accessibilityLabel={
-              selected
-                ? `${name} is Home and enabled`
-                : `${chain.enabled ? "Disable" : "Enable"} ${name}${chainBusy && busy?.action === "toggle" ? ", saving" : ""}`
-            }
+            accessibilityLabel={`${chain.enabled ? "Disable" : "Enable"} ${name}${chainBusy && busy?.action === "toggle" ? ", saving" : ""}`}
             accessibilityRole="switch"
             accessibilityState={{
               busy: chainBusy && busy?.action === "toggle",
               checked: chain.enabled,
-              disabled: selected || mutationBusy,
+              disabled: mutationBusy,
             }}
-            disabled={selected || mutationBusy}
+            disabled={mutationBusy}
             onPress={() => toggle(chain)}
             style={({ pressed }) => [
               styles.switchControl,
               pressed && styles.pressed,
-              mutationBusy && !selected && styles.disabled,
+              mutationBusy && styles.disabled,
             ]}
           >
             <View
@@ -257,28 +238,6 @@ export default function NetworksScreen() {
         </View>
         {hasSecondaryActions ? (
           <View style={styles.secondaryActions}>
-            {chain.enabled && !selected ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{
-                  busy: chainBusy && busy?.action === "select",
-                  disabled: mutationBusy,
-                }}
-                disabled={mutationBusy}
-                onPress={() => void chooseHome(chain)}
-                style={({ pressed }) => [
-                  styles.inlineAction,
-                  pressed && styles.pressed,
-                  mutationBusy && styles.disabled,
-                ]}
-              >
-                <Text style={styles.inlineActionText}>
-                  {chainBusy && busy?.action === "select"
-                    ? "Selecting…"
-                    : "Set Home"}
-                </Text>
-              </Pressable>
-            ) : null}
             {chain.source === "custom" && !selected ? (
               <Pressable
                 accessibilityRole="button"
@@ -311,7 +270,7 @@ export default function NetworksScreen() {
     <WrenScreen
       backLabel="Control"
       onBack={leaveNetworks}
-      subtitle="Choose Home and networks for connected apps."
+      subtitle="Choose which networks are available in Wren."
       title="Networks"
     >
       {snapshot && feedback ? (
@@ -353,7 +312,7 @@ export default function NetworksScreen() {
           <WrenButton
             disabled={busy !== undefined}
             label="Add custom network"
-            onPress={() => router.push("/networks/add")}
+            onPress={() => void navigateOnce("/networks/add")}
             style={styles.addNetwork}
             variant="secondary"
           />
@@ -402,7 +361,6 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: wrenSpace[2],
   },
-  inlineActionText: { ...wrenTextStyles.small, color: wrenColors.gold },
   deleteActionText: { ...wrenTextStyles.small, color: wrenColors.danger },
   switchControl: {
     alignItems: "center",

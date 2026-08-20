@@ -53,6 +53,7 @@ import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
   wrenColors,
   wrenFonts,
@@ -96,6 +97,7 @@ const compactAddress = (value: string) =>
 export default function AssetsScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const { scope: scopeParameter } = useLocalSearchParams<{
     scope?: string | string[];
   }>();
@@ -235,11 +237,11 @@ export default function AssetsScreen() {
 
   const openAccounts = useCallback(() => {
     accountFocusPending.current = true;
-    router.push({
+    navigateOnce({
       pathname: "/",
       params: { origin: "assets", sheet: "accounts" },
     });
-  }, [router]);
+  }, [navigateOnce]);
 
   const restoreNetworkFocus = useCallback(() => {
     if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
@@ -552,10 +554,13 @@ export default function AssetsScreen() {
     scope === "all"
       ? allAssets.phase === "ready"
       : assets.phase === "ready";
-  const addToken = useCallback(() => router.push("/assets/add"), [router]);
+  const addToken = useCallback(
+    () => void navigateOnce("/assets/add"),
+    [navigateOnce],
+  );
   const manageTokens = useCallback(
-    () => router.push("/assets/manage"),
-    [router],
+    () => void navigateOnce("/assets/manage"),
+    [navigateOnce],
   );
   const renderAsset = useCallback(
     ({ item }: Readonly<{ item: AssetInventoryRow }>) => (
@@ -572,7 +577,7 @@ export default function AssetsScreen() {
         {...(item.contractAddress
           ? {
               onPress: () =>
-                router.push({
+                navigateOnce({
                   pathname: "/assets/[contractAddress]",
                   params: {
                     contractAddress: item.contractAddress as string,
@@ -586,7 +591,7 @@ export default function AssetsScreen() {
         unverified={item.unverified}
       />
     ),
-    [router, scope],
+    [navigateOnce, scope],
   );
 
   const listEmptyComponent =
@@ -859,7 +864,7 @@ export default function AssetsScreen() {
         onManage={() => {
           if (networkMutationPending.current) return;
           setNetworkSelectorOpen(false);
-          router.push("/networks");
+          navigateOnce("/networks");
         }}
         onRetry={() => void chainRegistry.refresh()}
         feedback={networkFeedback}
