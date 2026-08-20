@@ -170,28 +170,28 @@ export async function readCachedAssetPortfolio(
         })
       : Object.freeze({ phase: "unavailable" as const });
   const customTokens = authority.records.map((record) => {
-      const definition = record.observation.definition;
-      const row = byAsset.get(definition.assetId);
-      return Object.freeze({
-        record,
-        balance:
-          row?.kind === "erc20" && row.decimals === definition.decimals
-            ? Object.freeze({
-                phase: "ready" as const,
-                snapshot: createErc20BalanceSnapshot({
-                  definition,
-                  accountAddress: account.address,
-                  baseUnits: row.baseUnits,
-                  anchor: {
-                    number: row.blockNumber,
-                    hash: row.blockHash,
-                  },
-                  retrievedAtMs: row.retrievedAt,
-                }),
-              })
-            : Object.freeze({ phase: "unavailable" as const }),
-      });
+    const definition = record.observation.definition;
+    const row = byAsset.get(definition.assetId);
+    return Object.freeze({
+      record,
+      balance:
+        row?.kind === "erc20" && row.decimals === definition.decimals
+          ? Object.freeze({
+              phase: "ready" as const,
+              snapshot: createErc20BalanceSnapshot({
+                definition,
+                accountAddress: account.address,
+                baseUnits: row.baseUnits,
+                anchor: {
+                  number: row.blockNumber,
+                  hash: row.blockHash,
+                },
+                retrievedAtMs: row.retrievedAt,
+              }),
+            })
+          : Object.freeze({ phase: "unavailable" as const }),
     });
+  });
   const catalogTokens = authority.catalog.flatMap((catalog) => {
     const definition = catalog.definition;
     const row = byAsset.get(definition.assetId);

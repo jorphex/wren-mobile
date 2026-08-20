@@ -204,9 +204,7 @@ async function readAuthority(database: SQLiteDatabase): Promise<Authority> {
           ),
           ...reviewedTokenCatalogForChain(chain.id)
             .filter(({ definition }) => !customAssetIds.has(definition.assetId))
-            .map((catalog) =>
-              Object.freeze({ catalog, balance: unavailable }),
-            ),
+            .map((catalog) => Object.freeze({ catalog, balance: unavailable })),
         ]),
       );
     }
@@ -292,13 +290,7 @@ const productionPorts: EnabledAssetPortfolioReadPorts = Object.freeze({
       chainId: chain.id,
       endpoints: chain.rpcEndpoints,
     });
-    return readErc20AssetBalance(
-      rpc,
-      account,
-      chain,
-      definition,
-      options,
-    );
+    return readErc20AssetBalance(rpc, account, chain, definition, options);
   },
 });
 
@@ -365,7 +357,10 @@ export function createEnabledAssetPortfoliosReader(
                 definition,
                 { signal: deadline.signal, nowMs },
               );
-              const balance = Object.freeze({ phase: "ready" as const, snapshot });
+              const balance = Object.freeze({
+                phase: "ready" as const,
+                snapshot,
+              });
               result.tokens[job.tokenIndex] = token.catalog
                 ? Object.freeze({ catalog: token.catalog, balance })
                 : Object.freeze({ record: token.record!, balance });

@@ -115,7 +115,11 @@ test("product presentation selects the intended local variant", () => {
     symbol: "direct",
     assetName: "BOLD",
     tvlUsd: 1,
-    apy: Object.freeze({ value: 0.01, label: "Est. APY" as const, source: "test" }),
+    apy: Object.freeze({
+      value: 0.01,
+      label: "Est. APY" as const,
+      source: "test",
+    }),
     riskLevel: 1,
     performanceFeeBps: 0,
     managementFeeBps: 0,
@@ -187,13 +191,13 @@ test("position and external-link helpers stay local and exact", () => {
     anchor: { number: 1n, hash: `0x${"11".repeat(32)}` },
     retrievedAtMs: 1,
   });
-  assert.deepEqual(variants.map(({ id }) => id), ["locked"]);
-  assert.equal(formatEarnDuration(14n * 86_400n), "14 days");
   assert.deepEqual(
-    earnVaultExternalUrls(vault, DEFAULT_EVM_CHAINS[0]!),
-    {
-      yearn: `https://yearn.fi/vaults/1/${vault.address}`,
-      explorer: `https://etherscan.io/address/${vault.address}`,
-    },
+    variants.map(({ id }) => id),
+    ["locked"],
   );
+  assert.equal(formatEarnDuration(14n * 86_400n), "14 days");
+  assert.deepEqual(earnVaultExternalUrls(vault, DEFAULT_EVM_CHAINS[0]!), {
+    yearn: `https://yearn.fi/vaults/1/${vault.address}`,
+    explorer: `https://etherscan.io/address/${vault.address}`,
+  });
 });

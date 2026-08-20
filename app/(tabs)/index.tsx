@@ -1268,7 +1268,9 @@ export default function HomeScreen() {
                       );
                     }
                     const { balance } = item.token;
-                    const definition = assetPortfolioTokenDefinition(item.token);
+                    const definition = assetPortfolioTokenDefinition(
+                      item.token,
+                    );
                     return (
                       <WalletAssetPreviewRow
                         amount={

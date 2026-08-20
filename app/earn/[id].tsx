@@ -66,8 +66,7 @@ export default function EarnVaultDetailScreen() {
     vault?.id ?? "",
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [requestedVariant, setRequestedVariant] =
-    useState<EarnVariantId>();
+  const [requestedVariant, setRequestedVariant] = useState<EarnVariantId>();
   const [externalError, setExternalError] = useState<string>();
   const positionObservedAt =
     position.phase === "ready" ? position.snapshot.retrievedAtMs : null;
@@ -218,7 +217,9 @@ export default function EarnVaultDetailScreen() {
               />
               <EarnFact
                 label={
-                  selectedVariant === "locked" ? "Underlying vault risk" : "Risk"
+                  selectedVariant === "locked"
+                    ? "Underlying vault risk"
+                    : "Risk"
                 }
                 value={
                   observation.riskLevel === null
@@ -296,16 +297,24 @@ export default function EarnVaultDetailScreen() {
             accessibilityHint="Leaves Wren"
             accessibilityRole="link"
             onPress={() => openExternal(externalUrls.yearn)}
-            style={({ pressed }) => [styles.externalLink, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.externalLink,
+              pressed && styles.pressed,
+            ]}
           >
-            <Text style={styles.externalLinkText}>View on Yearn (external)</Text>
+            <Text style={styles.externalLinkText}>
+              View on Yearn (external)
+            </Text>
           </Pressable>
           {externalUrls.explorer ? (
             <Pressable
               accessibilityHint="Leaves Wren"
               accessibilityRole="link"
               onPress={() => openExternal(externalUrls.explorer!)}
-              style={({ pressed }) => [styles.externalLink, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.externalLink,
+                pressed && styles.pressed,
+              ]}
             >
               <Text style={styles.externalLinkText}>
                 View vault contract (external)
@@ -546,9 +555,7 @@ function cooldownLabel(status: EarnPositionCooldown["status"]): string {
   }
 }
 
-function cooldownExplanation(
-  status: EarnPositionCooldown["status"],
-): string {
+function cooldownExplanation(status: EarnPositionCooldown["status"]): string {
   switch (status) {
     case "none":
       return "No locked shares are cooling down.";

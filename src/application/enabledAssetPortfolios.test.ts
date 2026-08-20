@@ -7,9 +7,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { getAddress, toBeHex } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
-import {
-  insertAcceptedCustomErc20Definition,
-} from "../adapters/sqlite/customErc20Definitions";
+import { insertAcceptedCustomErc20Definition } from "../adapters/sqlite/customErc20Definitions";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import {
   saveEvmChainConfig,

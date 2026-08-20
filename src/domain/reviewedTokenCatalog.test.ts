@@ -12,7 +12,10 @@ describe("reviewed token catalog", () => {
     const entries = reviewedTokenCatalogForChain("eip155:1");
     assert.equal(REVIEWED_TOKEN_CATALOG_REVISION, 1);
     assert.equal(entries.length, 4);
-    assert.equal(new Set(entries.map(({ definition }) => definition.assetId)).size, 4);
+    assert.equal(
+      new Set(entries.map(({ definition }) => definition.assetId)).size,
+      4,
+    );
     assert.deepEqual(
       entries.map(({ definition }) => definition.symbol),
       ["USDC", "USDT", "DAI", "WBTC"],

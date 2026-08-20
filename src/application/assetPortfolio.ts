@@ -438,10 +438,7 @@ async function readTokenBalances(
       }
       if (candidate.kind === "custom") {
         results[index] = Object.freeze({ record: candidate.record, balance });
-      } else if (
-        balance.phase === "ready" &&
-        balance.snapshot.baseUnits > 0n
-      ) {
+      } else if (balance.phase === "ready" && balance.snapshot.baseUnits > 0n) {
         results[index] = Object.freeze({
           catalog: candidate.catalog,
           balance,
