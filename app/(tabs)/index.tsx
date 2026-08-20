@@ -51,6 +51,7 @@ import { useAssetPortfolioPrices } from "../../src/application/useAssetPortfolio
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import {
   nativeAuthorityCoordinator,
+  recoverInterruptedSecretAccount,
   verifySeedBackup,
 } from "../../src/application/nativeSecretAccounts";
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
@@ -60,7 +61,7 @@ import {
   formatUsdMicros,
 } from "../../src/application/assetPricePresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
-import { WATCH_ONLY_MILESTONE_METHODS } from "../../src/domain/walletConnect";
+import { supportedSessionMethods } from "../../src/domain/walletConnect";
 import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
@@ -208,6 +209,8 @@ export default function HomeScreen() {
   const chainRefreshGeneration = useRef(0);
   const [backupError, setBackupError] = useState<string>();
   const [backupInProgress, setBackupInProgress] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string>();
+  const [recoveryInProgress, setRecoveryInProgress] = useState(false);
   const [balancesVisible, setBalancesVisible] = useState(true);
   const [addressCopied, setAddressCopied] = useState(false);
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
@@ -409,6 +412,14 @@ export default function HomeScreen() {
     }
   };
 
+  const disconnectSession = async (id: string) => {
+    try {
+      await walletConnect.disconnectSession(id);
+    } catch {
+      // The hook owns the user-safe failure state.
+    }
+  };
+
   const confirmDisconnectAllSessions = () => {
     if (walletConnect.busy || walletConnect.state.sessions === 0) return;
     Alert.alert(
@@ -425,7 +436,40 @@ export default function HomeScreen() {
     );
   };
 
+  const confirmDisconnectSession = (
+    id: string,
+    name: string,
+    origin: string,
+  ) => {
+    if (walletConnect.busy) return;
+    Alert.alert(
+      `Disconnect ${name}?`,
+      `This ends the WalletConnect session for ${origin || "Origin not provided"}.`,
+      [
+        { style: "cancel", text: "Cancel" },
+        {
+          onPress: () => void disconnectSession(id),
+          style: "destructive",
+          text: "Disconnect",
+        },
+      ],
+    );
+  };
+
   const proposal = walletConnect.state.proposals[0];
+  const lastAnnouncedProposalId = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!proposal) {
+      lastAnnouncedProposalId.current = undefined;
+      return;
+    }
+    if (lastAnnouncedProposalId.current === proposal.id) return;
+    lastAnnouncedProposalId.current = proposal.id;
+    if (activeSheet === "walletconnect") return;
+    AccessibilityInfo.announceForAccessibility(
+      `Connection request from ${proposal.name}`,
+    );
+  }, [activeSheet, proposal]);
   useEffect(() => {
     if (!proposal) return;
     const update = () => setCurrentTimeSeconds(Math.floor(Date.now() / 1_000));
@@ -462,8 +506,16 @@ export default function HomeScreen() {
     Boolean(activeAccount) &&
     vault.phase === "ready" &&
     vault.status.canSign;
+  const walletConnectGrantedMethods = activeAccount
+    ? supportedSessionMethods(
+        activeAccount,
+        vault.phase === "ready" && vault.status.canSign,
+      )
+    : [];
   const pendingBackupVaultIds =
     vault.phase === "ready" ? vault.pendingBackupVaultIds : [];
+  const recoverableVaultIds =
+    vault.phase === "ready" ? vault.recoverableVaultIds : [];
   const visiblePortfolio: AssetPortfolioSnapshot | undefined =
     assetPortfolio.phase === "ready" &&
     activeAccount &&
@@ -718,9 +770,24 @@ export default function HomeScreen() {
       const result = await verifySeedBackup(database, vaultId);
       if (result.outcome === "verified") vault.refresh();
     } catch {
-      setBackupError("We couldn’t complete backup verification. Try again.");
+      setBackupError("Backup verification could not be completed. Try again.");
     } finally {
       setBackupInProgress(false);
+    }
+  };
+  const recoverNextWallet = async () => {
+    const vaultId = recoverableVaultIds[0];
+    if (!vaultId || recoveryInProgress) return;
+
+    setRecoveryError(undefined);
+    setRecoveryInProgress(true);
+    try {
+      const result = await recoverInterruptedSecretAccount(database, vaultId);
+      if (result.outcome === "admitted") vault.refresh();
+    } catch {
+      setRecoveryError("Could not finish setup. Try again.");
+    } finally {
+      setRecoveryInProgress(false);
     }
   };
 
@@ -873,6 +940,47 @@ export default function HomeScreen() {
               </View>
             ) : null}
 
+            {recoverableVaultIds.length > 0 ? (
+              <View style={styles.backupBanner}>
+                <View style={styles.bannerIcon}>
+                  <WrenIcon color={wrenColors.warning} name="alert" size={20} />
+                </View>
+                <View style={styles.bannerCopy}>
+                  <Text
+                    accessibilityLiveRegion="assertive"
+                    accessibilityRole="alert"
+                    style={styles.backupTitle}
+                  >
+                    Finish wallet setup
+                  </Text>
+                  <Text style={styles.backupBody}>
+                    Your wallet is stored securely. Setup was interrupted.
+                  </Text>
+                  {recoveryError ? (
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {recoveryError}
+                    </Text>
+                  ) : null}
+                </View>
+                <Pressable
+                  accessibilityLabel="Continue wallet setup"
+                  accessibilityRole="button"
+                  accessibilityState={{ busy: recoveryInProgress }}
+                  disabled={recoveryInProgress}
+                  onPress={recoverNextWallet}
+                  style={({ pressed }) => [
+                    styles.bannerButton,
+                    recoveryInProgress && styles.disabled,
+                    pressed && !recoveryInProgress && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.bannerButtonText}>
+                    {recoveryInProgress ? "Continuing…" : "Continue setup"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             {pendingBackupVaultIds.length > 0 ? (
               <View style={styles.backupBanner}>
                 <View style={styles.bannerIcon}>
@@ -887,7 +995,7 @@ export default function HomeScreen() {
                     Back up your wallet
                   </Text>
                   <Text style={styles.backupBody}>
-                    Your recovery phrase is not backed up.
+                    Your recovery phrase backup is not verified.
                   </Text>
                   {backupError ? (
                     <Text accessibilityRole="alert" style={styles.error}>
@@ -896,6 +1004,7 @@ export default function HomeScreen() {
                   ) : null}
                 </View>
                 <Pressable
+                  accessibilityLabel="Verify recovery phrase backup"
                   accessibilityRole="button"
                   accessibilityState={{ busy: backupInProgress }}
                   disabled={backupInProgress}
@@ -929,9 +1038,17 @@ export default function HomeScreen() {
                 <View style={styles.requestIndicator} />
                 <View style={styles.requestCopy}>
                   <Text style={styles.requestTitle}>Connection request</Text>
-                  <Text numberOfLines={1} style={styles.requestBody}>
+                  <Text
+                    numberOfLines={fontScale >= 1.4 ? 2 : 1}
+                    style={styles.requestBody}
+                  >
                     {proposal.name}
                   </Text>
+                  {walletConnect.state.proposals.length > 1 ? (
+                    <Text style={styles.requestBody}>
+                      and {walletConnect.state.proposals.length - 1} more
+                    </Text>
+                  ) : null}
                 </View>
                 <WrenIcon
                   color={wrenColors.textMuted}
@@ -1218,6 +1335,13 @@ export default function HomeScreen() {
                     be incomplete.
                   </Text>
                 ) : null}
+                {walletConnect.state.sessions > 0 ? (
+                  <Text style={styles.sheetBody}>
+                    Switching accounts disconnects{" "}
+                    {walletConnect.state.sessions} connected{" "}
+                    {walletConnect.state.sessions === 1 ? "app" : "apps"}.
+                  </Text>
+                ) : null}
                 {accountRegistryReady && accounts.length === 0 ? (
                   <WrenStateView
                     actionLabel="Open Accounts"
@@ -1321,7 +1445,7 @@ export default function HomeScreen() {
                     <Text style={styles.sheetBody}>{proposal.description}</Text>
                   ) : null}
                   <View style={styles.proposalFacts}>
-                    <Text style={styles.factLabel}>Networks</Text>
+                    <Text style={styles.factLabel}>Requested networks</Text>
                     <Text style={styles.factValue}>
                       {proposal.requestedChains.join(", ") || "None"}
                     </Text>
@@ -1331,9 +1455,9 @@ export default function HomeScreen() {
                     </Text>
                     <Text style={styles.factLabel}>Wren will grant</Text>
                     <Text style={styles.factValue}>
-                      {WATCH_ONLY_MILESTONE_METHODS.join(", ")}
+                      {walletConnectGrantedMethods.join(", ") || "None"}
                     </Text>
-                    <Text style={styles.factLabel}>Verification</Text>
+                    <Text style={styles.factLabel}>WalletConnect Verify</Text>
                     <Text
                       style={[
                         styles.factValue,
@@ -1341,7 +1465,7 @@ export default function HomeScreen() {
                       ]}
                     >
                       {proposal.verification === "VALID"
-                        ? "Verified"
+                        ? "Domain matched"
                         : proposal.verification === "INVALID"
                           ? "Invalid"
                           : "Unknown"}
@@ -1473,27 +1597,69 @@ export default function HomeScreen() {
                     </Text>
                   ) : null}
                   {walletConnect.state.sessions > 0 ? (
-                    <Pressable
-                      accessibilityHint="Shows a confirmation before disconnecting every app"
-                      accessibilityRole="button"
-                      accessibilityState={{
-                        busy: walletConnect.busy,
-                        disabled: walletConnect.busy,
-                      }}
-                      disabled={walletConnect.busy}
-                      onPress={confirmDisconnectAllSessions}
-                      style={({ pressed }) => [
-                        styles.secondaryButton,
-                        walletConnect.busy && styles.disabled,
-                        pressed && !walletConnect.busy && styles.pressed,
-                      ]}
-                    >
-                      <Text style={styles.secondaryButtonText}>
-                        {walletConnect.busy
-                          ? "Disconnecting…"
-                          : "Disconnect all"}
-                      </Text>
-                    </Pressable>
+                    <View>
+                      {walletConnect.state.sessionViews.map((session) => (
+                        <View key={session.id} style={styles.sessionRow}>
+                          <View style={styles.sheetRowCopy}>
+                            <Text style={styles.sheetRowTitle}>
+                              {session.name}
+                            </Text>
+                            <Text
+                              numberOfLines={fontScale >= 1.4 ? 2 : 1}
+                              style={styles.sheetBody}
+                            >
+                              {session.url || "Origin not provided"}
+                            </Text>
+                          </View>
+                          <Pressable
+                            accessibilityLabel={`Disconnect ${session.name}`}
+                            accessibilityRole="button"
+                            accessibilityState={{
+                              busy: walletConnect.busy,
+                              disabled: walletConnect.busy,
+                            }}
+                            disabled={walletConnect.busy}
+                            onPress={() =>
+                              confirmDisconnectSession(
+                                session.id,
+                                session.name,
+                                session.url,
+                              )
+                            }
+                            style={({ pressed }) => [
+                              styles.sessionDisconnect,
+                              walletConnect.busy && styles.disabled,
+                              pressed && !walletConnect.busy && styles.pressed,
+                            ]}
+                          >
+                            <Text style={styles.secondaryButtonText}>
+                              Disconnect
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ))}
+                      <Pressable
+                        accessibilityHint="Shows a confirmation before disconnecting every app"
+                        accessibilityRole="button"
+                        accessibilityState={{
+                          busy: walletConnect.busy,
+                          disabled: walletConnect.busy,
+                        }}
+                        disabled={walletConnect.busy}
+                        onPress={confirmDisconnectAllSessions}
+                        style={({ pressed }) => [
+                          styles.secondaryButton,
+                          walletConnect.busy && styles.disabled,
+                          pressed && !walletConnect.busy && styles.pressed,
+                        ]}
+                      >
+                        <Text style={styles.secondaryButtonText}>
+                          {walletConnect.busy
+                            ? "Disconnecting…"
+                            : "Disconnect all"}
+                        </Text>
+                      </Pressable>
+                    </View>
                   ) : null}
                   {walletConnect.state.message ? (
                     <Text accessibilityRole="alert" style={styles.error}>
@@ -1835,14 +2001,42 @@ function HomeSheetModal({
   visible,
 }: HomeSheetModalProps) {
   const titleRef = useRef<Text>(null);
-  const focusTitle = () => {
+  const previousTitle = useRef(title);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const focusTitle = useCallback(() => {
     const node = findNodeHandle(titleRef.current);
     if (node) AccessibilityInfo.setAccessibilityFocus(node);
-  };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+      if (active) setReduceMotion(enabled);
+    });
+    const subscription = AccessibilityInfo.addEventListener(
+      "reduceMotionChanged",
+      setReduceMotion,
+    );
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const changed = previousTitle.current !== title;
+    previousTitle.current = title;
+    if (!visible || !changed) return;
+    const frame = requestAnimationFrame(() => {
+      focusTitle();
+      AccessibilityInfo.announceForAccessibility(title);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusTitle, title, visible]);
 
   return (
     <Modal
-      animationType="slide"
+      animationType={reduceMotion ? "none" : "slide"}
       onRequestClose={() => {
         if (!dismissDisabled) onClose();
       }}
@@ -2363,6 +2557,21 @@ const styles = StyleSheet.create({
     width: 38,
   },
   sheetRowCopy: { flex: 1 },
+  sessionRow: {
+    alignItems: "center",
+    borderBottomColor: wrenColors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    gap: wrenSpace[3],
+    minHeight: 64,
+    paddingVertical: wrenSpace[2],
+  },
+  sessionDisconnect: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: wrenSpace[3],
+  },
   sheetRowTitle: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiMedium,

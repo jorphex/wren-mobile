@@ -9,7 +9,9 @@ import {
   importMnemonicAccount,
   importPrivateKeyAccount,
 } from "../../src/application/nativeSecretAccounts";
+import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
+import { WrenButton } from "../../src/components/WrenButton";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
@@ -19,9 +21,12 @@ type NativeAccountFlow = "create" | "mnemonic" | "private-key";
 export default function AddAccountScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const vault = useVaultLifecycle(database);
   const operationPending = useRef(false);
   const [activeFlow, setActiveFlow] = useState<NativeAccountFlow>();
   const [error, setError] = useState<string>();
+  const localSecretsAvailable =
+    vault.phase === "ready" && vault.status.canStoreSecrets;
 
   const leave = () => {
     if (router.canGoBack()) router.back();
@@ -29,7 +34,7 @@ export default function AddAccountScreen() {
   };
 
   const beginNativeFlow = async (flow: NativeAccountFlow) => {
-    if (operationPending.current) return;
+    if (operationPending.current || !localSecretsAvailable) return;
     operationPending.current = true;
     setActiveFlow(flow);
     setError(undefined);
@@ -57,8 +62,31 @@ export default function AddAccountScreen() {
       title="Add account"
     >
       <AccountTypeGroup label="Local accounts">
+        {vault.phase === "starting" ? (
+          <Text accessibilityLiveRegion="polite" style={styles.unavailable}>
+            Checking secure storage and authentication…
+          </Text>
+        ) : vault.phase === "error" ? (
+          <View>
+            <Text accessibilityRole="alert" style={styles.unavailable}>
+              Secure storage status could not be checked. Watch address remains
+              available.
+            </Text>
+            <WrenButton
+              label="Try again"
+              onPress={vault.refresh}
+              variant="secondary"
+            />
+          </View>
+        ) : !localSecretsAvailable ? (
+          <Text style={styles.unavailable}>
+            Local secret options are unavailable in this build or on this
+            device. Secure storage and authentication qualification is
+            incomplete. Watch address remains available.
+          </Text>
+        ) : null}
         <AccountTypeRow
-          disabled={activeFlow !== undefined}
+          disabled={activeFlow !== undefined || !localSecretsAvailable}
           icon="wallet"
           label="New recovery phrase"
           onPress={() => void beginNativeFlow("create")}
@@ -66,7 +94,7 @@ export default function AddAccountScreen() {
           working={activeFlow === "create"}
         />
         <AccountTypeRow
-          disabled={activeFlow !== undefined}
+          disabled={activeFlow !== undefined || !localSecretsAvailable}
           icon="receive"
           label="Import recovery phrase"
           onPress={() => void beginNativeFlow("mnemonic")}
@@ -74,7 +102,7 @@ export default function AddAccountScreen() {
           working={activeFlow === "mnemonic"}
         />
         <AccountTypeRow
-          disabled={activeFlow !== undefined}
+          disabled={activeFlow !== undefined || !localSecretsAvailable}
           icon="key"
           label="Private key"
           onPress={() => void beginNativeFlow("private-key")}
@@ -160,5 +188,10 @@ const styles = StyleSheet.create({
   error: {
     ...wrenTextStyles.small,
     color: wrenColors.danger,
+  },
+  unavailable: {
+    ...wrenTextStyles.small,
+    color: wrenColors.warning,
+    marginBottom: wrenSpace[2],
   },
 });

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getWalletConnectTransport,
   type WalletConnectProposalView,
+  type WalletConnectSessionView,
   type WalletConnectSigningHandler,
   type WalletConnectTransport,
   type WalletConnectAuthorityWithdrawal,
@@ -21,6 +22,7 @@ type TransportStatus = "disabled" | "starting" | "ready" | "error";
 export interface WalletConnectState {
   readonly status: TransportStatus;
   readonly sessions: number;
+  readonly sessionViews: readonly WalletConnectSessionView[];
   readonly proposals: readonly WalletConnectProposalView[];
   readonly message: string | undefined;
 }
@@ -52,6 +54,7 @@ export function useWalletConnect(
   const [state, setState] = useState<WalletConnectState>({
     status: projectId ? "starting" : "disabled",
     sessions: 0,
+    sessionViews: [],
     proposals: [],
     message: undefined,
   });
@@ -93,6 +96,7 @@ export function useWalletConnect(
               ...current,
               status: "ready",
               sessions: event.count,
+              sessionViews: event.sessions,
               message: undefined,
             }));
           }
@@ -103,6 +107,7 @@ export function useWalletConnect(
           setState({
             status: "error",
             sessions: 0,
+            sessionViews: [],
             proposals: [],
             message: "WalletConnect could not start.",
           });
@@ -205,6 +210,8 @@ export function useWalletConnect(
     },
     disconnectAllSessions: () =>
       run((client) => client.disconnectAllSessions()),
+    disconnectSession: (id: string) =>
+      run((client) => client.disconnectSession(id)),
     restoreCurrentAccount,
     withdrawAllSessionsForCurrentAccount: (
       expectedAccountId: string,

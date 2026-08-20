@@ -74,6 +74,13 @@ export interface WalletConnectProposalView {
   readonly compatibleWithCurrentCapabilities: boolean;
 }
 
+export interface WalletConnectSessionView {
+  /** Opaque WalletConnect topic used only to address this exact session. */
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+}
+
 export interface WalletConnectSigningHandler {
   personalSign(
     account: SecretAccount,
@@ -104,7 +111,11 @@ export interface WalletConnectAuthorityWithdrawal {
 export type WalletConnectTransportEvent =
   | { readonly type: "proposal"; readonly proposal: WalletConnectProposalView }
   | { readonly type: "proposal-closed"; readonly id: number }
-  | { readonly type: "sessions-changed"; readonly count: number };
+  | {
+      readonly type: "sessions-changed";
+      readonly count: number;
+      readonly sessions: readonly WalletConnectSessionView[];
+    };
 
 type TransportListener = (event: WalletConnectTransportEvent) => void;
 
@@ -126,6 +137,9 @@ function valuesFromNamespaces(
 
   return { chains: [...chains].sort(), methods: [...methods].sort() };
 }
+
+const safeMetadataText = (value: unknown, limit: number) =>
+  typeof value === "string" ? value.slice(0, limit) : "";
 
 function normalizeSupportedChains(chains: readonly string[]) {
   if (chains.length === 0 || chains.length > MAX_SUPPORTED_CHAINS) {
@@ -199,8 +213,6 @@ function inspectProposal(
   const metadata = proposal.proposer.metadata;
   const verification = event.verifyContext.verified.validation;
 
-  const safeText = (value: unknown, limit: number) =>
-    typeof value === "string" ? value.slice(0, limit) : "";
   const icons = Array.isArray(metadata.icons)
     ? metadata.icons
         .filter((icon): icon is string => typeof icon === "string")
@@ -211,9 +223,9 @@ function inspectProposal(
   return Object.freeze({
     id: event.id,
     expiresAt: proposal.expiryTimestamp,
-    name: safeText(metadata.name, 120) || "Unknown app",
-    description: safeText(metadata.description, 280),
-    url: safeText(metadata.url, 512),
+    name: safeMetadataText(metadata.name, 120) || "Unknown app",
+    description: safeMetadataText(metadata.description, 280),
+    url: safeMetadataText(metadata.url, 512),
     icons: Object.freeze(icons),
     requestedChains: Object.freeze([
       ...new Set([...required.chains, ...optional.chains]),
@@ -486,7 +498,8 @@ export class WalletConnectTransport {
 
   subscribe(listener: TransportListener) {
     this.listeners.add(listener);
-    listener({ type: "sessions-changed", count: this.sessionCount() });
+    const sessions = this.sessionViews();
+    listener({ type: "sessions-changed", count: sessions.length, sessions });
     return () => {
       this.listeners.delete(listener);
     };
@@ -537,6 +550,16 @@ export class WalletConnectTransport {
     }
   }
 
+  async disconnectSession(id: string) {
+    if (!TOPIC.test(id) || !this.client.getActiveSessions()[id]) {
+      throw new Error("WalletConnect session is no longer available");
+    }
+    const [result] = await this.disconnectTopics([id]);
+    if (!result || result.status === "rejected") {
+      throw new Error("WalletConnect session could not disconnect");
+    }
+  }
+
   /**
    * Fence and durably withdraw the authority of every session for the selected
    * account.  It is the account/vault-removal boundary; callers may proceed
@@ -547,7 +570,11 @@ export class WalletConnectTransport {
     expectedAccountId?: string,
   ): Promise<WalletConnectAuthorityWithdrawal> {
     const accountId = this.account?.id ?? null;
-    if (expectedAccountId !== undefined && accountId !== expectedAccountId) {
+    if (
+      expectedAccountId !== undefined &&
+      accountId !== null &&
+      accountId !== expectedAccountId
+    ) {
       throw new Error("WalletConnect account authority changed");
     }
     const topics = this.activeSessionTopics();
@@ -563,7 +590,10 @@ export class WalletConnectTransport {
 
     return Object.freeze({
       localAuthorityDenied: true,
-      accountId,
+      // A blurred route may already have cleared the in-memory account. The
+      // caller's durable selected-account identity is still the exact scope of
+      // this proof after every active topic has been fenced and tombstoned.
+      accountId: expectedAccountId ?? accountId,
       topics: Object.freeze([...topics]),
       remoteDisconnect: topics.length === 0 ? "not-needed" : "scheduled",
     });
@@ -575,12 +605,31 @@ export class WalletConnectTransport {
     ).length;
   }
 
+  sessionViews(): readonly WalletConnectSessionView[] {
+    return Object.entries(this.client.getActiveSessions())
+      .filter(([topic]) => !this.revokedTopics.has(topic))
+      .map(([topic, session]) => {
+        const metadata = session.peer.metadata;
+        return Object.freeze({
+          id: topic,
+          name: safeMetadataText(metadata.name, 120) || "Unknown app",
+          url: safeMetadataText(metadata.url, 512),
+        });
+      })
+      .sort(
+        (left, right) =>
+          left.name.localeCompare(right.name) ||
+          left.id.localeCompare(right.id),
+      );
+  }
+
   private emit(event: WalletConnectTransportEvent) {
     this.listeners.forEach((listener) => listener(event));
   }
 
   private emitSessionCount() {
-    this.emit({ type: "sessions-changed", count: this.sessionCount() });
+    const sessions = this.sessionViews();
+    this.emit({ type: "sessions-changed", count: sessions.length, sessions });
   }
 
   private enqueueRequest(event: WalletKitTypes.SessionRequest) {

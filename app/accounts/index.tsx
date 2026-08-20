@@ -1,7 +1,12 @@
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
+import { useCallback, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
+import {
+  listPendingVaultDeletions,
+  type ManagedVault,
+} from "../../src/adapters/sqlite/secretAccounts";
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenIcon } from "../../src/components/WrenIcon";
@@ -15,6 +20,26 @@ export default function AccountsScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
   const registry = useAccountRegistry(database);
+  const [pendingVaults, setPendingVaults] = useState<readonly ManagedVault[]>(
+    [],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (registry.phase !== "ready") return;
+      let active = true;
+      void listPendingVaultDeletions(database)
+        .then((vaults) => {
+          if (active) setPendingVaults(vaults);
+        })
+        .catch(() => {
+          if (active) setPendingVaults([]);
+        });
+      return () => {
+        active = false;
+      };
+    }, [database, registry.phase]),
+  );
 
   const leaveAccounts = () => {
     if (router.canGoBack()) router.back();
@@ -63,7 +88,16 @@ export default function AccountsScreen() {
                         size={20}
                       />
                     }
-                    showChevron={false}
+                    {...(account.type === "watch"
+                      ? {}
+                      : {
+                          onPress: () =>
+                            router.push({
+                              pathname: "/accounts/[id]",
+                              params: { id: account.id },
+                            }),
+                        })}
+                    showChevron={account.type !== "watch"}
                     subtitle={compactAddress(account.address)}
                     title={accountLabel(labels, account)}
                     trailing={
@@ -82,6 +116,46 @@ export default function AccountsScreen() {
               title="No accounts yet"
             />
           )}
+          {pendingVaults.length > 0 ? (
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={styles.sectionLabel}>
+                Deletion needs attention
+              </Text>
+              <Text accessibilityRole="alert" style={styles.pendingMessage}>
+                Vault deletion was interrupted. Accounts in these vaults are
+                already disabled. Retry to finish removal.
+              </Text>
+              <View>
+                {pendingVaults.map((vault) => (
+                  <WrenListRow
+                    key={vault.vaultId}
+                    accessibilityHint="Opens interrupted vault deletion"
+                    accessibilityLabel={`${vault.type === "seed" ? "Recovery phrase vault" : "Private-key vault"}, deletion interrupted, accounts disabled`}
+                    divided={false}
+                    leading={
+                      <WrenIcon
+                        color={wrenColors.warning}
+                        name="alert"
+                        size={20}
+                      />
+                    }
+                    onPress={() =>
+                      router.push({
+                        pathname: "/vaults/[vaultId]",
+                        params: { vaultId: vault.vaultId },
+                      })
+                    }
+                    subtitle="Deletion interrupted · accounts disabled"
+                    title={
+                      vault.type === "seed"
+                        ? "Recovery phrase vault"
+                        : "Private-key vault"
+                    }
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
           <WrenButton
             label="Add account"
             onPress={() => router.push("/accounts/add")}
@@ -137,5 +211,9 @@ const styles = StyleSheet.create({
   selected: {
     ...wrenTextStyles.small,
     color: wrenColors.moss,
+  },
+  pendingMessage: {
+    ...wrenTextStyles.small,
+    color: wrenColors.warning,
   },
 });

@@ -236,6 +236,36 @@ describe("WalletConnect transport settlement", () => {
     await waitFor(() => client.disconnects.length === 1);
   });
 
+  test("exposes bounded session identity and disconnects only the selected session", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.peer.metadata.name = "Example".repeat(40);
+    const transport = createTransport(client);
+    const events: unknown[] = [];
+    transport.subscribe((event) => events.push(event));
+
+    const [session] = transport.sessionViews();
+    assert.ok(session);
+    assert.equal(session.id, topic);
+    assert.equal(session.name.length, 120);
+    assert.equal(session.url, "https://example.com");
+
+    await transport.disconnectSession(topic);
+
+    assert.deepEqual(client.disconnects, [topic]);
+    assert.equal(transport.sessionCount(), 0);
+    assert.deepEqual(transport.sessionViews(), []);
+    assert.ok(
+      events.some(
+        (event) =>
+          typeof event === "object" &&
+          event !== null &&
+          "type" in event &&
+          event.type === "sessions-changed",
+      ),
+    );
+    await assert.rejects(transport.disconnectSession("not-a-topic"));
+  });
+
   test("rejects malformed or duplicate chain capabilities before mutation", () => {
     const client = new FakeWalletKitClient();
     const transport = createTransport(client);
@@ -916,6 +946,28 @@ describe("WalletConnect transport settlement", () => {
     );
     assert.equal(withdrawal.accountId, account.id);
     assert.equal(withdrawal.localAuthorityDenied, true);
+  });
+
+  test("withdrawal proves the durable selected scope after route blur cleared memory", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    transport.setAccount(account);
+
+    // Wallet route blur denies in-memory authority before a management route
+    // asks for the stronger durable removal proof.
+    transport.setAccount(undefined);
+    const withdrawal = await transport.withdrawAllSessionsForCurrentAccount(
+      account.id,
+    );
+
+    assert.deepEqual(withdrawal, {
+      localAuthorityDenied: true,
+      accountId: account.id,
+      topics: [topic],
+      remoteDisconnect: "scheduled",
+    });
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => client.disconnects.length === 1);
   });
 
   test("withdrawal denies queued and restored requests without reopening signing", async () => {

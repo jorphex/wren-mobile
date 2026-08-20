@@ -29,11 +29,19 @@ export interface AccountRemovalPersistence {
 }
 
 export interface AccountRemovalAuthority {
+  /**
+   * Returns the account currently configured for WalletConnect authority. A
+   * target that is not this account must not withdraw that authority.
+   */
+  readSelectedAccountId(): Promise<string | null>;
   withdrawAccount(account: SecretAccount): Promise<AccountWithdrawalProof>;
   withdrawVault(
     vault: ManagedVault,
     accounts: readonly SecretAccount[],
+    selectedAccount: SecretAccount,
   ): Promise<VaultWithdrawalProof>;
+  /** Restores only a previously withdrawn selected account after a safe abort. */
+  restoreAccount(account: SecretAccount): Promise<void>;
 }
 
 export interface AccountWithdrawalProof {
@@ -46,6 +54,7 @@ export interface VaultWithdrawalProof {
   readonly scope: "vault";
   readonly vaultId: string;
   readonly accountIds: readonly string[];
+  readonly selectedAccountId: string;
   readonly withdrawn: true;
 }
 
@@ -123,21 +132,40 @@ export async function removeSeedChild(
 
   const transition = await dependencies.native.beginTransition();
   let registryChanged = false;
+  let removalMayBeCommitted = false;
+  let withdrawnSelectedAccount: SecretAccount | undefined;
+  let restoreHandled = false;
   try {
-    assertAccountWithdrawalProof(
-      await dependencies.authority.withdrawAccount(account),
-      account,
-    );
+    if ((await dependencies.authority.readSelectedAccountId()) === account.id) {
+      assertAccountWithdrawalProof(
+        await dependencies.authority.withdrawAccount(account),
+        account,
+      );
+      withdrawnSelectedAccount = account;
+    }
     const removal = assertSeedRemovalResult(
-      await transition.mutate(() =>
-        dependencies.persistence.removeSeedDerivedSigner(account),
-      ),
+      await transition.mutate(async () => {
+        const result =
+          await dependencies.persistence.removeSeedDerivedSigner(account);
+        // `mutate` can still reject after this committed operation returns.
+        removalMayBeCommitted = true;
+        return result;
+      }),
     );
     registryChanged = removal.outcome === "removed";
     await reconcileTransition(transition, dependencies.persistence);
     await transition.finish();
     return Object.freeze(removal);
   } catch (error) {
+    if (!restoreHandled) {
+      restoreHandled = true;
+      await restoreSelectedAuthorityPreservingOriginal(
+        transition,
+        dependencies.authority,
+        withdrawnSelectedAccount,
+        removalMayBeCommitted,
+      );
+    }
     return abortPreservingOriginal(transition, error);
   } finally {
     if (registryChanged) notifyAccountRegistryChanged();
@@ -175,20 +203,41 @@ export async function deleteManagedVault(
   const wasPending = vault.deletionRequestedAt !== null;
 
   const transition = await dependencies.native.beginTransition();
+  let deletionIntentMayBeCommitted = wasPending;
+  let withdrawnSelectedAccount: SecretAccount | undefined;
+  let restoreHandled = false;
   try {
-    assertVaultWithdrawalProof(
-      await dependencies.authority.withdrawVault(vault, accounts),
-      vault,
-      accounts,
+    const selectedAccountId =
+      await dependencies.authority.readSelectedAccountId();
+    const selectedAccount = accounts.find(
+      (account) => account.id === selectedAccountId,
     );
+    if (selectedAccount) {
+      assertVaultWithdrawalProof(
+        await dependencies.authority.withdrawVault(
+          vault,
+          accounts,
+          selectedAccount,
+        ),
+        vault,
+        accounts,
+        selectedAccount,
+      );
+      withdrawnSelectedAccount = selectedAccount;
+    }
     await reconcileTransition(transition, dependencies.persistence);
     const authorization = assertVaultDeletionAuthorization(
       await dependencies.native.authorizeVaultDeletion(vault.vaultId),
     );
     if (authorization.outcome === "cancelled") {
-      // A foreground user cancellation restores only the currently persisted
-      // authority view. A lifecycle-superseded token fails here and stays locked.
       await reconcileTransition(transition, dependencies.persistence);
+      restoreHandled = true;
+      await restoreSelectedAuthorityIfCurrent(
+        transition,
+        dependencies.authority,
+        withdrawnSelectedAccount,
+        deletionIntentMayBeCommitted,
+      );
       await transition.finish();
       return Object.freeze({
         outcome: "cancelled",
@@ -197,9 +246,14 @@ export async function deleteManagedVault(
     }
 
     const deletionRequest = assertVaultDeletionRequest(
-      await transition.mutate(() =>
-        dependencies.persistence.requestVaultDeletion(vault.vaultId),
-      ),
+      await transition.mutate(async () => {
+        const result = await dependencies.persistence.requestVaultDeletion(
+          vault.vaultId,
+        );
+        // `mutate` can still reject after this committed operation returns.
+        deletionIntentMayBeCommitted = true;
+        return result;
+      }),
       vault,
     );
     if (deletionRequest.outcome === "requested") {
@@ -218,7 +272,52 @@ export async function deleteManagedVault(
     await transition.finish();
     return Object.freeze({ outcome: "deleted", finalized });
   } catch (error) {
+    if (!restoreHandled) {
+      restoreHandled = true;
+      await restoreSelectedAuthorityPreservingOriginal(
+        transition,
+        dependencies.authority,
+        withdrawnSelectedAccount,
+        deletionIntentMayBeCommitted,
+      );
+    }
     return abortPreservingOriginal(transition, error);
+  }
+}
+
+/**
+ * The no-op mutation is an epoch/currentness fence. A lifecycle-superseded
+ * transition rejects it, leaving WalletConnect default-deny rather than
+ * restoring authority after the app backgrounds.
+ */
+async function restoreSelectedAuthorityIfCurrent(
+  transition: AccountRemovalNativeTransition,
+  authority: AccountRemovalAuthority,
+  selectedAccount: SecretAccount | undefined,
+  mutationMayBeCommitted: boolean,
+): Promise<void> {
+  if (!selectedAccount || mutationMayBeCommitted) return;
+  await transition.mutate(async () => undefined);
+  await authority.restoreAccount(selectedAccount);
+}
+
+/** The original pre-intent failure remains authoritative if restoration fails. */
+async function restoreSelectedAuthorityPreservingOriginal(
+  transition: AccountRemovalNativeTransition,
+  authority: AccountRemovalAuthority,
+  selectedAccount: SecretAccount | undefined,
+  mutationMayBeCommitted: boolean,
+): Promise<void> {
+  try {
+    await restoreSelectedAuthorityIfCurrent(
+      transition,
+      authority,
+      selectedAccount,
+      mutationMayBeCommitted,
+    );
+  } catch {
+    // Restoration failure remains default-deny; callers receive the original
+    // transition/authority error and can retry from persisted authority.
   }
 }
 
@@ -327,12 +426,20 @@ function assertVaultWithdrawalProof(
   proof: VaultWithdrawalProof,
   vault: ManagedVault,
   accounts: readonly SecretAccount[],
+  selectedAccount: SecretAccount,
 ) {
   const expectedAccountIds = accounts.map((account) => account.id).sort();
   if (
-    !hasExactKeys(proof, ["scope", "vaultId", "accountIds", "withdrawn"]) ||
+    !hasExactKeys(proof, [
+      "scope",
+      "vaultId",
+      "accountIds",
+      "selectedAccountId",
+      "withdrawn",
+    ]) ||
     proof.scope !== "vault" ||
     proof.vaultId !== vault.vaultId ||
+    proof.selectedAccountId !== selectedAccount.id ||
     proof.withdrawn !== true ||
     !sameStrings(proof.accountIds, expectedAccountIds)
   ) {
