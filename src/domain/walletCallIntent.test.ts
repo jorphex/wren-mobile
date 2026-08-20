@@ -275,7 +275,7 @@ describe("wallet-call intent", () => {
     const result = intent({
       capabilities: {
         zeta: { optional: true },
-        alpha: { optional: true },
+        alpha: { optional: true, url: "https://paymaster.example" },
       },
       calls: [
         {
@@ -298,7 +298,6 @@ describe("wallet-call intent", () => {
     for (const capability of [
       {},
       { optional: false },
-      { optional: true, extra: true },
       Object.assign(Object.create({ optional: true }), { optional: true }),
     ]) {
       expectFailure("unsupported-capability", authority(), [
@@ -322,6 +321,24 @@ describe("wallet-call intent", () => {
       }),
     ]);
     assert.equal(invoked, false);
+
+    let payloadRead = false;
+    const payload = {};
+    Object.defineProperty(payload, "optional", {
+      enumerable: true,
+      value: true,
+    });
+    Object.defineProperty(payload, "ignored", {
+      enumerable: true,
+      get() {
+        payloadRead = true;
+        return "must not run";
+      },
+    });
+    expectFailure("unsupported-capability", authority(), [
+      request({ capabilities: { feature: payload } }),
+    ]);
+    assert.equal(payloadRead, false);
   });
 
   test("rejects malformed and excessive capability records", () => {

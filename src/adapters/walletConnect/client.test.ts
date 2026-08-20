@@ -182,6 +182,21 @@ function eip712V4Event(payload: string, id = 70) {
   };
 }
 
+function walletCallEvent(method: string, id = 71) {
+  return {
+    topic,
+    id,
+    params: {
+      chainId: "eip155:1",
+      request: {
+        method,
+        params: [],
+        expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+      },
+    },
+  };
+}
+
 async function waitFor(predicate: () => boolean) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     if (predicate()) return;
@@ -476,6 +491,32 @@ describe("WalletConnect transport settlement", () => {
     client.emit("session_request", eip712V4Event("{}"));
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(typedSigningCalls, 0);
+    assert.equal(client.responses.length, 0);
+  });
+
+  test("keeps wallet-call methods unadvertised and unhandled", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    client.session.namespaces.eip155.methods.push("wallet_sendCalls");
+    transport.setAccount(account, {
+      personalSign: async (_account, review) => ({
+        outcome: "rejected",
+        identity: review.identity,
+      }),
+      cancel: async () => undefined,
+    });
+
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => client.disconnects.length === 1);
+    for (const method of [
+      "wallet_sendCalls",
+      "wallet_getCallsStatus",
+      "wallet_showCallsStatus",
+      "wallet_getCapabilities",
+    ]) {
+      client.emit("session_request", walletCallEvent(method));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(client.responses.length, 0);
   });
 

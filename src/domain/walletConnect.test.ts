@@ -83,6 +83,17 @@ describe("WalletConnect request admission", () => {
       "eth_accounts",
       "eth_requestAccounts",
     ]);
+    const advertised = supportedSessionMethods(signer, true, true);
+    for (const method of [
+      "wallet_sendCalls",
+      "wallet_getCallsStatus",
+      "wallet_showCallsStatus",
+      "wallet_getCapabilities",
+      "eth_sendTransaction",
+      "eth_sign",
+    ]) {
+      assert.equal(advertised.includes(method as never), false, method);
+    }
   });
 
   test("derives approved chains from CAIP-10 accounts", () => {

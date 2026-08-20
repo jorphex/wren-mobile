@@ -41,7 +41,7 @@ const CALL_OPTIONAL_KEYS = Object.freeze([
   "value",
   "capabilities",
 ] as const);
-const CAPABILITY_KEYS = Object.freeze(["optional"] as const);
+const MAX_WALLET_CALL_INTENT_CAPABILITY_FIELDS = 32;
 const REQUEST_IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 const CAPABILITY_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const HEX_QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
@@ -353,7 +353,6 @@ function ignoredCapabilities(candidate: unknown): readonly string[] {
   const names: string[] = [];
   for (const key of keys) {
     const name = key as string;
-    let value: unknown;
     try {
       const descriptor = Object.getOwnPropertyDescriptor(
         candidate as object,
@@ -362,18 +361,53 @@ function ignoredCapabilities(candidate: unknown): readonly string[] {
       if (!descriptor?.enumerable || !("value" in descriptor)) {
         fail("invalid-params");
       }
-      value = descriptor.value;
-    } catch {
-      fail("invalid-params");
-    }
-    try {
-      const capability = captureExactRecord(
-        value,
-        CAPABILITY_KEYS,
-        [],
-        "unsupported-capability",
-      );
-      if (capability.optional !== true) fail("unsupported-capability");
+
+      const capability = descriptor.value;
+      const capabilityPrototype =
+        capability &&
+        typeof capability === "object" &&
+        !Array.isArray(capability)
+          ? Object.getPrototypeOf(capability)
+          : undefined;
+      if (
+        !capability ||
+        typeof capability !== "object" ||
+        Array.isArray(capability) ||
+        (capabilityPrototype !== Object.prototype &&
+          capabilityPrototype !== null)
+      ) {
+        fail("unsupported-capability");
+      }
+      const capabilityKeys = Reflect.ownKeys(capability);
+      if (
+        capabilityKeys.length === 0 ||
+        capabilityKeys.length > MAX_WALLET_CALL_INTENT_CAPABILITY_FIELDS ||
+        capabilityKeys.some(
+          (capabilityKey) => typeof capabilityKey !== "string",
+        )
+      ) {
+        fail("unsupported-capability");
+      }
+      const optional = Object.getOwnPropertyDescriptor(capability, "optional");
+      if (
+        !optional?.enumerable ||
+        !("value" in optional) ||
+        optional.value !== true
+      ) {
+        fail("unsupported-capability");
+      }
+      for (const capabilityKey of capabilityKeys) {
+        const payload = Object.getOwnPropertyDescriptor(
+          capability,
+          capabilityKey,
+        );
+        // Unknown optional-capability payload is deliberately ignored. Check
+        // only its descriptor so it can neither invoke an accessor nor grant
+        // an unimplemented capability.
+        if (!payload?.enumerable || !("value" in payload)) {
+          fail("unsupported-capability");
+        }
+      }
     } catch {
       fail("unsupported-capability");
     }
