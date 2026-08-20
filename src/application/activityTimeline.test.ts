@@ -13,6 +13,7 @@ import {
 } from "../domain/transactionActivity";
 import type { EvmChainConfig } from "../domain/chain";
 import type { RpcPort } from "../ports/rpc";
+import { encodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
 import type { PublicTransactionActivity } from "./transactionActivity";
 import {
   ACTIVITY_MONITORING_WINDOW_MS,
@@ -30,6 +31,7 @@ const wallet = new Wallet(
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
 );
 const target = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+const erc20Recipient = "0x1111111111111111111111111111111111111111";
 const configFingerprint = `0x${"11".repeat(32)}` as const;
 const preflightFingerprint = `0x${"22".repeat(32)}` as const;
 
@@ -61,6 +63,52 @@ function operation(
   return Object.freeze({
     operationId: `txop:${index.toString(16).padStart(32, "0")}`,
     profile: "native-transfer-type2-v1",
+    chainId: "eip155:1",
+    configFingerprint,
+    preflightFingerprint,
+    signerId: `local:${"ab".repeat(16)}:${wallet.address.toLowerCase()}`,
+    signerAddress: wallet.address,
+    unsignedTransaction,
+    state,
+    rawTransaction,
+    hash,
+    createdAt,
+    updatedAt: createdAt + 1,
+  });
+}
+
+function erc20Operation(
+  index: number,
+  state: TransactionOperation["state"] = "submitted",
+  createdAt = 100,
+  transfer: Readonly<{ recipient: string; amount: bigint }> = {
+    recipient: erc20Recipient,
+    amount: BigInt(index + 1),
+  },
+): TransactionOperation {
+  const unsignedTransaction = Transaction.from({
+    type: 2,
+    chainId: 1,
+    nonce: index,
+    to: target,
+    value: 0n,
+    gasLimit: 65_000n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    data: encodeErc20TransferCalldata(transfer),
+    accessList: [],
+  }).unsignedSerialized as `0x02${string}`;
+  let rawTransaction: `0x02${string}` | null = null;
+  let hash: `0x${string}` | null = null;
+  if (state !== "reviewing" && state !== "interrupted") {
+    const signed = Transaction.from(unsignedTransaction);
+    signed.signature = wallet.signingKey.sign(signed.unsignedHash);
+    rawTransaction = signed.serialized as `0x02${string}`;
+    hash = keccak256(rawTransaction) as `0x${string}`;
+  }
+  return Object.freeze({
+    operationId: `txop:${index.toString(16).padStart(32, "0")}`,
+    profile: "erc20-transfer-type2-v1",
     chainId: "eip155:1",
     configFingerprint,
     preflightFingerprint,
@@ -168,6 +216,167 @@ describe("production activity timeline", () => {
       freshness: "local",
       reorged: false,
     });
+  });
+
+  test("projects immutable ERC-20 contract, recipient, and base-unit amount facts", async () => {
+    const transfer = erc20Operation(71);
+    const result = await readActivityTimeline(database, {
+      dependencies: dependencies([transfer]),
+    });
+    const entry = result.snapshot.entries[0];
+    assert.ok(entry);
+    assert.equal(entry.kind, "erc20-transfer");
+    if (entry.kind !== "erc20-transfer") return;
+    assert.deepEqual(entry.token, {
+      contractAddress: target,
+      recipient: erc20Recipient,
+      amountBaseUnits: 72n,
+    });
+    assert.equal("to" in entry, false);
+    assert.equal("valueBaseUnits" in entry, false);
+    assert.equal(entry.status, "submitted");
+    assert.equal(entry.transactionHash, transfer.hash);
+  });
+
+  test("projects an interrupted ERC-20 review as exact unsigned local facts", async () => {
+    const interrupted = erc20Operation(72, "interrupted");
+    const result = await readActivityTimeline(database, {
+      dependencies: dependencies([interrupted]),
+    });
+    const entry = result.snapshot.entries[0];
+    assert.ok(entry);
+    assert.equal(entry.kind, "erc20-transfer");
+    if (entry.kind !== "erc20-transfer") return;
+    assert.deepEqual(entry.token, {
+      contractAddress: target,
+      recipient: erc20Recipient,
+      amountBaseUnits: 73n,
+    });
+    assert.equal(entry.status, "interrupted");
+    assert.equal(entry.transactionHash, null);
+    assert.equal(entry.freshness, "local");
+  });
+
+  test("rejects malformed interrupted ERC-20 calldata rather than misprojecting it", async () => {
+    const transfer = erc20Operation(73, "interrupted");
+    const malformed = Transaction.from({
+      type: 2,
+      chainId: 1,
+      nonce: 73,
+      to: target,
+      value: 0n,
+      gasLimit: 65_000n,
+      maxFeePerGas: 2_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+      data: "0xa9059cbb",
+      accessList: [],
+    }).unsignedSerialized as `0x02${string}`;
+    await assert.rejects(
+      readActivityTimeline(database, {
+        dependencies: dependencies([
+          Object.freeze({ ...transfer, unsignedTransaction: malformed }),
+        ]),
+      }),
+      /calldata-invalid/u,
+    );
+  });
+
+  test("rejects signed ERC-20 bytes whose recipient and amount diverge from the reviewed unsigned transaction", async () => {
+    const reviewed = erc20Operation(74);
+    const differentSignedTransfer = erc20Operation(74, "submitted", 100, {
+      recipient: "0x2222222222222222222222222222222222222222",
+      amount: 999n,
+    });
+    await assert.rejects(
+      readActivityTimeline(database, {
+        dependencies: dependencies([
+          Object.freeze({
+            ...reviewed,
+            rawTransaction: differentSignedTransfer.rawTransaction,
+            hash: differentSignedTransfer.hash,
+          }),
+        ]),
+      }),
+      /ERC-20 signed activity no longer matches/u,
+    );
+  });
+
+  test("keeps a confirmed ERC-20 projection fresh when reconciliation advances its evidence time", async () => {
+    const transfer = erc20Operation(75);
+    const current = publicView(transfer).activity;
+    const confirmed = reconcileTransactionActivity(current, {
+      receipt: {
+        transactionHash: current.transactionHash,
+        blockHash: `0x${"44".repeat(32)}`,
+        blockNumber: "0x64",
+        status: "0x1",
+      },
+      receiptBlock: {
+        hash: `0x${"44".repeat(32)}`,
+        number: "0x64",
+      },
+      latestBlock: {
+        hash: `0x${"55".repeat(32)}`,
+        number: "0x65",
+      },
+      transaction: null,
+      observedAt: current.updatedAt + 1,
+    });
+    const result = await readActivityTimeline(database, {
+      dependencies: dependencies([transfer], async () =>
+        Object.freeze({
+          activity: confirmed,
+          operationConfigFingerprint: configFingerprint,
+          observedConfigFingerprint: configFingerprint,
+          freshness: "fresh" as const,
+        }),
+      ),
+    });
+    const entry = result.snapshot.entries[0];
+    assert.ok(entry);
+    assert.equal(result.snapshot.phase, "ready");
+    assert.equal(entry.kind, "erc20-transfer");
+    if (entry.kind !== "erc20-transfer") return;
+    assert.equal(entry.status, "confirmed");
+    assert.equal(entry.updatedAt, transfer.updatedAt + 1);
+    assert.equal(entry.token.recipient, erc20Recipient);
+    assert.equal(entry.token.amountBaseUnits, 76n);
+  });
+
+  test("does not let refreshed activity change an ERC-20 operation identity", async () => {
+    const transfer = erc20Operation(76);
+    const canonical = publicView(transfer);
+    const mismatched = Object.freeze({
+      ...canonical,
+      activity: Object.freeze({
+        ...canonical.activity,
+        kind: "native-transfer" as const,
+      }),
+    });
+    const result = await readActivityTimeline(database, {
+      dependencies: dependencies([transfer], async () => mismatched),
+    });
+    const entry = result.snapshot.entries[0];
+    assert.ok(entry);
+    assert.equal(result.snapshot.phase, "stale");
+    assert.equal(entry.kind, "erc20-transfer");
+    if (entry.kind !== "erc20-transfer") return;
+    assert.equal(entry.token.contractAddress, target);
+    assert.equal(entry.token.recipient, erc20Recipient);
+    assert.equal(entry.token.amountBaseUnits, 77n);
+  });
+
+  test("keeps ERC-20 projection independent of catalog metadata and token RPC reads", () => {
+    const source = readFileSync(
+      new URL("./activityTimeline.ts", import.meta.url),
+      "utf8",
+    );
+    assert.match(source, /decodeErc20TransferCalldata/u);
+    assert.match(source, /contractAddress: transaction\.to/u);
+    assert.doesNotMatch(
+      source,
+      /erc20AssetBalance|selectedToken|symbol|decimals|price/u,
+    );
   });
 
   test("publishes first canonical success and failure receipt status", async () => {
@@ -408,14 +617,26 @@ describe("production activity timeline", () => {
       /Network status comes from your configured network service/u,
     );
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
-    assert.match(rowSource, /label: "Confirmed"/u);
-    assert.match(rowSource, /label: "Failed on-chain"/u);
-    assert.match(rowSource, /configured network service reports inclusion/u);
+    assert.match(rowSource, /label: "Successful receipt"/u);
+    assert.match(rowSource, /label: "Failed receipt"/u);
+    assert.match(rowSource, /Configured network reports a successful receipt/u);
     assert.match(rowSource, /does not prove finality/u);
     assert.match(rowSource, /label="Check status"/u);
     assert.match(rowSource, /label="Retry with identical bytes"/u);
     assert.match(rowSource, /label="Submit signed transaction"/u);
     assert.match(rowSource, /checkedAfterReconciliation/u);
+    assert.match(
+      rowSource,
+      /accessibilityLabel=\{`\$\{identity\}\.[\s\S]*to \$\{compact\(recipient\(entry\)\)\}/u,
+    );
+    assert.match(
+      rowSource,
+      /accessibilityState=\{\{ disabled: recoveryDisabled \}\}[\s\S]*disabled=\{recoveryDisabled\}[\s\S]*recoveryDisabled && styles\.summaryDisabled/u,
+    );
+    assert.match(
+      rowSource,
+      /accessibilityElementsHidden[\s\S]*accessible=\{false\}[\s\S]*importantForAccessibility="no-hide-descendants"[\s\S]*selectable[\s\S]*Transaction hash \{entry\.transactionHash\}/u,
+    );
     assert.doesNotMatch(`${screenSource}\n${rowSource}`, /trust=/u);
   });
 
@@ -450,6 +671,21 @@ describe("production activity timeline", () => {
     assert.equal(
       published.some(({ entries }) => entries.length > 0),
       false,
+    );
+  });
+
+  test("keeps the focused Activity hook open through private blur withdrawal", () => {
+    const hookSource = readFileSync(
+      new URL("./useActivityTimeline.ts", import.meta.url),
+      "utf8",
+    );
+    assert.match(
+      hookSource,
+      /subscription\.remove\(\);\s+observer\.stop\(\);[\s\S]*focused = false;[\s\S]*setRefreshing\(false\);/u,
+    );
+    assert.match(
+      hookSource,
+      /publish\(next\) \{\s+if \(focused\) setSnapshot\(next\);/u,
     );
   });
 

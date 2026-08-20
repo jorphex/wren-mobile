@@ -1,4 +1,10 @@
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import type {
   ActivityTimelineEntry,
@@ -9,6 +15,7 @@ import {
   wrenColors,
   wrenFonts,
   wrenSpace,
+  wrenTargets,
   wrenTextScale,
   wrenTextStyles,
 } from "../../design/wren";
@@ -26,25 +33,25 @@ const STATUS_COPY: Readonly<
   uncertain: {
     label: "Submission uncertain",
     detail:
-      "Wren cannot tell whether this was sent. Check the network before retrying.",
+      "Wren cannot confirm it was sent. Check the configured network before retrying.",
   },
   submitted: {
     label: "Submitted",
-    detail: "Sent to the network. No receipt has been found yet.",
+    detail: "Submission recorded. No receipt found yet.",
   },
   confirmed: {
-    label: "Confirmed",
+    label: "Successful receipt",
     detail:
-      "Your configured network service reports inclusion. This does not prove finality.",
+      "Configured network reports a successful receipt. This does not prove finality.",
   },
   failed: {
-    label: "Failed on-chain",
+    label: "Failed receipt",
     detail: "The network reported a failed receipt.",
   },
   reorged: {
-    label: "Reorg detected",
+    label: "Reorg observed",
     detail:
-      "The earlier network receipt changed or disappeared. The transaction status is uncertain.",
+      "Earlier network receipt changed or disappeared. Status is uncertain.",
   },
   interrupted: {
     label: "Review cancelled",
@@ -92,9 +99,22 @@ function networkLabel(chainId: string): string {
 }
 
 function valueLabel(entry: ActivityTimelineEntry): string {
+  if (entry.kind === "erc20-transfer") {
+    return `${entry.token.amountBaseUnits.toString()} base units`;
+  }
   const symbol = entry.chainId === "eip155:11155111" ? "sepETH" : "ETH";
   const exact = formatBaseUnits(entry.valueBaseUnits, 18);
   return `${exact} ${symbol}`;
+}
+
+function identityLabel(entry: ActivityTimelineEntry): string {
+  if (entry.kind === "native-transfer") return "Native transfer";
+  if (entry.kind === "erc20-transfer") return "Token transfer";
+  return "Contract call";
+}
+
+function recipient(entry: ActivityTimelineEntry): string {
+  return entry.kind === "erc20-transfer" ? entry.token.recipient : entry.to;
 }
 
 function timeLabel(milliseconds: number): string {
@@ -114,6 +134,7 @@ function timeLabel(milliseconds: number): string {
 
 export function ActivityTimelineRow({
   entry,
+  onOpen,
   onCheckStatus,
   onRetryIdenticalBytes,
   onSubmitSigned,
@@ -122,6 +143,7 @@ export function ActivityTimelineRow({
   recoveryDisabled = false,
 }: {
   readonly entry: ActivityTimelineEntry;
+  readonly onOpen: (operationId: string) => void;
   readonly onCheckStatus?: (operationId: string) => void;
   readonly onRetryIdenticalBytes?: (operationId: string) => void;
   readonly onSubmitSigned?: (operationId: string) => void;
@@ -132,8 +154,7 @@ export function ActivityTimelineRow({
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const copy = STATUS_COPY[entry.status];
-  const identity =
-    entry.kind === "native-transfer" ? "Native transfer" : "Contract call";
+  const identity = identityLabel(entry);
   const stale = entry.freshness === "stale";
   const unrefreshed = entry.freshness === "durable-only";
   const detail =
@@ -149,7 +170,7 @@ export function ActivityTimelineRow({
       ? ""
       : ` ${entry.confirmations.toString()} ${entry.confirmations === 1n ? "confirmation" : "confirmations"} observed.`;
   const evidenceIdentity = entry.transactionHash
-    ? ` Transaction ${entry.transactionHash}.`
+    ? " A transaction hash is recorded."
     : " Local review; no transaction hash.";
   const showDetail =
     stale ||
@@ -167,9 +188,18 @@ export function ActivityTimelineRow({
 
   return (
     <View style={[styles.row, showDetail && styles.rowWithDetail]}>
-      <View
-        accessible
-        accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry)} to ${entry.to}. ${networkLabel(entry.chainId)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`}
+      <Pressable
+        accessibilityHint="Opens transaction details"
+        accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry)} to ${compact(recipient(entry))}. ${networkLabel(entry.chainId)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: recoveryDisabled }}
+        disabled={recoveryDisabled}
+        onPress={() => onOpen(entry.operationId)}
+        style={({ pressed }) => [
+          styles.summaryPressable,
+          recoveryDisabled && styles.summaryDisabled,
+          pressed && styles.pressed,
+        ]}
       >
         <View style={[styles.summary, largeText && styles.summaryLarge]}>
           <StatusTile status={entry.status} />
@@ -187,7 +217,7 @@ export function ActivityTimelineRow({
                 <Text style={styles.amount}>{valueLabel(entry)}</Text>
               </View>
               <Text style={styles.context}>
-                {networkLabel(entry.chainId)} · to {compact(entry.to)}
+                {networkLabel(entry.chainId)} · to {compact(recipient(entry))}
               </Text>
             </View>
             <View style={[styles.trailing, largeText && styles.trailingLarge]}>
@@ -207,7 +237,7 @@ export function ActivityTimelineRow({
             {stale ? " Last observed network evidence is shown." : ""}
           </Text>
         ) : null}
-      </View>
+      </Pressable>
       {showRecovery ? (
         <View style={[styles.recovery, largeText && styles.recoveryLarge]}>
           <Text accessibilityRole="header" style={styles.recoveryTitle}>
@@ -219,11 +249,17 @@ export function ActivityTimelineRow({
             {showSignedAction
               ? "Submit the saved signed bytes. Wren will not ask you to sign again."
               : checkedAfterReconciliation
-                ? "No exact-hash network evidence was found. Retry only the identical signed bytes."
-                : "Check the exact transaction hash before deciding whether to retry."}
+                ? "No evidence for the exact hash was found. Retry only the identical signed bytes."
+                : "Check the exact transaction hash before retrying."}
           </Text>
           {entry.transactionHash ? (
-            <Text selectable style={styles.hash}>
+            <Text
+              accessibilityElementsHidden
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              selectable
+              style={styles.hash}
+            >
               Transaction hash {entry.transactionHash}
             </Text>
           ) : null}
@@ -331,6 +367,8 @@ const styles = StyleSheet.create({
     gap: wrenSpace[2],
     minHeight: 52,
   },
+  summaryPressable: { minHeight: wrenTargets.action },
+  summaryDisabled: { opacity: 0.56 },
   summaryLarge: { alignItems: "flex-start" },
   summaryCopy: {
     alignItems: "center",
@@ -400,4 +438,5 @@ const styles = StyleSheet.create({
   pixelGrid: { gap: 1, height: 14, width: 14 },
   pixelRow: { flexDirection: "row", gap: 1, height: 2 },
   pixel: { height: 2, width: 2 },
+  pressed: { opacity: 0.62 },
 });

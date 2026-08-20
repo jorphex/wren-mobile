@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 import type {
   ActivityTimelineEntry,
   ActivityTimelineSnapshot,
+  NativeTransferActivityTimelineEntry,
 } from "./activityTimeline";
 import {
   isLocalTransactionNotificationData,
@@ -17,8 +18,8 @@ const operationId = `txop:${"1".repeat(32)}` as const;
 const hash = `0x${"2".repeat(64)}` as const;
 
 function entry(
-  overrides: Partial<ActivityTimelineEntry> = {},
-): ActivityTimelineEntry {
+  overrides: Partial<NativeTransferActivityTimelineEntry> = {},
+): NativeTransferActivityTimelineEntry {
   return Object.freeze({
     kind: "native-transfer",
     operationId,

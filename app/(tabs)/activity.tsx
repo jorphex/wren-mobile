@@ -10,6 +10,7 @@ import {
 } from "../../src/application/activityRecoveryPolicy";
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
 import { useSingleAction } from "../../src/components/useSingleAction";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
   reconcileProductionUncertainTransaction,
   retryProductionUncertainTransaction,
@@ -25,6 +26,7 @@ type RecoveryState = Readonly<{
 
 export default function ActivityRoute() {
   const database = useSQLiteContext();
+  const navigateOnce = useSingleNavigation();
   const retryAlert = useSingleAction();
   const timeline = useActivityTimeline(database);
   const refreshTimeline = timeline.refresh;
@@ -182,6 +184,12 @@ export default function ActivityRoute() {
     <ActivityScreen
       checkedUncertain={checkedUncertain}
       onCheckStatus={(operationId) => void runRecovery("check", operationId)}
+      onOpen={(operationId) =>
+        void navigateOnce({
+          pathname: "/activity/[operationId]",
+          params: { operationId },
+        })
+      }
       onRefresh={() => void refresh()}
       onRetryIdenticalBytes={confirmRetry}
       onSubmitSigned={(operationId) => void runRecovery("submit", operationId)}

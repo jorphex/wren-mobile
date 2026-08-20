@@ -45,9 +45,11 @@ export function useActivityTimeline(database: SQLiteDatabase) {
       reconcileVisibility(AppState.currentState);
 
       return () => {
-        focused = false;
         subscription.remove();
         observer.stop();
+        // Let the synchronous private withdrawal reach state before closing
+        // this route's publication fence.
+        focused = false;
         setRefreshing(false);
         if (observerRef.current === observer) observerRef.current = undefined;
       };

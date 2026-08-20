@@ -12,6 +12,7 @@ import {
   type TransactionActivity,
   type TransactionActivitySource,
 } from "../domain/transactionActivity";
+import { decodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
 import type { RpcPort } from "../ports/rpc";
 import {
   refreshPublicTransactionActivity,
@@ -31,13 +32,10 @@ export type ActivityTimelineStatus =
 export type ActivityTimelineFreshness =
   PublicTransactionActivity["freshness"] | "local";
 
-export interface ActivityTimelineEntry {
-  readonly kind: "native-transfer" | "contract-call" | "erc20-transfer";
+interface ActivityTimelineEntryBase {
   readonly operationId: `txop:${string}`;
   readonly chainId: `eip155:${string}`;
   readonly from: string;
-  readonly to: string;
-  readonly valueBaseUnits: bigint;
   readonly nonce: bigint;
   readonly transactionHash: `0x${string}` | null;
   readonly createdAt: number;
@@ -49,6 +47,39 @@ export interface ActivityTimelineEntry {
   readonly freshness: ActivityTimelineFreshness;
   readonly reorged: boolean;
 }
+
+export interface NativeTransferActivityTimelineEntry extends ActivityTimelineEntryBase {
+  readonly kind: "native-transfer";
+  /** Native-asset recipient, never an ERC-20 contract address. */
+  readonly to: string;
+  /** Native-asset amount, never an ERC-20 base-unit amount. */
+  readonly valueBaseUnits: bigint;
+}
+
+export interface ContractCallActivityTimelineEntry extends ActivityTimelineEntryBase {
+  readonly kind: "contract-call";
+  readonly to: string;
+  readonly valueBaseUnits: bigint;
+}
+
+export interface Erc20TransferActivityTimelineEntry extends ActivityTimelineEntryBase {
+  readonly kind: "erc20-transfer";
+  /** Immutable facts decoded from the admitted canonical transfer calldata. */
+  readonly token: Readonly<{
+    readonly contractAddress: string;
+    readonly recipient: string;
+    readonly amountBaseUnits: bigint;
+  }>;
+}
+
+/**
+ * Token rows deliberately omit generic `to` and `valueBaseUnits`: their
+ * transaction destination is a token contract and their native value is zero.
+ */
+export type ActivityTimelineEntry =
+  | NativeTransferActivityTimelineEntry
+  | ContractCallActivityTimelineEntry
+  | Erc20TransferActivityTimelineEntry;
 
 export type ActivityTimelinePhase =
   "loading" | "ready" | "stale" | "error" | "private";
@@ -212,16 +243,10 @@ function interruptedEntry(
   ) {
     throw new Error("Interrupted activity no longer matches its local review");
   }
-  return Object.freeze({
-    kind:
-      operation.profile === "native-transfer-type2-v1"
-        ? "native-transfer"
-        : "contract-call",
+  const base: ActivityTimelineEntryBase = {
     operationId: operation.operationId,
     chainId: operation.chainId,
     from: operation.signerAddress,
-    to: transaction.to,
-    valueBaseUnits: transaction.value,
     nonce: BigInt(transaction.nonce),
     transactionHash: null,
     createdAt: operation.createdAt,
@@ -232,23 +257,111 @@ function interruptedEntry(
     networkSubmission: "none",
     freshness: "local",
     reorged: false,
+  };
+  if (operation.profile === "erc20-transfer-type2-v1") {
+    return Object.freeze({
+      ...base,
+      kind: "erc20-transfer",
+      token: unsignedErc20Facts(operation, transaction),
+    });
+  }
+  return Object.freeze({
+    ...base,
+    kind:
+      operation.profile === "native-transfer-type2-v1"
+        ? "native-transfer"
+        : "contract-call",
+    to: transaction.to,
+    valueBaseUnits: transaction.value,
   });
+}
+
+function decodedErc20Facts(
+  transaction: Transaction,
+): Erc20TransferActivityTimelineEntry["token"] {
+  if (
+    transaction.type !== 2 ||
+    transaction.to === null ||
+    transaction.value !== 0n
+  ) {
+    throw new Error("ERC-20 activity no longer matches its local review");
+  }
+  const transfer = decodeErc20TransferCalldata(transaction.data);
+  return Object.freeze({
+    contractAddress: transaction.to,
+    recipient: transfer.recipient,
+    amountBaseUnits: transfer.amount,
+  });
+}
+
+function unsignedErc20Facts(
+  operation: TransactionOperation,
+  transaction: Transaction,
+): Erc20TransferActivityTimelineEntry["token"] {
+  if (operation.profile !== "erc20-transfer-type2-v1") {
+    throw new Error("ERC-20 activity no longer matches its local review");
+  }
+  return decodedErc20Facts(transaction);
+}
+
+function signedErc20Facts(
+  operation: TransactionOperation,
+  activity: TransactionActivity,
+): Erc20TransferActivityTimelineEntry["token"] {
+  if (
+    operation.profile !== "erc20-transfer-type2-v1" ||
+    !operation.rawTransaction
+  ) {
+    throw new Error(
+      "ERC-20 signed activity no longer matches its local review",
+    );
+  }
+  const transaction = Transaction.from(operation.rawTransaction);
+  if (
+    transaction.signature === null ||
+    transaction.unsignedSerialized !== operation.unsignedTransaction ||
+    activity.kind !== "erc20-transfer" ||
+    activity.operationId !== operation.operationId ||
+    activity.chainId !== operation.chainId ||
+    activity.from !== transaction.from ||
+    activity.from !== operation.signerAddress ||
+    activity.to !== transaction.to ||
+    activity.valueBaseUnits !== transaction.value ||
+    activity.nonce !== BigInt(transaction.nonce) ||
+    activity.transactionHash !== transaction.hash ||
+    activity.transactionHash !== operation.hash ||
+    activity.createdAt !== operation.createdAt ||
+    !Number.isSafeInteger(activity.updatedAt) ||
+    activity.updatedAt < operation.updatedAt
+  ) {
+    throw new Error(
+      "ERC-20 signed activity no longer matches its local review",
+    );
+  }
+  return decodedErc20Facts(transaction);
 }
 
 function transactionEntry(
   view: PublicTransactionActivity,
+  operation: TransactionOperation,
   networkSubmission: ActivityTimelineEntry["networkSubmission"],
   recordedSubmissionAt: number | null,
   status: ActivityTimelineStatus = view.activity.status,
 ): ActivityTimelineEntry {
   const activity = view.activity;
-  return Object.freeze({
-    kind: activity.kind,
+  const expectedKind =
+    operation.profile === "native-transfer-type2-v1"
+      ? "native-transfer"
+      : operation.profile === "erc20-transfer-type2-v1"
+        ? "erc20-transfer"
+        : "contract-call";
+  if (activity.kind !== expectedKind) {
+    throw new Error("Activity kind no longer matches its local review");
+  }
+  const base: ActivityTimelineEntryBase = {
     operationId: activity.operationId,
     chainId: activity.chainId,
     from: activity.from,
-    to: activity.to,
-    valueBaseUnits: activity.valueBaseUnits,
     nonce: activity.nonce,
     transactionHash: activity.transactionHash,
     createdAt: activity.createdAt,
@@ -259,18 +372,35 @@ function transactionEntry(
     networkSubmission,
     freshness: view.freshness,
     reorged: activity.reorged,
+  };
+  if (activity.kind === "erc20-transfer") {
+    return Object.freeze({
+      ...base,
+      kind: "erc20-transfer",
+      token: signedErc20Facts(operation, activity),
+    });
+  }
+  return Object.freeze({
+    ...base,
+    kind: activity.kind,
+    to: activity.to,
+    valueBaseUnits: activity.valueBaseUnits,
   });
 }
 
 function staleTransactionEntry(
   view: PublicTransactionActivity,
+  operation: TransactionOperation,
   networkSubmission: ActivityTimelineEntry["networkSubmission"],
   recordedSubmissionAt: number | null,
 ): ActivityTimelineEntry {
-  return Object.freeze({
-    ...transactionEntry(view, networkSubmission, recordedSubmissionAt),
-    freshness: "stale" as const,
-  });
+  const entry = transactionEntry(
+    view,
+    operation,
+    networkSubmission,
+    recordedSubmissionAt,
+  );
+  return Object.freeze({ ...entry, freshness: "stale" as const });
 }
 
 function isFinal(status: TransactionActivity["status"]): boolean {
@@ -359,10 +489,6 @@ export async function readActivityTimeline(
   const refreshable: TransactionOperation[] = [];
 
   for (const operation of newest) {
-    // Token transfers need a token-aware projection (recipient/amount from
-    // exact calldata). Until that display contract exists, do not present a
-    // zero-native-value transfer to the token contract as a user send.
-    if (operation.profile === "erc20-transfer-type2-v1") continue;
     if (operation.state === "reviewing") continue;
     if (operation.state === "interrupted") {
       entries.set(operation.operationId, interruptedEntry(operation));
@@ -391,6 +517,7 @@ export async function readActivityTimeline(
         operation.operationId,
         staleTransactionEntry(
           previous,
+          operation,
           submissionState(operation),
           recordedSubmissionAt(operation),
         ),
@@ -404,6 +531,7 @@ export async function readActivityTimeline(
         operation.operationId,
         transactionEntry(
           durable,
+          operation,
           submissionState(operation),
           recordedSubmissionAt(operation),
           "monitoring-stopped",
@@ -416,6 +544,7 @@ export async function readActivityTimeline(
       operation.operationId,
       transactionEntry(
         durable,
+        operation,
         submissionState(operation),
         recordedSubmissionAt(operation),
       ),
@@ -453,6 +582,7 @@ export async function readActivityTimeline(
           operation.operationId,
           transactionEntry(
             refreshed,
+            operation,
             submissionState(operation),
             recordedSubmissionAt(operation),
           ),
@@ -466,6 +596,7 @@ export async function readActivityTimeline(
             operation.operationId,
             staleTransactionEntry(
               retained,
+              operation,
               submissionState(operation),
               recordedSubmissionAt(operation),
             ),

@@ -15,6 +15,7 @@ import { ActivityTimelineRow } from "./ActivityTimelineList";
 export function ActivityScreen({
   snapshot,
   onBack,
+  onOpen,
   onRefresh,
   onCheckStatus,
   onRetryIdenticalBytes,
@@ -26,6 +27,7 @@ export function ActivityScreen({
 }: {
   readonly snapshot: ActivityTimelineSnapshot;
   readonly onBack?: () => void;
+  readonly onOpen: (operationId: string) => void;
   readonly onRefresh: () => void;
   readonly onCheckStatus?: (operationId: string) => void;
   readonly onRetryIdenticalBytes?: (operationId: string) => void;
@@ -82,6 +84,7 @@ export function ActivityScreen({
           <ActivityTimelineRow
             checkedAfterReconciliation={checkedUncertain.has(item.operationId)}
             entry={item}
+            onOpen={onOpen}
             recoveryDisabled={recovery !== undefined}
             {...(onCheckStatus ? { onCheckStatus } : {})}
             {...(onRetryIdenticalBytes ? { onRetryIdenticalBytes } : {})}
