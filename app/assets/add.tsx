@@ -5,6 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   AppState,
+  Modal,
+  Pressable,
+  ScrollView,
   findNodeHandle,
   Keyboard,
   StyleSheet,
@@ -31,8 +34,15 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { useSingleAction } from "../../src/components/useSingleAction";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { EvmChainConfig } from "../../src/domain/chain";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import {
+  useWrenReducedMotion,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 
 type AddStage = "address" | "review";
 type ChainStatus = "loading" | "ready" | "error";
@@ -65,11 +75,18 @@ export default function AddAssetScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
+  const reduceMotion = useWrenReducedMotion();
+  const networkPickerFlight = useSingleAction();
+  const navigateOnce = useSingleNavigation();
   const service = useMemo(
     () => getCustomErc20AdmissionService(database),
     [database],
   );
   const [chain, setChain] = useState<EvmChainConfig>();
+  const [enabledChains, setEnabledChains] = useState<readonly EvmChainConfig[]>(
+    [],
+  );
+  const [networkPickerOpen, setNetworkPickerOpen] = useState(false);
   const [chainStatus, setChainStatus] = useState<ChainStatus>("loading");
   const [address, setAddress] = useState("");
   const [stage, setStage] = useState<AddStage>("address");
@@ -81,8 +98,29 @@ export default function AddAssetScreen() {
   const controller = useRef<AbortController | undefined>(undefined);
   const reviewRef = useRef<CustomErc20AdmissionReview | undefined>(undefined);
   const addressInput = useRef<TextInput>(null);
+  const networkLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
+  const networkPickerTitle = useRef<React.ElementRef<typeof Text>>(null);
   const reviewHeading = useRef<React.ElementRef<typeof Text>>(null);
   const allowRemoval = useRef(false);
+
+  useEffect(() => {
+    if (!networkPickerOpen) return;
+    const timer = setTimeout(() => {
+      const node = findNodeHandle(networkPickerTitle.current);
+      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [networkPickerOpen]);
+
+  const closeNetworkPicker = useCallback((restoreFocus = true) => {
+    setNetworkPickerOpen(false);
+    networkPickerFlight.release();
+    if (!restoreFocus) return;
+    setTimeout(() => {
+      const node = findNodeHandle(networkLauncher.current);
+      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 0);
+  }, [networkPickerFlight]);
 
   const cancelReview = useCallback(() => {
     generation.current += 1;
@@ -108,11 +146,13 @@ export default function AddAssetScreen() {
       const registry = await readChainRegistry(database);
       if (!focused.current || requestGeneration !== generation.current) return;
       setChain(registry.selected);
+      setEnabledChains(registry.chains.filter((candidate) => candidate.enabled));
       setChainStatus("ready");
       setMessage(undefined);
     } catch {
       if (!focused.current || requestGeneration !== generation.current) return;
       setChain(undefined);
+      setEnabledChains([]);
       setChainStatus("error");
     }
   }, [database]);
@@ -136,12 +176,13 @@ export default function AddAssetScreen() {
         setStage("address");
         setChain(undefined);
         setChainStatus("loading");
+        closeNetworkPicker(false);
       } else if (focused.current) {
         void loadChain();
       }
     });
     return () => subscription.remove();
-  }, [cancelReview, loadChain]);
+  }, [cancelReview, closeNetworkPicker, loadChain]);
 
   useEffect(
     () =>
@@ -298,6 +339,12 @@ export default function AddAssetScreen() {
       onBack={goBack}
       title={stage === "address" ? "Add token" : "Review token"}
     >
+      <View
+        accessibilityElementsHidden={networkPickerOpen}
+        importantForAccessibility={
+          networkPickerOpen ? "no-hide-descendants" : "auto"
+        }
+      >
       {stage === "address" ? (
         <View style={styles.flow}>
           <Text style={styles.body}>
@@ -308,7 +355,7 @@ export default function AddAssetScreen() {
             accessibilityState={{ busy: chainStatus === "loading" }}
             style={styles.section}
           >
-            <AssetSectionLabel>Home network</AssetSectionLabel>
+            <AssetSectionLabel>Network</AssetSectionLabel>
             {chainStatus === "loading" ? (
               <Text style={styles.contextMuted}>Loading network…</Text>
             ) : chainStatus === "error" ? (
@@ -323,8 +370,34 @@ export default function AddAssetScreen() {
                 />
               </View>
             ) : (
-              <Text style={styles.network}>{chain?.name}</Text>
+              <Pressable
+                ref={networkLauncher}
+                accessibilityHint="Choose an enabled network before checking a token"
+                accessibilityLabel={`Network: ${chain?.name ?? "not selected"}`}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: enabledChains.length <= 1 }}
+                disabled={enabledChains.length <= 1}
+                onPress={() =>
+                  networkPickerFlight.run(() => setNetworkPickerOpen(true))
+                }
+                style={({ pressed }) => [styles.networkPicker, pressed && styles.pressed]}
+              >
+                <Text style={styles.network}>{chain?.name}</Text>
+                {enabledChains.length > 1 ? (
+                  <Text style={styles.networkPickerHint}>Change</Text>
+                ) : null}
+              </Pressable>
             )}
+          </View>
+          <View style={styles.networkEscape}>
+            <Text style={styles.contextMuted}>
+              Enable more networks in Networks.
+            </Text>
+            <WrenButton
+              label="Networks"
+              onPress={() => void navigateOnce("/networks")}
+              variant="secondary"
+            />
           </View>
           <View style={styles.section}>
             <WrenInput
@@ -359,6 +432,57 @@ export default function AddAssetScreen() {
             label="Check contract"
             onPress={() => void checkContract()}
           />
+          <Modal
+            animationType={reduceMotion ? "none" : "slide"}
+            onShow={networkPickerFlight.release}
+            onRequestClose={() => closeNetworkPicker()}
+            transparent
+            visible={networkPickerOpen}
+          >
+            <View style={styles.modalBackdrop}>
+              <Pressable
+                accessibilityLabel="Close network picker"
+                accessibilityRole="button"
+                onPress={() => closeNetworkPicker()}
+                style={styles.modalDismiss}
+              />
+              <ScrollView
+                accessibilityViewIsModal
+                contentContainerStyle={styles.networkSheetContent}
+                style={styles.networkSheet}
+              >
+                <Text
+                  ref={networkPickerTitle}
+                  accessibilityRole="header"
+                  style={styles.sheetTitle}
+                >
+                  Choose network
+                </Text>
+                {enabledChains.map((candidate) => (
+                  <WrenButton
+                    key={candidate.id}
+                    label={
+                      candidate.id === chain?.id
+                        ? `${candidate.name} · selected`
+                        : candidate.name
+                    }
+                    onPress={() => {
+                      cancelReview();
+                      setChain(candidate);
+                      closeNetworkPicker();
+                      setMessage(undefined);
+                    }}
+                    variant={candidate.id === chain?.id ? "primary" : "secondary"}
+                  />
+                ))}
+                <WrenButton
+                  label="Cancel"
+                  onPress={() => closeNetworkPicker()}
+                  variant="secondary"
+                />
+              </ScrollView>
+            </View>
+          </Modal>
         </View>
       ) : evidence ? (
         <View style={styles.flow}>
@@ -445,6 +569,7 @@ export default function AddAssetScreen() {
           </View>
         </View>
       ) : null}
+      </View>
     </WrenScreen>
   );
 }
@@ -464,6 +589,14 @@ const styles = StyleSheet.create({
   network: {
     ...wrenTextStyles.heading,
   },
+  networkPicker: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    minHeight: 48,
+  },
+  networkPickerHint: { ...wrenTextStyles.small, color: wrenColors.gold },
+  networkEscape: { gap: wrenSpace[2] },
   contextMuted: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   inlineError: { gap: wrenSpace[3] },
   tokenHero: {
@@ -499,4 +632,19 @@ const styles = StyleSheet.create({
     color: wrenColors.danger,
     marginTop: wrenSpace[4],
   },
+  modalBackdrop: {
+    backgroundColor: "rgba(0, 0, 0, 0.56)",
+    flex: 1,
+    justifyContent: "flex-end",
+    padding: wrenSpace[4],
+  },
+  modalDismiss: { ...StyleSheet.absoluteFill },
+  networkSheet: {
+    backgroundColor: wrenColors.panelStrong,
+    flexGrow: 0,
+    maxHeight: "80%",
+  },
+  networkSheetContent: { gap: wrenSpace[2], padding: wrenSpace[5] },
+  sheetTitle: { ...wrenTextStyles.heading, marginBottom: wrenSpace[2] },
+  pressed: { opacity: 0.62 },
 });

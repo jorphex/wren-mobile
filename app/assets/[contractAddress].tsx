@@ -5,6 +5,7 @@ import {
   useRouter,
 } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
+import * as Clipboard from "expo-clipboard";
 import { getAddress } from "ethers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, RefreshControl, StyleSheet, Text, View } from "react-native";
@@ -29,6 +30,10 @@ import {
   AssetSectionLabel,
 } from "../../src/components/assets/AssetFacts";
 import { AssetMark } from "../../src/components/assets/AssetMark";
+import {
+  MASKED_BALANCE_VALUE,
+  useBalancePrivacyPresentation,
+} from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -37,6 +42,10 @@ import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { canonicalizeEip155ChainId } from "../../src/domain/chain";
 import type { Erc20AssetDefinition } from "../../src/domain/asset";
+import {
+  revalidateBalancePrivacyScope,
+  type BalancePrivacyScope,
+} from "../../src/domain/balancePrivacy";
 import {
   findReviewedTokenCatalogEntry,
   type ReviewedTokenCatalogEntry,
@@ -51,6 +60,7 @@ type DetailState =
       record: StoredCustomErc20Definition;
       networkName: string;
       networkEnabled: boolean;
+      accountId: string | undefined;
       sendAvailable: boolean;
     }>
   | Readonly<{
@@ -59,6 +69,7 @@ type DetailState =
       catalog: ReviewedTokenCatalogEntry;
       networkName: string;
       networkEnabled: boolean;
+      accountId: string | undefined;
       sendAvailable: boolean;
     }>;
 
@@ -71,6 +82,7 @@ export default function AssetDetailScreen() {
   const navigation = useNavigation();
   const router = useRouter();
   const removalAlert = useSingleAction();
+  const hideAlert = useSingleAction();
   const navigateOnce = useSingleNavigation();
   const params = useLocalSearchParams<{
     contractAddress?: string | string[];
@@ -82,7 +94,12 @@ export default function AssetDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [loadRetryable, setLoadRetryable] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState(false);
   const generation = useRef(0);
+  const copyGeneration = useRef(0);
+  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const focused = useRef(false);
   const allowRemoval = useRef(false);
 
@@ -152,6 +169,7 @@ export default function AssetDetailScreen() {
             record,
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
+            accountId: accountRegistry.selected?.id,
             sendAvailable,
           });
         } else {
@@ -161,6 +179,7 @@ export default function AssetDetailScreen() {
             catalog: catalog!,
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
+            accountId: accountRegistry.selected?.id,
             sendAvailable,
           });
         }
@@ -183,6 +202,9 @@ export default function AssetDetailScreen() {
       return () => {
         focused.current = false;
         generation.current += 1;
+        copyGeneration.current += 1;
+        if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+        setCopyFeedback(false);
       };
     }, [load]),
   );
@@ -263,6 +285,68 @@ export default function AssetDetailScreen() {
     portfolio.phase === "ready" &&
     definition !== undefined &&
     portfolio.portfolio.chain.id === definition.chainId;
+  const privacyScopes = useMemo<readonly BalancePrivacyScope[]>(
+    () =>
+      definition && detail?.accountId
+        ? [
+            revalidateBalancePrivacyScope({
+              accountId: detail.accountId,
+              chainId: definition.chainId,
+              assetId: definition.assetId,
+            }),
+          ]
+        : [],
+    [definition, detail],
+  );
+  const privacy = useBalancePrivacyPresentation(database, privacyScopes);
+  const privacyScope = privacyScopes[0];
+  const copyContract = useCallback(async () => {
+    if (!definition) return;
+    try {
+      await Clipboard.setStringAsync(definition.contractAddress);
+      copyGeneration.current += 1;
+      const current = copyGeneration.current;
+      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+      setCopyFeedback(true);
+      copyFeedbackTimer.current = setTimeout(() => {
+        if (copyGeneration.current === current) setCopyFeedback(false);
+      }, 1_800);
+    } catch {
+      setMessage("Could not copy the contract address.");
+    }
+  }, [definition]);
+  useEffect(
+    () => () => {
+      copyGeneration.current += 1;
+      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+    },
+    [],
+  );
+  const changeTokenVisibility = useCallback(() => {
+    if (!privacyScope || privacy.saving) return;
+    const hidden = privacy.hiddenAssetIds.has(privacyScope.assetId);
+    if (hidden) {
+      void privacy.setAssetHidden(privacyScope, false);
+      return;
+    }
+    hideAlert.run(() =>
+      Alert.alert(
+        `Hide ${definition?.symbol ?? "token"}?`,
+        "It stays hidden until you show it again. On-chain assets are not affected.",
+        [
+          { text: "Cancel", style: "cancel", onPress: hideAlert.release },
+          {
+            text: "Hide token",
+            onPress: () => {
+              hideAlert.release();
+              void privacy.setAssetHidden(privacyScope, true);
+            },
+          },
+        ],
+        { onDismiss: hideAlert.release },
+      ),
+    );
+  }, [definition?.symbol, hideAlert, privacy, privacyScope]);
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace("/assets");
@@ -325,7 +409,9 @@ export default function AssetDetailScreen() {
             style={styles.balanceGroup}
           >
             <Text style={styles.balance}>
-              {selectedBalance?.phase === "ready"
+              {privacy.accountValuesHidden
+                ? MASKED_BALANCE_VALUE
+                : selectedBalance?.phase === "ready"
                 ? formatAssetAmount(
                     selectedBalance.snapshot.baseUnits,
                     definition.decimals,
@@ -368,6 +454,16 @@ export default function AssetDetailScreen() {
               <AssetFact label="Decimals" value={String(definition.decimals)} />
             </View>
           </View>
+          <WrenButton
+            label={copyFeedback ? "Contract copied" : "Copy contract"}
+            onPress={() => void copyContract()}
+            variant="secondary"
+          />
+          {copyFeedback ? (
+            <Text accessibilityLiveRegion="polite" style={styles.note}>
+              Contract address copied.
+            </Text>
+          ) : null}
 
           {detail.kind === "custom" ? (
             <View style={styles.section}>
@@ -424,6 +520,11 @@ export default function AssetDetailScreen() {
               {message}
             </Text>
           ) : null}
+          {privacy.error ? (
+            <Text accessibilityRole="alert" style={styles.errorInline}>
+              {privacy.error}
+            </Text>
+          ) : null}
           {detail.sendAvailable && selectedNetworkMatches ? (
             <WrenButton
               label={`Send ${definition.symbol}`}
@@ -437,6 +538,19 @@ export default function AssetDetailScreen() {
                   },
                 })
               }
+            />
+          ) : null}
+          {privacyScope ? (
+            <WrenButton
+              busy={privacy.saving}
+              busyLabel="Saving…"
+              label={
+                privacy.hiddenAssetIds.has(privacyScope.assetId)
+                  ? "Show token"
+                  : "Hide token"
+              }
+              onPress={changeTokenVisibility}
+              variant="secondary"
             />
           ) : null}
           {detail.kind === "custom" ? (

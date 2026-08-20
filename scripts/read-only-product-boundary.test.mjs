@@ -36,8 +36,11 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
     wallet,
     /\[nativeItem, \.\.\.tokenItems\]\.sort\(compareWalletAssetInventory\)/u,
   );
-  assert.match(wallet, /const tokenItems:[\s\S]*visibleTokens\.map/u);
-  assert.doesNotMatch(wallet, /visibleTokens\.filter/u);
+  assert.match(
+    wallet,
+    /const tokenItems:[\s\S]*visibleTokens[\s\S]*privacy\.hiddenAssetIds/u,
+  );
+  assert.match(wallet, /visibleTokens[\s\S]*\.filter/u);
   assert.match(
     wallet,
     /walletAssetInventory\.slice\(\s*0,\s*MAX_WALLET_ASSET_PREVIEW/u,
@@ -66,7 +69,10 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
     wallet,
     /function WalletAssetPreviewRow[\s\S]*?<View[\s\S]*?accessible[\s\S]*?accessibilityLabel=\{accessibilityLabel\}/u,
   );
-  assert.match(wallet, /balance and price hidden/u);
+  assert.match(
+    wallet,
+    /account balance, change, and holding value hidden; unit price/u,
+  );
   assert.match(wallet, /price unavailable/u);
   assert.match(wallet, /contentWithAccount: \{ paddingTop: wrenSpace\[3\] \}/u);
   assert.match(wallet, /translateX: 10/u);

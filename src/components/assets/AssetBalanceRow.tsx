@@ -13,6 +13,7 @@ import {
   wrenTextScale,
 } from "../../design/wren";
 import { AssetMark, assetChainColorFor } from "./AssetMark";
+import { MASKED_BALANCE_VALUE, maskBalanceValue } from "./useBalancePrivacyPresentation";
 
 export interface AssetBalanceQuote {
   readonly unitPrice: string;
@@ -32,6 +33,7 @@ export function AssetBalanceRow({
   contractAddress,
   native = false,
   unverified = false,
+  masked = false,
   showNetwork = false,
   onPress,
   quote,
@@ -45,6 +47,8 @@ export function AssetBalanceRow({
   readonly contractAddress?: string;
   readonly native?: boolean;
   readonly unverified?: boolean;
+  /** Global privacy masks account-derived balance, value, and change only. */
+  readonly masked?: boolean;
   readonly showNetwork?: boolean;
   readonly onPress?: () => void;
   readonly quote?: AssetBalanceQuote;
@@ -61,9 +65,11 @@ export function AssetBalanceRow({
     symbol,
     `on ${network}`,
     unverified ? "contract-reported token labels, not verified" : undefined,
-    amount,
+    masked ? "account balance and holding value hidden" : amount,
     detail,
-    quote?.accessibilityLabel,
+    masked && quote
+      ? `Unit price ${quote.unitPrice}. Change and holding value hidden.`
+      : quote?.accessibilityLabel,
   ]
     .filter(Boolean)
     .join(", ");
@@ -96,7 +102,7 @@ export function AssetBalanceRow({
         </View>
         <View style={[styles.amountColumn, stacked && styles.amountStacked]}>
           <Text style={[styles.amount, stacked && styles.amountTextStacked]}>
-            {amountValue}
+            {masked ? MASKED_BALANCE_VALUE : amountValue}
             {amountHasSymbol ? (
               <Text style={styles.amountSymbol}> {symbol}</Text>
             ) : null}
@@ -118,7 +124,7 @@ export function AssetBalanceRow({
                 quote.changeTone === "negative" && styles.quoteNegative,
               ]}
             >
-              ({quote.changePercent})
+              ({masked ? MASKED_BALANCE_VALUE : quote.changePercent})
             </Text>
           </Text>
           <Text
@@ -127,7 +133,7 @@ export function AssetBalanceRow({
               stacked && styles.positionValueStacked,
             ]}
           >
-            {quote.positionValue}
+            {maskBalanceValue(quote.positionValue, masked)}
           </Text>
         </View>
       ) : null}
@@ -147,7 +153,9 @@ export function AssetBalanceRow({
   }
   return (
     <Pressable
-      accessibilityHint="View locally added token details"
+      accessibilityHint={
+        native ? "View asset details" : "View token details"
+      }
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       onPress={onPress}

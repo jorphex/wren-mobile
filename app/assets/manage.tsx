@@ -14,7 +14,12 @@ import {
   listCustomErc20DefinitionsInTransaction,
   type StoredCustomErc20Definition,
 } from "../../src/adapters/sqlite/customErc20Definitions";
+import { listHiddenBalanceAssets } from "../../src/adapters/sqlite/balancePrivacyPreferences";
 import { readEvmChainRegistryInTransaction } from "../../src/adapters/sqlite/chains";
+import {
+  readAccountRegistry,
+  subscribeToAccountRegistry,
+} from "../../src/application/accountRegistry";
 import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
 import {
   ASSET_INVENTORY_SEARCH_MAX_LENGTH,
@@ -22,6 +27,7 @@ import {
   filterAssetInventorySections,
 } from "../../src/application/assetInventoryPresentation";
 import { AssetBalanceRow } from "../../src/components/assets/AssetBalanceRow";
+import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenInput } from "../../src/components/WrenInput";
@@ -29,6 +35,11 @@ import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { EvmChainConfig } from "../../src/domain/chain";
+import {
+  revalidateBalancePrivacyScope,
+  type BalancePrivacyScope,
+} from "../../src/domain/balancePrivacy";
+import { findReviewedTokenCatalogEntry } from "../../src/domain/reviewedTokenCatalog";
 import {
   wrenColors,
   wrenFonts,
@@ -45,13 +56,22 @@ const compactAddress = (value: string) =>
   `${value.slice(0, 6)}…${value.slice(-4)}`;
 
 interface LocalTokenManagementState {
+  readonly accountId: string | undefined;
   readonly records: readonly StoredCustomErc20Definition[];
   readonly chains: readonly EvmChainConfig[];
+  readonly hiddenScopes: readonly BalancePrivacyScope[];
 }
 
 interface ManagedTokenRow {
   readonly key: string;
-  readonly record: StoredCustomErc20Definition;
+  readonly record: StoredCustomErc20Definition | undefined;
+  readonly scope: BalancePrivacyScope;
+  readonly hidden: boolean;
+  readonly contractAddress: string;
+  readonly chainId: EvmChainConfig["id"];
+  readonly name: string;
+  readonly symbol: string;
+  readonly detailAvailable: boolean;
   readonly network: string;
   readonly searchTerms: readonly string[];
 }
@@ -77,12 +97,21 @@ export default function ManageLocalTokensScreen() {
     setMessage(undefined);
     try {
       let snapshot: LocalTokenManagementState | undefined;
+      const accountRegistry = await readAccountRegistry(database);
+      const hiddenScopes = accountRegistry.selected
+        ? await listHiddenBalanceAssets(database, accountRegistry.selected.id)
+        : [];
       await database.withExclusiveTransactionAsync(async (transaction) => {
         const records = await listCustomErc20DefinitionsInTransaction(
           transaction,
         );
         const registry = await readEvmChainRegistryInTransaction(transaction);
-        snapshot = { records, chains: registry.chains };
+        snapshot = {
+          accountId: accountRegistry.selected?.id,
+          records,
+          chains: registry.chains,
+          hiddenScopes,
+        };
       });
       if (
         !focused.current ||
@@ -120,16 +149,22 @@ export default function ManageLocalTokensScreen() {
         void load();
       };
       const subscription = AppState.addEventListener("change", onAppState);
-      onAppState(AppState.currentState);
       const unsubscribe = subscribeToChainRegistry(() => {
         if (focused.current && foreground.current) void load();
       });
+      const unsubscribeAccount = subscribeToAccountRegistry(() => {
+        if (focused.current && foreground.current) void load();
+      });
+      // Install authority listeners before the initial sample so a registry
+      // mutation cannot land between the first read and subscription.
+      onAppState(AppState.currentState);
       return () => {
         focused.current = false;
         foreground.current = false;
         generation.current += 1;
         subscription.remove();
         unsubscribe();
+        unsubscribeAccount();
       };
     }, [load]),
   );
@@ -137,7 +172,8 @@ export default function ManageLocalTokensScreen() {
   const rows = useMemo<readonly ManagedTokenRow[]>(
     () =>
       Object.freeze(
-        state?.records.map((record) => {
+        state?.accountId
+          ? state.records.map((record) => {
           const definition = record.observation.definition;
           const chain = state.chains.find(
             (candidate) => candidate.id === definition.chainId,
@@ -148,6 +184,17 @@ export default function ManageLocalTokensScreen() {
           return Object.freeze({
             key: definition.assetId,
             record,
+            scope: revalidateBalancePrivacyScope({
+              accountId: state.accountId,
+              chainId: definition.chainId,
+              assetId: definition.assetId,
+            }),
+            hidden: false,
+            chainId: definition.chainId,
+            contractAddress: definition.contractAddress,
+            name: definition.name,
+            symbol: definition.symbol,
+            detailAvailable: true,
             network,
             searchTerms: Object.freeze([
               definition.name,
@@ -156,21 +203,74 @@ export default function ManageLocalTokensScreen() {
               definition.contractAddress,
             ]),
           });
-        }) ?? [],
+          })
+          : [],
       ),
     [state],
+  );
+  const privacyScopes = useMemo<readonly BalancePrivacyScope[]>(
+    () => (state ? [...state.hiddenScopes, ...rows.map((row) => row.scope)] : []),
+    [rows, state],
+  );
+  const privacy = useBalancePrivacyPresentation(database, privacyScopes);
+  const hiddenRows = useMemo<readonly ManagedTokenRow[]>(
+    () =>
+      Object.freeze(
+        (state?.hiddenScopes ?? [])
+          .filter((scope) => privacy.hiddenAssetIds.has(scope.assetId))
+          .map((scope) => {
+          const record = state?.records.find(
+            (candidate) => candidate.observation.definition.assetId === scope.assetId,
+          );
+          const definition = record?.observation.definition;
+          const chain = state?.chains.find((candidate) => candidate.id === scope.chainId);
+          const contractAddress =
+            definition?.contractAddress ?? scope.assetId.slice(scope.assetId.lastIndexOf(":") + 1);
+          const catalog = definition
+            ? undefined
+            : findReviewedTokenCatalogEntry(scope.chainId, contractAddress);
+          const catalogDefinition = catalog?.definition;
+          const network = chain
+            ? networkPresentationName(chain.id, chain.name)
+            : "Unavailable network";
+          return Object.freeze({
+            key: scope.assetId,
+            record,
+            scope,
+            hidden: true,
+            chainId: scope.chainId,
+            contractAddress,
+            name: definition?.name ?? catalogDefinition?.name ?? "Hidden token",
+            symbol:
+              definition?.symbol ?? catalogDefinition?.symbol ?? "Unknown token",
+            detailAvailable: Boolean(record || catalog),
+            network,
+            searchTerms: Object.freeze([
+              definition?.name ?? catalogDefinition?.name ?? "Hidden token",
+              definition?.symbol ?? catalogDefinition?.symbol ?? "Unknown token",
+              network,
+              contractAddress,
+            ]),
+          });
+          }),
+      ),
+    [privacy.hiddenAssetIds, state],
+  );
+  const addedRows = useMemo(
+    () => rows.filter((row) => !privacy.hiddenAssetIds.has(row.scope.assetId)),
+    [privacy.hiddenAssetIds, rows],
   );
   const filteredRows = useMemo(
     () =>
       filterAssetInventorySections(
-        [Object.freeze({ key: "custom-tokens", data: rows })],
+        [Object.freeze({ key: "custom-tokens", data: [...addedRows, ...hiddenRows] })],
         query,
       )[0]?.data ?? [],
-    [query, rows],
+    [addedRows, hiddenRows, query],
   );
   const resultStatus = assetInventoryResultStatus(
     filteredRows.length,
-    rows.length,
+    addedRows.length + hiddenRows.length,
     query,
     "token",
   );
@@ -180,31 +280,52 @@ export default function ManageLocalTokensScreen() {
   );
 
   const renderRow = useCallback(
-    ({ item }: Readonly<{ item: ManagedTokenRow }>) => {
-      const definition = item.record.observation.definition;
+    ({ item, index }: Readonly<{ item: ManagedTokenRow; index: number }>) => {
+      const startsHidden = item.hidden && !filteredRows[index - 1]?.hidden;
       return (
-        <AssetBalanceRow
-          amount={definition.symbol}
-          chainId={definition.chainId}
-          contractAddress={definition.contractAddress}
-          detail={compactAddress(definition.contractAddress)}
-          name={definition.name}
-          network={item.network}
-          onPress={() =>
-            navigateOnce({
-              pathname: "/assets/[contractAddress]",
-              params: {
-                contractAddress: definition.contractAddress,
-                chainId: definition.chainId,
-              },
-            })
-          }
-          symbol={definition.symbol}
-          unverified
-        />
+        <View>
+          {index === 0 && !item.hidden ? (
+            <Text style={styles.sectionLabel}>Added by you</Text>
+          ) : null}
+          {startsHidden ? <Text style={styles.sectionLabel}>Hidden</Text> : null}
+          <View style={styles.rowGroup}>
+            <AssetBalanceRow
+              amount={item.symbol}
+              chainId={item.chainId}
+              contractAddress={item.contractAddress}
+              detail={compactAddress(item.contractAddress)}
+              name={item.name}
+              network={item.network}
+              {...(item.detailAvailable
+                ? {
+                    onPress: () => {
+                      void navigateOnce({
+                        pathname: "/assets/[contractAddress]",
+                        params: {
+                          contractAddress: item.contractAddress,
+                          chainId: item.chainId,
+                        },
+                      });
+                    },
+                  }
+                : {})}
+              symbol={item.symbol}
+              unverified
+            />
+            {item.hidden ? (
+              <WrenButton
+                busy={privacy.saving}
+                busyLabel="Saving…"
+                label="Show"
+                onPress={() => void privacy.setAssetHidden(item.scope, false)}
+                variant="secondary"
+              />
+            ) : null}
+          </View>
+        </View>
       );
     },
-    [navigateOnce],
+    [filteredRows, navigateOnce, privacy],
   );
 
   return (
@@ -225,8 +346,8 @@ export default function ManageLocalTokensScreen() {
       }
       onBack={goBack}
       scroll={false}
-      subtitle="Tokens you added, including disabled networks."
-      title="Custom tokens"
+      subtitle="Tokens you added and tokens you hid."
+      title="Manage tokens"
     >
       <View style={styles.searchRow}>
         <View style={styles.searchInput}>
@@ -261,6 +382,11 @@ export default function ManageLocalTokensScreen() {
           {resultStatus}
         </Text>
       ) : null}
+      {privacy.error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {privacy.error}
+        </Text>
+      ) : null}
       <FlatList
         contentContainerStyle={styles.listContent}
         data={filteredRows}
@@ -281,7 +407,7 @@ export default function ManageLocalTokensScreen() {
               onAction={() => void load()}
               title="Tokens unavailable"
             />
-          ) : rows.length === 0 ? (
+          ) : addedRows.length + hiddenRows.length === 0 ? (
             <WrenEmptyState
               action={
                 <WrenButton
@@ -292,8 +418,8 @@ export default function ManageLocalTokensScreen() {
               }
               expanded
               image={emptyTokensImage}
-              message="Add a contract to keep its token available in Wren."
-              title="No custom tokens"
+              message="Tokens you add or hide appear here."
+              title="No tokens to manage"
             />
           ) : (
             <WrenStateView
@@ -304,11 +430,12 @@ export default function ManageLocalTokensScreen() {
           )
         }
         ListFooterComponent={
-          rows.length > 0 ? (
-            <Text style={styles.footnote}>
-              Token labels are reported by their contracts through your
-              configured RPC.
-            </Text>
+          addedRows.length + hiddenRows.length > 0 ? (
+            <View style={styles.footer}>
+              <Text style={styles.footnote}>
+                Token labels are reported by their contracts through your configured RPC.
+              </Text>
+            </View>
           ) : null
         }
         renderItem={renderRow}
@@ -352,6 +479,7 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiSemibold,
   },
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
+  error: { ...wrenTextStyles.small, color: wrenColors.danger },
   list: { flex: 1 },
   listContent: { flexGrow: 1, paddingBottom: wrenSpace[12] },
   footnote: {
@@ -359,6 +487,13 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
     marginTop: wrenSpace[6],
   },
+  footer: { gap: wrenSpace[2], marginTop: wrenSpace[6] },
+  sectionLabel: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+    marginTop: wrenSpace[5],
+  },
+  rowGroup: { gap: wrenSpace[2] },
   emptyAction: { minWidth: 128 },
   pressed: { opacity: 0.62 },
   disabled: { opacity: 0.42 },

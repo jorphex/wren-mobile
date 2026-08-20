@@ -53,6 +53,10 @@ import {
 import { useNativeBalance } from "../../src/application/useNativeBalance";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { AssetMark } from "../../src/components/assets/AssetMark";
+import {
+  MASKED_BALANCE_VALUE,
+  useBalancePrivacyPresentation,
+} from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenCameraScanner } from "../../src/components/WrenCameraScanner";
@@ -100,6 +104,7 @@ import {
 } from "../../src/design/wren";
 
 type Stage = "new" | "review" | "evidence" | "outcome";
+const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 
 interface SendMessage {
   readonly text: string;
@@ -248,6 +253,10 @@ export default function SendScreen() {
   );
   const stageHeading = useRef<Text>(null);
   const vault = useVaultLifecycle(database);
+  const privacy = useBalancePrivacyPresentation(
+    database,
+    NO_BALANCE_PRIVACY_SCOPES,
+  );
   const ensController = useMemo(() => createEnsResolutionController(), []);
 
   const routeAsset = useMemo(() => {
@@ -1183,6 +1192,7 @@ export default function SendScreen() {
           ) : null}
           {stage === "new" ? (
             <NewTransfer
+              amountsHidden={privacy.accountValuesHidden}
               amountBaseUnits={amountBaseUnits}
               amountDecimal={amountDecimal}
               amountExceedsBalance={amountExceedsBalance}
@@ -1203,7 +1213,8 @@ export default function SendScreen() {
                 Boolean(selectedSigner) &&
                 Boolean(resolvedRecipient) &&
                 recipientStatus === "resolved" &&
-                loading === undefined
+                loading === undefined &&
+                !privacy.accountValuesHidden
               }
               chain={publicState.chain}
               contact={selectedContact}
@@ -1219,6 +1230,7 @@ export default function SendScreen() {
               manualRecipientProvenance={manualRecipientProvenance}
               scannedFormat={scannedFormat}
               maxQuote={maxQuote}
+              maxPrivacyHidden={privacy.accountValuesHidden}
               onAmountChange={(value) => {
                 cancelRequests();
                 clearMaxAmount();
@@ -1258,6 +1270,7 @@ export default function SendScreen() {
             />
           ) : stage === "review" && review ? (
             <ReviewTransfer
+              amountsHidden={privacy.accountValuesHidden}
               loading={loading === "preflight"}
               onBack={backToNew}
               onFinalCheck={() => void buildPreflight()}
@@ -1267,6 +1280,7 @@ export default function SendScreen() {
             />
           ) : stage === "evidence" && preflight ? (
             <FinalCheck
+              amountsHidden={privacy.accountValuesHidden}
               canExecute={
                 vault.phase === "ready" &&
                 vault.status.canSign &&
@@ -1391,6 +1405,7 @@ function Header({
 const NewTransfer = forwardRef<
   Text,
   {
+    readonly amountsHidden: boolean;
     readonly amountBaseUnits: bigint | undefined;
     readonly amountDecimal: string;
     readonly amountExceedsBalance: boolean;
@@ -1408,6 +1423,7 @@ const NewTransfer = forwardRef<
     readonly manualRecipientProvenance: ManualRecipientProvenance;
     readonly scannedFormat: ParsedAddressQr["format"] | undefined;
     readonly maxQuote: NativeMaxQuote | undefined;
+    readonly maxPrivacyHidden: boolean;
     readonly onAmountChange: (value: string) => void;
     readonly onClearRecipient: () => void;
     readonly onCopyRecipient: () => void;
@@ -1677,7 +1693,8 @@ const NewTransfer = forwardRef<
           value={props.amountDecimal}
         />
         <Text accessibilityLiveRegion="polite" style={styles.hint}>
-          Available: {props.balanceText}
+          Available:{" "}
+          {props.amountsHidden ? MASKED_BALANCE_VALUE : props.balanceText}
         </Text>
         <WrenButton
           busy={props.usingMax}
@@ -1692,10 +1709,17 @@ const NewTransfer = forwardRef<
           accessibilityLiveRegion={props.maxQuote ? "polite" : undefined}
           style={styles.hint}
         >
-          {props.maxQuote
-            ? `Max reserves a worst-case network fee of ${amountText(props.maxQuote.evidence.maximumFee, props.chain.nativeCurrency)}. A remainder may stay if the actual fee is lower. Quote expires ${dateText(props.maxQuote.evidence.expiresAtMs)}.`
-            : "Max reserves the worst-case network fee. A remainder may stay if the actual fee is lower. The quote expires before final check."}
+          {props.maxPrivacyHidden
+            ? "Max details are hidden while balances are hidden."
+            : props.maxQuote
+              ? `Max reserves a worst-case network fee of ${amountText(props.maxQuote.evidence.maximumFee, props.chain.nativeCurrency)}. A remainder may stay if the actual fee is lower. Quote expires ${dateText(props.maxQuote.evidence.expiresAtMs)}.`
+              : "Max reserves the worst-case network fee. A remainder may stay if the actual fee is lower. The quote expires before final check."}
         </Text>
+        {props.maxPrivacyHidden ? (
+          <Text accessibilityLiveRegion="polite" style={styles.hint}>
+            Show balances to use Max.
+          </Text>
+        ) : null}
         {amountTouched &&
         props.amountBaseUnits !== undefined &&
         props.amountBaseUnits === 0n ? (
@@ -1719,6 +1743,7 @@ const NewTransfer = forwardRef<
               Balance is unavailable, so review cannot continue.
             </Text>
             <Pressable
+              accessibilityLabel="Refresh balance"
               accessibilityRole="button"
               onPress={props.onRefreshBalance}
               style={styles.inlineButton}
@@ -1972,6 +1997,7 @@ function AddressScanSheet({
 const ReviewTransfer = forwardRef<
   Text,
   {
+    readonly amountsHidden: boolean;
     readonly loading: boolean;
     readonly onBack: () => void;
     readonly onFinalCheck: () => void;
@@ -1979,7 +2005,7 @@ const ReviewTransfer = forwardRef<
     readonly review: NativeSendReview;
   }
 >(function ReviewTransfer(
-  { loading, onBack, onFinalCheck, recipientProvenance, review },
+  { amountsHidden, loading, onBack, onFinalCheck, recipientProvenance, review },
   headingRef,
 ) {
   return (
@@ -2009,11 +2035,14 @@ const ReviewTransfer = forwardRef<
       </Field>
       <Field label="Amount">
         <Text style={styles.value}>
-          {review.amount.decimal} {review.chain.currency.symbol}
+          {amountsHidden ? MASKED_BALANCE_VALUE : review.amount.decimal}{" "}
+          {review.chain.currency.symbol}
         </Text>
         <Text style={styles.hint}>
           Balance before fees:{" "}
-          {amountText(review.balance.baseUnits, review.chain.currency)}
+          {amountsHidden
+            ? MASKED_BALANCE_VALUE
+            : amountText(review.balance.baseUnits, review.chain.currency)}
         </Text>
       </Field>
       <Text style={styles.warning}>
@@ -2039,6 +2068,7 @@ const ReviewTransfer = forwardRef<
 const FinalCheck = forwardRef<
   Text,
   {
+    readonly amountsHidden: boolean;
     readonly canExecute: boolean;
     readonly evidenceStale: boolean;
     readonly executing: boolean;
@@ -2053,6 +2083,7 @@ const FinalCheck = forwardRef<
   }
 >(function FinalCheck(
   {
+    amountsHidden,
     canExecute,
     evidenceStale,
     executing,
@@ -2120,26 +2151,34 @@ const FinalCheck = forwardRef<
       </Field>
       <Field label="Amount">
         <Text style={styles.value}>
-          {amountText(preflight.amount.baseUnits, preflight.chain.currency)}
+          {amountsHidden
+            ? MASKED_BALANCE_VALUE
+            : amountText(preflight.amount.baseUnits, preflight.chain.currency)}
         </Text>
       </Field>
       <Field label="Maximum network fee">
         <Text style={pricedValueStyle}>
-          {amountText(preflight.maximumFee, preflight.chain.currency)}
+          {amountsHidden
+            ? MASKED_BALANCE_VALUE
+            : amountText(preflight.maximumFee, preflight.chain.currency)}
         </Text>
         {evidenceStale ? (
           <Text style={styles.hint}>Last checked: {checkedAt}</Text>
         ) : null}
       </Field>
       <Field label="Maximum total">
-        <Text style={pricedValueStyle}>{totalText}</Text>
+        <Text style={pricedValueStyle}>
+          {amountsHidden ? MASKED_BALANCE_VALUE : totalText}
+        </Text>
         {evidenceStale ? (
           <Text style={styles.hint}>Last checked: {checkedAt}</Text>
         ) : null}
       </Field>
       <Field label="Balance after maximum total">
         <Text style={pricedValueStyle}>
-          {amountText(preflight.remainingBalance, preflight.chain.currency)}
+          {amountsHidden
+            ? MASKED_BALANCE_VALUE
+            : amountText(preflight.remainingBalance, preflight.chain.currency)}
         </Text>
         {evidenceStale ? (
           <Text style={styles.hint}>Last checked: {checkedAt}</Text>

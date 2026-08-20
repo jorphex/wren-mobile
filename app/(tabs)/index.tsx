@@ -62,6 +62,7 @@ import {
 } from "../../src/application/assetPricePresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
 import type { Eip155ChainId } from "../../src/domain/chain";
+import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 import { createReceivePaymentUri } from "../../src/domain/receiveEip681";
 import { supportedSessionMethods } from "../../src/domain/walletConnect";
 import { WrenBackground } from "../../src/components/WrenBackground";
@@ -73,6 +74,7 @@ import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenQrCode } from "../../src/components/WrenQrCode";
 import { AssetMark } from "../../src/components/assets/AssetMark";
+import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WalletConnectQrScanner } from "../../src/components/walletConnect";
 import {
   wrenColors,
@@ -80,6 +82,7 @@ import {
   wrenRadii,
   wrenShadows,
   wrenSpace,
+  wrenTextStyles,
   useWrenReducedMotion,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
@@ -222,7 +225,6 @@ export default function HomeScreen() {
   const [backupInProgress, setBackupInProgress] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
-  const [balancesVisible, setBalancesVisible] = useState(true);
   const [copyFeedback, setCopyFeedback] = useState<
     "address" | "payment-uri" | undefined
   >();
@@ -565,6 +567,22 @@ export default function HomeScreen() {
       ? visiblePortfolio.nativeBalance.snapshot.balance
       : undefined;
   const visibleTokens = visiblePortfolio?.tokens ?? EMPTY_PORTFOLIO_TOKENS;
+  const privacyScopes = useMemo<readonly BalancePrivacyScope[]>(
+    () =>
+      activeAccount
+        ? visibleTokens.map((token) => {
+            const definition = assetPortfolioTokenDefinition(token);
+            return Object.freeze({
+              accountId: activeAccount.id,
+              chainId: definition.chainId,
+              assetId: definition.assetId as BalancePrivacyScope["assetId"],
+            });
+          })
+        : [],
+    [activeAccount, visibleTokens],
+  );
+  const privacy = useBalancePrivacyPresentation(database, privacyScopes);
+  const balancesVisible = !privacy.accountValuesHidden;
   const assetPortfolioPrices = useAssetPortfolioPrices(
     database,
     visiblePortfolio,
@@ -686,8 +704,12 @@ export default function HomeScreen() {
       kind: "native",
       totalUsdMicros: nativePricePresentation?.totalUsdMicros,
     };
-    const tokenItems: WalletAssetInventoryItem[] = visibleTokens.map(
-      (token) => {
+    const tokenItems: WalletAssetInventoryItem[] = visibleTokens
+      .filter((token) => {
+        const definition = assetPortfolioTokenDefinition(token);
+        return !privacy.hiddenAssetIds.has(definition.assetId);
+      })
+      .map((token) => {
         const definition = assetPortfolioTokenDefinition(token);
         return {
           assetId: definition.assetId,
@@ -701,8 +723,7 @@ export default function HomeScreen() {
           totalUsdMicros: tokenPricePresentations.get(definition.assetId)
             ?.totalUsdMicros,
         };
-      },
-    );
+      });
     return [nativeItem, ...tokenItems].sort(compareWalletAssetInventory);
   }, [
     activeAccount,
@@ -711,6 +732,7 @@ export default function HomeScreen() {
     nativePricePresentation,
     tokenPricePresentations,
     visibleTokens,
+    privacy.hiddenAssetIds,
   ]);
   const walletAssetPreview = walletAssetInventory.slice(
     0,
@@ -729,6 +751,11 @@ export default function HomeScreen() {
     }
     for (const token of visibleTokens) {
       const { balance } = token;
+      if (
+        privacy.hiddenAssetIds.has(assetPortfolioTokenDefinition(token).assetId)
+      ) {
+        continue;
+      }
       if (balance.phase !== "ready") return undefined;
       if (balance.snapshot.baseUnits === 0n) continue;
       const presentation = tokenPricePresentations.get(
@@ -744,6 +771,7 @@ export default function HomeScreen() {
     nativePricePresentation,
     tokenPricePresentations,
     visibleTokens,
+    privacy.hiddenAssetIds,
   ]);
   const nativeTotalText =
     portfolioTotalUsdMicros === 0n
@@ -1030,7 +1058,7 @@ export default function HomeScreen() {
                       accessibilityLiveRegion="polite"
                       style={styles.cachedEvidence}
                     >
-                      Last known balance · refreshing
+                      Showing last known balances while Wren refreshes.
                     </Text>
                   ) : null}
                 </View>
@@ -1193,8 +1221,12 @@ export default function HomeScreen() {
                         balancesVisible ? "Hide balances" : "Show balances"
                       }
                       accessibilityRole="button"
+                      accessibilityState={{ disabled: privacy.saving }}
+                      disabled={privacy.saving}
                       hitSlop={12}
-                      onPress={() => setBalancesVisible((visible) => !visible)}
+                      onPress={() =>
+                        void privacy.setGlobalHidden(balancesVisible)
+                      }
                       style={({ pressed }) => [
                         styles.visibilityButton,
                         pressed && styles.rowPressed,
@@ -1207,6 +1239,11 @@ export default function HomeScreen() {
                       />
                     </Pressable>
                   </View>
+                  {privacy.error ? (
+                    <Text accessibilityRole="alert" style={styles.walletError}>
+                      {privacy.error}
+                    </Text>
+                  ) : null}
                   <Pressable
                     accessibilityHint="Switch between US dollars and Ether"
                     accessibilityLabel={
@@ -2126,7 +2163,7 @@ function WalletAssetPreviewRow({
     symbol,
     `on ${network}`,
     hidden
-      ? "balance and price hidden"
+      ? `account balance, change, and holding value hidden; unit price ${unitPrice}`
       : error
         ? "balance unavailable"
         : amount,
@@ -2189,7 +2226,7 @@ function WalletAssetPreviewRow({
         ]}
       >
         <Text style={styles.assetQuoteText}>
-          {hidden ? "$••••" : unitPrice}{" "}
+          {unitPrice}{" "}
           <Text
             style={[
               styles.assetQuoteChange,
@@ -2459,6 +2496,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     textAlign: "center",
   },
+  walletError: { ...wrenTextStyles.small, color: wrenColors.danger },
   cachedEvidence: {
     color: wrenColors.warning,
     fontFamily: wrenFonts.uiRegular,

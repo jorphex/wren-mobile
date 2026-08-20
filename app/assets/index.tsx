@@ -29,6 +29,7 @@ import {
 } from "../../src/application/assetPortfolio";
 import {
   ASSET_INVENTORY_SEARCH_MAX_LENGTH,
+  assetInventoryResultStatus,
   filterAssetInventorySections,
   sortAssetInventoryRows,
 } from "../../src/application/assetInventoryPresentation";
@@ -39,7 +40,10 @@ import {
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
-import { useAssetPortfolio } from "../../src/application/useAssetPortfolio";
+import {
+  assetPortfolioCachedEvidenceKind,
+  useAssetPortfolio,
+} from "../../src/application/useAssetPortfolio";
 import { useAssetPortfolioPrices } from "../../src/application/useAssetPortfolioPrices";
 import { useChainRegistry } from "../../src/application/useChainRegistry";
 import { useEnabledAssetPortfolioPrices } from "../../src/application/useEnabledAssetPortfolioPrices";
@@ -49,6 +53,7 @@ import {
   type AssetBalanceQuote,
 } from "../../src/components/assets/AssetBalanceRow";
 import { AssetSectionLabel } from "../../src/components/assets/AssetFacts";
+import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
@@ -69,6 +74,7 @@ import {
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
 import type { EvmChainConfig } from "../../src/domain/chain";
+import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 
 const emptyBalancesImage =
   require("../../assets/ui/wren-empty-balances-v2.png") as number;
@@ -123,7 +129,7 @@ export default function AssetsScreen() {
   const assets = useAssetPortfolio(database, scope === "home");
   const allAssets = useEnabledAssetPortfolios(database, scope === "all");
   const allPortfolio =
-    allAssets.phase === "ready" ? allAssets.portfolio : undefined;
+    "portfolio" in allAssets ? allAssets.portfolio : undefined;
   const allPrices = useEnabledAssetPortfolioPrices(
     allPortfolio?.account ? allPortfolio.chains : undefined,
     scope === "all",
@@ -133,6 +139,12 @@ export default function AssetsScreen() {
     database,
     portfolio?.account ? portfolio : undefined,
     scope === "home",
+  );
+  const cachedEvidenceKind = assetPortfolioCachedEvidenceKind(
+    assets.phase === "ready" ? assets.cached : false,
+    (prices.phase === "ready" || prices.phase === "loading")
+      ? prices.cached
+      : false,
   );
   const priceSnapshot =
     prices.phase === "ready" || prices.phase === "loading"
@@ -444,9 +456,9 @@ export default function AssetsScreen() {
   }, [assets, networkName, quoteFor]);
 
   const allRows = useMemo<readonly AssetInventoryRow[]>(() => {
-    if (allAssets.phase !== "ready" || !allAssets.portfolio.account) return [];
+    if (!allPortfolio?.account) return [];
     return sortAssetInventoryRows(
-      allAssets.portfolio.chains.flatMap((chainPortfolio) => {
+      allPortfolio.chains.flatMap((chainPortfolio) => {
         const chain = chainPortfolio.chain;
         const network = networkPresentationName(chain.id, chain.name);
         const entries =
@@ -538,27 +550,56 @@ export default function AssetsScreen() {
         return rows;
       }),
     );
-  }, [allAssets, allPricesByChain, requestedAllPriceAssetIds]);
+  }, [allPortfolio, allPricesByChain, requestedAllPriceAssetIds]);
 
   const inventoryRows = scope === "all" ? allRows : homeRows;
+  const privacyScopes = useMemo<readonly BalancePrivacyScope[]>(
+    () =>
+      visibleAccount
+        ? inventoryRows.flatMap((row) =>
+            row.native
+              ? []
+              : [
+                  Object.freeze({
+                    accountId: visibleAccount.id,
+                    chainId: row.chainId as BalancePrivacyScope["chainId"],
+                    assetId: row.key as BalancePrivacyScope["assetId"],
+                  }),
+                ],
+          )
+        : [],
+    [inventoryRows, visibleAccount],
+  );
+  const privacy = useBalancePrivacyPresentation(database, privacyScopes);
+  const visibleInventoryRows = useMemo(
+    () =>
+      inventoryRows.filter(
+        (row) => row.native || !privacy.hiddenAssetIds.has(row.key),
+      ),
+    [inventoryRows, privacy.hiddenAssetIds],
+  );
   const filteredRows = useMemo(
     () =>
       filterAssetInventorySections(
-        [Object.freeze({ key: "assets", data: inventoryRows })],
+        [Object.freeze({ key: "assets", data: visibleInventoryRows })],
         query,
       )[0]?.data ?? [],
-    [inventoryRows, query],
+    [query, visibleInventoryRows],
+  );
+  const resultStatus = assetInventoryResultStatus(
+    filteredRows.length,
+    visibleInventoryRows.length,
+    query,
   );
   const balancesUnavailable =
     scope === "all"
-      ? allAssets.phase === "ready" &&
-        allAssets.portfolio.chains.some(
+      ? (allPortfolio?.chains.some(
           (chainPortfolio) =>
             chainPortfolio.nativeBalance.phase !== "ready" ||
             chainPortfolio.tokens.some(
               ({ balance }) => balance.phase !== "ready",
             ),
-        )
+        ) ?? false)
       : assets.phase === "ready" &&
         (assets.portfolio.nativeBalance.phase !== "ready" ||
           assets.portfolio.tokens.some(
@@ -566,7 +607,7 @@ export default function AssetsScreen() {
           ));
   const inventoryLoaded =
     scope === "all"
-      ? allAssets.phase === "ready"
+      ? Boolean(allPortfolio)
       : assets.phase === "ready";
   const addToken = useCallback(
     () => void navigateOnce("/assets/add"),
@@ -602,21 +643,22 @@ export default function AssetsScreen() {
           : {})}
         quote={item.quote}
         symbol={item.symbol}
+        masked={privacy.accountValuesHidden}
         unverified={item.unverified}
       />
     ),
-    [navigateOnce, scope],
+    [navigateOnce, privacy.accountValuesHidden, scope],
   );
 
   const listEmptyComponent =
     scope === "all" ? (
-      allAssets.phase === "loading" ? (
+      allAssets.phase === "loading" && !allPortfolio ? (
         <WrenStateView
           kind="loading"
           message="Reading enabled networks without changing Home."
           title="Reading all networks…"
         />
-      ) : allAssets.phase === "error" ? (
+      ) : allAssets.phase === "error" && !allPortfolio ? (
         <WrenStateView
           actionLabel="Try again"
           kind="error"
@@ -624,7 +666,7 @@ export default function AssetsScreen() {
           onAction={allAssets.refresh}
           title="All networks unavailable"
         />
-      ) : !allAssets.portfolio.account ? (
+      ) : !allPortfolio?.account ? (
         <WrenEmptyState
           action={<WrenButton label="Add account" onPress={openAccounts} />}
           image={emptyBalancesImage}
@@ -679,7 +721,7 @@ export default function AssetsScreen() {
       headerAction={
         <Pressable
           accessibilityHint={
-            scope === "all" ? "Adds a token on the Home network" : undefined
+            "Choose an enabled network before checking a token"
           }
           accessibilityLabel="Add token"
           accessibilityRole="button"
@@ -712,7 +754,8 @@ export default function AssetsScreen() {
               assets.phase === "ready" &&
               assets.portfolio.tokens.length === 0 ? (
                 <Text style={styles.emptyNote}>
-                  No token balances found on this network.
+                  No tokens yet. Tokens appear here after Wren checks this
+                  network.
                 </Text>
               ) : null}
               {balancesUnavailable ? (
@@ -720,12 +763,23 @@ export default function AssetsScreen() {
                   Some balances are unavailable.
                 </Text>
               ) : null}
-              {scope === "home" &&
-              ((assets.phase === "ready" && assets.cached) ||
-                ((prices.phase === "ready" || prices.phase === "loading") &&
-                  prices.cached)) ? (
+              {scope === "home" && cachedEvidenceKind !== "none" ? (
                 <Text style={styles.cachedNote}>
-                  Showing last known balances while Wren refreshes.
+                  {cachedEvidenceKind === "balances"
+                    ? "Showing last known balances while Wren refreshes."
+                    : cachedEvidenceKind === "prices"
+                      ? "Showing last known prices while Wren refreshes."
+                      : "Showing last known data while Wren refreshes."}
+                </Text>
+              ) : null}
+              {scope === "all" && allAssets.phase === "loading" ? (
+                <Text accessibilityLiveRegion="polite" style={styles.cachedNote}>
+                  Refreshing…
+                </Text>
+              ) : null}
+              {scope === "all" && allAssets.phase === "error" ? (
+                <Text accessibilityRole="alert" style={styles.balanceUnavailable}>
+                  Couldn’t refresh. Balances may be out of date.
                 </Text>
               ) : null}
               <Text style={styles.footnote}>
@@ -845,6 +899,11 @@ export default function AssetsScreen() {
                 <Text style={styles.clearActionText}>Clear</Text>
               </Pressable>
             </View>
+            {inventoryLoaded ? (
+              <Text accessibilityLiveRegion="polite" style={styles.resultStatus}>
+                {resultStatus}
+              </Text>
+            ) : null}
             <View style={styles.sectionHeader}>
               <AssetSectionLabel>Balances</AssetSectionLabel>
               <Pressable
@@ -1220,6 +1279,7 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.warning,
   },
+  resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   searchRow: {
     alignItems: "flex-end",
     flexDirection: "row",

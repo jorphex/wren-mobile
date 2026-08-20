@@ -181,6 +181,13 @@ foreground read runs. Account, chain, or RPC authority changes synchronously wit
 send, review, signing, or broadcast path accepts cached balance or price evidence. An unavailable or
 malformed RPC response is never represented as a zero balance.
 
+Schema v16 adds presentation-only balance privacy: one app-wide visible/hidden preference and at
+most 500 exact selected-account, chain, and ERC-20 hide scopes. Until that preference is validated,
+account-derived values stay masked. Native assets cannot be hidden; hidden ERC-20s remain
+recoverable from Manage Tokens even after a custom definition is removed. Removing a custom token
+purges only its exact cached balance and price observations. Privacy and hide state never alter
+on-chain assets, balance evidence, transaction admission, or signing authority.
+
 Wallet may separately request DefiLlama's fixed built-in native identifier plus exact locally
 admitted token identifiers for current and 24-hour historical USD observations. Only ERC-20s with a
 proven nonzero balance are included alongside the adapter's fixed native identifier. Each strict
@@ -306,13 +313,19 @@ endpoint configuration. Schema v8 stores at most 1,000 such accepted definitions
 corruption checks, retains them while a chain is disabled, and cascades them only when a custom chain
 is deleted. Add-token review observes standard metadata without sending an account, labels it
 local-unverified, and admits only its retained single-use capability. Management includes disabled
-network records so stale tokens remain removable. Separately, a small revisioned Wren catalog checks
-four reviewed Ethereum candidates (USDC, USDT, DAI, and WBTC) only through the configured RPC; only
-an exact nonzero anchored `balanceOf` result enters the displayed portfolio, and a locally added
-definition wins any identity collision. This is bounded catalog discovery, not arbitrary-token
-discovery: there is no indexer, transfer-log scan, remote inventory, or background scan. Wallet may
-quote only the resulting proven-nonzero inventory through the account-free DefiLlama boundary;
-quote evidence never promotes a token into inventory.
+network records so stale tokens remain removable. Separately, a generated revisioned Wren catalog
+contains 25 explicitly allowlisted Ethereum candidates derived from one commit-pinned, license- and
+SHA-256-verified normalized Uniswap token-list artifact. Runtime policy permits at most 25 entries
+per chain, 120 total, and six chains, although only Ethereum Mainnet is currently admitted because
+it is the only chain with an independently code-hash-pinned Multicall3 deployment. One configured-RPC
+read session checks that runtime code, one canonical anchor, and sequential batches of at most 24
+calls under 48 KiB calldata, 64 KiB response, and a 30-second deadline. The portfolio reads at most
+32 token candidates per chain, prioritizes custom definitions, retains unqueried custom rows as
+unavailable, and displays catalog entries only after an exact nonzero `balanceOf` result. This is
+bounded catalog discovery, not arbitrary-token discovery: there is no indexer, transfer-log scan,
+remote inventory, runtime catalog update, artwork fetch, or background scan. Wallet may quote only
+the resulting proven-nonzero inventory through the account-free DefiLlama boundary; quote evidence
+never promotes a token into inventory.
 
 Earn begins with local policy rather than remote discovery. The complete curated desktop catalog-v2
 semantics are descriptor-snapshotted, validated, and pinned by an independent golden digest. A
@@ -444,6 +457,7 @@ retried; SQLite/native restart tests prove that interruption cannot restore sign
 | Seed-backup verification marker                       | Native protected storage   | Public ID-bound marker; native write path only      |
 | Plaintext seed/private key                            | Native transient memory    | Never persisted; clear after use or lock            |
 | RPC and simulation evidence                           | Bounded public persistence | Presentation evidence only; never signing authority |
+| Balance privacy and ERC-20 hide preferences           | SQLite                     | Presentation only; exact bounded public scopes      |
 | Signed transaction outbox                             | SQLite                     | Profile-bound public bytes; persist before submit   |
 | Submitted outbound-target memory                      | SQLite                     | Domain-separated address hashes only; risk context  |
 

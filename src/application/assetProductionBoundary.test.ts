@@ -21,7 +21,7 @@ describe("Assets production boundary", () => {
     assert.match(add, /WrenEvidenceText/);
     assert.match(detail, /WrenScreen/);
     assert.match(manage, /listCustomErc20Definitions/);
-    assert.match(manage, /disabled networks/);
+    assert.match(manage, /· disabled/);
     assert.match(index, /RefreshControl/);
     assert.match(index, /networkPresentationName/);
     assert.doesNotMatch(index, /Block \$\{/u);
@@ -181,11 +181,11 @@ describe("Assets production boundary", () => {
   test("flattens All-network evidence into one value-ranked ledger", () => {
     const index = source("../../app/assets/index.tsx");
 
-    assert.match(index, /allAssets\.portfolio\.chains\.flatMap/u);
+    assert.match(index, /allPortfolio\.chains\.flatMap/u);
     assert.match(index, /allPricesByChain\.get\(chain\.id\)/u);
     assert.match(
       index,
-      /return sortAssetInventoryRows\(\s*allAssets\.portfolio\.chains\.flatMap/u,
+      /return sortAssetInventoryRows\(\s*allPortfolio\.chains\.flatMap/u,
     );
     assert.match(
       index,
@@ -244,7 +244,8 @@ describe("Assets production boundary", () => {
       assert.match(route, /minWidth: 48/u);
     }
     assert.match(index, /placeholder="Name or symbol"/u);
-    assert.doesNotMatch(index, /assetInventoryResultStatus|resultStatus/u);
+    assert.match(index, /assetInventoryResultStatus/u);
+    assert.match(index, /\{resultStatus\}/u);
     assert.match(manage, /placeholder="Name, symbol, network, or contract"/u);
     assert.match(manage, /query,[\s\S]*"token"/u);
     assert.match(manage, /withExclusiveTransactionAsync/u);
@@ -286,5 +287,7 @@ describe("Assets production boundary", () => {
     assert.match(add, /autoCapitalize="none"/);
     assert.match(add, /maxLength=\{42\}/);
     assert.match(add, /Contract-reported token/);
+    assert.match(add, /useSingleNavigation/u);
+    assert.match(add, /navigateOnce\("\/networks"\)/u);
   });
 });
