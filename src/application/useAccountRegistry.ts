@@ -30,9 +30,9 @@ export function useAccountRegistry(database: SQLiteDatabase, active = true) {
   const generation = useRef(0);
   const focused = useRef(false);
 
-  const withdraw = useCallback(() => {
+  const cancel = useCallback((withdraw: boolean) => {
     generation.current += 1;
-    setState({ phase: "loading" });
+    if (withdraw) setState({ phase: "loading" });
   }, []);
 
   const load = useCallback(async () => {
@@ -41,7 +41,9 @@ export function useAccountRegistry(database: SQLiteDatabase, active = true) {
       setState({ phase: "loading" });
       return;
     }
-    setState({ phase: "loading" });
+    setState((current) =>
+      current.phase === "ready" ? current : { phase: "loading" },
+    );
     try {
       const snapshot = await readAccountRegistry(database);
       if (
@@ -71,21 +73,21 @@ export function useAccountRegistry(database: SQLiteDatabase, active = true) {
     useCallback(() => {
       focused.current = true;
       const accountUnsubscribe = subscribeToAccountRegistry(() => {
-        withdraw();
+        cancel(true);
         void load();
       });
       const appState = AppState.addEventListener("change", (nextState) => {
         if (nextState === "active") void load();
-        else withdraw();
+        else cancel(false);
       });
       void load();
       return () => {
         focused.current = false;
         accountUnsubscribe();
         appState.remove();
-        withdraw();
+        cancel(false);
       };
-    }, [load, withdraw]),
+    }, [cancel, load]),
   );
 
   return state;
