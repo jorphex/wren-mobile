@@ -39,6 +39,11 @@ documented physical-device qualification, so a release build still cannot store 
 A strict EIP-712 V4 path binds exact JSON bytes to canonical signed and safe display trees and
 journals bounded WalletConnect requests; its independent method remains unadvertised while its gate
 is false.
+Send also accepts strict address-only QR input, resolves ENS through enabled configured Ethereum
+mainnet RPC with fresh same-address checks, and derives a short-lived native Max from conservative
+fee evidence. The exact ERC-20 transfer profile, Rust/FFI analyzer, and durable outbox discriminator
+are present, but its JavaScript and platform launchers remain independently false-gated and its
+native signing integration is intentionally not enable-ready.
 
 The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node and npm are
 exact-pinned; application versions are lockfile-resolved within Expo-compatible ranges. A local Swift/Kotlin vault module is linked but

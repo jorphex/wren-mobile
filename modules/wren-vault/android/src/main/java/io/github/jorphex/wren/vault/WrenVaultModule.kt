@@ -516,6 +516,27 @@ class WrenVaultModule : Module() {
         }
       }
     }.runOnQueue(Queues.MAIN)
+    AsyncFunction("presentErc20TransferSigningFlowAsync") {
+        _: Map<String, Any?>,
+        promise: Promise,
+      ->
+      // Independent literal-false gate. It precedes parsing, review, outbox, auth, and signing.
+      if (AndroidErc20TransferLaunchGate.rejectsBeforeParse()) {
+        promise.reject(
+          "E_ERC20_TRANSFER_UNAVAILABLE",
+          "Token transfer signing is unavailable in this build.",
+          null,
+        )
+      } else {
+        // Do not create a parser/controller/auth path merely by changing the gate. The exact
+        // production launcher must be installed atomically with its review UI and coordinator.
+        promise.reject(
+          "E_ERC20_TRANSFER_UNAVAILABLE",
+          "ERC-20 transfer signing has no enabled native launcher.",
+          null,
+        )
+      }
+    }.runOnQueue(Queues.MAIN)
   }
 
   private companion object {

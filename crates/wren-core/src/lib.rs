@@ -18,6 +18,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 mod contract_call;
 mod eip712;
+mod erc20_transfer;
 mod native_transfer;
 mod vault;
 
@@ -30,6 +31,13 @@ pub use contract_call::{
     MAX_CONTRACT_CALL_FEE_PER_GAS, MAX_CONTRACT_CALL_GAS_LIMIT, MAX_CONTRACT_CALL_NONCE,
     MAX_CONTRACT_CALL_SIGNED_LENGTH, MAX_CONTRACT_CALL_UNSIGNED_LENGTH, analyze_contract_call,
     finalize_contract_call,
+};
+
+pub use erc20_transfer::{
+    ERC20_TRANSFER_REVIEW_SCHEMA_VERSION, Erc20TransferAdmission, Erc20TransferAnalysis,
+    Erc20TransferError, FinalizedErc20Transfer, MAX_ERC20_TRANSFER_FEE_PER_GAS,
+    MAX_ERC20_TRANSFER_GAS_LIMIT, MAX_ERC20_TRANSFER_SIGNED_LENGTH,
+    MAX_ERC20_TRANSFER_UNSIGNED_LENGTH, analyze_erc20_transfer, finalize_erc20_transfer,
 };
 
 pub use eip712::{
@@ -74,6 +82,12 @@ pub fn personal_sign_digest(message: &[u8]) -> [u8; 32] {
 pub struct EvmAddress([u8; 20]);
 
 impl EvmAddress {
+    /// Construct a public EVM address from exactly 20 caller-owned bytes.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 20]) -> Self {
+        Self(bytes)
+    }
+
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 20] {
         &self.0

@@ -9,12 +9,15 @@ export const NATIVE_TRANSFER_TRANSACTION_PROFILE =
   "native-transfer-type2-v1" as const;
 export const CONTRACT_CALL_TRANSACTION_PROFILE =
   "single-contract-call-type2-v1" as const;
+export const ERC20_TRANSFER_TRANSACTION_PROFILE =
+  "erc20-transfer-type2-v1" as const;
 /** New reviews trim the oldest safe terminal rows toward this bounded total. */
 export const TRANSACTION_OPERATION_RETENTION_TARGET = 900;
 
 export type TransactionOperationProfile =
   | typeof NATIVE_TRANSFER_TRANSACTION_PROFILE
-  | typeof CONTRACT_CALL_TRANSACTION_PROFILE;
+  | typeof CONTRACT_CALL_TRANSACTION_PROFILE
+  | typeof ERC20_TRANSFER_TRANSACTION_PROFILE;
 
 export type TransactionOperationState =
   | "reviewing"
@@ -96,6 +99,8 @@ const SECP256K1_HALF_ORDER =
 const MAX_NATIVE_TRANSFER_GAS_LIMIT = 12_500_000n;
 const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
 const MAX_CONTRACT_CALL_DATA_BYTES = 768;
+const ERC20_TRANSFER_DATA =
+  /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}$/;
 const SUPPORTED_EXECUTION_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
 const SIGNED_STATES = new Set<TransactionOperationState>([
   "signed",
@@ -170,7 +175,8 @@ function canonicalizeSigner(
 function canonicalizeProfile(value: unknown): TransactionOperationProfile {
   if (
     value !== NATIVE_TRANSFER_TRANSACTION_PROFILE &&
-    value !== CONTRACT_CALL_TRANSACTION_PROFILE
+    value !== CONTRACT_CALL_TRANSACTION_PROFILE &&
+    value !== ERC20_TRANSFER_TRANSACTION_PROFILE
   ) {
     invalid("profile");
   }
@@ -241,7 +247,9 @@ function canonicalizeUnsignedTransaction(
       (transaction.value <= 0n || transaction.data !== "0x")) ||
     (profile === CONTRACT_CALL_TRANSACTION_PROFILE &&
       (transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2 ||
-        transaction.data.length % 2 !== 0))
+        transaction.data.length % 2 !== 0)) ||
+    (profile === ERC20_TRANSFER_TRANSACTION_PROFILE &&
+      (transaction.value !== 0n || !ERC20_TRANSFER_DATA.test(transaction.data)))
   ) {
     invalid("unsigned transaction profile");
   }

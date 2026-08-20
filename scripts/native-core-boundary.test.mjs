@@ -24,6 +24,8 @@ describe("native core boundary", () => {
       "wren_native_transfer_finalize",
       "wren_contract_call_analyze",
       "wren_contract_call_finalize",
+      "wren_erc20_transfer_analyze",
+      "wren_erc20_transfer_finalize",
       "wren_evm_recover_address",
       "wren_vault_generate_vault_id",
       "wren_vault_build_envelope_header",
@@ -49,6 +51,8 @@ describe("native core boundary", () => {
     assert.match(header, /WREN_MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH 1024U/);
     assert.match(header, /WREN_MAX_NATIVE_TRANSFER_SIGNED_LENGTH 1024U/);
     assert.match(header, /WREN_CONTRACT_CALL_ANALYSIS_LENGTH 1116U/);
+    assert.match(header, /WREN_ERC20_TRANSFER_ANALYSIS_LENGTH 344U/);
+    assert.match(header, /WREN_ERC20_TRANSFER_ADMISSION_LENGTH 169U/);
     assert.match(header, /WREN_MAX_CONTRACT_CALL_DATA_LENGTH 768U/);
     assert.match(header, /WREN_MAX_CONTRACT_CALL_CODE_LENGTH 24576U/);
     assert.match(header, /WREN_MAX_CONTRACT_CALL_UNSIGNED_LENGTH 1024U/);
@@ -65,6 +69,10 @@ describe("native core boundary", () => {
     );
     assert.match(
       header,
+      /WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_ADMISSION = 55[\s\S]*WREN_CORE_STATUS_ERC20_TRANSFER_SIGNER_MISMATCH = 71/,
+    );
+    assert.match(
+      header,
       /domain separator \[0,32\)[\s\S]*review schema version two at 96[\s\S]*generic risk flags at 97/,
     );
     assert.match(header, /r \|\| s \|\| yParity/);
@@ -75,6 +83,10 @@ describe("native core boundary", () => {
     assert.match(
       header,
       /calldata keccak \[212,244\)[\s\S]*review commitment \[308,340\)[\s\S]*big-endian uint32 \[340,344\)[\s\S]*zero padding[\s\S]*\[348,1116\)/,
+    );
+    assert.match(
+      header,
+      /token-provenance fingerprint\(32\)[\s\S]*decimals\(1\)[\s\S]*preflight\/review fingerprint\(32\)[\s\S]*Analysis is exactly 344 bytes/,
     );
     assert.match(header, /WREN_CORE_STATUS_PANIC = 255/);
   });

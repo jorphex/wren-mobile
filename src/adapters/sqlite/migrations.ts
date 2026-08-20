@@ -27,7 +27,7 @@ import {
 } from "./customErc20Definitions";
 import { revalidateProductState } from "../../domain/productState";
 
-const DATABASE_VERSION = 13;
+const DATABASE_VERSION = 15;
 
 interface UserVersionRow {
   readonly user_version: number;
@@ -117,6 +117,15 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       await transaction.execAsync(MIGRATE_TRANSACTION_OPERATIONS_TO_V9);
     }
 
+    // Every persisted profile-aware outbox predates the ERC-20-only profile.
+    // Upgrade it once before the current-schema validator observes the wider
+    // CHECK constraint; v9-v12 must not be mistaken for corrupt v14 state.
+    if (currentVersion >= 9 && currentVersion < 14) {
+      await validatePreErc20TransactionOperationPersistence(transaction);
+      await rejectTransactionOperationMigrationArtifact(transaction);
+      await transaction.execAsync(MIGRATE_TRANSACTION_OPERATIONS_TO_V14);
+    }
+
     await rejectTransactionOperationMigrationArtifact(transaction);
     await validateTransactionOperationPersistence(transaction);
 
@@ -141,6 +150,21 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
 
     await validateAccountProfilePersistence(transaction);
+
+    if (currentVersion < 15) {
+      const existingTargetMemory = await transaction.getFirstAsync<{
+        readonly name: string;
+      }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'outbound_target_memory'",
+      );
+      if (existingTargetMemory) {
+        await validateOutboundTargetMemoryPersistence(transaction);
+      } else {
+        await transaction.execAsync(CREATE_OUTBOUND_TARGET_MEMORY_SCHEMA);
+      }
+    }
+
+    await validateOutboundTargetMemoryPersistence(transaction);
 
     if (currentVersion < 12) {
       await rejectPreexistingAssetBalanceObservations(transaction);
@@ -293,6 +317,26 @@ const CREATE_PRODUCT_STATE_SCHEMA = `
   ) STRICT;
 `;
 
+const CREATE_OUTBOUND_TARGET_MEMORY_SCHEMA = `
+  CREATE TABLE outbound_target_memory (
+    account_id TEXT NOT NULL,
+    chain_id TEXT NOT NULL,
+    profile TEXT NOT NULL CHECK (profile IN (
+      'native-transfer-type2-v1', 'single-contract-call-type2-v1',
+      'erc20-transfer-type2-v1'
+    )),
+    target_hash TEXT NOT NULL CHECK (
+      length(target_hash) = 66 AND substr(target_hash, 1, 2) = '0x' AND
+      substr(target_hash, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    first_submitted_at INTEGER NOT NULL CHECK (first_submitted_at > 0),
+    last_submitted_at INTEGER NOT NULL CHECK (last_submitted_at >= first_submitted_at),
+    PRIMARY KEY (account_id, chain_id, profile, target_hash),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+`;
+
 function validatedMigrationTimestamp(): number {
   const timestamp = Date.now();
   if (!Number.isSafeInteger(timestamp) || timestamp <= 0) {
@@ -433,7 +477,11 @@ const CREATE_TRANSACTION_OPERATION_SCHEMA = `
         substr(operation_id, 6) NOT GLOB '*[^0-9a-f]*'
       ),
     profile TEXT NOT NULL CHECK (
-      profile IN ('native-transfer-type2-v1', 'single-contract-call-type2-v1')
+      profile IN (
+        'native-transfer-type2-v1',
+        'single-contract-call-type2-v1',
+        'erc20-transfer-type2-v1'
+      )
     ),
     chain_id TEXT NOT NULL,
     config_fingerprint TEXT NOT NULL
@@ -509,6 +557,28 @@ const MIGRATE_TRANSACTION_OPERATIONS_TO_V9 = `
   FROM transaction_operations_v8;
   DROP TABLE transaction_operations_v8;
 `;
+
+/** Adds one exact profile while preserving every prior immutable outbox row. */
+const MIGRATE_TRANSACTION_OPERATIONS_TO_V14 = `
+  ALTER TABLE transaction_operations RENAME TO transaction_operations_v13;
+  ${CREATE_TRANSACTION_OPERATION_SCHEMA}
+  INSERT INTO transaction_operations (
+    operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+    signer_id, signer_address, unsigned_transaction, state,
+    raw_transaction, hash, created_at, updated_at
+  )
+  SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+         signer_id, signer_address, unsigned_transaction, state,
+         raw_transaction, hash, created_at, updated_at
+  FROM transaction_operations_v13;
+  DROP TABLE transaction_operations_v13;
+`;
+
+const CREATE_PRE_ERC20_TRANSACTION_OPERATION_SCHEMA =
+  CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
+    ",\n        'erc20-transfer-type2-v1'",
+    "",
+  );
 
 const CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA = `
   CREATE TABLE custom_erc20_definitions (
@@ -1069,11 +1139,114 @@ async function rejectTransactionOperationMigrationArtifact(
        UNION ALL
        SELECT name FROM sqlite_temp_master
      )
-     WHERE name = 'transaction_operations_v8' COLLATE NOCASE
+     WHERE name COLLATE NOCASE IN (
+       'transaction_operations_v8', 'transaction_operations_v13'
+     )
      LIMIT 1`,
   );
   if (object) {
     throw new Error("Public transaction migration artifact already exists");
+  }
+}
+
+async function validateOutboundTargetMemoryPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('outbound_target_memory')`,
+  );
+  const expected = [
+    ["account_id", "TEXT", 1, 1],
+    ["chain_id", "TEXT", 1, 2],
+    ["profile", "TEXT", 1, 3],
+    ["target_hash", "TEXT", 1, 4],
+    ["first_submitted_at", "INTEGER", 1, 0],
+    ["last_submitted_at", "INTEGER", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], index) => {
+      const column = columns[index];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    }) ||
+    (await tableSql(database, "outbound_target_memory")) !==
+      normalizeOwnedTableSql(CREATE_OUTBOUND_TARGET_MEMORY_SCHEMA)
+  )
+    throw new Error(
+      "Public outbound target memory schema is missing or corrupt",
+    );
+  const foreignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly on_delete: string;
+  }>(
+    'SELECT "table" AS "table", on_delete FROM pragma_foreign_key_list(\'outbound_target_memory\')',
+  );
+  if (
+    !foreignKeys.some(
+      (key) => key.table === "accounts" && key.on_delete === "CASCADE",
+    ) ||
+    !foreignKeys.some(
+      (key) => key.table === "chains" && key.on_delete === "CASCADE",
+    )
+  )
+    throw new Error(
+      "Public outbound target memory foreign keys are missing or corrupt",
+    );
+  const plaintext = await database.getFirstAsync<{
+    readonly sql: string | null;
+  }>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'outbound_target_memory'",
+  );
+  if (!plaintext?.sql || /address|recipient/iu.test(plaintext.sql)) {
+    throw new Error("Public outbound target memory privacy schema is corrupt");
+  }
+  const trigger = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_master
+     WHERE type = 'trigger' AND tbl_name = 'outbound_target_memory' LIMIT 1`,
+  );
+  if (trigger)
+    throw new Error("Public outbound target memory triggers are not permitted");
+  const rows = await database.getAllAsync<{
+    readonly account_id: unknown;
+    readonly chain_id: unknown;
+    readonly profile: unknown;
+    readonly target_hash: unknown;
+    readonly first_submitted_at: unknown;
+    readonly last_submitted_at: unknown;
+  }>(
+    `SELECT account_id, chain_id, profile, target_hash, first_submitted_at, last_submitted_at
+     FROM outbound_target_memory ORDER BY last_submitted_at ASC, target_hash ASC LIMIT 1001`,
+  );
+  if (rows.length > 1_000)
+    throw new Error("Public outbound target memory capacity is corrupt");
+  for (const row of rows) {
+    if (
+      typeof row.account_id !== "string" ||
+      !/^local:[0-9a-f]{32}:0x[0-9a-f]{40}$/.test(row.account_id) ||
+      typeof row.chain_id !== "string" ||
+      !/^eip155:[1-9][0-9]*$/.test(row.chain_id) ||
+      (row.profile !== NATIVE_TRANSFER_TRANSACTION_PROFILE &&
+        row.profile !== "single-contract-call-type2-v1" &&
+        row.profile !== "erc20-transfer-type2-v1") ||
+      typeof row.target_hash !== "string" ||
+      !/^0x[0-9a-f]{64}$/.test(row.target_hash) ||
+      !Number.isSafeInteger(row.first_submitted_at) ||
+      !Number.isSafeInteger(row.last_submitted_at) ||
+      (row.first_submitted_at as number) <= 0 ||
+      (row.last_submitted_at as number) < (row.first_submitted_at as number)
+    )
+      throw new Error("Public outbound target memory row is corrupt");
   }
 }
 
@@ -1235,6 +1408,77 @@ async function validateTransactionOperationPersistence(
     }
     identities.add(operation.operationId);
   }
+}
+
+/** Strictly admits the only historical profile-aware outbox schema. */
+async function validatePreErc20TransactionOperationPersistence(
+  database: SQLiteDatabase,
+) {
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('transaction_operations')`,
+  );
+  const expected = [
+    ["operation_id", "TEXT", 1, 1],
+    ["profile", "TEXT", 1, 0],
+    ["chain_id", "TEXT", 1, 0],
+    ["config_fingerprint", "TEXT", 1, 0],
+    ["preflight_fingerprint", "TEXT", 1, 0],
+    ["signer_id", "TEXT", 1, 0],
+    ["signer_address", "TEXT", 1, 0],
+    ["unsigned_transaction", "TEXT", 1, 0],
+    ["state", "TEXT", 1, 0],
+    ["raw_transaction", "TEXT", 0, 0],
+    ["hash", "TEXT", 0, 0],
+    ["created_at", "INTEGER", 1, 0],
+    ["updated_at", "INTEGER", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error(
+      "Historical transaction operation schema is missing or corrupt",
+    );
+  }
+  const storedSql = await tableSql(database, "transaction_operations");
+  if (
+    storedSql !==
+      normalizeOwnedTableSql(CREATE_PRE_ERC20_TRANSACTION_OPERATION_SCHEMA) &&
+    // Some development fixtures already carry the widened table while their
+    // user_version models an older adjacent schema. It remains safe to rebuild
+    // that exact owned schema, while arbitrary variants still fail closed.
+    storedSql !== normalizeOwnedTableSql(CREATE_TRANSACTION_OPERATION_SCHEMA)
+  ) {
+    throw new Error(
+      "Historical transaction operation constraints are missing or corrupt",
+    );
+  }
+  await assertNoTransactionOperationTriggers(database);
+  const rows = await database.getAllAsync<TransactionOperationRow>(
+    `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+            signer_id, signer_address, unsigned_transaction, state,
+            raw_transaction, hash, created_at, updated_at
+     FROM transaction_operations ORDER BY operation_id ASC
+     LIMIT ${MAX_TRANSACTION_OPERATIONS + 1}`,
+  );
+  if (rows.length > MAX_TRANSACTION_OPERATIONS) {
+    throw new Error("Historical transaction operation capacity is corrupt");
+  }
+  for (const row of rows) revalidateTransactionOperation(row);
 }
 
 async function rejectPreexistingCustomErc20Definitions(

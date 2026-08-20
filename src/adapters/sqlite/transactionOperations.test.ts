@@ -231,6 +231,45 @@ describe("SQLite transaction operation outbox", () => {
     database.close();
   });
 
+  test("persists only canonical ERC-20 transfer calldata for its distinct profile", async () => {
+    const { database, adapter } = await setup();
+    const token = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+    const transfer = `0xa9059cbb${"0".repeat(24)}${recipient.slice(2).toLowerCase()}${"0".repeat(63)}1`;
+    const operation = await beginTransactionReview(adapter, {
+      ...reviewInput(36),
+      profile: "erc20-transfer-type2-v1",
+      unsignedTransaction: unsignedWith({
+        to: token,
+        value: 0n,
+        data: transfer,
+      }),
+    });
+    assert.equal(operation.profile, "erc20-transfer-type2-v1");
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(37),
+        profile: "erc20-transfer-type2-v1",
+        unsignedTransaction: unsignedWith({
+          to: token,
+          value: 0n,
+          data: "0x095ea7b3",
+        }),
+      }),
+    );
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(38),
+        profile: "erc20-transfer-type2-v1",
+        unsignedTransaction: unsignedWith({
+          to: token,
+          value: 1n,
+          data: transfer,
+        }),
+      }),
+    );
+    database.close();
+  });
+
   test("enforces each transaction profile without accepting profile relabeling", async () => {
     const { database, adapter } = await setup();
     const contractUnsigned = unsignedWith({ value: 0n, data: "0x1234" });

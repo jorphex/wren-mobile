@@ -73,6 +73,26 @@ internal object WrenCoreNative {
     recoveredSignerOut: ByteBuffer,
   ): Long
 
+  /** Exact ERC-20 transfer analysis with a native-only fixed admission tuple. */
+  external fun analyzeErc20Transfer(
+    unsignedTransaction: ByteBuffer,
+    unsignedTransactionLength: Int,
+    admission: ByteBuffer,
+    analysisOut: ByteBuffer,
+  ): Int
+
+  /** High 32 bits are status; low 32 bits are the canonical signed transaction length. */
+  external fun finalizeErc20Transfer(
+    unsignedTransaction: ByteBuffer,
+    unsignedTransactionLength: Int,
+    admission: ByteBuffer,
+    reviewedCommitment: ByteBuffer,
+    signature: ByteBuffer,
+    rawTransactionOut: ByteBuffer,
+    transactionHashOut: ByteBuffer,
+    recoveredSignerOut: ByteBuffer,
+  ): Long
+
   /** Recovers a raw 20-byte address from exact digest and canonical `r || s || yParity` buffers. */
   external fun recoverEvmAddress(
     digest: ByteBuffer,

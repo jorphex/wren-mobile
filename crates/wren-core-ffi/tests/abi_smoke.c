@@ -128,9 +128,47 @@ int main(void) {
   size_t contract_call_written = 0U;
   uint8_t contract_call_hash[WREN_EVM_DIGEST_LENGTH];
   uint8_t contract_call_signer[WREN_EVM_ADDRESS_LENGTH];
+  uint8_t erc20_admission[WREN_ERC20_TRANSFER_ADMISSION_LENGTH] = {0};
+  uint8_t erc20_analysis[WREN_ERC20_TRANSFER_ANALYSIS_LENGTH];
+  uint8_t erc20_raw[WREN_MAX_NATIVE_TRANSFER_SIGNED_LENGTH];
+  uint8_t erc20_hash[WREN_EVM_DIGEST_LENGTH];
+  uint8_t erc20_signer[WREN_EVM_ADDRESS_LENGTH];
+  size_t erc20_written = 99U;
 
   if (wren_core_abi_version() != 1U || wren_core_self_test() != 1U) {
     return 1;
+  }
+
+  /* Header constants, statuses, and both ERC-20 declarations must compile and agree with the
+   * Rust ABI. The native-transfer bytes deliberately fail the exact ERC-20 native-value profile. */
+  memcpy(erc20_admission, expected_native_transfer_signer, WREN_EVM_ADDRESS_LENGTH);
+  erc20_admission[51U] = 1U;
+  memset(erc20_admission + 52U, 2, WREN_EVM_DIGEST_LENGTH);
+  memset(erc20_admission + 84U, 0x11, WREN_EVM_ADDRESS_LENGTH);
+  memset(erc20_admission + 104U, 3, WREN_EVM_DIGEST_LENGTH);
+  erc20_admission[136U] = 18U;
+  memset(erc20_admission + 137U, 4, WREN_EVM_DIGEST_LENGTH);
+  memset(erc20_analysis, 0xaa, sizeof(erc20_analysis));
+  if (wren_erc20_transfer_analyze(
+          native_transfer_unsigned, sizeof(native_transfer_unsigned), erc20_admission,
+          sizeof(erc20_admission), erc20_analysis, sizeof(erc20_analysis)) !=
+          WREN_CORE_STATUS_ERC20_TRANSFER_NONZERO_NATIVE_VALUE ||
+      !all_zero(erc20_analysis, sizeof(erc20_analysis))) {
+    return 21;
+  }
+  memset(erc20_raw, 0xaa, sizeof(erc20_raw));
+  memset(erc20_hash, 0xaa, sizeof(erc20_hash));
+  memset(erc20_signer, 0xaa, sizeof(erc20_signer));
+  if (wren_erc20_transfer_finalize(
+          native_transfer_unsigned, sizeof(native_transfer_unsigned), erc20_admission,
+          sizeof(erc20_admission), expected_native_transfer_digest,
+          sizeof(expected_native_transfer_digest), native_transfer_signature,
+          sizeof(native_transfer_signature), erc20_raw, sizeof(erc20_raw), &erc20_written,
+          erc20_hash, sizeof(erc20_hash), erc20_signer, sizeof(erc20_signer)) !=
+          WREN_CORE_STATUS_ERC20_TRANSFER_NONZERO_NATIVE_VALUE ||
+      erc20_written != 0U || !all_zero(erc20_raw, sizeof(erc20_raw)) ||
+      !all_zero(erc20_hash, sizeof(erc20_hash)) || !all_zero(erc20_signer, sizeof(erc20_signer))) {
+    return 22;
   }
   if (wren_core_wipe_secret_buffer(wipe_probe, sizeof(wipe_probe)) !=
           WREN_CORE_STATUS_OK ||

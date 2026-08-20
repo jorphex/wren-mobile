@@ -23,10 +23,13 @@ Pod::Spec.new do |s|
       '${PODS_TARGET_SRCROOT}/../../../crates/wren-core/Cargo.toml',
       '${PODS_TARGET_SRCROOT}/../../../crates/wren-core/src/lib.rs',
       '${PODS_TARGET_SRCROOT}/../../../crates/wren-core/src/eip712.rs',
+      '${PODS_TARGET_SRCROOT}/../../../crates/wren-core/src/contract_call.rs',
+      '${PODS_TARGET_SRCROOT}/../../../crates/wren-core/src/erc20_transfer.rs',
       '${PODS_TARGET_SRCROOT}/../../../crates/wren-core/src/native_transfer.rs',
       '${PODS_TARGET_SRCROOT}/../../../crates/wren-core/src/vault.rs',
       '${PODS_TARGET_SRCROOT}/../../../crates/wren-core-ffi/Cargo.toml',
       '${PODS_TARGET_SRCROOT}/../../../crates/wren-core-ffi/src/lib.rs',
+      '${PODS_TARGET_SRCROOT}/../../../modules/wren-vault/ios/IOSErc20Transfer.swift',
       '${PODS_TARGET_SRCROOT}/../../../scripts/build-rust-core-ios.sh'
     ]
   }

@@ -7,6 +7,9 @@ import { RpcRouter } from "../adapters/rpc/router";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { readTransactionOperation } from "../adapters/sqlite/transactionOperations";
 import type { TransactionOperation } from "../adapters/sqlite/transactionOperations";
+import { rememberSubmittedOutboundTarget } from "../adapters/sqlite/outboundTargetMemory";
+import { decodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
+import { Transaction } from "ethers";
 import type { EvmChainConfig } from "../domain/chain";
 import type { ContractCallSigningAuthorization } from "../domain/contractCallExecution";
 import type { NativeTransferSigningAuthorization } from "../domain/nativeTransferExecution";
@@ -16,6 +19,12 @@ import {
   type ContractCallExecutionOptions,
 } from "./contractCallExecution";
 import { executeNativeTransfer } from "./nativeTransferExecution";
+import {
+  ERC20_TRANSFER_EXECUTION_ENABLED,
+  Erc20TransferExecutionError,
+  executeProductionErc20Transfer,
+  type Erc20TransferExecutionInput,
+} from "./erc20TransferExecution";
 import {
   NativeTransferSubmissionError,
   reconcileUncertainTransaction,
@@ -71,6 +80,7 @@ async function submitDurableSignedOperation(
       submissionPorts(),
       options,
     );
+    await rememberSubmittedTargetBestEffort(database, operation);
     return Object.freeze({ outcome: "submitted", operation });
   } catch (error) {
     const operation = await readTransactionOperation(database, operationId);
@@ -89,6 +99,48 @@ async function submitDurableSignedOperation(
       return Object.freeze({ outcome: "signed-not-submitted", operation });
     }
     throw error;
+  }
+}
+
+/** Stores a hash only after the outbox has reached confirmed submitted state. */
+async function rememberSubmittedTarget(
+  database: SQLiteDatabase,
+  operation: TransactionOperation,
+): Promise<void> {
+  if (operation.state !== "submitted") return;
+  let transaction: Transaction;
+  try {
+    transaction = Transaction.from(operation.unsignedTransaction);
+  } catch {
+    throw new Error("Submitted transaction bytes are invalid");
+  }
+  let target: string | undefined;
+  if (operation.profile === "native-transfer-type2-v1")
+    target = transaction.to ?? undefined;
+  if (operation.profile === "erc20-transfer-type2-v1") {
+    target = decodeErc20TransferCalldata(transaction.data).recipient;
+  }
+  // Generic contract calls carry no recipient semantics in this memory slice.
+  if (!target) return;
+  await rememberSubmittedOutboundTarget(database, {
+    accountId: operation.signerId,
+    chainId: operation.chainId,
+    profile: operation.profile,
+    targetAddress: target,
+    submittedAtMs: operation.updatedAt,
+  });
+}
+
+/** Risk memory cannot revise a durable/network submitted outcome. */
+async function rememberSubmittedTargetBestEffort(
+  database: SQLiteDatabase,
+  operation: TransactionOperation,
+): Promise<void> {
+  try {
+    await rememberSubmittedTarget(database, operation);
+  } catch {
+    // Privacy-minimal recipient history is additive risk context only. A
+    // failed write must not turn an exact submitted transaction into failure.
   }
 }
 
@@ -173,6 +225,22 @@ export async function executeAndSubmitContractCall(
   }
 }
 
+/** ERC-20 has an independently literal-false JS/native admission gate. */
+export async function executeAndSubmitErc20Transfer(
+  database: SQLiteDatabase,
+  input: Erc20TransferExecutionInput,
+): Promise<never> {
+  if (ERC20_TRANSFER_EXECUTION_ENABLED !== true) {
+    throw new Erc20TransferExecutionError("unavailable");
+  }
+  const rpc = await currentRpc(database);
+  try {
+    return await executeProductionErc20Transfer(database, rpc, input);
+  } finally {
+    rpc.cancelPending();
+  }
+}
+
 /** Rechecks exact-hash evidence without signing or resubmitting bytes. */
 export async function reconcileProductionUncertainTransaction(
   database: SQLiteDatabase,
@@ -186,6 +254,7 @@ export async function reconcileProductionUncertainTransaction(
       submissionPorts(),
       options,
     );
+    await rememberSubmittedTargetBestEffort(database, operation);
     return Object.freeze({
       outcome: operation.state === "submitted" ? "submitted" : "uncertain",
       operation,
@@ -224,6 +293,7 @@ export async function retryProductionUncertainTransaction(
       submissionPorts(),
       options,
     );
+    await rememberSubmittedTargetBestEffort(database, operation);
     return Object.freeze({ outcome: "submitted", operation });
   } catch (error) {
     const operation = await readTransactionOperation(database, operationId);

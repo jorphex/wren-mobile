@@ -14,15 +14,16 @@ use std::{
 
 use wren_core::{
     CONTRACT_CALL_REVIEW_SCHEMA_VERSION, ContractCallError, CoreError, DEFAULT_EVM_DERIVATION_PATH,
-    Eip712V4Error, MAX_CONTRACT_CALL_CODE_LENGTH, MAX_CONTRACT_CALL_DATA_LENGTH,
+    ERC20_TRANSFER_REVIEW_SCHEMA_VERSION, Eip712V4Error, Erc20TransferAdmission,
+    Erc20TransferError, EvmAddress, MAX_CONTRACT_CALL_CODE_LENGTH, MAX_CONTRACT_CALL_DATA_LENGTH,
     MAX_CONTRACT_CALL_SIGNED_LENGTH, MAX_CONTRACT_CALL_UNSIGNED_LENGTH,
     MAX_EIP712_V4_CHAIN_ID_LENGTH, MAX_EIP712_V4_PAYLOAD_LENGTH, MAX_EIP712_V4_REVIEW_LENGTH,
     MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH, NativeTransferError, SecretMnemonic, SecretPrivateKey,
     VAULT_AAD_LENGTH, VAULT_CIPHERTEXT_LENGTH, VAULT_ENVELOPE_LENGTH, VAULT_ID_LENGTH,
     VAULT_NONCE_LENGTH, VAULT_PLAINTEXT_LENGTH, VAULT_TAG_LENGTH, VaultEnvelope,
     VaultEnvelopeHeader, VaultId, VaultSecret, analyze_contract_call, analyze_eip712_v4,
-    analyze_native_transfer, finalize_contract_call, finalize_native_transfer,
-    personal_sign_digest, recover_evm_address,
+    analyze_erc20_transfer, analyze_native_transfer, finalize_contract_call,
+    finalize_erc20_transfer, finalize_native_transfer, personal_sign_digest, recover_evm_address,
 };
 
 #[cfg(target_os = "android")]
@@ -44,6 +45,8 @@ const EIP712_V4_REVIEW_SCHEMA_VERSION: u8 = 2;
 const NATIVE_TRANSFER_ANALYSIS_LENGTH: usize = 248;
 const MAX_NATIVE_TRANSFER_SIGNED_LENGTH: usize = MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH;
 const CONTRACT_CALL_ANALYSIS_LENGTH: usize = 1_116;
+const ERC20_TRANSFER_ANALYSIS_LENGTH: usize = 344;
+const ERC20_TRANSFER_ADMISSION_LENGTH: usize = 169;
 const PRIVATE_KEY_LENGTH: usize = 32;
 const MAX_DERIVATION_PATH_LENGTH: usize = 128;
 const MAX_MNEMONIC_PHRASE_LENGTH: usize = 256;
@@ -116,6 +119,23 @@ pub enum WrenCoreStatus {
     ContractCallTargetCodeMissing = 52,
     ContractCallTargetCodeTooLong = 53,
     ContractCallReviewMismatch = 54,
+    Erc20TransferInvalidAdmission = 55,
+    Erc20TransferInputTooLong = 56,
+    Erc20TransferInvalidType = 57,
+    Erc20TransferInvalidRlp = 58,
+    Erc20TransferTrailingBytes = 59,
+    Erc20TransferInvalidFieldCount = 60,
+    Erc20TransferInvalidChainId = 61,
+    Erc20TransferInvalidNonce = 62,
+    Erc20TransferInvalidPriorityFee = 63,
+    Erc20TransferInvalidMaxFee = 64,
+    Erc20TransferInvalidGasLimit = 65,
+    Erc20TransferInvalidToken = 66,
+    Erc20TransferNonZeroNativeValue = 67,
+    Erc20TransferInvalidCalldata = 68,
+    Erc20TransferNonEmptyAccessList = 69,
+    Erc20TransferReviewMismatch = 70,
+    Erc20TransferSignerMismatch = 71,
     Panic = 255,
 }
 
@@ -165,6 +185,33 @@ impl From<ContractCallError> for WrenCoreStatus {
             ContractCallError::TargetCodeTooLong => Self::ContractCallTargetCodeTooLong,
             ContractCallError::ReviewMismatch => Self::ContractCallReviewMismatch,
             ContractCallError::InvalidSignature => Self::InvalidSignature,
+        }
+    }
+}
+
+impl From<Erc20TransferError> for WrenCoreStatus {
+    fn from(error: Erc20TransferError) -> Self {
+        match error {
+            Erc20TransferError::InvalidAdmission => Self::Erc20TransferInvalidAdmission,
+            Erc20TransferError::InputTooLong => Self::Erc20TransferInputTooLong,
+            Erc20TransferError::InvalidTransactionType => Self::Erc20TransferInvalidType,
+            Erc20TransferError::InvalidRlp => Self::Erc20TransferInvalidRlp,
+            Erc20TransferError::TrailingBytes => Self::Erc20TransferTrailingBytes,
+            Erc20TransferError::InvalidFieldCount => Self::Erc20TransferInvalidFieldCount,
+            Erc20TransferError::InvalidChainId => Self::Erc20TransferInvalidChainId,
+            Erc20TransferError::InvalidNonce => Self::Erc20TransferInvalidNonce,
+            Erc20TransferError::InvalidMaxPriorityFeePerGas => {
+                Self::Erc20TransferInvalidPriorityFee
+            }
+            Erc20TransferError::InvalidMaxFeePerGas => Self::Erc20TransferInvalidMaxFee,
+            Erc20TransferError::InvalidGasLimit => Self::Erc20TransferInvalidGasLimit,
+            Erc20TransferError::InvalidTokenContract => Self::Erc20TransferInvalidToken,
+            Erc20TransferError::NonZeroNativeValue => Self::Erc20TransferNonZeroNativeValue,
+            Erc20TransferError::InvalidCalldata => Self::Erc20TransferInvalidCalldata,
+            Erc20TransferError::NonEmptyAccessList => Self::Erc20TransferNonEmptyAccessList,
+            Erc20TransferError::ReviewMismatch => Self::Erc20TransferReviewMismatch,
+            Erc20TransferError::InvalidSignature => Self::InvalidSignature,
+            Erc20TransferError::SignerMismatch => Self::Erc20TransferSignerMismatch,
         }
     }
 }
@@ -745,6 +792,213 @@ pub unsafe extern "C" fn wren_native_transfer_finalize(
 ///
 /// Every non-empty range must remain valid for the call. `analysis_out` must be writable, and all
 /// four declared ranges must be pairwise non-overlapping.
+fn erc20_admission(bytes: &[u8]) -> Result<Erc20TransferAdmission, WrenCoreStatus> {
+    let signer = bytes[0..20]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    let chain_id = bytes[20..52]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    let config_fingerprint = bytes[52..84]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    let token = bytes[84..104]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    let token_identity = bytes[104..136]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    let token_decimals = bytes[136];
+    let preflight_review_fingerprint = bytes[137..169]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    Ok(Erc20TransferAdmission {
+        selected_signer: EvmAddress::from_bytes(signer),
+        chain_id,
+        config_fingerprint,
+        token_contract: EvmAddress::from_bytes(token),
+        token_identity,
+        token_decimals,
+        preflight_review_fingerprint,
+    })
+}
+
+/// Strictly analyze exact ERC-20 transfer bytes with an exact fixed native admission tuple.
+///
+/// # Safety
+///
+/// All pointer/length ranges must be valid for the call and mutually disjoint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wren_erc20_transfer_analyze(
+    unsigned_transaction: *const u8,
+    unsigned_transaction_length: usize,
+    admission: *const u8,
+    admission_length: usize,
+    analysis_out: *mut u8,
+    analysis_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let output_range = validate_exact_mutable(
+            analysis_out,
+            analysis_out_length,
+            ERC20_TRANSFER_ANALYSIS_LENGTH,
+        )?;
+        // SAFETY: validated fixed output is writable for this call.
+        let mut output_guard = unsafe { zero_output(analysis_out, analysis_out_length) };
+        if unsigned_transaction_length > MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH {
+            return Err(WrenCoreStatus::Erc20TransferInputTooLong);
+        }
+        let transaction_range =
+            BufferRange::new(unsigned_transaction, unsigned_transaction_length)?;
+        let admission_range =
+            validate_exact(admission, admission_length, ERC20_TRANSFER_ADMISSION_LENGTH)?;
+        if !ranges_are_pairwise_disjoint(&[transaction_range, admission_range, output_range]) {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        // SAFETY: validated, bounded inputs do not overlap the unique output.
+        let unsigned = unsafe { input_bytes(unsigned_transaction, unsigned_transaction_length) };
+        // SAFETY: admission range is exact, valid, and disjoint.
+        let admission = erc20_admission(unsafe { input_bytes(admission, admission_length) })?;
+        let analysis =
+            analyze_erc20_transfer(unsigned, &admission).map_err(WrenCoreStatus::from)?;
+        // SAFETY: output is fixed, zeroed, valid, and unique.
+        let output = unsafe { output_bytes(analysis_out, analysis_out_length) };
+        output[0..32].copy_from_slice(analysis.chain_id());
+        output[32..64].copy_from_slice(analysis.nonce());
+        output[64..96].copy_from_slice(analysis.max_priority_fee_per_gas());
+        output[96..128].copy_from_slice(analysis.max_fee_per_gas());
+        output[128..160].copy_from_slice(analysis.gas_limit());
+        output[160..180].copy_from_slice(analysis.token_contract().as_bytes());
+        output[180..200].copy_from_slice(analysis.recipient().as_bytes());
+        output[200..232].copy_from_slice(analysis.amount());
+        output[232..264].copy_from_slice(analysis.digest());
+        output[264..296].copy_from_slice(analysis.review_commitment());
+        output[296] = ERC20_TRANSFER_REVIEW_SCHEMA_VERSION;
+        output_guard.disarm();
+        Ok(())
+    })
+}
+
+/// Revalidate exact admitted ERC-20 transfer evidence and attach a canonical low-S signature.
+///
+/// # Safety
+///
+/// Every pointer/length range must be valid and all inputs, outputs, and the size scalar disjoint.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn wren_erc20_transfer_finalize(
+    unsigned_transaction: *const u8,
+    unsigned_transaction_length: usize,
+    admission: *const u8,
+    admission_length: usize,
+    reviewed_commitment: *const u8,
+    reviewed_commitment_length: usize,
+    signature: *const u8,
+    signature_length: usize,
+    raw_transaction_out: *mut u8,
+    raw_transaction_out_capacity: usize,
+    raw_transaction_written: *mut usize,
+    transaction_hash_out: *mut u8,
+    transaction_hash_out_length: usize,
+    recovered_signer_out: *mut u8,
+    recovered_signer_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let raw_range = BufferRange::new(
+            raw_transaction_out.cast_const(),
+            raw_transaction_out_capacity,
+        )?;
+        let hash_range = validate_exact_mutable(
+            transaction_hash_out,
+            transaction_hash_out_length,
+            EVM_DIGEST_LENGTH,
+        )?;
+        let signer_range = validate_exact_mutable(
+            recovered_signer_out,
+            recovered_signer_out_length,
+            EVM_ADDRESS_LENGTH,
+        )?;
+        if !(1..=MAX_NATIVE_TRANSFER_SIGNED_LENGTH).contains(&raw_transaction_out_capacity)
+            || raw_transaction_written.is_null()
+            || !raw_transaction_written.is_aligned()
+        {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let written_range = BufferRange::new(
+            raw_transaction_written.cast::<u8>().cast_const(),
+            size_of::<usize>(),
+        )?;
+        // SAFETY: all output ranges were checked before clearing them.
+        let mut raw_guard =
+            unsafe { zero_output(raw_transaction_out, raw_transaction_out_capacity) };
+        // SAFETY: all output ranges were checked before clearing them.
+        let mut hash_guard =
+            unsafe { zero_output(transaction_hash_out, transaction_hash_out_length) };
+        // SAFETY: all output ranges were checked before clearing them.
+        let mut signer_guard =
+            unsafe { zero_output(recovered_signer_out, recovered_signer_out_length) };
+        // SAFETY: the scalar was checked aligned and writable above.
+        unsafe { raw_transaction_written.write(0) };
+        let mut written_guard = ZeroSizeOnDrop::new(raw_transaction_written);
+        if unsigned_transaction_length > MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH {
+            return Err(WrenCoreStatus::Erc20TransferInputTooLong);
+        }
+        let unsigned_range = BufferRange::new(unsigned_transaction, unsigned_transaction_length)?;
+        let admission_range =
+            validate_exact(admission, admission_length, ERC20_TRANSFER_ADMISSION_LENGTH)?;
+        let commitment_range = validate_exact(
+            reviewed_commitment,
+            reviewed_commitment_length,
+            EVM_DIGEST_LENGTH,
+        )?;
+        let signature_range = validate_exact(signature, signature_length, EVM_SIGNATURE_LENGTH)?;
+        if !ranges_are_pairwise_disjoint(&[
+            unsigned_range,
+            admission_range,
+            commitment_range,
+            signature_range,
+            raw_range,
+            hash_range,
+            signer_range,
+            written_range,
+        ]) {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        // SAFETY: validated ranges are pairwise disjoint before references form.
+        let unsigned = unsafe { input_bytes(unsigned_transaction, unsigned_transaction_length) };
+        let admission = erc20_admission(unsafe { input_bytes(admission, admission_length) })?;
+        let commitment: &[u8; EVM_DIGEST_LENGTH] =
+            unsafe { input_bytes(reviewed_commitment, reviewed_commitment_length) }
+                .try_into()
+                .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+        let signature = unsafe { input_bytes(signature, signature_length) };
+        let finalized = finalize_erc20_transfer(unsigned, &admission, commitment, signature)
+            .map_err(WrenCoreStatus::from)?;
+        if finalized.raw_transaction().len() > raw_transaction_out_capacity {
+            return Err(WrenCoreStatus::BufferTooSmall);
+        }
+        // SAFETY: valid zeroed outputs remain unique and disjoint.
+        (unsafe { output_bytes(raw_transaction_out, raw_transaction_out_capacity) })
+            [..finalized.raw_transaction().len()]
+            .copy_from_slice(finalized.raw_transaction());
+        unsafe { output_bytes(transaction_hash_out, transaction_hash_out_length) }
+            .copy_from_slice(finalized.transaction_hash());
+        unsafe { output_bytes(recovered_signer_out, recovered_signer_out_length) }
+            .copy_from_slice(finalized.recovered_signer().as_bytes());
+        unsafe { raw_transaction_written.write(finalized.raw_transaction().len()) };
+        raw_guard.disarm();
+        hash_guard.disarm();
+        signer_guard.disarm();
+        written_guard.disarm();
+        Ok(())
+    })
+}
+
+/// Strictly analyze exact canonical unsigned EIP-1559 single-contract-call bytes.
+///
+/// # Safety
+///
+/// Every pointer/length range must be valid and the mutable output must not overlap an input.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn wren_contract_call_analyze(
@@ -2141,6 +2395,147 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalize
                     guard.disarm();
                 }
                 Ok(pack_jni_status_and_length(status, raw_written))
+            })
+            .into_outcome(),
+    )
+}
+
+/// Direct-buffer JNI adapter for [`wren_evm_recover_address`].
+///
+/// This deliberately has no JavaScript-reachable caller while the independent platform gate is
+/// false. It still preserves the fixed FFI contract for the native review controller.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeErc20Transfer<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    unsigned_transaction: JByteBuffer<'local>,
+    unsigned_transaction_length: i32,
+    admission: JByteBuffer<'local>,
+    analysis_out: JByteBuffer<'local>,
+) -> i32 {
+    resolve_jni_status(
+        &environment
+            .with_env(|environment| -> Result<i32, JniError> {
+                let (output_pointer, output_length) =
+                    direct_buffer_parts(environment, &analysis_out)?;
+                let unsigned = direct_buffer_prefix(
+                    environment,
+                    &unsigned_transaction,
+                    unsigned_transaction_length,
+                );
+                let admission = direct_buffer_parts(environment, &admission);
+                Ok(match (unsigned, admission) {
+                    (
+                        Ok((unsigned_pointer, unsigned_length)),
+                        Ok((admission_pointer, admission_length)),
+                    ) => {
+                        // SAFETY: JNI pins direct buffers; the C ABI validates exact capacity and disjoint ranges.
+                        unsafe {
+                            wren_erc20_transfer_analyze(
+                                unsigned_pointer.cast_const(),
+                                unsigned_length,
+                                admission_pointer.cast_const(),
+                                admission_length,
+                                output_pointer,
+                                output_length,
+                            )
+                        }
+                    }
+                    _ => {
+                        // SAFETY: valid outputs are routed through the ABI with invalid input and cleared.
+                        unsafe {
+                            wren_erc20_transfer_analyze(
+                                ptr::null(),
+                                1,
+                                ptr::null(),
+                                1,
+                                output_pointer,
+                                output_length,
+                            )
+                        }
+                    }
+                })
+            })
+            .into_outcome(),
+    )
+}
+
+/// Direct-buffer JNI adapter for [`wren_erc20_transfer_finalize`].
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalizeErc20Transfer<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    unsigned_transaction: JByteBuffer<'local>,
+    unsigned_transaction_length: i32,
+    admission: JByteBuffer<'local>,
+    reviewed_commitment: JByteBuffer<'local>,
+    signature: JByteBuffer<'local>,
+    raw_transaction_out: JByteBuffer<'local>,
+    transaction_hash_out: JByteBuffer<'local>,
+    recovered_signer_out: JByteBuffer<'local>,
+) -> i64 {
+    resolve_jni_status_and_length(
+        &environment
+            .with_env(|environment| -> Result<i64, JniError> {
+                let raw = direct_buffer_parts(environment, &raw_transaction_out)?;
+                let hash = direct_buffer_parts(environment, &transaction_hash_out)?;
+                let signer = direct_buffer_parts(environment, &recovered_signer_out)?;
+                let unsigned = direct_buffer_prefix(
+                    environment,
+                    &unsigned_transaction,
+                    unsigned_transaction_length,
+                );
+                let admission = direct_buffer_parts(environment, &admission);
+                let commitment = direct_buffer_parts(environment, &reviewed_commitment);
+                let signature = direct_buffer_parts(environment, &signature);
+                let mut written = 0usize;
+                let status = match (unsigned, admission, commitment, signature) {
+                    (Ok((u, ul)), Ok((a, al)), Ok((c, cl)), Ok((s, sl))) => unsafe {
+                        wren_erc20_transfer_finalize(
+                            u.cast_const(),
+                            ul,
+                            a.cast_const(),
+                            al,
+                            c.cast_const(),
+                            cl,
+                            s.cast_const(),
+                            sl,
+                            raw.0,
+                            raw.1,
+                            &raw mut written,
+                            hash.0,
+                            hash.1,
+                            signer.0,
+                            signer.1,
+                        )
+                    },
+                    _ => unsafe {
+                        wren_erc20_transfer_finalize(
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            raw.0,
+                            raw.1,
+                            &raw mut written,
+                            hash.0,
+                            hash.1,
+                            signer.0,
+                            signer.1,
+                        )
+                    },
+                };
+                Ok(pack_jni_status_and_length(status, written))
             })
             .into_outcome(),
     )

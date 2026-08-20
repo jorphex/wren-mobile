@@ -53,6 +53,9 @@ const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
 const MAX_CONTRACT_CALL_DATA_BYTES = 768;
 const NATIVE_TRANSFER_PROFILE = "native-transfer-type2-v1";
 const CONTRACT_CALL_PROFILE = "single-contract-call-type2-v1";
+const ERC20_TRANSFER_PROFILE = "erc20-transfer-type2-v1";
+const ERC20_TRANSFER_DATA =
+  /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}$/;
 const SECP256K1_HALF_ORDER =
   0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 const MAX_JSON_BYTES = 64 * 1024;
@@ -112,7 +115,9 @@ export type TransactionActivitySourceState =
 export interface TransactionActivitySource {
   readonly operationId: `txop:${string}`;
   readonly profile:
-    typeof NATIVE_TRANSFER_PROFILE | typeof CONTRACT_CALL_PROFILE;
+    | typeof NATIVE_TRANSFER_PROFILE
+    | typeof CONTRACT_CALL_PROFILE
+    | typeof ERC20_TRANSFER_PROFILE;
   readonly chainId: `eip155:${string}`;
   readonly signerAddress: string;
   readonly state: TransactionActivitySourceState;
@@ -124,7 +129,7 @@ export interface TransactionActivitySource {
 
 /** Public transaction detail rebuilt only from locally validated signed bytes. */
 export interface TransactionActivity {
-  readonly kind: "native-transfer" | "contract-call";
+  readonly kind: "native-transfer" | "contract-call" | "erc20-transfer";
   readonly operationId: `txop:${string}`;
   readonly chainId: `eip155:${string}`;
   readonly from: string;
@@ -537,7 +542,8 @@ function sourceSnapshot(candidate: unknown): TransactionActivitySource {
   );
   if (
     record.profile !== NATIVE_TRANSFER_PROFILE &&
-    record.profile !== CONTRACT_CALL_PROFILE
+    record.profile !== CONTRACT_CALL_PROFILE &&
+    record.profile !== ERC20_TRANSFER_PROFILE
   ) {
     fail(TRANSACTION_ACTIVITY_VALIDATION.InvalidOperation);
   }
@@ -672,7 +678,9 @@ export function createTransactionActivity(
     (source.profile === NATIVE_TRANSFER_PROFILE &&
       (transaction.value <= 0n || transaction.data !== "0x")) ||
     (source.profile === CONTRACT_CALL_PROFILE &&
-      transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2)
+      transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2) ||
+    (source.profile === ERC20_TRANSFER_PROFILE &&
+      (transaction.value !== 0n || !ERC20_TRANSFER_DATA.test(transaction.data)))
   ) {
     fail(TRANSACTION_ACTIVITY_VALIDATION.InvalidOperation);
   }
@@ -680,7 +688,9 @@ export function createTransactionActivity(
     kind:
       source.profile === NATIVE_TRANSFER_PROFILE
         ? "native-transfer"
-        : "contract-call",
+        : source.profile === ERC20_TRANSFER_PROFILE
+          ? "erc20-transfer"
+          : "contract-call",
     operationId: source.operationId,
     chainId: source.chainId,
     from: transaction.from,
@@ -730,7 +740,9 @@ function activitySnapshot(candidate: unknown): TransactionActivity {
     TRANSACTION_ACTIVITY_VALIDATION.InvalidActivity,
   );
   if (
-    (record.kind !== "native-transfer" && record.kind !== "contract-call") ||
+    (record.kind !== "native-transfer" &&
+      record.kind !== "contract-call" &&
+      record.kind !== "erc20-transfer") ||
     typeof record.operationId !== "string" ||
     !OPERATION_ID.test(record.operationId)
   ) {

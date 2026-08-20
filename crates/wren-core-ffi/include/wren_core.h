@@ -21,6 +21,8 @@ extern "C" {
 #define WREN_EIP712_V4_ANALYSIS_LENGTH 100U
 #define WREN_NATIVE_TRANSFER_ANALYSIS_LENGTH 248U
 #define WREN_CONTRACT_CALL_ANALYSIS_LENGTH 1116U
+#define WREN_ERC20_TRANSFER_ANALYSIS_LENGTH 344U
+#define WREN_ERC20_TRANSFER_ADMISSION_LENGTH 169U
 #define WREN_PRIVATE_KEY_LENGTH 32U
 #define WREN_MAX_DERIVATION_PATH_LENGTH 128U
 #define WREN_MAX_MNEMONIC_PHRASE_LENGTH 256U
@@ -92,6 +94,23 @@ typedef enum WrenCoreStatus {
   WREN_CORE_STATUS_CONTRACT_CALL_TARGET_CODE_MISSING = 52,
   WREN_CORE_STATUS_CONTRACT_CALL_TARGET_CODE_TOO_LONG = 53,
   WREN_CORE_STATUS_CONTRACT_CALL_REVIEW_MISMATCH = 54,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_ADMISSION = 55,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INPUT_TOO_LONG = 56,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_TYPE = 57,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_RLP = 58,
+  WREN_CORE_STATUS_ERC20_TRANSFER_TRAILING_BYTES = 59,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_FIELD_COUNT = 60,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_CHAIN_ID = 61,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_NONCE = 62,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_PRIORITY_FEE = 63,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_MAX_FEE = 64,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_GAS_LIMIT = 65,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_TOKEN = 66,
+  WREN_CORE_STATUS_ERC20_TRANSFER_NONZERO_NATIVE_VALUE = 67,
+  WREN_CORE_STATUS_ERC20_TRANSFER_INVALID_CALLDATA = 68,
+  WREN_CORE_STATUS_ERC20_TRANSFER_NONEMPTY_ACCESS_LIST = 69,
+  WREN_CORE_STATUS_ERC20_TRANSFER_REVIEW_MISMATCH = 70,
+  WREN_CORE_STATUS_ERC20_TRANSFER_SIGNER_MISMATCH = 71,
   WREN_CORE_STATUS_PANIC = 255
 } WrenCoreStatus;
 
@@ -172,6 +191,36 @@ int32_t wren_native_transfer_analyze(
 int32_t wren_native_transfer_finalize(
     const uint8_t *unsigned_transaction,
     size_t unsigned_transaction_length,
+    const uint8_t *signature,
+    size_t signature_length,
+    uint8_t *raw_transaction_out,
+    size_t raw_transaction_out_capacity,
+    size_t *raw_transaction_written,
+    uint8_t *transaction_hash_out,
+    size_t transaction_hash_out_length,
+    uint8_t *recovered_signer_out,
+    size_t recovered_signer_out_length);
+
+/* Exact ERC-20 transfer admission is [selected signer(20), chain ID(32), config fingerprint(32),
+ * token contract(20), canonical token-provenance fingerprint(32), decimals(1), and canonical
+ * framed preflight/review fingerprint(32)]. Analysis is exactly 344 bytes: chain/nonce/fees/gas
+ * [0,160), token [160,180), recipient [180,200), amount [200,232), digest [232,264), commitment
+ * [264,296), schema one at 296, then zero reserved bytes. */
+int32_t wren_erc20_transfer_analyze(
+    const uint8_t *unsigned_transaction,
+    size_t unsigned_transaction_length,
+    const uint8_t *admission,
+    size_t admission_length,
+    uint8_t *analysis_out,
+    size_t analysis_out_length);
+
+int32_t wren_erc20_transfer_finalize(
+    const uint8_t *unsigned_transaction,
+    size_t unsigned_transaction_length,
+    const uint8_t *admission,
+    size_t admission_length,
+    const uint8_t *reviewed_commitment,
+    size_t reviewed_commitment_length,
     const uint8_t *signature,
     size_t signature_length,
     uint8_t *raw_transaction_out,

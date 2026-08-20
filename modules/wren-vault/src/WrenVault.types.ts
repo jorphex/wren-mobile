@@ -1,3 +1,8 @@
+import type {
+  Erc20TransferSigningAuthorization as DomainErc20TransferSigningAuthorization,
+  Erc20TransferSigningRequest as DomainErc20TransferSigningRequest,
+} from "../../../src/domain/erc20TransferExecution";
+
 export interface WrenVaultStatus {
   readonly schemaVersion: 2;
   readonly implementation: "foundation-core-canary";
@@ -270,3 +275,14 @@ export type WrenVaultContractCallSigningResult =
       readonly outcome: "rejected" | "expired" | "interrupted";
       readonly identity: string;
     };
+
+/**
+ * Native-only exact ERC-20 transfer surface. These aliases intentionally make the Expo bridge
+ * structurally identical to the domain verifier's request/evidence contract. The platform
+ * capability remains disabled, but a later enabled implementation cannot silently invent a
+ * second wire shape.
+ */
+export type WrenVaultErc20TransferSigningRequest =
+  DomainErc20TransferSigningRequest;
+export type WrenVaultErc20TransferSigningResult =
+  DomainErc20TransferSigningAuthorization;

@@ -6,6 +6,8 @@ import type {
   WrenVaultDeletionResult,
   WrenVaultContractCallSigningRequest,
   WrenVaultContractCallSigningResult,
+  WrenVaultErc20TransferSigningRequest,
+  WrenVaultErc20TransferSigningResult,
   WrenVaultNativeTransferSigningRequest,
   WrenVaultNativeTransferSigningResult,
   WrenVaultSigningRequest,
@@ -29,6 +31,9 @@ declare class WrenVaultModule extends NativeModule {
   presentContractCallSigningFlowAsync(
     request: WrenVaultContractCallSigningRequest,
   ): Promise<WrenVaultContractCallSigningResult>;
+  presentErc20TransferSigningFlowAsync(
+    request: WrenVaultErc20TransferSigningRequest,
+  ): Promise<WrenVaultErc20TransferSigningResult>;
   reconcileAsync(
     snapshot: WrenVaultReconciliationSnapshot,
   ): Promise<WrenVaultReconciliationResult>;

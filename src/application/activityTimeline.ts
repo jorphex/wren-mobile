@@ -32,7 +32,7 @@ export type ActivityTimelineFreshness =
   PublicTransactionActivity["freshness"] | "local";
 
 export interface ActivityTimelineEntry {
-  readonly kind: "native-transfer" | "contract-call";
+  readonly kind: "native-transfer" | "contract-call" | "erc20-transfer";
   readonly operationId: `txop:${string}`;
   readonly chainId: `eip155:${string}`;
   readonly from: string;
@@ -350,6 +350,10 @@ export async function readActivityTimeline(
   const refreshable: TransactionOperation[] = [];
 
   for (const operation of newest) {
+    // Token transfers need a token-aware projection (recipient/amount from
+    // exact calldata). Until that display contract exists, do not present a
+    // zero-native-value transfer to the token contract as a user send.
+    if (operation.profile === "erc20-transfer-type2-v1") continue;
     if (operation.state === "reviewing") continue;
     if (operation.state === "interrupted") {
       entries.set(operation.operationId, interruptedEntry(operation));

@@ -147,6 +147,20 @@ also render and share exactly `ethereum:<checksummed-address>@<decimal-chain-id>
 There are no amount, token, function, or query fields. URI construction failure degrades only the QR
 and URI controls; the independently validated address remains available.
 
+Send reuses the camera lifecycle shell but not the WalletConnect parser. Recipient scanning accepts
+only a bounded bare EVM address or an address-only `ethereum:<address>@<chain-id>` URI. Amounts,
+functions, query parameters, zero addresses, malformed chains, and WalletConnect payloads fail
+closed; a wrong-chain URI never exposes its address to recipient state. Each scanner opening owns a
+generation, and closing, blurring, or backgrounding invalidates queued native callbacks before the
+preview unmount completes.
+
+Manual recipients may be an exact address or normalized ENS name. ENS resolution uses only the
+enabled, configured Ethereum mainnet RPC and one canonical block-hash selector; CCIP-read is not
+supported. The resulting full address is the only authority and remains visible and copyable.
+Name-to-address evidence is re-resolved to the same address and configuration before review, final
+preflight, and execution. Contacts remain immutable-address local labels rather than name-service
+authority.
+
 The chain registry distinguishes the selected **Home network** from the enabled WalletConnect
 capability set. Home selection drives wallet-owned reads such as balances; it does not silently
 grant a dapp another chain. Enabling an additional chain preserves compatible sessions. Disabling a
@@ -219,7 +233,27 @@ controllers rerun that analysis after authentication, derive the exact admitted 
 to finalize canonical signed bytes and recover the signer. JavaScript verifies the returned bytes
 again before they can enter the durable outbox.
 
-Schema v9 provides the separate durable, profile-discriminated transaction outbox. Application orchestration rebuilds a
+Native Max is short-lived display evidence, not a retained amount shortcut. It starts with a
+one-wei fresh preflight, converges at most three times on
+`min(canonical balance, pending balance) - maximum fee`, and exposes the reserved worst-case fee and
+expiry. Any recipient edit, background transition, expiry, configuration change, or convergence
+failure clears the derived amount. Final preflight independently rebuilds the same Max or rejects it
+as stale.
+
+ERC-20 transfer preparation has a distinct `erc20-transfer-type2-v1` profile. It admits one selected
+persisted token identity, a positive uint256 amount, zero native value, and exactly
+`transfer(address,uint256)` calldata; approval, permit, multicall, arbitrary calldata, and generic
+contract-call authority have no representation. Fresh canonical/pending token balances remain
+separate from native maximum-fee coverage, and the completed generic simulation rail is wrapped
+only after exact token/recipient/amount revalidation. Rust, the C ABI, JNI, and Swift bridge bind the
+signer, chain, RPC configuration, token contract, token-provenance fingerprint, decimals, and public
+preflight fingerprint. JavaScript and both platform launchers still reject before database/RPC or
+request decoding under independent literal-false gates. The native review helpers and ABI are
+therefore testable but intentionally not an enable-ready signing path; flipping a boolean continues
+to fail closed until a later device-qualified parser, biometric, and vault-signing integration is
+reviewed.
+
+Schema v15 provides the current separate durable, profile-discriminated transaction outbox. Application orchestration rebuilds a
 fresh preflight from the minimal transfer intent and commits a native-random operation ID plus exact
 unsigned serialization, chain, configuration, preflight, and signer before native work begins.
 Signed rows must decode as the same canonical type-2 transaction, recover that signer, and match the
@@ -411,6 +445,7 @@ retried; SQLite/native restart tests prove that interruption cannot restore sign
 | Plaintext seed/private key                            | Native transient memory    | Never persisted; clear after use or lock            |
 | RPC and simulation evidence                           | Bounded public persistence | Presentation evidence only; never signing authority |
 | Signed transaction outbox                             | SQLite                     | Profile-bound public bytes; persist before submit   |
+| Submitted outbound-target memory                      | SQLite                     | Domain-separated address hashes only; risk context  |
 
 SQLite schema v6 includes a public admitted-vault registry linked to seed/private-key account
 metadata. Admission is one exclusive transaction after native commit; reads revalidate address,
@@ -475,6 +510,13 @@ pending seed vaults and launches native verification one vault at a time. The fi
 keeps backup status explicit; signing and submission remain unavailable while their compile-time
 and public capability gates are false.
 
+Schema v15 also adds bounded outbound-target memory keyed by account, chain, transaction profile,
+and a domain-separated address hash. It stores no plaintext recipient and is written best-effort
+only after the durable outbox has reached `submitted`; a failed memory write cannot revise the
+network/submission result. It is additive “new recipient” risk context, never identity or trust.
+Reads and writes reject malformed or over-cap live storage, and account/chain deletion cascades the
+rows.
+
 ## Physical-device qualification
 
 Every compile-time launcher and public `canStoreSecrets`/`canSign`/transfer/contract capability
@@ -486,6 +528,7 @@ physical device; emulator and host checks are necessary but insufficient.
 | Android secret lifecycle          | API 30+ physical devices; strong biometric and device credential; create/import/recover/reveal/backup/delete; capture, rotation, background, lock, biometric-set change, process death, storage artifacts, and accessibility timeout | Pending; gate false                            |
 | Android personal-sign and EIP-712 | SIWE time transitions, permit deadlines, full disclosure, biometric cancellation/retry, selected-account or reconciliation mutation during authentication, WalletConnect disconnect/expiry, TalkBack and large text                  | Pending; gate false                            |
 | Android native transfer           | Ethereum mainnet and Sepolia profiles; selected chain/config mutation during authentication; exact outbox persistence/restart; offline, timeout, wrong hash, reconcile, and identical-byte retry                                     | Pending; gate false                            |
+| Android ERC-20 transfer           | Exact token provenance/decimals/calldata; token and native-fee balances; signer/chain/config mutation; biometric cancellation; outbox/restart/submission; TalkBack and large text                                                    | Pending; JS and native gates false             |
 | Android contract call             | Full calldata/code review; configured-RPC advisory labeling; selected signer/chain/config mutation; authentication cancellation; exact signed-byte persistence and uncertain recovery                                                | Pending; gate false                            |
 | Android release                   | Signed-release install and cold start; backup-exclusion/restore behavior; no secrets in logs, screenshots, recents, clipboard, or JavaScript; supported API/device matrix                                                            | Pending; all transaction gates false           |
 | iOS shared boundaries             | Xcode/CocoaPods compile plus device Keychain/LocalAuthentication, lifecycle/capture, VoiceOver, storage, signing-admission, and transaction tests                                                                                    | Deferred to the macOS/device lane; gates false |

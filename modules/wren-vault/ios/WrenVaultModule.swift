@@ -766,6 +766,18 @@ public class WrenVaultModule: Module {
       parsed.clearBuffers(); var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
       contractCallSigningFlow = flow; flow.present(from: viewController)
     }.runOnQueue(.main)
+
+    AsyncFunction("presentErc20TransferSigningFlowAsync") { (_: [String: Any], promise: Promise) in
+      // Independent literal-false gate. No request parser, review controller, outbox, auth, or
+      // signing path is reachable until a separately reviewed native ERC-20 flow exists.
+      guard !IOSErc20TransferLaunchGate.rejectsBeforeParse else {
+        promise.reject("E_ERC20_TRANSFER_UNAVAILABLE", "Token transfer signing is unavailable in this build.")
+        return
+      }
+      // Keep the latent post-gate path fail-closed until a production parser, controller, and
+      // vault-coordinator handoff are wired together in one reviewed change.
+      promise.reject("E_ERC20_TRANSFER_UNAVAILABLE", "Token transfer signing has no enabled native launcher.")
+    }.runOnQueue(.main)
   }
 
   @discardableResult
