@@ -26,7 +26,7 @@ import {
   type CustomErc20DefinitionRow,
 } from "./customErc20Definitions";
 
-const DATABASE_VERSION = 11;
+const DATABASE_VERSION = 12;
 
 interface UserVersionRow {
   readonly user_version: number;
@@ -141,6 +141,17 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     await validateAccountProfilePersistence(transaction);
 
+    if (currentVersion < 12) {
+      await rejectPreexistingAssetBalanceObservations(transaction);
+      await rejectPreexistingAssetPriceObservations(transaction);
+      await transaction.execAsync(
+        `${CREATE_ASSET_BALANCE_OBSERVATION_SCHEMA}\n${CREATE_ASSET_PRICE_OBSERVATION_SCHEMA}`,
+      );
+    }
+
+    await validateAssetBalanceObservationPersistence(transaction);
+    await validateAssetPriceObservationPersistence(transaction);
+
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
 }
@@ -206,6 +217,46 @@ const CREATE_ACCOUNT_PROFILE_SCHEMA = `
     label TEXT NOT NULL CHECK (length(label) >= 1 AND length(label) <= 80),
     updated_at INTEGER NOT NULL CHECK (updated_at > 0),
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+  ) STRICT;
+`;
+
+const CREATE_ASSET_BALANCE_OBSERVATION_SCHEMA = `
+  CREATE TABLE asset_balance_observations (
+    account_id TEXT NOT NULL,
+    account_address TEXT NOT NULL CHECK (length(account_address) = 42),
+    chain_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL CHECK (length(asset_id) >= 1 AND length(asset_id) <= 160),
+    config_fingerprint TEXT NOT NULL CHECK (length(config_fingerprint) = 66),
+    kind TEXT NOT NULL CHECK (kind IN ('native', 'erc20')),
+    base_units TEXT NOT NULL CHECK (length(base_units) >= 1 AND length(base_units) <= 78),
+    decimals INTEGER NOT NULL CHECK (decimals >= 0 AND decimals <= 255),
+    block_number TEXT NOT NULL CHECK (length(block_number) >= 1 AND length(block_number) <= 78),
+    block_hash TEXT NOT NULL CHECK (length(block_hash) = 66),
+    retrieved_at INTEGER NOT NULL CHECK (retrieved_at >= 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at > 0),
+    PRIMARY KEY (account_id, chain_id, asset_id),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+`;
+
+const CREATE_ASSET_PRICE_OBSERVATION_SCHEMA = `
+  CREATE TABLE asset_price_observations (
+    chain_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL CHECK (length(asset_id) >= 1 AND length(asset_id) <= 160),
+    kind TEXT NOT NULL CHECK (kind IN ('native', 'erc20')),
+    entry_phase TEXT NOT NULL CHECK (entry_phase IN ('priced', 'missing', 'unavailable')),
+    current_usd_micros TEXT,
+    previous_usd_micros TEXT,
+    unavailable_reason TEXT CHECK (unavailable_reason IS NULL OR unavailable_reason IN ('testnet', 'unsupported-chain')),
+    retrieved_at INTEGER NOT NULL CHECK (retrieved_at >= 0),
+    PRIMARY KEY (chain_id, asset_id),
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE,
+    CHECK (
+      (entry_phase = 'priced' AND current_usd_micros IS NOT NULL AND unavailable_reason IS NULL) OR
+      (entry_phase = 'missing' AND current_usd_micros IS NULL AND previous_usd_micros IS NULL AND unavailable_reason IS NULL) OR
+      (entry_phase = 'unavailable' AND current_usd_micros IS NULL AND previous_usd_micros IS NULL AND unavailable_reason IS NOT NULL)
+    )
   ) STRICT;
 `;
 
@@ -1637,6 +1688,126 @@ async function validateAccountProfilePersistence(database: SQLiteDatabase) {
     ) {
       throw new Error("Public account profile row is corrupt");
     }
+  }
+}
+
+async function rejectPreexistingAssetBalanceObservations(
+  database: SQLiteDatabase,
+) {
+  const object = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name FROM sqlite_master
+       UNION ALL
+       SELECT name FROM sqlite_temp_master
+     )
+     WHERE name = 'asset_balance_observations' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (object) {
+    throw new Error(
+      "Pre-v12 public database contains unexpected asset balance observations",
+    );
+  }
+}
+
+async function rejectPreexistingAssetPriceObservations(
+  database: SQLiteDatabase,
+) {
+  const object = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name FROM sqlite_master
+       UNION ALL
+       SELECT name FROM sqlite_temp_master
+     )
+     WHERE name = 'asset_price_observations' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (object) {
+    throw new Error(
+      "Pre-v12 public database contains unexpected asset price observations",
+    );
+  }
+}
+
+async function validateAssetBalanceObservationPersistence(
+  database: SQLiteDatabase,
+) {
+  if (
+    (await tableSql(database, "asset_balance_observations")) !==
+    normalizeOwnedTableSql(CREATE_ASSET_BALANCE_OBSERVATION_SCHEMA)
+  ) {
+    throw new Error(
+      "Public asset balance observation schema is missing or corrupt",
+    );
+  }
+  const foreignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('asset_balance_observations')`,
+  );
+  const keyFor = (column: string) =>
+    foreignKeys.find(({ from }) => from === column);
+  if (
+    foreignKeys.length !== 2 ||
+    keyFor("account_id")?.table !== "accounts" ||
+    keyFor("account_id")?.to !== "id" ||
+    keyFor("account_id")?.on_delete !== "CASCADE" ||
+    keyFor("chain_id")?.table !== "chains" ||
+    keyFor("chain_id")?.to !== "id" ||
+    keyFor("chain_id")?.on_delete !== "CASCADE"
+  ) {
+    throw new Error(
+      "Public asset balance observation foreign keys are missing or corrupt",
+    );
+  }
+  const count = await database.getFirstAsync<{ readonly count: number }>(
+    "SELECT count(*) AS count FROM asset_balance_observations",
+  );
+  if (!Number.isSafeInteger(count?.count) || (count?.count ?? 5_001) > 5_000) {
+    throw new Error("Public asset balance observation capacity is corrupt");
+  }
+}
+
+async function validateAssetPriceObservationPersistence(
+  database: SQLiteDatabase,
+) {
+  if (
+    (await tableSql(database, "asset_price_observations")) !==
+    normalizeOwnedTableSql(CREATE_ASSET_PRICE_OBSERVATION_SCHEMA)
+  ) {
+    throw new Error(
+      "Public asset price observation schema is missing or corrupt",
+    );
+  }
+  const foreignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('asset_price_observations')`,
+  );
+  if (
+    foreignKeys.length !== 1 ||
+    foreignKeys[0]?.table !== "chains" ||
+    foreignKeys[0].from !== "chain_id" ||
+    foreignKeys[0].to !== "id" ||
+    foreignKeys[0].on_delete !== "CASCADE"
+  ) {
+    throw new Error(
+      "Public asset price observation foreign key is missing or corrupt",
+    );
+  }
+  const count = await database.getFirstAsync<{ readonly count: number }>(
+    "SELECT count(*) AS count FROM asset_price_observations",
+  );
+  if (!Number.isSafeInteger(count?.count) || (count?.count ?? 5_001) > 5_000) {
+    throw new Error("Public asset price observation capacity is corrupt");
   }
 }
 

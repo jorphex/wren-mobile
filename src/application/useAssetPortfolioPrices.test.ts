@@ -13,12 +13,15 @@ test("portfolio quote polling stays activation-aware, account-free and foregroun
   assert.match(source, /if \(!active\) \{/u);
   assert.match(source, /state\.identity === identity/u);
   assert.match(source, /phase: "loading" as const/u);
-  assert.match(source, /onInactive: \(\) => cancel\(true\)/u);
-  assert.match(source, /return \(\) => \{[\s\S]*cancel\(true\)/u);
+  assert.match(source, /onInactive: \(\) => cancel\(false\)/u);
+  assert.match(source, /return \(\) => \{[\s\S]*cancel\(false\)/u);
+  assert.match(source, /current\.identity === requestIdentity/u);
   assert.match(source, /batchedAssetPortfolioPriceIdentity/u);
   assert.match(source, /batchedAssetPortfolioRequestedAssetIds/u);
   assert.match(source, /onProgress: publishProgress/u);
-  assert.doesNotMatch(source, /SQLite|AsyncStorage|accountAddress/u);
+  assert.match(source, /readCachedAssetPortfolioPrices/u);
+  assert.match(source, /saveAssetPriceObservations/u);
+  assert.doesNotMatch(source, /AsyncStorage|accountAddress/u);
 });
 
 test("selected portfolio reads can withdraw when an aggregate scope owns the route", async () => {
@@ -30,5 +33,7 @@ test("selected portfolio reads can withdraw when an aggregate scope owns the rou
   assert.match(source, /active = true/u);
   assert.match(source, /if \(!active\) \{/u);
   assert.match(source, /const visible = active \? state/u);
-  assert.match(source, /onInactive: \(\) => cancel\(true\)/u);
+  assert.match(source, /onInactive: \(\) => cancel\(false\)/u);
+  assert.match(source, /readCachedAssetPortfolio/u);
+  assert.match(source, /saveAssetBalanceObservations/u);
 });

@@ -75,7 +75,7 @@ interface BlockAnchor {
   readonly hash: `0x${string}`;
 }
 
-interface AssetPortfolioAuthority {
+export interface AssetPortfolioAuthority {
   readonly account: Account | null;
   readonly chain: EvmChainConfig;
   readonly records: readonly StoredCustomErc20Definition[];
@@ -292,7 +292,7 @@ function accountIdentity(account: Account | null): readonly unknown[] | null {
       ];
 }
 
-async function readAuthority(
+export async function readAssetPortfolioAuthority(
   database: SQLiteDatabase,
 ): Promise<AssetPortfolioAuthority> {
   let captured:
@@ -412,7 +412,7 @@ export async function readAssetPortfolio(
   const nowMs = options.nowMs ?? Date.now;
   let initial: AssetPortfolioAuthority;
   try {
-    initial = await readAuthority(database);
+    initial = await readAssetPortfolioAuthority(database);
   } catch {
     return fail("load-failed");
   }
@@ -441,7 +441,7 @@ export async function readAssetPortfolio(
   assertNotCancelled(options.signal);
   let finalAuthority: AssetPortfolioAuthority;
   try {
-    finalAuthority = await readAuthority(database);
+    finalAuthority = await readAssetPortfolioAuthority(database);
   } catch {
     return fail("load-failed");
   }

@@ -124,6 +124,7 @@ export default function AssetsScreen() {
   );
   const portfolio = assets.phase === "ready" ? assets.portfolio : undefined;
   const prices = useAssetPortfolioPrices(
+    database,
     portfolio?.account ? portfolio : undefined,
     scope === "home",
   );
@@ -706,6 +707,14 @@ export default function AssetsScreen() {
                   Some balances are unavailable.
                 </Text>
               ) : null}
+              {scope === "home" &&
+              ((assets.phase === "ready" && assets.cached) ||
+                ((prices.phase === "ready" || prices.phase === "loading") &&
+                  prices.cached)) ? (
+                <Text style={styles.cachedNote}>
+                  Showing last known balances while Wren refreshes.
+                </Text>
+              ) : null}
               <Text style={styles.footnote}>
                 {scope === "all"
                   ? "Balances via each enabled network connection. Prices by DefiLlama. Token names come from their contracts."
@@ -1223,6 +1232,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   balanceUnavailable: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.warning,
+  },
+  cachedNote: {
     ...wrenTextStyles.caption,
     color: wrenColors.warning,
   },

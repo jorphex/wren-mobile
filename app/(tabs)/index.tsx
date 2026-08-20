@@ -539,7 +539,10 @@ export default function HomeScreen() {
       ? visiblePortfolio.nativeBalance.snapshot.balance
       : undefined;
   const visibleTokens = visiblePortfolio?.tokens ?? EMPTY_PORTFOLIO_TOKENS;
-  const assetPortfolioPrices = useAssetPortfolioPrices(visiblePortfolio);
+  const assetPortfolioPrices = useAssetPortfolioPrices(
+    database,
+    visiblePortfolio,
+  );
   const onWalletRefresh = useCallback(() => {
     pullRefreshSawLoading.current = false;
     setWalletRefreshing(true);
@@ -947,6 +950,18 @@ export default function HomeScreen() {
                       />
                     </View>
                   </Pressable>
+                  {(assetPortfolio.phase === "ready" &&
+                    assetPortfolio.cached) ||
+                  ((assetPortfolioPrices.phase === "ready" ||
+                    assetPortfolioPrices.phase === "loading") &&
+                    assetPortfolioPrices.cached) ? (
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      style={styles.cachedEvidence}
+                    >
+                      Last known balance · refreshing
+                    </Text>
+                  ) : null}
                 </View>
               </View>
             ) : null}
@@ -2339,6 +2354,12 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
     lineHeight: 16,
     textAlign: "center",
+  },
+  cachedEvidence: {
+    color: wrenColors.warning,
+    fontFamily: wrenFonts.uiRegular,
+    fontSize: 11,
+    marginTop: wrenSpace[1],
   },
   totalBalanceValue: {
     color: wrenColors.textPrimary,

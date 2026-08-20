@@ -26,7 +26,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(wallet, /useAssetPortfolio\(database\)/u);
   assert.match(wallet, /useAssetPortfolioPrices/u);
   assert.doesNotMatch(wallet, /useNativeBalance|useNativeAssetPrice/u);
-  assert.match(wallet, /useAssetPortfolioPrices\(visiblePortfolio\)/u);
+  assert.match(wallet, /useAssetPortfolioPrices\(\s*database,\s*visiblePortfolio/u);
   assert.doesNotMatch(wallet, /MAX_QUOTED_CUSTOM_TOKENS/u);
   assert.match(wallet, /MAX_WALLET_ASSET_PREVIEW = 7/u);
   assert.match(

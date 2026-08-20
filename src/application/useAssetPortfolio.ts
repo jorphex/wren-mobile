@@ -3,12 +3,17 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import {
+  readCachedAssetPortfolio,
+  saveAssetBalanceObservations,
+} from "../adapters/sqlite/assetBalanceObservations";
 import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
 import { subscribeToChainRegistry } from "./chainRegistry";
 import { subscribeToAccountRegistry } from "./accountRegistry";
 import {
   AssetPortfolioError,
   readAssetPortfolio,
+  readAssetPortfolioAuthority,
   type AssetPortfolioSnapshot,
 } from "./assetPortfolio";
 
@@ -17,6 +22,7 @@ export type AssetPortfolioViewState =
   | Readonly<{
       phase: "ready";
       portfolio: AssetPortfolioSnapshot;
+      cached: boolean;
       message?: never;
     }>
   | Readonly<{
@@ -26,8 +32,8 @@ export type AssetPortfolioViewState =
     }>;
 
 /**
- * Owns one focused/foreground refresh generation. Network notifications,
- * backgrounding, blur, and explicit refresh abort and withdraw stale evidence.
+ * Owns one focused/foreground refresh generation. Backgrounding aborts work
+ * while retaining exact presentation evidence; authority changes withdraw it.
  */
 export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
   const [state, setState] = useState<AssetPortfolioViewState>({
@@ -56,7 +62,24 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
       setState({ phase: "loading" });
       return;
     }
-    setState({ phase: "loading" });
+    let cachedPublished = false;
+    try {
+      const authority = await readAssetPortfolioAuthority(database);
+      const cached = await readCachedAssetPortfolio(database, authority);
+      if (
+        cached &&
+        requestGeneration === generation.current &&
+        active &&
+        focused.current &&
+        AppState.currentState === "active"
+      ) {
+        cachedPublished = true;
+        setState({ phase: "ready", portfolio: cached, cached: true });
+      }
+    } catch {
+      // Corrupt or mismatched presentation cache is ignored, never authoritative.
+    }
+    if (!cachedPublished) setState({ phase: "loading" });
     try {
       const portfolio = await readAssetPortfolio(database, {
         signal: nextController.signal,
@@ -67,7 +90,19 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
         focused.current &&
         AppState.currentState === "active"
       ) {
-        setState({ phase: "ready", portfolio });
+        try {
+          await saveAssetBalanceObservations(database, portfolio);
+        } catch {
+          // Fresh network evidence remains usable if presentation caching fails.
+        }
+        if (
+          requestGeneration === generation.current &&
+          active &&
+          focused.current &&
+          AppState.currentState === "active"
+        ) {
+          setState({ phase: "ready", portfolio, cached: false });
+        }
       }
     } catch (error) {
       if (
@@ -79,14 +114,16 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
       ) {
         return;
       }
-      setState({
-        phase: "error",
-        message:
-          error instanceof AssetPortfolioError &&
-          error.code === "authority-changed"
-            ? "Account or network changed. Refresh assets."
-            : "Assets could not be loaded.",
-      });
+      if (!cachedPublished) {
+        setState({
+          phase: "error",
+          message:
+            error instanceof AssetPortfolioError &&
+            error.code === "authority-changed"
+              ? "Account or network changed. Refresh assets."
+              : "Assets could not be loaded.",
+        });
+      }
     } finally {
       if (requestGeneration === generation.current) {
         controller.current = undefined;
@@ -121,7 +158,7 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
           onActive: () => {
             if (focused.current) void load();
           },
-          onInactive: () => cancel(true),
+          onInactive: () => cancel(false),
         },
       );
       const reloadAuthority = () => {
@@ -137,7 +174,7 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
         lifecycle.remove();
         unsubscribeAccount();
         unsubscribeChain();
-        cancel(true);
+        cancel(false);
       };
     }, [active, cancel, load, revision]),
   );
