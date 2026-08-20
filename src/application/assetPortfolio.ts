@@ -27,6 +27,7 @@ import {
 } from "../domain/reviewedTokenCatalog";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
 import { readErc20AssetBalance } from "./erc20AssetBalance";
+import { readReviewedTokenCatalogBalances } from "./reviewedTokenMulticallBalance";
 import {
   revalidatePublicReadAccount,
   revalidatePublicReadChain,
@@ -43,6 +44,7 @@ const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const TOKEN_READ_CONCURRENCY = 4;
 const TOKEN_REFRESH_BUDGET_MS = 30_000;
+export const ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN = 32;
 
 export type AssetBalanceState<Snapshot> =
   | Readonly<{ phase: "ready"; snapshot: Snapshot }>
@@ -395,68 +397,97 @@ async function readTokenBalances(
     );
   }
   const account = authority.account;
-  const candidates = Object.freeze([
-    ...authority.records.map((record) =>
-      Object.freeze({ kind: "custom" as const, record }),
-    ),
-    ...authority.catalog.map((catalog) =>
-      Object.freeze({ kind: "catalog" as const, catalog }),
-    ),
-  ]);
-  const results = new Array<AssetPortfolioToken | undefined>(candidates.length);
-  const startedAt = readTime(nowMs);
+  const results: AssetPortfolioToken[] = authority.records.map((record) =>
+    Object.freeze({ record, balance: unavailable }),
+  );
+  const customReadCount = Math.min(
+    authority.records.length,
+    ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN,
+  );
+  const deadline = new AbortController();
+  const onCallerAbort = () => deadline.abort();
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
+  const timer = setTimeout(() => deadline.abort(), TOKEN_REFRESH_BUDGET_MS);
   let nextIndex = 0;
   const worker = async () => {
-    while (nextIndex < candidates.length) {
+    while (!deadline.signal.aborted && nextIndex < customReadCount) {
       assertNotCancelled(signal);
       const index = nextIndex;
       nextIndex += 1;
-      const candidate = candidates[index];
-      if (!candidate) continue;
-      const definition =
-        candidate.kind === "custom"
-          ? candidate.record.observation.definition
-          : candidate.catalog.definition;
+      const record = authority.records[index];
+      if (!record) continue;
       let balance: AssetBalanceState<Erc20BalanceSnapshot> = unavailable;
-      if (readTime(nowMs) - startedAt < TOKEN_REFRESH_BUDGET_MS) {
-        try {
-          const rpc = createRpcRouter({
-            chainId: authority.chain.id,
-            endpoints: authority.chain.rpcEndpoints,
-          });
-          const snapshot = await readErc20AssetBalance(
-            rpc,
-            account,
-            authority.chain,
-            definition,
-            signal ? { signal, nowMs } : { nowMs },
-          );
-          balance = Object.freeze({ phase: "ready", snapshot });
-        } catch {
-          assertNotCancelled(signal);
-        }
-      }
-      if (candidate.kind === "custom") {
-        results[index] = Object.freeze({ record: candidate.record, balance });
-      } else if (balance.phase === "ready" && balance.snapshot.baseUnits > 0n) {
-        results[index] = Object.freeze({
-          catalog: candidate.catalog,
-          balance,
+      try {
+        const rpc = createRpcRouter({
+          chainId: authority.chain.id,
+          endpoints: authority.chain.rpcEndpoints,
         });
+        const snapshot = await readErc20AssetBalance(
+          rpc,
+          account,
+          authority.chain,
+          record.observation.definition,
+          { signal: deadline.signal, nowMs },
+        );
+        balance = Object.freeze({ phase: "ready", snapshot });
+      } catch {
+        assertNotCancelled(signal);
       }
+      results[index] = Object.freeze({ record, balance });
     }
   };
-  await Promise.all(
-    Array.from(
-      { length: Math.min(TOKEN_READ_CONCURRENCY, candidates.length) },
-      worker,
-    ),
-  );
-  return Object.freeze(
-    results.filter(
-      (result): result is AssetPortfolioToken => result !== undefined,
-    ),
-  );
+  try {
+    await Promise.all(
+      Array.from(
+        {
+          length: Math.min(TOKEN_READ_CONCURRENCY, customReadCount),
+        },
+        worker,
+      ),
+    );
+    const catalogCapacity = Math.max(
+      0,
+      ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN - customReadCount,
+    );
+    let catalogTokens: readonly AssetPortfolioToken[] = Object.freeze([]);
+    if (catalogCapacity > 0 && !deadline.signal.aborted) {
+      try {
+        const rpc = createRpcRouter({
+          chainId: authority.chain.id,
+          endpoints: authority.chain.rpcEndpoints,
+        });
+        const snapshots = await readReviewedTokenCatalogBalances(
+          rpc,
+          account,
+          authority.chain,
+          authority.catalog.slice(0, catalogCapacity),
+          { signal: deadline.signal, nowMs },
+        );
+        catalogTokens = Object.freeze(
+          authority.catalog
+            .slice(0, catalogCapacity)
+            .flatMap((catalog, index) => {
+              const snapshot = snapshots[index];
+              return snapshot && snapshot.baseUnits > 0n
+                ? [
+                    Object.freeze({
+                      catalog,
+                      balance: { phase: "ready" as const, snapshot },
+                    }),
+                  ]
+                : [];
+            }),
+        );
+      } catch {
+        assertNotCancelled(signal);
+      }
+    }
+    return Object.freeze([...results, ...catalogTokens]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onCallerAbort);
+    deadline.abort();
+  }
 }
 
 /**
@@ -511,7 +542,14 @@ export async function readAssetPortfolio(
     account: initial.account,
     chain: initial.chain,
     nativeBalance,
-    tokens,
+    tokens: Object.freeze(
+      tokens.filter(
+        (token) =>
+          token.record !== undefined ||
+          (token.balance.phase === "ready" &&
+            token.balance.snapshot.baseUnits > 0n),
+      ),
+    ),
     refreshedAtMs: readTime(nowMs),
   });
 }

@@ -171,6 +171,14 @@ test("portfolio discovery stays reviewed, RPC-local, nonzero-only, and non-autho
   );
   assert.match(implementation, /listCustomErc20Definitions/);
   assert.match(implementation, /reviewedTokenCatalogForChain/);
+  assert.match(
+    implementation,
+    /ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN = 32/,
+  );
+  assert.match(
+    implementation,
+    /authority\.catalog\.slice\(0, catalogCapacity\)/,
+  );
   assert.match(implementation, /balance\.snapshot\.baseUnits > 0n/u);
   assert.match(implementation, /requireCanonical: true/);
   assert.doesNotMatch(

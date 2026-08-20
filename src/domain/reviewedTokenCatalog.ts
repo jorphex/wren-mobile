@@ -1,63 +1,121 @@
+import { sha256, toUtf8Bytes } from "ethers";
+
+import {
+  REVIEWED_TOKEN_CATALOG_GENERATED_ENTRIES,
+  REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE,
+} from "./reviewedTokenCatalog.generated";
 import {
   createUnverifiedErc20AssetDefinition,
   type Erc20AssetDefinition,
 } from "./asset";
 import type { Eip155ChainId } from "./chain";
 
-export const REVIEWED_TOKEN_CATALOG_REVISION = 1;
+export const REVIEWED_TOKEN_CATALOG_REVISION = 3;
 export const REVIEWED_TOKEN_CATALOG_SOURCE =
-  "wren-reviewed-static-catalog-2026-08-20";
+  "uniswap-default-token-list-e63761b2-reviewed-subset";
+export const REVIEWED_TOKEN_CATALOG_MAX_ENTRIES = 120;
+export const REVIEWED_TOKEN_CATALOG_MAX_CHAINS = 6;
+export const REVIEWED_TOKEN_CATALOG_MAX_ENTRIES_PER_CHAIN = 25;
+
+export const REVIEWED_TOKEN_CATALOG_PROVENANCE = Object.freeze({
+  ...REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE,
+  source: REVIEWED_TOKEN_CATALOG_SOURCE,
+  revision: REVIEWED_TOKEN_CATALOG_REVISION,
+});
 
 export interface ReviewedTokenCatalogEntry {
   readonly definition: Erc20AssetDefinition;
   readonly catalogRevision: typeof REVIEWED_TOKEN_CATALOG_REVISION;
   readonly catalogSource: typeof REVIEWED_TOKEN_CATALOG_SOURCE;
 }
-const ethereumMainnet = [
-  {
-    chainId: "eip155:1",
-    contractAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-    name: "USD Coin",
-    symbol: "USDC",
-    decimals: 6,
-  },
-  {
-    chainId: "eip155:1",
-    contractAddress: "0xdAC17F958D2ee523a2206206994597C13D831ec7",
-    name: "Tether USD",
-    symbol: "USDT",
-    decimals: 6,
-  },
-  {
-    chainId: "eip155:1",
-    contractAddress: "0x6B175474E89094C44Da98b954EedeAC495271d0F",
-    name: "Dai Stablecoin",
-    symbol: "DAI",
-    decimals: 18,
-  },
-  {
-    chainId: "eip155:1",
-    contractAddress: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
-    name: "Wrapped BTC",
-    symbol: "WBTC",
-    decimals: 8,
-  },
-] as const;
 
-const entries = Object.freeze(
-  ethereumMainnet.map((input) =>
-    Object.freeze({
-      definition: createUnverifiedErc20AssetDefinition(input),
+function invalid(message: string): never {
+  throw new Error(`Reviewed token catalog is invalid: ${message}`);
+}
+
+export function assertReviewedTokenCatalogCapacity(
+  rows: readonly Readonly<{ chainId: string }>[],
+): void {
+  if (rows.length === 0 || rows.length > REVIEWED_TOKEN_CATALOG_MAX_ENTRIES) {
+    invalid("entry capacity");
+  }
+  const counts = new Map<string, number>();
+  for (const { chainId } of rows) {
+    const count = (counts.get(chainId) ?? 0) + 1;
+    if (count > REVIEWED_TOKEN_CATALOG_MAX_ENTRIES_PER_CHAIN) {
+      invalid("per-chain entry capacity");
+    }
+    counts.set(chainId, count);
+  }
+  if (counts.size > REVIEWED_TOKEN_CATALOG_MAX_CHAINS) {
+    invalid("chain capacity");
+  }
+}
+
+function canonicalGeneratedRows() {
+  const rows = REVIEWED_TOKEN_CATALOG_GENERATED_ENTRIES.map((entry) => ({
+    chainId: entry.chainId,
+    contractAddress: entry.contractAddress,
+    name: entry.name,
+    symbol: entry.symbol,
+    decimals: entry.decimals,
+  }));
+  return rows.sort(
+    (left, right) =>
+      left.chainId.localeCompare(right.chainId) ||
+      left.contractAddress
+        .toLowerCase()
+        .localeCompare(right.contractAddress.toLowerCase()),
+  );
+}
+
+function validateGeneratedCatalog(): readonly ReviewedTokenCatalogEntry[] {
+  const rows = canonicalGeneratedRows();
+  assertReviewedTokenCatalogCapacity(rows);
+  if (
+    REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.license !== "GPL-3.0-or-later" ||
+    !/^https:\/\/github\.com\/Uniswap\/default-token-list\/blob\/[0-9a-f]{40}\//u.test(
+      REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.locator,
+    ) ||
+    !/^[0-9a-f]{40}$/u.test(REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.commit) ||
+    !/^[0-9a-f]{64}$/u.test(
+      REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.normalizedSha256,
+    ) ||
+    !/^[0-9a-f]{64}$/u.test(
+      REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.sourceArtifactSha256,
+    )
+  ) {
+    invalid("provenance");
+  }
+  const digest = sha256(toUtf8Bytes(JSON.stringify(rows))).slice(2);
+  if (digest !== REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.normalizedSha256) {
+    invalid("golden digest mismatch");
+  }
+  const identities = new Set<string>();
+  const entries = rows.map((row) => {
+    let definition: Erc20AssetDefinition;
+    try {
+      definition = createUnverifiedErc20AssetDefinition(row);
+    } catch {
+      invalid("entry");
+    }
+    const identity = `${definition.chainId}/${definition.contractAddress.toLowerCase()}`;
+    if (identities.has(identity)) invalid("duplicate entry");
+    identities.add(identity);
+    return Object.freeze({
+      definition,
       catalogRevision: REVIEWED_TOKEN_CATALOG_REVISION,
       catalogSource: REVIEWED_TOKEN_CATALOG_SOURCE,
-    }),
-  ),
-);
+    });
+  });
+  return Object.freeze(entries);
+}
+
+const entries = validateGeneratedCatalog();
 
 /**
- * A deliberately small, bundled discovery candidate set. No account address
- * leaves the configured RPC boundary, and a candidate is displayed only after
- * an exact nonzero balanceOf observation. This is not arbitrary-token discovery.
+ * A small local candidate set. It has no runtime fetch, artwork, indexer, or
+ * arbitrary-token input. Network code must still prove a nonzero balance.
  */
 export function reviewedTokenCatalogForChain(
   chainId: Eip155ChainId,

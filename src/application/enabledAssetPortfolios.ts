@@ -16,7 +16,10 @@ import type {
   Erc20BalanceSnapshot,
 } from "../domain/asset";
 import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
-import { reviewedTokenCatalogForChain } from "../domain/reviewedTokenCatalog";
+import {
+  reviewedTokenCatalogForChain,
+  type ReviewedTokenCatalogEntry,
+} from "../domain/reviewedTokenCatalog";
 import {
   assetPortfolioTokenDefinition,
   readAnchoredNativeBalance,
@@ -26,6 +29,7 @@ import {
   type AssetPortfolioToken,
 } from "./assetPortfolio";
 import { readErc20AssetBalance } from "./erc20AssetBalance";
+import { readReviewedTokenCatalogBalances } from "./reviewedTokenMulticallBalance";
 import {
   revalidatePublicReadAccount,
   revalidatePublicReadChain,
@@ -34,6 +38,7 @@ import {
 export const ENABLED_ASSET_PORTFOLIO_MAX_CHAINS = 32;
 export const ENABLED_ASSET_PORTFOLIO_CONCURRENCY = 4;
 export const ENABLED_ASSET_PORTFOLIO_DEADLINE_MS = 30_000;
+export const ENABLED_ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN = 32;
 
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const unavailable = Object.freeze({ phase: "unavailable" } as const);
@@ -78,6 +83,12 @@ export interface EnabledAssetPortfolioReadPorts {
     definition: Erc20AssetDefinition,
     options: AssetPortfolioReadOptions,
   ) => Promise<Erc20BalanceSnapshot>;
+  readonly readCatalog: (
+    account: Account,
+    chain: EvmChainConfig,
+    catalog: readonly ReviewedTokenCatalogEntry[],
+    options: AssetPortfolioReadOptions,
+  ) => Promise<readonly (Erc20BalanceSnapshot | undefined)[]>;
 }
 
 interface Authority {
@@ -94,12 +105,18 @@ interface NativeJob {
 }
 
 interface TokenJob {
-  readonly kind: "token";
+  readonly kind: "custom";
   readonly chainIndex: number;
   readonly tokenIndex: number;
 }
 
-type ReadJob = NativeJob | TokenJob;
+interface CatalogJob {
+  readonly kind: "catalog";
+  readonly chainIndex: number;
+  readonly tokenIndexes: readonly number[];
+}
+
+type ReadJob = NativeJob | TokenJob | CatalogJob;
 
 interface MutableChainResult {
   readonly chain: EvmChainConfig;
@@ -246,7 +263,7 @@ function initializeResults(authority: Authority): MutableChainResult[] {
   }));
 }
 
-/** Native reads precede a round-robin token queue so one dense chain cannot starve peers. */
+/** Native then bounded custom reads precede catalog discovery per chain. */
 function createJobs(
   results: readonly MutableChainResult[],
 ): readonly ReadJob[] {
@@ -254,15 +271,41 @@ function createJobs(
     kind: "native" as const,
     chainIndex,
   }));
+  const customTokenIndexesByChain = results.map((result) =>
+    result.tokens
+      .flatMap((token, index) => (token.record ? [index] : []))
+      .slice(0, ENABLED_ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN),
+  );
   const longest = results.reduce(
-    (maximum, result) => Math.max(maximum, result.tokens.length),
+    (maximum, _result, chainIndex) =>
+      Math.max(maximum, customTokenIndexesByChain[chainIndex]?.length ?? 0),
     0,
   );
   for (let tokenIndex = 0; tokenIndex < longest; tokenIndex += 1) {
     for (let chainIndex = 0; chainIndex < results.length; chainIndex += 1) {
-      if (results[chainIndex]?.tokens[tokenIndex]) {
-        jobs.push({ kind: "token", chainIndex, tokenIndex });
+      const sourceIndex = customTokenIndexesByChain[chainIndex]?.[tokenIndex];
+      if (sourceIndex !== undefined) {
+        jobs.push({ kind: "custom", chainIndex, tokenIndex: sourceIndex });
       }
+    }
+  }
+  for (const [chainIndex, result] of results.entries()) {
+    const customReadCount = customTokenIndexesByChain[chainIndex]?.length ?? 0;
+    const catalogIndexes = result.tokens
+      .flatMap((token, index) => (token.catalog ? [index] : []))
+      .slice(
+        0,
+        Math.max(
+          0,
+          ENABLED_ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN - customReadCount,
+        ),
+      );
+    if (catalogIndexes.length > 0) {
+      jobs.push({
+        kind: "catalog",
+        chainIndex,
+        tokenIndexes: Object.freeze(catalogIndexes),
+      });
     }
   }
   return Object.freeze(jobs);
@@ -291,6 +334,24 @@ const productionPorts: EnabledAssetPortfolioReadPorts = Object.freeze({
       endpoints: chain.rpcEndpoints,
     });
     return readErc20AssetBalance(rpc, account, chain, definition, options);
+  },
+  readCatalog(
+    account: Account,
+    chain: EvmChainConfig,
+    catalog: readonly ReviewedTokenCatalogEntry[],
+    options: AssetPortfolioReadOptions,
+  ) {
+    const rpc = createRpcRouter({
+      chainId: chain.id,
+      endpoints: chain.rpcEndpoints,
+    });
+    return readReviewedTokenCatalogBalances(
+      rpc,
+      account,
+      chain,
+      catalog,
+      options,
+    );
   },
 });
 
@@ -347,9 +408,9 @@ export function createEnabledAssetPortfoliosReader(
                 phase: "ready",
                 snapshot,
               });
-            } else {
+            } else if (job.kind === "custom") {
               const token = result.tokens[job.tokenIndex];
-              if (!token) continue;
+              if (!token?.record) continue;
               const definition = assetPortfolioTokenDefinition(token);
               const snapshot = await ports.readToken(
                 account,
@@ -361,9 +422,32 @@ export function createEnabledAssetPortfoliosReader(
                 phase: "ready" as const,
                 snapshot,
               });
-              result.tokens[job.tokenIndex] = token.catalog
-                ? Object.freeze({ catalog: token.catalog, balance })
-                : Object.freeze({ record: token.record!, balance });
+              result.tokens[job.tokenIndex] = Object.freeze({
+                record: token.record,
+                balance,
+              });
+            } else {
+              const catalog = job.tokenIndexes.flatMap((tokenIndex) => {
+                const token = result.tokens[tokenIndex];
+                return token?.catalog ? [token.catalog] : [];
+              });
+              const snapshots = await ports.readCatalog(
+                account,
+                result.chain,
+                catalog,
+                { signal: deadline.signal, nowMs },
+              );
+              if (snapshots.length !== catalog.length)
+                throw new Error("catalog");
+              for (const [index, tokenIndex] of job.tokenIndexes.entries()) {
+                const entry = catalog[index];
+                const snapshot = snapshots[index];
+                if (!entry || !snapshot) continue;
+                result.tokens[tokenIndex] = Object.freeze({
+                  catalog: entry,
+                  balance: Object.freeze({ phase: "ready" as const, snapshot }),
+                });
+              }
             }
           } catch {
             assertCallerActive(options.signal);

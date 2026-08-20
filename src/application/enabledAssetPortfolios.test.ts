@@ -137,7 +137,7 @@ function nativeSnapshot(owner: Account, chain: EvmChainConfig) {
 
 function ports(
   onRead?: (
-    kind: "native" | "token",
+    kind: "native" | "token" | "catalog",
     chain: EvmChainConfig,
     definition?: Erc20AssetDefinition,
   ) => Promise<void> | void,
@@ -158,6 +158,18 @@ function ports(
         anchor: { number: 1n, hash: HASH },
         retrievedAtMs: NOW,
       });
+    },
+    async readCatalog(owner, chain, catalog) {
+      await onRead?.("catalog", chain);
+      return catalog.map((entry) =>
+        createErc20BalanceSnapshot({
+          definition: entry.definition,
+          accountAddress: owner.address,
+          baseUnits: 0n,
+          anchor: { number: 1n, hash: HASH },
+          retrievedAtMs: NOW,
+        }),
+      );
     },
   };
 }
@@ -191,8 +203,14 @@ describe("enabled asset portfolios", () => {
       calls.slice(0, 2).every((call) => call.startsWith("native")),
       true,
     );
-    assert.equal(calls.length, 10);
-    assert.equal(calls.filter((call) => call.endsWith(":USDC")).length, 1);
+    assert.equal(calls.length, 7);
+    assert.equal(calls.filter((call) => call.startsWith("catalog")).length, 1);
+    const catalogIndex = calls.findIndex((call) => call.startsWith("catalog"));
+    assert.equal(
+      calls.slice(0, catalogIndex).filter((call) => call.startsWith("token"))
+        .length,
+      4,
+    );
     assert.equal(
       snapshot.chains.every(
         (chain) =>
@@ -224,6 +242,89 @@ describe("enabled asset portfolios", () => {
           chain.tokens.every(({ balance }) => balance.phase === "unavailable"),
       ),
       true,
+    );
+    sqlite.close();
+  });
+
+  test("reads the reviewed catalog as one bounded batch and keeps only nonzero rows", async () => {
+    const { sqlite, database } = await fixture();
+    const catalogReads: Erc20AssetDefinition[][] = [];
+    const reader = createEnabledAssetPortfoliosReader({
+      ...ports(),
+      async readCatalog(owner, _chain, catalog) {
+        catalogReads.push(catalog.map(({ definition }) => definition));
+        return catalog.map((entry) =>
+          entry.definition.symbol === "USDC"
+            ? createErc20BalanceSnapshot({
+                definition: entry.definition,
+                accountAddress: owner.address,
+                baseUnits: 7n,
+                anchor: { number: 1n, hash: HASH },
+                retrievedAtMs: NOW,
+              })
+            : undefined,
+        );
+      },
+    });
+    const snapshot = await reader(database, { nowMs: () => NOW });
+    assert.equal(catalogReads.length, 1);
+    assert.equal(catalogReads[0]?.length, 25);
+    assert.equal(
+      catalogReads[0]?.some(({ symbol }) => symbol === "USDC"),
+      true,
+    );
+    assert.deepEqual(
+      snapshot.chains
+        .find(({ chain }) => chain.id === ethereum.id)
+        ?.tokens.map((token) =>
+          token.record
+            ? token.record.observation.definition.symbol
+            : token.catalog.definition.symbol,
+        ),
+      ["T1", "T2", "USDC"],
+    );
+    sqlite.close();
+  });
+
+  test("caps per-chain reads at thirty-two while retaining unqueried custom rows", async () => {
+    const { sqlite, database } = await fixture();
+    for (let index = 100; index < 131; index += 1) {
+      const observed = observation(ethereum, index);
+      await insertAcceptedCustomErc20Definition(
+        database,
+        observed,
+        observed.observedAtMs + index,
+      );
+    }
+    let ethereumCustomReads = 0;
+    let catalogReads = 0;
+    const snapshot = await createEnabledAssetPortfoliosReader({
+      ...ports(),
+      async readToken(owner, chain, definition) {
+        if (chain.id === ethereum.id) ethereumCustomReads += 1;
+        return createErc20BalanceSnapshot({
+          definition,
+          accountAddress: owner.address,
+          baseUnits: 1n,
+          anchor: { number: 1n, hash: HASH },
+          retrievedAtMs: NOW,
+        });
+      },
+      async readCatalog() {
+        catalogReads += 1;
+        return [];
+      },
+    })(database, { nowMs: () => NOW });
+    const ethereumTokens = snapshot.chains.find(
+      ({ chain }) => chain.id === ethereum.id,
+    )?.tokens;
+    assert.equal(ethereumCustomReads, 32);
+    assert.equal(catalogReads, 0);
+    assert.equal(ethereumTokens?.length, 33);
+    assert.equal(
+      ethereumTokens?.filter(({ balance }) => balance.phase === "unavailable")
+        .length,
+      1,
     );
     sqlite.close();
   });

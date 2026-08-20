@@ -244,7 +244,15 @@ export async function readErc20AssetBalance(
     const finalChainIdValue = await session.request("eth_chainId", []);
     assertNotCancelled(options.signal);
     const finalChainId = parseChainId(finalChainIdValue);
-    if (finalChainId.toString() !== chain.id.slice("eip155:".length)) {
+    if (
+      finalChainId.toString() !== chain.id.slice("eip155:".length) ||
+      rpc.getChainId() !== chain.id ||
+      rpc.getConfigFingerprint() !==
+        computeRpcConfigFingerprint({
+          chainId: chain.id,
+          endpoints: chain.rpcEndpoints,
+        })
+    ) {
       fail("network-changed");
     }
     const snapshot = createErc20BalanceSnapshot({
