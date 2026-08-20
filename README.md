@@ -35,7 +35,10 @@ view-only diagnostics, About, and default-off best-effort local terminal-transac
 is no remote push service or background delivery guarantee. Send can rebuild native-transfer preflight, enter native
 review, persist exact signed bytes, and make one bounded submission attempt. Activity can submit a
 saved signed transaction or check and explicitly retry identical uncertain bytes without signing
-again. Account and vault detail routes separately remove one eligible seed child or resume an
+again. Its complete bounded outgoing timeline includes exact metadata-free ERC-20 transfer facts,
+and each retained row opens a local-only read-only transaction detail without arbitrary input,
+simulation, explorer, deployment, or verification capability. Account and vault detail routes
+separately remove one eligible seed child or resume an
 irreversible two-phase vault deletion. These paths are reachable product wiring, but native secret,
 personal-sign, EIP-712, transfer, and contract-call capability gates all remain false pending the
 documented physical-device qualification, so a release build still cannot store secrets or sign.

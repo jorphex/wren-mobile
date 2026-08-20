@@ -286,7 +286,9 @@ row or reconcile/retry a durable uncertain row; neither action creates a new rev
 Public transaction activity is a separate read model, not another outbox state machine. The
 production Activity timeline reader
 independently reparses each locally persisted signed type-2 transaction and projects only its local
-sender, recipient, value, nonce, hash, timestamps, and lifecycle. A refresh may use one pinned
+sender, recipient, value, nonce, hash, timestamps, and lifecycle. Canonical ERC-20 transfers are
+projected from their exact profile-bound signed calldata as token contract, recipient, and base-unit
+amount; mutable catalog metadata never reinterprets history. A refresh may use one pinned
 current-chain session for exact receipt, block, and pending-hash evidence; it never trusts remote
 transaction details, writes SQLite, retries submission, or calls native signing. The first canonical
 receipt becomes `confirmed` or `failed` for immediate feedback; that status is not a chain-finality
@@ -298,6 +300,17 @@ changing the durable outbox. Explicit row actions are a separate command path: a
 submit its saved bytes, while an uncertain row must check its exact hash before a confirmed retry
 of the identical bytes. Schema v9 supports recent outgoing operations, not imported, incoming, or
 comprehensive wallet history.
+
+Each retained timeline row may open a strictly read-only local detail route. The route parameter is
+identity only: the application rereads and revalidates the exact operation, reconstructs bounded
+transaction facts without exposing serialized bytes or calldata, and keeps configured-RPC receipt
+evidence separate from the durable local record. The inspector shows fee caps, nonce, calldata byte
+count and selector, plus profile-bound ERC-20 facts; it accepts no pasted input and performs no ABI,
+indexer, trace, log, simulation, explorer, signing, submission, retry, persistence, or sharing work.
+It polls only while focused and foregrounded, withdraws all detail on blur/background, discards
+receipt evidence after operation or chain-configuration drift, and keeps local facts available when
+a historical network is no longer configured. Receipt observations and confirmations are never a
+finality claim. Recovery actions remain exclusively on the Activity timeline.
 
 Schema v17 adds one default-off local transaction-notification preference plus at most 1,000 exact
 operation/hash/terminal-status delivery reservations. Enabling it explicitly requests OS alert

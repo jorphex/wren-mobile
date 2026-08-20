@@ -229,6 +229,7 @@ function ProductStack({
       >
         <Stack.Protected guard={returning}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="activity" />
           <Stack.Screen name="accounts" />
           <Stack.Screen name="assets" />
           <Stack.Screen name="contacts" />
