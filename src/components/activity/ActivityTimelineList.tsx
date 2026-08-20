@@ -11,6 +11,7 @@ import {
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
+import { WrenButton } from "../WrenButton";
 const STATUS_COPY: Readonly<
   Record<
     ActivityTimelineStatus,
@@ -23,15 +24,17 @@ const STATUS_COPY: Readonly<
   },
   uncertain: {
     label: "Submission uncertain",
-    detail: "May still confirm.",
+    detail:
+      "Wren cannot tell whether this was sent. Check the network before retrying.",
   },
   submitted: {
     label: "Submitted",
-    detail: "Sent to the network; awaiting receipt.",
+    detail: "Sent to the network. No receipt has been found yet.",
   },
   confirmed: {
     label: "Confirmed",
-    detail: "Configured RPC reports canonical inclusion; not finality.",
+    detail:
+      "Your configured network service reports inclusion. This does not prove finality.",
   },
   failed: {
     label: "Failed on-chain",
@@ -39,7 +42,8 @@ const STATUS_COPY: Readonly<
   },
   reorged: {
     label: "Reorg detected",
-    detail: "Previously reported receipt changed or disappeared.",
+    detail:
+      "The earlier network receipt changed or disappeared. The transaction status is uncertain.",
   },
   interrupted: {
     label: "Review cancelled",
@@ -109,8 +113,20 @@ function timeLabel(milliseconds: number): string {
 
 export function ActivityTimelineRow({
   entry,
+  onCheckStatus,
+  onRetryIdenticalBytes,
+  onSubmitSigned,
+  checkedAfterReconciliation = false,
+  recoveryAction,
+  recoveryDisabled = false,
 }: {
   readonly entry: ActivityTimelineEntry;
+  readonly onCheckStatus?: (operationId: string) => void;
+  readonly onRetryIdenticalBytes?: (operationId: string) => void;
+  readonly onSubmitSigned?: (operationId: string) => void;
+  readonly checkedAfterReconciliation?: boolean;
+  readonly recoveryAction?: "check" | "retry" | "submit";
+  readonly recoveryDisabled?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.4;
@@ -123,9 +139,9 @@ export function ActivityTimelineRow({
     entry.status === "monitoring-stopped" && entry.networkSubmission === "none"
       ? "Wren stopped checking after 30 days. No network submission is recorded."
       : unrefreshed && entry.status === "uncertain"
-        ? "Submission outcome is uncertain. Network evidence was not refreshed."
+        ? "Submission outcome is uncertain. Wren has not refreshed network evidence."
         : unrefreshed && entry.status === "submitted"
-          ? "Recorded as submitted locally. Network evidence was not refreshed."
+          ? "Recorded as submitted on this device. Wren has not refreshed network evidence."
           : copy.detail;
   const confirmationCopy =
     entry.confirmations === null
@@ -140,45 +156,108 @@ export function ActivityTimelineRow({
     entry.status === "reorged" ||
     entry.status === "failed" ||
     entry.status === "monitoring-stopped";
+  const showSignedAction =
+    entry.status === "signed" && onSubmitSigned !== undefined;
+  const showUncertainActions =
+    entry.status === "uncertain" &&
+    onCheckStatus !== undefined &&
+    onRetryIdenticalBytes !== undefined;
+  const showRecovery = showSignedAction || showUncertainActions;
 
   return (
-    <View
-      accessible
-      accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry)} to ${entry.to}. ${networkLabel(entry.chainId)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`}
-      style={[styles.row, showDetail && styles.rowWithDetail]}
-    >
-      <View style={[styles.summary, largeText && styles.summaryLarge]}>
-        <StatusTile status={entry.status} />
-        <View
-          style={[styles.summaryCopy, largeText && styles.summaryCopyLarge]}
-        >
-          <View style={styles.identity}>
-            <View
-              style={[styles.primaryLine, largeText && styles.primaryLineLarge]}
-            >
-              <Text style={styles.title}>{identity}</Text>
-              <Text style={styles.amount}>{valueLabel(entry)}</Text>
+    <View style={[styles.row, showDetail && styles.rowWithDetail]}>
+      <View
+        accessible
+        accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry)} to ${entry.to}. ${networkLabel(entry.chainId)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`}
+      >
+        <View style={[styles.summary, largeText && styles.summaryLarge]}>
+          <StatusTile status={entry.status} />
+          <View
+            style={[styles.summaryCopy, largeText && styles.summaryCopyLarge]}
+          >
+            <View style={styles.identity}>
+              <View
+                style={[
+                  styles.primaryLine,
+                  largeText && styles.primaryLineLarge,
+                ]}
+              >
+                <Text style={styles.title}>{identity}</Text>
+                <Text style={styles.amount}>{valueLabel(entry)}</Text>
+              </View>
+              <Text style={styles.context}>
+                {networkLabel(entry.chainId)} · to {compact(entry.to)}
+              </Text>
             </View>
-            <Text style={styles.context}>
-              {networkLabel(entry.chainId)} · to {compact(entry.to)}
-            </Text>
-          </View>
-          <View style={[styles.trailing, largeText && styles.trailingLarge]}>
-            <Text
-              style={[styles.status, { color: STATUS_TONES[entry.status] }]}
-            >
-              {copy.label}
-            </Text>
-            <Text style={styles.time}>{timeLabel(entry.updatedAt)}</Text>
+            <View style={[styles.trailing, largeText && styles.trailingLarge]}>
+              <Text
+                style={[styles.status, { color: STATUS_TONES[entry.status] }]}
+              >
+                {copy.label}
+              </Text>
+              <Text style={styles.time}>{timeLabel(entry.updatedAt)}</Text>
+            </View>
           </View>
         </View>
+        {showDetail ? (
+          <Text style={[styles.detail, largeText && styles.detailLarge]}>
+            {detail}
+            {confirmationCopy}
+            {stale ? " Last observed network evidence is shown." : ""}
+          </Text>
+        ) : null}
       </View>
-      {showDetail ? (
-        <Text style={[styles.detail, largeText && styles.detailLarge]}>
-          {detail}
-          {confirmationCopy}
-          {stale ? " Last observed network evidence is shown." : ""}
-        </Text>
+      {showRecovery ? (
+        <View style={[styles.recovery, largeText && styles.recoveryLarge]}>
+          <Text accessibilityRole="header" style={styles.recoveryTitle}>
+            {showSignedAction
+              ? "Signed transaction ready"
+              : "Resolve uncertain submission"}
+          </Text>
+          <Text style={styles.recoveryMessage}>
+            {showSignedAction
+              ? "Submit the saved signed bytes. Wren will not ask you to sign again."
+              : checkedAfterReconciliation
+                ? "No exact-hash network evidence was found. Retry only the identical signed bytes."
+                : "Check the exact transaction hash before deciding whether to retry."}
+          </Text>
+          {entry.transactionHash ? (
+            <Text selectable style={styles.hash}>
+              Transaction hash {entry.transactionHash}
+            </Text>
+          ) : null}
+          {showSignedAction ? (
+            <WrenButton
+              busy={recoveryAction === "submit"}
+              busyLabel="Submitting saved transaction…"
+              disabled={recoveryDisabled}
+              label="Submit signed transaction"
+              onPress={() => onSubmitSigned(entry.operationId)}
+            />
+          ) : null}
+          {showUncertainActions ? (
+            <View style={styles.recoveryActions}>
+              <WrenButton
+                busy={recoveryAction === "check"}
+                busyLabel="Checking status…"
+                disabled={recoveryDisabled}
+                label="Check status"
+                onPress={() => onCheckStatus(entry.operationId)}
+                variant="secondary"
+              />
+              {checkedAfterReconciliation ? (
+                <WrenButton
+                  busy={recoveryAction === "retry"}
+                  busyLabel="Retrying identical bytes…"
+                  disabled={recoveryDisabled}
+                  label="Retry with identical bytes"
+                  onPress={() => onRetryIdenticalBytes(entry.operationId)}
+                  variant="danger"
+                />
+              ) : null}
+            </View>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
@@ -217,6 +296,34 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[1],
   },
   rowWithDetail: { paddingBottom: wrenSpace[2] },
+  recovery: {
+    backgroundColor: wrenColors.inset,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: wrenSpace[2],
+    marginBottom: wrenSpace[3],
+    marginLeft: 36,
+    marginTop: wrenSpace[2],
+    padding: wrenSpace[3],
+  },
+  recoveryLarge: { marginLeft: 0 },
+  recoveryTitle: {
+    ...wrenTextStyles.body,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiSemibold,
+  },
+  recoveryMessage: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+  },
+  recoveryActions: { gap: wrenSpace[2] },
+  hash: {
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.monoRegular,
+    fontSize: 11,
+    lineHeight: 16,
+  },
   summary: {
     alignItems: "center",
     flexDirection: "row",

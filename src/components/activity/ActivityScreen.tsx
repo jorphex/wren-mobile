@@ -11,14 +11,33 @@ export function ActivityScreen({
   snapshot,
   onBack,
   onRefresh,
+  onCheckStatus,
+  onRetryIdenticalBytes,
+  onSubmitSigned,
+  checkedUncertain = new Set(),
+  recovery,
+  notice,
   refreshing = false,
 }: {
   readonly snapshot: ActivityTimelineSnapshot;
   readonly onBack?: () => void;
   readonly onRefresh: () => void;
+  readonly onCheckStatus?: (operationId: string) => void;
+  readonly onRetryIdenticalBytes?: (operationId: string) => void;
+  readonly onSubmitSigned?: (operationId: string) => void;
+  readonly checkedUncertain?: ReadonlySet<string>;
+  readonly recovery?: Readonly<{
+    action: "check" | "retry" | "submit";
+    operationId: string;
+  }>;
+  readonly notice?: Readonly<{
+    message: string;
+    tone: "error" | "notice";
+  }>;
   readonly refreshing?: boolean;
 }) {
-  const loading = snapshot.phase === "loading" || refreshing;
+  const loading =
+    snapshot.phase === "loading" || refreshing || recovery !== undefined;
   const hasNetworkEvidence = snapshot.entries.some(
     (entry) => entry.freshness === "fresh" || entry.freshness === "stale",
   );
@@ -54,13 +73,33 @@ export function ActivityScreen({
         contentContainerStyle={styles.content}
         data={snapshot.entries}
         keyExtractor={(entry) => entry.operationId}
-        renderItem={({ item }) => <ActivityTimelineRow entry={item} />}
+        renderItem={({ item }) => (
+          <ActivityTimelineRow
+            checkedAfterReconciliation={checkedUncertain.has(item.operationId)}
+            entry={item}
+            recoveryDisabled={recovery !== undefined}
+            {...(onCheckStatus ? { onCheckStatus } : {})}
+            {...(onRetryIdenticalBytes ? { onRetryIdenticalBytes } : {})}
+            {...(onSubmitSigned ? { onSubmitSigned } : {})}
+            {...(recovery?.operationId === item.operationId
+              ? { recoveryAction: recovery.action }
+              : {})}
+          />
+        )}
         ListHeaderComponent={
-          hasNotice ? (
+          hasNotice || notice ? (
             <View style={styles.noticeBlock}>
+              {notice ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={notice.tone === "error" ? styles.error : styles.notice}
+                >
+                  {notice.message}
+                </Text>
+              ) : null}
               {snapshot.phase === "stale" ? (
                 <Text accessibilityLiveRegion="polite" style={styles.warning}>
-                  Network status is stale. Showing last evidence.
+                  Network status is stale. Showing the last observed result.
                 </Text>
               ) : null}
               {snapshot.truncated ? (
@@ -74,7 +113,8 @@ export function ActivityScreen({
         ListFooterComponent={
           hasNetworkEvidence ? (
             <Text style={styles.evidenceNote}>
-              Network statuses come from your configured RPC.
+              Network status comes from your configured network service and may
+              be incomplete.
             </Text>
           ) : null
         }
@@ -119,7 +159,7 @@ function EmptyState({
         actionLabel="Try again"
         icon="alert"
         kind="error"
-        message="Could not validate activity. Nothing changed."
+        message="Could not refresh activity. Nothing changed. Try again."
         onAction={onRefresh}
         title="Activity unavailable"
       />
@@ -156,6 +196,14 @@ const styles = StyleSheet.create({
   warning: {
     ...wrenTextStyles.small,
     color: wrenColors.warning,
+  },
+  error: {
+    ...wrenTextStyles.small,
+    color: wrenColors.danger,
+  },
+  notice: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
   },
   note: wrenTextStyles.caption,
   evidenceNote: {

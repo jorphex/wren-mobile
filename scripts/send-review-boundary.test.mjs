@@ -10,11 +10,30 @@ const homeRoute = await readFile(
   new URL("../app/(tabs)/index.tsx", import.meta.url),
   "utf8",
 );
+const executionRuntime = await readFile(
+  new URL(
+    "../src/application/transactionExecutionRuntime.native.ts",
+    import.meta.url,
+  ),
+  "utf8",
+);
 
-test("keeps the staged transfer UI read-only and signer-gated", () => {
+test("keeps transfer execution production-wired and native-gated", () => {
   assert.match(sendRoute, /buildNativeSendReview/);
   assert.match(sendRoute, /buildNativeTransferPreflight/);
-  assert.match(sendRoute, /Review only — Wren cannot sign or send this\./);
+  assert.match(sendRoute, /executeAndSubmitNativeTransfer/);
+  assert.match(sendRoute, /vault\.status\.canSign/);
+  assert.match(
+    sendRoute,
+    /Native signing is gated for this build or[\s\S]*device/,
+  );
+  assert.match(sendRoute, /label="Continue to secure review"/);
+  assert.match(sendRoute, /disabled=\{!canExecute\}/);
+  assert.match(sendRoute, /evidenceStale[\s\S]*!vault\.status\.canSign/);
+  assert.match(executionRuntime, /executeNativeTransfer\(/);
+  assert.match(executionRuntime, /submitSignedTransaction\(/);
+  assert.match(executionRuntime, /reconcileUncertainTransaction\(/);
+  assert.match(executionRuntime, /retryUncertainTransaction\(/);
   assert.match(
     homeRoute,
     /activeAccount\?\.type !== "watch"[\s\S]*Boolean\(activeAccount\)/,
@@ -36,5 +55,4 @@ test("keeps the staged transfer UI read-only and signer-gated", () => {
   ]) {
     assert.doesNotMatch(sendRoute, new RegExp(forbiddenIdentifier));
   }
-  assert.doesNotMatch(sendRoute, />\s*(?:SEND|CONFIRM|APPROVE|SIGN)\s*</);
 });

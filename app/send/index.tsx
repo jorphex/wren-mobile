@@ -29,6 +29,7 @@ import { RpcRouter } from "../../src/adapters/rpc/router";
 import { readEvmChainRegistryInTransaction } from "../../src/adapters/sqlite/chains";
 import { listContactsInTransaction } from "../../src/adapters/sqlite/contacts";
 import { readAccountRegistryInTransaction } from "../../src/adapters/sqlite/accountRegistry";
+import type { TransactionOperation } from "../../src/adapters/sqlite/transactionOperations";
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
 import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
 import {
@@ -39,7 +40,12 @@ import {
   buildNativeTransferPreflight,
   NativeTransferPreflightAuthorityError,
 } from "../../src/application/nativeTransferPreflight";
+import {
+  cancelProductionTransactionExecution,
+  executeAndSubmitNativeTransfer,
+} from "../../src/application/transactionExecutionRuntime.native";
 import { useNativeBalance } from "../../src/application/useNativeBalance";
+import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
@@ -67,7 +73,17 @@ import {
   wrenTextStyles,
 } from "../../src/design/wren";
 
-type Stage = "new" | "review" | "evidence";
+type Stage = "new" | "review" | "evidence" | "outcome";
+
+interface SendMessage {
+  readonly text: string;
+  readonly tone: "error" | "notice";
+}
+
+interface TransferOutcomeState {
+  readonly outcome: "submitted" | "uncertain" | "signed-not-submitted";
+  readonly operation: TransactionOperation;
+}
 
 interface PublicState {
   readonly signer: SecretAccount;
@@ -131,14 +147,20 @@ export default function SendScreen() {
   const [reviewRequest, setReviewRequest] = useState<NativeSendReviewRequest>();
   const [review, setReview] = useState<NativeSendReview>();
   const [preflight, setPreflight] = useState<NativeTransferPreflight>();
-  const [loading, setLoading] = useState<"review" | "preflight">();
-  const [message, setMessage] = useState<string>();
+  const [loading, setLoading] = useState<
+    "review" | "preflight" | "execution"
+  >();
+  const [message, setMessage] = useState<SendMessage>();
+  const [executionOutcome, setExecutionOutcome] =
+    useState<TransferOutcomeState>();
   const [evidenceStale, setEvidenceStale] = useState(false);
   const loadGeneration = useRef(0);
   const requestGeneration = useRef(0);
   const activeRouter = useRef<RpcRouter | undefined>(undefined);
+  const executionAbort = useRef<AbortController | undefined>(undefined);
   const focused = useRef(false);
   const stageHeading = useRef<Text>(null);
+  const vault = useVaultLifecycle(database);
 
   const selectedSigner = publicState?.signer;
   const selectedContact = useMemo(
@@ -155,6 +177,12 @@ export default function SendScreen() {
     requestGeneration.current += 1;
     activeRouter.current?.cancelPending();
     activeRouter.current = undefined;
+    const activeExecution = executionAbort.current;
+    executionAbort.current = undefined;
+    activeExecution?.abort();
+    if (activeExecution) {
+      void cancelProductionTransactionExecution().catch(() => undefined);
+    }
     setLoading(undefined);
   }, []);
 
@@ -164,6 +192,7 @@ export default function SendScreen() {
     setReviewRequest(undefined);
     setReview(undefined);
     setPreflight(undefined);
+    setExecutionOutcome(undefined);
     setEvidenceStale(false);
     setMessage(undefined);
   }, [cancelRequests]);
@@ -361,7 +390,7 @@ export default function SendScreen() {
       setStage("review");
     } catch (error) {
       if (generation === requestGeneration.current && focused.current) {
-        setMessage(safeFailure(error));
+        setMessage({ text: safeFailure(error), tone: "error" });
       }
     } finally {
       if (generation === requestGeneration.current) {
@@ -408,7 +437,7 @@ export default function SendScreen() {
       setStage("evidence");
     } catch (error) {
       if (generation === requestGeneration.current && focused.current) {
-        setMessage(safeFailure(error, true));
+        setMessage({ text: safeFailure(error, true), tone: "error" });
       }
     } finally {
       if (generation === requestGeneration.current) {
@@ -423,14 +452,94 @@ export default function SendScreen() {
     setStage("new");
     setReview(undefined);
     setPreflight(undefined);
+    setExecutionOutcome(undefined);
     setEvidenceStale(false);
     setMessage(undefined);
   };
+
+  const executeTransfer = useCallback(async () => {
+    if (
+      !reviewRequest ||
+      !preflight ||
+      evidenceStale ||
+      loading !== undefined ||
+      vault.phase !== "ready" ||
+      !vault.status.canSign
+    ) {
+      return;
+    }
+    cancelRequests();
+    const generation = requestGeneration.current;
+    const abort = new AbortController();
+    executionAbort.current = abort;
+    setLoading("execution");
+    setMessage(undefined);
+    try {
+      const result = await executeAndSubmitNativeTransfer(
+        database,
+        reviewRequest,
+        { signal: abort.signal },
+      );
+      if (
+        generation !== requestGeneration.current ||
+        !focused.current ||
+        AppState.currentState !== "active"
+      ) {
+        return;
+      }
+      if (result.outcome === "rejected") {
+        setMessage({
+          text: "Review declined. Nothing was signed or sent.",
+          tone: "notice",
+        });
+        return;
+      }
+      if (result.outcome === "expired") {
+        setEvidenceStale(true);
+        setMessage({
+          text: "The secure review expired. Run the final check again.",
+          tone: "error",
+        });
+        return;
+      }
+      if (result.outcome === "interrupted") {
+        setMessage({
+          text: "Review interrupted. Nothing was signed or sent.",
+          tone: "notice",
+        });
+        return;
+      }
+      if (!("operation" in result)) throw new Error("invalid transfer result");
+      setExecutionOutcome(result);
+      setStage("outcome");
+    } catch {
+      if (generation === requestGeneration.current && focused.current) {
+        setMessage({
+          text: "Could not complete the transfer. Check Activity before trying again.",
+          tone: "error",
+        });
+      }
+    } finally {
+      if (generation === requestGeneration.current) {
+        executionAbort.current = undefined;
+        setLoading(undefined);
+      }
+    }
+  }, [
+    cancelRequests,
+    database,
+    evidenceStale,
+    loading,
+    preflight,
+    reviewRequest,
+    vault,
+  ]);
 
   const backToReview = () => {
     cancelRequests();
     setStage("review");
     setPreflight(undefined);
+    setExecutionOutcome(undefined);
     setEvidenceStale(false);
     setMessage(undefined);
   };
@@ -485,7 +594,7 @@ export default function SendScreen() {
         <Header
           label="Send"
           onBack={
-            stage === "new"
+            stage === "new" || stage === "outcome"
               ? leaveSend
               : stage === "review"
                 ? backToNew
@@ -499,11 +608,15 @@ export default function SendScreen() {
         >
           {message ? (
             <Text
-              accessibilityLiveRegion="assertive"
-              accessibilityRole="alert"
-              style={styles.error}
+              accessibilityLiveRegion={
+                message.tone === "error" ? "assertive" : "polite"
+              }
+              {...(message.tone === "error"
+                ? { accessibilityRole: "alert" as const }
+                : {})}
+              style={message.tone === "error" ? styles.error : styles.notice}
             >
-              {message}
+              {message.text}
             </Text>
           ) : null}
           {stage === "new" ? (
@@ -560,14 +673,29 @@ export default function SendScreen() {
               review={review}
               ref={stageHeading}
             />
-          ) : preflight ? (
+          ) : stage === "evidence" && preflight ? (
             <FinalCheck
+              canExecute={
+                vault.phase === "ready" &&
+                vault.status.canSign &&
+                !evidenceStale
+              }
               evidenceStale={evidenceStale}
+              executing={loading === "execution"}
               loading={loading === "preflight"}
               onBack={backToReview}
               onDone={leaveSend}
+              onExecute={() => void executeTransfer()}
               onRetry={() => void buildPreflight()}
               preflight={preflight}
+              ref={stageHeading}
+              signingAvailable={vault.phase === "ready" && vault.status.canSign}
+            />
+          ) : stage === "outcome" && executionOutcome ? (
+            <TransferOutcome
+              onDone={leaveSend}
+              onViewActivity={() => router.replace("/activity")}
+              outcome={executionOutcome}
               ref={stageHeading}
             />
           ) : null}
@@ -1027,15 +1155,30 @@ const ReviewTransfer = forwardRef<
 const FinalCheck = forwardRef<
   Text,
   {
+    readonly canExecute: boolean;
     readonly evidenceStale: boolean;
+    readonly executing: boolean;
     readonly loading: boolean;
     readonly onBack: () => void;
     readonly onDone: () => void;
+    readonly onExecute: () => void;
     readonly onRetry: () => void;
     readonly preflight: NativeTransferPreflight;
+    readonly signingAvailable: boolean;
   }
 >(function FinalCheck(
-  { evidenceStale, loading, onBack, onDone, onRetry, preflight },
+  {
+    canExecute,
+    evidenceStale,
+    executing,
+    loading,
+    onBack,
+    onDone,
+    onExecute,
+    onRetry,
+    preflight,
+    signingAvailable,
+  },
   headingRef,
 ) {
   const totalText = amountText(preflight.maximumCost, preflight.chain.currency);
@@ -1048,9 +1191,16 @@ const FinalCheck = forwardRef<
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
         Fee and final check
       </Text>
-      <Text style={styles.warning}>
-        Review only — Wren cannot sign or send this.
-      </Text>
+      {signingAvailable ? (
+        <Text style={styles.body}>
+          Continue to secure review to approve or reject this transfer.
+        </Text>
+      ) : (
+        <Text accessibilityRole="alert" style={styles.warning}>
+          Final check unavailable. Native signing is gated for this build or
+          device.
+        </Text>
+      )}
       {evidenceStale ? (
         <Text
           accessibilityLiveRegion="assertive"
@@ -1155,8 +1305,12 @@ const FinalCheck = forwardRef<
       ) : (
         <>
           <WrenButton
-            label="Done"
-            onPress={onDone}
+            accessibilityHint="Rebuilds current evidence, then opens native review. Approval happens in the secure review"
+            busy={executing}
+            busyLabel="Opening secure review…"
+            disabled={!canExecute}
+            label="Continue to secure review"
+            onPress={onExecute}
             style={styles.primaryButton}
           />
           <WrenButton
@@ -1165,8 +1319,76 @@ const FinalCheck = forwardRef<
             style={styles.secondaryButton}
             variant="secondary"
           />
+          <WrenButton
+            label="Done"
+            onPress={onDone}
+            style={styles.secondaryButton}
+            variant="secondary"
+          />
         </>
       )}
+    </>
+  );
+});
+
+const TransferOutcome = forwardRef<
+  Text,
+  {
+    readonly onDone: () => void;
+    readonly onViewActivity: () => void;
+    readonly outcome: TransferOutcomeState;
+  }
+>(function TransferOutcome({ onDone, onViewActivity, outcome }, headingRef) {
+  const content =
+    outcome.outcome === "submitted"
+      ? {
+          title: "Submitted",
+          message: "Submitted to the network.",
+          tone: "polite" as const,
+        }
+      : outcome.outcome === "uncertain"
+        ? {
+            title: "Submission uncertain",
+            message:
+              "The signed request may have been sent. Check the exact transaction hash and status before retrying.",
+            tone: "assertive" as const,
+          }
+        : {
+            title: "Signed, not submitted",
+            message:
+              "Current network or configuration prevented submission, or the request was cancelled.",
+            tone: "assertive" as const,
+          };
+  return (
+    <>
+      <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
+        {content.title}
+      </Text>
+      <Text
+        accessibilityLiveRegion={content.tone}
+        {...(content.tone === "assertive"
+          ? { accessibilityRole: "alert" as const }
+          : {})}
+        style={content.tone === "assertive" ? styles.warning : styles.body}
+      >
+        {content.message}
+      </Text>
+      {outcome.operation.hash ? (
+        <Field label="Transaction hash">
+          <Address value={outcome.operation.hash} />
+        </Field>
+      ) : null}
+      <WrenButton
+        label="View in Activity"
+        onPress={onViewActivity}
+        style={styles.primaryButton}
+      />
+      <WrenButton
+        label="Done"
+        onPress={onDone}
+        style={styles.secondaryButton}
+        variant="secondary"
+      />
     </>
   );
 });
@@ -1303,6 +1525,11 @@ const styles = StyleSheet.create({
   error: {
     ...wrenTextStyles.small,
     color: wrenColors.danger,
+    marginBottom: wrenSpace[3],
+  },
+  notice: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
     marginBottom: wrenSpace[3],
   },
   unverified: {

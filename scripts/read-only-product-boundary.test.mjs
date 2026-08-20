@@ -148,6 +148,14 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(addAccount, /importMnemonicAccount/u);
   assert.match(addAccount, /importPrivateKeyAccount/u);
   assert.match(addAccount, /router\.push\("\/accounts\/add-watch"\)/u);
+  assert.match(addAccount, /vault\.status\.canStoreSecrets/u);
+  assert.match(
+    addAccount,
+    /activeFlow !== undefined \|\| !localSecretsAvailable/u,
+  );
+  assert.match(addAccount, /Watch address remains available/u);
+  assert.match(addAccount, /Secure storage status could not be checked/u);
+  assert.match(addAccount, /onPress=\{vault\.refresh\}/u);
   assert.match(addWatch, /saveWatchOnlyAccount/u);
   assert.match(addWatch, /label="Add watch account"/u);
   assert.match(addWatch, /Track an EVM address without signing/u);
@@ -155,9 +163,29 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(control, /router\.push\("\/accounts"\)/u);
 });
 
-test("read-only product routes do not import signing or submission authority", async () => {
+test("account removal and pending vault recovery remain distinct", async () => {
+  const [accounts, account, vault] = await Promise.all([
+    source("app/accounts/index.tsx"),
+    source("app/accounts/[id].tsx"),
+    source("app/vaults/[vaultId].tsx"),
+  ]);
+
+  assert.match(accounts, /useFocusEffect/u);
+  assert.match(accounts, /listPendingVaultDeletions/u);
+  assert.match(accounts, /Vault deletion was interrupted/u);
+  assert.match(account, /Remove this account from Wren\?/u);
+  assert.match(account, /does not delete the vault/u);
+  assert.match(account, /If the account is still listed, try again/u);
+  assert.match(vault, /Permanently delete vault/u);
+  assert.match(vault, /all accounts in it/u);
+  assert.match(vault, /not available right now/u);
+  assert.match(vault, /build or device/u);
+  assert.match(vault, /Secure storage status could not be checked/u);
+  assert.match(vault, /onPress=\{vaultLifecycle\.refresh\}/u);
+});
+
+test("passive product routes do not import signing or submission authority", async () => {
   const paths = [
-    "app/(tabs)/activity.tsx",
     "app/assets/index.tsx",
     "app/assets/add.tsx",
     "app/assets/manage.tsx",
@@ -171,6 +199,26 @@ test("read-only product routes do not import signing or submission authority", a
   for (const path of paths) {
     assert.doesNotMatch(await source(path), forbidden, path);
   }
+});
+
+test("Activity recovery uses durable exact-byte submission authority", async () => {
+  const [activity, timeline] = await Promise.all([
+    source("app/(tabs)/activity.tsx"),
+    source("src/components/activity/ActivityTimelineList.tsx"),
+  ]);
+
+  assert.match(activity, /submitProductionSignedTransaction/u);
+  assert.match(activity, /reconcileProductionUncertainTransaction/u);
+  assert.match(activity, /retryProductionUncertainTransaction/u);
+  assert.match(activity, /canOfferIdenticalByteRetry/u);
+  assert.match(activity, /canStartIdenticalByteRetry/u);
+  assert.match(activity, /Retry identical signed transaction\?/u);
+  assert.match(activity, /It will not sign again/u);
+  assert.match(timeline, /label="Submit signed transaction"/u);
+  assert.match(timeline, /label="Check status"/u);
+  assert.match(timeline, /label="Retry with identical bytes"/u);
+  assert.doesNotMatch(activity, /executeAndSubmitNativeTransfer/u);
+  assert.doesNotMatch(activity, /executeAndSubmitContractCall/u);
 });
 
 test("management routes use the shared Wren screen language", async () => {
@@ -203,6 +251,15 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   assert.match(wallet, /AppState\.addEventListener\("change"/u);
   assert.match(wallet, /setPairingUri\(""\)/u);
   assert.match(wallet, /Disconnect all apps\?/u);
+  assert.match(wallet, /Connection request from \$\{proposal\.name\}/u);
+  assert.match(wallet, /Switching accounts disconnects/u);
+  assert.match(wallet, /WalletConnect Verify/u);
+  assert.match(wallet, /Domain matched/u);
+  assert.match(wallet, /walletConnect\.state\.sessionViews\.map/u);
+  assert.match(wallet, /confirmDisconnectSession/u);
+  assert.match(wallet, /This ends the WalletConnect session for/u);
+  assert.match(wallet, /supportedSessionMethods/u);
+  assert.match(wallet, /reduceMotion \? "none" : "slide"/u);
   assert.match(wallet, /proposal\.verification === "UNKNOWN"/u);
   assert.match(wallet, /formatProposalExpiry\(proposal\.expiresAt\)/u);
   assert.match(wallet, /dismissDisabled=\{/u);

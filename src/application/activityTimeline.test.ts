@@ -396,13 +396,17 @@ describe("production activity timeline", () => {
     assert.match(screenSource, /freshness === "stale"/u);
     assert.match(
       screenSource,
-      /Network statuses come from your configured RPC/u,
+      /Network status comes from your configured network service/u,
     );
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
     assert.match(rowSource, /label: "Confirmed"/u);
     assert.match(rowSource, /label: "Failed on-chain"/u);
-    assert.match(rowSource, /Configured RPC reports canonical inclusion/u);
-    assert.match(rowSource, /not finality/u);
+    assert.match(rowSource, /configured network service reports inclusion/u);
+    assert.match(rowSource, /does not prove finality/u);
+    assert.match(rowSource, /label="Check status"/u);
+    assert.match(rowSource, /label="Retry with identical bytes"/u);
+    assert.match(rowSource, /label="Submit signed transaction"/u);
+    assert.match(rowSource, /checkedAfterReconciliation/u);
     assert.doesNotMatch(`${screenSource}\n${rowSource}`, /trust=/u);
   });
 
