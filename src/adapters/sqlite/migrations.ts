@@ -27,7 +27,7 @@ import {
 } from "./customErc20Definitions";
 import { revalidateProductState } from "../../domain/productState";
 
-const DATABASE_VERSION = 15;
+const DATABASE_VERSION = 16;
 
 interface UserVersionRow {
   readonly user_version: number;
@@ -196,6 +196,28 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     await validateProductStatePersistence(transaction);
 
+    if (currentVersion < 16) {
+      const existingBalancePrivacyTables = await transaction.getAllAsync<{
+        readonly name: string;
+      }>(
+        `SELECT name FROM sqlite_master
+         WHERE type = 'table' AND name COLLATE NOCASE IN (
+           'balance_privacy_settings', 'hidden_balance_assets'
+         )`,
+      );
+      if (existingBalancePrivacyTables.length === 0) {
+        await transaction.execAsync(CREATE_BALANCE_PRIVACY_SCHEMA);
+        await transaction.runAsync(
+          `INSERT INTO balance_privacy_settings (singleton, preference)
+           VALUES (1, 'visible')`,
+        );
+      } else if (existingBalancePrivacyTables.length !== 2) {
+        throw new Error("Public balance privacy migration state is incomplete");
+      }
+    }
+
+    await validateBalancePrivacyPersistence(transaction);
+
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
 }
@@ -332,6 +354,25 @@ const CREATE_OUTBOUND_TARGET_MEMORY_SCHEMA = `
     first_submitted_at INTEGER NOT NULL CHECK (first_submitted_at > 0),
     last_submitted_at INTEGER NOT NULL CHECK (last_submitted_at >= first_submitted_at),
     PRIMARY KEY (account_id, chain_id, profile, target_hash),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+`;
+
+const CREATE_BALANCE_PRIVACY_SCHEMA = `
+  CREATE TABLE balance_privacy_settings (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    preference TEXT NOT NULL CHECK (preference IN ('visible', 'hidden'))
+  ) STRICT;
+
+  CREATE TABLE hidden_balance_assets (
+    account_id TEXT NOT NULL,
+    chain_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL CHECK (
+      length(asset_id) >= 51 AND length(asset_id) <= 160 AND
+      instr(asset_id, '/erc20:0x') > 0
+    ),
+    PRIMARY KEY (account_id, chain_id, asset_id),
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
     FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
   ) STRICT;
@@ -2093,6 +2134,181 @@ async function validateAssetPriceObservationPersistence(
   );
   if (!Number.isSafeInteger(count?.count) || (count?.count ?? 5_001) > 5_000) {
     throw new Error("Public asset price observation capacity is corrupt");
+  }
+}
+
+async function validateBalancePrivacyPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const temporaryObject = await database.getFirstAsync<{
+    readonly name: string;
+  }>(
+    `SELECT name FROM sqlite_temp_master
+     WHERE (
+       type IN ('table', 'view') AND name COLLATE NOCASE IN (
+         'balance_privacy_settings', 'hidden_balance_assets'
+       )
+     ) OR (
+       type = 'trigger' AND tbl_name COLLATE NOCASE IN (
+         'balance_privacy_settings', 'hidden_balance_assets'
+       )
+     )
+     LIMIT 1`,
+  );
+  if (temporaryObject) {
+    throw new Error(
+      "Public balance privacy temporary objects are not permitted",
+    );
+  }
+  const globalColumns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('balance_privacy_settings')`,
+  );
+  const expectedGlobal = [
+    ["singleton", "INTEGER", 1, 1],
+    ["preference", "TEXT", 1, 0],
+  ] as const;
+  if (
+    globalColumns.length !== expectedGlobal.length ||
+    expectedGlobal.some(([name, type, notnull, pk], index) => {
+      const column = globalColumns[index];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    }) ||
+    (await tableSql(database, "balance_privacy_settings")) !==
+      normalizeOwnedTableSql(CREATE_BALANCE_PRIVACY_SCHEMA.split(";")[0] ?? "")
+  ) {
+    throw new Error(
+      "Public balance privacy settings schema is missing or corrupt",
+    );
+  }
+  const globalKeys = await database.getAllAsync<{ readonly table: string }>(
+    'SELECT "table" AS "table" FROM pragma_foreign_key_list(\'balance_privacy_settings\')',
+  );
+  if (globalKeys.length !== 0) {
+    throw new Error(
+      "Public balance privacy settings foreign keys are not permitted",
+    );
+  }
+  const globalRows = await database.getAllAsync<{
+    readonly singleton: unknown;
+    readonly preference: unknown;
+  }>("SELECT singleton, preference FROM balance_privacy_settings");
+  if (
+    globalRows.length !== 1 ||
+    globalRows[0]?.singleton !== 1 ||
+    (globalRows[0].preference !== "visible" &&
+      globalRows[0].preference !== "hidden")
+  ) {
+    throw new Error(
+      "Public balance privacy settings row is missing or corrupt",
+    );
+  }
+
+  const hiddenColumns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('hidden_balance_assets')`,
+  );
+  const expectedHidden = [
+    ["account_id", "TEXT", 1, 1],
+    ["chain_id", "TEXT", 1, 2],
+    ["asset_id", "TEXT", 1, 3],
+  ] as const;
+  const hiddenSql = CREATE_BALANCE_PRIVACY_SCHEMA.slice(
+    CREATE_BALANCE_PRIVACY_SCHEMA.indexOf("CREATE TABLE hidden_balance_assets"),
+  );
+  if (
+    hiddenColumns.length !== expectedHidden.length ||
+    expectedHidden.some(([name, type, notnull, pk], index) => {
+      const column = hiddenColumns[index];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    }) ||
+    (await tableSql(database, "hidden_balance_assets")) !==
+      normalizeOwnedTableSql(hiddenSql)
+  ) {
+    throw new Error(
+      "Public hidden balance assets schema is missing or corrupt",
+    );
+  }
+  const hiddenKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('hidden_balance_assets')`,
+  );
+  const hiddenKeyFor = (column: string) =>
+    hiddenKeys.find(({ from }) => from === column);
+  if (
+    hiddenKeys.length !== 2 ||
+    hiddenKeyFor("account_id")?.table !== "accounts" ||
+    hiddenKeyFor("account_id")?.to !== "id" ||
+    hiddenKeyFor("account_id")?.on_delete !== "CASCADE" ||
+    hiddenKeyFor("chain_id")?.table !== "chains" ||
+    hiddenKeyFor("chain_id")?.to !== "id" ||
+    hiddenKeyFor("chain_id")?.on_delete !== "CASCADE"
+  ) {
+    throw new Error(
+      "Public hidden balance assets foreign keys are missing or corrupt",
+    );
+  }
+  const hiddenRows = await database.getAllAsync<{
+    readonly account_id: unknown;
+    readonly chain_id: unknown;
+    readonly asset_id: unknown;
+  }>(
+    `SELECT account_id, chain_id, asset_id
+     FROM hidden_balance_assets
+     ORDER BY account_id ASC, chain_id ASC, asset_id ASC LIMIT 501`,
+  );
+  if (hiddenRows.length > 500) {
+    throw new Error("Public hidden balance assets capacity is corrupt");
+  }
+  for (const row of hiddenRows) {
+    if (
+      typeof row.account_id !== "string" ||
+      !/^(?:watch:0x[0-9a-f]{40}|local:[0-9a-f]{32}:0x[0-9a-f]{40})$/.test(
+        row.account_id,
+      ) ||
+      typeof row.chain_id !== "string" ||
+      !/^eip155:[1-9][0-9]*$/.test(row.chain_id) ||
+      typeof row.asset_id !== "string" ||
+      !/^eip155:[1-9][0-9]*\/erc20:0x[0-9a-f]{40}$/.test(row.asset_id) ||
+      !row.asset_id.startsWith(`${row.chain_id}/`) ||
+      row.asset_id.endsWith("0x0000000000000000000000000000000000000000")
+    ) {
+      throw new Error("Public hidden balance asset row is corrupt");
+    }
+  }
+  for (const table of ["balance_privacy_settings", "hidden_balance_assets"]) {
+    const trigger = await database.getFirstAsync<{ readonly name: string }>(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'trigger' AND tbl_name = $table LIMIT 1`,
+      { $table: table },
+    );
+    if (trigger)
+      throw new Error("Public balance privacy triggers are not permitted");
   }
 }
 

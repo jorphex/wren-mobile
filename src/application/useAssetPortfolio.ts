@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import type { SQLiteDatabase } from "expo-sqlite";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import {
@@ -16,6 +16,11 @@ import {
   readAssetPortfolioAuthority,
   type AssetPortfolioSnapshot,
 } from "./assetPortfolio";
+
+export {
+  assetPortfolioCachedEvidenceKind,
+  type AssetPortfolioCachedEvidenceKind,
+} from "./assetPortfolioCachedEvidence";
 
 export type AssetPortfolioViewState =
   | Readonly<{ phase: "loading"; portfolio?: never; message?: never }>
@@ -135,6 +140,24 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
     if (active) setRevision((current) => current + 1);
   }, [active]);
 
+  const invalidateAuthority = useCallback(() => {
+    // This remains mounted while the route is blurred, so a changed account, chain, or endpoint
+    // cannot reappear as an apparently current cached Home portfolio on the next focus.
+    cancel(true);
+    if (focused.current && active && AppState.currentState === "active") {
+      void load();
+    }
+  }, [active, cancel, load]);
+
+  useEffect(() => {
+    const unsubscribeAccount = subscribeToAccountRegistry(invalidateAuthority);
+    const unsubscribeChain = subscribeToChainRegistry(invalidateAuthority);
+    return () => {
+      unsubscribeAccount();
+      unsubscribeChain();
+    };
+  }, [invalidateAuthority]);
+
   useFocusEffect(
     useCallback(() => {
       void revision;
@@ -161,19 +184,10 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
           onInactive: () => cancel(false),
         },
       );
-      const reloadAuthority = () => {
-        if (!focused.current || AppState.currentState !== "active") return;
-        cancel(true);
-        void load();
-      };
-      const unsubscribeAccount = subscribeToAccountRegistry(reloadAuthority);
-      const unsubscribeChain = subscribeToChainRegistry(reloadAuthority);
       lifecycle.sample();
       return () => {
         focused.current = false;
         lifecycle.remove();
-        unsubscribeAccount();
-        unsubscribeChain();
         cancel(false);
       };
     }, [active, cancel, load, revision]),

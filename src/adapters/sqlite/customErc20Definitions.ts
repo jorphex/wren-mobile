@@ -496,5 +496,18 @@ export async function deleteCustomErc20Definition(
       },
     );
     if (deleted.changes !== 1) invalid("stale delete");
+    const assetId = `${chainId}/erc20:${contractAddress.toLowerCase()}`;
+    await transaction.runAsync(
+      `DELETE FROM asset_balance_observations
+       WHERE chain_id = $chainId AND asset_id = $assetId`,
+      { $chainId: chainId, $assetId: assetId },
+    );
+    await transaction.runAsync(
+      `DELETE FROM asset_price_observations
+       WHERE chain_id = $chainId AND asset_id = $assetId`,
+      { $chainId: chainId, $assetId: assetId },
+    );
+    // Per-account visibility is retained by scope, even when the custom
+    // metadata disappears, so Manage can reverse it if that asset returns.
   });
 }

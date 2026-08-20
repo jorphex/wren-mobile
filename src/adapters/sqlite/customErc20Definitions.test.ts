@@ -6,6 +6,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { getAddress, toBeHex } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../rpc/router";
+import { createWatchOnlyAccount } from "../../domain/account";
 import { createUnverifiedErc20AssetDefinition } from "../../domain/asset";
 import {
   createCustomErc20MetadataObservation,
@@ -28,6 +29,8 @@ import {
   type CustomErc20DefinitionRow,
 } from "./customErc20Definitions";
 import { migratePublicDatabase } from "./migrations";
+import { listHiddenBalanceAssets } from "./balancePrivacyPreferences";
+import { saveWatchOnlyAccount } from "./watchOnlyAccounts";
 
 function sqliteAdapter(
   database: DatabaseSync,
@@ -547,6 +550,123 @@ describe("SQLite custom ERC-20 definitions", () => {
     assert.equal(ordinaryReads, 0);
     assert.deepEqual(await listCustomErc20Definitions(adapter), []);
     await assert.rejects(() => deleteCustomErc20Definition(adapter, request));
+    database.close();
+  });
+
+  test("purges only the deleted custom token's presentation observations atomically", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const observed = observation();
+    const stored = await insertAcceptedCustomErc20Definition(
+      adapter,
+      observed,
+      observed.observedAtMs + 1,
+    );
+    const account = createWatchOnlyAccount(
+      "0x0000000000000000000000000000000000000001",
+    );
+    await saveWatchOnlyAccount(adapter, account);
+    const assetId = `${observed.definition.chainId}/erc20:${observed.definition.contractAddress.toLowerCase()}`;
+    const unrelatedAssetId = `${observed.definition.chainId}/erc20:0xdac17f958d2ee523a2206206994597c13d831ec7`;
+    const blockHash = `0x${"ab".repeat(32)}`;
+    database
+      .prepare(
+        `INSERT INTO asset_balance_observations (
+           account_id, account_address, chain_id, asset_id,
+           config_fingerprint, kind, base_units, decimals,
+           block_number, block_hash, retrieved_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, 'erc20', '1', 6, '1', ?, 1, 1)`,
+      )
+      .run(
+        account.id,
+        account.address,
+        observed.definition.chainId,
+        assetId,
+        observed.configFingerprint,
+        blockHash,
+      );
+    database
+      .prepare(
+        `INSERT INTO asset_balance_observations (
+           account_id, account_address, chain_id, asset_id,
+           config_fingerprint, kind, base_units, decimals,
+           block_number, block_hash, retrieved_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, 'erc20', '2', 6, '2', ?, 2, 2)`,
+      )
+      .run(
+        account.id,
+        account.address,
+        observed.definition.chainId,
+        unrelatedAssetId,
+        observed.configFingerprint,
+        blockHash,
+      );
+    database
+      .prepare(
+        `INSERT INTO asset_price_observations (
+           chain_id, asset_id, kind, entry_phase, current_usd_micros,
+           previous_usd_micros, unavailable_reason, retrieved_at
+         ) VALUES (?, ?, 'erc20', 'priced', '1', NULL, NULL, 1)`,
+      )
+      .run(observed.definition.chainId, assetId);
+    database
+      .prepare(
+        `INSERT INTO asset_price_observations (
+           chain_id, asset_id, kind, entry_phase, current_usd_micros,
+           previous_usd_micros, unavailable_reason, retrieved_at
+         ) VALUES (?, ?, 'erc20', 'priced', '2', NULL, NULL, 2)`,
+      )
+      .run(observed.definition.chainId, unrelatedAssetId);
+    database
+      .prepare(
+        `INSERT INTO hidden_balance_assets (account_id, chain_id, asset_id)
+         VALUES (?, ?, ?)`,
+      )
+      .run(account.id, observed.definition.chainId, assetId);
+
+    await deleteCustomErc20Definition(adapter, {
+      chainId: observed.definition.chainId,
+      contractAddress: observed.definition.contractAddress,
+      evidenceFingerprint: observed.evidenceFingerprint,
+      expectedUpdatedAtMs: stored.updatedAtMs,
+    });
+
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM asset_balance_observations")
+        .get()?.count,
+      1,
+    );
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM asset_price_observations")
+        .get()?.count,
+      1,
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT asset_id FROM asset_balance_observations WHERE asset_id = ?",
+        )
+        .get(unrelatedAssetId)?.asset_id,
+      unrelatedAssetId,
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT asset_id FROM asset_price_observations WHERE asset_id = ?",
+        )
+        .get(unrelatedAssetId)?.asset_id,
+      unrelatedAssetId,
+    );
+    assert.deepEqual(await listHiddenBalanceAssets(adapter, account.id), [
+      {
+        accountId: account.id,
+        chainId: observed.definition.chainId,
+        assetId,
+      },
+    ]);
     database.close();
   });
 

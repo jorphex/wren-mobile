@@ -106,7 +106,7 @@ describe("public database initialization", () => {
 
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     assert.equal(
       database

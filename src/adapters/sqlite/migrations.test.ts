@@ -203,7 +203,7 @@ function downgradeTransactionOperationsToV8(database: DatabaseSync): void {
 }
 
 describe("public database migrations", () => {
-  test("upgrades every profile-aware v9 through v13 fixture to v15", async () => {
+  test("upgrades every profile-aware v9 through v13 fixture to v16", async () => {
     for (const version of [9, 10, 11, 12, 13]) {
       const database = new DatabaseSync(":memory:");
       const adapter = sqliteAdapter(database);
@@ -220,7 +220,7 @@ describe("public database migrations", () => {
       await migratePublicDatabase(adapter);
       assert.equal(
         database.prepare("PRAGMA user_version").get()?.user_version,
-        15,
+        16,
       );
       assert.equal(
         database
@@ -256,13 +256,13 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(adapter));
   });
 
-  test("creates v13 public persistence", async () => {
+  test("creates v16 public persistence", async () => {
     const database = new DatabaseSync(":memory:");
     await migratePublicDatabase(sqliteAdapter(database));
 
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     assert.equal(
       database
@@ -281,6 +281,11 @@ describe("public database migrations", () => {
         ?.count,
       10,
     );
+    const privacy = database
+      .prepare("SELECT singleton, preference FROM balance_privacy_settings")
+      .get();
+    assert.equal(privacy?.singleton, 1);
+    assert.equal(privacy?.preference, "visible");
     const accountSettings = database
       .prepare("SELECT singleton, selected_account_id FROM account_settings")
       .get();
@@ -338,6 +343,65 @@ describe("public database migrations", () => {
     database.close();
   });
 
+  test("upgrades v15 privacy persistence and fails closed for its schema or row corruption", async () => {
+    const upgrade = new DatabaseSync(":memory:");
+    const upgradeAdapter = sqliteAdapter(upgrade);
+    await migratePublicDatabase(upgradeAdapter);
+    upgrade.exec(`
+      DROP TABLE hidden_balance_assets;
+      DROP TABLE balance_privacy_settings;
+      PRAGMA user_version = 15;
+    `);
+    await migratePublicDatabase(upgradeAdapter);
+    const privacy = upgrade
+      .prepare("SELECT singleton, preference FROM balance_privacy_settings")
+      .get();
+    assert.equal(privacy?.singleton, 1);
+    assert.equal(privacy?.preference, "visible");
+    upgrade.close();
+
+    const schema = new DatabaseSync(":memory:");
+    const schemaAdapter = sqliteAdapter(schema);
+    await migratePublicDatabase(schemaAdapter);
+    schema.exec(`
+      DROP TABLE hidden_balance_assets;
+      CREATE TABLE hidden_balance_assets (
+        account_id TEXT NOT NULL,
+        chain_id TEXT NOT NULL,
+        asset_id TEXT NOT NULL,
+        PRIMARY KEY (account_id, chain_id, asset_id)
+      ) STRICT;
+    `);
+    await assert.rejects(() => migratePublicDatabase(schemaAdapter));
+    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 16);
+    schema.close();
+
+    const temporary = new DatabaseSync(":memory:");
+    const temporaryAdapter = sqliteAdapter(temporary);
+    await migratePublicDatabase(temporaryAdapter);
+    temporary.exec(
+      "CREATE TEMP TABLE balance_privacy_settings (singleton INTEGER, preference TEXT);",
+    );
+    await assert.rejects(() => migratePublicDatabase(temporaryAdapter));
+    assert.equal(
+      temporary.prepare("PRAGMA user_version").get()?.user_version,
+      16,
+    );
+    temporary.close();
+
+    const row = new DatabaseSync(":memory:");
+    const rowAdapter = sqliteAdapter(row);
+    await migratePublicDatabase(rowAdapter);
+    row.exec(`
+      PRAGMA ignore_check_constraints = ON;
+      UPDATE balance_privacy_settings SET preference = 'unknown';
+      PRAGMA ignore_check_constraints = OFF;
+    `);
+    await assert.rejects(() => migratePublicDatabase(rowAdapter));
+    assert.equal(row.prepare("PRAGMA user_version").get()?.user_version, 16);
+    row.close();
+  });
+
   test("fails closed for current product-state schema and row corruption", async () => {
     const schema = new DatabaseSync(":memory:");
     const schemaAdapter = sqliteAdapter(schema);
@@ -352,7 +416,7 @@ describe("public database migrations", () => {
       INSERT INTO product_state VALUES (1, 'fresh', NULL);
     `);
     await assert.rejects(() => migratePublicDatabase(schemaAdapter));
-    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 16);
     schema.close();
 
     const row = new DatabaseSync(":memory:");
@@ -365,7 +429,7 @@ describe("public database migrations", () => {
       PRAGMA ignore_check_constraints = OFF;
     `);
     await assert.rejects(() => migratePublicDatabase(rowAdapter));
-    assert.equal(row.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(row.prepare("PRAGMA user_version").get()?.user_version, 16);
     row.close();
   });
 
@@ -377,7 +441,7 @@ describe("public database migrations", () => {
 
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     assert.equal(
       database.prepare("SELECT count(*) AS count FROM chains").get()?.count,
@@ -449,7 +513,7 @@ describe("public database migrations", () => {
 
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     assert.equal(
       database.prepare("SELECT count(*) AS count FROM contacts").get()?.count,
@@ -479,7 +543,7 @@ describe("public database migrations", () => {
     await migratePublicDatabase(adapter);
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     assert.equal(
       database.prepare("SELECT deletion_requested_at FROM vaults LIMIT 1").get()
@@ -502,7 +566,7 @@ describe("public database migrations", () => {
 
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     assert.match(
       String(
@@ -530,7 +594,7 @@ describe("public database migrations", () => {
     await migratePublicDatabase(adapter);
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     assert.match(
       String(
@@ -576,7 +640,7 @@ describe("public database migrations", () => {
 
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     const migrated = database
       .prepare(
@@ -656,7 +720,7 @@ describe("public database migrations", () => {
     );
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     database.close();
   });
@@ -740,7 +804,7 @@ describe("public database migrations", () => {
       INSERT INTO account_settings VALUES (1, NULL);
     `);
     await assert.rejects(() => migratePublicDatabase(schemaAdapter));
-    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 16);
     schema.close();
 
     const unset = new DatabaseSync(":memory:");
@@ -755,7 +819,7 @@ describe("public database migrations", () => {
       )
       .run(live.id, live.address);
     await assert.rejects(() => migratePublicDatabase(unsetAdapter));
-    assert.equal(unset.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(unset.prepare("PRAGMA user_version").get()?.user_version, 16);
     unset.close();
 
     const row = new DatabaseSync(":memory:");
@@ -786,7 +850,7 @@ describe("public database migrations", () => {
       .run(pending.id);
 
     await assert.rejects(() => migratePublicDatabase(rowAdapter));
-    assert.equal(row.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(row.prepare("PRAGMA user_version").get()?.user_version, 16);
     row.close();
   });
 
@@ -849,7 +913,7 @@ describe("public database migrations", () => {
       await assert.rejects(() => migratePublicDatabase(artifactAdapter));
       assert.equal(
         artifact.prepare("PRAGMA user_version").get()?.user_version,
-        15,
+        16,
       );
       artifact.close();
     }
@@ -915,7 +979,7 @@ describe("public database migrations", () => {
         ON custom_erc20_definitions(contract_address_key, chain_id);
     `);
     await assert.rejects(() => migratePublicDatabase(schemaAdapter));
-    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 16);
     schema.close();
 
     const index = new DatabaseSync(":memory:");
@@ -927,7 +991,7 @@ describe("public database migrations", () => {
         ON custom_erc20_definitions(chain_id, contract_address_key);
     `);
     await assert.rejects(() => migratePublicDatabase(indexAdapter));
-    assert.equal(index.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(index.prepare("PRAGMA user_version").get()?.user_version, 16);
     index.close();
   });
 
@@ -958,7 +1022,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(adapter));
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     database.close();
   });
@@ -979,7 +1043,7 @@ describe("public database migrations", () => {
       await assert.rejects(() => migratePublicDatabase(adapter));
       assert.equal(
         database.prepare("PRAGMA user_version").get()?.user_version,
-        15,
+        16,
       );
       database.close();
     }
@@ -1014,7 +1078,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(adapter));
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     database.close();
   });
@@ -1053,7 +1117,7 @@ describe("public database migrations", () => {
     assert.match(rowQuery ?? "", /LIMIT 1001\s*$/);
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     database.close();
   });
@@ -1109,7 +1173,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(schemaAdapter));
     assert.equal(
       malformedSchema.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     malformedSchema.close();
 
@@ -1138,7 +1202,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(rowAdapter));
     assert.equal(
       malformedRow.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     malformedRow.close();
   });
@@ -1162,7 +1226,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(adapter));
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     database.close();
   });
@@ -1219,7 +1283,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(currentAdapter));
     assert.equal(
       current.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     current.close();
   });
@@ -1291,7 +1355,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(adapter));
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
 
     database.exec(
@@ -1326,7 +1390,7 @@ describe("public database migrations", () => {
       await assert.rejects(() => migratePublicDatabase(adapter));
       assert.equal(
         database.prepare("PRAGMA user_version").get()?.user_version,
-        15,
+        16,
       );
       database.close();
     }
@@ -1371,7 +1435,7 @@ describe("public database migrations", () => {
       DROP TABLE contacts_valid;
     `);
     await assert.rejects(() => migratePublicDatabase(schemaAdapter));
-    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(schema.prepare("PRAGMA user_version").get()?.user_version, 16);
     schema.close();
 
     const row = new DatabaseSync(":memory:");
@@ -1390,7 +1454,7 @@ describe("public database migrations", () => {
       PRAGMA ignore_check_constraints = OFF;
     `);
     await assert.rejects(() => migratePublicDatabase(rowAdapter));
-    assert.equal(row.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(row.prepare("PRAGMA user_version").get()?.user_version, 16);
     row.close();
   });
 
@@ -1415,7 +1479,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(adapter));
     assert.equal(
       database.prepare("PRAGMA user_version").get()?.user_version,
-      15,
+      16,
     );
     database.close();
   });
