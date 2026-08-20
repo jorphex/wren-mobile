@@ -161,6 +161,7 @@ describe("production activity timeline", () => {
       transactionHash: null,
       createdAt: 100,
       updatedAt: 101,
+      recordedSubmissionAt: null,
       status: "interrupted",
       confirmations: null,
       networkSubmission: "none",
@@ -190,6 +191,14 @@ describe("production activity timeline", () => {
       result.snapshot.entries.every(
         ({ confirmations }) => confirmations === 1n,
       ),
+    );
+    assert.ok(
+      result.snapshot.entries.every((entry) => {
+        const persisted = [confirmed, failed].find(
+          ({ operationId }) => operationId === entry.operationId,
+        );
+        return entry.recordedSubmissionAt === persisted?.updatedAt;
+      }),
     );
   });
 

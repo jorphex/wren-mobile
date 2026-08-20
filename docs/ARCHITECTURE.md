@@ -172,6 +172,9 @@ endpoints without URL credentials, uses bounded JSON-RPC requests and streamed r
 redirects, and applies a five-second timeout. A custom endpoint must return the configured
 `eth_chainId` before its configuration is admitted. Endpoint URLs, paths, query values, and remote
 error text are not logged or exposed as diagnostics; latency and health are process-local evidence.
+The Networks UI projects only coarse, exact-configuration router outcomes for five minutes. It
+does not probe merely to paint a status, identify an endpoint before a verified response, or expose
+endpoint URLs, latency, or remote error detail.
 
 Native and token balances are bound to a canonical block observation for the selected Home network.
 Schema v12 retains bounded public presentation observations keyed by exact account ID/address,
@@ -287,7 +290,7 @@ sender, recipient, value, nonce, hash, timestamps, and lifecycle. A refresh may 
 current-chain session for exact receipt, block, and pending-hash evidence; it never trusts remote
 transaction details, writes SQLite, retries submission, or calls native signing. The first canonical
 receipt becomes `confirmed` or `failed` for immediate feedback; that status is not a chain-finality
-claim. Receipt displacement is retained only in process-local evidence. The observer polls only
+claim. Receipt displacement is retained only in process-local evidence. The Activity-screen observer polls only
 while the tab and application are active, prevents overlapping cycles, bounds each cycle to 24
 entries with concurrency three, and withdraws retained network evidence when hidden. Interrupted
 reviews are explicit local “not sent” events; nonfinal monitoring stops after 30 days without
@@ -295,6 +298,16 @@ changing the durable outbox. Explicit row actions are a separate command path: a
 submit its saved bytes, while an uncertain row must check its exact hash before a confirmed retry
 of the identical bytes. Schema v9 supports recent outgoing operations, not imported, incoming, or
 comprehensive wallet history.
+
+Schema v17 adds one default-off local transaction-notification preference plus at most 1,000 exact
+operation/hash/terminal-status delivery reservations. Enabling it explicitly requests OS alert
+permission. While the application process can still run in the background, a separate bounded
+observer may use configured RPCs to admit only fresh, recorded, non-reorged confirmed or failed
+Activity evidence whose durable recorded submission timestamp is at or after the latest opt-in
+timestamp. It reserves before scheduling generic local copy and deep-links only to Activity. There
+is no remote push service, background execution guarantee, address or amount in OS
+content, foreground alert, sound, badge, or signing/broadcast authority. Revoked OS permission
+prevents the background observer from starting.
 
 The production Assets route reads the durable selected account for either the Home network or a
 route-local All-networks view over enabled chains; All never changes Home and exposes no aggregate

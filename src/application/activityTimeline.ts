@@ -42,6 +42,7 @@ export interface ActivityTimelineEntry {
   readonly transactionHash: `0x${string}` | null;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly recordedSubmissionAt: number | null;
   readonly status: ActivityTimelineStatus;
   readonly confirmations: bigint | null;
   readonly networkSubmission: "none" | "uncertain" | "recorded";
@@ -225,6 +226,7 @@ function interruptedEntry(
     transactionHash: null,
     createdAt: operation.createdAt,
     updatedAt: operation.updatedAt,
+    recordedSubmissionAt: null,
     status: "interrupted",
     confirmations: null,
     networkSubmission: "none",
@@ -236,6 +238,7 @@ function interruptedEntry(
 function transactionEntry(
   view: PublicTransactionActivity,
   networkSubmission: ActivityTimelineEntry["networkSubmission"],
+  recordedSubmissionAt: number | null,
   status: ActivityTimelineStatus = view.activity.status,
 ): ActivityTimelineEntry {
   const activity = view.activity;
@@ -250,6 +253,7 @@ function transactionEntry(
     transactionHash: activity.transactionHash,
     createdAt: activity.createdAt,
     updatedAt: activity.updatedAt,
+    recordedSubmissionAt,
     status,
     confirmations: activity.confirmations,
     networkSubmission,
@@ -261,9 +265,10 @@ function transactionEntry(
 function staleTransactionEntry(
   view: PublicTransactionActivity,
   networkSubmission: ActivityTimelineEntry["networkSubmission"],
+  recordedSubmissionAt: number | null,
 ): ActivityTimelineEntry {
   return Object.freeze({
-    ...transactionEntry(view, networkSubmission),
+    ...transactionEntry(view, networkSubmission, recordedSubmissionAt),
     freshness: "stale" as const,
   });
 }
@@ -320,6 +325,10 @@ function submissionState(
     return "none";
   }
   return operation.state === "submitted" ? "recorded" : "uncertain";
+}
+
+function recordedSubmissionAt(operation: TransactionOperation): number | null {
+  return operation.state === "submitted" ? operation.updatedAt : null;
 }
 
 /**
@@ -380,7 +389,11 @@ export async function readActivityTimeline(
       liveViews.set(operation.operationId, previous);
       entries.set(
         operation.operationId,
-        staleTransactionEntry(previous, submissionState(operation)),
+        staleTransactionEntry(
+          previous,
+          submissionState(operation),
+          recordedSubmissionAt(operation),
+        ),
       );
       refreshable.push(operation);
       continue;
@@ -392,6 +405,7 @@ export async function readActivityTimeline(
         transactionEntry(
           durable,
           submissionState(operation),
+          recordedSubmissionAt(operation),
           "monitoring-stopped",
         ),
       );
@@ -400,7 +414,11 @@ export async function readActivityTimeline(
     liveViews.set(operation.operationId, durable);
     entries.set(
       operation.operationId,
-      transactionEntry(durable, submissionState(operation)),
+      transactionEntry(
+        durable,
+        submissionState(operation),
+        recordedSubmissionAt(operation),
+      ),
     );
     if (activity.status !== "signed") refreshable.push(operation);
   }
@@ -433,7 +451,11 @@ export async function readActivityTimeline(
         liveViews.set(operation.operationId, refreshed);
         entries.set(
           operation.operationId,
-          transactionEntry(refreshed, submissionState(operation)),
+          transactionEntry(
+            refreshed,
+            submissionState(operation),
+            recordedSubmissionAt(operation),
+          ),
         );
         if (refreshed.freshness !== "fresh") refreshFailed = true;
       } catch {
@@ -442,7 +464,11 @@ export async function readActivityTimeline(
         if (retained && isFinal(retained.activity.status)) {
           entries.set(
             operation.operationId,
-            staleTransactionEntry(retained, submissionState(operation)),
+            staleTransactionEntry(
+              retained,
+              submissionState(operation),
+              recordedSubmissionAt(operation),
+            ),
           );
         }
         refreshFailed = true;

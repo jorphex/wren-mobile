@@ -29,7 +29,10 @@ See [Architecture](docs/ARCHITECTURE.md), [Desktop parity](docs/DESKTOP_PARITY.m
 The current milestone includes Wallet, Activity, and Control destinations; production read-only
 Assets and Earn routes; validated network/RPC editing, exact-authority balance and price caches,
 reviewed Ethereum token discovery, ENS-assisted contacts/watch accounts, and contact persistence; and
-production-plumbed transaction recovery. Send can rebuild native-transfer preflight, enter native
+production-plumbed transaction recovery. Watch-account details expose local labels, removal,
+full-address copy, and explicit read-only limits. Settings now contains persisted balance privacy,
+view-only diagnostics, About, and default-off best-effort local terminal-transaction alerts; there
+is no remote push service or background delivery guarantee. Send can rebuild native-transfer preflight, enter native
 review, persist exact signed bytes, and make one bounded submission attempt. Activity can submit a
 saved signed transaction or check and explicitly retry identical uncertain bytes without signing
 again. Account and vault detail routes separately remove one eligible seed child or resume an

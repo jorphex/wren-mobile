@@ -20,6 +20,7 @@ import {
 } from "../src/application/productOnboarding";
 import { WrenScreen } from "../src/components/WrenScreen";
 import { WrenStateView } from "../src/components/WrenStateView";
+import { TransactionNotificationMonitor } from "../src/components/TransactionNotificationMonitor";
 import { useWrenReducedMotion, wrenColors } from "../src/design/wren";
 
 // SDK 57 requires this at module scope so the native splash cannot disappear
@@ -217,27 +218,31 @@ function ProductStack({
     return () => cancelAnimationFrame(frame);
   }, [entryTarget, returning, router]);
   return (
-    <Stack
-      screenOptions={{
-        animation: reduceMotion ? "none" : "default",
-        contentStyle: { backgroundColor: wrenColors.walletCanvas },
-        headerShown: false,
-      }}
-    >
-      <Stack.Protected guard={returning}>
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="accounts" />
-        <Stack.Screen name="assets" />
-        <Stack.Screen name="contacts" />
-        <Stack.Screen name="earn" />
-        <Stack.Screen name="networks" />
-        <Stack.Screen name="send" />
-        <Stack.Screen name="vaults" />
-      </Stack.Protected>
-      <Stack.Protected guard={!returning}>
-        <Stack.Screen name="onboarding" />
-      </Stack.Protected>
-    </Stack>
+    <>
+      {returning ? <TransactionNotificationMonitor /> : null}
+      <Stack
+        screenOptions={{
+          animation: reduceMotion ? "none" : "default",
+          contentStyle: { backgroundColor: wrenColors.walletCanvas },
+          headerShown: false,
+        }}
+      >
+        <Stack.Protected guard={returning}>
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="accounts" />
+          <Stack.Screen name="assets" />
+          <Stack.Screen name="contacts" />
+          <Stack.Screen name="earn" />
+          <Stack.Screen name="networks" />
+          <Stack.Screen name="send" />
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="vaults" />
+        </Stack.Protected>
+        <Stack.Protected guard={!returning}>
+          <Stack.Screen name="onboarding" />
+        </Stack.Protected>
+      </Stack>
+    </>
   );
 }
 

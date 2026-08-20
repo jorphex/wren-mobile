@@ -27,10 +27,17 @@ import {
 } from "./customErc20Definitions";
 import { revalidateProductState } from "../../domain/productState";
 
-const DATABASE_VERSION = 16;
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 17;
+const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
   readonly user_version: number;
+}
+
+interface PreferenceRow {
+  readonly singleton: unknown;
+  readonly preference: unknown;
+  readonly enabled_at: unknown;
 }
 
 interface LegacyAccountRow {
@@ -218,6 +225,52 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     await validateBalancePrivacyPersistence(transaction);
 
+    if (currentVersion < 17) {
+      const existingNotificationTables = await transaction.getAllAsync<{
+        readonly name: string;
+      }>(
+        `SELECT name FROM sqlite_master
+         WHERE type = 'table' AND name COLLATE NOCASE IN (
+           'transaction_notification_preferences',
+           'transaction_notification_reservations'
+         )`,
+      );
+      if (existingNotificationTables.length === 0) {
+        await transaction.execAsync(CREATE_TRANSACTION_NOTIFICATION_SCHEMA);
+        await transaction.runAsync(
+          `INSERT INTO transaction_notification_preferences (
+             singleton, preference, enabled_at
+           ) VALUES (1, 'off', NULL)`,
+        );
+      } else if (existingNotificationTables.length !== 2) {
+        throw new Error(
+          "Transaction notification migration state is incomplete",
+        );
+      } else {
+        const reservations = await transaction.getFirstAsync<{
+          readonly count: number;
+        }>(
+          "SELECT count(*) AS count FROM transaction_notification_reservations",
+        );
+        if (reservations?.count !== 0) {
+          throw new Error(
+            "Transaction notification migration state is corrupt",
+          );
+        }
+        await transaction.execAsync(
+          "DROP TABLE transaction_notification_reservations; DROP TABLE transaction_notification_preferences;",
+        );
+        await transaction.execAsync(CREATE_TRANSACTION_NOTIFICATION_SCHEMA);
+        await transaction.runAsync(
+          `INSERT INTO transaction_notification_preferences (
+             singleton, preference, enabled_at
+           ) VALUES (1, 'off', NULL)`,
+        );
+      }
+    }
+
+    await validateTransactionNotificationPersistence(transaction);
+
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
 }
@@ -375,6 +428,31 @@ const CREATE_BALANCE_PRIVACY_SCHEMA = `
     PRIMARY KEY (account_id, chain_id, asset_id),
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
     FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+`;
+
+const CREATE_TRANSACTION_NOTIFICATION_SCHEMA = `
+  CREATE TABLE transaction_notification_preferences (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    preference TEXT NOT NULL CHECK (preference IN ('off', 'on')),
+    enabled_at INTEGER CHECK (
+      (preference = 'off' AND enabled_at IS NULL) OR
+      (preference = 'on' AND enabled_at > 0)
+    )
+  ) STRICT;
+
+  CREATE TABLE transaction_notification_reservations (
+    operation_id TEXT NOT NULL
+      CHECK (length(operation_id) = 37 AND substr(operation_id, 1, 5) = 'txop:'),
+    hash TEXT NOT NULL CHECK (
+      length(hash) = 66 AND substr(hash, 1, 2) = '0x' AND
+      substr(hash, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    terminal_status TEXT NOT NULL CHECK (terminal_status IN ('confirmed', 'failed')),
+    reserved_at INTEGER NOT NULL CHECK (reserved_at > 0),
+    PRIMARY KEY (operation_id, hash, terminal_status),
+    FOREIGN KEY (operation_id) REFERENCES transaction_operations(operation_id)
+      ON DELETE CASCADE
   ) STRICT;
 `;
 
@@ -2309,6 +2387,191 @@ async function validateBalancePrivacyPersistence(
     );
     if (trigger)
       throw new Error("Public balance privacy triggers are not permitted");
+  }
+}
+
+async function validateTransactionNotificationPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const temporary = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_temp_master
+     WHERE type IN ('table', 'view')
+       AND name COLLATE NOCASE IN (
+         'transaction_notification_preferences',
+         'transaction_notification_reservations'
+       )
+     LIMIT 1`,
+  );
+  if (temporary) {
+    throw new Error(
+      "Transaction notification preference temporary object is not permitted",
+    );
+  }
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('transaction_notification_preferences')`,
+  );
+  const expected = [
+    ["singleton", "INTEGER", 1, 1],
+    ["preference", "TEXT", 1, 0],
+    ["enabled_at", "INTEGER", 0, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], index) => {
+      const column = columns[index];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    }) ||
+    (await tableSql(database, "transaction_notification_preferences")) !==
+      normalizeOwnedTableSql(
+        CREATE_TRANSACTION_NOTIFICATION_SCHEMA.split(";")[0] ?? "",
+      )
+  ) {
+    throw new Error(
+      "Transaction notification preference schema is missing or corrupt",
+    );
+  }
+  const rows = await database.getAllAsync<PreferenceRow>(
+    "SELECT singleton, preference, enabled_at FROM transaction_notification_preferences",
+  );
+  if (
+    rows.length !== 1 ||
+    rows[0]?.singleton !== 1 ||
+    (rows[0].preference !== "off" && rows[0].preference !== "on") ||
+    (rows[0].preference === "off" && rows[0].enabled_at !== null) ||
+    (rows[0].preference === "on" &&
+      (typeof rows[0].enabled_at !== "number" ||
+        !Number.isSafeInteger(rows[0].enabled_at) ||
+        rows[0].enabled_at <= 0))
+  ) {
+    throw new Error(
+      "Transaction notification preference row is missing or corrupt",
+    );
+  }
+
+  const reservationColumns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('transaction_notification_reservations')`,
+  );
+  const expectedReservation = [
+    ["operation_id", "TEXT", 1, 1],
+    ["hash", "TEXT", 1, 2],
+    ["terminal_status", "TEXT", 1, 3],
+    ["reserved_at", "INTEGER", 1, 0],
+  ] as const;
+  const reservationSql = CREATE_TRANSACTION_NOTIFICATION_SCHEMA.slice(
+    CREATE_TRANSACTION_NOTIFICATION_SCHEMA.indexOf(
+      "CREATE TABLE transaction_notification_reservations",
+    ),
+  );
+  if (
+    reservationColumns.length !== expectedReservation.length ||
+    expectedReservation.some(([name, type, notnull, pk], index) => {
+      const column = reservationColumns[index];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    }) ||
+    (await tableSql(database, "transaction_notification_reservations")) !==
+      normalizeOwnedTableSql(reservationSql)
+  ) {
+    throw new Error(
+      "Transaction notification reservation schema is missing or corrupt",
+    );
+  }
+  const reservationKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('transaction_notification_reservations')`,
+  );
+  if (
+    reservationKeys.length !== 1 ||
+    reservationKeys[0]?.table !== "transaction_operations" ||
+    reservationKeys[0]?.from !== "operation_id" ||
+    reservationKeys[0]?.to !== "operation_id" ||
+    reservationKeys[0]?.on_delete !== "CASCADE"
+  ) {
+    throw new Error(
+      "Transaction notification reservation foreign key is corrupt",
+    );
+  }
+  const reservations = await database.getAllAsync<{
+    readonly operation_id: unknown;
+    readonly hash: unknown;
+    readonly terminal_status: unknown;
+    readonly reserved_at: unknown;
+  }>(
+    "SELECT operation_id, hash, terminal_status, reserved_at FROM transaction_notification_reservations LIMIT 1001",
+  );
+  if (
+    reservations.length > 1_000 ||
+    reservations.some((row) => {
+      const reservedAt = row.reserved_at;
+      return (
+        typeof row.operation_id !== "string" ||
+        !/^txop:[0-9a-f]{32}$/u.test(row.operation_id) ||
+        typeof row.hash !== "string" ||
+        !/^0x[0-9a-f]{64}$/u.test(row.hash) ||
+        (row.terminal_status !== "confirmed" &&
+          row.terminal_status !== "failed") ||
+        typeof reservedAt !== "number" ||
+        !Number.isSafeInteger(reservedAt) ||
+        reservedAt <= 0
+      );
+    })
+  ) {
+    throw new Error("Transaction notification reservation row is corrupt");
+  }
+  const mismatchedReservation = await database.getFirstAsync<{
+    readonly operation_id: string;
+  }>(
+    `SELECT reservation.operation_id
+     FROM transaction_notification_reservations AS reservation
+     LEFT JOIN transaction_operations AS operation
+       ON operation.operation_id = reservation.operation_id
+     WHERE operation.operation_id IS NULL OR operation.hash IS NULL
+        OR operation.hash != reservation.hash
+     LIMIT 1`,
+  );
+  if (mismatchedReservation) {
+    throw new Error(
+      "Transaction notification reservation authority is corrupt",
+    );
+  }
+  for (const table of [
+    "transaction_notification_preferences",
+    "transaction_notification_reservations",
+  ]) {
+    const trigger = await database.getFirstAsync<{ readonly name: string }>(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'trigger' AND tbl_name = $table LIMIT 1`,
+      { $table: table },
+    );
+    if (trigger) {
+      throw new Error("Transaction notification triggers are not permitted");
+    }
   }
 }
 

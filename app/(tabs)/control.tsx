@@ -59,6 +59,12 @@ export default function ControlScreen() {
   ];
   const configurationRows: readonly ControlRow[] = [
     {
+      title: "Settings",
+      subtitle: "Privacy, notifications, and app information",
+      icon: "settings",
+      open: () => navigateOnce("/settings"),
+    },
+    {
       title: "Networks",
       subtitle: "Choose networks and manage connections",
       icon: "network",
