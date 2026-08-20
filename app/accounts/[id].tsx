@@ -5,8 +5,9 @@ import {
   useRouter,
 } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
+import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Alert, StyleSheet, Text, View } from "react-native";
 
 import {
   notifyAccountRegistryChanged,
@@ -64,10 +65,15 @@ export default function AccountDetailScreen() {
   const [busy, setBusy] = useState(false);
   const [labelDraft, setLabelDraft] = useState("");
   const [savingLabel, setSavingLabel] = useState(false);
+  const [addressCopied, setAddressCopied] = useState(false);
   const [error, setError] = useState<string>();
   const mounted = useRef(false);
   const generation = useRef(0);
   const allowNavigation = useRef(false);
+  const copyGeneration = useRef(0);
+  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
@@ -117,10 +123,16 @@ export default function AccountDetailScreen() {
   useFocusEffect(
     useCallback(() => {
       mounted.current = true;
+      setAddressCopied(false);
       void load();
       return () => {
         mounted.current = false;
         generation.current += 1;
+        copyGeneration.current += 1;
+        if (copyFeedbackTimer.current) {
+          clearTimeout(copyFeedbackTimer.current);
+          copyFeedbackTimer.current = undefined;
+        }
       };
     }, [load]),
   );
@@ -131,6 +143,16 @@ export default function AccountDetailScreen() {
         if (busy && !allowNavigation.current) event.preventDefault();
       }),
     [busy, navigation],
+  );
+
+  useEffect(
+    () => () => {
+      copyGeneration.current += 1;
+      if (copyFeedbackTimer.current) {
+        clearTimeout(copyFeedbackTimer.current);
+      }
+    },
+    [],
   );
 
   const leave = () => {
@@ -180,6 +202,28 @@ export default function AccountDetailScreen() {
       if (mounted.current) setError("Enter a valid account label.");
     } finally {
       if (mounted.current) setSavingLabel(false);
+    }
+  };
+
+  const copyAddress = async () => {
+    if (!detail) return;
+    try {
+      await Clipboard.setStringAsync(detail.account.address);
+      if (!mounted.current) return;
+      copyGeneration.current += 1;
+      const current = copyGeneration.current;
+      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+      setAddressCopied(true);
+      AccessibilityInfo.announceForAccessibility("Address copied");
+      copyFeedbackTimer.current = setTimeout(() => {
+        if (copyGeneration.current === current) setAddressCopied(false);
+      }, 1_800);
+    } catch {
+      if (mounted.current) {
+        AccessibilityInfo.announceForAccessibility(
+          "Address could not be copied",
+        );
+      }
     }
   };
 
@@ -269,7 +313,19 @@ export default function AccountDetailScreen() {
               onPress={() => void saveLabel()}
               variant="secondary"
             />
-            <Fact label="Address" value={detail.account.address} mono />
+            <View style={styles.fact}>
+              <Text style={styles.label}>Address</Text>
+              <Text selectable style={styles.mono}>
+                {detail.account.address}
+              </Text>
+              <WrenButton
+                accessibilityHint="Copies the full public address"
+                disabled={busy}
+                label={addressCopied ? "Address copied" : "Copy full address"}
+                onPress={() => void copyAddress()}
+                variant="secondary"
+              />
+            </View>
             <Fact
               label="Account type"
               value={
@@ -289,6 +345,20 @@ export default function AccountDetailScreen() {
               />
             ) : null}
           </View>
+          {detail.account.type === "watch" ? (
+            <View style={styles.watchOnlyControls}>
+              <Text style={styles.note}>
+                {"Watch-only account. It can't sign or send."}
+              </Text>
+              <WrenButton
+                accessibilityHint="Opens options to add an account you control"
+                disabled={busy}
+                label="Add an account you control"
+                onPress={() => void navigateOnce("/accounts/add")}
+                variant="secondary"
+              />
+            </View>
+          ) : null}
           {detail.account.type === "watch" ||
           (detail.account.type === "seed" &&
             (detail.vaultAccountCount ?? 0) > 1) ? (
@@ -350,6 +420,7 @@ function Fact({
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[5] },
   facts: { gap: wrenSpace[4] },
+  watchOnlyControls: { gap: wrenSpace[3] },
   fact: {
     gap: wrenSpace[2],
   },
