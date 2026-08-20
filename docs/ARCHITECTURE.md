@@ -141,6 +141,14 @@ or persistence; bounded secure paste remains the fallback. Successful pairing mo
 state until WalletKit supplies a separate proposal, whose account/chain/method authority is still
 reviewed through the request path above.
 
+Active-session presentation is derived from one bounded EIP-155-only projection. Networks include
+canonical chains carried by CAIP-10 account grants even when WalletKit omits the optional `chains`
+array; methods from foreign namespaces never appear as EVM grants. Oversized, malformed, or partial
+permission inventories withdraw all permission facts as not reported rather than showing a
+truncated grant. The sheet displays the exact unambiguous account or an explicit multiple/missing
+state, configured network names or raw CAIP IDs, granted method names, and expiry. Session topics
+remain local transport identifiers and are never rendered.
+
 Receive is a wallet-owned presentation surface, not payment authority. It always presents the full
 checksummed address first and permits direct copy. When the selected EVM network is valid, it may
 also render and share exactly `ethereum:<checksummed-address>@<decimal-chain-id>` as an EIP-681 URI.
@@ -463,6 +471,14 @@ vault-kind and exact `vault ID + account type + address + derivation path` signe
 requires matching vault-kind membership; signing requires the complete signer tuple, including each
 separately admitted seed child. Neither platform exposes plaintext to JavaScript. Explicit admitted-
 vault deletion is likewise serialized and always removes the envelope before its wrapping key.
+The dormant derived-account extension admits only child indexes 0 through 99 for an already-managed
+active seed vault, mapping to `m/44'/60'/0'/0/<index>`. Reconciliation now binds the complete public
+managed-vault/child inventory, including active empty seed vaults and deleting children, while
+operational signer authority remains exactly the non-deleting flattened subset. Both platforms
+recheck that inventory before and after device-owner authentication and at derivation, serialize the
+flow against every secret/signing/deletion operation, and return only checksummed public metadata.
+The TypeScript, Android, and iOS gates remain literal false; see
+[ADR 0012](decisions/0012-dormant-derived-seed-account-boundary.md).
 The production account and vault detail routes separate removing one non-final seed child from
 deleting its entire vault. Vault deletion first acquires the shared native authority lock, then durably withdraws
 WalletConnect authority before using a native
@@ -538,6 +554,13 @@ in full canonical form for confirmation before persistence. Stable IDs use Expo 
 asynchronous native random-byte API and fail closed if it is unavailable; they do not rely on the
 development debugger's synchronous randomness fallback.
 
+Schema v18 adds an optional outside-Wren-check timestamp as a user attestation only. First
+persistence or a newly enabled check records the same current monotonic edit timestamp; later edits
+may retain that exact timestamp or explicitly remove it, but cannot backdate or rewrite it. The
+address stays immutable. UI copy always identifies labels as local and states that Wren does not
+verify the address; Send continues to revalidate the exact full address and contact revision as its
+only contact authority.
+
 Admitted seed vaults are backup-pending unless native storage contains a strict vault-ID-bound
 verification marker. Reconciliation exposes only the sorted pending IDs; JavaScript cannot write
 the marker. The native backup flow reveals for at most 60 seconds, wipes the vault-derived phrase
@@ -563,15 +586,15 @@ Every compile-time launcher and public `canStoreSecrets`/`canSign`/transfer/cont
 remains false. None may flip until its row has retained evidence from a signed release build on a
 physical device; emulator and host checks are necessary but insufficient.
 
-| Capability                        | Required retained evidence                                                                                                                                                                                                           | Status                                         |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| Android secret lifecycle          | API 30+ physical devices; strong biometric and device credential; create/import/recover/reveal/backup/delete; capture, rotation, background, lock, biometric-set change, process death, storage artifacts, and accessibility timeout | Pending; gate false                            |
-| Android personal-sign and EIP-712 | SIWE time transitions, permit deadlines, full disclosure, biometric cancellation/retry, selected-account or reconciliation mutation during authentication, WalletConnect disconnect/expiry, TalkBack and large text                  | Pending; gate false                            |
-| Android native transfer           | Ethereum mainnet and Sepolia profiles; selected chain/config mutation during authentication; exact outbox persistence/restart; offline, timeout, wrong hash, reconcile, and identical-byte retry                                     | Pending; gate false                            |
-| Android ERC-20 transfer           | Exact token provenance/decimals/calldata; token and native-fee balances; signer/chain/config mutation; biometric cancellation; outbox/restart/submission; TalkBack and large text                                                    | Pending; JS and native gates false             |
-| Android contract call             | Full calldata/code review; configured-RPC advisory labeling; selected signer/chain/config mutation; authentication cancellation; exact signed-byte persistence and uncertain recovery                                                | Pending; gate false                            |
-| Android release                   | Signed-release install and cold start; backup-exclusion/restore behavior; no secrets in logs, screenshots, recents, clipboard, or JavaScript; supported API/device matrix                                                            | Pending; all transaction gates false           |
-| iOS shared boundaries             | Xcode/CocoaPods compile plus device Keychain/LocalAuthentication, lifecycle/capture, VoiceOver, storage, signing-admission, and transaction tests                                                                                    | Deferred to the macOS/device lane; gates false |
+| Capability                        | Required retained evidence                                                                                                                                                                                                                                          | Status                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Android secret lifecycle          | API 30+ physical devices; strong biometric and device credential; create/import/recover/reveal/backup/delete/derived child; capture, rotation, background, lock, biometric-set change, process death, storage artifacts, duplicate paths, and accessibility timeout | Pending; all secret/derivation gates false     |
+| Android personal-sign and EIP-712 | SIWE time transitions, permit deadlines, full disclosure, biometric cancellation/retry, selected-account or reconciliation mutation during authentication, WalletConnect disconnect/expiry, TalkBack and large text                                                 | Pending; gate false                            |
+| Android native transfer           | Ethereum mainnet and Sepolia profiles; selected chain/config mutation during authentication; exact outbox persistence/restart; offline, timeout, wrong hash, reconcile, and identical-byte retry                                                                    | Pending; gate false                            |
+| Android ERC-20 transfer           | Exact token provenance/decimals/calldata; token and native-fee balances; signer/chain/config mutation; biometric cancellation; outbox/restart/submission; TalkBack and large text                                                                                   | Pending; JS and native gates false             |
+| Android contract call             | Full calldata/code review; configured-RPC advisory labeling; selected signer/chain/config mutation; authentication cancellation; exact signed-byte persistence and uncertain recovery                                                                               | Pending; gate false                            |
+| Android release                   | Signed-release install and cold start; backup-exclusion/restore behavior; no secrets in logs, screenshots, recents, clipboard, or JavaScript; supported API/device matrix                                                                                           | Pending; all transaction gates false           |
+| iOS shared boundaries             | Xcode/CocoaPods compile plus device Keychain/LocalAuthentication, lifecycle/capture, VoiceOver, storage, signing-admission, and transaction tests                                                                                                                   | Deferred to the macOS/device lane; gates false |
 
 ## External signer boundary
 

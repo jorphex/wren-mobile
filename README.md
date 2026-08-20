@@ -45,6 +45,11 @@ documented physical-device qualification, so a release build still cannot store 
 A strict EIP-712 V4 path binds exact JSON bytes to canonical signed and safe display trees and
 journals bounded WalletConnect requests; its independent method remains unadvertised while its gate
 is false.
+Active WalletConnect sessions show bounded granted account, EIP-155 network, method, and expiry
+facts without exposing opaque topics or expanding authority. Contacts may record only the user's
+local statement that an address was checked outside Wren; this is never represented as verification
+or trust. A cross-platform child-account derivation boundary exists for exact recovery-phrase paths,
+but its independent product and native gates remain false and no current UI advertises it.
 Send also accepts strict address-only QR input, resolves ENS through enabled configured Ethereum
 mainnet RPC with fresh same-address checks, and derives a short-lived native Max from conservative
 fee evidence. The exact ERC-20 transfer profile, Rust/FFI analyzer, and durable outbox discriminator
@@ -80,5 +85,7 @@ Release dependency review also runs `npm run core:audit`; install its pinned too
 
 The native artifact canary and secret-buffer rules are recorded in
 [`docs/decisions/0002-native-core-bridge.md`](docs/decisions/0002-native-core-bridge.md).
+The dormant child-account contract is recorded in
+[`docs/decisions/0012-dormant-derived-seed-account-boundary.md`](docs/decisions/0012-dormant-derived-seed-account-boundary.md).
 The fixed-size, device-bound ciphertext format is recorded in
 [`docs/decisions/0003-encrypted-vault-format.md`](docs/decisions/0003-encrypted-vault-format.md).
