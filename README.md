@@ -27,7 +27,8 @@ See [Architecture](docs/ARCHITECTURE.md), [Desktop parity](docs/DESKTOP_PARITY.m
 ## Development status
 
 The current milestone includes Wallet, Activity, and Control destinations; production read-only
-Assets and Earn routes; validated network, RPC, balance, custom-token, and contact persistence; and
+Assets and Earn routes; validated network/RPC editing, exact-authority balance and price caches,
+reviewed Ethereum token discovery, ENS-assisted contacts/watch accounts, and contact persistence; and
 production-plumbed transaction recovery. Send can rebuild native-transfer preflight, enter native
 review, persist exact signed bytes, and make one bounded submission attempt. Activity can submit a
 saved signed transaction or check and explicitly retry identical uncertain bytes without signing

@@ -132,13 +132,13 @@ redirects, and applies a five-second timeout. A custom endpoint must return the 
 `eth_chainId` before its configuration is admitted. Endpoint URLs, paths, query values, and remote
 error text are not logged or exposed as diagnostics; latency and health are process-local evidence.
 
-The first balance slice requests only `eth_getBalance(activeAddress, "latest")` for the selected
-Home network. The method-specific domain boundary accepts only a canonical lowercase uint256
-quantity and formats base units with integer arithmetic using the selected chain's public decimals
-and symbol. Balance state is memory-only, bound to the exact account/chain/RPC configuration, and
-cleared while backgrounded. Account or network changes synchronously hide the prior result and
-cancel its transport work; foregrounding starts one fresh read. An unavailable or malformed RPC
-response is never represented as a zero balance.
+Native and token balances are bound to a canonical block observation for the selected Home network.
+Schema v12 retains bounded public presentation observations keyed by exact account ID/address,
+chain, asset, decimals, and ordered RPC configuration fingerprint. A matching value may remain
+visible across backgrounding or process restart as explicitly last-known evidence while a fresh
+foreground read runs. Account, chain, or RPC authority changes synchronously withdraw it, and no
+send, review, signing, or broadcast path accepts cached balance or price evidence. An unavailable or
+malformed RPC response is never represented as a zero balance.
 
 Wallet may separately request DefiLlama's fixed built-in native identifier plus exact locally
 admitted token identifiers for current and 24-hour historical USD observations. Only ERC-20s with a
@@ -148,8 +148,8 @@ provider response remains capped at 16 tokens, a
 concurrency two and a 30-second portfolio deadline. The request is account-free and never includes
 the wallet address or amount, but multiple batches can still reveal the full nonzero token set and
 fingerprint the user's interests; DefiLlama also observes network address and timing. Evidence
-remains memory-only, is withdrawn on blur or background, and is labeled `third-party-unverified`.
-Validated batches may progressively fill individual rows, while failed or unfinished batches remain
+is labeled `third-party-unverified`; schema v12 may retain it as account-free presentation data and
+marks it last-known until refreshed. Validated batches may progressively fill individual rows, while failed or unfinished batches remain
 unavailable rather than becoming zero. Integer microdollar math drives display-only unit price,
 24-hour change, per-asset holding value, and a complete portfolio total; an incomplete priced set
 never becomes a partial total. Quotes cannot affect balances, inventory, transaction review,
@@ -245,10 +245,13 @@ endpoint configuration. Schema v8 stores at most 1,000 such accepted definitions
 corruption checks, retains them while a chain is disabled, and cascades them only when a custom chain
 is deleted. Add-token review observes standard metadata without sending an account, labels it
 local-unverified, and admits only its retained single-use capability. Management includes disabled
-network records so stale tokens remain removable. There is no token discovery, remote token list,
-artwork, send, balance batching, or background scan. Wallet may quote only this already-admitted
-inventory through the account-free DefiLlama boundary; quote evidence never promotes a token into
-inventory.
+network records so stale tokens remain removable. Separately, a small revisioned Wren catalog checks
+four reviewed Ethereum candidates (USDC, USDT, DAI, and WBTC) only through the configured RPC; only
+an exact nonzero anchored `balanceOf` result enters the displayed portfolio, and a locally added
+definition wins any identity collision. This is bounded catalog discovery, not arbitrary-token
+discovery: there is no indexer, transfer-log scan, remote inventory, or background scan. Wallet may
+quote only the resulting proven-nonzero inventory through the account-free DefiLlama boundary;
+quote evidence never promotes a token into inventory.
 
 Earn begins with local policy rather than remote discovery. The complete curated desktop catalog-v2
 semantics are descriptor-snapshotted, validated, and pinned by an independent golden digest. A
@@ -379,7 +382,7 @@ retried; SQLite/native restart tests prove that interruption cannot restore sign
 | Encrypted vault and device-bound wrapping material    | Native protected storage   | Non-exportable wrapping key where supported         |
 | Seed-backup verification marker                       | Native protected storage   | Public ID-bound marker; native write path only      |
 | Plaintext seed/private key                            | Native transient memory    | Never persisted; clear after use or lock            |
-| RPC and simulation evidence                           | Bounded public persistence | Evidence only; never treated as authoritative       |
+| RPC and simulation evidence                           | Bounded public persistence | Presentation evidence only; never signing authority |
 | Signed transaction outbox                             | SQLite                     | Profile-bound public bytes; persist before submit   |
 
 SQLite schema v6 includes a public admitted-vault registry linked to seed/private-key account
