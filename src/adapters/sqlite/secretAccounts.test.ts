@@ -222,7 +222,7 @@ describe("persisted secret accounts", () => {
     assert.deepEqual(await listManagedVaults(database), [
       { vaultId, type: "seed", deletionRequestedAt: null },
     ]);
-    await assert.rejects(() => listManagedVaultAccounts(database, vaultId));
+    assert.deepEqual(await listManagedVaultAccounts(database, vaultId), []);
     sqlite.close();
   });
 

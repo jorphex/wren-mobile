@@ -6,6 +6,7 @@ import {
   type SecretAccount,
   type SecretAccountType,
 } from "../../domain/account";
+import { seedAccountDerivationFromPath } from "../../domain/seedAccountDerivation";
 import {
   reselectBeforeRemovalInTransaction,
   selectFirstAccountIfUnsetInTransaction,
@@ -222,10 +223,36 @@ export async function listManagedVaults(
   return Object.freeze(rows.map(decodeManagedVaultRow));
 }
 
+/** Reads every managed vault with its complete public child set. */
+export async function listManagedVaultAccountSnapshots(
+  database: SQLiteDatabase,
+): Promise<readonly ManagedVaultAccountSnapshot[]> {
+  const vaults = await listManagedVaults(database);
+  const snapshots: ManagedVaultAccountSnapshot[] = [];
+  for (const vault of vaults) {
+    const accounts = await database.getAllAsync<SecretAccountRow>(
+      `SELECT accounts.id, accounts.type, accounts.address,
+              accounts.vault_id, accounts.derivation_path,
+              vaults.id AS registry_vault_id, vaults.kind AS registry_kind
+       FROM accounts
+       JOIN vaults ON vaults.id = accounts.vault_id
+       WHERE accounts.vault_id = $vaultId
+       ORDER BY accounts.derivation_path ASC, lower(accounts.address) ASC`,
+      { $vaultId: vault.vaultId },
+    );
+    const decoded = accounts.map(decodeSecretAccountRow);
+    if (decoded.some((account) => account.vaultId !== vault.vaultId)) {
+      throw new Error("Managed vault account identity mismatch");
+    }
+    snapshots.push(Object.freeze({ vault, accounts: Object.freeze(decoded) }));
+  }
+  return Object.freeze(snapshots);
+}
+
 /**
  * Lists one managed vault's exact public signer records, including a pending
- * deletion. A managed vault without any account is not actionable in this
- * milestone and fails closed.
+ * deletion. Empty active seed vaults are intentional public state and return
+ * an empty account list for a later authenticated derivation flow.
  */
 export async function listManagedVaultAccounts(
   database: SQLiteDatabase,
@@ -268,9 +295,6 @@ export async function readManagedVaultAccountSnapshot(
        ORDER BY accounts.derivation_path ASC, lower(accounts.address) ASC`,
       { $vaultId: vaultId },
     );
-    if (rows.length === 0) {
-      throw new Error("Managed vault has no admitted accounts");
-    }
     const accounts = rows.map(decodeSecretAccountRow);
     if (accounts.some((account) => account.vaultId !== vaultId)) {
       throw new Error("Managed vault account identity mismatch");
@@ -281,6 +305,110 @@ export async function readManagedVaultAccountSnapshot(
     });
   });
   return snapshot;
+}
+
+/** Reads an active seed vault's exact public child set, including an empty set. */
+export async function readActiveSeedVaultDerivationSnapshot(
+  database: SQLiteDatabase,
+  candidateVaultId: string,
+): Promise<ManagedVaultAccountSnapshot> {
+  const snapshot = await readManagedVaultAccountSnapshot(
+    database,
+    candidateVaultId,
+  );
+  if (!snapshot || snapshot.vault.type !== "seed") {
+    throw new Error("Active seed vault does not exist");
+  }
+  if (snapshot.vault.deletionRequestedAt !== null) {
+    throw new Error("Seed vault is pending deletion");
+  }
+  if (snapshot.accounts.some((account) => account.type !== "seed")) {
+    throw new Error("Seed vault account type mismatch");
+  }
+  for (const account of snapshot.accounts) {
+    seedAccountDerivationFromPath(account.derivationPath ?? "");
+  }
+  return snapshot;
+}
+
+/**
+ * Atomically admits one derived seed child into an already-managed active seed
+ * vault. It deliberately never creates a vault, so an unadmitted native
+ * artifact cannot become a managed empty vault.
+ */
+export async function admitDerivedSeedAccount(
+  database: SQLiteDatabase,
+  account: SecretAccount,
+): Promise<void> {
+  if (account.type !== "seed") {
+    throw new Error("Only seed-derived accounts can be admitted here");
+  }
+  const derivation = seedAccountDerivationFromPath(
+    account.derivationPath ?? "",
+  );
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    const vault = await getManagedVaultInTransaction(
+      transaction,
+      account.vaultId,
+    );
+    if (!vault || vault.type !== "seed") {
+      throw new Error("Active seed vault does not exist");
+    }
+    if (vault.deletionRequestedAt !== null) {
+      throw new Error("Seed vault is pending deletion");
+    }
+    const existingRows = await transaction.getAllAsync<SecretAccountRow>(
+      `SELECT accounts.id, accounts.type, accounts.address,
+              accounts.vault_id, accounts.derivation_path,
+              vaults.id AS registry_vault_id, vaults.kind AS registry_kind
+       FROM accounts
+       JOIN vaults ON vaults.id = accounts.vault_id AND vaults.kind = accounts.type
+       WHERE accounts.vault_id = $vaultId
+       ORDER BY accounts.derivation_path ASC, lower(accounts.address) ASC`,
+      { $vaultId: account.vaultId },
+    );
+    const existing = existingRows.map(decodeSecretAccountRow);
+    if (existing.some((entry) => entry.type !== "seed")) {
+      throw new Error("Seed vault account type mismatch");
+    }
+    if (
+      existing.some(
+        (entry) =>
+          seedAccountDerivationFromPath(entry.derivationPath ?? "").index ===
+          derivation.index,
+      )
+    ) {
+      throw new Error("Seed account index is already admitted");
+    }
+    const inserted = await transaction.runAsync(
+      `INSERT INTO accounts
+         (id, type, address, vault_id, derivation_path, created_at)
+       VALUES
+         ($id, $type, $address, $vaultId, $derivationPath, $createdAt)`,
+      { ...secretAccountParameters(account), $createdAt: Date.now() },
+    );
+    if (inserted.changes !== 1) {
+      throw new Error("Derived seed account admission conflict");
+    }
+    const persisted = await transaction.getFirstAsync<SecretAccountRegistryRow>(
+      `SELECT accounts.id, accounts.type, accounts.address,
+              accounts.vault_id, accounts.derivation_path,
+              vaults.id AS registry_vault_id, vaults.kind AS registry_kind,
+              vaults.deletion_requested_at AS registry_deletion_requested_at
+       FROM accounts
+       JOIN vaults ON vaults.id = accounts.vault_id
+       WHERE accounts.id = $id`,
+      { $id: account.id },
+    );
+    if (
+      !persisted ||
+      persisted.registry_deletion_requested_at !== null ||
+      !sameSecretAccount(decodeSecretAccountRow(persisted), account)
+    ) {
+      throw new Error("Derived seed account admission conflict");
+    }
+    await selectFirstAccountIfUnsetInTransaction(transaction, account.id);
+  });
 }
 
 /** Lists the durable deletion queue; no native deletion is performed here. */

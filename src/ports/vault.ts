@@ -36,6 +36,15 @@ export interface VaultAdmission {
   readonly derivationPath: string | null;
 }
 
+/** Complete public child inventory for a public SQLite-managed vault. */
+export interface VaultManagedInventory {
+  readonly vaultId: string;
+  readonly accountType: "seed" | "private-key";
+  readonly deleting: boolean;
+  /** Includes pending-deletion children; operational signer authority does not. */
+  readonly admittedSigners: readonly VaultAdmission[];
+}
+
 export interface VaultSelectedChainAuthority {
   readonly chainId: `eip155:${string}`;
   readonly configFingerprint: `0x${string}`;
@@ -44,13 +53,13 @@ export interface VaultSelectedChainAuthority {
 /**
  * Public inventory supplied to the native vault maintenance boundary.
  *
- * `operationalSigners` are the complete active-vault inventory for this
- * milestone: a vault is active only when it has at least one admitted signer.
- * `preservedVaultIds` additionally retains vaults whose public deletion is in
- * progress, while `deletingVaultIds` identifies that subset. No secret or
- * recovery material belongs in this contract.
+ * `managedVaults` is the complete public SQLite-managed inventory. It lets
+ * native maintenance distinguish an active empty seed vault from an
+ * unadmitted native artifact. `operationalSigners` is exactly the active,
+ * non-deleting subset; no secret or recovery material belongs here.
  */
 export interface VaultReconciliationSnapshot {
+  readonly managedVaults: readonly VaultManagedInventory[];
   readonly operationalSigners: readonly VaultAdmission[];
   /** Exact currently selected local signer; NULL when selection is watch-only or absent. */
   readonly selectedSigner: VaultAdmission | null;
@@ -88,6 +97,29 @@ export interface NativeSecretFlowPort {
   verifySeedBackup(vaultId: string): Promise<NativeSecretFlowResult>;
   authorizeVaultDeletion(vaultId: string): Promise<NativeSecretFlowResult>;
   deleteAuthorizedVault(vaultId: string): Promise<NativeVaultDeletionResult>;
+}
+
+export interface NativeSeedAccountDerivationRequest {
+  readonly vaultId: string;
+  /** BIP-32 child index, constrained to 0 through 99 by the adapter. */
+  readonly index: number;
+}
+
+export type NativeSeedAccountDerivationResult =
+  | {
+      readonly outcome: "derived";
+      readonly vaultId: string;
+      readonly index: number;
+      readonly derivationPath: string;
+      readonly address: string;
+    }
+  | { readonly outcome: "cancelled" };
+
+/** Derivation accepts only an existing vault id and bounded child index. */
+export interface NativeSeedAccountDerivationPort {
+  deriveSeedAccount(
+    request: NativeSeedAccountDerivationRequest,
+  ): Promise<NativeSeedAccountDerivationResult>;
 }
 
 export type NativeSigningResult =

@@ -215,6 +215,7 @@ describe("repository-backed native Send review", () => {
       label: "Updated recipient",
       expectedUpdatedAt: 1,
       updatedAt: 2,
+      checkedOutsideWrenAt: undefined,
     });
 
     await assert.rejects(() =>

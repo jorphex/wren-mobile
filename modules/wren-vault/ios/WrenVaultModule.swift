@@ -129,11 +129,56 @@ struct IOSSelectedChainAuthority: Equatable, Sendable {
   }
 }
 
+/// Complete public inventory for one SQLite-managed native vault. It binds
+/// the vault kind and every admitted child tuple before any native authority
+/// cache is published.
+struct IOSManagedVaultInventory: Hashable, Sendable {
+  let vaultId: String
+  let accountType: String
+  let deleting: Bool
+  let admittedSigners: Set<IOSAdmittedVaultRecord>
+
+  init?(record: [String: Any]) {
+    guard Set(record.keys) == Set(["vaultId", "accountType", "deleting", "admittedSigners"]),
+      let vaultId = record["vaultId"] as? String,
+      IOSVaultCryptography.isValidVaultId(vaultId),
+      let accountType = record["accountType"] as? String,
+      accountType == "seed" || accountType == "private-key",
+      let deleting = record["deleting"] as? Bool,
+      let candidates = record["admittedSigners"] as? [[String: Any]]
+    else { return nil }
+
+    var admittedSigners = Set<IOSAdmittedVaultRecord>()
+    for candidate in candidates {
+      guard let signer = IOSAdmittedVaultRecord(record: candidate),
+        signer.vaultId == vaultId,
+        signer.accountType == accountType,
+        admittedSigners.insert(signer).inserted,
+        accountType != "seed" || Self.isSupportedSeedChildPath(signer.derivationPath)
+      else { return nil }
+    }
+    guard accountType != "private-key" || admittedSigners.count == 1 else { return nil }
+    self.vaultId = vaultId
+    self.accountType = accountType
+    self.deleting = deleting
+    self.admittedSigners = admittedSigners
+  }
+
+  private static func isSupportedSeedChildPath(_ path: String?) -> Bool {
+    guard let path,
+      path.hasPrefix("m/44'/60'/0'/0/"),
+      let index = Int(path.dropFirst("m/44'/60'/0'/0/".count)),
+      String(index) == String(path.dropFirst("m/44'/60'/0'/0/".count))
+    else { return false }
+    return (0...99).contains(index)
+  }
+}
+
 struct IOSAdmittedVaultSnapshot {
   let records: [IOSAdmittedVaultRecord]
   let signers: Set<IOSAdmittedVaultRecord>
   let selectedSigner: IOSAdmittedVaultRecord?
-  /// Vault kinds for operational signers only; deleting vaults have none.
+  /// Vault kinds for active managed vaults; deleting vaults have no authority.
   let vaultTypes: [String: String]
   let preservedVaultIds: Set<String>
   let deletingVaultIds: Set<String>
@@ -141,12 +186,14 @@ struct IOSAdmittedVaultSnapshot {
 
   static func parse(_ candidate: [String: Any]) -> IOSAdmittedVaultSnapshot? {
     guard Set(candidate.keys) == Set([
+      "managedVaults",
       "operationalSigners",
       "selectedSigner",
       "preservedVaultIds",
       "deletingVaultIds",
       "selectedChainAuthority",
     ]),
+      let managedCandidates = candidate["managedVaults"] as? [[String: Any]],
       let candidates = candidate["operationalSigners"] as? [[String: Any]],
       let preservedVaultIds = canonicalVaultIds(candidate["preservedVaultIds"]),
       let deletingVaultIds = canonicalVaultIds(candidate["deletingVaultIds"]),
@@ -154,19 +201,25 @@ struct IOSAdmittedVaultSnapshot {
       deletingVaultIds.isSubset(of: preservedVaultIds)
     else { return nil }
 
+    var managedVaults = [String: IOSManagedVaultInventory]()
+    var managedVaultIds = [String]()
+    for candidate in managedCandidates {
+      guard let managed = IOSManagedVaultInventory(record: candidate),
+        managedVaults[managed.vaultId] == nil
+      else { return nil }
+      managedVaults[managed.vaultId] = managed
+      managedVaultIds.append(managed.vaultId)
+    }
+    guard managedVaultIds == managedVaultIds.sorted(),
+      Set(managedVaultIds) == preservedVaultIds,
+      Set(managedVaults.values.filter(\.deleting).map(\.vaultId)) == deletingVaultIds
+    else { return nil }
+
     var signers = Set<IOSAdmittedVaultRecord>()
-    var vaultTypes = [String: String]()
     var addresses = Set<String>()
     var paths = Set<String>()
     for candidate in candidates {
       guard let record = IOSAdmittedVaultRecord(record: candidate) else { return nil }
-      if let existingType = vaultTypes[record.vaultId] {
-        guard existingType == record.accountType,
-          record.accountType == "seed"
-        else { return nil }
-      } else {
-        vaultTypes[record.vaultId] = record.accountType
-      }
       guard signers.insert(record).inserted,
         addresses.insert("\(record.vaultId):\(record.address)").inserted
       else { return nil }
@@ -174,7 +227,12 @@ struct IOSAdmittedVaultSnapshot {
         guard paths.insert("\(record.vaultId):\(path)").inserted else { return nil }
       }
     }
-    let signerVaultIds = Set(vaultTypes.keys)
+    let expectedSigners = Set(
+      managedVaults.values.filter { !$0.deleting }.flatMap(\.admittedSigners)
+    )
+    guard signers == expectedSigners,
+      signers.allSatisfy { managedVaults[$0.vaultId]?.deleting == false }
+    else { return nil }
     let selectedSigner: IOSAdmittedVaultRecord?
     if candidate["selectedSigner"] is NSNull {
       selectedSigner = nil
@@ -185,10 +243,6 @@ struct IOSAdmittedVaultSnapshot {
       else { return nil }
       selectedSigner = parsedSelectedSigner
     }
-    guard signerVaultIds.isSubset(of: preservedVaultIds),
-      deletingVaultIds.isDisjoint(with: signerVaultIds),
-      preservedVaultIds.subtracting(deletingVaultIds) == signerVaultIds
-    else { return nil }
     let records = signers.sorted { left, right in
       if left.vaultId != right.vaultId { return left.vaultId < right.vaultId }
       let leftPath = left.derivationPath ?? ""
@@ -200,7 +254,11 @@ struct IOSAdmittedVaultSnapshot {
       records: records,
       signers: signers,
       selectedSigner: selectedSigner,
-      vaultTypes: vaultTypes,
+      vaultTypes: Dictionary(
+        uniqueKeysWithValues: managedVaults.values
+          .filter { !$0.deleting }
+          .map { ($0.vaultId, $0.accountType) }
+      ),
       preservedVaultIds: preservedVaultIds,
       deletingVaultIds: deletingVaultIds,
       selectedChainAuthority: selectedChainAuthority
@@ -264,10 +322,18 @@ private struct IOSContractCallAdmissionToken: Sendable {
   let selectedChainAuthority: IOSSelectedChainAuthority
 }
 
+private struct IOSSeedChildDerivationAdmissionToken: Sendable {
+  let epoch: UInt64
+  let vaultId: String
+}
+
 public class WrenVaultModule: Module {
   /// Native flows remain unreachable until device qualification flips this
   /// gate and the public status capability in the same reviewed change.
   private static let secretFlowsEnabled = false
+  /// Separate dormant capability. Keep literal false until the TypeScript
+  /// boundary, lifecycle qualification, and native review are enabled together.
+  private static let seedAccountDerivationEnabled = false
   private static let personalSigningEnabled = false
   private static let eip712V4SigningEnabled = false
   private static let nativeTransferSigningFlowsEnabled = false
@@ -287,6 +353,7 @@ public class WrenVaultModule: Module {
   private var eip712SigningFlow: IOSEIP712V4FlowController?
   private var nativeTransferSigningFlow: IOSNativeTransferFlowController?
   private var contractCallSigningFlow: IOSContractCallFlowController?
+  private var seedChildDerivation: IOSSeedChildDerivationController?
   private let recoverableVaultIdsMonitor = NSLock()
   private var reconciliationEpoch = IOSReconciliationEpochState()
   private var latestRecoverableVaultIds = Set<String>()
@@ -314,6 +381,7 @@ public class WrenVaultModule: Module {
       eip712SigningFlow?.interruptForSecurityFromModule()
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
+      seedChildDerivation?.interruptForSecurityFromModule()
       enterBackgroundAndClearReconciliationCaches()
       clearDeleteAuthorizations()
       coordinator?.lock()
@@ -329,11 +397,13 @@ public class WrenVaultModule: Module {
       eip712SigningFlow?.interruptForSecurityFromModule()
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
+      seedChildDerivation?.interruptForSecurityFromModule()
       secretFlow = nil
       signingFlow = nil
       eip712SigningFlow = nil
       nativeTransferSigningFlow = nil
       contractCallSigningFlow = nil
+      seedChildDerivation = nil
       enterBackgroundAndClearReconciliationCaches()
       clearDeleteAuthorizations()
       coordinator?.lock()
@@ -360,6 +430,7 @@ public class WrenVaultModule: Module {
       eip712SigningFlow?.interruptForSecurityFromModule()
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
+      seedChildDerivation?.interruptForSecurityFromModule()
       beginExplicitLockAndClearReconciliationCaches()
       clearDeleteAuthorizations()
       coordinator?.lock()
@@ -409,6 +480,60 @@ public class WrenVaultModule: Module {
       }
     }
 
+    AsyncFunction("deriveSeedAccountAsync") { (request: [String: Any], promise: Promise) in
+      // This literal-false capability gate must remain before request parsing,
+      // reconciliation-cache reads, authentication, or native core work.
+      guard Self.seedAccountDerivationEnabled else {
+        promise.reject("E_SEED_DERIVATION_UNAVAILABLE", "Seed account derivation is not enabled in this build.")
+        return
+      }
+      guard let coordinator else {
+        promise.reject("E_SEED_DERIVATION_UNAVAILABLE", "Seed account derivation is unavailable.")
+        return
+      }
+      guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        seedChildDerivation == nil
+      else {
+        promise.reject("E_SEED_DERIVATION_BUSY", "A wallet security flow is already in progress.")
+        return
+      }
+      guard let parsedRequest = try? IOSSeedChildDerivationRequest(record: request) else {
+        promise.reject("E_SEED_DERIVATION_INVALID_REQUEST", "The seed account request is invalid.")
+        return
+      }
+      guard let admission = seedChildDerivationAdmission(
+        vaultId: parsedRequest.vaultId, derivationPath: parsedRequest.derivationPath
+      ) else {
+        promise.reject("E_SEED_DERIVATION_UNAVAILABLE", "The seed vault is unavailable.")
+        return
+      }
+      let flow = IOSSeedChildDerivationController(
+        coordinator: coordinator,
+        request: parsedRequest,
+        admissionIsCurrent: { [weak self] in
+          self?.seedChildDerivationAdmissionIsCurrent(
+            admission, vaultId: parsedRequest.vaultId, derivationPath: parsedRequest.derivationPath
+          ) == true
+        }
+      ) { [weak self] terminal in
+        self?.seedChildDerivation = nil
+        switch terminal {
+        case .derived(let vaultId, let index, let derivationPath, let address):
+          promise.resolve([
+            "outcome": "derived", "vaultId": vaultId, "index": index,
+            "derivationPath": derivationPath, "address": address,
+          ])
+        case .cancelled:
+          promise.resolve(["outcome": "cancelled"])
+        case .rejected(let code):
+          promise.reject(code, "Seed account derivation did not complete.")
+        }
+      }
+      seedChildDerivation = flow
+      flow.begin()
+    }.runOnQueue(.main)
+
     AsyncFunction("presentSecretFlowAsync") { (request: [String: Any], promise: Promise) in
       guard Self.secretFlowsEnabled else {
         promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Native wallet flows are not enabled in this build.")
@@ -419,7 +544,8 @@ public class WrenVaultModule: Module {
         return
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
-        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil
+        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        seedChildDerivation == nil
       else {
         promise.reject("E_SECRET_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -509,6 +635,15 @@ public class WrenVaultModule: Module {
         promise.reject("E_SECRET_FLOW_UNAVAILABLE", "Native wallet flows are not enabled in this build.")
         return
       }
+      // A busy rejection must not consume the one-shot authorization. All
+      // native secret/signing work is mutually exclusive with deletion.
+      guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        seedChildDerivation == nil
+      else {
+        promise.reject("E_SECRET_FLOW_BUSY", "A wallet security flow is already in progress.")
+        return
+      }
       let authorizedVaultId = consumeDeleteAuthorization()
       guard IOSVaultCryptography.isValidVaultId(vaultId),
         authorizedVaultId == vaultId,
@@ -555,7 +690,7 @@ public class WrenVaultModule: Module {
       }
       guard signingFlow == nil, eip712SigningFlow == nil, nativeTransferSigningFlow == nil,
         contractCallSigningFlow == nil,
-        secretFlow == nil
+        secretFlow == nil, seedChildDerivation == nil
       else {
         promise.reject("E_SIGNING_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -650,7 +785,8 @@ public class WrenVaultModule: Module {
         return
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
-        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil
+        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        seedChildDerivation == nil
       else {
         promise.reject("E_NATIVE_TRANSFER_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -713,7 +849,8 @@ public class WrenVaultModule: Module {
         return
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
-        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil
+        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        seedChildDerivation == nil
       else {
         promise.reject("E_CONTRACT_CALL_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -879,6 +1016,45 @@ public class WrenVaultModule: Module {
     recoverableVaultIdsMonitor.lock()
     defer { recoverableVaultIdsMonitor.unlock() }
     return latestDeletingVaultIds.contains(vaultId)
+  }
+
+  /// A child may be derived only for an actively reconciled seed vault. A
+  /// preserved-but-deleting vault has deliberately no operational authority.
+  private func seedChildDerivationAdmission(
+    vaultId: String,
+    derivationPath: String
+  ) -> IOSSeedChildDerivationAdmissionToken? {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    guard reconciliationEpoch.mayPublish(epoch: reconciliationEpoch.epoch),
+      latestAdmittedVaultTypes[vaultId] == "seed",
+      !latestDeletingVaultIds.contains(vaultId),
+      !latestAdmittedSigners.contains(where: {
+        $0.vaultId == vaultId && $0.derivationPath == derivationPath
+      })
+    else { return nil }
+    return IOSSeedChildDerivationAdmissionToken(
+      epoch: reconciliationEpoch.epoch, vaultId: vaultId
+    )
+  }
+
+  /// Re-check directly after device-owner/Keychain authentication so a
+  /// reconciliation, lock, background event, kind transition, or deletion
+  /// between prompt presentation and derivation cannot retain authority.
+  private func seedChildDerivationAdmissionIsCurrent(
+    _ token: IOSSeedChildDerivationAdmissionToken,
+    vaultId: String,
+    derivationPath: String
+  ) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    return token.vaultId == vaultId &&
+      reconciliationEpoch.mayPublish(epoch: token.epoch) &&
+      latestAdmittedVaultTypes[vaultId] == "seed" &&
+      !latestDeletingVaultIds.contains(vaultId) &&
+      !latestAdmittedSigners.contains(where: {
+        $0.vaultId == vaultId && $0.derivationPath == derivationPath
+      })
   }
 
   private func currentDeleteAuthorizationGeneration() -> Int {

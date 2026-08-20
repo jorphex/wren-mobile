@@ -14,6 +14,7 @@ import {
 } from "../../src/application/accountRemoval";
 import { createProductionAccountRemovalDependencies } from "../../src/application/accountRemovalRuntime.native";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
+import { canDeriveSeedAccounts } from "../../src/application/nativeSeedAccountDerivation";
 import {
   readManagedVaultAccountSnapshot,
   type ManagedVaultAccountSnapshot,
@@ -21,6 +22,7 @@ import {
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 const VAULT_ID = /^[0-9a-f]{32}$/;
@@ -39,6 +41,7 @@ export default function VaultSettingsScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const vaultLifecycle = useVaultLifecycle(database);
   const dependencies = useMemo<AccountRemovalDependencies>(
     () => createProductionAccountRemovalDependencies(database),
@@ -190,6 +193,31 @@ export default function VaultSettingsScreen() {
               </Text>
             ))}
           </View>
+          {snapshot.vault.type === "seed" &&
+          !pending &&
+          nativeAvailable &&
+          canDeriveSeedAccounts() ? (
+            <View style={styles.deriveSection}>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>
+                Accounts
+              </Text>
+              <Text style={styles.body}>
+                Add another account from this recovery phrase.
+              </Text>
+              <WrenButton
+                accessibilityHint="Choose another account number from this recovery phrase"
+                disabled={busy}
+                label="Add another account"
+                onPress={() =>
+                  navigateOnce({
+                    pathname: "/accounts/derive",
+                    params: { vaultId: snapshot.vault.vaultId },
+                  })
+                }
+                variant="secondary"
+              />
+            </View>
+          ) : null}
           <View style={styles.dangerSection}>
             <Text accessibilityRole="header" style={styles.sectionTitle}>
               Permanently delete vault
@@ -253,6 +281,12 @@ const styles = StyleSheet.create({
   },
   summary: { gap: wrenSpace[2] },
   dangerSection: {
+    borderTopColor: wrenColors.borderSubtle,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: wrenSpace[3],
+    paddingTop: wrenSpace[5],
+  },
+  deriveSection: {
     borderTopColor: wrenColors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
     gap: wrenSpace[3],

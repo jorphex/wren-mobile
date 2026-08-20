@@ -250,6 +250,21 @@ describe("native secret account admission", () => {
 
     assert.equal(admission.outcome, "admitted");
     assert.deepEqual(reconciled, {
+      managedVaults: [
+        {
+          vaultId,
+          accountType: "seed",
+          deleting: false,
+          admittedSigners: [
+            {
+              vaultId,
+              accountType: "seed",
+              address,
+              derivationPath: "m/44'/60'/0'/0/0",
+            },
+          ],
+        },
+      ],
       operationalSigners: [
         {
           vaultId,
@@ -381,7 +396,7 @@ function persistedReconciliationDatabase(
     (account) => (account as { type?: string }).type !== "watch",
   ) as readonly ReturnType<typeof persistedSecretAccount>[];
   return {
-    async getAllAsync(query: string) {
+    async getAllAsync(query: string, parameters?: Record<string, unknown>) {
       const chainRows = persistedChainRows(query);
       if (chainRows) return chainRows;
       if (query.includes("FROM account_settings")) {
@@ -389,14 +404,26 @@ function persistedReconciliationDatabase(
       }
       if (query.includes("WHERE deletion_requested_at IS NOT NULL")) return [];
       if (query.includes("SELECT id, kind, deletion_requested_at")) {
-        return secretAccounts.map(({ vault_id, type }) => ({
-          id: vault_id,
-          kind: type,
-          deletion_requested_at: null,
-        }));
+        return [
+          ...new Map(
+            secretAccounts.map(({ vault_id, type }) => [
+              vault_id,
+              {
+                id: vault_id,
+                kind: type,
+                deletion_requested_at: null,
+              },
+            ]),
+          ).values(),
+        ];
       }
       if (query.includes("FROM accounts\n     LEFT JOIN vaults"))
         return accounts;
+      if (query.includes("WHERE accounts.vault_id = $vaultId")) {
+        return secretAccounts.filter(
+          (account) => account.vault_id === parameters?.$vaultId,
+        );
+      }
       return secretAccounts;
     },
   };

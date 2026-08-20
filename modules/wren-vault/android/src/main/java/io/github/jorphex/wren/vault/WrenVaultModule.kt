@@ -12,6 +12,7 @@ class WrenVaultModule : Module() {
   private var coordinator: AndroidVaultCoordinator? = null
   private var backupMarkers: AndroidVaultBackupMarkerStore? = null
   private var secretFlow: AndroidSecretFlowController? = null
+  private var seedChildDerivation: AndroidSeedChildDerivationController? = null
   private var signingFlow: AndroidSigningFlowLifecycle? = null
   private var authorizedVaultDeletion: AuthorizedVaultDeletion? = null
   private val vaultSnapshots = AndroidReconciliationSnapshotStore(VaultSnapshot())
@@ -28,6 +29,8 @@ class WrenVaultModule : Module() {
     OnActivityEntersBackground {
       secretFlow?.interruptForLifecycle()
       secretFlow = null
+      seedChildDerivation?.interruptForLifecycle()
+      seedChildDerivation = null
       signingFlow?.interruptForLifecycle()
       signingFlow = null
       clearDeleteAuthorization()
@@ -42,6 +45,8 @@ class WrenVaultModule : Module() {
     OnDestroy {
       secretFlow?.interruptForLifecycle()
       secretFlow = null
+      seedChildDerivation?.interruptForLifecycle()
+      seedChildDerivation = null
       signingFlow?.interruptForLifecycle()
       signingFlow = null
       clearDeleteAuthorization()
@@ -67,6 +72,8 @@ class WrenVaultModule : Module() {
     AsyncFunction("lockAsync") {
       secretFlow?.interruptForLifecycle()
       secretFlow = null
+      seedChildDerivation?.interruptForLifecycle()
+      seedChildDerivation = null
       signingFlow?.interruptForLifecycle()
       signingFlow = null
       clearDeleteAuthorization()
@@ -136,7 +143,7 @@ class WrenVaultModule : Module() {
               null,
             )
           }
-          secretFlow != null || signingFlow != null -> {
+          secretFlow != null || seedChildDerivation != null || signingFlow != null -> {
             promise.reject(
               "E_SECRET_FLOW_BUSY",
               "A secure wallet operation is already in progress.",
@@ -207,6 +214,7 @@ class WrenVaultModule : Module() {
         activeCoordinator == null ||
         markerStore == null ||
         secretFlow != null ||
+        seedChildDerivation != null ||
         signingFlow != null
       ) {
         throw IllegalStateException("Native vault deletion is unavailable")
@@ -222,6 +230,60 @@ class WrenVaultModule : Module() {
         }
         is AndroidVaultDeleteResult.Failed ->
           throw IllegalStateException("Native vault deletion failed")
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("deriveSeedAccountAsync") { request: Map<String, Any?>, promise: Promise ->
+      // This literal gate must remain before parsing, snapshot lookup, authentication, or opening
+      // a vault. The public capability remains unavailable until its full rollout is approved.
+      if (!SECRET_FLOWS_ENABLED) {
+        promise.reject(
+          "E_SEED_CHILD_DERIVATION_UNAVAILABLE",
+          "Seed account derivation is not enabled in this build.",
+          null,
+        )
+      } else {
+        val activeCoordinator = coordinator
+        val activity = appContext.currentActivity as? FragmentActivity
+        val parsed = AndroidSeedChildDerivationRequestParser.parse(request)
+        val snapshot = vaultSnapshots.current()
+        val admission = seedChildDerivationAdmission(snapshot)
+        when {
+          activeCoordinator == null || activity == null -> promise.reject(
+            "E_SEED_CHILD_DERIVATION_UNAVAILABLE",
+            "Seed account derivation is unavailable.",
+            null,
+          )
+          secretFlow != null || seedChildDerivation != null || signingFlow != null -> promise.reject(
+            "E_SEED_CHILD_DERIVATION_BUSY",
+            "A secure wallet operation is already in progress.",
+            null,
+          )
+          parsed == null || !AndroidSeedChildDerivationPolicy.isAdmitted(admission, parsed) ->
+            promise.reject(
+              "E_SEED_CHILD_DERIVATION_INVALID_REQUEST",
+              "Seed account derivation request is invalid.",
+              null,
+            )
+          else -> AndroidSeedChildDerivationController(
+            activity,
+            activeCoordinator,
+            parsed,
+            // Snapshot publication is revocation: this exact identity is checked before opening,
+            // after device authentication, and again before returning the derived public child.
+            { vaultSnapshots.current() === snapshot &&
+              AndroidSeedChildDerivationPolicy.isAdmitted(seedChildDerivationAdmission(snapshot), parsed) },
+            { vaultSnapshots.current() === snapshot &&
+              AndroidSeedChildDerivationPolicy.isAdmitted(
+                seedChildDerivationAdmission(vaultSnapshots.current()),
+                parsed,
+              ) },
+            promise,
+          ) { seedChildDerivation = null }.also {
+            seedChildDerivation = it
+            it.present()
+          }
+        }
       }
     }.runOnQueue(Queues.MAIN)
 
@@ -251,7 +313,7 @@ class WrenVaultModule : Module() {
               null,
             )
           }
-          secretFlow != null || signingFlow != null -> {
+          secretFlow != null || seedChildDerivation != null || signingFlow != null -> {
             promise.reject(
               "E_SIGNING_FLOW_BUSY",
               "A secure wallet operation is already in progress.",
@@ -341,7 +403,7 @@ class WrenVaultModule : Module() {
             "The transfer review is unavailable.",
             null,
           )
-          secretFlow != null || signingFlow != null -> promise.reject(
+          secretFlow != null || seedChildDerivation != null || signingFlow != null -> promise.reject(
             "E_NATIVE_TRANSFER_BUSY",
             "A secure wallet operation is already in progress.",
             null,
@@ -451,7 +513,7 @@ class WrenVaultModule : Module() {
             "The contract call review is unavailable.",
             null,
           )
-          secretFlow != null || signingFlow != null -> promise.reject(
+          secretFlow != null || seedChildDerivation != null || signingFlow != null -> promise.reject(
             "E_CONTRACT_CALL_BUSY",
             "A secure wallet operation is already in progress.",
             null,
@@ -574,6 +636,15 @@ class WrenVaultModule : Module() {
   private fun parseReconciliationRequest(
     request: Map<String, Any?>,
   ): AndroidVaultAdmissionInventory = AndroidVaultAdmissionPolicy.parse(request)
+
+  private fun seedChildDerivationAdmission(snapshot: VaultSnapshot): AndroidSeedChildDerivationAdmission =
+    AndroidSeedChildDerivationAdmission(
+      snapshot.admittedVaultKinds,
+      snapshot.deletingVaultIds,
+      snapshot.admittedSigners.mapNotNull { signer ->
+        signer.derivationPath?.let { signer.vaultId to it }
+      }.toSet(),
+    )
 
   private data class VaultSnapshot(
     val recoverableVaultIds: Set<String> = emptySet(),

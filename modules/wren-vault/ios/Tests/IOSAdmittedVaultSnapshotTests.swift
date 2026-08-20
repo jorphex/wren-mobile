@@ -141,23 +141,28 @@ final class IOSAdmittedVaultSnapshotTests: XCTestCase {
   func testRejectsNoncanonicalAndInconsistentReconciliationViews() {
     let deletingVaultId = "55555555555555555555555555555555"
     let signer = seedRecord(addressSuffix: "11", path: "m/44'/60'/0'/0/0")
-    XCTAssertNil(
-      IOSAdmittedVaultSnapshot.parse(
-        snapshot([signer], preserved: [deletingVaultId, vaultId])
-      )
-    )
+    XCTAssertNotNil(IOSAdmittedVaultSnapshot.parse(
+      snapshot([signer], preserved: [deletingVaultId, vaultId])
+    ))
     XCTAssertNil(
       IOSAdmittedVaultSnapshot.parse(
         snapshot([signer], deleting: [vaultId])
       )
     )
     XCTAssertNil(IOSAdmittedVaultSnapshot.parse(snapshot([signer], preserved: [vaultId, vaultId])))
-    XCTAssertNil(
-      IOSAdmittedVaultSnapshot.parse(snapshot([], preserved: [vaultId]))
-    )
-    XCTAssertNil(
-      IOSAdmittedVaultSnapshot.parse(snapshot([], preserved: [deletingVaultId], deleting: []))
-    )
+    XCTAssertNotNil(IOSAdmittedVaultSnapshot.parse(snapshot([], preserved: [vaultId])))
+    XCTAssertNotNil(IOSAdmittedVaultSnapshot.parse(snapshot([], preserved: [deletingVaultId], deleting: [])))
+    var missingManagedVault = snapshot([signer])
+    missingManagedVault["managedVaults"] = []
+    XCTAssertNil(IOSAdmittedVaultSnapshot.parse(missingManagedVault))
+    var mismatchedManagedSigner = snapshot([signer])
+    var managed = mismatchedManagedSigner["managedVaults"] as! [[String: Any]]
+    managed[0]["admittedSigners"] = []
+    mismatchedManagedSigner["managedVaults"] = managed
+    XCTAssertNil(IOSAdmittedVaultSnapshot.parse(mismatchedManagedSigner))
+    XCTAssertNil(IOSAdmittedVaultSnapshot.parse(snapshot([
+      seedRecord(addressSuffix: "11", path: "m/44'/60'/0'/0/100"),
+    ])))
     var extra = snapshot([signer])
     extra["unexpected"] = true
     XCTAssertNil(IOSAdmittedVaultSnapshot.parse(extra))
@@ -203,6 +208,7 @@ final class IOSAdmittedVaultSnapshotTests: XCTestCase {
       selectedValue = NSNull()
     }
     return [
+      "managedVaults": managedVaults(records: records, preserved: preserved, deleting: deleting),
       "operationalSigners": records,
       "selectedSigner": selectedValue,
       "preservedVaultIds": preserved ?? Array(Set(records.compactMap { $0["vaultId"] as? String })).sorted(),
@@ -212,6 +218,24 @@ final class IOSAdmittedVaultSnapshotTests: XCTestCase {
         "configFingerprint": "0x" + String(repeating: "1", count: 64),
       ],
     ]
+  }
+
+  private func managedVaults(
+    records: [[String: Any]],
+    preserved: [String]?,
+    deleting: [String]
+  ) -> [[String: Any]] {
+    let vaultIds = preserved ?? Array(Set(records.compactMap { $0["vaultId"] as? String })).sorted()
+    return vaultIds.map { vaultId in
+      let admitted = records.filter { $0["vaultId"] as? String == vaultId }
+      let accountType = admitted.first?["accountType"] as? String ?? "seed"
+      return [
+        "vaultId": vaultId,
+        "accountType": accountType,
+        "deleting": deleting.contains(vaultId),
+        "admittedSigners": deleting.contains(vaultId) ? [] : admitted,
+      ]
+    }
   }
 
   private func seedRecord(addressSuffix: String, path: String) -> [String: Any] {

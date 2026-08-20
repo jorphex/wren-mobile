@@ -5,6 +5,14 @@ import type { VaultReconciliationSnapshot, VaultStatus } from "../ports/vault";
 import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
 
 const snapshot = (deleting = false): VaultReconciliationSnapshot => ({
+  managedVaults: [
+    {
+      vaultId: "0123456789abcdef0123456789abcdef",
+      accountType: "seed",
+      deleting,
+      admittedSigners: [],
+    },
+  ],
   operationalSigners: [],
   selectedSigner: null,
   preservedVaultIds: ["0123456789abcdef0123456789abcdef"],

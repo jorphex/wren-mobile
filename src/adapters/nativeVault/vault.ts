@@ -13,6 +13,8 @@ import {
 } from "../../domain/nativeTransferExecution";
 import type {
   NativeSecretFlowPort,
+  NativeSeedAccountDerivationRequest,
+  NativeSeedAccountDerivationPort,
   NativeSigningFlowPort,
   NativeTransferSigningFlowPort,
   ContractCallSigningFlowPort,
@@ -22,6 +24,7 @@ import type {
 import {
   assertVaultId,
   decodeCreatedSecretFlowResult,
+  decodeSeedAccountDerivationResult,
   decodeReconciliationResult,
   decodeRecoverySecretFlowResult,
   decodeRecoveredSecretFlowResult,
@@ -39,6 +42,7 @@ import { validateFoundationStatus } from "./status";
 
 export const nativeVault: VaultPort &
   NativeSecretFlowPort &
+  NativeSeedAccountDerivationPort &
   NativeSigningFlowPort &
   NativeTransferSigningFlowPort &
   ContractCallSigningFlowPort = Object.freeze({
@@ -88,6 +92,12 @@ export const nativeVault: VaultPort &
         kind: "recoverInterrupted",
         vaultId,
       }),
+    );
+  },
+  async deriveSeedAccount(request: NativeSeedAccountDerivationRequest) {
+    return decodeSeedAccountDerivationResult(
+      request,
+      await WrenVaultModule.deriveSeedAccountAsync(request),
     );
   },
   async revealMnemonic(vaultId: string) {

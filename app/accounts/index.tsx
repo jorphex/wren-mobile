@@ -1,10 +1,12 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import {
+  listManagedVaultAccountSnapshots,
   listPendingVaultDeletions,
+  type ManagedVaultAccountSnapshot,
   type ManagedVault,
 } from "../../src/adapters/sqlite/secretAccounts";
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
@@ -28,20 +30,44 @@ export default function AccountsScreen() {
   const [pendingVaults, setPendingVaults] = useState<readonly ManagedVault[]>(
     [],
   );
+  const [emptySeedVaults, setEmptySeedVaults] = useState<
+    readonly ManagedVaultAccountSnapshot[]
+  >([]);
+  const vaultPresentationGeneration = useRef(0);
 
   useFocusEffect(
     useCallback(() => {
       if (registry.phase !== "ready") return;
       let active = true;
+      const request = ++vaultPresentationGeneration.current;
+      const canPublish = () =>
+        active && request === vaultPresentationGeneration.current;
       void listPendingVaultDeletions(database)
-        .then((vaults) => {
-          if (active) setPendingVaults(vaults);
+        .then((pending) => {
+          if (canPublish()) setPendingVaults(pending);
         })
         .catch(() => {
-          if (active) setPendingVaults([]);
+          // Keep any prior deletion-retry evidence visible on a transient read
+          // failure. An empty-vault presentation refresh must never mask it.
+        });
+      void listManagedVaultAccountSnapshots(database)
+        .then((snapshots) => {
+          if (!canPublish()) return;
+          setEmptySeedVaults(
+            snapshots.filter(
+              (snapshot) =>
+                snapshot.vault.type === "seed" &&
+                snapshot.vault.deletionRequestedAt === null &&
+                snapshot.accounts.length === 0,
+            ),
+          );
+        })
+        .catch(() => {
+          if (canPublish()) setEmptySeedVaults([]);
         });
       return () => {
         active = false;
+        vaultPresentationGeneration.current += 1;
       };
     }, [database, registry.phase]),
   );
@@ -158,6 +184,42 @@ export default function AccountsScreen() {
               </View>
             </View>
           ) : null}
+          {emptySeedVaults.length > 0 ? (
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={styles.sectionLabel}>
+                Recovery phrase vaults
+              </Text>
+              <Text style={styles.emptyVaultMessage}>
+                These recovery phrase vaults do not currently have an account on
+                this device.
+              </Text>
+              <View>
+                {emptySeedVaults.map((snapshot) => (
+                  <WrenListRow
+                    key={snapshot.vault.vaultId}
+                    accessibilityHint="Opens vault controls"
+                    accessibilityLabel="Recovery phrase vault with no accounts on this device"
+                    divided={false}
+                    leading={
+                      <WrenIcon
+                        color={wrenColors.gold}
+                        name="wallet"
+                        size={20}
+                      />
+                    }
+                    onPress={() =>
+                      navigateOnce({
+                        pathname: "/vaults/[vaultId]",
+                        params: { vaultId: snapshot.vault.vaultId },
+                      })
+                    }
+                    subtitle="No accounts on this device"
+                    title="Recovery phrase vault"
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
           <WrenButton
             label="Add account"
             onPress={() => void navigateOnce("/accounts/add")}
@@ -196,5 +258,9 @@ const styles = StyleSheet.create({
   pendingMessage: {
     ...wrenTextStyles.small,
     color: wrenColors.warning,
+  },
+  emptyVaultMessage: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
   },
 });

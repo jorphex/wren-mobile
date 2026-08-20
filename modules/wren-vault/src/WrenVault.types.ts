@@ -39,8 +39,17 @@ export interface WrenVaultAdmission {
   readonly derivationPath: string | null;
 }
 
+/** Complete public child inventory for one SQLite-managed native vault. */
+export interface WrenVaultManagedInventory {
+  readonly vaultId: string;
+  readonly accountType: "seed" | "private-key";
+  readonly deleting: boolean;
+  readonly admittedSigners: readonly WrenVaultAdmission[];
+}
+
 /** Public-only maintenance inventory; it must never contain key material. */
 export interface WrenVaultReconciliationSnapshot {
+  readonly managedVaults: readonly WrenVaultManagedInventory[];
   readonly operationalSigners: readonly WrenVaultAdmission[];
   readonly selectedSigner: WrenVaultAdmission | null;
   readonly preservedVaultIds: readonly string[];
@@ -50,6 +59,22 @@ export interface WrenVaultReconciliationSnapshot {
     readonly configFingerprint: `0x${string}`;
   }>;
 }
+
+/** No arbitrary path or address crosses this bridge. */
+export interface WrenVaultSeedAccountDerivationRequest {
+  readonly vaultId: string;
+  readonly index: number;
+}
+
+export type WrenVaultSeedAccountDerivationResult =
+  | {
+      readonly outcome: "derived";
+      readonly vaultId: string;
+      readonly index: number;
+      readonly derivationPath: string;
+      readonly address: string;
+    }
+  | { readonly outcome: "cancelled" };
 
 export type WrenVaultSecretFlowResult =
   | {

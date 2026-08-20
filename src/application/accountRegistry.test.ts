@@ -15,6 +15,7 @@ const second = createWatchOnlyAccount(
   "0x0000000000000000000000000000000000000002",
 );
 const reconciliation = Object.freeze({
+  managedVaults: Object.freeze([]),
   deletingVaultIds: Object.freeze([]),
   operationalSigners: Object.freeze([]),
   preservedVaultIds: Object.freeze([]),

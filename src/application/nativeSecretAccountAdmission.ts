@@ -3,8 +3,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import {
   admitSecretAccount,
   listAdmittedSigners,
-  listManagedVaults,
-  listPendingVaultDeletions,
+  listManagedVaultAccountSnapshots,
 } from "../adapters/sqlite/secretAccounts";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
@@ -106,14 +105,12 @@ export async function readPersistedVaultReconciliationSnapshot(
   const read = async (reader: SQLiteDatabase) => {
     const [
       admittedSigners,
-      managedVaults,
-      deletingVaults,
+      managedVaultSnapshots,
       chainRegistry,
       accountRegistry,
     ] = await Promise.all([
       listAdmittedSigners(reader),
-      listManagedVaults(reader),
-      listPendingVaultDeletions(reader),
+      listManagedVaultAccountSnapshots(reader),
       readEvmChainRegistryInTransaction(reader),
       readAccountRegistryInTransaction(reader),
     ]);
@@ -125,11 +122,16 @@ export async function readPersistedVaultReconciliationSnapshot(
       }) as `0x${string}`,
     });
     const candidate = buildVaultReconciliationSnapshot(
-      admittedSigners.map((account) => ({
-        vaultId: account.vaultId,
-        accountType: account.type,
-        address: account.address.toLowerCase(),
-        derivationPath: account.derivationPath,
+      managedVaultSnapshots.map((snapshot) => ({
+        vaultId: snapshot.vault.vaultId,
+        accountType: snapshot.vault.type,
+        deleting: snapshot.vault.deletionRequestedAt !== null,
+        admittedSigners: snapshot.accounts.map((account) => ({
+          vaultId: account.vaultId,
+          accountType: account.type,
+          address: account.address.toLowerCase(),
+          derivationPath: account.derivationPath,
+        })),
       })),
       accountRegistry.selected?.type === "watch"
         ? null
@@ -142,15 +144,9 @@ export async function readPersistedVaultReconciliationSnapshot(
             }
           : null,
       selectedChainAuthority,
-      deletingVaults.map((vault) => vault.vaultId),
     );
-    if (
-      !sameVaultIds(
-        candidate.preservedVaultIds,
-        managedVaults.map((vault) => vault.vaultId),
-      )
-    ) {
-      throw new Error("Persisted vault maintenance inventory mismatch");
+    if (!sameVaultAdmissions(candidate.operationalSigners, admittedSigners)) {
+      throw new Error("Persisted operational signer inventory mismatch");
     }
     return candidate;
   };
@@ -168,10 +164,20 @@ export async function readPersistedVaultReconciliationSnapshot(
   return snapshot;
 }
 
-function sameVaultIds(left: readonly string[], right: readonly string[]) {
-  const canonicalRight = [...right].sort();
+function sameVaultAdmissions(
+  left: VaultReconciliationSnapshot["operationalSigners"],
+  right: readonly SecretAccount[],
+) {
   return (
-    left.length === canonicalRight.length &&
-    left.every((vaultId, index) => vaultId === canonicalRight[index])
+    left.length === right.length &&
+    left.every((admission, index) => {
+      const account = right[index];
+      return (
+        admission.vaultId === account?.vaultId &&
+        admission.accountType === account.type &&
+        admission.address === account.address.toLowerCase() &&
+        admission.derivationPath === account.derivationPath
+      );
+    })
   );
 }

@@ -14,6 +14,8 @@ import type {
   WrenVaultSigningResult,
   WrenVaultReconciliationSnapshot,
   WrenVaultReconciliationResult,
+  WrenVaultSeedAccountDerivationRequest,
+  WrenVaultSeedAccountDerivationResult,
   WrenVaultStatus,
 } from "./WrenVault.types";
 
@@ -37,6 +39,9 @@ declare class WrenVaultModule extends NativeModule {
   reconcileAsync(
     snapshot: WrenVaultReconciliationSnapshot,
   ): Promise<WrenVaultReconciliationResult>;
+  deriveSeedAccountAsync(
+    request: WrenVaultSeedAccountDerivationRequest,
+  ): Promise<WrenVaultSeedAccountDerivationResult>;
   deleteAuthorizedVaultAsync(vaultId: string): Promise<WrenVaultDeletionResult>;
   lockAsync(): Promise<void>;
 }

@@ -9,10 +9,9 @@ import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, StyleSheet, Text, View } from "react-native";
 
-import {
-  notifyAccountRegistryChanged,
-  readAccountRegistry,
-} from "../../src/application/accountRegistry";
+import { readAccountRegistry } from "../../src/application/accountRegistry";
+import { notifyAccountProfilesChanged } from "../../src/application/accountProfileEvents";
+import { canDeriveSeedAccounts } from "../../src/application/nativeSeedAccountDerivation";
 import {
   removeSeedChild,
   type AccountRemovalDependencies,
@@ -26,6 +25,7 @@ import {
 import { removeWatchAccount } from "../../src/application/watchAccountRemoval";
 import { createWatchAccountRemovalDependencies } from "../../src/application/watchAccountRemovalRuntime.native";
 import { useEip7702Awareness } from "../../src/application/useEip7702Awareness";
+import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenIcon } from "../../src/components/WrenIcon";
@@ -45,11 +45,15 @@ interface DetailState {
 }
 
 export default function AccountDetailScreen() {
-  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    added?: string | string[];
+    id?: string | string[];
+  }>();
   const accountId = useMemo(
     () => (typeof params.id === "string" ? params.id : undefined),
     [params.id],
   );
+  const accountAdded = params.added === "1";
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
@@ -80,6 +84,9 @@ export default function AccountDetailScreen() {
     undefined,
   );
   const awareness = useEip7702Awareness(database, detail?.account.id);
+  const vaultLifecycle = useVaultLifecycle(database);
+  const seedVaultId =
+    detail?.account.type === "seed" ? detail.account.vaultId : undefined;
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
@@ -205,7 +212,7 @@ export default function AccountDetailScreen() {
       if (!mounted.current) return;
       setDetail({ ...detail, label: profile.label });
       setLabelDraft(profile.label);
-      notifyAccountRegistryChanged();
+      notifyAccountProfilesChanged();
     } catch {
       if (mounted.current) setError("Enter a valid account label.");
     } finally {
@@ -313,6 +320,11 @@ export default function AccountDetailScreen() {
         />
       ) : (
         <View style={styles.content}>
+          {accountAdded ? (
+            <Text accessibilityLiveRegion="polite" style={styles.success}>
+              Account added
+            </Text>
+          ) : null}
           {error ? (
             <Text
               accessibilityLiveRegion="assertive"
@@ -400,6 +412,23 @@ export default function AccountDetailScreen() {
                 variant="secondary"
               />
             </View>
+          ) : null}
+          {seedVaultId &&
+          vaultLifecycle.phase === "ready" &&
+          vaultLifecycle.status.canStoreSecrets &&
+          canDeriveSeedAccounts() ? (
+            <WrenButton
+              accessibilityHint="Choose another account number from this recovery phrase"
+              disabled={busy}
+              label="Add another account"
+              onPress={() =>
+                navigateOnce({
+                  pathname: "/accounts/derive",
+                  params: { vaultId: seedVaultId },
+                })
+              }
+              variant="secondary"
+            />
           ) : null}
           {detail.account.type === "watch" ||
           (detail.account.type === "seed" &&
@@ -584,4 +613,5 @@ const styles = StyleSheet.create({
   },
   signerWarning: { ...wrenTextStyles.small, color: wrenColors.warning },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
+  success: { ...wrenTextStyles.small, color: wrenColors.success },
 });

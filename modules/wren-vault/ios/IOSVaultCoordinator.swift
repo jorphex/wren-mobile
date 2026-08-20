@@ -68,6 +68,15 @@ enum IOSVaultOpenResult<T> {
   case failed(IOSVaultCoordinatorFailure)
 }
 
+/// The seed-child derivation boundary distinguishes an admission change from
+/// a core failure so callers can fail closed without deriving after authority
+/// has been withdrawn.
+enum IOSVaultSeedChildDerivationOperationResult {
+  case derived(Data)
+  case unavailable
+  case failed(IOSNativeCoreFailure)
+}
+
 enum IOSVaultPersonalSignOperationResult {
   case signed(IOSNativeSecret)
   case expired
@@ -93,9 +102,13 @@ enum IOSVaultContractCallOperationResult {
 }
 
 private final class IOSVaultOperationToken {
-  let authenticationContext = LAContext()
+  let authenticationContext: LAContext
   private let monitor = NSLock()
   private var cancelled = false
+
+  init(authenticationContext: LAContext? = nil) {
+    self.authenticationContext = authenticationContext ?? LAContext()
+  }
 
   var isCancelled: Bool {
     monitor.lock()
@@ -248,6 +261,45 @@ final class IOSVaultCoordinator: @unchecked Sendable {
           IOSVaultSecretOperations.deriveEvmAddress(plaintext: plaintext, path: path)
         }
       )
+    )
+  }
+
+  /// Derives one public seed child only after the caller's admission is still
+  /// current both before the Keychain open and after device-owner
+  /// authentication. The supplied context is the fresh native-only context
+  /// that performed that authentication, so the Keychain open cannot silently
+  /// use a separate or retained authorization.
+  func deriveSeedChildEvmAddress(
+    vaultId: String,
+    authenticationReason: String,
+    authenticationContext: LAContext,
+    path: Data,
+    preOpenValidation: @escaping () -> Bool,
+    postAuthenticationValidation: @escaping () -> Bool
+  ) -> IOSVaultOpenResult<IOSVaultSeedChildDerivationOperationResult> {
+    open(
+      vaultId: vaultId,
+      authenticationReason: authenticationReason,
+      authenticationContext: authenticationContext,
+      preOpenResult: {
+        preOpenValidation() ? nil : .unavailable
+      },
+      operation: { plaintext in
+        guard postAuthenticationValidation() else { return .unavailable }
+        let core: IOSCorePublicBytesResult = path.withUnsafeBytes { pathBytes in
+          IOSVaultSecretOperations.deriveEvmAddress(plaintext: plaintext, path: pathBytes)
+        }
+        switch core {
+        case .ready(let address): return .derived(address)
+        case .failed(let failure): return .failed(failure)
+        }
+      },
+      discard: { result in
+        if case .derived(var address) = result {
+          address.resetBytes(in: 0..<address.count)
+          address.removeAll(keepingCapacity: false)
+        }
+      }
     )
   }
 
@@ -572,13 +624,14 @@ final class IOSVaultCoordinator: @unchecked Sendable {
   private func open<T>(
     vaultId: String,
     authenticationReason: String,
+    authenticationContext: LAContext? = nil,
     preOpenResult: (() -> T?)? = nil,
     willAuthenticate: (() -> Void)? = nil,
     didAuthenticate: (() -> Void)? = nil,
     operation: (UnsafeMutableRawBufferPointer) -> T,
     discard: (T) -> Void = { _ in }
   ) -> IOSVaultOpenResult<T> {
-    guard let token = beginOpening() else {
+    guard let token = beginOpening(authenticationContext: authenticationContext) else {
       return .failed(.busy)
     }
     defer { finish(token: token) }
@@ -660,10 +713,10 @@ final class IOSVaultCoordinator: @unchecked Sendable {
     }
   }
 
-  private func beginOpening() -> IOSVaultOperationToken? {
+  private func beginOpening(authenticationContext: LAContext? = nil) -> IOSVaultOperationToken? {
     withLock {
       guard case .idle = state else { return nil }
-      let token = IOSVaultOperationToken()
+      let token = IOSVaultOperationToken(authenticationContext: authenticationContext)
       state = .opening(token)
       return token
     }

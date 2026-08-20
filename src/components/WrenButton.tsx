@@ -19,6 +19,7 @@ export type WrenButtonProps = Readonly<{
   busy?: boolean;
   busyLabel?: string;
   accessibilityHint?: string;
+  accessibilityLabel?: string;
   icon?: ReactNode;
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -26,6 +27,7 @@ export type WrenButtonProps = Readonly<{
 
 export function WrenButton({
   accessibilityHint,
+  accessibilityLabel,
   busy = false,
   busyLabel = "Working…",
   disabled = false,
@@ -41,7 +43,7 @@ export function WrenButton({
   return (
     <Pressable
       accessibilityHint={accessibilityHint}
-      accessibilityLabel={busy ? busyLabel : label}
+      accessibilityLabel={busy ? busyLabel : (accessibilityLabel ?? label)}
       accessibilityRole="button"
       accessibilityState={{ busy, disabled: unavailable }}
       disabled={unavailable}

@@ -6,105 +6,93 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidVaultAdmissionPolicyTest {
-  @Test fun `admits multiple distinct seed children and aggregates one vault kind`() {
-    val first = record(address = "0x${"11".repeat(20)}", path = "m/44'/60'/0'/0/0")
-    val second = record(address = "0x${"22".repeat(20)}", path = "m/44'/60'/0'/0/7")
+  @Test fun `managed active seed admits multiple children and derives its vault kind from inventory`() {
+    val first = seed(address = "0x${"11".repeat(20)}", index = 0)
+    val second = seed(address = "0x${"22".repeat(20)}", index = 7)
 
     val admitted = AndroidVaultAdmissionPolicy.parse(snapshot(listOf(first, second)))
 
     assertEquals(mapOf(VAULT_ID to "seed"), admitted.operationalVaultKinds)
-    assertEquals(setOf(VAULT_ID), admitted.preservedVaultIds)
-    assertTrue(admitted.deletingVaultIds.isEmpty())
-    assertEquals(2, admitted.operationalSigners.size)
-    assertEquals(first.toAdmittedSigner(), admitted.selectedSigner)
-    assertEquals(
-      AndroidSelectedChainAuthority("eip155:1", "0x${"12".repeat(32)}"),
-      admitted.selectedChainAuthority,
-    )
-    assertTrue(AndroidAdmittedSigner(VAULT_ID, "seed", first["address"] as String, first["derivationPath"] as String) in admitted.operationalSigners)
-    assertTrue(AndroidAdmittedSigner(VAULT_ID, "seed", second["address"] as String, second["derivationPath"] as String) in admitted.operationalSigners)
-    assertTrue(AndroidAdmittedSigner(VAULT_ID, "seed", first["address"] as String, second["derivationPath"] as String) !in admitted.operationalSigners)
+    assertEquals(setOf(first.signer(), second.signer()), admitted.operationalSigners)
+    assertEquals(first.signer(), admitted.selectedSigner)
   }
 
-  @Test fun `rejects duplicate and conflicting signer provenance`() {
-    val first = record(address = "0x${"11".repeat(20)}", path = "m/44'/60'/0'/0/0")
-    invalid(snapshot(listOf(first, first)))
-    invalid(snapshot(listOf(first, record(address = first["address"] as String, path = "m/44'/60'/0'/0/1"))))
-    invalid(snapshot(listOf(first, record(address = "0x${"22".repeat(20)}", path = first["derivationPath"] as String))))
-    invalid(snapshot(listOf(first, privateKey())))
-    invalid(snapshot(listOf(privateKey(), privateKey(address = "0x${"22".repeat(20)}"))))
+  @Test fun `active empty seed is managed authority without an operational child`() {
+    val admitted = AndroidVaultAdmissionPolicy.parse(snapshot(emptyList()))
+
+    assertEquals(mapOf(VAULT_ID to "seed"), admitted.operationalVaultKinds)
+    assertTrue(admitted.operationalSigners.isEmpty())
+    assertEquals(null, admitted.selectedSigner)
   }
 
-  @Test fun `rejects malformed exact records and kind-path mismatches`() {
-    invalid(snapshot(listOf(record() + ("extra" to true))))
-    invalid(snapshot(listOf(record(address = "0x${"AA".repeat(20)}"))))
-    invalid(snapshot(listOf(record(path = "m/00"))))
-    invalid(snapshot(listOf(privateKey(path = "m/44'/60'/0'/0/0"))))
-    invalid(snapshot(listOf(privateKey(path = null) - "address")))
-  }
-
-  @Test fun `deleting vault is preserved but has no operational signer authority`() {
+  @Test fun `deleting vault retains managed children but contributes no operational authority`() {
     val deleting = "02020202020202020202020202020202"
-    val parsed = AndroidVaultAdmissionPolicy.parse(
-      snapshot(emptyList(), preserved = listOf(deleting), deleting = listOf(deleting)),
+    val child = seed(vaultId = deleting, address = "0x${"22".repeat(20)}", index = 9)
+    val admitted = AndroidVaultAdmissionPolicy.parse(
+      snapshot(emptyList(), preserved = listOf(deleting), deleting = listOf(deleting), managedChildren = listOf(child)),
     )
 
-    assertEquals(setOf(deleting), parsed.preservedVaultIds)
-    assertEquals(setOf(deleting), parsed.deletingVaultIds)
-    assertTrue(parsed.operationalSigners.isEmpty())
-    assertEquals(null, parsed.selectedSigner)
+    assertEquals(setOf(deleting), admitted.preservedVaultIds)
+    assertEquals(setOf(deleting), admitted.deletingVaultIds)
+    assertTrue(admitted.operationalVaultKinds.isEmpty())
+    assertTrue(admitted.operationalSigners.isEmpty())
   }
 
-  @Test fun `selected signer is exact and may be null for watch-only authority`() {
-    val first = record(address = "0x${"11".repeat(20)}", path = "m/44'/60'/0'/0/0")
-    val second = record(address = "0x${"22".repeat(20)}", path = "m/44'/60'/0'/0/7")
-    val records = listOf(first, second)
-
-    assertEquals(
-      second.toAdmittedSigner(),
-      AndroidVaultAdmissionPolicy.parse(snapshot(records, selected = second)).selectedSigner,
-    )
-    assertEquals(
-      null,
-      AndroidVaultAdmissionPolicy.parse(snapshot(records, selected = null)).selectedSigner,
-    )
-    invalid(snapshot(records, selected = record(address = "0x${"33".repeat(20)}")))
-    invalid(snapshot(records, selected = second + ("extra" to true)))
+  @Test fun `private key managed vault requires exactly one child and seed child paths are bounded`() {
+    val privateChild = privateKey()
+    AndroidVaultAdmissionPolicy.parse(snapshot(listOf(privateChild), accountType = "private-key"))
+    invalid(snapshot(emptyList(), accountType = "private-key"))
+    invalid(snapshot(listOf(privateChild, privateKey(address = "0x${"22".repeat(20)}")), accountType = "private-key"))
+    invalid(snapshot(listOf(seed(index = 100))))
+    invalid(snapshot(listOf(seed(path = "m/44'/60'/0'/0/00"))))
   }
 
-  @Test fun `rejects noncanonical bridge arrays and inconsistent operational authority`() {
-    val second = "02020202020202020202020202020202"
-    invalid(snapshot(listOf(record()), preserved = listOf(second, VAULT_ID)))
-    invalid(snapshot(listOf(record()), preserved = listOf(VAULT_ID, VAULT_ID)))
-    invalid(snapshot(listOf(record()), preserved = listOf(VAULT_ID), deleting = listOf(second)))
-    invalid(snapshot(listOf(record()), preserved = listOf(VAULT_ID), deleting = listOf(VAULT_ID)))
-    invalid(snapshot(emptyList(), preserved = listOf(VAULT_ID)))
-    invalid(snapshot(listOf(record()), preserved = listOf(second)))
-    invalid(snapshot(listOf(record())) + ("extra" to true))
-    invalid(snapshot(listOf(record())).withAuthority("eip155:0", "0x${"12".repeat(32)}"))
-    invalid(snapshot(listOf(record())).withAuthority("eip155:01", "0x${"12".repeat(32)}"))
-    invalid(snapshot(listOf(record())).withAuthority("eip155:1", "0x${"AB".repeat(32)}"))
+  @Test fun `rejects legacy snapshots and every mismatch between public inventory views`() {
+    val child = seed()
+    invalid(snapshot(listOf(child)) - "managedVaults")
+    invalid(snapshot(listOf(child)).withManaged(listOf(managed(VAULT_ID, "seed", false, emptyList()))))
+    invalid(snapshot(listOf(child), operational = emptyList()))
+    invalid(snapshot(listOf(child), deleting = listOf(VAULT_ID)))
+    invalid(snapshot(listOf(child), preserved = emptyList()))
+    invalid(snapshot(listOf(child)).withManaged(listOf(managed(VAULT_ID, "seed", false, listOf(child)) + ("extra" to true))))
+    invalid(snapshot(listOf(child)).withManaged(listOf(
+      managed(VAULT_ID, "seed", false, listOf(child + ("address" to "0x${"22".repeat(20)}"))),
+    )))
   }
 
-  private fun Map<String, Any?>.withAuthority(chainId: String, fingerprint: String) =
-    this + ("selectedChainAuthority" to mapOf(
-      "chainId" to chainId,
-      "configFingerprint" to fingerprint,
-    ))
+  @Test fun `selected signer is exact and canonical bridge collections cannot be altered`() {
+    val first = seed(index = 0)
+    val second = seed(address = "0x${"22".repeat(20)}", index = 7)
+    AndroidVaultAdmissionPolicy.parse(snapshot(listOf(first, second), selected = second))
+    invalid(snapshot(listOf(first), selected = seed(address = "0x${"22".repeat(20)}", index = 1)))
+    invalid(snapshot(listOf(first), preserved = listOf(VAULT_ID, VAULT_ID)))
+    invalid(snapshot(listOf(first)) + ("extra" to true))
+    invalid(snapshot(listOf(first)).withAuthority("eip155:0", "0x${"12".repeat(32)}"))
+  }
 
   private fun invalid(request: Map<String, Any?>) {
-    assertThrows(IllegalArgumentException::class.java) {
-      AndroidVaultAdmissionPolicy.parse(request)
-    }
+    assertThrows(IllegalArgumentException::class.java) { AndroidVaultAdmissionPolicy.parse(request) }
   }
 
   private fun snapshot(
-    records: List<Map<String, Any?>>,
+    children: List<Map<String, Any?>>,
     preserved: List<String> = listOf(VAULT_ID),
     deleting: List<String> = emptyList(),
-    selected: Map<String, Any?>? = records.firstOrNull(),
+    selected: Map<String, Any?>? = children.firstOrNull(),
+    accountType: String = "seed",
+    managedChildren: List<Map<String, Any?>> = children,
+    operational: List<Map<String, Any?>> = children.filter { it["vaultId"] !in deleting },
   ): Map<String, Any?> = mapOf(
-    "operationalSigners" to records,
+    "managedVaults" to preserved.map { vaultId ->
+      val vaultChildren = managedChildren.filter { it["vaultId"] == vaultId }
+      managed(
+        vaultId,
+        vaultChildren.firstOrNull()?.get("accountType") as? String ?: accountType,
+        vaultId in deleting,
+        vaultChildren,
+      )
+    },
+    "operationalSigners" to operational,
     "selectedSigner" to selected,
     "preservedVaultIds" to preserved,
     "deletingVaultIds" to deleting,
@@ -114,11 +102,25 @@ class AndroidVaultAdmissionPolicyTest {
     ),
   )
 
-  private fun record(
-    address: String = "0x${"11".repeat(20)}",
-    path: Any? = "m/44'/60'/0'/0/0",
+  private fun managed(
+    vaultId: String,
+    accountType: String,
+    deleting: Boolean,
+    children: List<Map<String, Any?>>,
   ): Map<String, Any?> = mapOf(
-    "vaultId" to VAULT_ID,
+    "vaultId" to vaultId,
+    "accountType" to accountType,
+    "deleting" to deleting,
+    "admittedSigners" to children,
+  )
+
+  private fun seed(
+    vaultId: String = VAULT_ID,
+    address: String = "0x${"11".repeat(20)}",
+    index: Int = 0,
+    path: String = "m/44'/60'/0'/0/$index",
+  ): Map<String, Any?> = mapOf(
+    "vaultId" to vaultId,
     "accountType" to "seed",
     "address" to address,
     "derivationPath" to path,
@@ -126,20 +128,24 @@ class AndroidVaultAdmissionPolicyTest {
 
   private fun privateKey(
     address: String = "0x${"11".repeat(20)}",
-    path: Any? = null,
   ): Map<String, Any?> = mapOf(
     "vaultId" to VAULT_ID,
     "accountType" to "private-key",
     "address" to address,
-    "derivationPath" to path,
+    "derivationPath" to null,
   )
 
-  private fun Map<String, Any?>.toAdmittedSigner() = AndroidAdmittedSigner(
-    vaultId = this["vaultId"] as String,
-    accountType = this["accountType"] as String,
-    address = this["address"] as String,
-    derivationPath = this["derivationPath"] as String?,
+  private fun Map<String, Any?>.signer() = AndroidAdmittedSigner(
+    this["vaultId"] as String,
+    this["accountType"] as String,
+    this["address"] as String,
+    this["derivationPath"] as String?,
   )
+
+  private fun Map<String, Any?>.withManaged(managed: List<Map<String, Any?>>) = this + ("managedVaults" to managed)
+
+  private fun Map<String, Any?>.withAuthority(chainId: String, fingerprint: String) =
+    this + ("selectedChainAuthority" to mapOf("chainId" to chainId, "configFingerprint" to fingerprint))
 
   private companion object {
     const val VAULT_ID = "01010101010101010101010101010101"

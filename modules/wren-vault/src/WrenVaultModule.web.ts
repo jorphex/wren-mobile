@@ -6,6 +6,8 @@ import type {
   WrenVaultDeletionResult,
   WrenVaultReconciliationSnapshot,
   WrenVaultReconciliationResult,
+  WrenVaultSeedAccountDerivationRequest,
+  WrenVaultSeedAccountDerivationResult,
   WrenVaultStatus,
 } from "./WrenVault.types";
 
@@ -24,6 +26,12 @@ class WrenVaultModule extends NativeModule {
   async presentSecretFlowAsync(
     _request: WrenVaultSecretFlowRequest,
   ): Promise<WrenVaultSecretFlowResult> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async deriveSeedAccountAsync(
+    _request: WrenVaultSeedAccountDerivationRequest,
+  ): Promise<WrenVaultSeedAccountDerivationResult> {
     throw new Error("WrenVault is unavailable on web");
   }
 

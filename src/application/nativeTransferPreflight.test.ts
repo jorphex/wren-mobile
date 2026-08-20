@@ -474,6 +474,7 @@ describe("native transfer preflight orchestration", () => {
           label: "Changed",
           expectedUpdatedAt: 1,
           updatedAt: 2,
+          checkedOutsideWrenAt: undefined,
         });
       }
     });

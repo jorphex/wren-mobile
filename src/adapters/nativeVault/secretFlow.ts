@@ -1,14 +1,62 @@
 import type {
   NativeSecretFlowResult,
+  NativeSeedAccountDerivationRequest,
+  NativeSeedAccountDerivationResult,
   NativeVaultDeletionResult,
   VaultAdmission,
+  VaultManagedInventory,
   VaultReconciliationSnapshot,
   VaultReconciliationResult,
   VaultSelectedChainAuthority,
 } from "../../ports/vault";
+import { getAddress } from "ethers";
+
 import { createSecretAccount } from "../../domain/account";
+import {
+  seedAccountDerivationFromIndex,
+  seedAccountDerivationFromPath,
+} from "../../domain/seedAccountDerivation";
 
 const DEFAULT_EVM_DERIVATION_PATH = "m/44'/60'/0'/0/0";
+
+export function decodeSeedAccountDerivationResult(
+  request: NativeSeedAccountDerivationRequest,
+  candidate: unknown,
+): NativeSeedAccountDerivationResult {
+  assertVaultId(request.vaultId);
+  const expectedDerivation = seedAccountDerivationFromIndex(request.index);
+  const result = asRecord(candidate);
+  if (result.outcome === "cancelled") {
+    assertExactKeys(result, ["outcome"]);
+    return Object.freeze({ outcome: "cancelled" });
+  }
+  if (result.outcome !== "derived") {
+    throw new Error("Native vault returned an invalid seed derivation result");
+  }
+  assertExactKeys(result, [
+    "address",
+    "derivationPath",
+    "index",
+    "outcome",
+    "vaultId",
+  ]);
+  if (result.vaultId !== request.vaultId || result.index !== request.index) {
+    throw new Error("Native vault returned drifted seed derivation metadata");
+  }
+  if (result.derivationPath !== expectedDerivation.derivationPath) {
+    throw new Error("Native vault returned an invalid seed derivation path");
+  }
+  if (!isCanonicalEvmAddress(result.address)) {
+    throw new Error("Native vault returned an invalid address");
+  }
+  return Object.freeze({
+    outcome: "derived",
+    vaultId: request.vaultId,
+    index: request.index,
+    derivationPath: expectedDerivation.derivationPath,
+    address: result.address,
+  });
+}
 
 export function decodeCreatedSecretFlowResult(
   expectedType: "seed" | "private-key",
@@ -214,8 +262,6 @@ export function normalizeVaultAdmissions(
 
 /**
  * Produces the only public inventory accepted by native vault maintenance.
- * Active vaults are deliberately inferred from operational signers; this
- * milestone has no separate, signerless active-vault state.
  */
 export function normalizeVaultReconciliationSnapshot(
   candidate: VaultReconciliationSnapshot,
@@ -223,6 +269,7 @@ export function normalizeVaultReconciliationSnapshot(
   const snapshot = asRecord(candidate);
   assertExactKeys(snapshot, [
     "deletingVaultIds",
+    "managedVaults",
     "operationalSigners",
     "preservedVaultIds",
     "selectedChainAuthority",
@@ -231,6 +278,9 @@ export function normalizeVaultReconciliationSnapshot(
   if (!Array.isArray(snapshot.operationalSigners)) {
     throw new Error("Invalid operational signer inventory");
   }
+  if (!Array.isArray(snapshot.managedVaults)) {
+    throw new Error("Invalid managed vault inventory");
+  }
   if (!Array.isArray(snapshot.preservedVaultIds)) {
     throw new Error("Invalid preserved vault inventory");
   }
@@ -238,6 +288,9 @@ export function normalizeVaultReconciliationSnapshot(
     throw new Error("Invalid deleting vault inventory");
   }
 
+  const managedVaults = normalizeManagedVaultInventories(
+    snapshot.managedVaults as readonly VaultManagedInventory[],
+  );
   const operationalSigners = normalizeVaultAdmissions(
     snapshot.operationalSigners as readonly VaultAdmission[],
   );
@@ -258,11 +311,24 @@ export function normalizeVaultReconciliationSnapshot(
   const selectedChainAuthority = normalizeSelectedChainAuthority(
     snapshot.selectedChainAuthority,
   );
+  const expectedOperationalSigners = normalizeVaultAdmissions(
+    managedVaults.flatMap((vault) =>
+      vault.deleting ? [] : vault.admittedSigners,
+    ),
+  );
   const signerVaultIds = new Set(
-    operationalSigners.map((signer) => signer.vaultId),
+    expectedOperationalSigners.map((signer) => signer.vaultId),
   );
   const preservedVaultIdSet = new Set(preservedVaultIds);
-  const deletingVaultIdSet = new Set(deletingVaultIds);
+  const managedVaultIdSet = new Set(
+    managedVaults.map((vault) => vault.vaultId),
+  );
+
+  if (!sameVaultAdmissions(operationalSigners, expectedOperationalSigners)) {
+    throw new Error(
+      "Operational signer inventory does not match managed vaults",
+    );
+  }
 
   if (
     selectedSigner !== null &&
@@ -272,28 +338,33 @@ export function normalizeVaultReconciliationSnapshot(
   ) {
     throw new Error("Selected signer is not operational");
   }
-
   if (
     [...signerVaultIds].some((vaultId) => !preservedVaultIdSet.has(vaultId))
   ) {
     throw new Error("Operational signer vault is not preserved");
   }
-  if (deletingVaultIds.some((vaultId) => !preservedVaultIdSet.has(vaultId))) {
-    throw new Error("Deleting vault is not preserved");
+
+  if (
+    preservedVaultIds.length !== managedVaults.length ||
+    preservedVaultIds.some((vaultId) => !managedVaultIdSet.has(vaultId))
+  ) {
+    throw new Error("Preserved vault inventory does not match managed vaults");
+  }
+  if (
+    deletingVaultIds.length !==
+      managedVaults.filter((vault) => vault.deleting).length ||
+    deletingVaultIds.some(
+      (vaultId) =>
+        !managedVaults.find((vault) => vault.vaultId === vaultId)?.deleting,
+    )
+  ) {
+    throw new Error("Deleting vault inventory does not match managed vaults");
   }
   if (deletingVaultIds.some((vaultId) => signerVaultIds.has(vaultId))) {
     throw new Error("Deleting vault has operational signers");
   }
-  if (
-    preservedVaultIds.some(
-      (vaultId) =>
-        !signerVaultIds.has(vaultId) && !deletingVaultIdSet.has(vaultId),
-    )
-  ) {
-    throw new Error("Active vault must have an operational signer");
-  }
-
   return Object.freeze({
+    managedVaults,
     operationalSigners,
     selectedSigner,
     preservedVaultIds,
@@ -308,30 +379,131 @@ export function normalizeVaultReconciliationSnapshot(
  * declare signerless active vaults.
  */
 export function buildVaultReconciliationSnapshot(
-  operationalSigners: readonly VaultAdmission[],
+  managedVaults: readonly VaultManagedInventory[],
   selectedSigner: VaultAdmission | null,
   selectedChainAuthority: VaultSelectedChainAuthority,
-  deletingVaultIds: readonly string[] = [],
 ): VaultReconciliationSnapshot {
-  const normalizedSigners = normalizeVaultAdmissions(operationalSigners);
-  const normalizedDeletingVaultIds = normalizeInputVaultIds(
-    deletingVaultIds,
-    "deleting",
+  const normalizedManagedVaults =
+    normalizeManagedVaultInventories(managedVaults);
+  const operationalSigners = normalizeVaultAdmissions(
+    normalizedManagedVaults.flatMap((vault) =>
+      vault.deleting ? [] : vault.admittedSigners,
+    ),
   );
-  const signerVaultIds = [
-    ...new Set(normalizedSigners.map((signer) => signer.vaultId)),
-  ];
-  const signerVaultIdSet = new Set(signerVaultIds);
-  if (normalizedDeletingVaultIds.some((id) => signerVaultIdSet.has(id))) {
-    throw new Error("Deleting vault has operational signers");
-  }
+  const preservedVaultIds = normalizedManagedVaults.map(
+    (vault) => vault.vaultId,
+  );
+  const deletingVaultIds = normalizedManagedVaults
+    .filter((vault) => vault.deleting)
+    .map((vault) => vault.vaultId);
   return normalizeVaultReconciliationSnapshot({
-    operationalSigners: normalizedSigners,
+    managedVaults: normalizedManagedVaults,
+    operationalSigners,
     selectedSigner,
-    preservedVaultIds: [...signerVaultIds, ...normalizedDeletingVaultIds],
-    deletingVaultIds: normalizedDeletingVaultIds,
+    preservedVaultIds,
+    deletingVaultIds,
     selectedChainAuthority,
   });
+}
+
+function isCanonicalEvmAddress(candidate: unknown): candidate is string {
+  if (typeof candidate !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(candidate)) {
+    return false;
+  }
+  try {
+    return getAddress(candidate) === candidate;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeManagedVaultInventories(
+  inventories: readonly VaultManagedInventory[],
+): readonly VaultManagedInventory[] {
+  const normalized = inventories.map((inventory) => {
+    const candidate = asRecord(inventory);
+    assertExactKeys(candidate, [
+      "accountType",
+      "admittedSigners",
+      "deleting",
+      "vaultId",
+    ]);
+    if (typeof candidate.vaultId !== "string") {
+      throw new Error("Invalid managed vault identifier");
+    }
+    const vaultId = candidate.vaultId;
+    assertVaultId(vaultId);
+    if (
+      candidate.accountType !== "seed" &&
+      candidate.accountType !== "private-key"
+    ) {
+      throw new Error("Invalid managed vault account type");
+    }
+    if (typeof candidate.deleting !== "boolean") {
+      throw new Error("Invalid managed vault deletion state");
+    }
+    if (!Array.isArray(candidate.admittedSigners)) {
+      throw new Error("Invalid managed vault signer inventory");
+    }
+    const admittedSigners = normalizeVaultAdmissions(
+      candidate.admittedSigners as readonly VaultAdmission[],
+    );
+    if (
+      admittedSigners.some(
+        (signer) =>
+          signer.vaultId !== vaultId ||
+          signer.accountType !== candidate.accountType,
+      )
+    ) {
+      throw new Error("Managed vault signer identity mismatch");
+    }
+    if (
+      candidate.accountType === "private-key" &&
+      admittedSigners.length !== 1
+    ) {
+      throw new Error("Private-key vault must admit exactly one signer");
+    }
+    if (
+      candidate.accountType === "seed" &&
+      admittedSigners.some((signer) => {
+        try {
+          return (
+            seedAccountDerivationFromPath(signer.derivationPath ?? "").index >
+            99
+          );
+        } catch {
+          return true;
+        }
+      })
+    ) {
+      throw new Error("Managed seed vault has an unsupported signer path");
+    }
+    return Object.freeze({
+      vaultId,
+      accountType: candidate.accountType,
+      deleting: candidate.deleting,
+      admittedSigners,
+    });
+  });
+  normalized.sort((left, right) => left.vaultId.localeCompare(right.vaultId));
+  if (
+    normalized.some(
+      (vault, index) => vault.vaultId === normalized[index - 1]?.vaultId,
+    )
+  ) {
+    throw new Error("Duplicate managed vault identifier");
+  }
+  return Object.freeze(normalized);
+}
+
+function sameVaultAdmissions(
+  left: readonly VaultAdmission[],
+  right: readonly VaultAdmission[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((entry, index) => sameVaultAdmission(entry, right[index]!))
+  );
 }
 
 function sameVaultAdmission(left: VaultAdmission, right: VaultAdmission) {

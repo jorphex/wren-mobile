@@ -6,6 +6,7 @@ import { listAccountProfiles } from "../adapters/sqlite/accountProfiles";
 import type { Account } from "../domain/account";
 import type { AccountProfile } from "../domain/accountProfile";
 import { subscribeToAccountRegistry } from "./accountRegistryEvents";
+import { subscribeToAccountProfiles } from "./accountProfileEvents";
 
 const EMPTY_PROFILES: ReadonlyMap<Account["id"], AccountProfile> = new Map();
 
@@ -29,11 +30,13 @@ export function useAccountProfiles(database: SQLiteDatabase) {
     useCallback(() => {
       focused.current = true;
       void load();
-      const unsubscribe = subscribeToAccountRegistry(() => void load());
+      const unsubscribeRegistry = subscribeToAccountRegistry(() => void load());
+      const unsubscribeProfiles = subscribeToAccountProfiles(() => void load());
       return () => {
         focused.current = false;
         generation.current += 1;
-        unsubscribe();
+        unsubscribeRegistry();
+        unsubscribeProfiles();
       };
     }, [load]),
   );

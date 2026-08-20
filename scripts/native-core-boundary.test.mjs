@@ -524,13 +524,13 @@ describe("native core boundary", () => {
     assert.match(manifest, /android\.permission\.DETECT_SCREEN_CAPTURE/);
     assert.match(module, /recoverableVaultIds/);
     assert.match(module, /parsed\.vaultId !in recoverableVaultIds/);
-    assert.match(admission, /record\.keys != RECORD_KEYS/);
+    assert.match(admission, /record\.keys != SIGNER_KEYS/);
     assert.match(
       admission,
-      /RECORD_KEYS = setOf\("vaultId", "accountType", "address", "derivationPath"\)/,
+      /SIGNER_KEYS = setOf\("vaultId", "accountType", "address", "derivationPath"\)/,
     );
-    assert.match(admission, /signerByVaultAndAddress/);
-    assert.match(admission, /signerByVaultAndPath/);
+    assert.match(admission, /byVaultAndAddress/);
+    assert.match(admission, /byVaultAndPath/);
     assert.match(
       module,
       /RevealMnemonic[\s\S]*admittedVaultKinds\[parsed\.vaultId\] != "seed"/,
@@ -1416,7 +1416,7 @@ describe("native core boundary", () => {
     // Both platforms reject alternate or contradictory public reconciliation views.
     assert.match(
       androidAdmission,
-      /OUTER_KEYS = setOf\([\s\S]*"operationalSigners", "selectedSigner", "preservedVaultIds", "deletingVaultIds",[\s\S]*"selectedChainAuthority"/,
+      /OUTER_KEYS = setOf\([\s\S]*"managedVaults", "operationalSigners", "selectedSigner", "preservedVaultIds",[\s\S]*"deletingVaultIds", "selectedChainAuthority"/,
     );
     assert.match(
       androidAdmission,
@@ -1424,20 +1424,21 @@ describe("native core boundary", () => {
     );
     assert.match(androidAdmission, /ids != ids\.sorted\(\)/);
     assert.match(androidAdmission, /ids\.size != ids\.toSet\(\)\.size/);
-    assert.match(
-      androidAdmission,
-      /preservedVaultIds - deletingVaultIds != operationalVaultIds/,
-    );
+    assert.match(androidAdmission, /managedIds != preservedVaultIds/);
+    assert.match(androidAdmission, /managedDeletingIds != deletingVaultIds/);
+    assert.match(androidAdmission, /operationalSigners != expectedOperational/);
     assert.match(
       iosModule,
-      /Set\(candidate\.keys\) == Set\(\[[\s\S]*"operationalSigners",[\s\S]*"selectedSigner",[\s\S]*"preservedVaultIds",[\s\S]*"deletingVaultIds",[\s\S]*"selectedChainAuthority"[\s\S]*\]\)/,
+      /Set\(candidate\.keys\) == Set\(\[[\s\S]*"managedVaults",[\s\S]*"operationalSigners",[\s\S]*"selectedSigner",[\s\S]*"preservedVaultIds",[\s\S]*"deletingVaultIds",[\s\S]*"selectedChainAuthority"[\s\S]*\]\)/,
     );
     assert.match(iosModule, /ids == ids\.sorted\(\)/);
     assert.match(iosModule, /Set\(ids\)\.count == ids\.count/);
+    assert.match(iosModule, /Set\(managedVaultIds\) == preservedVaultIds/);
     assert.match(
       iosModule,
-      /preservedVaultIds\.subtracting\(deletingVaultIds\) == signerVaultIds/,
+      /Set\(managedVaults\.values\.filter\(\\\.deleting\)\.map\(\\\.vaultId\)\) == deletingVaultIds/,
     );
+    assert.match(iosModule, /signers == expectedSigners/);
   });
 
   it("keeps iOS seed-backup state native-owned and fail-closed", () => {

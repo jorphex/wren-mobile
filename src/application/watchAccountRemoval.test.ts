@@ -50,6 +50,7 @@ function harness(options: { selected: boolean; failRemoval?: boolean }) {
     },
     async readReconciliationSnapshot() {
       return {
+        managedVaults: [],
         operationalSigners: [],
         selectedSigner: null,
         preservedVaultIds: [],

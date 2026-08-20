@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { getAddress } from "ethers";
 
 import {
   assertVaultId,
   decodeCreatedSecretFlowResult,
+  decodeSeedAccountDerivationResult,
   decodeReconciliationResult,
   decodeRecoverySecretFlowResult,
   decodeRecoveredSecretFlowResult,
@@ -63,6 +65,42 @@ describe("native secret flow result validation", () => {
         outcome: "cancelled",
         phrase: "must never cross the bridge",
       } as { outcome: "cancelled" }),
+    );
+  });
+
+  test("accepts only exact checksummed public derived metadata", () => {
+    const vaultId = "01".repeat(16);
+    const address = getAddress(`0x${"ef".repeat(20)}`);
+    assert.deepEqual(
+      decodeSeedAccountDerivationResult(
+        { vaultId, index: 1 },
+        {
+          outcome: "derived",
+          vaultId,
+          index: 1,
+          derivationPath: "m/44'/60'/0'/0/1",
+          address,
+        },
+      ),
+      {
+        outcome: "derived",
+        vaultId,
+        index: 1,
+        derivationPath: "m/44'/60'/0'/0/1",
+        address,
+      },
+    );
+    assert.throws(() =>
+      decodeSeedAccountDerivationResult(
+        { vaultId, index: 1 },
+        {
+          outcome: "derived",
+          vaultId,
+          index: 1,
+          derivationPath: "m/44'/60'/0'/0/1",
+          address: address.toLowerCase(),
+        },
+      ),
     );
   });
 
@@ -257,14 +295,34 @@ describe("native secret flow result validation", () => {
         {
           vaultId: second,
           accountType: "private-key",
-          address: secondAddress,
-          derivationPath: null,
+          deleting: false,
+          admittedSigners: [
+            {
+              vaultId: second,
+              accountType: "private-key",
+              address: secondAddress,
+              derivationPath: null,
+            },
+          ],
         },
         {
           vaultId: first,
           accountType: "seed",
-          address: firstAddress,
-          derivationPath: "m/44'/60'/0'/0/0",
+          deleting: false,
+          admittedSigners: [
+            {
+              vaultId: first,
+              accountType: "seed",
+              address: firstAddress,
+              derivationPath: "m/44'/60'/0'/0/0",
+            },
+          ],
+        },
+        {
+          vaultId: "03".repeat(16),
+          accountType: "seed",
+          deleting: true,
+          admittedSigners: [],
         },
       ],
       {
@@ -274,10 +332,43 @@ describe("native secret flow result validation", () => {
         derivationPath: "m/44'/60'/0'/0/0",
       },
       SELECTED_CHAIN_AUTHORITY,
-      ["03".repeat(16)],
     );
 
     assert.deepEqual(snapshot, {
+      managedVaults: [
+        {
+          vaultId: first,
+          accountType: "seed",
+          deleting: false,
+          admittedSigners: [
+            {
+              vaultId: first,
+              accountType: "seed",
+              address: firstAddress,
+              derivationPath: "m/44'/60'/0'/0/0",
+            },
+          ],
+        },
+        {
+          vaultId: second,
+          accountType: "private-key",
+          deleting: false,
+          admittedSigners: [
+            {
+              vaultId: second,
+              accountType: "private-key",
+              address: secondAddress,
+              derivationPath: null,
+            },
+          ],
+        },
+        {
+          vaultId: "03".repeat(16),
+          accountType: "seed",
+          deleting: true,
+          admittedSigners: [],
+        },
+      ],
       operationalSigners: [
         {
           vaultId: first,
@@ -323,13 +414,39 @@ describe("native secret flow result validation", () => {
     };
 
     const snapshot = buildVaultReconciliationSnapshot(
-      [first, second],
+      [
+        {
+          vaultId,
+          accountType: "seed",
+          deleting: false,
+          admittedSigners: [first, second],
+        },
+      ],
       second,
       SELECTED_CHAIN_AUTHORITY,
     );
 
     assert.deepEqual(snapshot.preservedVaultIds, [vaultId]);
     assert.deepEqual(snapshot.selectedSigner, second);
+  });
+
+  test("preserves an active empty seed vault as managed inventory", () => {
+    const vaultId = "04".repeat(16);
+    const snapshot = buildVaultReconciliationSnapshot(
+      [
+        {
+          vaultId,
+          accountType: "seed",
+          deleting: false,
+          admittedSigners: [],
+        },
+      ],
+      null,
+      SELECTED_CHAIN_AUTHORITY,
+    );
+    assert.deepEqual(snapshot.operationalSigners, []);
+    assert.deepEqual(snapshot.preservedVaultIds, [vaultId]);
+    assert.equal(snapshot.managedVaults[0]?.deleting, false);
   });
 
   test("rejects malformed or contradictory reconciliation snapshots", () => {
@@ -343,6 +460,20 @@ describe("native secret flow result validation", () => {
       derivationPath: "m/44'/60'/0'/0/0",
     };
     const valid = {
+      managedVaults: [
+        {
+          vaultId: signerVaultId,
+          accountType: "seed" as const,
+          deleting: false,
+          admittedSigners: [signer],
+        },
+        {
+          vaultId: deletingVaultId,
+          accountType: "seed" as const,
+          deleting: true,
+          admittedSigners: [],
+        },
+      ],
       operationalSigners: [signer],
       selectedSigner: signer,
       preservedVaultIds: [signerVaultId, deletingVaultId],
@@ -410,7 +541,7 @@ describe("native secret flow result validation", () => {
         preservedVaultIds: [orphanVaultId],
         deletingVaultIds: [],
         selectedChainAuthority: SELECTED_CHAIN_AUTHORITY,
-      }),
+      } as never),
     );
     assert.throws(() =>
       normalizeVaultReconciliationSnapshot({

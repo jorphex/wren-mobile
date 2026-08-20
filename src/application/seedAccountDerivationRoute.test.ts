@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const route = readFileSync("app/accounts/derive.tsx", "utf8");
+const accountDetail = readFileSync("app/accounts/[id].tsx", "utf8");
+const vaultDetail = readFileSync("app/vaults/[vaultId].tsx", "utf8");
+const rootLayout = readFileSync("app/_layout.tsx", "utf8");
+const accounts = readFileSync("app/accounts/index.tsx", "utf8");
+
+test("disabled derived-account route returns its boundary before mounting vault/database hooks", () => {
+  assert.ok(
+    route.indexOf("if (!canDeriveSeedAccounts())") <
+      route.indexOf("return <EnabledDeriveAccountScreen />"),
+  );
+  assert.ok(
+    route.indexOf("function EnabledDeriveAccountScreen()") <
+      route.indexOf("const database = useSQLiteContext()"),
+  );
+  assert.ok(
+    route.indexOf("return <DerivationUnavailableScreen />") <
+      route.indexOf("function EnabledDeriveAccountScreen()"),
+  );
+  assert.match(route, /kind="empty"/u);
+  assert.match(
+    route,
+    /const snapshot = await readActiveSeedVaultDerivationSnapshot/u,
+  );
+  assert.match(route, /deriveSeedAccountInVault\(database/u);
+  assert.doesNotMatch(route, /deriveAdmittedSeedAccount/u);
+});
+
+test("derived-account route waits for live vault capability and clears its action flight", () => {
+  assert.ok(
+    route.indexOf("if (!nativeAvailable)") <
+      route.indexOf(
+        "const snapshot = await readActiveSeedVaultDerivationSnapshot",
+      ),
+  );
+  assert.match(route, /useVaultLifecycle\(database\)/u);
+  assert.match(route, /title="Add another account"/u);
+  assert.match(
+    route,
+    /subtitle="Add another address from this recovery phrase\."/u,
+  );
+  assert.match(route, /leaveFlight\.run/u);
+  assert.match(route, /deriveFlight\.release\(\)/u);
+  assert.match(rootLayout, /<Stack\.Protected guard=\{returning\}>/u);
+  assert.match(rootLayout, /<Stack\.Screen name="accounts"/u);
+});
+
+test("empty-vault presentation failure cannot withdraw pending deletion evidence", () => {
+  assert.doesNotMatch(accounts, /Promise\.all/u);
+  assert.match(accounts, /void listPendingVaultDeletions\(database\)/u);
+  assert.match(accounts, /void listManagedVaultAccountSnapshots\(database\)/u);
+  assert.match(accounts, /vaultPresentationGeneration/u);
+  assert.match(accounts, /if \(canPublish\(\)\) setPendingVaults\(pending\)/u);
+  assert.doesNotMatch(accounts, /setPendingVaults\(\[\]\)/u);
+  assert.match(accounts, /if \(canPublish\(\)\) setEmptySeedVaults\(\[\]\)/u);
+});
+
+test("derived-account route keeps the bounded picker and reviewed copy", () => {
+  assert.match(route, /accountNumber <= 1/u);
+  assert.match(route, /accountNumber >= 100/u);
+  assert.match(route, /Derivation path/u);
+  assert.match(route, /Add another address from this recovery phrase\./u);
+  assert.doesNotMatch(
+    route,
+    /Derive the next account from this recovery phrase\./u,
+  );
+  assert.match(route, /accessibilityLabel="Previous account number"/u);
+  assert.match(route, /accessibilityLabel="Next account number"/u);
+  assert.match(route, /accessibilityLiveRegion="polite"/u);
+  assert.doesNotMatch(
+    route,
+    /AccessibilityInfo\.announceForAccessibility\("Account added"\)/u,
+  );
+  assert.match(accountDetail, /Account added/u);
+  assert.match(route, /Account could not be added/u);
+  assert.match(route, /Nothing was changed\./u);
+  assert.match(route, /usedAccountNumbers/u);
+  assert.match(route, /Already added/u);
+  assert.match(route, /disabled=\{\s*accountNumberAlreadyAdded/u);
+  assert.doesNotMatch(route, /mnemonic|private key/u);
+});
+
+test("only live seed-vault affordances can navigate to derivation", () => {
+  for (const source of [accountDetail, vaultDetail]) {
+    assert.match(source, /canDeriveSeedAccounts\(\)/u);
+    assert.match(source, /canStoreSecrets/u);
+    assert.match(source, /Add another account/u);
+  }
+});

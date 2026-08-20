@@ -165,6 +165,21 @@ function fixture(
   const calls: string[] = [];
   const snapshot = (): VaultReconciliationSnapshot =>
     Object.freeze({
+      managedVaults: exists
+        ? [
+            {
+              vaultId,
+              accountType: "seed" as const,
+              deleting: pending,
+              admittedSigners: accounts.map((account) => ({
+                vaultId: account.vaultId,
+                accountType: account.type,
+                address: account.address.toLowerCase(),
+                derivationPath: account.derivationPath,
+              })),
+            },
+          ]
+        : [],
       operationalSigners: pending
         ? []
         : accounts.map((account) => ({
