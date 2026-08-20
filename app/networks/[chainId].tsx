@@ -3,7 +3,10 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { RpcAdapterError } from "../../src/adapters/rpc/router";
+import {
+  computeRpcConfigFingerprint,
+  RpcAdapterError,
+} from "../../src/adapters/rpc/router";
 import {
   buildEndpointEditedChain,
   MAX_CHAIN_ENDPOINTS,
@@ -31,6 +34,10 @@ import {
   type EvmChainConfig,
   type EvmRpcEndpoint,
 } from "../../src/domain/chain";
+import {
+  readRpcHealthEvidence,
+  subscribeToRpcHealthEvidence,
+} from "../../src/domain/rpcHealthEvidence";
 
 export default function NetworkEndpointEditorScreen() {
   const params = useLocalSearchParams<{ chainId?: string | string[] }>();
@@ -39,6 +46,7 @@ export default function NetworkEndpointEditorScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
   const [original, setOriginal] = useState<EvmChainConfig>();
+  const originalRef = useRef<EvmChainConfig | undefined>(undefined);
   const [endpoints, setEndpoints] = useState<readonly EvmRpcEndpoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -46,10 +54,16 @@ export default function NetworkEndpointEditorScreen() {
   const mounted = useRef(false);
   const generation = useRef(0);
   const probe = useRef<AbortController | undefined>(undefined);
+  const [healthClock, setHealthClock] = useState(() => ({ nowMs: Date.now() }));
+  useEffect(
+    () =>
+      subscribeToRpcHealthEvidence(() => setHealthClock({ nowMs: Date.now() })),
+    [],
+  );
 
   const load = useCallback(async () => {
     const request = ++generation.current;
-    setLoading(true);
+    if (!originalRef.current) setLoading(true);
     setMessage(undefined);
     try {
       const chain = (await readChainRegistry(database)).chains.find(
@@ -57,11 +71,13 @@ export default function NetworkEndpointEditorScreen() {
       );
       if (!chain) throw new Error("missing network");
       if (mounted.current && generation.current === request) {
+        originalRef.current = chain;
         setOriginal(chain);
         setEndpoints(chain.rpcEndpoints);
       }
     } catch {
       if (mounted.current && generation.current === request) {
+        originalRef.current = undefined;
         setOriginal(undefined);
         setMessage("This network could not be loaded.");
       }
@@ -106,6 +122,31 @@ export default function NetworkEndpointEditorScreen() {
       ),
     [endpoints, original],
   );
+  const savedHealth = useMemo(
+    () =>
+      original
+        ? readRpcHealthEvidence(
+            original.id,
+            computeRpcConfigFingerprint({
+              chainId: original.id,
+              endpoints: original.rpcEndpoints,
+            }),
+            original.rpcEndpoints
+              .filter(({ enabled }) => enabled)
+              .map(({ id }) => id),
+            healthClock.nowMs,
+          )
+        : undefined,
+    [healthClock, original],
+  );
+  useEffect(() => {
+    if (!savedHealth) return;
+    const task = setTimeout(
+      () => setHealthClock({ nowMs: Date.now() }),
+      Math.max(0, savedHealth.expiresAtMs - Date.now() + 1),
+    );
+    return () => clearTimeout(task);
+  }, [savedHealth]);
 
   const save = async () => {
     if (!original || saving || !dirty) return;
@@ -172,97 +213,116 @@ export default function NetworkEndpointEditorScreen() {
               is unavailable.
             </Text>
           </View>
-          {endpoints.map((endpoint, index) => (
-            <View key={endpoint.id} style={styles.endpointCard}>
-              <View style={styles.endpointHeading}>
-                <Text style={styles.endpointNumber}>Endpoint {index + 1}</Text>
-                <Pressable
-                  accessibilityLabel={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
-                  accessibilityRole="switch"
-                  accessibilityState={{
-                    checked: endpoint.enabled,
-                    disabled: saving,
-                  }}
-                  disabled={saving}
-                  onPress={() =>
-                    setEndpoints((current) =>
-                      current.map((candidate) =>
-                        candidate.id === endpoint.id
-                          ? { ...candidate, enabled: !candidate.enabled }
-                          : candidate,
-                      ),
-                    )
-                  }
-                  style={styles.switchControl}
-                >
-                  <View
-                    style={[
-                      styles.switchTrack,
-                      endpoint.enabled && styles.switchTrackEnabled,
-                    ]}
+          {endpoints.map((endpoint, index) => {
+            const activeEvidence =
+              !dirty && savedHealth?.activeEndpointId === endpoint.id;
+            const endpointHealth = activeEvidence
+              ? savedHealth?.state === "degraded"
+                ? "● Recent local check: this endpoint responded; another failed"
+                : "● Recent local check: endpoint responded"
+              : undefined;
+            return (
+              <View key={endpoint.id} style={styles.endpointCard}>
+                <View style={styles.endpointHeading}>
+                  <Text style={styles.endpointNumber}>
+                    Endpoint {index + 1}
+                  </Text>
+                  <Pressable
+                    accessibilityLabel={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
+                    accessibilityRole="switch"
+                    accessibilityState={{
+                      checked: endpoint.enabled,
+                      disabled: saving,
+                    }}
+                    disabled={saving}
+                    onPress={() =>
+                      setEndpoints((current) =>
+                        current.map((candidate) =>
+                          candidate.id === endpoint.id
+                            ? { ...candidate, enabled: !candidate.enabled }
+                            : candidate,
+                        ),
+                      )
+                    }
+                    style={styles.switchControl}
                   >
                     <View
                       style={[
-                        styles.switchThumb,
-                        endpoint.enabled && styles.switchThumbEnabled,
+                        styles.switchTrack,
+                        endpoint.enabled && styles.switchTrackEnabled,
                       ]}
-                    />
-                  </View>
-                </Pressable>
+                    >
+                      <View
+                        style={[
+                          styles.switchThumb,
+                          endpoint.enabled && styles.switchThumbEnabled,
+                        ]}
+                      />
+                    </View>
+                  </Pressable>
+                </View>
+                <WrenInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!saving}
+                  keyboardType="url"
+                  label={`RPC URL ${index + 1}`}
+                  maxLength={MAX_RPC_ENDPOINT_URL_LENGTH}
+                  onChangeText={(url) => {
+                    setMessage(undefined);
+                    setEndpoints((current) =>
+                      current.map((candidate) =>
+                        candidate.id === endpoint.id
+                          ? { ...candidate, url: url.replace(/\s+/g, "") }
+                          : candidate,
+                      ),
+                    );
+                  }}
+                  placeholder="https://…"
+                  spellCheck={false}
+                  value={endpoint.url}
+                />
+                <View style={styles.endpointActions}>
+                  <SmallAction
+                    disabled={saving || index === 0}
+                    label="Move up"
+                    onPress={() =>
+                      setEndpoints((current) =>
+                        moveRpcEndpoint(current, index, -1),
+                      )
+                    }
+                  />
+                  <SmallAction
+                    disabled={saving || index === endpoints.length - 1}
+                    label="Move down"
+                    onPress={() =>
+                      setEndpoints((current) =>
+                        moveRpcEndpoint(current, index, 1),
+                      )
+                    }
+                  />
+                  <SmallAction
+                    danger
+                    disabled={saving || endpoints.length === 1}
+                    label="Remove"
+                    onPress={() =>
+                      setEndpoints((current) =>
+                        current.filter(({ id }) => id !== endpoint.id),
+                      )
+                    }
+                  />
+                </View>
+                {endpointHealth ? (
+                  <Text
+                    accessibilityLabel={endpointHealth.slice(2)}
+                    style={styles.health}
+                  >
+                    {endpointHealth}
+                  </Text>
+                ) : null}
               </View>
-              <WrenInput
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!saving}
-                keyboardType="url"
-                label={`RPC URL ${index + 1}`}
-                maxLength={MAX_RPC_ENDPOINT_URL_LENGTH}
-                onChangeText={(url) => {
-                  setMessage(undefined);
-                  setEndpoints((current) =>
-                    current.map((candidate) =>
-                      candidate.id === endpoint.id
-                        ? { ...candidate, url: url.replace(/\s+/g, "") }
-                        : candidate,
-                    ),
-                  );
-                }}
-                placeholder="https://…"
-                spellCheck={false}
-                value={endpoint.url}
-              />
-              <View style={styles.endpointActions}>
-                <SmallAction
-                  disabled={saving || index === 0}
-                  label="Move up"
-                  onPress={() =>
-                    setEndpoints((current) =>
-                      moveRpcEndpoint(current, index, -1),
-                    )
-                  }
-                />
-                <SmallAction
-                  disabled={saving || index === endpoints.length - 1}
-                  label="Move down"
-                  onPress={() =>
-                    setEndpoints((current) =>
-                      moveRpcEndpoint(current, index, 1),
-                    )
-                  }
-                />
-                <SmallAction
-                  danger
-                  disabled={saving || endpoints.length === 1}
-                  label="Remove"
-                  onPress={() =>
-                    setEndpoints((current) =>
-                      current.filter(({ id }) => id !== endpoint.id),
-                    )
-                  }
-                />
-              </View>
-            </View>
-          ))}
+            );
+          })}
           <WrenButton
             disabled={saving || endpoints.length >= MAX_CHAIN_ENDPOINTS}
             label={
@@ -362,6 +422,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     justifyContent: "flex-end",
   },
+  health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   smallAction: {
     justifyContent: "center",
     minHeight: 48,

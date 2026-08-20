@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
@@ -12,6 +12,7 @@ import {
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
+import { computeRpcConfigFingerprint } from "../../src/adapters/rpc/router";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -20,6 +21,10 @@ import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import type { EvmChainConfig } from "../../src/domain/chain";
+import {
+  readRpcHealthEvidence,
+  subscribeToRpcHealthEvidence,
+} from "../../src/domain/rpcHealthEvidence";
 
 const displayNameFor = (chain: EvmChainConfig) =>
   chain.id === "eip155:1" ? "Ethereum" : chain.name;
@@ -44,10 +49,12 @@ export default function NetworksScreen() {
   const [busy, setBusy] =
     useState<Readonly<{ id: string; action: "toggle" | "delete" }>>();
   const [loadError, setLoadError] = useState<string>();
+  const [loadingVisible, setLoadingVisible] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [feedback, setFeedback] =
     useState<Readonly<{ tone: "error" | "status"; text: string }>>();
   const mutationInFlight = useRef(false);
+  const [healthClock, setHealthClock] = useState(() => ({ nowMs: Date.now() }));
   const refreshGeneration = useRef(0);
   const mainnets = useMemo(
     () =>
@@ -61,6 +68,47 @@ export default function NetworksScreen() {
       [],
     [snapshot],
   );
+  useEffect(
+    () =>
+      subscribeToRpcHealthEvidence(() => setHealthClock({ nowMs: Date.now() })),
+    [],
+  );
+  const healthByChain = useMemo(() => {
+    const values = new Map<
+      string,
+      NonNullable<ReturnType<typeof readRpcHealthEvidence>>
+    >();
+    for (const chain of snapshot?.chains ?? []) {
+      const health = readRpcHealthEvidence(
+        chain.id,
+        computeRpcConfigFingerprint({
+          chainId: chain.id,
+          endpoints: chain.rpcEndpoints,
+        }),
+        chain.rpcEndpoints.filter(({ enabled }) => enabled).map(({ id }) => id),
+        healthClock.nowMs,
+      );
+      if (health) values.set(chain.id, health);
+    }
+    return values;
+  }, [healthClock, snapshot]);
+  const nextHealthExpiry = useMemo(() => {
+    let next: number | undefined;
+    for (const health of healthByChain.values()) {
+      if (next === undefined || health.expiresAtMs < next) {
+        next = health.expiresAtMs;
+      }
+    }
+    return next;
+  }, [healthByChain]);
+  useEffect(() => {
+    if (nextHealthExpiry === undefined) return;
+    const task = setTimeout(
+      () => setHealthClock({ nowMs: Date.now() }),
+      Math.max(0, nextHealthExpiry - Date.now() + 1),
+    );
+    return () => clearTimeout(task);
+  }, [nextHealthExpiry]);
 
   const refresh = useCallback(async () => {
     const generation = ++refreshGeneration.current;
@@ -93,7 +141,18 @@ export default function NetworksScreen() {
     useCallback(() => {
       let active = true;
       const reload = async () => {
-        if (active) await refresh();
+        if (!active) return;
+        const loadingTask = setTimeout(() => {
+          if (active && !peekChainRegistryPresentationSnapshot()) {
+            setLoadingVisible(true);
+          }
+        }, 300);
+        try {
+          await refresh();
+        } finally {
+          clearTimeout(loadingTask);
+          if (active) setLoadingVisible(false);
+        }
       };
       void reload();
       const unsubscribe = subscribeToChainRegistry(() => void reload());
@@ -188,6 +247,18 @@ export default function NetworksScreen() {
     const mutationBusy = busy !== undefined;
     const name = displayNameFor(chain);
     const hasSecondaryActions = chain.source === "custom" && !selected;
+    const health = healthByChain.get(chain.id);
+    const healthLabel = health
+      ? health.state === "degraded"
+        ? "Recent check: one endpoint failed"
+        : health.state === "active"
+          ? "Recent check: endpoint responded"
+          : health.state === "standby"
+            ? "Recent check: standby endpoint"
+            : health.state === "unavailable"
+              ? "Recent check: no endpoint responded"
+              : "Recent check in progress"
+      : undefined;
 
     return (
       <View key={chain.id} style={styles.chain}>
@@ -214,6 +285,11 @@ export default function NetworksScreen() {
               <Text style={styles.id}>
                 Chain ID {chain.id.slice("eip155:".length)}
               </Text>
+              {healthLabel ? (
+                <Text accessibilityLabel={healthLabel} style={styles.health}>
+                  {`● ${healthLabel}`}
+                </Text>
+              ) : null}
             </View>
           </Pressable>
           <Pressable
@@ -296,7 +372,7 @@ export default function NetworksScreen() {
           {feedback.text}
         </Text>
       ) : null}
-      {!snapshot ? (
+      {!snapshot && (loadError || loadingVisible) ? (
         <WrenStateView
           {...(loadError
             ? { actionLabel: "Try again", onAction: () => void retry() }
@@ -358,6 +434,7 @@ const styles = StyleSheet.create({
   identity: { flex: 1, gap: wrenSpace[1] },
   name: wrenTextStyles.body,
   id: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
+  health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   secondaryActions: {
     alignItems: "center",
     flexDirection: "row",

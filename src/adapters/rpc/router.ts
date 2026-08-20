@@ -12,6 +12,7 @@ import {
   canonicalizeHttpsUrl,
 } from "../../domain/chain";
 import { keccak256, toUtf8Bytes } from "ethers";
+import { recordRpcHealthEvidence } from "../../domain/rpcHealthEvidence";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_READ_SESSION_TIMEOUT_MS = 30_000;
@@ -683,6 +684,7 @@ export class RpcRouter implements RpcPort {
         this.markFailure(state, startedAt);
       }
     }
+    this.publishHealthEvidence();
     return this.getHealth();
   }
 
@@ -956,11 +958,22 @@ export class RpcRouter implements RpcPort {
     if (state.status !== "active") {
       state.status = this.getActiveEndpointId() === null ? "active" : "standby";
     }
+    this.publishHealthEvidence();
   }
 
   private markFailure(state: EndpointState, startedAt: number): void {
     state.status = "failed";
     state.latencyMs = Math.max(0, Date.now() - startedAt);
+    this.publishHealthEvidence();
+  }
+
+  private publishHealthEvidence(): void {
+    recordRpcHealthEvidence({
+      chainId: this.chainId,
+      configFingerprint: this.configFingerprint,
+      endpointIds: this.states.map(({ endpoint }) => endpoint.id),
+      health: this.getHealth(),
+    });
   }
 }
 

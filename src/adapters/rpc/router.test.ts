@@ -9,6 +9,7 @@ import {
   RPC_READ_SESSION_MAX_CALLS,
 } from "./router";
 import type { RpcEndpoint, RpcTransport } from "../../ports/rpc";
+import { readRpcHealthEvidence } from "../../domain/rpcHealthEvidence";
 
 const endpointA = { id: "primary", url: "https://primary.example/rpc" };
 const endpointB = { id: "backup", url: "https://backup.example/rpc" };
@@ -81,6 +82,12 @@ test("probes a matching canonical chain and exposes only coarse health", async (
   assert.equal(health[0]?.latencyMs !== null, true);
   assert.equal(rpc.getChainId(), "eip155:1");
   assert.equal(rpc.getActiveEndpointId(), "primary");
+  assert.equal(
+    readRpcHealthEvidence(rpc.getChainId(), rpc.getConfigFingerprint(), [
+      endpointA.id,
+    ])?.activeEndpointId,
+    endpointA.id,
+  );
   assert.equal(transport.calls[0]?.init.redirect, "error");
   assert.equal(transport.calls[0]?.init.credentials, "omit");
   assert.deepEqual(transport.calls[0]?.init.headers, {
