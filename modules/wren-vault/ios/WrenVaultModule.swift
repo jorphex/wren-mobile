@@ -353,6 +353,9 @@ public class WrenVaultModule: Module {
   // authentication-owned handshake before enablement. Do not exempt generic
   // lifecycle notifications. Keep this false until an end-to-end review.
   private static let contractCallSigningFlowsEnabled = false
+  // Independent literal-false distribution gate. This must precede parsing,
+  // native review, authentication, and any single-call finalizer.
+  private static let walletCallSigningFlowsEnabled = false
   private static let deleteAuthorizationTTL: TimeInterval = 60
   private var coordinator: IOSVaultCoordinator?
   private var backupMarkers: IOSVaultBackupMarkerStore?
@@ -364,6 +367,9 @@ public class WrenVaultModule: Module {
   private var contractCallSigningFlow: IOSContractCallFlowController?
   private var eip7702RevocationSigningFlow: IOSEip7702RevocationFlowController?
   private var seedChildDerivation: IOSSeedChildDerivationController?
+  private var walletCallReview: IOSWalletCallBundleReviewController?
+  private var walletCallSigningFlow: IOSWalletCallSignNextController?
+  private let walletCallSessions = IOSWalletCallSessionRegistry()
   private let recoverableVaultIdsMonitor = NSLock()
   private var reconciliationEpoch = IOSReconciliationEpochState()
   private var latestRecoverableVaultIds = Set<String>()
@@ -387,6 +393,9 @@ public class WrenVaultModule: Module {
     }
 
     OnAppEntersBackground {
+      walletCallReview?.interruptForSecurityFromModule()
+      walletCallSigningFlow?.interruptForSecurityFromModule()
+      walletCallSessions.cancel()
       secretFlow?.interruptForSecurityFromModule()
       signingFlow?.interruptForSecurityFromModule()
       eip712SigningFlow?.interruptForSecurityFromModule()
@@ -405,6 +414,9 @@ public class WrenVaultModule: Module {
     }
 
     OnDestroy {
+      walletCallReview?.interruptForSecurityFromModule()
+      walletCallSigningFlow?.interruptForSecurityFromModule()
+      walletCallSessions.cancel()
       secretFlow?.interruptForSecurityFromModule()
       signingFlow?.interruptForSecurityFromModule()
       eip712SigningFlow?.interruptForSecurityFromModule()
@@ -421,6 +433,8 @@ public class WrenVaultModule: Module {
       contractCallSigningFlow = nil
       eip7702RevocationSigningFlow = nil
       seedChildDerivation = nil
+      walletCallReview = nil
+      walletCallSigningFlow = nil
       enterBackgroundAndClearReconciliationCaches()
       clearDeleteAuthorizations()
       coordinator?.lock()
@@ -440,11 +454,15 @@ public class WrenVaultModule: Module {
         "canStoreSecrets": false,
         "canSign": false,
         "canTransferErc20": false,
-        "canRevokeEip7702": Self.eip7702RevocationSigningEnabled
+        "canRevokeEip7702": Self.eip7702RevocationSigningEnabled,
+        "canExecuteWalletCalls": Self.walletCallSigningFlowsEnabled,
       ] as [String : Any]
     }
 
     AsyncFunction("lockAsync") {
+      walletCallReview?.interruptForSecurityFromModule()
+      walletCallSigningFlow?.interruptForSecurityFromModule()
+      walletCallSessions.cancel()
       secretFlow?.interruptForSecurityFromModule()
       signingFlow?.interruptForSecurityFromModule()
       eip712SigningFlow?.interruptForSecurityFromModule()
@@ -460,6 +478,9 @@ public class WrenVaultModule: Module {
     }
 
     AsyncFunction("reconcileAsync") { (admittedSnapshot: [String: Any]) in
+      walletCallReview?.interruptForSecurityFromModule()
+      walletCallSigningFlow?.interruptForSecurityFromModule()
+      walletCallSessions.cancel()
       guard let snapshot = IOSAdmittedVaultSnapshot.parse(admittedSnapshot) else {
         clearReconciliationCaches()
         throw WrenVaultModuleError.invalidReconciliationInput
@@ -515,7 +536,7 @@ public class WrenVaultModule: Module {
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
         nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
-        seedChildDerivation == nil
+        seedChildDerivation == nil, walletCallReview == nil, walletCallSigningFlow == nil
       else {
         promise.reject("E_SEED_DERIVATION_BUSY", "A wallet security flow is already in progress.")
         return
@@ -567,7 +588,7 @@ public class WrenVaultModule: Module {
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
         nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
-        seedChildDerivation == nil
+        seedChildDerivation == nil, walletCallReview == nil, walletCallSigningFlow == nil
       else {
         promise.reject("E_SECRET_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -661,7 +682,7 @@ public class WrenVaultModule: Module {
       // native secret/signing work is mutually exclusive with deletion.
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
         nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
-        seedChildDerivation == nil
+        seedChildDerivation == nil, walletCallReview == nil, walletCallSigningFlow == nil
       else {
         promise.reject("E_SECRET_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -712,7 +733,8 @@ public class WrenVaultModule: Module {
       }
       guard signingFlow == nil, eip712SigningFlow == nil, nativeTransferSigningFlow == nil,
         erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
-        secretFlow == nil, seedChildDerivation == nil
+        secretFlow == nil, seedChildDerivation == nil,
+        walletCallReview == nil, walletCallSigningFlow == nil
       else {
         promise.reject("E_SIGNING_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -808,7 +830,7 @@ public class WrenVaultModule: Module {
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
         nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
-        seedChildDerivation == nil
+        seedChildDerivation == nil, walletCallReview == nil, walletCallSigningFlow == nil
       else {
         promise.reject("E_NATIVE_TRANSFER_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -868,7 +890,7 @@ public class WrenVaultModule: Module {
       guard eip7702RevocationSigningFlow == nil, secretFlow == nil, signingFlow == nil,
         eip712SigningFlow == nil, nativeTransferSigningFlow == nil,
         erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
-        seedChildDerivation == nil else {
+        seedChildDerivation == nil, walletCallReview == nil, walletCallSigningFlow == nil else {
         promise.reject("E_EIP7702_REVOCATION_BUSY", "A wallet security flow is already in progress."); return
       }
       guard var parsed = IOSEip7702RevocationRequestParser.parse(request) else {
@@ -914,7 +936,7 @@ public class WrenVaultModule: Module {
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
         nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
-        seedChildDerivation == nil
+        seedChildDerivation == nil, walletCallReview == nil, walletCallSigningFlow == nil
       else {
         promise.reject("E_CONTRACT_CALL_FLOW_BUSY", "A wallet security flow is already in progress.")
         return
@@ -968,6 +990,148 @@ public class WrenVaultModule: Module {
       contractCallSigningFlow = flow; flow.present(from: viewController)
     }.runOnQueue(.main)
 
+    AsyncFunction("presentWalletCallBundleReviewAsync") { (request: [String: Any], promise: Promise) in
+      // Independent literal-false distribution gate. This occurs before
+      // parsing, reconciliation-cache access, review, authentication, or any
+      // contract-call analyzer/finalizer. The complete qualification source
+      // path below remains unreachable in a distribution build.
+      guard Self.walletCallSigningFlowsEnabled else {
+        promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is not enabled in this build.")
+        return
+      }
+      guard let parsed = IOSWalletCallBundleReviewParser.parse(request),
+        walletCallReviewAdmissionIsCurrent(parsed),
+        let viewController = appContext?.utilities?.currentViewController(),
+        secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil,
+        contractCallSigningFlow == nil, eip7702RevocationSigningFlow == nil,
+        seedChildDerivation == nil, walletCallReview == nil, walletCallSigningFlow == nil
+      else {
+        promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call review is unavailable.")
+        return
+      }
+      let flow = IOSWalletCallBundleReviewController(
+        request: parsed,
+        sessions: walletCallSessions,
+        admissionValidation: { [weak self] in
+          self?.walletCallReviewAdmissionIsCurrent(parsed) == true
+        }
+      ) { [weak self] result in
+        self?.walletCallReview = nil
+        switch result {
+        case .approved(let identity, let sessionId):
+          promise.resolve(["outcome": "approved", "identity": identity, "sessionId": sessionId])
+        case .rejected(let identity):
+          promise.resolve(["outcome": "rejected", "identity": identity])
+        case .expired(let identity):
+          promise.resolve(["outcome": "expired", "identity": identity])
+        case .interrupted(let identity):
+          promise.resolve(["outcome": "interrupted", "identity": identity])
+        }
+      }
+      walletCallReview = flow
+      flow.present(from: viewController)
+    }.runOnQueue(.main)
+    AsyncFunction("signNextWalletCallAsync") { (request: [String: Any], promise: Promise) in
+      // Independent gate before the opaque session id or fresh preflight is
+      // inspected. This preserves the release no-parse/no-sign boundary.
+      guard Self.walletCallSigningFlowsEnabled else {
+        promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is not enabled in this build.")
+        return
+      }
+      guard let envelope = IOSWalletCallSignNextParser.parse(request),
+        let coordinator,
+        secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil,
+        contractCallSigningFlow == nil, eip7702RevocationSigningFlow == nil,
+        seedChildDerivation == nil, walletCallReview == nil, walletCallSigningFlow == nil
+      else {
+        promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.")
+        return
+      }
+      let deliver: (IOSWalletCallSignNextTerminal) -> Void = { [weak self] result in
+        self?.walletCallSigningFlow = nil
+        switch result {
+        case .signed(let identity, let rawTransaction):
+          promise.resolve(["outcome": "signed", "identity": identity, "rawTransaction": rawTransaction])
+        case .expired(let identity):
+          promise.resolve(["outcome": "expired", "identity": identity])
+        case .interrupted(let identity):
+          promise.resolve(["outcome": "interrupted", "identity": identity])
+        case .failed(let code):
+          promise.reject(code, "Wallet-call signing did not complete.")
+        }
+      }
+      switch envelope.request["kind"] as? String {
+      case "nativeTransfer":
+        guard var parsed = IOSNativeTransferRequestParser.parse(envelope.request) else {
+          promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.")
+          return
+        }
+        guard let admission = nativeTransferAdmission(for: parsed),
+          let analysis = IOSNativeTransferAnalyzer.analyze(parsed)
+        else {
+          parsed.clearBuffers()
+          promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.")
+          return
+        }
+        let flow = IOSWalletCallSignNextController(
+          coordinator: coordinator,
+          sessions: walletCallSessions,
+          sessionId: envelope.sessionId,
+          callIndex: envelope.callIndex,
+          request: parsed,
+          analysis: analysis,
+          admissionValidation: { [weak self] candidate in
+            self?.nativeTransferAdmissionIsCurrent(admission, for: candidate) == true
+          },
+          terminal: deliver
+        )
+        parsed.clearBuffers()
+        var mutableAnalysis = analysis
+        mutableAnalysis.clearBuffers()
+        walletCallSigningFlow = flow
+        flow.start()
+      case "contractCall":
+        guard var parsed = IOSContractCallRequestParser.parse(envelope.request) else {
+          promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.")
+          return
+        }
+        guard let admission = contractCallAdmission(for: parsed),
+          let analysis = IOSContractCallAnalyzer.analyze(parsed)
+        else {
+          parsed.clearBuffers()
+          promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.")
+          return
+        }
+        let flow = IOSWalletCallSignNextController(
+          coordinator: coordinator,
+          sessions: walletCallSessions,
+          sessionId: envelope.sessionId,
+          callIndex: envelope.callIndex,
+          request: parsed,
+          analysis: analysis,
+          admissionValidation: { [weak self] candidate in
+            self?.contractCallAdmissionIsCurrent(admission, for: candidate) == true
+          },
+          terminal: deliver
+        )
+        parsed.clearBuffers()
+        var mutableAnalysis = analysis
+        mutableAnalysis.clearBuffers()
+        walletCallSigningFlow = flow
+        flow.start()
+      default:
+        promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.")
+      }
+    }.runOnQueue(.main)
+    AsyncFunction("cancelWalletCallSessionAsync") { (sessionId: String, promise: Promise) in
+      walletCallSigningFlow?.cancelExplicitly(sessionId: sessionId)
+      walletCallSessions.cancel(sessionId)
+      // Idempotent cancellation is non-authorizing in every build.
+      promise.resolve(nil)
+    }.runOnQueue(.main)
+
     AsyncFunction("presentErc20TransferSigningFlowAsync") { (request: [String: Any], promise: Promise) in
       // Independent literal-false distribution gate precedes parsing, cache reads, Rust,
       // authentication, and UIKit. The complete source path below remains unreachable.
@@ -981,7 +1145,8 @@ public class WrenVaultModule: Module {
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
         nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil,
-        contractCallSigningFlow == nil, seedChildDerivation == nil
+        contractCallSigningFlow == nil, seedChildDerivation == nil,
+        walletCallReview == nil, walletCallSigningFlow == nil
       else {
         promise.reject("E_ERC20_TRANSFER_BUSY", "A wallet security flow is already in progress.")
         return
@@ -1268,6 +1433,20 @@ public class WrenVaultModule: Module {
       pendingBackup: latestPendingBackupVaultIds.contains(request.signer.vaultId),
       selectedChainAuthority: requestedAuthority
     )
+  }
+
+  private func walletCallReviewAdmissionIsCurrent(
+    _ request: IOSWalletCallBundleReviewRequest
+  ) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    guard reconciliationEpoch.mayPublish(epoch: reconciliationEpoch.epoch),
+      let selected = latestSelectedSigner,
+      request.signerId == "local:\(selected.vaultId):\(selected.address)",
+      request.signerAddress.lowercased() == selected.address,
+      latestSelectedChainAuthority?.chainId == request.chainId
+    else { return false }
+    return true
   }
 
   private func nativeTransferAdmissionIsCurrent(

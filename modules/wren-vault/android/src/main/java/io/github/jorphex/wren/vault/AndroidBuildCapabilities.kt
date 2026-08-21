@@ -14,6 +14,8 @@ internal object AndroidBuildCapabilities {
   const val DISTRIBUTION_EIP712_V4_SIGNING_ENABLED = false
   const val DISTRIBUTION_NATIVE_TRANSFER_SIGNING_ENABLED = false
   const val DISTRIBUTION_CONTRACT_CALL_SIGNING_ENABLED = false
+  /** EIP-5792 sequential calls have a separately literal-false distribution gate. */
+  const val DISTRIBUTION_WALLET_CALL_SIGNING_ENABLED = false
   const val DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED = false
   const val DISTRIBUTION_EIP7702_REVOCATION_SIGNING_ENABLED = false
 
@@ -26,6 +28,8 @@ internal object AndroidBuildCapabilities {
     DISTRIBUTION_NATIVE_TRANSFER_SIGNING_ENABLED || qualificationBuild
   val contractCallSigningEnabled: Boolean =
     DISTRIBUTION_CONTRACT_CALL_SIGNING_ENABLED || qualificationBuild
+  val walletCallSigningEnabled: Boolean =
+    DISTRIBUTION_WALLET_CALL_SIGNING_ENABLED || qualificationBuild
 
   val erc20TransferSigningEnabled: Boolean =
     DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED || qualificationBuild

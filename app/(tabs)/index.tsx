@@ -39,6 +39,7 @@ import {
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
 import { useWalletConnect } from "../../src/application/useWalletConnect";
+import { useWalletCallRecovery } from "../../src/application/useWalletCallRecovery";
 import {
   assetPortfolioTokenDefinition,
   formatAssetAmount,
@@ -89,7 +90,13 @@ import {
 import { networkPresentationName } from "../../src/design/networkPresentation";
 
 type HomeSheet =
-  "accounts" | "connections" | "network" | "receive" | "walletconnect" | null;
+  | "accounts"
+  | "connections"
+  | "network"
+  | "receive"
+  | "wallet-call-status"
+  | "walletconnect"
+  | null;
 type BalanceDisplayUnit = "fiat" | "native";
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
 
@@ -195,8 +202,38 @@ const priceChangeColor = (basisPoints: bigint | null | undefined) =>
       ? wrenColors.success
       : wrenColors.danger;
 
+const walletCallStatusCopy = (status: number) => {
+  switch (status) {
+    case 100:
+      return {
+        title: "Pending",
+        message: "Completion is not confirmed yet.",
+      };
+    case 200:
+      return { title: "Confirmed", message: "Every call completed." };
+    case 400:
+      return {
+        title: "Not sent",
+        message: "Wren will not retry this request.",
+      };
+    case 500:
+      return {
+        title: "Reverted",
+        message: "The calls were included but did not complete.",
+      };
+    case 600:
+      return {
+        title: "Partially completed",
+        message: "Some calls completed and others did not.",
+      };
+    default:
+      return { title: "Status unavailable", message: "Check again later." };
+  }
+};
+
 export default function HomeScreen() {
   const database = useSQLiteContext();
+  useWalletCallRecovery(database);
   const { fontScale, width } = useWindowDimensions();
   const routeParams = useLocalSearchParams<{
     sheet?: string | string[];
@@ -236,6 +273,7 @@ export default function HomeScreen() {
     Math.floor(Date.now() / 1_000),
   );
   const sheetLauncher = useRef<number | null>(null);
+  const pendingSheetFocusRestore = useRef<number | null>(null);
   const focusRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const accountSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
@@ -267,6 +305,19 @@ export default function HomeScreen() {
     [],
   );
 
+  const restoreSheetFocus = useCallback((launcher: number | null) => {
+    if (launcher === null) return;
+    if (AppState.currentState !== "active") {
+      pendingSheetFocusRestore.current = launcher;
+      return;
+    }
+    if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
+    focusRestoreTimer.current = setTimeout(() => {
+      AccessibilityInfo.setAccessibilityFocus(launcher);
+      focusRestoreTimer.current = null;
+    }, 350);
+  }, []);
+
   const openSheet = useCallback(
     (
       nextSheet: Exclude<HomeSheet, null>,
@@ -281,25 +332,17 @@ export default function HomeScreen() {
     [sheetFlight],
   );
 
-  useFocusEffect(
-    useCallback(() => {
-      setRouteFocused(true);
-      if (
-        sheet === "accounts" ||
-        sheet === "connections" ||
-        sheet === "walletconnect"
-      ) {
-        setActiveSheet(sheet);
-      }
-      return () => setRouteFocused(false);
-    }, [sheet]),
-  );
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (nextState !== "active") setPairingUri("");
+      else if (pendingSheetFocusRestore.current !== null) {
+        const launcher = pendingSheetFocusRestore.current;
+        pendingSheetFocusRestore.current = null;
+        restoreSheetFocus(launcher);
+      }
     });
     return () => subscription.remove();
-  }, []);
+  }, [restoreSheetFocus]);
   const supportedChains = useMemo(
     () =>
       chainSnapshot?.chains
@@ -312,7 +355,55 @@ export default function HomeScreen() {
     vault.phase === "ready" && vault.status.canSign,
     accountRegistry.phase === "ready" && chainStateReady,
     supportedChains,
+    vault.phase === "ready"
+      ? {
+          database,
+          canExecuteWalletCalls:
+            vault.status.qualificationBuild === true &&
+            vault.status.canExecuteWalletCalls === true,
+        }
+      : undefined,
   );
+  const walletCallStatus = walletConnect.state.walletCallStatus;
+  useFocusEffect(
+    useCallback(() => {
+      setRouteFocused(true);
+      if (
+        !walletCallStatus &&
+        (sheet === "accounts" ||
+          sheet === "connections" ||
+          sheet === "walletconnect")
+      ) {
+        setActiveSheet(sheet);
+      }
+      return () => setRouteFocused(false);
+    }, [sheet, walletCallStatus]),
+  );
+  useEffect(() => {
+    let nextSheet: HomeSheet | undefined;
+    if (walletCallStatus && !routeFocused) {
+      navigateOnce("/(tabs)");
+      return;
+    }
+    if (walletCallStatus) {
+      sheetLauncher.current = findNodeHandle(accountSheetLauncher.current);
+      nextSheet = "wallet-call-status";
+    } else if (!walletCallStatus && activeSheet === "wallet-call-status") {
+      const launcher = sheetLauncher.current;
+      sheetLauncher.current = null;
+      restoreSheetFocus(launcher);
+      nextSheet = null;
+    }
+    if (nextSheet === undefined) return;
+    const frame = requestAnimationFrame(() => setActiveSheet(nextSheet));
+    return () => cancelAnimationFrame(frame);
+  }, [
+    activeSheet,
+    navigateOnce,
+    restoreSheetFocus,
+    routeFocused,
+    walletCallStatus,
+  ]);
   const assetPortfolio = useAssetPortfolio(database);
 
   const refreshChains = useCallback(async () => {
@@ -557,6 +648,10 @@ export default function HomeScreen() {
     ? supportedSessionMethods(
         activeAccount,
         vault.phase === "ready" && vault.status.canSign,
+        false,
+        vault.phase === "ready" &&
+          vault.status.qualificationBuild === true &&
+          vault.status.canExecuteWalletCalls === true,
       )
     : [];
   const pendingBackupVaultIds =
@@ -821,6 +916,37 @@ export default function HomeScreen() {
         chainSnapshot.selected.name,
       )
     : "Network";
+  let walletCallStatusMessage: string | undefined;
+  if (walletCallStatus) {
+    let decimalChainId: string | undefined;
+    try {
+      decimalChainId = BigInt(walletCallStatus.chainId).toString(10);
+    } catch {
+      decimalChainId = undefined;
+    }
+    const caipChainId = decimalChainId
+      ? (`eip155:${decimalChainId}` as Eip155ChainId)
+      : undefined;
+    const configuredChain = chainSnapshot?.chains.find(
+      (chain) => chain.id === caipChainId,
+    );
+    const networkName = configuredChain
+      ? networkPresentationName(configuredChain.id, configuredChain.name)
+      : decimalChainId
+        ? `network ${decimalChainId}`
+        : "an unavailable network";
+    const receiptCount = walletCallStatus.receipts?.length ?? 0;
+    const receiptCopy =
+      (walletCallStatus.status === 200 || walletCallStatus.status === 600) &&
+      receiptCount > 0
+        ? ` ${receiptCount} ${receiptCount === 1 ? "transaction" : "transactions"} recorded on-chain.`
+        : walletCallStatus.status === 500 && receiptCount > 0
+          ? receiptCount === 1
+            ? " A transaction record is available for the reverted call."
+            : ` ${receiptCount} transaction records are available for reverted calls.`
+          : "";
+    walletCallStatusMessage = `${walletCallStatusCopy(walletCallStatus.status).message} On ${networkName}.${receiptCopy}`;
+  }
   const addressCopied = copyFeedback === "address";
   const receivePaymentUri = useMemo(() => {
     if (!displayAccount || !chainSnapshot) return undefined;
@@ -888,6 +1014,9 @@ export default function HomeScreen() {
       (activeSheet === "connections" || activeSheet === "walletconnect")
     )
       return;
+    if (activeSheet === "wallet-call-status") {
+      walletConnect.dismissWalletCallStatus();
+    }
     sheetFlight.release();
     setPairingUri("");
     setPairingMode("scanner");
@@ -900,13 +1029,7 @@ export default function HomeScreen() {
     if (sheet) router.setParams({ origin: "", sheet: "" });
     const launcher = sheetLauncher.current;
     sheetLauncher.current = null;
-    if (launcher !== null) {
-      if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
-      focusRestoreTimer.current = setTimeout(() => {
-        AccessibilityInfo.setAccessibilityFocus(launcher);
-        focusRestoreTimer.current = null;
-      }, 350);
-    }
+    restoreSheetFocus(launcher);
   };
 
   return (
@@ -1418,12 +1541,22 @@ export default function HomeScreen() {
           </ScrollView>
 
           <HomeSheetModal
+            {...(activeSheet === "wallet-call-status" && walletCallStatusMessage
+              ? {
+                  announcement: `${walletCallStatusCopy(walletCallStatus?.status ?? 0).title}. ${walletCallStatusMessage}`,
+                }
+              : {})}
             dismissDisabled={
               walletConnect.busy &&
               (activeSheet === "connections" || activeSheet === "walletconnect")
             }
             onClose={closeSheet}
-            onShown={sheetFlight.release}
+            onShown={() => {
+              sheetFlight.release();
+              if (activeSheet === "wallet-call-status") {
+                walletConnect.confirmWalletCallStatusShown();
+              }
+            }}
             title={
               activeSheet === "accounts"
                 ? "Accounts"
@@ -1431,15 +1564,23 @@ export default function HomeScreen() {
                   ? "Receive"
                   : activeSheet === "network"
                     ? "Choose network"
-                    : proposal && activeSheet === "connections"
-                      ? "Connection request"
-                      : activeSheet === "connections"
-                        ? "Connected apps"
-                        : "WalletConnect"
+                    : activeSheet === "wallet-call-status"
+                      ? "Request status"
+                      : proposal && activeSheet === "connections"
+                        ? "Connection request"
+                        : activeSheet === "connections"
+                          ? "Connected apps"
+                          : "WalletConnect"
             }
             visible={activeSheet !== null}
           >
-            {activeSheet === "accounts" ? (
+            {activeSheet === "wallet-call-status" && walletCallStatus ? (
+              <WrenStateView
+                kind={walletCallStatus.status >= 400 ? "error" : "empty"}
+                message={walletCallStatusMessage ?? "Status is unavailable."}
+                title={walletCallStatusCopy(walletCallStatus.status).title}
+              />
+            ) : activeSheet === "accounts" ? (
               <>
                 {!accountRegistryReady ? (
                   <Text
@@ -2280,6 +2421,7 @@ function SessionPermissionFact({
 }
 
 type HomeSheetModalProps = PropsWithChildren<{
+  announcement?: string;
   dismissDisabled?: boolean;
   onClose: () => void;
   onShown: () => void;
@@ -2288,6 +2430,7 @@ type HomeSheetModalProps = PropsWithChildren<{
 }>;
 
 function HomeSheetModal({
+  announcement,
   children,
   dismissDisabled = false,
   onClose,
@@ -2297,6 +2440,7 @@ function HomeSheetModal({
 }: HomeSheetModalProps) {
   const titleRef = useRef<Text>(null);
   const previousTitle = useRef(title);
+  const previousVisible = useRef(visible);
   const reduceMotion = useWrenReducedMotion();
   const focusTitle = useCallback(() => {
     const node = findNodeHandle(titleRef.current);
@@ -2305,14 +2449,17 @@ function HomeSheetModal({
 
   useEffect(() => {
     const changed = previousTitle.current !== title;
+    const wasVisible = previousVisible.current;
     previousTitle.current = title;
-    if (!visible || !changed) return;
+    previousVisible.current = visible;
+    if (!visible || !wasVisible || !changed) return;
     const frame = requestAnimationFrame(() => {
+      onShown();
       focusTitle();
-      AccessibilityInfo.announceForAccessibility(title);
+      AccessibilityInfo.announceForAccessibility(announcement ?? title);
     });
     return () => cancelAnimationFrame(frame);
-  }, [focusTitle, title, visible]);
+  }, [announcement, focusTitle, onShown, title, visible]);
 
   return (
     <Modal
@@ -2323,6 +2470,9 @@ function HomeSheetModal({
       onShow={() => {
         onShown();
         focusTitle();
+        if (announcement) {
+          AccessibilityInfo.announceForAccessibility(announcement);
+        }
       }}
       statusBarTranslucent
       transparent

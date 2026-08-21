@@ -280,7 +280,7 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   assert.match(walletConnect, /restoreCurrentAccount/u);
   assert.match(
     walletConnect,
-    /restoreCurrentAccount[\s\S]*client\.setAccount\(\s*account,\s*undefined,/u,
+    /restoreCurrentAccount[\s\S]*client\.setAccount\(\s*account,[\s\S]*NATIVE_SIGNING_HANDLER[\s\S]*stableSupportedChains,\s*walletCallHandler\.current,/u,
   );
 });
 

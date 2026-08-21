@@ -15,10 +15,24 @@ export type WatchOnlyMilestoneMethod =
 
 export const PERSONAL_SIGN_METHOD = "personal_sign" as const;
 export const EIP712_V4_METHOD = "eth_signTypedData_v4" as const;
+export const WALLET_SEND_CALLS_METHOD = "wallet_sendCalls" as const;
+export const WALLET_GET_CALLS_STATUS_METHOD = "wallet_getCallsStatus" as const;
+export const WALLET_SHOW_CALLS_STATUS_METHOD =
+  "wallet_showCallsStatus" as const;
+export const WALLET_GET_CAPABILITIES_METHOD = "wallet_getCapabilities" as const;
+export const WALLET_CALL_SESSION_METHODS = Object.freeze([
+  WALLET_SEND_CALLS_METHOD,
+  WALLET_GET_CALLS_STATUS_METHOD,
+  WALLET_SHOW_CALLS_STATUS_METHOD,
+  WALLET_GET_CAPABILITIES_METHOD,
+] as const);
+export type WalletCallSessionMethod =
+  (typeof WALLET_CALL_SESSION_METHODS)[number];
 export type SupportedSessionMethod =
   | WatchOnlyMilestoneMethod
   | typeof PERSONAL_SIGN_METHOD
-  | typeof EIP712_V4_METHOD;
+  | typeof EIP712_V4_METHOD
+  | WalletCallSessionMethod;
 
 export interface SessionAdmissionContext {
   readonly account: Account;
@@ -130,6 +144,7 @@ export function supportedSessionMethods(
   account: Account,
   canPersonalSign: boolean,
   canEip712V4 = false,
+  canWalletCalls = false,
 ): readonly SupportedSessionMethod[] {
   return Object.freeze([
     ...WATCH_ONLY_MILESTONE_METHODS,
@@ -137,6 +152,9 @@ export function supportedSessionMethods(
       ? [PERSONAL_SIGN_METHOD]
       : []),
     ...(canEip712V4 && account.type !== "watch" ? [EIP712_V4_METHOD] : []),
+    ...(canWalletCalls && account.type !== "watch"
+      ? WALLET_CALL_SESSION_METHODS
+      : []),
   ]);
 }
 

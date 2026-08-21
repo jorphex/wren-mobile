@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
+import type { SQLiteDatabase } from "expo-sqlite";
 
 import {
   getWalletConnectTransport,
@@ -13,6 +15,8 @@ import type { Account, SecretAccount } from "../domain/account";
 import type { Eip712Review } from "../domain/eip712";
 import type { PersonalSignReview } from "../domain/personalSign";
 import { createWalletConnectOperationFence } from "./walletConnectOperationFence";
+import { createProductionWalletCallHandler } from "./walletCallRuntime.native";
+import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
 
 const PROJECT_ID = /^[0-9a-f]{32}$/i;
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
@@ -25,6 +29,12 @@ export interface WalletConnectState {
   readonly sessionViews: readonly WalletConnectSessionView[];
   readonly proposals: readonly WalletConnectProposalView[];
   readonly message: string | undefined;
+  readonly walletCallStatus: WalletCallOperationStatusResult | undefined;
+}
+
+export interface WalletConnectQualificationOptions {
+  readonly database: SQLiteDatabase;
+  readonly canExecuteWalletCalls: boolean;
 }
 
 function configuredProjectId() {
@@ -45,25 +55,61 @@ export function useWalletConnect(
   canSign: boolean,
   accountStateReady: boolean,
   supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
+  qualification?: WalletConnectQualificationOptions,
 ) {
   const [projectId] = useState(() => configuredProjectId());
   const transport = useRef<WalletConnectTransport | undefined>(undefined);
   const configuredOnce = useRef(false);
   const operationFence = useRef(createWalletConnectOperationFence());
+  const walletCallHandler = useRef<
+    ReturnType<typeof createProductionWalletCallHandler> | undefined
+  >(undefined);
+  const walletCallHandlerDatabase = useRef<SQLiteDatabase | undefined>(
+    undefined,
+  );
   const [busy, setBusy] = useState(false);
+  const statusPresentation = useRef<
+    | {
+        readonly resolve: () => void;
+        readonly reject: () => void;
+        readonly timer: ReturnType<typeof setTimeout>;
+      }
+    | undefined
+  >(undefined);
   const [state, setState] = useState<WalletConnectState>({
     status: projectId ? "starting" : "disabled",
     sessions: 0,
     sessionViews: [],
     proposals: [],
     message: undefined,
+    walletCallStatus: undefined,
   });
   const supportedChainsIdentity = supportedChains.join("\u0000");
   const stableSupportedChains = useMemo(
     () => Object.freeze(supportedChainsIdentity.split("\u0000")),
     [supportedChainsIdentity],
   );
-
+  const presentWalletCallStatus = useCallback(
+    (status: WalletCallOperationStatusResult) =>
+      new Promise<void>((resolve, reject) => {
+        if (statusPresentation.current) {
+          reject(new Error("A wallet-call status is already being shown"));
+          return;
+        }
+        const timer = setTimeout(() => {
+          if (!statusPresentation.current) return;
+          statusPresentation.current = undefined;
+          setState((current) => ({
+            ...current,
+            walletCallStatus: undefined,
+          }));
+          reject(new Error("Wallet-call status was not shown"));
+        }, 10_000);
+        statusPresentation.current = { resolve, reject, timer };
+        setState((current) => ({ ...current, walletCallStatus: status }));
+      }),
+    [],
+  );
   useEffect(() => {
     if (!projectId) return;
 
@@ -110,6 +156,7 @@ export function useWalletConnect(
             sessionViews: [],
             proposals: [],
             message: "WalletConnect could not start.",
+            walletCallStatus: undefined,
           });
         }
       });
@@ -122,6 +169,26 @@ export function useWalletConnect(
 
   useEffect(() => {
     if (state.status !== "ready") return;
+    const qualificationDatabase = qualification?.database;
+    const qualified =
+      qualification?.canExecuteWalletCalls === true &&
+      qualificationDatabase !== undefined;
+    if (
+      walletCallHandler.current &&
+      (!qualified ||
+        walletCallHandlerDatabase.current !== qualificationDatabase)
+    ) {
+      void walletCallHandler.current.cancel().catch(() => undefined);
+      walletCallHandler.current = undefined;
+      walletCallHandlerDatabase.current = undefined;
+    }
+    if (qualified && !walletCallHandler.current) {
+      walletCallHandler.current = createProductionWalletCallHandler(
+        qualificationDatabase,
+        { showStatus: presentWalletCallStatus },
+      );
+      walletCallHandlerDatabase.current = qualificationDatabase;
+    }
     if (!accountStateReady) {
       if (configuredOnce.current) {
         transport.current?.setAccount(
@@ -136,6 +203,7 @@ export function useWalletConnect(
       account,
       canSign && account?.type !== "watch" ? NATIVE_SIGNING_HANDLER : undefined,
       stableSupportedChains,
+      walletCallHandler.current,
     );
     configuredOnce.current = true;
   }, [
@@ -144,7 +212,34 @@ export function useWalletConnect(
     canSign,
     state.status,
     stableSupportedChains,
+    presentWalletCallStatus,
+    qualification?.canExecuteWalletCalls,
+    qualification?.database,
   ]);
+
+  useEffect(() => {
+    const interruptPresentation = () => {
+      const pending = statusPresentation.current;
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      statusPresentation.current = undefined;
+      pending.reject();
+      setState((current) => ({
+        ...current,
+        walletCallStatus: undefined,
+      }));
+    };
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") return;
+      interruptPresentation();
+      void walletCallHandler.current?.cancel().catch(() => undefined);
+    });
+    return () => {
+      subscription.remove();
+      interruptPresentation();
+      void walletCallHandler.current?.cancel().catch(() => undefined);
+    };
+  }, []);
 
   const run = useCallback(
     async <Result>(
@@ -180,21 +275,50 @@ export function useWalletConnect(
       if (!client || state.status !== "ready") {
         throw new Error("WalletConnect is not ready");
       }
-      client.setAccount(account, undefined, stableSupportedChains);
+      client.setAccount(
+        account,
+        canSign && account.type !== "watch"
+          ? NATIVE_SIGNING_HANDLER
+          : undefined,
+        stableSupportedChains,
+        walletCallHandler.current,
+      );
       configuredOnce.current = true;
     },
     [
       account,
       accountStateReady,
+      canSign,
       projectId,
       stableSupportedChains,
       state.status,
     ],
   );
+  const confirmWalletCallStatusShown = useCallback(() => {
+    const pending = statusPresentation.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    statusPresentation.current = undefined;
+    pending.resolve();
+  }, []);
+  const dismissWalletCallStatus = useCallback(() => {
+    const pending = statusPresentation.current;
+    if (pending) {
+      clearTimeout(pending.timer);
+      statusPresentation.current = undefined;
+      pending.reject();
+    }
+    setState((current) => ({
+      ...current,
+      walletCallStatus: undefined,
+    }));
+  }, []);
 
   return {
     busy,
     state,
+    confirmWalletCallStatusShown,
+    dismissWalletCallStatus,
     pair: (uri: string) => run((client) => client.pair(uri)),
     approveProposal: () => {
       const proposal = state.proposals[0];

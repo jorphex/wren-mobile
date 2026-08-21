@@ -6,6 +6,14 @@ import type {
   Eip7702RevocationSigningAuthorization as DomainEip7702RevocationSigningAuthorization,
   Eip7702RevocationSigningRequest as DomainEip7702RevocationSigningRequest,
 } from "../../../src/domain/eip7702Revocation";
+import type {
+  SignNextWalletCallRequest as DomainSignNextWalletCallRequest,
+  SignNextWalletCallResult as DomainSignNextWalletCallResult,
+  WalletCallBundleReviewRequest as DomainWalletCallBundleReviewRequest,
+  WalletCallBundleReviewResult as DomainWalletCallBundleReviewResult,
+  WalletCallNativeCall as DomainWalletCallNativeCall,
+  WalletCallNativeCalls as DomainWalletCallNativeCalls,
+} from "../../../src/domain/walletCallNative";
 
 export interface WrenVaultStatus {
   readonly schemaVersion: 2;
@@ -19,6 +27,7 @@ export interface WrenVaultStatus {
   readonly canSign: boolean;
   readonly canTransferErc20: boolean;
   readonly canRevokeEip7702: boolean;
+  readonly canExecuteWalletCalls: boolean;
 }
 
 export type WrenVaultSecretFlowRequest =
@@ -307,6 +316,22 @@ export type WrenVaultContractCallSigningResult =
       readonly outcome: "rejected" | "expired" | "interrupted";
       readonly identity: string;
     };
+
+/**
+ * Qualification-only EIP-5792 bridge shape.  Each element is the existing
+ * exact single-contract-call profile: a bundle never becomes a generic native
+ * transaction or changes an individual finalizer's wire contract.
+ */
+/** Canonical domain aliases prevent bridge/native-contract drift. */
+export type WrenVaultWalletCall = DomainWalletCallNativeCall;
+export type WrenVaultWalletCallBundleCalls = DomainWalletCallNativeCalls;
+export type WrenVaultWalletCallBundleReviewRequest =
+  DomainWalletCallBundleReviewRequest;
+export type WrenVaultWalletCallBundleReviewResult =
+  DomainWalletCallBundleReviewResult;
+export type WrenVaultSignNextWalletCallRequest =
+  DomainSignNextWalletCallRequest;
+export type WrenVaultSignNextWalletCallResult = DomainSignNextWalletCallResult;
 
 /**
  * Native-only exact ERC-20 transfer surface. These aliases intentionally make the Expo bridge

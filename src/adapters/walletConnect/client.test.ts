@@ -5,6 +5,7 @@ import { createSecretAccount } from "../../domain/account";
 import {
   WalletConnectTransport,
   type WalletConnectSigningHandler,
+  type WalletConnectWalletCallHandler,
 } from "./client";
 import {
   WalletConnectRequestJournal,
@@ -182,7 +183,7 @@ function eip712V4Event(payload: string, id = 70) {
   };
 }
 
-function walletCallEvent(method: string, id = 71) {
+function walletCallEvent(method: string, id = 71, params: unknown = []) {
   return {
     topic,
     id,
@@ -190,10 +191,45 @@ function walletCallEvent(method: string, id = 71) {
       chainId: "eip155:1",
       request: {
         method,
-        params: [],
+        params,
         expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
       },
     },
+  };
+}
+
+const walletCallMethods = [
+  "wallet_sendCalls",
+  "wallet_getCallsStatus",
+  "wallet_showCallsStatus",
+  "wallet_getCapabilities",
+] as const;
+
+function walletSendCallsParams() {
+  return [
+    {
+      version: "2.0.0",
+      id: "bundle-1",
+      chainId: "0x1",
+      from: account.address,
+      atomicRequired: false,
+      calls: [
+        {
+          to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB",
+          value: "0x1",
+        },
+      ],
+    },
+  ];
+}
+
+function signingHandler(): WalletConnectSigningHandler {
+  return {
+    personalSign: async (_account, review) => ({
+      outcome: "rejected",
+      identity: review.identity,
+    }),
+    cancel: async () => undefined,
   };
 }
 
@@ -607,6 +643,264 @@ describe("WalletConnect transport settlement", () => {
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(client.responses.length, 0);
+  });
+
+  test("requires both signing and wallet-call handlers for advertisement", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push(...walletCallMethods);
+    const transport = createTransport(client);
+    const walletCalls: WalletConnectWalletCallHandler = {
+      supportsChain: () => true,
+      executeSendCalls: async () => ({ outcome: "unavailable" }),
+      readStatus: async () => undefined,
+      showStatus: async () => undefined,
+      cancel: async () => undefined,
+    };
+
+    transport.setAccount(account, undefined, ["eip155:1"], walletCalls);
+
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => client.disconnects.length === 1);
+  });
+
+  test("does not advertise wallet calls across a mixed native-eligible chain set", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push(...walletCallMethods);
+    const transport = createTransport(client);
+    const walletCalls: WalletConnectWalletCallHandler = {
+      supportsChain: (chainId) => chainId === "eip155:1",
+      executeSendCalls: async () => ({ outcome: "unavailable" }),
+      readStatus: async () => undefined,
+      showStatus: async () => undefined,
+      cancel: async () => undefined,
+    };
+
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1", "eip155:8453"],
+      walletCalls,
+    );
+
+    assert.equal(transport.sessionCount(), 0);
+    await waitFor(() => client.disconnects.length === 1);
+  });
+
+  test("advertises and routes all qualified wallet-call methods", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "personal_sign",
+      ...walletCallMethods,
+    ];
+    const transport = createTransport(client);
+    let executeCalls = 0;
+    let shown = 0;
+    const walletCalls: WalletConnectWalletCallHandler = {
+      supportsChain: () => true,
+      executeSendCalls: async (_request, readRuntime) => {
+        executeCalls += 1;
+        const live = readRuntime(topic);
+        assert.equal(live?.requester.label, "Example");
+        assert.equal(live?.requester.url, "https://example.com");
+        return {
+          outcome: "accepted",
+          execution: "submitted",
+          status: {
+            version: "2.0.0",
+            id: "bundle-1",
+            chainId: "0x1",
+            status: 100,
+            atomic: false,
+          },
+        };
+      },
+      readStatus: async (_scope, id) => ({
+        version: "2.0.0",
+        id,
+        chainId: "0x1",
+        status: 100,
+        atomic: false,
+      }),
+      showStatus: async () => {
+        shown += 1;
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(account, signingHandler(), ["eip155:1"], walletCalls);
+
+    assert.equal(transport.sessionCount(), 1);
+    client.emit(
+      "session_request",
+      walletCallEvent("wallet_sendCalls", 71, walletSendCallsParams()),
+    );
+    client.emit(
+      "session_request",
+      walletCallEvent("wallet_getCallsStatus", 72, ["bundle-1"]),
+    );
+    client.emit(
+      "session_request",
+      walletCallEvent("wallet_showCallsStatus", 73, ["bundle-1"]),
+    );
+    client.emit(
+      "session_request",
+      walletCallEvent("wallet_getCapabilities", 74, [account.address, ["0x1"]]),
+    );
+    await waitFor(() => client.responses.length === 4);
+
+    const responses = new Map(
+      client.responses.map(({ response }) => {
+        const value = response as { id: number; result: unknown };
+        return [value.id, value.result] as const;
+      }),
+    );
+    assert.deepEqual(responses.get(71), { id: "bundle-1" });
+    assert.deepEqual(responses.get(72), {
+      version: "2.0.0",
+      id: "bundle-1",
+      chainId: "0x1",
+      status: 100,
+      atomic: false,
+    });
+    assert.equal(responses.get(73), null);
+    assert.deepEqual(responses.get(74), {
+      "0x1": { atomic: { status: "unsupported" } },
+    });
+    assert.equal(executeCalls, 1);
+    assert.equal(shown, 1);
+  });
+
+  test("replays a journaled send result without reviewing or executing twice", async () => {
+    const client = new FakeWalletKitClient();
+    client.failResponses = 1;
+    client.session.namespaces.eip155.methods.push(...walletCallMethods);
+    const transport = createTransport(client);
+    let executeCalls = 0;
+    const walletCalls: WalletConnectWalletCallHandler = {
+      supportsChain: () => true,
+      executeSendCalls: async () => {
+        executeCalls += 1;
+        return {
+          outcome: "accepted",
+          execution: "uncertain",
+          status: {
+            version: "2.0.0",
+            id: "bundle-uncertain",
+            chainId: "0x1",
+            status: 100,
+            atomic: false,
+          },
+        };
+      },
+      readStatus: async () => undefined,
+      showStatus: async () => undefined,
+      cancel: async () => undefined,
+    };
+    transport.setAccount(account, signingHandler(), ["eip155:1"], walletCalls);
+    const event = walletCallEvent(
+      "wallet_sendCalls",
+      81,
+      walletSendCallsParams(),
+    );
+
+    client.emit("session_request", event);
+    await waitFor(() => client.responses.length === 1);
+    client.emit("session_request", event);
+    await waitFor(() => client.responses.length === 2);
+
+    assert.equal(executeCalls, 1);
+    assert.deepEqual(client.responses[1], client.responses[0]);
+  });
+
+  test("serializes wallet_sendCalls and cancels native authority withdrawal", async () => {
+    const queuedClient = new FakeWalletKitClient();
+    queuedClient.session.namespaces.eip155.methods.push(...walletCallMethods);
+    const queued = createTransport(queuedClient);
+    let executeCalls = 0;
+    let releaseFirst: (() => void) | undefined;
+    const firstPending = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const queuedHandler: WalletConnectWalletCallHandler = {
+      supportsChain: () => true,
+      executeSendCalls: async () => {
+        executeCalls += 1;
+        if (executeCalls === 1) await firstPending;
+        return {
+          outcome: "accepted",
+          execution: "submitted",
+          status: {
+            version: "2.0.0",
+            id: `bundle-${executeCalls}`,
+            chainId: "0x1",
+            status: 100,
+            atomic: false,
+          },
+        };
+      },
+      readStatus: async () => undefined,
+      showStatus: async () => undefined,
+      cancel: async () => undefined,
+    };
+    queued.setAccount(account, signingHandler(), ["eip155:1"], queuedHandler);
+    queuedClient.emit(
+      "session_request",
+      walletCallEvent("wallet_sendCalls", 91, walletSendCallsParams()),
+    );
+    queuedClient.emit(
+      "session_request",
+      walletCallEvent("wallet_sendCalls", 92, walletSendCallsParams()),
+    );
+    await waitFor(() => executeCalls === 1);
+    assert.equal(queuedClient.responses.length, 0);
+    releaseFirst?.();
+    await waitFor(
+      () => executeCalls === 2 && queuedClient.responses.length === 2,
+    );
+
+    const withdrawnClient = new FakeWalletKitClient();
+    withdrawnClient.holdDisconnects = true;
+    withdrawnClient.session.namespaces.eip155.methods.push(
+      ...walletCallMethods,
+    );
+    const withdrawn = createTransport(withdrawnClient);
+    let cancelCalls = 0;
+    let finish: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const withdrawnHandler: WalletConnectWalletCallHandler = {
+      supportsChain: () => true,
+      executeSendCalls: async (_request, readRuntime) => {
+        assert.ok(readRuntime(topic));
+        await pending;
+        assert.equal(readRuntime(topic), undefined);
+        return { outcome: "review-rejected" };
+      },
+      readStatus: async () => undefined,
+      showStatus: async () => undefined,
+      cancel: async () => {
+        cancelCalls += 1;
+      },
+    };
+    withdrawn.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      withdrawnHandler,
+    );
+    withdrawnClient.emit(
+      "session_request",
+      walletCallEvent("wallet_sendCalls", 93, walletSendCallsParams()),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await withdrawn.withdrawAllSessionsForCurrentAccount(account.id);
+    await waitFor(() => cancelCalls === 1);
+    finish?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(withdrawnClient.responses.length, 0);
+    withdrawnClient.releaseDisconnects();
   });
 
   test("bounds exact typed-data UTF-8 bytes before journaling", async () => {

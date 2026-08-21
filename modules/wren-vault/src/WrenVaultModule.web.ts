@@ -9,6 +9,10 @@ import type {
   WrenVaultSeedAccountDerivationRequest,
   WrenVaultSeedAccountDerivationResult,
   WrenVaultStatus,
+  WrenVaultSignNextWalletCallRequest,
+  WrenVaultSignNextWalletCallResult,
+  WrenVaultWalletCallBundleReviewRequest,
+  WrenVaultWalletCallBundleReviewResult,
 } from "./WrenVault.types";
 
 // WrenVaultModule is not available on the web platform.
@@ -42,6 +46,22 @@ class WrenVaultModule extends NativeModule {
   }
 
   async lockAsync(): Promise<void> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async presentWalletCallBundleReviewAsync(
+    _request: WrenVaultWalletCallBundleReviewRequest,
+  ): Promise<WrenVaultWalletCallBundleReviewResult> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async signNextWalletCallAsync(
+    _request: WrenVaultSignNextWalletCallRequest,
+  ): Promise<WrenVaultSignNextWalletCallResult> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async cancelWalletCallSessionAsync(_sessionId: string): Promise<void> {
     throw new Error("WrenVault is unavailable on web");
   }
 }

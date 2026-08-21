@@ -52,6 +52,8 @@ export type WalletCallIntentFailureCode =
   | "invalid-authority"
   | "invalid-params"
   | "unsupported-capability"
+  | "unsupported-atomicity"
+  | "capacity"
   | "expired"
   | "invalid-clock";
 
@@ -142,7 +144,9 @@ function captureExactArray(
   candidate: unknown,
   minimumLength: number,
   maximumLength: number,
+  overflowCode: WalletCallIntentFailureCode = "invalid-params",
 ): readonly unknown[] {
+  let trustedOverflow = false;
   try {
     if (!Array.isArray(candidate)) fail("invalid-params");
     if (Object.getPrototypeOf(candidate) !== Array.prototype) {
@@ -158,7 +162,7 @@ function captureExactArray(
       lengthDescriptor.enumerable ||
       !Number.isSafeInteger(lengthDescriptor.value) ||
       lengthDescriptor.value < minimumLength ||
-      lengthDescriptor.value > maximumLength
+      lengthDescriptor.value > maximumLength + 1
     ) {
       fail("invalid-params");
     }
@@ -188,8 +192,13 @@ function captureExactArray(
       }
       snapshot.push(descriptor.value);
     }
+    if (length > maximumLength) {
+      trustedOverflow = true;
+      fail(overflowCode);
+    }
     return snapshot;
   } catch {
+    if (trustedOverflow) fail(overflowCode);
     fail("invalid-params");
   }
 }
@@ -501,7 +510,11 @@ export function createWalletCallIntent(
     REQUEST_OPTIONAL_KEYS,
     "invalid-params",
   );
-  if (request.version !== "2.0.0" || request.atomicRequired !== false) {
+  if (request.version !== "2.0.0") {
+    fail("invalid-params");
+  }
+  if (request.atomicRequired !== false) {
+    if (request.atomicRequired === true) fail("unsupported-atomicity");
     fail("invalid-params");
   }
 
@@ -538,6 +551,7 @@ export function createWalletCallIntent(
     request.calls,
     1,
     MAX_WALLET_CALL_INTENT_CALLS,
+    "capacity",
   );
   let aggregateDataBytes = 0;
   const calls = callCandidates.map((candidate) => {

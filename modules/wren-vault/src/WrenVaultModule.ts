@@ -6,6 +6,10 @@ import type {
   WrenVaultDeletionResult,
   WrenVaultContractCallSigningRequest,
   WrenVaultContractCallSigningResult,
+  WrenVaultWalletCallBundleReviewRequest,
+  WrenVaultWalletCallBundleReviewResult,
+  WrenVaultSignNextWalletCallRequest,
+  WrenVaultSignNextWalletCallResult,
   WrenVaultErc20TransferSigningRequest,
   WrenVaultErc20TransferSigningResult,
   WrenVaultEip7702RevocationSigningRequest,
@@ -36,6 +40,13 @@ declare class WrenVaultModule extends NativeModule {
   presentContractCallSigningFlowAsync(
     request: WrenVaultContractCallSigningRequest,
   ): Promise<WrenVaultContractCallSigningResult>;
+  presentWalletCallBundleReviewAsync(
+    request: WrenVaultWalletCallBundleReviewRequest,
+  ): Promise<WrenVaultWalletCallBundleReviewResult>;
+  signNextWalletCallAsync(
+    request: WrenVaultSignNextWalletCallRequest,
+  ): Promise<WrenVaultSignNextWalletCallResult>;
+  cancelWalletCallSessionAsync(sessionId: string): Promise<void>;
   presentErc20TransferSigningFlowAsync(
     request: WrenVaultErc20TransferSigningRequest,
   ): Promise<WrenVaultErc20TransferSigningResult>;

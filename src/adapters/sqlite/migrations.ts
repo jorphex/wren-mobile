@@ -26,12 +26,52 @@ import {
   type CustomErc20DefinitionRow,
 } from "./customErc20Definitions";
 import { revalidateProductState } from "../../domain/productState";
+import {
+  createWalletCallOperationRecord,
+  MAX_WALLET_CALL_RECEIPT_LOG_DATA_BYTES,
+  MAX_WALLET_CALL_RECEIPT_LOG_TOPICS,
+  MAX_WALLET_CALL_RECEIPT_LOGS,
+} from "../../domain/walletCallReceipt";
+import { MAX_WALLET_CALL_STATUS_ID_BYTES } from "../../domain/walletCallStatus";
 
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 19;
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 21;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
   readonly user_version: number;
+}
+
+interface WalletCallBundleRow {
+  readonly id: unknown;
+  readonly topic: unknown;
+  readonly account: unknown;
+  readonly chain_id: unknown;
+  readonly authority_expires_at: unknown;
+  readonly call_count: unknown;
+  readonly status: unknown;
+  readonly created_at: unknown;
+  readonly updated_at: unknown;
+  readonly expires_at: unknown;
+}
+
+interface WalletCallReceiptRow {
+  readonly receipt_index: unknown;
+  readonly status: unknown;
+  readonly block_hash: unknown;
+  readonly block_number: unknown;
+  readonly gas_used: unknown;
+  readonly transaction_hash: unknown;
+}
+
+interface WalletCallReceiptLogRow {
+  readonly log_index: unknown;
+  readonly address: unknown;
+  readonly data: unknown;
+}
+
+interface WalletCallReceiptLogTopicRow {
+  readonly topic_index: unknown;
+  readonly topic_value: unknown;
 }
 
 interface PreferenceRow {
@@ -61,6 +101,9 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
     if (currentVersion > DATABASE_VERSION) {
       throw new Error("Public database is newer than this Wren build");
+    }
+    if (currentVersion < 20) {
+      await removeEmptyFutureWalletCallArtifacts(transaction);
     }
     if (currentVersion === 0) {
       await transaction.execAsync(CREATE_PUBLIC_WALLET_SCHEMA);
@@ -148,6 +191,24 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     await rejectTransactionOperationMigrationArtifact(transaction);
     await validateTransactionOperationPersistence(transaction);
+
+    if (currentVersion < 20) {
+      await transaction.execAsync(CREATE_WALLET_CALL_OPERATION_SCHEMA);
+    } else if (currentVersion < 21) {
+      const legacyReceipts = await transaction.getFirstAsync<{
+        readonly count: number;
+      }>("SELECT count(*) AS count FROM wallet_call_receipts");
+      if (
+        !Number.isSafeInteger(legacyReceipts?.count) ||
+        (legacyReceipts?.count ?? 0) !== 0
+      ) {
+        throw new Error(
+          "Legacy wallet-call receipts cannot be upgraded without required logs",
+        );
+      }
+      await transaction.execAsync(CREATE_WALLET_CALL_RECEIPT_LOG_SCHEMA);
+    }
+    await validateWalletCallOperationPersistence(transaction);
 
     if (currentVersion < 8) {
       await rejectPreexistingCustomErc20Definitions(transaction);
@@ -754,6 +815,107 @@ const CREATE_PRE_EIP7702_TRANSACTION_OPERATION_SCHEMA =
     ",\n        'eip7702-self-revocation-type4-v1'",
     "",
   ).replaceAll("IN ('0x02', '0x04')", "= '0x02'");
+
+const CREATE_WALLET_CALL_RECEIPT_LOG_SCHEMA = `
+  CREATE UNIQUE INDEX wallet_call_bundle_sender_app_id_unique
+    ON wallet_call_bundles(topic, account, id);
+
+  CREATE TABLE wallet_call_receipt_logs (
+    topic TEXT NOT NULL,
+    account TEXT NOT NULL,
+    chain_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    receipt_index INTEGER NOT NULL CHECK (receipt_index >= 0 AND receipt_index < 4),
+    log_index INTEGER NOT NULL CHECK (log_index >= 0 AND log_index < ${MAX_WALLET_CALL_RECEIPT_LOGS}),
+    address TEXT NOT NULL CHECK (
+      length(address) = 42 AND substr(address, 1, 2) = '0x' AND
+      substr(address, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    data TEXT NOT NULL CHECK (
+      length(data) >= 2 AND length(data) <= ${MAX_WALLET_CALL_RECEIPT_LOG_DATA_BYTES * 2 + 2} AND
+      length(data) % 2 = 0 AND substr(data, 1, 2) = '0x' AND
+      substr(data, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    PRIMARY KEY (topic, account, chain_id, id, receipt_index, log_index),
+    FOREIGN KEY (topic, account, chain_id, id, receipt_index)
+      REFERENCES wallet_call_receipts(topic, account, chain_id, id, receipt_index)
+      ON DELETE CASCADE
+  ) STRICT;
+
+  CREATE TABLE wallet_call_receipt_log_topics (
+    topic TEXT NOT NULL,
+    account TEXT NOT NULL,
+    chain_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    receipt_index INTEGER NOT NULL CHECK (receipt_index >= 0 AND receipt_index < 4),
+    log_index INTEGER NOT NULL CHECK (log_index >= 0 AND log_index < ${MAX_WALLET_CALL_RECEIPT_LOGS}),
+    topic_index INTEGER NOT NULL CHECK (topic_index >= 0 AND topic_index < ${MAX_WALLET_CALL_RECEIPT_LOG_TOPICS}),
+    topic_value TEXT NOT NULL CHECK (
+      length(topic_value) = 66 AND substr(topic_value, 1, 2) = '0x' AND
+      substr(topic_value, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    PRIMARY KEY (
+      topic, account, chain_id, id, receipt_index, log_index, topic_index
+    ),
+    FOREIGN KEY (topic, account, chain_id, id, receipt_index, log_index)
+      REFERENCES wallet_call_receipt_logs(
+        topic, account, chain_id, id, receipt_index, log_index
+      ) ON DELETE CASCADE
+  ) STRICT;
+`;
+
+/** EIP-5792 durable status metadata; no calldata or unrelated RPC fields. */
+const CREATE_WALLET_CALL_OPERATION_SCHEMA = `
+  CREATE TABLE wallet_call_bundles (
+    topic TEXT NOT NULL CHECK (length(topic) = 64 AND topic NOT GLOB '*[^0-9a-f]*'),
+    account TEXT NOT NULL CHECK (length(account) = 42),
+    chain_id TEXT NOT NULL CHECK (
+      substr(chain_id, 1, 7) = 'eip155:' AND
+      length(chain_id) >= 8 AND substr(chain_id, 8) NOT GLOB '*[^0-9]*'
+    ),
+    id TEXT NOT NULL CHECK (length(id) >= 1 AND length(id) <= ${MAX_WALLET_CALL_STATUS_ID_BYTES}),
+    authority_expires_at INTEGER NOT NULL CHECK (authority_expires_at > 0),
+    call_count INTEGER NOT NULL CHECK (call_count >= 1 AND call_count <= 4),
+    status INTEGER NOT NULL CHECK (status IN (100, 200, 400, 500, 600)),
+    created_at INTEGER NOT NULL CHECK (created_at >= 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),
+    expires_at INTEGER NOT NULL CHECK (expires_at - created_at = 86400),
+    CHECK (authority_expires_at > created_at),
+    PRIMARY KEY (topic, account, chain_id, id)
+  ) STRICT;
+
+  CREATE TABLE wallet_call_bundle_operations (
+    topic TEXT NOT NULL,
+    account TEXT NOT NULL,
+    chain_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    call_index INTEGER NOT NULL CHECK (call_index >= 0 AND call_index < 4),
+    operation_id TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (topic, account, chain_id, id, call_index),
+    FOREIGN KEY (topic, account, chain_id, id)
+      REFERENCES wallet_call_bundles(topic, account, chain_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (operation_id)
+      REFERENCES transaction_operations(operation_id) ON DELETE CASCADE
+  ) STRICT;
+
+  CREATE TABLE wallet_call_receipts (
+    topic TEXT NOT NULL,
+    account TEXT NOT NULL,
+    chain_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    receipt_index INTEGER NOT NULL CHECK (receipt_index >= 0 AND receipt_index < 4),
+    status TEXT NOT NULL CHECK (status IN ('0x0', '0x1')),
+    block_hash TEXT NOT NULL CHECK (length(block_hash) = 66 AND substr(block_hash, 1, 2) = '0x' AND substr(block_hash, 3) NOT GLOB '*[^0-9a-f]*'),
+    block_number TEXT NOT NULL CHECK (length(block_number) >= 3 AND substr(block_number, 1, 2) = '0x' AND substr(block_number, 3) NOT GLOB '*[^0-9a-f]*' AND (block_number = '0x0' OR substr(block_number, 3, 1) <> '0')),
+    gas_used TEXT NOT NULL CHECK (length(gas_used) >= 3 AND substr(gas_used, 1, 2) = '0x' AND substr(gas_used, 3) NOT GLOB '*[^0-9a-f]*' AND (gas_used = '0x0' OR substr(gas_used, 3, 1) <> '0')),
+    transaction_hash TEXT NOT NULL CHECK (length(transaction_hash) = 66 AND substr(transaction_hash, 1, 2) = '0x' AND substr(transaction_hash, 3) NOT GLOB '*[^0-9a-f]*'),
+    PRIMARY KEY (topic, account, chain_id, id, receipt_index),
+    FOREIGN KEY (topic, account, chain_id, id)
+      REFERENCES wallet_call_bundles(topic, account, chain_id, id) ON DELETE CASCADE
+  ) STRICT;
+
+  ${CREATE_WALLET_CALL_RECEIPT_LOG_SCHEMA}
+`;
 
 const CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA = `
   CREATE TABLE custom_erc20_definitions (
@@ -1621,6 +1783,361 @@ async function validateTransactionOperationPersistence(
     }
     identities.add(operation.operationId);
   }
+}
+
+function walletCallTableSchema(name: string): string {
+  const start = CREATE_WALLET_CALL_OPERATION_SCHEMA.indexOf(
+    `CREATE TABLE ${name}`,
+  );
+  const end = CREATE_WALLET_CALL_OPERATION_SCHEMA.indexOf(";", start);
+  if (start < 0 || end < 0)
+    throw new Error("Wallet call schema definition is corrupt");
+  return CREATE_WALLET_CALL_OPERATION_SCHEMA.slice(start, end + 1);
+}
+
+/**
+ * Old-version fixtures must never carry wallet-call state. We tolerate only empty,
+ * empty future artifacts so interrupted developer fixtures can be rebuilt
+ * through their claimed migration path; any rows fail closed and the rebuilt
+ * v20 schema is validated normally before commit.
+ */
+async function removeEmptyFutureWalletCallArtifacts(database: SQLiteDatabase) {
+  const objects = await database.getAllAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_master WHERE name IN (
+     'wallet_call_bundles', 'wallet_call_bundle_operations', 'wallet_call_receipts'
+       , 'wallet_call_receipt_logs', 'wallet_call_receipt_log_topics'
+     )`,
+  );
+  if (objects.length === 0) return;
+  if (objects.length !== 3 && objects.length !== 5) {
+    throw new Error(
+      "Pre-v20 public database contains partial wallet-call state",
+    );
+  }
+  const hasLogTables = objects.length === 5;
+  const counts = await database.getFirstAsync<{ readonly count: number }>(`
+    SELECT (SELECT count(*) FROM wallet_call_bundles) +
+           (SELECT count(*) FROM wallet_call_bundle_operations) +
+           (SELECT count(*) FROM wallet_call_receipts)
+           ${hasLogTables ? "+ (SELECT count(*) FROM wallet_call_receipt_logs) + (SELECT count(*) FROM wallet_call_receipt_log_topics)" : ""}
+           AS count
+  `);
+  if (counts?.count !== 0)
+    throw new Error("Pre-v20 public database contains wallet-call state");
+  await database.execAsync(
+    `${
+      hasLogTables
+        ? "DROP TABLE wallet_call_receipt_log_topics; DROP TABLE wallet_call_receipt_logs;"
+        : ""
+    } DROP TABLE wallet_call_receipts; DROP TABLE wallet_call_bundle_operations; DROP TABLE wallet_call_bundles;`,
+  );
+}
+
+async function validateWalletCallOperationPersistence(
+  database: SQLiteDatabase,
+) {
+  const tables = [
+    [
+      "wallet_call_bundles",
+      [
+        ["topic", "TEXT", 1, 1],
+        ["account", "TEXT", 1, 2],
+        ["chain_id", "TEXT", 1, 3],
+        ["id", "TEXT", 1, 4],
+        ["authority_expires_at", "INTEGER", 1, 0],
+        ["call_count", "INTEGER", 1, 0],
+        ["status", "INTEGER", 1, 0],
+        ["created_at", "INTEGER", 1, 0],
+        ["updated_at", "INTEGER", 1, 0],
+        ["expires_at", "INTEGER", 1, 0],
+      ],
+    ],
+    [
+      "wallet_call_bundle_operations",
+      [
+        ["topic", "TEXT", 1, 1],
+        ["account", "TEXT", 1, 2],
+        ["chain_id", "TEXT", 1, 3],
+        ["id", "TEXT", 1, 4],
+        ["call_index", "INTEGER", 1, 5],
+        ["operation_id", "TEXT", 1, 0],
+      ],
+    ],
+    [
+      "wallet_call_receipts",
+      [
+        ["topic", "TEXT", 1, 1],
+        ["account", "TEXT", 1, 2],
+        ["chain_id", "TEXT", 1, 3],
+        ["id", "TEXT", 1, 4],
+        ["receipt_index", "INTEGER", 1, 5],
+        ["status", "TEXT", 1, 0],
+        ["block_hash", "TEXT", 1, 0],
+        ["block_number", "TEXT", 1, 0],
+        ["gas_used", "TEXT", 1, 0],
+        ["transaction_hash", "TEXT", 1, 0],
+      ],
+    ],
+    [
+      "wallet_call_receipt_logs",
+      [
+        ["topic", "TEXT", 1, 1],
+        ["account", "TEXT", 1, 2],
+        ["chain_id", "TEXT", 1, 3],
+        ["id", "TEXT", 1, 4],
+        ["receipt_index", "INTEGER", 1, 5],
+        ["log_index", "INTEGER", 1, 6],
+        ["address", "TEXT", 1, 0],
+        ["data", "TEXT", 1, 0],
+      ],
+    ],
+    [
+      "wallet_call_receipt_log_topics",
+      [
+        ["topic", "TEXT", 1, 1],
+        ["account", "TEXT", 1, 2],
+        ["chain_id", "TEXT", 1, 3],
+        ["id", "TEXT", 1, 4],
+        ["receipt_index", "INTEGER", 1, 5],
+        ["log_index", "INTEGER", 1, 6],
+        ["topic_index", "INTEGER", 1, 7],
+        ["topic_value", "TEXT", 1, 0],
+      ],
+    ],
+  ] as const;
+  for (const [name, expected] of tables) {
+    const columns = await database.getAllAsync<{
+      readonly name: string;
+      readonly type: string;
+      readonly notnull: number;
+      readonly pk: number;
+    }>(
+      `SELECT name, type, "notnull" AS "notnull", pk FROM pragma_table_info('${name}')`,
+    );
+    if (
+      columns.length !== expected.length ||
+      expected.some(([columnName, type, notnull, pk], index) => {
+        const column = columns[index];
+        return (
+          column?.name !== columnName ||
+          column.type.toUpperCase() !== type ||
+          column.notnull !== notnull ||
+          column.pk !== pk
+        );
+      }) ||
+      (await tableSql(database, name)) !==
+        normalizeOwnedTableSql(walletCallTableSchema(name))
+    )
+      throw new Error("Wallet-call persistence schema is missing or corrupt");
+    const trigger = await database.getFirstAsync<{ readonly name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = $name LIMIT 1`,
+      { $name: name },
+    );
+    if (trigger)
+      throw new Error("Wallet-call persistence triggers are not permitted");
+  }
+  const foreignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete FROM pragma_foreign_key_list('wallet_call_bundle_operations')`,
+  );
+  const operationKey = foreignKeys.filter(
+    (key) => key.table === "transaction_operations",
+  );
+  const bundleKeys = foreignKeys.filter(
+    (key) => key.table === "wallet_call_bundles",
+  );
+  if (
+    foreignKeys.length !== 5 ||
+    operationKey.length !== 1 ||
+    operationKey[0]?.from !== "operation_id" ||
+    operationKey[0]?.to !== "operation_id" ||
+    operationKey[0]?.on_delete !== "CASCADE" ||
+    bundleKeys.length !== 4 ||
+    bundleKeys.some((key) => key.on_delete !== "CASCADE")
+  )
+    throw new Error("Wallet-call operation foreign keys are corrupt");
+  const receiptKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", on_delete FROM pragma_foreign_key_list('wallet_call_receipts')`,
+  );
+  if (
+    receiptKeys.length !== 4 ||
+    receiptKeys.some(
+      (key) =>
+        key.table !== "wallet_call_bundles" || key.on_delete !== "CASCADE",
+    )
+  ) {
+    throw new Error("Wallet-call receipt foreign keys are corrupt");
+  }
+  const logKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", on_delete FROM pragma_foreign_key_list('wallet_call_receipt_logs')`,
+  );
+  const topicKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", on_delete FROM pragma_foreign_key_list('wallet_call_receipt_log_topics')`,
+  );
+  if (
+    logKeys.length !== 5 ||
+    logKeys.some(
+      (key) =>
+        key.table !== "wallet_call_receipts" || key.on_delete !== "CASCADE",
+    ) ||
+    topicKeys.length !== 6 ||
+    topicKeys.some(
+      (key) =>
+        key.table !== "wallet_call_receipt_logs" || key.on_delete !== "CASCADE",
+    )
+  ) {
+    throw new Error("Wallet-call receipt-log foreign keys are corrupt");
+  }
+  const uniqueIndexes = await database.getAllAsync<{
+    readonly name: string;
+    readonly unique: number;
+  }>("SELECT name, \"unique\" FROM pragma_index_list('wallet_call_bundles')");
+  const senderAppIdentities = await Promise.all(
+    uniqueIndexes
+      .filter((index) => index.unique === 1)
+      .map(async (index) => {
+        const columns = await database.getAllAsync<{ readonly name: string }>(
+          "SELECT name FROM pragma_index_info($index)",
+          { $index: index.name },
+        );
+        return columns.map((column) => column.name).join(",");
+      }),
+  );
+  if (!senderAppIdentities.includes("topic,account,id")) {
+    throw new Error("Wallet-call sender/app identity index is corrupt");
+  }
+  const rows = await database.getAllAsync<WalletCallBundleRow>(
+    "SELECT id, topic, account, chain_id, authority_expires_at, call_count, status, created_at, updated_at, expires_at FROM wallet_call_bundles LIMIT 257",
+  );
+  if (rows.length > 256)
+    throw new Error("Wallet-call persistence capacity is corrupt");
+  for (const row of rows) {
+    const receipts = await database.getAllAsync<WalletCallReceiptRow>(
+      `SELECT receipt_index, status, block_hash, block_number, gas_used, transaction_hash FROM wallet_call_receipts
+       WHERE topic = $topic AND account = $account AND chain_id = $chainId AND id = $id ORDER BY receipt_index ASC`,
+      {
+        $topic: row.topic as string,
+        $account: row.account as string,
+        $chainId: row.chain_id as string,
+        $id: row.id as string,
+      },
+    );
+    const decodedReceipts = [];
+    for (const [receiptIndex, receipt] of receipts.entries()) {
+      if (receipt.receipt_index !== receiptIndex)
+        throw new Error("Wallet-call receipt order is corrupt");
+      const logs = await database.getAllAsync<WalletCallReceiptLogRow>(
+        `SELECT log_index, address, data FROM wallet_call_receipt_logs
+         WHERE topic = $topic AND account = $account AND chain_id = $chainId
+           AND id = $id AND receipt_index = $receiptIndex ORDER BY log_index ASC`,
+        {
+          $topic: row.topic as string,
+          $account: row.account as string,
+          $chainId: row.chain_id as string,
+          $id: row.id as string,
+          $receiptIndex: receiptIndex,
+        },
+      );
+      if (
+        logs.length > MAX_WALLET_CALL_RECEIPT_LOGS ||
+        logs.some((log, index) => log.log_index !== index)
+      )
+        throw new Error("Wallet-call receipt-log order is corrupt");
+      const decodedLogs = [];
+      for (const [logIndex, log] of logs.entries()) {
+        const topics = await database.getAllAsync<WalletCallReceiptLogTopicRow>(
+          `SELECT topic_index, topic_value FROM wallet_call_receipt_log_topics
+             WHERE topic = $topic AND account = $account AND chain_id = $chainId
+               AND id = $id AND receipt_index = $receiptIndex AND log_index = $logIndex
+             ORDER BY topic_index ASC`,
+          {
+            $topic: row.topic as string,
+            $account: row.account as string,
+            $chainId: row.chain_id as string,
+            $id: row.id as string,
+            $receiptIndex: receiptIndex,
+            $logIndex: logIndex,
+          },
+        );
+        if (
+          topics.length > MAX_WALLET_CALL_RECEIPT_LOG_TOPICS ||
+          topics.some((topic, index) => topic.topic_index !== index)
+        )
+          throw new Error("Wallet-call receipt-log topic order is corrupt");
+        decodedLogs.push({
+          address: log.address,
+          data: log.data,
+          topics: topics.map((topic) => topic.topic_value),
+        });
+      }
+      decodedReceipts.push({
+        status: receipt.status,
+        logs: decodedLogs,
+        blockHash: receipt.block_hash,
+        blockNumber: receipt.block_number,
+        gasUsed: receipt.gas_used,
+        transactionHash: receipt.transaction_hash,
+      });
+    }
+    const record = createWalletCallOperationRecord({
+      id: row.id,
+      topic: row.topic,
+      account: row.account,
+      chainId: row.chain_id,
+      authorityExpiresAt: row.authority_expires_at,
+      callCount: row.call_count,
+      status: row.status,
+      receipts: decodedReceipts,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      expiresAt: row.expires_at,
+    });
+    const associations = await database.getAllAsync<{
+      readonly call_index: unknown;
+    }>(
+      `SELECT call_index FROM wallet_call_bundle_operations
+       WHERE topic = $topic AND account = $account AND chain_id = $chainId AND id = $id ORDER BY call_index ASC`,
+      {
+        $topic: record.topic,
+        $account: record.account,
+        $chainId: record.chainId,
+        $id: record.id,
+      },
+    );
+    // Pending bundles are admitted before per-call signing, so an interrupted
+    // batch may have a strict prefix of associations. The txop FK also
+    // deliberately cascades old terminal outbox pruning.
+    if (
+      associations.length > record.callCount ||
+      associations.some(
+        (association, index) => association.call_index !== index,
+      )
+    ) {
+      throw new Error("Wallet-call operation association is corrupt");
+    }
+  }
+  const mismatch = await database.getFirstAsync<{ readonly id: string }>(
+    `SELECT association.id FROM wallet_call_bundle_operations AS association
+     JOIN wallet_call_bundles AS bundle ON bundle.topic = association.topic AND bundle.account = association.account AND bundle.chain_id = association.chain_id AND bundle.id = association.id
+     LEFT JOIN transaction_operations AS operation ON operation.operation_id = association.operation_id
+     WHERE operation.operation_id IS NULL OR operation.chain_id != bundle.chain_id OR operation.signer_address != bundle.account
+     LIMIT 1`,
+  );
+  if (mismatch)
+    throw new Error("Wallet-call operation association authority is corrupt");
 }
 
 /** Strictly admits the only historical profile-aware outbox schema. */

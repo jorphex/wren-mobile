@@ -16,6 +16,13 @@ import {
 import type { Eip712Review } from "../../domain/eip712";
 import type { PersonalSignReview } from "../../domain/personalSign";
 import {
+  assertWalletCallSessionId,
+  verifyWalletCallBundleReviewResult,
+  type WalletCallBundleReviewRequest,
+  type SignNextWalletCallRequest,
+  type WalletCallNativeFlowPort,
+} from "../../domain/walletCallNative";
+import {
   type NativeTransferSigningRequest,
   verifyNativeTransferSigningResult,
 } from "../../domain/nativeTransferExecution";
@@ -57,7 +64,8 @@ export const nativeVault: VaultPort &
   NativeTransferSigningFlowPort &
   ContractCallSigningFlowPort &
   Erc20TransferSigningFlowPort &
-  Eip7702RevocationSigningFlowPort = Object.freeze({
+  Eip7702RevocationSigningFlowPort &
+  WalletCallNativeFlowPort = Object.freeze({
   async getStatus() {
     return validateFoundationStatus(await WrenVaultModule.getStatusAsync());
   },
@@ -199,6 +207,27 @@ export const nativeVault: VaultPort &
     return verifyEip7702RevocationSigningResult(
       request,
       await WrenVaultModule.presentEip7702RevocationSigningFlowAsync(request),
+    );
+  },
+  async reviewWalletCallBundle(request: WalletCallBundleReviewRequest) {
+    return verifyWalletCallBundleReviewResult(
+      request,
+      await WrenVaultModule.presentWalletCallBundleReviewAsync(request),
+    );
+  },
+  async signNextWalletCall(input: SignNextWalletCallRequest) {
+    assertWalletCallSessionId(input.sessionId);
+    if (!Number.isSafeInteger(input.callIndex) || input.callIndex < 0) {
+      throw new Error("Invalid wallet-call index");
+    }
+    const result = await WrenVaultModule.signNextWalletCallAsync(input);
+    return input.request.kind === "nativeTransfer"
+      ? verifyNativeTransferSigningResult(input.request, result)
+      : verifyContractCallSigningResult(input.request, result);
+  },
+  async cancelWalletCallSession(sessionId: string) {
+    await WrenVaultModule.cancelWalletCallSessionAsync(
+      assertWalletCallSessionId(sessionId),
     );
   },
 });

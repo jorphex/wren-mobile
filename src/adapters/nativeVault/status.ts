@@ -26,16 +26,20 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     typeof value.canTransferErc20 !== "boolean" ||
     !("canRevokeEip7702" in value) ||
     typeof value.canRevokeEip7702 !== "boolean" ||
+    !("canExecuteWalletCalls" in value) ||
+    typeof value.canExecuteWalletCalls !== "boolean" ||
     (value.qualificationBuild === false &&
       (value.canStoreSecrets !== false ||
         value.canSign !== false ||
         value.canTransferErc20 !== false ||
-        value.canRevokeEip7702 !== false)) ||
+        value.canRevokeEip7702 !== false ||
+        value.canExecuteWalletCalls !== false)) ||
     (value.qualificationBuild === true &&
       (value.canStoreSecrets !== true ||
         value.canSign !== true ||
         value.canTransferErc20 !== true ||
-        value.canRevokeEip7702 !== true))
+        value.canRevokeEip7702 !== true ||
+        value.canExecuteWalletCalls !== true))
   ) {
     throw new Error("Native vault returned an unsupported status");
   }
@@ -52,5 +56,6 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     canSign: value.canSign,
     canTransferErc20: value.canTransferErc20,
     canRevokeEip7702: value.canRevokeEip7702,
+    canExecuteWalletCalls: value.canExecuteWalletCalls,
   });
 }

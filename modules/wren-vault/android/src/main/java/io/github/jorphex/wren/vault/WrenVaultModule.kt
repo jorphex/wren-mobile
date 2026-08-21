@@ -15,6 +15,8 @@ class WrenVaultModule : Module() {
   private var seedChildDerivation: AndroidSeedChildDerivationController? = null
   private var signingFlow: AndroidSigningFlowLifecycle? = null
   private var authorizedVaultDeletion: AuthorizedVaultDeletion? = null
+  private val walletCallSessions = AndroidWalletCallSessionRegistry()
+  private var walletCallReview: AndroidWalletCallBundleReviewController? = null
   private val vaultSnapshots = AndroidReconciliationSnapshotStore(VaultSnapshot())
 
   override fun definition() = ModuleDefinition {
@@ -28,6 +30,8 @@ class WrenVaultModule : Module() {
     }
 
     OnActivityEntersBackground {
+      walletCallSessions.cancel()
+      walletCallReview?.interrupt(); walletCallReview = null
       secretFlow?.interruptForLifecycle()
       secretFlow = null
       seedChildDerivation?.interruptForLifecycle()
@@ -44,6 +48,8 @@ class WrenVaultModule : Module() {
     }
 
     OnDestroy {
+      walletCallSessions.cancel()
+      walletCallReview?.interrupt(); walletCallReview = null
       secretFlow?.interruptForLifecycle()
       secretFlow = null
       seedChildDerivation?.interruptForLifecycle()
@@ -69,6 +75,7 @@ class WrenVaultModule : Module() {
         "canStoreSecrets" to AndroidBuildCapabilities.secretFlowsEnabled,
         "canTransferErc20" to AndroidBuildCapabilities.erc20TransferSigningEnabled,
         "canRevokeEip7702" to AndroidBuildCapabilities.eip7702RevocationSigningEnabled,
+        "canExecuteWalletCalls" to AndroidBuildCapabilities.walletCallSigningEnabled,
         "canSign" to (
           AndroidBuildCapabilities.personalSigningEnabled &&
             AndroidBuildCapabilities.eip712V4SigningEnabled &&
@@ -80,6 +87,8 @@ class WrenVaultModule : Module() {
     }
 
     AsyncFunction("lockAsync") {
+      walletCallSessions.cancel()
+      walletCallReview?.interrupt(); walletCallReview = null
       secretFlow?.interruptForLifecycle()
       secretFlow = null
       seedChildDerivation?.interruptForLifecycle()
@@ -92,6 +101,7 @@ class WrenVaultModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("reconcileAsync") { reconciliationRequest: Map<String, Any?> ->
+      walletCallSessions.cancel()
       val reconciliationEpoch = vaultSnapshots.begin()
         ?: throw IllegalStateException("Native vault reconciliation is unavailable")
       val admitted = try {
@@ -635,6 +645,75 @@ class WrenVaultModule : Module() {
           }
         }
       }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("presentWalletCallBundleReviewAsync") {
+        request: Map<String, Any?>,
+        promise: Promise,
+      ->
+      // Independent EIP-5792 distribution gate. It is intentionally before
+      // parser, reconciliation, review, authentication, and core finalizers.
+      // A qualification-only implementation must remain behind the separate
+      // build capability and must never make this method advertised by JS.
+      if (!AndroidBuildCapabilities.walletCallSigningEnabled) {
+        promise.reject(
+          "E_WALLET_CALL_UNAVAILABLE",
+          "Wallet-call signing is not enabled in this build.",
+          null,
+        )
+      } else {
+        val activity = appContext.currentActivity as? FragmentActivity
+        val parsed = AndroidWalletCallBundleReviewParser.parse(request, System.currentTimeMillis())
+        if (activity == null || parsed == null || walletCallReview != null || signingFlow != null) {
+          promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call review is unavailable.", null)
+        } else {
+          AndroidWalletCallBundleReviewController(activity, parsed, walletCallSessions, promise) {
+            walletCallReview = null
+          }.also { walletCallReview = it; it.present() }
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("signNextWalletCallAsync") {
+        request: Map<String, Any?>,
+        promise: Promise,
+      ->
+      // This must remain before parsing the opaque session id or fresh
+      // preflight. A release build has no EIP-5792 signing authority.
+      if (!AndroidBuildCapabilities.walletCallSigningEnabled) {
+        promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is not enabled in this build.", null)
+      } else {
+        val sessionId = request["sessionId"] as? String
+        val callIndex = (request["callIndex"] as? Number)?.toInt()
+        @Suppress("UNCHECKED_CAST") val raw = request["request"] as? Map<String, Any?>
+        val active = coordinator
+        val parsed = raw?.let { AndroidContractCallRequestParser.parse(it, System.currentTimeMillis()) }
+        val native = raw?.let { AndroidNativeTransferRequestParser.parse(it, System.currentTimeMillis()) }
+        if (sessionId == null || callIndex == null || active == null || (parsed == null && native == null) || signingFlow != null) {
+          parsed?.clear(); promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.", null)
+          native?.clear()
+        } else if (parsed != null) when (val analyzed = AndroidContractCallAnalyzer.analyze(parsed)) {
+          is AndroidContractCallAnalysisResult.Failed -> { parsed.clear(); promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.", null) }
+          is AndroidContractCallAnalysisResult.Ready -> {
+            val activity = appContext.currentActivity as? FragmentActivity
+            if (activity == null) { parsed.clear(); AndroidContractCallAnalyzer.clear(analyzed.analysis); promise.resolve(mapOf("outcome" to "interrupted", "identity" to parsed.operationId)) }
+            else AndroidWalletCallSignNextController(activity, active, walletCallSessions, sessionId, callIndex, parsed, analyzed.analysis,
+              { parsed.admittedSigner() == vaultSnapshots.current().selectedSigner && parsed.selectedChainAuthority() == vaultSnapshots.current().selectedChainAuthority }, promise).start()
+          }
+        } else if (native != null) when (val analyzed = AndroidNativeTransferAnalyzer.analyze(native)) {
+          is AndroidNativeTransferAnalysisResult.Failed -> { native.clear(); promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call signing is unavailable.", null) }
+          is AndroidNativeTransferAnalysisResult.Ready -> {
+            val activity = appContext.currentActivity as? FragmentActivity
+            if (activity == null) { native.clear(); AndroidNativeTransferAnalyzer.clear(analyzed.analysis); promise.resolve(mapOf("outcome" to "interrupted", "identity" to native.operationId)) }
+            else AndroidWalletCallNativeTransferSignNextController(activity, active, walletCallSessions, sessionId, callIndex, native, analyzed.analysis,
+              { native.admittedSigner() == vaultSnapshots.current().selectedSigner && AndroidSelectedChainAuthority(native.chain.id, native.configFingerprint) == vaultSnapshots.current().selectedChainAuthority }, promise).start()
+          }
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("cancelWalletCallSessionAsync") { sessionId: String, promise: Promise ->
+      walletCallSessions.cancel(sessionId)
+      // Cancellation intentionally remains idempotent and non-authorizing.
+      promise.resolve(null)
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("presentErc20TransferSigningFlowAsync") {
         request: Map<String, Any?>,

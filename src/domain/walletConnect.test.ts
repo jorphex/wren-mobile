@@ -8,6 +8,7 @@ import {
   PERSONAL_SIGN_METHOD,
   SessionAdmissionError,
   supportedSessionMethods,
+  WALLET_CALL_SESSION_METHODS,
   type IncomingSessionRequest,
   type SessionAdmissionContext,
   type SessionGrant,
@@ -94,6 +95,17 @@ describe("WalletConnect request admission", () => {
     ]) {
       assert.equal(advertised.includes(method as never), false, method);
     }
+    assert.deepEqual(supportedSessionMethods(signer, true, true, true), [
+      "eth_accounts",
+      "eth_requestAccounts",
+      PERSONAL_SIGN_METHOD,
+      EIP712_V4_METHOD,
+      ...WALLET_CALL_SESSION_METHODS,
+    ]);
+    assert.deepEqual(supportedSessionMethods(watchAccount, true, true, true), [
+      "eth_accounts",
+      "eth_requestAccounts",
+    ]);
   });
 
   test("derives approved chains from CAIP-10 accounts", () => {

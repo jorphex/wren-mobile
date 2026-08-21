@@ -15,6 +15,7 @@ const VALID_STATUS = Object.freeze({
   canSign: false,
   canTransferErc20: false,
   canRevokeEip7702: false,
+  canExecuteWalletCalls: false,
 });
 
 describe("native vault status admission", () => {
@@ -51,6 +52,7 @@ describe("native vault status admission", () => {
         canSign: true,
         canTransferErc20: true,
         canRevokeEip7702: true,
+        canExecuteWalletCalls: true,
       }),
       {
         ...VALID_STATUS,
@@ -59,6 +61,7 @@ describe("native vault status admission", () => {
         canSign: true,
         canTransferErc20: true,
         canRevokeEip7702: true,
+        canExecuteWalletCalls: true,
       },
     );
     assert.throws(
@@ -74,6 +77,7 @@ describe("native vault status admission", () => {
           canSign: true,
           canTransferErc20: false,
           canRevokeEip7702: true,
+          canExecuteWalletCalls: true,
         }),
       /unsupported status/,
     );
@@ -86,6 +90,7 @@ describe("native vault status admission", () => {
           canSign: true,
           canTransferErc20: true,
           canRevokeEip7702: true,
+          canExecuteWalletCalls: true,
         }),
       /unsupported status/,
     );

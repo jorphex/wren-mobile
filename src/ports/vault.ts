@@ -30,6 +30,7 @@ export interface VaultStatus {
   readonly canSign: boolean;
   readonly canTransferErc20: boolean;
   readonly canRevokeEip7702: boolean;
+  readonly canExecuteWalletCalls: boolean;
 }
 
 export interface VaultPort {

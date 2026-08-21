@@ -35,6 +35,7 @@ function nativeAuthority() {
         canSign: false as const,
         canTransferErc20: false as const,
         canRevokeEip7702: false as const,
+        canExecuteWalletCalls: false as const,
       };
     },
   });

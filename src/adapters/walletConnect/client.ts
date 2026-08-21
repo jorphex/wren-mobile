@@ -28,6 +28,8 @@ import {
   EIP712_V4_METHOD,
   PERSONAL_SIGN_METHOD,
   supportedSessionMethods,
+  WALLET_CALL_SESSION_METHODS,
+  WALLET_SEND_CALLS_METHOD,
   type IncomingSessionRequest,
   type SupportedSessionMethod,
 } from "../../domain/walletConnect";
@@ -35,6 +37,13 @@ import {
   resolveWalletConnectRequest,
   type WalletConnectRequestRuntime,
 } from "../../application/walletConnectRequests";
+import {
+  resolveWalletCallTransportRequest,
+  snapshotWalletCallTransportRequestResult,
+  type WalletCallTransportDependencies,
+  type WalletCallTransportRequest,
+} from "../../application/walletCallWalletConnect";
+import type { WalletCallExecutionRuntime } from "../../application/walletCallExecution";
 import type {
   NativeEip712V4SignResult,
   NativePersonalSignResult,
@@ -104,6 +113,21 @@ export interface WalletConnectSigningHandler {
     account: SecretAccount,
     review: Eip712Review,
   ): Promise<NativeEip712V4SignResult>;
+  cancel(): Promise<void>;
+}
+
+/** Qualified EIP-5792 execution and status boundary supplied by composition. */
+export interface WalletConnectWalletCallHandler extends Pick<
+  WalletCallTransportDependencies,
+  "readStatus" | "showStatus"
+> {
+  /** True only when native bundle review can faithfully present this chain. */
+  supportsChain(chainId: string): boolean;
+  executeSendCalls(
+    request: Parameters<WalletCallTransportDependencies["executeSendCalls"]>[0],
+    readRuntime: (topic: string) => WalletCallExecutionRuntime | undefined,
+  ): ReturnType<WalletCallTransportDependencies["executeSendCalls"]>;
+  /** Cancels any process-local native wallet-call review/session. */
   cancel(): Promise<void>;
 }
 
@@ -182,12 +206,15 @@ function normalizeSupportedChains(chains: readonly string[]) {
 function supportedNamespaces(
   account: Account,
   canSign: boolean,
+  canWalletCalls: boolean,
   supportedChains: readonly string[],
 ) {
   return {
     eip155: {
       chains: [...supportedChains],
-      methods: [...supportedSessionMethods(account, canSign)],
+      methods: [
+        ...supportedSessionMethods(account, canSign, false, canWalletCalls),
+      ],
       events: [...SUPPORTED_EVENTS],
       accounts: supportedChains.map((chain) => `${chain}:${account.address}`),
     },
@@ -198,6 +225,7 @@ function canApproveProposal(
   proposal: WalletKitTypes.SessionProposal["params"],
   account: Account,
   canSign: boolean,
+  canWalletCalls: boolean,
   supportedChains: readonly string[],
 ) {
   try {
@@ -206,6 +234,7 @@ function canApproveProposal(
       supportedNamespaces: supportedNamespaces(
         account,
         canSign,
+        canWalletCalls,
         supportedChains,
       ),
     });
@@ -219,6 +248,7 @@ function inspectProposal(
   event: WalletKitTypes.SessionProposal,
   account?: Account,
   canSign = false,
+  canWalletCalls = false,
   supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
 ): WalletConnectProposalView {
   const proposal = event.params;
@@ -253,7 +283,13 @@ function inspectProposal(
         : "UNKNOWN",
     flaggedAsScam: event.verifyContext.verified.isScam === true,
     compatibleWithCurrentCapabilities: account
-      ? canApproveProposal(proposal, account, canSign, supportedChains)
+      ? canApproveProposal(
+          proposal,
+          account,
+          canSign,
+          canWalletCalls,
+          supportedChains,
+        )
       : false,
   });
 }
@@ -301,6 +337,7 @@ export class WalletConnectTransport {
   private accountConfigured = false;
   private supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS;
   private signingHandler: WalletConnectSigningHandler | undefined;
+  private walletCallHandler: WalletConnectWalletCallHandler | undefined;
   private signingQueue: Promise<void> = Promise.resolve();
   private restoredRequestsQueued = false;
   private readonly deferredRequests = new Map<
@@ -339,6 +376,7 @@ export class WalletConnectTransport {
           event,
           this.account,
           this.canSign(),
+          this.canWalletCalls(),
           this.supportedChains,
         ),
       });
@@ -422,18 +460,32 @@ export class WalletConnectTransport {
     account: Account | undefined,
     signingHandler?: WalletConnectSigningHandler,
     supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
+    walletCallHandler?: WalletConnectWalletCallHandler,
   ) {
     const nextSupportedChains = normalizeSupportedChains(supportedChains);
     const signerChanged = !sameSigningAccount(this.account, account);
-    const handlerChanged = this.signingHandler !== signingHandler;
+    const nextSigningHandler =
+      account?.type !== "watch" ? signingHandler : undefined;
+    const nextWalletCallHandler = nextSigningHandler
+      ? walletCallHandler
+      : undefined;
+    const handlerChanged = this.signingHandler !== nextSigningHandler;
+    const walletCallHandlerChanged =
+      this.walletCallHandler !== nextWalletCallHandler;
     const shouldRevokeSessions =
-      this.accountConfigured && (signerChanged || handlerChanged);
+      this.accountConfigured &&
+      (signerChanged || handlerChanged || walletCallHandlerChanged);
     this.accountConfigured = true;
     this.account = account;
     this.supportedChains = nextSupportedChains;
-    this.signingHandler =
-      account?.type !== "watch" ? signingHandler : undefined;
-    if (signerChanged || handlerChanged || !this.signingHandler) {
+    this.signingHandler = nextSigningHandler;
+    this.walletCallHandler = nextWalletCallHandler;
+    if (
+      signerChanged ||
+      handlerChanged ||
+      walletCallHandlerChanged ||
+      !this.signingHandler
+    ) {
       this.cancelActiveSigning();
     }
     const activeSessions = this.client.getActiveSessions();
@@ -448,6 +500,7 @@ export class WalletConnectTransport {
                 session,
                 account,
                 this.canSign(),
+                this.canWalletCalls(),
                 this.supportedChains,
               ),
           )
@@ -504,6 +557,7 @@ export class WalletConnectTransport {
           },
           account,
           this.canSign(),
+          this.canWalletCalls(),
           this.supportedChains,
         ),
       });
@@ -536,6 +590,7 @@ export class WalletConnectTransport {
       supportedNamespaces: supportedNamespaces(
         account,
         this.canSign(),
+        this.canWalletCalls(),
         this.supportedChains,
       ),
     });
@@ -598,6 +653,7 @@ export class WalletConnectTransport {
     this.fenceTopics(topics);
     this.account = undefined;
     this.signingHandler = undefined;
+    this.walletCallHandler = undefined;
 
     await this.serializeWithdrawal(() => this.prepareTopicRevocations(topics));
     for (const topic of topics) this.scheduleRemoteDisconnect(topic);
@@ -666,7 +722,11 @@ export class WalletConnectTransport {
       return;
     }
     const method = readRequestMethod(event);
-    if (method === PERSONAL_SIGN_METHOD || method === EIP712_V4_METHOD) {
+    if (
+      method === PERSONAL_SIGN_METHOD ||
+      method === EIP712_V4_METHOD ||
+      method === WALLET_SEND_CALLS_METHOD
+    ) {
       const run = this.signingQueue.then(() => this.handleRequest(event));
       this.signingQueue = run.catch(() => undefined);
     } else {
@@ -678,7 +738,32 @@ export class WalletConnectTransport {
     const responseTarget = requestResponseTarget(event);
     if (!responseTarget || this.revokedTopics.has(responseTarget.topic)) return;
     const now = Math.floor(Date.now() / 1000);
-    const snapshot = requestJournalSnapshot(event, now);
+    const method = readRequestMethod(event);
+    const isWalletCall = WALLET_CALL_SESSION_METHODS.some(
+      (candidate) => candidate === method,
+    );
+    const walletCallSnapshotResult = isWalletCall
+      ? this.snapshotWalletCallRequest(event, now)
+      : undefined;
+    if (walletCallSnapshotResult?.outcome === "error") {
+      await this.respond(
+        responseTarget.topic,
+        formatJsonRpcError(responseTarget.id, {
+          code: walletCallSnapshotResult.code,
+          message: walletCallSnapshotResult.message,
+        }),
+      );
+      return;
+    }
+    const walletCallSnapshot = walletCallSnapshotResult?.snapshot;
+    const legacySnapshot = isWalletCall
+      ? undefined
+      : requestJournalSnapshot(event, now);
+    const snapshot = walletCallSnapshot
+      ? Object.freeze({ kind: "wallet-call" as const, ...walletCallSnapshot })
+      : legacySnapshot
+        ? Object.freeze({ kind: "legacy" as const, ...legacySnapshot })
+        : undefined;
     if (!snapshot) {
       await this.respond(
         responseTarget.topic,
@@ -727,13 +812,23 @@ export class WalletConnectTransport {
         return;
       }
 
-      const resolution = await resolveWalletConnectRequest(request, {
-        nowSeconds: () => Math.floor(Date.now() / 1_000),
-        readRuntime: (topic) => this.readRequestRuntime(topic),
-        personalSign: (account, review) =>
-          this.runPersonalSign(account, review),
-        eip712V4: (account, review) => this.runEip712V4(account, review),
-      });
+      const resolution =
+        snapshot.kind === "wallet-call"
+          ? await this.resolveWalletCallRequest(
+              identity,
+              request as WalletCallTransportRequest,
+            )
+          : await resolveWalletConnectRequest(
+              request as IncomingSessionRequest,
+              {
+                nowSeconds: () => Math.floor(Date.now() / 1_000),
+                readRuntime: (topic) => this.readRequestRuntime(topic),
+                personalSign: (account, review) =>
+                  this.runPersonalSign(account, review),
+                eip712V4: (account, review) =>
+                  this.runEip712V4(account, review),
+              },
+            );
       const response =
         resolution.outcome === "result"
           ? formatJsonRpcResult(identity.id, resolution.value)
@@ -755,6 +850,133 @@ export class WalletConnectTransport {
 
   private canSign() {
     return this.account?.type !== "watch" && this.signingHandler !== undefined;
+  }
+
+  private canWalletCalls() {
+    return (
+      this.canSign() &&
+      this.walletCallHandler !== undefined &&
+      this.supportedChains.every((chainId) =>
+        this.walletCallHandler?.supportsChain(chainId),
+      )
+    );
+  }
+
+  private snapshotWalletCallRequest(
+    event: WalletKitTypes.SessionRequest,
+    nowSeconds: number,
+  ) {
+    const envelope = event as unknown as {
+      readonly topic?: unknown;
+      readonly id?: unknown;
+      readonly params?: unknown;
+    };
+    if (!isRecord(envelope.params) || !isRecord(envelope.params.request)) {
+      return Object.freeze({
+        outcome: "error" as const,
+        code: -32602 as const,
+        message: "Invalid wallet-call envelope.",
+      });
+    }
+    const chainId = envelope.params.chainId;
+    const request = envelope.params.request;
+    const expiresAt = request.expiryTimestamp;
+    if (
+      typeof envelope.topic !== "string" ||
+      typeof envelope.id !== "number" ||
+      typeof chainId !== "string" ||
+      typeof request.method !== "string" ||
+      typeof expiresAt !== "number" ||
+      !Number.isSafeInteger(expiresAt)
+    ) {
+      return Object.freeze({
+        outcome: "error" as const,
+        code: -32602 as const,
+        message: "Invalid wallet-call envelope.",
+      });
+    }
+    const runtime = this.readWalletCallRuntime(envelope.topic);
+    if (!runtime)
+      return Object.freeze({
+        outcome: "error" as const,
+        code: 4100 as const,
+        message: "Request authority is unavailable.",
+      });
+    return snapshotWalletCallTransportRequestResult(
+      {
+        topic: envelope.topic,
+        id: envelope.id,
+        chainId,
+        method: request.method,
+        params: request.params,
+        expiresAt,
+      },
+      runtime,
+      nowSeconds,
+    );
+  }
+
+  private readWalletCallRuntime(
+    topic: string,
+  ): WalletCallExecutionRuntime | undefined {
+    const session = this.client.getActiveSessions()[topic];
+    const account = this.account;
+    if (
+      !session ||
+      !account ||
+      account.type === "watch" ||
+      this.revokedTopics.has(topic) ||
+      !this.canWalletCalls()
+    ) {
+      return;
+    }
+    const metadata = session.peer.metadata;
+    const label = safeMetadataText(metadata.name, 120).trim() || "Unknown app";
+    const url = safeMetadataText(metadata.url, 512).trim();
+    return Object.freeze({
+      grant: createSessionGrant(
+        session.topic,
+        session.expiry,
+        session.namespaces,
+      ),
+      account,
+      requester: Object.freeze({ label, url: url || null }),
+    });
+  }
+
+  private async resolveWalletCallRequest(
+    identity: WalletConnectRequestIdentity,
+    request: WalletCallTransportRequest,
+  ) {
+    const handler = this.walletCallHandler;
+    if (
+      !handler ||
+      !this.canWalletCalls() ||
+      !this.readWalletCallRuntime(identity.topic)
+    ) {
+      return Object.freeze({
+        outcome: "error" as const,
+        code: 4100 as const,
+        message: "Wallet-call authority is unavailable.",
+      });
+    }
+    const dependencies: WalletCallTransportDependencies = {
+      executeSendCalls: (execution) =>
+        handler.executeSendCalls(execution, (topic) =>
+          this.readWalletCallRuntime(topic),
+        ),
+      readStatus: (scope, id) => handler.readStatus(scope, id),
+      showStatus: (status) => handler.showStatus(status),
+    };
+    const operation = () =>
+      resolveWalletCallTransportRequest(request, dependencies);
+    if (request.kind !== "send") return operation();
+    return this.runSigningReview(
+      `${identity.topic}:${identity.id}`,
+      identity.expiresAt,
+      handler,
+      operation,
+    );
   }
 
   private readRequestRuntime(
@@ -813,7 +1035,7 @@ export class WalletConnectTransport {
   private async runSigningReview<Result>(
     identity: string,
     expiresAt: number,
-    handler: WalletConnectSigningHandler,
+    handler: Pick<WalletConnectSigningHandler, "cancel">,
     operation: () => Promise<Result>,
   ): Promise<Result> {
     const delay = Math.max(0, expiresAt * 1_000 - Date.now());
@@ -1355,6 +1577,7 @@ function sessionMatchesCapabilities(
   session: ReturnType<Client["getActiveSessions"]>[string],
   account: Account,
   canSign: boolean,
+  canWalletCalls: boolean,
   supportedChains: readonly string[],
 ) {
   if (
@@ -1363,7 +1586,9 @@ function sessionMatchesCapabilities(
   ) {
     return false;
   }
-  const allowedMethods = new Set(supportedSessionMethods(account, canSign));
+  const allowedMethods = new Set(
+    supportedSessionMethods(account, canSign, false, canWalletCalls),
+  );
   const expectedAddress = account.address.toLowerCase();
   let accountCount = 0;
 

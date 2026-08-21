@@ -249,7 +249,7 @@ describe("wallet-call intent", () => {
     assert.equal(result.calls.length, 4);
 
     expectFailure("invalid-params", authority(), [request({ calls: [] })]);
-    expectFailure("invalid-params", authority(), [
+    expectFailure("capacity", authority(), [
       request({
         calls: Array.from({ length: 5 }, () => ({ to: target })),
       }),
