@@ -151,9 +151,11 @@ remain local transport identifiers and are never rendered.
 
 Receive is a wallet-owned presentation surface, not payment authority. It always presents the full
 checksummed address first and permits direct copy. When the selected EVM network is valid, it may
-also render and share exactly `ethereum:<checksummed-address>@<decimal-chain-id>` as an EIP-681 URI.
-There are no amount, token, function, or query fields. URI construction failure degrades only the QR
-and URI controls; the independently validated address remains available.
+also render and share `ethereum:<checksummed-address>@<decimal-chain-id>`. An optional user-entered
+native amount is parsed without floating-point arithmetic and adds only
+`?value=<canonical-base-unit-integer>`. There are no token, function, memo, expiry, or arbitrary
+query fields. URI construction failure degrades only the QR and URI controls; the independently
+validated address remains available.
 
 Send reuses the camera lifecycle shell but not the WalletConnect parser. Recipient scanning accepts
 only a bounded bare EVM address or an address-only `ethereum:<address>@<chain-id>` URI. Amounts,
@@ -196,8 +198,10 @@ Schema v16 adds presentation-only balance privacy: one app-wide visible/hidden p
 most 500 exact selected-account, chain, and ERC-20 hide scopes. Until that preference is validated,
 account-derived values stay masked. Native assets cannot be hidden; hidden ERC-20s remain
 recoverable from Manage Tokens even after a custom definition is removed. Removing a custom token
-purges only its exact cached balance and price observations. Privacy and hide state never alter
-on-chain assets, balance evidence, transaction admission, or signing authority.
+purges only its exact cached balance and price observations. Wallet, Assets, Send, and Activity
+list/detail consume the same global preference and default to masked while it is unresolved.
+Privacy and hide state never alter on-chain assets, balance evidence, transaction admission, or
+signing authority.
 
 Wallet may separately request DefiLlama's fixed built-in native identifier plus exact locally
 admitted token identifiers for current and 24-hour historical USD observations. Only ERC-20s with a
@@ -306,8 +310,11 @@ entries with concurrency three, and withdraws retained network evidence when hid
 reviews are explicit local “not sent” events; nonfinal monitoring stops after 30 days without
 changing the durable outbox. Explicit row actions are a separate command path: a signed row can
 submit its saved bytes, while an uncertain row must check its exact hash before a confirmed retry
-of the identical bytes. Schema v9 supports recent outgoing operations, not imported, incoming, or
-comprehensive wallet history.
+of the identical bytes. Schema v23 adds local exact-field search, kind/status/network filters, and
+archive markers. Explicit clear removes only settled unassociated local records whose timestamp
+still matches, also clears hashed target memory and opted-in recent-recipient presentation, and
+skips WalletConnect/Earn-owned or changed rows. Schema v9 still represents recent outgoing
+operations, not imported, incoming, or comprehensive wallet history.
 
 Each retained timeline row may open a strictly read-only local detail route. The route parameter is
 identity only: the application rereads and revalidates the exact operation, reconstructs bounded
@@ -323,9 +330,11 @@ finality claim. Recovery actions remain exclusively on the Activity timeline.
 Schema v17 adds one default-off local transaction-notification preference plus at most 1,000 exact
 operation/hash/terminal-status delivery reservations. Enabling it explicitly requests OS alert
 permission. While the application process can still run in the background, a separate bounded
-observer may use configured RPCs to admit only fresh, recorded, non-reorged confirmed or failed
+observer may use configured RPCs to admit only defensible confirmed, failed, reorged, 24-hour
+pending, or 30-day monitoring-stopped
 Activity evidence whose durable recorded submission timestamp is at or after the latest opt-in
-timestamp. It reserves before scheduling generic local copy and deep-links only to Activity. There
+timestamp. It reserves before scheduling generic local copy and deep-links through a validated exact
+operation route. Lifecycle is rechecked before reservation and again before posting. There
 is no remote push service, background execution guarantee, address or amount in OS
 content, foreground alert, sound, badge, or signing/broadcast authority. Revoked OS permission
 prevents the background observer from starting.
@@ -348,16 +357,18 @@ corruption checks, retains them while a chain is disabled, and cascades them onl
 is deleted. Add-token review observes standard metadata without sending an account, labels it
 local-unverified, and admits only its retained single-use capability. Management includes disabled
 network records so stale tokens remain removable. Separately, a generated revisioned Wren catalog
-contains 25 explicitly allowlisted Ethereum candidates derived from one commit-pinned, license- and
-SHA-256-verified normalized Uniswap token-list artifact. Runtime policy permits at most 25 entries
-per chain, 120 total, and six chains, although only Ethereum Mainnet is currently admitted because
-it is the only chain with an independently code-hash-pinned Multicall3 deployment. One configured-RPC
+contains 67 explicitly allowlisted candidates across Ethereum, Optimism, Polygon, Base, and
+Arbitrum, derived from commit-pinned, license- and SHA-256-verified normalized Uniswap token-list
+artifacts. Runtime policy permits at most 25 entries per chain, 120 total, and six chains; each
+admitted chain has an independently code-hash-pinned Multicall3 deployment. One configured-RPC
 read session checks that runtime code, one canonical anchor, and sequential batches of at most 24
 calls under 48 KiB calldata, 64 KiB response, and a 30-second deadline. The portfolio reads at most
 32 token candidates per chain, prioritizes custom definitions, retains unqueried custom rows as
 unavailable, and displays catalog entries only after an exact nonzero `balanceOf` result. This is
 bounded catalog discovery, not arbitrary-token discovery: there is no indexer, transfer-log scan,
-remote inventory, runtime catalog update, artwork fetch, or background scan. Wallet may quote only
+remote inventory, runtime catalog update, artwork fetch, or background scan. Exact contract
+identities may select bundled, provenance-reviewed local SVG artwork; identities without admitted
+artwork use a deterministic local mark and never a symbol or remote URI. Wallet may quote only
 the resulting proven-nonzero inventory through the account-free DefiLlama boundary; quote evidence
 never promotes a token into inventory.
 
@@ -502,6 +513,7 @@ retried; SQLite/native restart tests prove that interruption cannot restore sign
 | Balance privacy and ERC-20 hide preferences           | SQLite                     | Presentation only; exact bounded public scopes      |
 | Signed transaction outbox                             | SQLite                     | Profile-bound public bytes; persist before submit   |
 | Submitted outbound-target memory                      | SQLite                     | Domain-separated address hashes only; risk context  |
+| Activity archives, local recents, cover preference    | SQLite                     | Public presentation state; strict bounded schemas   |
 
 SQLite schema v6 includes a public admitted-vault registry linked to seed/private-key account
 metadata. Admission is one exclusive transaction after native commit; reads revalidate address,
@@ -560,6 +572,29 @@ may retain that exact timestamp or explicitly remove it, but cannot backdate or 
 address stays immutable. UI copy always identifies labels as local and states that Wren does not
 verify the address; Send continues to revalidate the exact full address and contact revision as its
 only contact authority.
+
+Schema v23 adds no broader contact authority. Search is an in-memory bounded projection over the
+validated book. Wren contact archives are strict version-1 JSON capped at one MiB and 1,000 entries;
+import validates the complete file before an all-or-nothing confirmed merge, and export discloses
+that addresses, labels, and notes are plaintext before creating a short-lived cache file. Archives
+never transfer local IDs, timestamps, or outside-Wren attestations.
+
+The same schema stores a default-off recent-recipient preference and at most 50 confirmed native or
+ERC-20 recipients globally, scoped by selected local account and chain, retained for at most 365
+days. The shared Activity observer writes only after a fresh successful receipt for a submission
+made after opt-in. WalletConnect, contract, Earn, incoming, failed, and pre-opt-in activity cannot
+enter this picker. Disabling or explicitly clearing local Activity removes the plaintext recents.
+
+Schema v23 also stores a default-off presentation-cover preference. Once enabled through device
+authentication, the capture guard is mounted before lifecycle loss, native authority is locked on
+inactive/background, and an opaque accessibility-modal cover remains until a fresh device
+authentication succeeds in the foreground. This is defense-in-depth presentation privacy, not
+secret-vault authentication or a guarantee that every platform screenshot is impossible.
+
+Diagnostics are constructed from a deliberately narrow input: app/runtime version, schema health,
+capability states, notification setting, chain IDs, enabled/source state, and endpoint counts. The
+copyable text excludes addresses, balances, contacts, transaction IDs/hashes, RPC URLs or
+fingerprints, remote errors, secrets, and WalletConnect topics.
 
 Admitted seed vaults are backup-pending unless native storage contains a strict vault-ID-bound
 verification marker. Reconciliation exposes only the sorted pending IDs; JavaScript cannot write

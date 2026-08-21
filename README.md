@@ -28,14 +28,17 @@ See [Architecture](docs/ARCHITECTURE.md), [Desktop parity](docs/DESKTOP_PARITY.m
 
 The current milestone includes Wallet, Activity, and Control destinations; production read-only
 Assets and Earn routes; validated network/RPC editing, exact-authority balance and price caches,
-reviewed Ethereum token discovery, ENS-assisted contacts/watch accounts, and contact persistence; and
+reviewed token discovery on five code-pinned EVM networks, ENS-assisted contacts/watch accounts, and
+searchable contact persistence with strict Wren JSON import/export; and
 production-plumbed transaction recovery. Watch-account details expose local labels, removal,
 full-address copy, and explicit read-only limits. Settings now contains persisted balance privacy,
-view-only diagnostics, About, and default-off best-effort local terminal-transaction alerts; there
-is no remote push service or background delivery guarantee. Send can rebuild native-transfer preflight, enter native
+an optional authenticated presentation cover, sanitized copyable diagnostics, About, opt-in
+confirmed-recipient suggestions, and default-off best-effort local transaction alerts; there is no
+remote push service or background delivery guarantee. Send can rebuild native-transfer preflight, enter native
 review, persist exact signed bytes, and make one bounded submission attempt. Activity can submit a
 saved signed transaction or check and explicitly retry identical uncertain bytes without signing
-again. Its complete bounded outgoing timeline includes exact metadata-free ERC-20 transfer facts,
+again. Its bounded outgoing timeline includes search, local filters, archive/clear controls, global
+value masking, and exact metadata-free ERC-20 transfer facts,
 and each retained row opens a local-only read-only transaction detail without arbitrary input,
 simulation, explorer, deployment, or verification capability. Account and vault detail routes
 separately remove one eligible seed child or resume an
@@ -54,7 +57,8 @@ The fixed Ethereum-mainnet Earn catalog also has a complete dormant qualificatio
 configured-RPC preflight, platform review, atomic workflow/outbox association, one-shot submission,
 and receipt-only crash recovery. Its independent JavaScript and native gates remain literal false,
 and no product route exposes an action control.
-Send also accepts strict address-only QR input, resolves ENS through enabled configured Ethereum
+Receive optionally encodes an exact native-asset amount as base units in its address-and-chain QR
+without adding token, function, memo, or invoice authority. Send accepts strict address-only QR input, resolves ENS through enabled configured Ethereum
 mainnet RPC with fresh same-address checks, and derives a short-lived native Max from conservative
 fee evidence. The exact ERC-20 transfer profile, Rust/FFI analyzer, and durable outbox discriminator
 are joined by exact native review/signing and one-shot recovery-aware submission in qualification
@@ -73,6 +77,18 @@ device-backed wrapping design are qualified.
 3. Set `EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID` to a 32-character Reown project ID when testing
    WalletConnect. It is a public client identifier, not a wallet secret.
 4. Run `npm run android` or `npm run ios` to build a development client with the local vault module.
+
+`scripts/build-qualification-apk.sh` is the only supported Android qualification artifact path. It
+uses a separate package, label, and deep-link scheme; restricts the APK to the two Rust-core ABIs;
+requires an explicit non-debug signing identity; and verifies certificate, permissions, ABIs, and
+artifact hashes. That local artifact is conspicuously test-only and is not a distribution release.
+Create its stable repository-external signing identity once with
+`WREN_QUALIFICATION_SIGNING_DIR=/absolute/private/path scripts/create-qualification-signing-key.sh`,
+record the printed certificate SHA-256 in an independently protected build secret, then pass both
+`WREN_QUALIFICATION_SIGNING_DIR` and `WREN_QUALIFICATION_CERTIFICATE_SHA256` to
+`scripts/build-qualification-apk.sh`. Preserve the signing directory to authenticate updates;
+neither its keystore, passwords, nor the independent fingerprint trust record belong in source
+control.
 
 Native Android builds require JDK 17 or newer and the pinned NDK `27.1.12297006`. Gradle builds the
 locked Rust core for `arm64-v8a` and `x86_64` before packaging the local vault module. Native iOS
