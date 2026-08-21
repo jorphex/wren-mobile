@@ -13,6 +13,7 @@ export interface WrenVaultStatus {
   readonly qualificationBuild: boolean;
   readonly canStoreSecrets: boolean;
   readonly canSign: boolean;
+  readonly canTransferErc20: boolean;
 }
 
 export type WrenVaultSecretFlowRequest =

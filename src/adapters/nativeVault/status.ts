@@ -22,10 +22,16 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     typeof value.canStoreSecrets !== "boolean" ||
     !("canSign" in value) ||
     typeof value.canSign !== "boolean" ||
+    !("canTransferErc20" in value) ||
+    typeof value.canTransferErc20 !== "boolean" ||
     (value.qualificationBuild === false &&
-      (value.canStoreSecrets !== false || value.canSign !== false)) ||
+      (value.canStoreSecrets !== false ||
+        value.canSign !== false ||
+        value.canTransferErc20 !== false)) ||
     (value.qualificationBuild === true &&
-      (value.canStoreSecrets !== true || value.canSign !== true))
+      (value.canStoreSecrets !== true ||
+        value.canSign !== true ||
+        value.canTransferErc20 !== true))
   ) {
     throw new Error("Native vault returned an unsupported status");
   }
@@ -40,5 +46,6 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     qualificationBuild: value.qualificationBuild,
     canStoreSecrets: value.canStoreSecrets,
     canSign: value.canSign,
+    canTransferErc20: value.canTransferErc20,
   });
 }

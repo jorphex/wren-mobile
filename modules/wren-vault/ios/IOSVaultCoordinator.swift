@@ -93,6 +93,14 @@ enum IOSVaultNativeTransferOperationResult {
   case failed(IOSNativeCoreFailure)
 }
 
+enum IOSVaultErc20TransferOperationResult {
+  case signed(raw: Data, hash: Data, signer: Data)
+  case expired
+  case reviewRequired
+  case accountMismatch
+  case failed(IOSNativeCoreFailure)
+}
+
 enum IOSVaultContractCallOperationResult {
   case signed(Data)
   case expired
@@ -431,6 +439,41 @@ final class IOSVaultCoordinator: @unchecked Sendable {
           // overwrite only, not a deterministic wipe guarantee.
           raw.resetBytes(in: 0..<raw.count)
           raw.removeAll(keepingCapacity: false)
+        }
+      }
+    )
+  }
+
+  func erc20TransferSign(
+    vaultId: String,
+    authenticationReason: String,
+    path: Data,
+    request: IOSErc20TransferReviewRequest,
+    reviewedFacts: IOSErc20TransferReviewFacts,
+    preOpenValidation: @escaping () -> Bool,
+    willAuthenticate: @escaping () -> Void,
+    didAuthenticate: @escaping () -> Void,
+    finalValidation: @escaping () -> Bool
+  ) -> IOSVaultOpenResult<IOSVaultErc20TransferOperationResult> {
+    open(
+      vaultId: vaultId,
+      authenticationReason: authenticationReason,
+      preOpenResult: {
+        let nowMs = Self.nowMilliseconds
+        if nowMs >= request.expiresAtMs { return .expired }
+        return preOpenValidation() ? nil : .reviewRequired
+      },
+      willAuthenticate: willAuthenticate,
+      didAuthenticate: didAuthenticate,
+      operation: { plaintext in
+        self.erc20TransferSign(
+          plaintext: plaintext, path: path, request: request,
+          reviewedFacts: reviewedFacts, finalValidation: finalValidation
+        )
+      },
+      discard: { result in
+        if case .signed(var raw, var hash, var signer) = result {
+          raw.resetBytes(in: 0..<raw.count); hash.resetBytes(in: 0..<hash.count); signer.resetBytes(in: 0..<signer.count)
         }
       }
     )
@@ -1052,6 +1095,50 @@ final class IOSVaultCoordinator: @unchecked Sendable {
     let raw = finalized.rawTransaction
     finalized.rawTransaction.removeAll(keepingCapacity: false)
     return .signed(raw)
+  }
+
+  private func erc20TransferSign(
+    plaintext: UnsafeMutableRawBufferPointer,
+    path: Data,
+    request: IOSErc20TransferReviewRequest,
+    reviewedFacts: IOSErc20TransferReviewFacts,
+    finalValidation: () -> Bool
+  ) -> IOSVaultErc20TransferOperationResult {
+    guard Self.nowMilliseconds < request.expiresAtMs else { return .expired }
+    var derivedAddress: Data
+    switch deriveFromDuplicate(plaintext: plaintext, path: path) {
+    case .failed(let failure): return .failed(failure)
+    case .ready(let address): derivedAddress = address
+    }
+    defer { derivedAddress.resetBytes(in: 0..<derivedAddress.count) }
+    guard derivedAddress == request.signer else { return .accountMismatch }
+
+    let verifier = IOSErc20TransferReviewController(request: request, admissionIsCurrent: finalValidation)
+    guard var fresh = verifier.review(nowMs: Self.nowMilliseconds), fresh == reviewedFacts else {
+      return .reviewRequired
+    }
+    defer { fresh.clear() }
+    guard Self.nowMilliseconds < request.expiresAtMs, finalValidation() else { return .reviewRequired }
+    let signature: IOSNativeSecret
+    switch path.withUnsafeBytes({ pathBytes in
+      fresh.digest.withUnsafeBytes { digestBytes in
+        IOSVaultSecretOperations.signEvmDigestNative(
+          plaintext: plaintext, path: pathBytes, digest: digestBytes
+        )
+      }
+    }) {
+    case .failed(let failure): return .failed(failure)
+    case .ready(let value): signature = value
+    }
+    defer { signature.close() }
+    guard Self.nowMilliseconds < request.expiresAtMs, finalValidation(),
+      let finalized = IOSErc20TransferCoreBridge.finalize(
+        unsigned: request.unsigned, admission: request.admission,
+        reviewedCommitment: fresh.commitment, signature: signature
+      ), finalized.signer == request.signer, finalized.signer == derivedAddress,
+      Self.nowMilliseconds < request.expiresAtMs, finalValidation()
+    else { return .reviewRequired }
+    return .signed(raw: finalized.rawTransaction, hash: finalized.hash, signer: finalized.signer)
   }
 
   private func contractCallSign(

@@ -211,8 +211,12 @@ export async function buildProductionErc20TransferPreflight(
   database: SQLiteDatabase,
   rpc: RpcPort,
   input: Erc20TransferExecutionInput,
+  qualificationBuild = false,
 ): Promise<Erc20TransferPreflight> {
-  if (ERC20_TRANSFER_EXECUTION_ENABLED !== true) {
+  if (
+    ERC20_TRANSFER_EXECUTION_ENABLED !== true &&
+    qualificationBuild !== true
+  ) {
     throw new Erc20TransferExecutionError("unavailable");
   }
   return buildAdmittedErc20TransferPreflight(database, rpc, input);
@@ -298,14 +302,21 @@ export async function buildAdmittedErc20TransferPreflight(
 
 /** Independent JS admission; it must stay literal false until native is ready. */
 export async function executeProductionErc20Transfer(
-  _database: SQLiteDatabase,
-  _rpc: RpcPort,
-  _input: Erc20TransferExecutionInput,
-): Promise<never> {
-  if (ERC20_TRANSFER_EXECUTION_ENABLED !== true) {
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  native: Erc20TransferNativePort,
+  input: Erc20TransferExecutionInput,
+  options: Erc20TransferExecutionOptions & {
+    readonly qualificationBuild: boolean;
+  },
+): Promise<Erc20TransferSigningAuthorization> {
+  if (
+    ERC20_TRANSFER_EXECUTION_ENABLED !== true &&
+    options.qualificationBuild !== true
+  ) {
     throw new Erc20TransferExecutionError("unavailable");
   }
-  throw new Erc20TransferExecutionError("unavailable");
+  return executeAdmittedErc20Transfer(database, rpc, native, input, options);
 }
 
 function now(nowMs: () => number): number {

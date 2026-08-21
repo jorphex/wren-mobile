@@ -9,6 +9,10 @@ import type {
   NativeTransferSigningAuthorization,
   NativeTransferSigningRequest,
 } from "../domain/nativeTransferExecution";
+import type {
+  Erc20TransferSigningAuthorization,
+  Erc20TransferSigningRequest,
+} from "../domain/erc20TransferExecution";
 
 export interface VaultStatus {
   readonly schemaVersion: 2;
@@ -20,6 +24,7 @@ export interface VaultStatus {
   readonly qualificationBuild: boolean;
   readonly canStoreSecrets: boolean;
   readonly canSign: boolean;
+  readonly canTransferErc20: boolean;
 }
 
 export interface VaultPort {
@@ -160,4 +165,11 @@ export interface ContractCallSigningFlowPort {
   contractCall(
     request: ContractCallSigningRequest,
   ): Promise<ContractCallSigningAuthorization>;
+}
+
+/** Exact ERC-20 transfer signer. Signed evidence still grants no submission authority. */
+export interface Erc20TransferSigningFlowPort {
+  erc20Transfer(
+    request: Erc20TransferSigningRequest,
+  ): Promise<Erc20TransferSigningAuthorization>;
 }

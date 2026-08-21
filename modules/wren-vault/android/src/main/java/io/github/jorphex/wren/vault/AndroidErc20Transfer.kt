@@ -41,6 +41,9 @@ internal data class AndroidErc20TransferAdmission(
 
 /** All fields rendered by the dedicated token-transfer review, never an opaque call summary. */
 internal data class AndroidErc20TransferReviewRequest(
+  val operationId: String,
+  val signer: AndroidNativeTransferSigner,
+  val chain: AndroidNativeTransferChain,
   val unsignedTransaction: ByteArray,
   val admission: AndroidErc20TransferAdmission,
   val recipient: ByteArray,
@@ -52,16 +55,217 @@ internal data class AndroidErc20TransferReviewRequest(
   val expiresAtMs: Long,
   val provenance: AndroidErc20TokenProvenance,
   val warnings: Set<AndroidErc20TransferWarning>,
-)
+) {
+  fun admittedSigner(): AndroidAdmittedSigner = AndroidAdmittedSigner(
+    signer.vaultId,
+    signer.accountType,
+    signer.address.lowercase(),
+    signer.derivationPath,
+  )
+
+  fun selectedChainAuthority(): AndroidSelectedChainAuthority = AndroidSelectedChainAuthority(
+    chain.id,
+    "0x${admission.configFingerprint.joinToString("") { "%02x".format(it.toInt() and 0xff) }}",
+  )
+
+  fun clear() {
+    signer.addressBytes.fill(0)
+    recipient.fill(0)
+    unsignedTransaction.fill(0)
+    admission.signer.fill(0)
+    admission.configFingerprint.fill(0)
+    admission.tokenContract.fill(0)
+    admission.erc20TokenIdentityFingerprint.fill(0)
+    admission.preflightReviewFingerprint.fill(0)
+  }
+}
 
 internal enum class AndroidErc20TransferWarning { TESTNET, STALE_EVIDENCE, UNVERIFIED_RECIPIENT, CUSTOM_TOKEN }
 internal enum class AndroidErc20TokenProvenance { CUSTOM, REVIEWED_CATALOG }
+
+/** Exact public bridge parser. Rust re-analyzes all transaction semantics before review/signing. */
+internal object AndroidErc20TransferRequestParser {
+  fun parse(value: Map<String, Any?>, nowMs: Long): AndroidErc20TransferReviewRequest? {
+    if (value.keys != ROOT_KEYS || value["kind"] != "erc20Transfer" ||
+      value["phase"] != "erc20-transfer-signing-request" ||
+      value["profile"] != "erc20-transfer-type2-v1" || value["confirmable"] != false
+    ) return null
+    val operationId = (value["operationId"] as? String)?.takeIf(OPERATION_ID::matches) ?: return null
+    val signer = parseSigner(record(value["signer"], SIGNER_KEYS) ?: return null) ?: return null
+    val chain = parseChain(record(value["chain"], CHAIN_KEYS) ?: return null) ?: return null
+    val token = record(value["token"], TOKEN_KEYS) ?: return null
+    val tokenAddress = (token["contractAddress"] as? String)?.takeIf(::canonicalAddress) ?: return null
+    val tokenBytes = decodeHex(tokenAddress) ?: return null
+    val decimals = safeInt(token["decimals"] as? Number)?.takeIf { it in 0..255 } ?: return null
+    val provenanceFingerprint = (token["provenanceFingerprint"] as? String)
+      ?.takeIf(HASH::matches)?.let(::decodeHex) ?: return null
+    val transfer = record(value["transfer"], TRANSFER_KEYS) ?: return null
+    val recipientAddress = (transfer["recipient"] as? String)?.takeIf(::canonicalAddress) ?: return null
+    val recipient = decodeHex(recipientAddress) ?: return null
+    val amount = decimal(transfer["amount"], 78)?.takeIf { it.signum() > 0 } ?: return null
+    val transaction = record(value["transaction"], TRANSACTION_KEYS) ?: return null
+    if (transaction["to"] != tokenAddress || transaction["value"] != "0" ||
+      transaction["chainId"] != chain.id.substringAfter(':')
+    ) return null
+    val nonce = decimal(transaction["nonce"], 16) ?: return null
+    val gasLimit = decimal(transaction["gasLimit"], 8)?.takeIf { it.signum() > 0 } ?: return null
+    val maximum = decimal(transaction["maxFeePerGas"], 78) ?: return null
+    val priority = decimal(transaction["maxPriorityFeePerGas"], 78) ?: return null
+    if (priority > maximum || nonce > BigInteger.valueOf(MAX_SAFE_INTEGER)) return null
+    val calldata = transaction["data"] as? String ?: return null
+    if (!exactTransferCalldata(calldata, recipientAddress, amount)) return null
+    val unsignedHex = (transaction["unsignedSerialized"] as? String)?.takeIf {
+      it.length in 4..(2 + MAX_TRANSACTION_BYTES * 2) && it.length % 2 == 0 &&
+        it.startsWith("0x02") && it.substring(2).all { character -> character in '0'..'9' || character in 'a'..'f' }
+    } ?: return null
+    val unsigned = decodeHex(unsignedHex) ?: return null
+    val evidence = record(value["reviewEvidence"], EVIDENCE_KEYS) ?: return null
+    val maximumNativeFee = decimal(evidence["maximumNativeFee"], 78) ?: return null
+    val tokenAfter = decimal(evidence["tokenBalanceAfter"], 78) ?: return null
+    val nativeAfter = decimal(evidence["nativeBalanceAfter"], 78) ?: return null
+    if (gasLimit.multiply(maximum) != maximumNativeFee) return null
+    val provenance = when (evidence["provenance"]) {
+      "custom" -> AndroidErc20TokenProvenance.CUSTOM
+      "reviewed-catalog" -> AndroidErc20TokenProvenance.REVIEWED_CATALOG
+      else -> return null
+    }
+    val warningValues = evidence["warnings"] as? List<*> ?: return null
+    if (warningValues.size > 3 || warningValues.distinct().size != warningValues.size) return null
+    val warnings = LinkedHashSet<AndroidErc20TransferWarning>()
+    for (warning in warningValues) warnings += when (warning) {
+      "testnet" -> AndroidErc20TransferWarning.TESTNET
+      "unverified-recipient" -> AndroidErc20TransferWarning.UNVERIFIED_RECIPIENT
+      "custom-token" -> AndroidErc20TransferWarning.CUSTOM_TOKEN
+      else -> return null
+    }
+    val expectedWarnings = buildList {
+      if (chain.testnet) add(AndroidErc20TransferWarning.TESTNET)
+      add(AndroidErc20TransferWarning.UNVERIFIED_RECIPIENT)
+      if (provenance == AndroidErc20TokenProvenance.CUSTOM) add(AndroidErc20TransferWarning.CUSTOM_TOKEN)
+    }
+    if (warnings.toList() != expectedWarnings) return null
+    val configFingerprint = (value["configFingerprint"] as? String)
+      ?.takeIf(HASH::matches)?.let(::decodeHex) ?: return null
+    val reviewFingerprint = (value["preflightReviewFingerprint"] as? String)
+      ?.takeIf(HASH::matches)?.let(::decodeHex) ?: return null
+    val createdAt = safeLong(value["createdAtMs"] as? Number) ?: return null
+    val expiresAt = safeLong(value["evidenceExpiresAtMs"] as? Number) ?: return null
+    if (nowMs < 0 || createdAt < 0 || createdAt > nowMs || expiresAt <= createdAt ||
+      expiresAt - createdAt > MAX_EVIDENCE_TTL_MILLIS
+    ) return null
+    val admission = AndroidErc20TransferAdmission(
+      signer.addressBytes.copyOf(),
+      BigInteger(chain.id.substringAfter(':')),
+      configFingerprint,
+      tokenBytes,
+      provenanceFingerprint,
+      decimals,
+      reviewFingerprint.copyOf(),
+    )
+    return AndroidErc20TransferReviewRequest(
+      operationId, signer, chain, unsigned, admission, recipient, amount, reviewFingerprint,
+      maximumNativeFee, tokenAfter, nativeAfter, expiresAt, provenance, warnings,
+    )
+  }
+
+  private fun parseSigner(value: Map<String, Any?>): AndroidNativeTransferSigner? {
+    val vaultId = (value["vaultId"] as? String)?.takeIf(VAULT_ID::matches) ?: return null
+    val type = (value["type"] as? String)?.takeIf { it == "seed" || it == "private-key" } ?: return null
+    val address = (value["address"] as? String)?.takeIf(::canonicalAddress) ?: return null
+    val addressBytes = decodeHex(address) ?: return null
+    val path = value["derivationPath"]
+    if ((type == "seed" && (path !is String || !canonicalPath(path))) ||
+      (type == "private-key" && path != null)
+    ) return null
+    val id = "local:$vaultId:${address.lowercase()}"
+    if (value["id"] != id) return null
+    return AndroidNativeTransferSigner(id, vaultId, type, address, addressBytes, path as String?)
+  }
+
+  private fun parseChain(value: Map<String, Any?>): AndroidNativeTransferChain? {
+    val id = value["id"] as? String ?: return null
+    val expected = when (id) {
+      "eip155:1" -> Triple("Mainnet", false, "ETH")
+      "eip155:11155111" -> Triple("Sepolia", true, "sepETH")
+      else -> return null
+    }
+    val currency = record(value["currency"], CURRENCY_KEYS) ?: return null
+    if (value["name"] != expected.first || value["testnet"] != expected.second ||
+      currency["symbol"] != expected.third || safeInt(currency["decimals"] as? Number) != 18
+    ) return null
+    return AndroidNativeTransferChain(id, expected.first, expected.second, expected.third, 18)
+  }
+
+  private fun exactTransferCalldata(value: String, recipient: String, amount: BigInteger): Boolean =
+    value.length == 138 && value.startsWith("0xa9059cbb") &&
+      value.substring(10, 34).all { it == '0' } &&
+      value.substring(34, 74) == recipient.substring(2).lowercase() &&
+      value.substring(74) == amount.toString(16).padStart(64, '0')
+
+  private fun canonicalAddress(value: String): Boolean =
+    AndroidSiweReviewPolicy.isCanonicalEip55Address(value) && value.substring(2).any { it != '0' }
+
+  private fun canonicalPath(value: String): Boolean = value.length in 3..128 && value.startsWith("m/") &&
+    value.substring(2).split('/').all { PATH_SEGMENT.matches(it) }
+
+  private fun record(value: Any?, keys: Set<String>): Map<String, Any?>? {
+    val raw = value as? Map<*, *> ?: return null
+    if (raw.keys.any { it !is String } || raw.keys != keys) return null
+    @Suppress("UNCHECKED_CAST") return raw as Map<String, Any?>
+  }
+
+  private fun decimal(value: Any?, maxDigits: Int): BigInteger? {
+    val text = value as? String ?: return null
+    if (text.length !in 1..maxDigits || !DECIMAL.matches(text)) return null
+    return try { BigInteger(text).takeIf { it <= MAX_UINT256 } } catch (_: NumberFormatException) { null }
+  }
+
+  private fun decodeHex(value: String): ByteArray? {
+    if (!value.startsWith("0x") || value.length % 2 != 0) return null
+    return ByteArray((value.length - 2) / 2).also { output ->
+      for (index in output.indices) {
+        val high = value[index * 2 + 2].digitToIntOrNull(16) ?: return null
+        val low = value[index * 2 + 3].digitToIntOrNull(16) ?: return null
+        output[index] = ((high shl 4) or low).toByte()
+      }
+    }
+  }
+
+  private fun safeLong(value: Number?): Long? = when (value) {
+    is Byte, is Short, is Int -> value.toLong()
+    is Long -> value.takeIf { kotlin.math.abs(it) <= MAX_SAFE_INTEGER }
+    is Float, is Double -> value.toDouble().takeIf {
+      it.isFinite() && kotlin.math.abs(it) <= MAX_SAFE_INTEGER.toDouble() && it == it.toLong().toDouble()
+    }?.toLong()
+    else -> null
+  }
+  private fun safeInt(value: Number?): Int? = safeLong(value)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+
+  private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "signer", "chain", "token", "transfer", "transaction", "reviewEvidence", "configFingerprint", "preflightReviewFingerprint", "evidenceExpiresAtMs", "createdAtMs")
+  private val SIGNER_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
+  private val CURRENCY_KEYS = setOf("symbol", "decimals")
+  private val TOKEN_KEYS = setOf("contractAddress", "decimals", "provenanceFingerprint")
+  private val TRANSFER_KEYS = setOf("recipient", "amount")
+  private val TRANSACTION_KEYS = setOf("chainId", "nonce", "to", "value", "data", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "unsignedSerialized")
+  private val EVIDENCE_KEYS = setOf("maximumNativeFee", "tokenBalanceAfter", "nativeBalanceAfter", "provenance", "warnings")
+  private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
+  private val VAULT_ID = Regex("[0-9a-f]{32}")
+  private val HASH = Regex("0x[0-9a-f]{64}")
+  private val DECIMAL = Regex("0|[1-9][0-9]*")
+  private val PATH_SEGMENT = Regex("(0|[1-9][0-9]*)(')?")
+  private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+  private const val MAX_TRANSACTION_BYTES = 1_024
+  private const val MAX_EVIDENCE_TTL_MILLIS = 60_000L
+  private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
+}
 
 internal data class AndroidErc20TransferReviewFacts(
   val tokenContract: ByteArray, val recipient: ByteArray, val amount: BigInteger,
   val tokenDecimals: Int, val maximumNativeFee: BigInteger, val tokenBalanceAfter: BigInteger,
   val nativeBalanceAfter: BigInteger, val expiresAtMs: Long, val provenance: AndroidErc20TokenProvenance,
-  val warnings: Set<AndroidErc20TransferWarning>, val reviewCommitment: ByteArray,
+  val warnings: Set<AndroidErc20TransferWarning>, val digest: ByteArray,
+  val reviewCommitment: ByteArray,
 )
 
 internal data class AndroidErc20TransferSignedEvidence(
@@ -141,7 +345,13 @@ internal class AndroidErc20TransferReviewController(
     return null
   }
   private fun settle(value: AndroidErc20TransferTerminal): AndroidErc20TransferTerminal { terminal ?: run { terminal = value; clear() }; return terminal!! }
-  private fun clear() { facts?.reviewCommitment?.fill(0); facts = null; acknowledgements.clear(); request.unsignedTransaction.fill(0) }
+  private fun clear() {
+    facts?.digest?.fill(0)
+    facts?.reviewCommitment?.fill(0)
+    facts = null
+    acknowledgements.clear()
+    request.clear()
+  }
 
   private fun decode(bytes: ByteArray): AndroidErc20TransferReviewFacts? {
     if (bytes.size != 344 || bytes[296].toInt() != 1 || bytes.copyOfRange(297, 344).any { it != 0.toByte() }) return null
@@ -155,7 +365,8 @@ internal class AndroidErc20TransferReviewController(
       request.tokenBalanceAfter.signum() < 0 || request.nativeBalanceAfter.signum() < 0 || commitment.all { it == 0.toByte() }
     ) return null
     return AndroidErc20TransferReviewFacts(token, recipient, amount, request.admission.tokenDecimals, request.maximumNativeFee,
-      request.tokenBalanceAfter, request.nativeBalanceAfter, request.expiresAtMs, request.provenance, request.warnings, commitment)
+      request.tokenBalanceAfter, request.nativeBalanceAfter, request.expiresAtMs, request.provenance, request.warnings,
+      bytes.copyOfRange(232, 264), commitment)
   }
 
   internal fun decodeAnalysisForTest(bytes: ByteArray): AndroidErc20TransferReviewFacts? = decode(bytes)

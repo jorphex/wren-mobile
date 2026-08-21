@@ -1,0 +1,450 @@
+package io.github.jorphex.wren.vault
+
+import android.app.Dialog
+import android.app.KeyguardManager
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.annotation.RequiresApi
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import expo.modules.kotlin.Promise
+import java.math.BigInteger
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal class AndroidErc20TransferSigningFlowFragment : DialogFragment() {
+  private var controller: AndroidErc20TransferSigningFlowController? = null
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    controller = arguments?.getString(ARG_SESSION_ID)?.let(AndroidErc20TransferSigningFlowRegistry::find)
+  }
+
+  override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = Dialog(
+    requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar,
+  ).also {
+    it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    it.window?.setWindowAnimations(0)
+    it.setCanceledOnTouchOutside(false)
+  }
+
+  override fun onCreateView(
+    inflater: android.view.LayoutInflater,
+    container: android.view.ViewGroup?,
+    savedInstanceState: Bundle?,
+  ): View? {
+    val sessionId = requireArguments().getString(ARG_SESSION_ID) ?: return null
+    val active = controller ?: AndroidErc20TransferSigningFlowRegistry.find(sessionId) ?: return null
+    controller = active
+    return active.createView(requireContext(), this)
+  }
+
+  override fun onStart() {
+    super.onStart()
+    dialog?.window?.apply {
+      addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      setWindowAnimations(0)
+      setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+    }
+  }
+
+  override fun onCancel(dialog: android.content.DialogInterface) {
+    controller?.rejectByUser()
+    super.onCancel(dialog)
+  }
+
+  override fun onDismiss(dialog: android.content.DialogInterface) {
+    controller?.dismissedUnexpectedly()
+    super.onDismiss(dialog)
+  }
+
+  override fun onDestroy() {
+    controller?.interruptForLifecycle()
+    controller = null
+    super.onDestroy()
+  }
+
+  fun closeFromController() = dismissAllowingStateLoss()
+
+  companion object {
+    private const val ARG_SESSION_ID = "wren.erc20-transfer.session-id"
+
+    fun show(activity: FragmentActivity, sessionId: String): AndroidErc20TransferSigningFlowFragment {
+      val fragment = AndroidErc20TransferSigningFlowFragment().apply {
+        arguments = Bundle().apply { putString(ARG_SESSION_ID, sessionId) }
+        isCancelable = true
+      }
+      check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }
+      fragment.show(activity.supportFragmentManager, "wren.erc20-transfer.$sessionId")
+      return fragment
+    }
+  }
+}
+
+/** Secure, exact-profile token review. It never accepts arbitrary calldata or native value. */
+internal class AndroidErc20TransferSigningFlowController(
+  private val activity: FragmentActivity,
+  private val coordinator: AndroidVaultCoordinator,
+  private val request: AndroidErc20TransferReviewRequest,
+  private val facts: AndroidErc20TransferReviewFacts,
+  private val review: AndroidErc20TransferReviewController,
+  pendingBackup: Boolean,
+  private val admissionIsCurrent: () -> Boolean,
+  private val promise: Promise,
+  private val onSettled: () -> Unit,
+) : AndroidSigningFlowLifecycle {
+  val sessionId: String = UUID.randomUUID().toString()
+  private val settled = AtomicBoolean(false)
+  private val preflightReviewFingerprint =
+    "0x${request.admission.preflightReviewFingerprint.joinToString("") { "%02x".format(it.toInt() and 0xff) }}"
+  private val warnings = buildList {
+    if (pendingBackup) add("Back up this account before sending funds.")
+    for (warning in facts.warnings) add(warningCopy(warning))
+  }
+  private val boxes = mutableListOf<CheckBox>()
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var fragment: AndroidErc20TransferSigningFlowFragment? = null
+  private var operation: AndroidVaultOpenAuthorization? = null
+  private var biometric: BiometricPrompt? = null
+  private var stopCapture: (() -> Unit)? = null
+  private var approve: Button? = null
+  private var accessibilityRoot: View? = null
+  private var expiryAction: Runnable? = null
+  private var expiryWarning: Runnable? = null
+
+  fun present() {
+    if (expired()) return settle("expired")
+    if (!admissionIsCurrent()) return settle("interrupted")
+    if (activity.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
+      return reject("E_ERC20_TRANSFER_DEVICE_LOCK", "Set a device lock before signing.")
+    }
+    try {
+      AndroidErc20TransferSigningFlowRegistry.register(this)
+      if (Build.VERSION.SDK_INT >= 34) {
+        stopCapture = AndroidErc20TransferCaptureApi34.register(activity) { settle("interrupted") }
+      }
+      fragment = AndroidErc20TransferSigningFlowFragment.show(activity, sessionId)
+      scheduleExpiry()
+    } catch (_: RuntimeException) {
+      settle("interrupted")
+    }
+  }
+
+  fun createView(context: Context, owner: AndroidErc20TransferSigningFlowFragment): View {
+    fragment = owner
+    val content = LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(dp(20), dp(24), dp(20), dp(32))
+      setBackgroundColor(Color.rgb(11, 15, 12))
+      addView(text(context, "Review token transfer", 28, true))
+      addFact(context, "Network", request.chain.name)
+      addFact(context, "From", request.signer.address, mono = true)
+      addFact(context, "Token contract", address(facts.tokenContract), mono = true)
+      addFact(context, "Send to", address(facts.recipient), mono = true)
+      addFact(context, "Token amount", units(facts.amount, facts.tokenDecimals), mono = true)
+      addFact(context, "Maximum network fee", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
+      addFact(context, "Token balance after", units(facts.tokenBalanceAfter, facts.tokenDecimals), mono = true)
+      addFact(context, "Native balance after maximum fee", "${units(facts.nativeBalanceAfter, 18)} ${request.chain.currencySymbol}", mono = true)
+      addFact(
+        context,
+        "Token source",
+        if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) "Added by you · metadata is not verified" else "Reviewed bundled catalog",
+      )
+      if (warnings.isNotEmpty()) {
+        addView(text(context, "Confirm warnings", 18, true))
+        warnings.forEachIndexed { index, warning ->
+          addView(CheckBox(context).apply {
+            text = warning
+            setTextColor(Color.rgb(232, 239, 233))
+            minHeight = dp(48)
+            buttonTintList = android.content.res.ColorStateList.valueOf(Color.rgb(132, 238, 157))
+            contentDescription = "Acknowledge warning ${index + 1}: $warning"
+            setOnCheckedChangeListener { _, _ -> updateApproval() }
+            boxes += this
+          })
+        }
+      }
+      addFact(context, "Review expires", formatExpiry(request.expiresAtMs))
+      addView(action(context, "Reject", secondary = true, action = ::rejectByUser))
+      approve = action(context, "Sign token transfer", action = ::approve).also(::addView)
+      updateApproval()
+    }
+    return ScrollView(context).apply {
+      isFillViewport = true
+      addView(content)
+      accessibilityRoot = this
+    }
+  }
+
+  fun rejectByUser() = settle("rejected")
+
+  fun dismissedUnexpectedly() {
+    if (!settled.get()) settle("interrupted")
+  }
+
+  override fun interruptForLifecycle() = settle("interrupted")
+
+  private fun approve() {
+    if (warnings.isNotEmpty() && boxes.any { !it.isChecked }) return updateApproval(true)
+    if (expired()) return settle("expired")
+    facts.warnings.forEach(review::acknowledge)
+    if (review.beginAuthorization(System.currentTimeMillis()) != null || !securityActive() || !admissionIsCurrent()) {
+      return settle("interrupted")
+    }
+    approve?.isEnabled = false
+    when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
+      is AndroidVaultOpenStart.Failed -> reject("E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not authenticate this transfer.")
+      is AndroidVaultOpenStart.Authorize -> {
+        operation = opened.operation
+        authenticate(opened.operation)
+      }
+    }
+  }
+
+  private fun authenticate(open: AndroidVaultOpenAuthorization) {
+    biometric = BiometricPrompt(
+      activity,
+      ContextCompat.getMainExecutor(activity),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          biometric = null
+          if (settled.get()) return
+          if (result.cryptoObject?.cipher !== open.cipher || !securityActive() || !admissionIsCurrent() ||
+            review.afterAuthorization(System.currentTimeMillis(), true) != null
+          ) {
+            coordinator.cancel(open)
+            operation = null
+            return settle("interrupted")
+          }
+          when (
+            val signed = coordinator.finishErc20TransferSign(
+              open, request, facts, review,
+              { securityActive() && admissionIsCurrent() },
+            )
+          ) {
+            is AndroidVaultErc20TransferResult.Signed -> settleSigned(signed.evidence)
+            AndroidVaultErc20TransferResult.Expired -> settle("expired")
+            is AndroidVaultErc20TransferResult.Failed -> reject(
+              "E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not sign this token transfer.",
+            )
+          }
+          operation = null
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          biometric = null
+          if (settled.get()) return
+          coordinator.cancel(open)
+          operation = null
+          if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON || errorCode == BiometricPrompt.ERROR_CANCELED
+          ) {
+            review.authenticationCancelled(System.currentTimeMillis())
+            approve?.isEnabled = true
+            announce(approve, "Authentication cancelled. Review unchanged.")
+          } else reject("E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not authenticate this transfer.")
+        }
+
+        override fun onAuthenticationFailed() = Unit
+      },
+    )
+    val prompt = BiometricPrompt.PromptInfo.Builder()
+      .setTitle("Wren")
+      .setDescription("Authenticate to sign this token transfer")
+      .setAllowedAuthenticators(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+      )
+      .build()
+    try {
+      biometric?.authenticate(prompt, BiometricPrompt.CryptoObject(open.cipher))
+    } catch (_: RuntimeException) {
+      coordinator.cancel(open)
+      operation = null
+      reject("E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not authenticate this transfer.")
+    }
+  }
+
+  private fun securityActive(): Boolean =
+    !settled.get() && !expired() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+  private fun expired(): Boolean = System.currentTimeMillis() >= request.expiresAtMs
+
+  private fun updateApproval(announce: Boolean = false) {
+    val ready = boxes.all(CheckBox::isChecked)
+    approve?.isEnabled = ready
+    approve?.alpha = if (ready) 1f else 0.45f
+    if (announce && !ready) announce(approve, "Confirm each warning before signing.")
+  }
+
+  private fun settleSigned(evidence: AndroidErc20TransferSignedEvidence) {
+    if (!settled.compareAndSet(false, true)) {
+      wipeEvidence(evidence)
+      return
+    }
+    cleanup()
+    val raw = hex(evidence.rawTransaction)
+    val hash = hex(evidence.transactionHash)
+    wipeEvidence(evidence)
+    promise.resolve(
+      mapOf(
+        "outcome" to "signed",
+        "phase" to "signed-erc20-transfer-evidence",
+        "profile" to "erc20-transfer-type2-v1",
+        "broadcastable" to false,
+        "operationId" to request.operationId,
+        "identity" to request.operationId,
+        "rawTransaction" to raw,
+        "transactionHash" to hash,
+        "preflightReviewFingerprint" to preflightReviewFingerprint,
+        "recoveredSigner" to request.signer.address,
+        "evidenceExpiresAtMs" to request.expiresAtMs,
+      ),
+    )
+  }
+
+  private fun settle(outcome: String) {
+    if (!settled.compareAndSet(false, true)) return
+    cleanup()
+    review.interruptForLifecycle()
+    promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId))
+  }
+
+  private fun reject(code: String, message: String) {
+    if (!settled.compareAndSet(false, true)) return
+    cleanup()
+    review.authenticationFailed()
+    promise.reject(code, message, null)
+  }
+
+  private fun cleanup() {
+    biometric?.cancelAuthentication()
+    biometric = null
+    operation?.let(coordinator::cancel)
+    operation = null
+    stopCapture?.invoke()
+    stopCapture = null
+    expiryAction?.let(mainHandler::removeCallbacks)
+    expiryWarning?.let(mainHandler::removeCallbacks)
+    expiryAction = null
+    expiryWarning = null
+    accessibilityRoot = null
+    AndroidErc20TransferSigningFlowRegistry.remove(sessionId)
+    val current = fragment
+    fragment = null
+    current?.closeFromController()
+    onSettled()
+  }
+
+  private fun LinearLayout.addFact(context: Context, label: String, value: String, mono: Boolean = false) {
+    addView(text(context, label, 13, true).apply { setTextColor(Color.rgb(161, 174, 164)) })
+    addView(text(context, value, 16, false, mono).apply { setPadding(0, 0, 0, dp(14)) })
+  }
+
+  private fun text(context: Context, value: String, size: Int, strong: Boolean, mono: Boolean = false) =
+    TextView(context).apply {
+      text = value
+      textSize = size.toFloat()
+      setTextColor(Color.rgb(242, 248, 243))
+      setLineSpacing(0f, 1.1f)
+      if (strong) setTypeface(typeface, Typeface.BOLD)
+      if (mono) typeface = Typeface.MONOSPACE
+    }
+
+  private fun action(context: Context, label: String, secondary: Boolean = false, action: () -> Unit) =
+    Button(context).apply {
+      text = label
+      minHeight = dp(52)
+      setTextColor(if (secondary) Color.rgb(232, 239, 233) else Color.rgb(8, 14, 10))
+      background = GradientDrawable().apply {
+        cornerRadius = dp(12).toFloat()
+        setColor(if (secondary) Color.rgb(34, 43, 36) else Color.rgb(132, 238, 157))
+      }
+      setOnClickListener { action() }
+      layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+    }
+
+  private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
+
+  private fun address(bytes: ByteArray): String = "0x${bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }}"
+  private fun hex(bytes: ByteArray): String = "0x${bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }}"
+
+  private fun units(value: BigInteger, decimals: Int): String {
+    if (decimals == 0) return value.toString()
+    val digits = value.toString().padStart(decimals + 1, '0')
+    val whole = digits.dropLast(decimals)
+    val fraction = digits.takeLast(decimals).trimEnd('0')
+    return if (fraction.isEmpty()) whole else "$whole.$fraction"
+  }
+
+  private fun formatExpiry(value: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply {
+    timeZone = TimeZone.getTimeZone("UTC")
+  }.format(Date(value))
+
+  private fun warningCopy(value: AndroidErc20TransferWarning): String = when (value) {
+    AndroidErc20TransferWarning.TESTNET -> "This transfer uses a test network."
+    AndroidErc20TransferWarning.STALE_EVIDENCE -> "The network evidence is near expiry."
+    AndroidErc20TransferWarning.UNVERIFIED_RECIPIENT -> "The recipient is not a verified identity."
+    AndroidErc20TransferWarning.CUSTOM_TOKEN -> "You added this token. Its metadata is not verified."
+  }
+
+  private fun wipeEvidence(value: AndroidErc20TransferSignedEvidence) {
+    value.rawTransaction.fill(0)
+    value.transactionHash.fill(0)
+    value.recoveredSigner.fill(0)
+  }
+
+  private fun scheduleExpiry() {
+    val remaining = request.expiresAtMs - System.currentTimeMillis()
+    if (remaining <= 0) return settle("expired")
+    expiryAction = Runnable { settle("expired") }.also { mainHandler.postDelayed(it, remaining) }
+    if (remaining > 30_000) {
+      expiryWarning = Runnable {
+        announce(accessibilityRoot, "This token transfer review closes in 30 seconds.")
+      }.also { mainHandler.postDelayed(it, remaining - 30_000) }
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun announce(view: View?, message: String) {
+    view?.announceForAccessibility(message)
+  }
+}
+
+private object AndroidErc20TransferSigningFlowRegistry {
+  private val flows = ConcurrentHashMap<String, AndroidErc20TransferSigningFlowController>()
+  fun register(value: AndroidErc20TransferSigningFlowController) { check(flows.putIfAbsent(value.sessionId, value) == null) }
+  fun find(id: String): AndroidErc20TransferSigningFlowController? = flows[id]
+  fun remove(id: String) { flows.remove(id) }
+}
+
+@RequiresApi(34)
+private object AndroidErc20TransferCaptureApi34 {
+  fun register(activity: FragmentActivity, onCapture: () -> Unit): () -> Unit {
+    val callback = android.app.Activity.ScreenCaptureCallback { onCapture() }
+    activity.registerScreenCaptureCallback(activity.mainExecutor, callback)
+    return { runCatching { activity.unregisterScreenCaptureCallback(callback) } }
+  }
+}

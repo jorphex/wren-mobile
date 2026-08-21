@@ -125,6 +125,14 @@ internal sealed interface AndroidVaultContractCallResult {
   data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultContractCallResult
 }
 
+internal sealed interface AndroidVaultErc20TransferResult {
+  data class Signed(val evidence: AndroidErc20TransferSignedEvidence) : AndroidVaultErc20TransferResult
+
+  data object Expired : AndroidVaultErc20TransferResult
+
+  data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultErc20TransferResult
+}
+
 /** Public metadata recovered from a complete, previously unadmitted vault. */
 internal data class AndroidVaultIdentifiedAccount(
   val accountType: String,
@@ -518,6 +526,32 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         is AndroidVaultContractCallExecution.Failed -> AndroidVaultContractCallResult.Failed(result.reason)
         is AndroidVaultContractCallExecution.Signed -> AndroidVaultContractCallResult.Signed(result.rawTransaction)
       }
+    }
+
+  /**
+   * Derives the admitted signer and signs only the digest produced by the Rust ERC-20 analyzer.
+   * The review controller repeats core analysis and finalization after authentication.
+   */
+  fun finishErc20TransferSign(
+    operation: AndroidVaultOpenAuthorization,
+    request: AndroidErc20TransferReviewRequest,
+    reviewedFacts: AndroidErc20TransferReviewFacts,
+    reviewController: AndroidErc20TransferReviewController,
+    finalValidation: () -> Boolean,
+  ): AndroidVaultErc20TransferResult =
+    when (
+      val opened = finishOpen(
+        operation,
+        consume = { plaintext ->
+          executeErc20TransferSign(
+            operation, plaintext, request, reviewedFacts, reviewController, finalValidation,
+          )
+        },
+        discard = ::discardErc20TransferExecution,
+      )
+    ) {
+      is AndroidVaultOpenResult.Failed -> AndroidVaultErc20TransferResult.Failed(opened.reason)
+      is AndroidVaultOpenResult.Opened -> opened.value
     }
 
   fun finishExportMnemonic(
@@ -1127,6 +1161,88 @@ internal class AndroidVaultCoordinator(private val context: Context) {
 
   private fun discardContractCallExecution(result: AndroidVaultContractCallExecution) {
     if (result is AndroidVaultContractCallExecution.Signed) result.rawTransaction.fill(0)
+  }
+
+  private fun executeErc20TransferSign(
+    operation: AndroidVaultOpenAuthorization,
+    plaintext: ByteBuffer,
+    request: AndroidErc20TransferReviewRequest,
+    reviewedFacts: AndroidErc20TransferReviewFacts,
+    reviewController: AndroidErc20TransferReviewController,
+    finalValidation: () -> Boolean,
+  ): AndroidVaultErc20TransferResult {
+    val path = when {
+      request.signer.accountType == "seed" && request.signer.derivationPath != null &&
+        isCanonicalDerivationPath(request.signer.derivationPath) -> request.signer.derivationPath
+      request.signer.accountType == "private-key" && request.signer.derivationPath == null -> ""
+      else -> return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+    }
+    if (request.signer.addressBytes.size != EVM_ADDRESS_LENGTH || reviewedFacts.digest.size != EVM_DIGEST_LENGTH) {
+      return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+    }
+    if (request.expiresAtMs <= System.currentTimeMillis()) return AndroidVaultErc20TransferResult.Expired
+    val expectedSigner = request.signer.addressBytes.copyOf()
+    val pathBuffer = directPublic(path)
+    var derivedAddress: ByteBuffer? = null
+    var digest: ByteBuffer? = null
+    var signature: ByteBuffer? = null
+    return try {
+      when (val derived = deriveFromPlaintextCopy(plaintext, path)) {
+        is AndroidVaultPublicBytesResult.Failed -> return AndroidVaultErc20TransferResult.Failed(
+          AndroidVaultCoordinatorFailure.Core(derived.reason),
+        )
+        is AndroidVaultPublicBytesResult.Ready -> derivedAddress = derived.bytes
+      }
+      if (!matchesAddress(derivedAddress!!, request.signer.addressBytes) || operation.cancelled.get() ||
+        !finalValidation()
+      ) return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      if (request.expiresAtMs <= System.currentTimeMillis()) return AndroidVaultErc20TransferResult.Expired
+      digest = ByteBuffer.allocateDirect(EVM_DIGEST_LENGTH).apply { put(reviewedFacts.digest); flip() }
+      val signingCopy = copyPlaintext(plaintext)
+      try {
+        when (val signed = AndroidVaultSecretOperations.signEvmDigest(signingCopy, pathBuffer, digest!!)) {
+          is AndroidVaultPublicBytesResult.Failed -> return AndroidVaultErc20TransferResult.Failed(
+            AndroidVaultCoordinatorFailure.Core(signed.reason),
+          )
+          is AndroidVaultPublicBytesResult.Ready -> signature = signed.bytes
+        }
+      } finally {
+        wipeRejectedPlaintext(signingCopy)
+      }
+      if (operation.cancelled.get() || !finalValidation()) {
+        return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.Cancelled)
+      }
+      if (request.expiresAtMs <= System.currentTimeMillis()) return AndroidVaultErc20TransferResult.Expired
+      val signatureBytes = ByteArray(signature!!.remaining()).also { signature!!.duplicate().get(it) }
+      when (val terminal = reviewController.finalize(System.currentTimeMillis(), signatureBytes)) {
+        is AndroidErc20TransferTerminal.Signed -> {
+          if (operation.cancelled.get() || !finalValidation() ||
+            !terminal.evidence.recoveredSigner.contentEquals(expectedSigner)
+          ) {
+            terminal.evidence.rawTransaction.fill(0)
+            terminal.evidence.transactionHash.fill(0)
+            terminal.evidence.recoveredSigner.fill(0)
+            AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+          } else AndroidVaultErc20TransferResult.Signed(terminal.evidence)
+        }
+        AndroidErc20TransferTerminal.Expired -> AndroidVaultErc20TransferResult.Expired
+        else -> AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      }
+    } finally {
+      wipeRejectedPlaintext(pathBuffer)
+      derivedAddress?.let(::wipeRejectedPlaintext)
+      digest?.let(::wipeRejectedPlaintext)
+      signature?.let(::wipeRejectedPlaintext)
+      expectedSigner.fill(0)
+    }
+  }
+
+  private fun discardErc20TransferExecution(result: AndroidVaultErc20TransferResult) {
+    if (result is AndroidVaultErc20TransferResult.Signed) {
+      result.evidence.rawTransaction.fill(0)
+      result.evidence.transactionHash.fill(0)
+      result.evidence.recoveredSigner.fill(0)
+    }
   }
 
   private fun copyPlaintext(plaintext: ByteBuffer): ByteBuffer =

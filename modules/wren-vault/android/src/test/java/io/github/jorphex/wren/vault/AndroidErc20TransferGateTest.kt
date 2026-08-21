@@ -9,14 +9,14 @@ import java.math.BigInteger
 
 class AndroidErc20TransferGateTest {
   @Test fun `erc20 capability rejects before any parsing boundary`() {
-    assertTrue(AndroidErc20TransferLaunchGate.rejectsBeforeParse())
+    assertEquals(!AndroidBuildCapabilities.qualificationBuild, AndroidErc20TransferLaunchGate.rejectsBeforeParse())
+    assertEquals(false, AndroidBuildCapabilities.DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED)
   }
 
   @Test fun `fixed analysis exposes token facts and rejects mutation`() {
     val signer = ByteArray(20) { 1 }; val token = ByteArray(20) { 2 }; val recipient = ByteArray(20) { 3 }
-    val request = AndroidErc20TransferReviewRequest(
-      ByteArray(1), AndroidErc20TransferAdmission(signer, BigInteger.ONE, ByteArray(32) { 4 }, token, ByteArray(32) { 5 }, 6, ByteArray(32) { 6 }),
-      recipient, BigInteger.valueOf(7), ByteArray(32) { 6 }, BigInteger.valueOf(12), BigInteger.ONE, BigInteger.ONE, 2_000, AndroidErc20TokenProvenance.CUSTOM, setOf(AndroidErc20TransferWarning.CUSTOM_TOKEN),
+    val request = request(
+      unsigned = ByteArray(1), signerBytes = signer, token = token, recipient = recipient,
     )
     val controller = AndroidErc20TransferReviewController(request) { true }
     val analysis = ByteArray(344); putWord(analysis, 0, BigInteger.ONE); putWord(analysis, 64, BigInteger.ONE)
@@ -26,8 +26,45 @@ class AndroidErc20TransferGateTest {
     assertNull(controller.decodeAnalysisForTest(analysis))
   }
 
+  @Test fun `bridge parser admits only exact review fields and ordered warnings`() {
+    val now = 1_700_000_000_000L
+    val request = bridgeRequest(now)
+    val parsed = AndroidErc20TransferRequestParser.parse(request, now)
+    assertNotNull(parsed)
+    assertEquals(BigInteger.valueOf(42), parsed!!.amount)
+    assertEquals(
+      listOf(AndroidErc20TransferWarning.UNVERIFIED_RECIPIENT, AndroidErc20TransferWarning.CUSTOM_TOKEN),
+      parsed.warnings.toList(),
+    )
+    assertNull(AndroidErc20TransferRequestParser.parse(request + ("extra" to true), now))
+    assertNull(AndroidErc20TransferRequestParser.parse(request + ("reviewEvidence" to ((request["reviewEvidence"] as Map<*, *>) + ("warnings" to listOf("custom-token", "unverified-recipient")))), now))
+    val transfer = request["transfer"] as Map<*, *>
+    assertNull(AndroidErc20TransferRequestParser.parse(request + ("transfer" to (transfer + ("amount" to "43"))), now))
+  }
+
   private fun putWord(out: ByteArray, offset: Int, value: BigInteger) {
     val raw = value.toByteArray(); raw.copyInto(out, offset + 32 - raw.size)
+  }
+
+  private fun bridgeRequest(now: Long): Map<String, Any?> {
+    val vault = "1".repeat(32)
+    val signer = "0x000000000000000000000000000000000000dEaD"
+    val token = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+    val recipient = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
+    val calldata = "0xa9059cbb${"0".repeat(24)}${recipient.substring(2).lowercase()}${BigInteger.valueOf(42).toString(16).padStart(64, '0')}"
+    return mapOf(
+      "kind" to "erc20Transfer", "phase" to "erc20-transfer-signing-request",
+      "profile" to "erc20-transfer-type2-v1", "confirmable" to false,
+      "operationId" to "txop:${"a".repeat(32)}",
+      "signer" to mapOf("id" to "local:$vault:${signer.lowercase()}", "type" to "seed", "address" to signer, "vaultId" to vault, "derivationPath" to "m/44'/60'/0'/0/0"),
+      "chain" to mapOf("id" to "eip155:1", "name" to "Mainnet", "testnet" to false, "currency" to mapOf("symbol" to "ETH", "decimals" to 18)),
+      "token" to mapOf("contractAddress" to token, "decimals" to 6, "provenanceFingerprint" to "0x${"b".repeat(64)}"),
+      "transfer" to mapOf("recipient" to recipient, "amount" to "42"),
+      "transaction" to mapOf("chainId" to "1", "nonce" to "7", "to" to token, "value" to "0", "data" to calldata, "gasLimit" to "6", "maxFeePerGas" to "2", "maxPriorityFeePerGas" to "1", "unsignedSerialized" to "0x02aa"),
+      "reviewEvidence" to mapOf("maximumNativeFee" to "12", "tokenBalanceAfter" to "100", "nativeBalanceAfter" to "200", "provenance" to "custom", "warnings" to listOf("unverified-recipient", "custom-token")),
+      "configFingerprint" to "0x${"c".repeat(64)}", "preflightReviewFingerprint" to "0x${"d".repeat(64)}",
+      "evidenceExpiresAtMs" to now + 60_000, "createdAtMs" to now,
+    )
   }
 
   @Test fun `auth cancellation identity loss expiry and lifecycle interrupt cannot sign`() {
@@ -52,9 +89,41 @@ class AndroidErc20TransferGateTest {
     assertTrue(signature.all { it == 0.toByte() })
   }
 
-  private fun request(expiresAtMs: Long = 2_000): AndroidErc20TransferReviewRequest {
-    val signer = ByteArray(20) { 1 }; val token = ByteArray(20) { 2 }; val recipient = ByteArray(20) { 3 }
-    return AndroidErc20TransferReviewRequest(ByteArray(1), AndroidErc20TransferAdmission(signer, BigInteger.ONE, ByteArray(32) { 4 }, token, ByteArray(32) { 5 }, 6, ByteArray(32) { 6 }), recipient, BigInteger.valueOf(7), ByteArray(32) { 6 }, BigInteger.valueOf(12), BigInteger.ONE, BigInteger.ONE, expiresAtMs, AndroidErc20TokenProvenance.CUSTOM, setOf(AndroidErc20TransferWarning.CUSTOM_TOKEN))
+  private fun request(
+    expiresAtMs: Long = 2_000,
+    unsigned: ByteArray = ByteArray(1),
+    signerBytes: ByteArray = ByteArray(20) { 1 },
+    token: ByteArray = ByteArray(20) { 2 },
+    recipient: ByteArray = ByteArray(20) { 3 },
+  ): AndroidErc20TransferReviewRequest {
+    val signer = AndroidNativeTransferSigner(
+      "local:${"1".repeat(32)}:0x${"01".repeat(20)}",
+      "1".repeat(32),
+      "seed",
+      "0x${"01".repeat(20)}",
+      signerBytes,
+      "m/44'/60'/0'/0/0",
+    )
+    return AndroidErc20TransferReviewRequest(
+      "txop:${"a".repeat(32)}",
+      signer,
+      AndroidNativeTransferChain("eip155:1", "Mainnet", false, "ETH", 18),
+      unsigned,
+      AndroidErc20TransferAdmission(signerBytes.copyOf(), BigInteger.ONE, ByteArray(32) { 4 }, token, ByteArray(32) { 5 }, 6, ByteArray(32) { 6 }),
+      recipient,
+      BigInteger.valueOf(7),
+      ByteArray(32) { 6 },
+      BigInteger.valueOf(12),
+      BigInteger.ONE,
+      BigInteger.ONE,
+      expiresAtMs,
+      AndroidErc20TokenProvenance.CUSTOM,
+      setOf(AndroidErc20TransferWarning.CUSTOM_TOKEN),
+    )
   }
-  private fun facts(request: AndroidErc20TransferReviewRequest) = AndroidErc20TransferReviewFacts(request.admission.tokenContract, request.recipient, request.amount, request.admission.tokenDecimals, request.maximumNativeFee, request.tokenBalanceAfter, request.nativeBalanceAfter, request.expiresAtMs, request.provenance, request.warnings, ByteArray(32) { 1 })
+  private fun facts(request: AndroidErc20TransferReviewRequest) = AndroidErc20TransferReviewFacts(
+    request.admission.tokenContract, request.recipient, request.amount, request.admission.tokenDecimals,
+    request.maximumNativeFee, request.tokenBalanceAfter, request.nativeBalanceAfter, request.expiresAtMs,
+    request.provenance, request.warnings, ByteArray(32) { 2 }, ByteArray(32) { 1 },
+  )
 }

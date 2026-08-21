@@ -12,6 +12,7 @@ import { decodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
 import { Transaction } from "ethers";
 import type { EvmChainConfig } from "../domain/chain";
 import type { ContractCallSigningAuthorization } from "../domain/contractCallExecution";
+import type { Erc20TransferSigningAuthorization } from "../domain/erc20TransferExecution";
 import type { NativeTransferSigningAuthorization } from "../domain/nativeTransferExecution";
 import type { NativeTransferPreflightRequest } from "./nativeTransferPreflight";
 import {
@@ -229,13 +230,30 @@ export async function executeAndSubmitContractCall(
 export async function executeAndSubmitErc20Transfer(
   database: SQLiteDatabase,
   input: Erc20TransferExecutionInput,
-): Promise<never> {
-  if (ERC20_TRANSFER_EXECUTION_ENABLED !== true) {
+  options: ProductionTransactionOptions = {},
+): Promise<
+  ProductionTransactionResult<
+    Exclude<Erc20TransferSigningAuthorization, { readonly outcome: "signed" }>
+  >
+> {
+  const status = await nativeVault.getStatus();
+  if (
+    ERC20_TRANSFER_EXECUTION_ENABLED !== true &&
+    (status.qualificationBuild !== true || status.canTransferErc20 !== true)
+  ) {
     throw new Erc20TransferExecutionError("unavailable");
   }
   const rpc = await currentRpc(database);
   try {
-    return await executeProductionErc20Transfer(database, rpc, input);
+    const result = await runWithCancellation(rpc, options.signal, () =>
+      executeProductionErc20Transfer(database, rpc, nativeVault, input, {
+        randomBytes: getRandomBytesAsync,
+        qualificationBuild: status.qualificationBuild,
+        ...(options.nowMs ? { nowMs: options.nowMs } : {}),
+      }),
+    );
+    if (result.outcome !== "signed") return result;
+    return submitDurableSignedOperation(database, result.operationId, options);
   } finally {
     rpc.cancelPending();
   }

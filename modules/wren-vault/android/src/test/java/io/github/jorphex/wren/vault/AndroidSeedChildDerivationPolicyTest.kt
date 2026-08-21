@@ -76,7 +76,7 @@ class AndroidSeedChildDerivationPolicyTest {
     assertTrue(bridge.contains("seedChildDerivationAdmission(vaultSnapshots.current())"))
     val sharedBusyCheck = "secretFlow != null || seedChildDerivation != null || signingFlow != null"
     assertTrue(bridge.contains(sharedBusyCheck))
-    assertEquals(5, module.windowed(sharedBusyCheck.length).count { it == sharedBusyCheck })
+    assertEquals(6, module.windowed(sharedBusyCheck.length).count { it == sharedBusyCheck })
     assertTrue(module.contains("secretFlow != null ||\n        seedChildDerivation != null ||\n        signingFlow != null"))
     assertTrue(source("AndroidBuildCapabilities.kt").contains("const val DISTRIBUTION_SECRET_FLOWS_ENABLED = false"))
     assertTrue(module.contains("\"canStoreSecrets\" to AndroidBuildCapabilities.secretFlowsEnabled"))

@@ -33,12 +33,18 @@ test("ERC-20 public execution gate rejects before authority, RPC, outbox, or nat
   );
   await assert.rejects(
     () =>
-      executeProductionErc20Transfer(database as never, rpc as never, {
-        signerId: `local:${"1".repeat(32)}:0x000000000000000000000000000000000000dead`,
-        contractAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-        recipient: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
-        amountBaseUnits: 1n,
-      }),
+      executeProductionErc20Transfer(
+        database as never,
+        rpc as never,
+        new Proxy({}, { get: () => { throw new Error("native accessed"); } }) as never,
+        {
+          signerId: `local:${"1".repeat(32)}:0x000000000000000000000000000000000000dead`,
+          contractAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+          recipient: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+          amountBaseUnits: 1n,
+        },
+        { randomBytes: async () => new Uint8Array(16), qualificationBuild: false },
+      ),
     (error: unknown) =>
       error instanceof Erc20TransferExecutionError &&
       error.code === "unavailable",
@@ -61,6 +67,7 @@ test("ERC-20 production runtime gates before constructing selected-chain RPC", a
     ),
   );
   assert.ok(entry.indexOf("ERC20_TRANSFER_EXECUTION_ENABLED !== true") >= 0);
+  assert.ok(entry.indexOf("nativeVault.getStatus()") >= 0);
   assert.ok(
     entry.indexOf("ERC20_TRANSFER_EXECUTION_ENABLED !== true") <
       entry.indexOf("currentRpc(database)"),

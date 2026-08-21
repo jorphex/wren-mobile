@@ -322,6 +322,13 @@ private struct IOSContractCallAdmissionToken: Sendable {
   let selectedChainAuthority: IOSSelectedChainAuthority
 }
 
+private struct IOSErc20TransferAdmissionToken: Sendable {
+  let epoch: UInt64
+  let signer: IOSAdmittedVaultRecord
+  let pendingBackup: Bool
+  let selectedChainAuthority: IOSSelectedChainAuthority
+}
+
 private struct IOSSeedChildDerivationAdmissionToken: Sendable {
   let epoch: UInt64
   let vaultId: String
@@ -352,6 +359,7 @@ public class WrenVaultModule: Module {
   private var signingFlow: IOSPersonalSignFlowController?
   private var eip712SigningFlow: IOSEIP712V4FlowController?
   private var nativeTransferSigningFlow: IOSNativeTransferFlowController?
+  private var erc20TransferSigningFlow: IOSErc20TransferFlowController?
   private var contractCallSigningFlow: IOSContractCallFlowController?
   private var seedChildDerivation: IOSSeedChildDerivationController?
   private let recoverableVaultIdsMonitor = NSLock()
@@ -381,6 +389,7 @@ public class WrenVaultModule: Module {
       signingFlow?.interruptForSecurityFromModule()
       eip712SigningFlow?.interruptForSecurityFromModule()
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
+      erc20TransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
       seedChildDerivation?.interruptForSecurityFromModule()
       enterBackgroundAndClearReconciliationCaches()
@@ -397,12 +406,14 @@ public class WrenVaultModule: Module {
       signingFlow?.interruptForSecurityFromModule()
       eip712SigningFlow?.interruptForSecurityFromModule()
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
+      erc20TransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
       seedChildDerivation?.interruptForSecurityFromModule()
       secretFlow = nil
       signingFlow = nil
       eip712SigningFlow = nil
       nativeTransferSigningFlow = nil
+      erc20TransferSigningFlow = nil
       contractCallSigningFlow = nil
       seedChildDerivation = nil
       enterBackgroundAndClearReconciliationCaches()
@@ -422,7 +433,8 @@ public class WrenVaultModule: Module {
         "walletCount": 0,
         "qualificationBuild": false,
         "canStoreSecrets": false,
-        "canSign": false
+        "canSign": false,
+        "canTransferErc20": false
       ] as [String : Any]
     }
 
@@ -431,6 +443,7 @@ public class WrenVaultModule: Module {
       signingFlow?.interruptForSecurityFromModule()
       eip712SigningFlow?.interruptForSecurityFromModule()
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
+      erc20TransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
       seedChildDerivation?.interruptForSecurityFromModule()
       beginExplicitLockAndClearReconciliationCaches()
@@ -494,7 +507,7 @@ public class WrenVaultModule: Module {
         return
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
-        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
         seedChildDerivation == nil
       else {
         promise.reject("E_SEED_DERIVATION_BUSY", "A wallet security flow is already in progress.")
@@ -546,7 +559,7 @@ public class WrenVaultModule: Module {
         return
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
-        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
         seedChildDerivation == nil
       else {
         promise.reject("E_SECRET_FLOW_BUSY", "A wallet security flow is already in progress.")
@@ -640,7 +653,7 @@ public class WrenVaultModule: Module {
       // A busy rejection must not consume the one-shot authorization. All
       // native secret/signing work is mutually exclusive with deletion.
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
-        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
         seedChildDerivation == nil
       else {
         promise.reject("E_SECRET_FLOW_BUSY", "A wallet security flow is already in progress.")
@@ -691,7 +704,7 @@ public class WrenVaultModule: Module {
         return
       }
       guard signingFlow == nil, eip712SigningFlow == nil, nativeTransferSigningFlow == nil,
-        contractCallSigningFlow == nil,
+        erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
         secretFlow == nil, seedChildDerivation == nil
       else {
         promise.reject("E_SIGNING_FLOW_BUSY", "A wallet security flow is already in progress.")
@@ -787,7 +800,7 @@ public class WrenVaultModule: Module {
         return
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
-        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
         seedChildDerivation == nil
       else {
         promise.reject("E_NATIVE_TRANSFER_FLOW_BUSY", "A wallet security flow is already in progress.")
@@ -851,7 +864,7 @@ public class WrenVaultModule: Module {
         return
       }
       guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
-        nativeTransferSigningFlow == nil, contractCallSigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
         seedChildDerivation == nil
       else {
         promise.reject("E_CONTRACT_CALL_FLOW_BUSY", "A wallet security flow is already in progress.")
@@ -906,16 +919,64 @@ public class WrenVaultModule: Module {
       contractCallSigningFlow = flow; flow.present(from: viewController)
     }.runOnQueue(.main)
 
-    AsyncFunction("presentErc20TransferSigningFlowAsync") { (_: [String: Any], promise: Promise) in
-      // Independent literal-false gate. No request parser, review controller, outbox, auth, or
-      // signing path is reachable until a separately reviewed native ERC-20 flow exists.
+    AsyncFunction("presentErc20TransferSigningFlowAsync") { (request: [String: Any], promise: Promise) in
+      // Independent literal-false distribution gate precedes parsing, cache reads, Rust,
+      // authentication, and UIKit. The complete source path below remains unreachable.
       guard !IOSErc20TransferLaunchGate.rejectsBeforeParse else {
         promise.reject("E_ERC20_TRANSFER_UNAVAILABLE", "Token transfer signing is unavailable in this build.")
         return
       }
-      // Keep the latent post-gate path fail-closed until a production parser, controller, and
-      // vault-coordinator handoff are wired together in one reviewed change.
-      promise.reject("E_ERC20_TRANSFER_UNAVAILABLE", "Token transfer signing has no enabled native launcher.")
+      guard let coordinator else {
+        promise.reject("E_ERC20_TRANSFER_UNAVAILABLE", "Token transfer signing is unavailable.")
+        return
+      }
+      guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil,
+        contractCallSigningFlow == nil, seedChildDerivation == nil
+      else {
+        promise.reject("E_ERC20_TRANSFER_BUSY", "A wallet security flow is already in progress.")
+        return
+      }
+      guard var parsed = IOSErc20TransferRequestParser.parse(request) else {
+        promise.reject("E_ERC20_TRANSFER_INVALID_REQUEST", "The token transfer request is invalid.")
+        return
+      }
+      guard let admission = erc20TransferAdmission(for: parsed) else {
+        parsed.clear(); promise.reject("E_ERC20_TRANSFER_UNAVAILABLE", "The selected signing account is unavailable.")
+        return
+      }
+      let reviewCandidate = parsed
+      let reviewController = IOSErc20TransferReviewController(
+        request: reviewCandidate,
+        admissionIsCurrent: { [weak self] in self?.erc20TransferAdmissionIsCurrent(admission, for: reviewCandidate) == true }
+      )
+      guard let facts = reviewController.review(nowMs: IOSErc20TransferRequestParser.currentTimeMs) else {
+        parsed.clear(); promise.reject("E_ERC20_TRANSFER_INVALID_REQUEST", "The token transfer request is invalid.")
+        return
+      }
+      guard let viewController = appContext?.utilities?.currentViewController() else {
+        parsed.clear(); var mutableFacts = facts; mutableFacts.clear()
+        promise.reject("E_ERC20_TRANSFER_UNAVAILABLE", "A native presentation context is unavailable.")
+        return
+      }
+      let flow = IOSErc20TransferFlowController(
+        coordinator: coordinator, request: parsed, facts: facts,
+        pendingBackup: admission.pendingBackup,
+        admissionValidation: { [weak self] candidate in
+          self?.erc20TransferAdmissionIsCurrent(admission, for: candidate) == true
+        }
+      ) { [weak self] terminal in
+        self?.erc20TransferSigningFlow = nil
+        switch terminal {
+        case .signed(let identity, let rawTransaction): promise.resolve(["outcome": "signed", "identity": identity, "rawTransaction": rawTransaction])
+        case .rejected(let identity): promise.resolve(["outcome": "rejected", "identity": identity])
+        case .expired(let identity): promise.resolve(["outcome": "expired", "identity": identity])
+        case .interrupted(let identity): promise.resolve(["outcome": "interrupted", "identity": identity])
+        case .failed(let code): promise.reject(code, "The token transfer signing flow did not complete.")
+        }
+      }
+      parsed.clear(); var mutableFacts = facts; mutableFacts.clear()
+      erc20TransferSigningFlow = flow; flow.present(from: viewController)
     }.runOnQueue(.main)
   }
 
@@ -1179,6 +1240,52 @@ public class WrenVaultModule: Module {
       latestSelectedSigner == token.signer &&
       latestSelectedChainAuthority == token.selectedChainAuthority &&
       latestPendingBackupVaultIds.contains(request.signer.vaultId) == token.pendingBackup
+  }
+
+  private func erc20TransferAdmission(
+    for request: IOSErc20TransferReviewRequest
+  ) -> IOSErc20TransferAdmissionToken? {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    let signer = IOSAdmittedVaultRecord(
+      vaultId: request.signerRecord.vaultId,
+      accountType: request.signerRecord.accountType,
+      address: request.signerRecord.address.lowercased(),
+      derivationPath: request.signerRecord.derivationPath
+    )
+    let authority = IOSSelectedChainAuthority([
+      "chainId": request.chain.id,
+      "configFingerprint": request.configFingerprint,
+    ])
+    guard latestSelectedSigner == signer, let authority,
+      authority == latestSelectedChainAuthority
+    else { return nil }
+    return IOSErc20TransferAdmissionToken(
+      epoch: reconciliationEpoch.epoch,
+      signer: signer,
+      pendingBackup: latestPendingBackupVaultIds.contains(request.signerRecord.vaultId),
+      selectedChainAuthority: authority
+    )
+  }
+
+  private func erc20TransferAdmissionIsCurrent(
+    _ token: IOSErc20TransferAdmissionToken,
+    for request: IOSErc20TransferReviewRequest
+  ) -> Bool {
+    recoverableVaultIdsMonitor.lock()
+    defer { recoverableVaultIdsMonitor.unlock() }
+    let signer = IOSAdmittedVaultRecord(
+      vaultId: request.signerRecord.vaultId,
+      accountType: request.signerRecord.accountType,
+      address: request.signerRecord.address.lowercased(),
+      derivationPath: request.signerRecord.derivationPath
+    )
+    return reconciliationEpoch.mayPublish(epoch: token.epoch) && signer == token.signer &&
+      request.chain.id == token.selectedChainAuthority.chainId &&
+      request.configFingerprint == token.selectedChainAuthority.configFingerprint &&
+      latestSelectedSigner == token.signer &&
+      latestSelectedChainAuthority == token.selectedChainAuthority &&
+      latestPendingBackupVaultIds.contains(request.signerRecord.vaultId) == token.pendingBackup
   }
 
   private func contractCallAdmission(

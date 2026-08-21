@@ -129,9 +129,32 @@ describe("native core boundary", () => {
     }
     assert.match(swift, /"canStoreSecrets": false/);
     assert.match(swift, /"canSign": false/);
+    assert.match(swift, /"canTransferErc20": false/);
     assert.match(status, /value\.qualificationBuild === false/);
     assert.match(capabilities, /DISTRIBUTION_SECRET_FLOWS_ENABLED = false/);
     assert.match(capabilities, /DISTRIBUTION_PERSONAL_SIGNING_ENABLED = false/);
+  });
+
+  it("keeps the complete iOS ERC-20 source path behind its literal distribution gate", () => {
+    const module = read("modules/wren-vault/ios/WrenVaultModule.swift");
+    const flow = read("modules/wren-vault/ios/IOSErc20Transfer.swift");
+    const coordinator = read(
+      "modules/wren-vault/ios/IOSVaultCoordinator.swift",
+    );
+    assert.match(flow, /static let enabled = false/);
+    assert.match(
+      module,
+      /guard !IOSErc20TransferLaunchGate\.rejectsBeforeParse/,
+    );
+    assert.match(module, /IOSErc20TransferRequestParser\.parse\(request\)/);
+    assert.match(module, /erc20TransferAdmissionIsCurrent/);
+    assert.match(module, /IOSErc20TransferFlowController/);
+    assert.match(flow, /UIApplication\.didEnterBackgroundNotification/);
+    assert.match(flow, /UIScreen\.capturedDidChangeNotification/);
+    assert.match(flow, /Acknowledge every warning before signing/);
+    assert.match(coordinator, /func erc20TransferSign\(/);
+    assert.match(coordinator, /IOSVaultSecretOperations\.signEvmDigestNative/);
+    assert.match(coordinator, /IOSErc20TransferCoreBridge\.finalize/);
   });
 
   it("keeps the complete Android JNI internal and direct-buffer-only", () => {

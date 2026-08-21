@@ -8,6 +8,7 @@ import {
   prepareErc20TransferPreflight,
   validateErc20TransferPreflight,
 } from "./erc20TransferPreflight";
+import { createErc20TransferSigningRequest } from "./erc20TransferExecution";
 
 const RECIPIENT = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045";
 const SENDER = "0x000000000000000000000000000000000000dEaD";
@@ -126,6 +127,25 @@ describe("ERC-20 transfer calldata", () => {
     assert.equal(review.confirmable, false);
     assert.equal(review.tokenBalance.after, 48n);
     assert.equal(review.nativeFeeCoverage.maximumFee, review.rail.maximumFee);
+    const request = createErc20TransferSigningRequest(
+      review,
+      `txop:${"c".repeat(32)}`,
+      1_700_000_000_002,
+    );
+    assert.deepEqual(request.chain, {
+      id: "eip155:1",
+      name: "Mainnet",
+      testnet: false,
+      currency: { symbol: "ETH", decimals: 18 },
+    });
+    assert.deepEqual(request.reviewEvidence, {
+      maximumNativeFee: review.nativeFeeCoverage.maximumFee.toString(),
+      tokenBalanceAfter: "48",
+      nativeBalanceAfter:
+        review.nativeFeeCoverage.remainingMinimum.toString(),
+      provenance: "custom",
+      warnings: ["unverified-recipient", "custom-token"],
+    });
     assert.deepEqual(validateErc20TransferPreflight(review), review);
     assert.throws(() =>
       validateErc20TransferPreflight({

@@ -35,7 +35,15 @@ export interface Erc20TransferSigningRequest {
     vaultId: string;
     derivationPath: string | null;
   }>;
-  readonly chain: Readonly<{ id: "eip155:1" | "eip155:11155111" }>;
+  readonly chain: Readonly<{
+    readonly id: "eip155:1" | "eip155:11155111";
+    readonly name: "Mainnet" | "Sepolia";
+    readonly testnet: boolean;
+    readonly currency: Readonly<{
+      readonly symbol: "ETH" | "sepETH";
+      readonly decimals: 18;
+    }>;
+  }>;
   readonly token: Readonly<{
     readonly contractAddress: string;
     readonly decimals: number;
@@ -52,6 +60,18 @@ export interface Erc20TransferSigningRequest {
     readonly maxFeePerGas: string;
     readonly maxPriorityFeePerGas: string;
     readonly unsignedSerialized: `0x02${string}`;
+  }>;
+  /** Human-review facts derived only from the exact admitted preflight. */
+  readonly reviewEvidence: Readonly<{
+    readonly maximumNativeFee: string;
+    readonly tokenBalanceAfter: string;
+    readonly nativeBalanceAfter: string;
+    readonly provenance: "custom" | "reviewed-catalog";
+    readonly warnings: readonly (
+      | "testnet"
+      | "unverified-recipient"
+      | "custom-token"
+    )[];
   }>;
   readonly configFingerprint: `0x${string}`;
   /** Native ABI name: exact preflight evidence commitment. */
@@ -107,7 +127,7 @@ export function createErc20TransferSigningRequest(
   const transaction = preflight.rail.unsignedTransaction;
   if (
     transaction.value !== 0n ||
-    transaction.to !== preflight.token.contractAddress
+    transaction.to.toLowerCase() !== preflight.token.contractAddress.toLowerCase()
   )
     fail("invalid-preflight");
   return Object.freeze({
@@ -117,14 +137,19 @@ export function createErc20TransferSigningRequest(
     confirmable: false,
     operationId: operationId as `txop:${string}`,
     signer: Object.freeze({ ...preflight.rail.signer }),
-    chain: Object.freeze({ id: preflight.rail.chain.id }),
+    chain: Object.freeze({
+      id: preflight.rail.chain.id,
+      name: preflight.rail.chain.name,
+      testnet: preflight.rail.chain.testnet,
+      currency: Object.freeze({ ...preflight.rail.chain.currency }),
+    }),
     token: Object.freeze({
-      contractAddress: preflight.token.contractAddress,
+      contractAddress: getAddress(preflight.token.contractAddress),
       decimals: preflight.token.decimals,
       provenanceFingerprint: erc20TokenIdentityFingerprint(preflight.token),
     }),
     transfer: Object.freeze({
-      recipient: preflight.transfer.recipient,
+      recipient: getAddress(preflight.transfer.recipient),
       amount: preflight.transfer.amount.toString(),
     }),
     transaction: Object.freeze({
@@ -137,6 +162,20 @@ export function createErc20TransferSigningRequest(
       maxFeePerGas: transaction.maxFeePerGas.toString(),
       maxPriorityFeePerGas: transaction.maxPriorityFeePerGas.toString(),
       unsignedSerialized: transaction.serialized as `0x02${string}`,
+    }),
+    reviewEvidence: Object.freeze({
+      maximumNativeFee: preflight.nativeFeeCoverage.maximumFee.toString(),
+      tokenBalanceAfter: preflight.tokenBalance.after.toString(),
+      nativeBalanceAfter:
+        preflight.nativeFeeCoverage.remainingMinimum.toString(),
+      provenance: preflight.token.source,
+      warnings: Object.freeze([
+        ...(preflight.rail.chain.testnet ? (["testnet"] as const) : []),
+        "unverified-recipient" as const,
+        ...(preflight.token.source === "custom"
+          ? (["custom-token"] as const)
+          : []),
+      ]),
     }),
     configFingerprint: preflight.rail.evidence
       .configFingerprint as `0x${string}`,

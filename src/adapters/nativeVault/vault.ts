@@ -5,6 +5,10 @@ import {
   type ContractCallSigningRequest,
   verifyContractCallSigningResult,
 } from "../../domain/contractCallExecution";
+import {
+  type Erc20TransferSigningRequest,
+  verifyErc20TransferSigningResult,
+} from "../../domain/erc20TransferExecution";
 import type { Eip712Review } from "../../domain/eip712";
 import type { PersonalSignReview } from "../../domain/personalSign";
 import {
@@ -18,6 +22,7 @@ import type {
   NativeSigningFlowPort,
   NativeTransferSigningFlowPort,
   ContractCallSigningFlowPort,
+  Erc20TransferSigningFlowPort,
   VaultPort,
   VaultReconciliationSnapshot,
 } from "../../ports/vault";
@@ -45,7 +50,8 @@ export const nativeVault: VaultPort &
   NativeSeedAccountDerivationPort &
   NativeSigningFlowPort &
   NativeTransferSigningFlowPort &
-  ContractCallSigningFlowPort = Object.freeze({
+  ContractCallSigningFlowPort &
+  Erc20TransferSigningFlowPort = Object.freeze({
   async getStatus() {
     return validateFoundationStatus(await WrenVaultModule.getStatusAsync());
   },
@@ -175,6 +181,12 @@ export const nativeVault: VaultPort &
     return verifyContractCallSigningResult(
       request,
       await WrenVaultModule.presentContractCallSigningFlowAsync(request),
+    );
+  },
+  async erc20Transfer(request: Erc20TransferSigningRequest) {
+    return verifyErc20TransferSigningResult(
+      request,
+      await WrenVaultModule.presentErc20TransferSigningFlowAsync(request),
     );
   },
 });

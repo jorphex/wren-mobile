@@ -13,6 +13,7 @@ const VALID_STATUS = Object.freeze({
   qualificationBuild: false,
   canStoreSecrets: false,
   canSign: false,
+  canTransferErc20: false,
 });
 
 describe("native vault status admission", () => {
@@ -47,12 +48,14 @@ describe("native vault status admission", () => {
         qualificationBuild: true,
         canStoreSecrets: true,
         canSign: true,
+        canTransferErc20: true,
       }),
       {
         ...VALID_STATUS,
         qualificationBuild: true,
         canStoreSecrets: true,
         canSign: true,
+        canTransferErc20: true,
       },
     );
     assert.throws(
@@ -64,8 +67,20 @@ describe("native vault status admission", () => {
         validateFoundationStatus({
           ...VALID_STATUS,
           qualificationBuild: true,
+          canStoreSecrets: true,
+          canSign: true,
+          canTransferErc20: false,
+        }),
+      /unsupported status/,
+    );
+    assert.throws(
+      () =>
+        validateFoundationStatus({
+          ...VALID_STATUS,
+          qualificationBuild: true,
           canStoreSecrets: false,
           canSign: true,
+          canTransferErc20: true,
         }),
       /unsupported status/,
     );

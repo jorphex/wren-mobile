@@ -33,6 +33,7 @@ function nativeAuthority() {
         qualificationBuild: false as const,
         canStoreSecrets: false as const,
         canSign: false as const,
+        canTransferErc20: false as const,
       };
     },
   });

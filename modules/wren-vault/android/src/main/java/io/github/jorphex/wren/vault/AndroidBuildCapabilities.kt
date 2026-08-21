@@ -26,6 +26,6 @@ internal object AndroidBuildCapabilities {
   val contractCallSigningEnabled: Boolean =
     DISTRIBUTION_CONTRACT_CALL_SIGNING_ENABLED || qualificationBuild
 
-  // Qualification stays false here until the production parser/controller handoff is complete.
-  val erc20TransferSigningEnabled: Boolean = DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED
+  val erc20TransferSigningEnabled: Boolean =
+    DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED || qualificationBuild
 }

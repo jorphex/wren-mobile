@@ -48,9 +48,19 @@ import {
   revalidateNativeMaxForPreflight,
 } from "../../src/application/nativeMax";
 import {
+  buildProductionErc20TransferPreflight,
+  Erc20TransferExecutionError,
+} from "../../src/application/erc20TransferExecution";
+import {
   cancelProductionTransactionExecution,
+  executeAndSubmitErc20Transfer,
   executeAndSubmitNativeTransfer,
 } from "../../src/application/transactionExecutionRuntime.native";
+import {
+  assetPortfolioTokenDefinition,
+  formatAssetAmount,
+} from "../../src/application/assetPortfolio";
+import { useAssetPortfolio } from "../../src/application/useAssetPortfolio";
 import { useNativeBalance } from "../../src/application/useNativeBalance";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { AssetMark } from "../../src/components/assets/AssetMark";
@@ -70,8 +80,12 @@ import { formatBaseUnits } from "../../src/domain/balance";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import type { Contact } from "../../src/domain/contact";
 import type { NativeTransferPreflight } from "../../src/domain/nativeTransferPreflight";
+import type { Erc20TransferPreflight } from "../../src/domain/erc20TransferPreflight";
 import type { NativeMaxQuote } from "../../src/domain/nativeMaxQuote";
-import { parseSendRouteAsset } from "../../src/domain/sendRouteAsset";
+import {
+  parseSendRouteAsset,
+  type SendRouteAsset,
+} from "../../src/domain/sendRouteAsset";
 import {
   parseNativeSendAmount,
   type NativeSendReview,
@@ -1122,15 +1136,7 @@ export default function SendScreen() {
     );
   }
 
-  if (routeAsset.kind !== "native") {
-    const title =
-      routeAsset.kind === "invalid"
-        ? "Invalid token route"
-        : "Token sending unavailable";
-    const message =
-      routeAsset.kind === "invalid"
-        ? "This token route is invalid. No transfer was created."
-        : "Token sending is unavailable in this build. No transfer was created.";
+  if (routeAsset.kind === "invalid") {
     return (
       <SendCanvas>
         <Header label="Send" onBack={leaveSend} />
@@ -1138,12 +1144,44 @@ export default function SendScreen() {
           <WrenStateView
             actionLabel="Back to assets"
             kind="empty"
-            message={message}
+            message="This token route is invalid. No transfer was created."
             onAction={() => navigateOnce("/assets")}
-            title={title}
+            title="Invalid token route"
           />
         </View>
       </SendCanvas>
+    );
+  }
+
+  if (routeAsset.kind === "erc20") {
+    if (
+      vault.phase !== "ready" ||
+      vault.status.qualificationBuild !== true ||
+      vault.status.canTransferErc20 !== true
+    ) {
+      return (
+        <SendCanvas>
+          <Header label="Send token" onBack={leaveSend} />
+          <View style={styles.centered}>
+            <WrenStateView
+              actionLabel="Back to assets"
+              kind="empty"
+              message="Token sending is unavailable in this build. No transfer was created."
+              onAction={() => navigateOnce("/assets")}
+              title="Token sending unavailable"
+            />
+          </View>
+        </SendCanvas>
+      );
+    }
+    return (
+      <Erc20SendScreen
+        focused={isFocused}
+        onDone={leaveSend}
+        onViewActivity={() => navigateOnce("/activity")}
+        publicState={publicState}
+        route={routeAsset}
+      />
     );
   }
 
@@ -1343,6 +1381,759 @@ export default function SendScreen() {
             configured?.name ?? "another network",
           );
         }}
+      />
+    </SendCanvas>
+  );
+}
+
+function Erc20SendScreen({
+  focused,
+  onDone,
+  onViewActivity,
+  publicState,
+  route,
+}: {
+  readonly focused: boolean;
+  readonly onDone: () => void;
+  readonly onViewActivity: () => void;
+  readonly publicState: PublicState;
+  readonly route: Extract<SendRouteAsset, { readonly kind: "erc20" }>;
+}) {
+  const database = useSQLiteContext();
+  const portfolio = useAssetPortfolio(database);
+  const privacy = useBalancePrivacyPresentation(
+    database,
+    NO_BALANCE_PRIVACY_SCOPES,
+  );
+  const contactFlight = useSingleAction();
+  const scanFlight = useSingleAction();
+  const ensController = useMemo(() => createEnsResolutionController(), []);
+  const [contactId, setContactId] = useState<string>();
+  const [recipientText, setRecipientText] = useState("");
+  const [recipientSource, setRecipientSource] =
+    useState<ManualRecipientProvenance>("manual");
+  const [ensObservation, setEnsObservation] =
+    useState<EnsResolutionObservation>();
+  const [recipientStatus, setRecipientStatus] =
+    useState<RecipientStatus>("empty");
+  const [recipientError, setRecipientError] = useState<RecipientError>();
+  const [amountDecimal, setAmountDecimal] = useState("");
+  const [preflight, setPreflight] = useState<Erc20TransferPreflight>();
+  const [outcome, setOutcome] = useState<TransferOutcomeState>();
+  const [message, setMessage] = useState<SendMessage>();
+  const [loading, setLoading] = useState<"review" | "execution">();
+  const [contactOpen, setContactOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanError, setScanError] = useState<string>();
+  const [scanMismatch, setScanMismatch] = useState<
+    Extract<AddressQrChainMatch, { kind: "chain-mismatch" }> | undefined
+  >();
+  const generation = useRef(0);
+  const router = useRef<RpcRouter | undefined>(undefined);
+  const execution = useRef<AbortController | undefined>(undefined);
+  const ensAdmission = useRef<AbortController | undefined>(undefined);
+  const scanConsumed = useRef(false);
+  const heading = useRef<Text>(null);
+
+  const token = useMemo(() => {
+    if (
+      portfolio.phase !== "ready" ||
+      portfolio.portfolio.chain.id !== route.chainId
+    )
+      return undefined;
+    const candidate = portfolio.portfolio.tokens.find((entry) => {
+      const definition = assetPortfolioTokenDefinition(entry);
+      return (
+        definition.chainId === route.chainId &&
+        definition.contractAddress === route.contractAddress
+      );
+    });
+    if (!candidate) return undefined;
+    return Object.freeze({
+      definition: assetPortfolioTokenDefinition(candidate),
+      balance: candidate.balance,
+    });
+  }, [portfolio, route.chainId, route.contractAddress]);
+  const selectedContact = publicState.contacts.find(
+    (contact) => contact.id === contactId,
+  );
+
+  const cancel = useCallback(() => {
+    generation.current += 1;
+    router.current?.cancelPending();
+    router.current = undefined;
+    execution.current?.abort();
+    execution.current = undefined;
+    ensAdmission.current?.abort();
+    ensAdmission.current = undefined;
+    setLoading(undefined);
+  }, []);
+
+  useEffect(
+    () => () => {
+      cancel();
+      ensController.dispose();
+    },
+    [cancel, ensController],
+  );
+
+  useEffect(() => {
+    ensController.withdraw();
+    if (contactId) return;
+    const classified = classifyManualRecipientInput(recipientText);
+    if (classified.kind !== "ens") return;
+    ensController.schedule<EnsResolutionObservation>({
+      candidate: classified.name,
+      onRejected: (error) => {
+        setRecipientStatus("error");
+        setRecipientError(ensFailureKind(error));
+      },
+      onResolved: (observation) => {
+        setEnsObservation(observation);
+        setRecipientSource("ens");
+        setRecipientStatus("resolved");
+        setRecipientError(undefined);
+      },
+      resolve: (name, signal) => resolveEnsName(database, name, signal),
+    });
+  }, [contactId, database, ensController, recipientText]);
+
+  useEffect(() => {
+    if (!preflight) return;
+    const delay = Math.max(0, preflight.rail.evidence.expiresAtMs - Date.now());
+    const timer = setTimeout(() => {
+      setPreflight(undefined);
+      setMessage({
+        tone: "error",
+        text: "The final check expired. Review current network data again.",
+      });
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [preflight]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const node = findNodeHandle(heading.current);
+      if (node) AccessibilityInfo.setAccessibilityFocus(node);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [outcome, preflight]);
+
+  const resolvedRecipient = useMemo(() => {
+    try {
+      if (contactId) {
+        return resolveSendRecipient(
+          { kind: "contact", contactId },
+          publicState.contacts,
+        );
+      }
+      return resolveSendRecipient(
+        {
+          kind: "address",
+          address:
+            recipientSource === "ens" && ensObservation
+              ? ensObservation.address
+              : recipientText,
+        },
+        publicState.contacts,
+      );
+    } catch {
+      return undefined;
+    }
+  }, [
+    contactId,
+    ensObservation,
+    publicState.contacts,
+    recipientSource,
+    recipientText,
+  ]);
+
+  const amount = useMemo(() => {
+    if (!token) return undefined;
+    try {
+      return parseNativeSendAmount(amountDecimal, token.definition.decimals);
+    } catch {
+      return undefined;
+    }
+  }, [amountDecimal, token]);
+  const knownBalance =
+    token?.balance.phase === "ready"
+      ? token.balance.snapshot.baseUnits
+      : undefined;
+  const amountTooHigh =
+    amount !== undefined && knownBalance !== undefined && amount > knownBalance;
+  const canReview =
+    route.chainId === publicState.chain.id &&
+    Boolean(resolvedRecipient) &&
+    recipientStatus === "resolved" &&
+    amount !== undefined &&
+    amount > 0n &&
+    knownBalance !== undefined &&
+    !amountTooHigh &&
+    loading === undefined;
+
+  const revalidateEns = useCallback(async () => {
+    if (recipientSource !== "ens" || !ensObservation) return true;
+    const controller = new AbortController();
+    ensAdmission.current?.abort();
+    ensAdmission.current = controller;
+    try {
+      return (
+        (
+          await reResolveEnsObservation(
+            ensObservation,
+            (name, signal) => resolveEnsName(database, name, signal),
+            controller.signal,
+          )
+        ).kind === "unchanged"
+      );
+    } catch {
+      return false;
+    } finally {
+      if (ensAdmission.current === controller) ensAdmission.current = undefined;
+    }
+  }, [database, ensObservation, recipientSource]);
+
+  const buildReview = useCallback(async () => {
+    if (!canReview || !resolvedRecipient || amount === undefined) return;
+    cancel();
+    const request = generation.current;
+    setLoading("review");
+    setMessage(undefined);
+    try {
+      if (!(await revalidateEns())) {
+        throw new Erc20TransferExecutionError("authority-changed");
+      }
+      if (request !== generation.current || !focused) return;
+      const nextRouter = new RpcRouter({
+        chainId: publicState.chain.id,
+        endpoints: publicState.chain.rpcEndpoints,
+      });
+      router.current = nextRouter;
+      const next = await buildProductionErc20TransferPreflight(
+        database,
+        nextRouter,
+        {
+          signerId: publicState.signer.id,
+          contractAddress: route.contractAddress,
+          recipient: resolvedRecipient.address,
+          amountBaseUnits: amount,
+        },
+        true,
+      );
+      if (request !== generation.current || !focused) return;
+      setPreflight(next);
+    } catch {
+      if (request === generation.current && focused) {
+        setMessage({
+          tone: "error",
+          text: "Current token, balance, fee, and simulation checks could not be completed. Nothing was signed or sent.",
+        });
+      }
+    } finally {
+      if (request === generation.current) {
+        router.current = undefined;
+        setLoading(undefined);
+      }
+    }
+  }, [
+    amount,
+    canReview,
+    cancel,
+    database,
+    focused,
+    publicState,
+    resolvedRecipient,
+    revalidateEns,
+    route.contractAddress,
+  ]);
+
+  const executeTransfer = useCallback(async () => {
+    if (!preflight || !resolvedRecipient || amount === undefined) return;
+    cancel();
+    const request = generation.current;
+    const abort = new AbortController();
+    execution.current = abort;
+    setLoading("execution");
+    setMessage(undefined);
+    try {
+      if (!(await revalidateEns())) {
+        throw new Erc20TransferExecutionError("authority-changed");
+      }
+      if (request !== generation.current || !focused) return;
+      const result = await executeAndSubmitErc20Transfer(
+        database,
+        {
+          signerId: publicState.signer.id,
+          contractAddress: route.contractAddress,
+          recipient: resolvedRecipient.address,
+          amountBaseUnits: amount,
+        },
+        { signal: abort.signal },
+      );
+      if (request !== generation.current || !focused) return;
+      if (result.outcome === "rejected") {
+        setMessage({
+          tone: "notice",
+          text: "Review declined. Nothing was signed or sent.",
+        });
+      } else if (result.outcome === "expired") {
+        setPreflight(undefined);
+        setMessage({
+          tone: "error",
+          text: "The native review expired. Run the final check again.",
+        });
+      } else if (result.outcome === "interrupted") {
+        setMessage({
+          tone: "notice",
+          text: "Review interrupted. Nothing was signed or sent.",
+        });
+      } else if ("operation" in result) {
+        setOutcome(result);
+      }
+    } catch {
+      if (request === generation.current && focused) {
+        setMessage({
+          tone: "error",
+          text: "Could not complete the token transfer. Check Activity before trying again.",
+        });
+      }
+    } finally {
+      if (request === generation.current) {
+        execution.current = undefined;
+        setLoading(undefined);
+      }
+    }
+  }, [
+    amount,
+    cancel,
+    database,
+    focused,
+    preflight,
+    publicState.signer.id,
+    resolvedRecipient,
+    revalidateEns,
+    route.contractAddress,
+  ]);
+
+  const setRecipient = useCallback(
+    (value: string, source: ManualRecipientProvenance = "manual") => {
+      cancel();
+      setPreflight(undefined);
+      setOutcome(undefined);
+      setContactId(undefined);
+      setEnsObservation(undefined);
+      setRecipientError(undefined);
+      setRecipientSource(source);
+      setRecipientText(value);
+      const classified = classifyManualRecipientInput(value);
+      setRecipientStatus(
+        classified.kind === "address"
+          ? "resolved"
+          : classified.kind === "ens"
+            ? "resolving"
+            : value.trim()
+              ? "error"
+              : "empty",
+      );
+      if (classified.kind === "invalid") setRecipientError("invalid");
+    },
+    [cancel],
+  );
+
+  const closeContacts = () => {
+    contactFlight.release();
+    setContactOpen(false);
+  };
+  const closeScan = () => {
+    scanFlight.release();
+    scanConsumed.current = true;
+    setScanOpen(false);
+    setScanError(undefined);
+    setScanMismatch(undefined);
+  };
+
+  const definition = token?.definition;
+  const main = outcome ? (
+    <TransferOutcome
+      onDone={onDone}
+      onViewActivity={onViewActivity}
+      outcome={outcome}
+      ref={heading}
+    />
+  ) : preflight && definition ? (
+    <>
+      <Text ref={heading} accessibilityRole="header" style={styles.title}>
+        Token fee and final check
+      </Text>
+      <Text style={styles.body}>
+        Fresh token balance, native fee, nonce, and simulation evidence.
+      </Text>
+      <Field label="Network">
+        <NetworkIdentity
+          chainId={publicState.chain.id}
+          name={publicState.chain.name}
+          symbol={publicState.chain.nativeCurrency.symbol}
+          testnet={publicState.chain.testnet}
+        />
+      </Field>
+      <Field label="From">
+        <Address value={publicState.signer.address} />
+      </Field>
+      <Field label="Token">
+        <View style={styles.networkIdentity}>
+          <AssetMark
+            chainId={definition.chainId}
+            contractAddress={definition.contractAddress}
+            symbol={definition.symbol}
+          />
+          <View style={styles.networkCopy}>
+            <Text style={styles.value}>{definition.name}</Text>
+            <Text style={styles.networkMetadata}>{definition.symbol}</Text>
+          </View>
+        </View>
+        <Address value={definition.contractAddress} />
+      </Field>
+      <Field label="Send to">
+        <Address value={preflight.transfer.recipient} />
+      </Field>
+      <Field label="Token amount">
+        <Text style={styles.value}>
+          {privacy.accountValuesHidden
+            ? MASKED_BALANCE_VALUE
+            : formatAssetAmount(
+                preflight.transfer.amount,
+                definition.decimals,
+                definition.symbol,
+              )}
+        </Text>
+      </Field>
+      <Field label="Token balance after">
+        <Text style={styles.value}>
+          {privacy.accountValuesHidden
+            ? MASKED_BALANCE_VALUE
+            : formatAssetAmount(
+                preflight.tokenBalance.after,
+                definition.decimals,
+                definition.symbol,
+              )}
+        </Text>
+      </Field>
+      <Field label="Maximum network fee">
+        <Text style={styles.value}>
+          {privacy.accountValuesHidden
+            ? MASKED_BALANCE_VALUE
+            : amountText(
+                preflight.nativeFeeCoverage.maximumFee,
+                publicState.chain.nativeCurrency,
+              )}
+        </Text>
+      </Field>
+      <Field label="Native balance after maximum fee">
+        <Text style={styles.value}>
+          {privacy.accountValuesHidden
+            ? MASKED_BALANCE_VALUE
+            : amountText(
+                preflight.nativeFeeCoverage.remainingMinimum,
+                publicState.chain.nativeCurrency,
+              )}
+        </Text>
+      </Field>
+      <Field label="Token source">
+        <Text style={styles.value}>
+          {preflight.token.source === "reviewed-catalog"
+            ? "Wren reviewed catalog"
+            : "Added by you · metadata not verified by Wren"}
+        </Text>
+      </Field>
+      <Field label="Valid until">
+        <Text style={styles.value}>
+          {dateText(preflight.rail.evidence.expiresAtMs)}
+        </Text>
+      </Field>
+      <Text style={styles.warning}>
+        Confirm the full token contract and recipient in native review.
+      </Text>
+      <WrenButton
+        busy={loading === "execution"}
+        busyLabel="Opening native review…"
+        label="Continue to native review"
+        onPress={() => void executeTransfer()}
+        style={styles.primaryButton}
+      />
+      <WrenButton
+        disabled={loading !== undefined}
+        label="Edit transfer"
+        onPress={() => {
+          cancel();
+          setPreflight(undefined);
+          setMessage(undefined);
+        }}
+        style={styles.secondaryButton}
+        variant="secondary"
+      />
+    </>
+  ) : definition ? (
+    <>
+      <Text ref={heading} accessibilityRole="header" style={styles.title}>
+        Send token
+      </Text>
+      <Text style={styles.body}>
+        Qualification build. Distribution signing remains disabled.
+      </Text>
+      <Field label="Network">
+        <NetworkIdentity
+          chainId={publicState.chain.id}
+          name={publicState.chain.name}
+          symbol={publicState.chain.nativeCurrency.symbol}
+          testnet={publicState.chain.testnet}
+        />
+      </Field>
+      <Field label="Token">
+        <View style={styles.networkIdentity}>
+          <AssetMark
+            chainId={definition.chainId}
+            contractAddress={definition.contractAddress}
+            symbol={definition.symbol}
+          />
+          <View style={styles.networkCopy}>
+            <Text style={styles.value}>{definition.name}</Text>
+            <Text style={styles.networkMetadata}>{definition.symbol}</Text>
+          </View>
+        </View>
+        <Address value={definition.contractAddress} />
+      </Field>
+      <Field label="From">
+        <Address value={publicState.signer.address} />
+      </Field>
+      <Field label="Send to">
+        {selectedContact ? (
+          <>
+            <Text style={styles.value}>{selectedContact.label}</Text>
+            <Address value={selectedContact.address} />
+            <Text style={styles.unverified}>
+              Local label · not verified by Wren
+            </Text>
+            <WrenButton
+              label="Choose another recipient"
+              onPress={() => setRecipient(" ")}
+              variant="secondary"
+            />
+          </>
+        ) : (
+          <>
+            <TextInput
+              accessibilityLabel="Recipient EVM address or ENS name"
+              autoCapitalize="none"
+              autoCorrect={false}
+              onChangeText={setRecipient}
+              placeholder="0x… or name.eth"
+              placeholderTextColor={wrenColors.textDisabled}
+              style={styles.input}
+              value={recipientText}
+            />
+            {recipientStatus === "resolving" ? (
+              <Text accessibilityLiveRegion="polite" style={styles.hint}>
+                Resolving ENS…
+              </Text>
+            ) : null}
+            {resolvedRecipient ? (
+              <Address value={resolvedRecipient.address} />
+            ) : null}
+            {recipientStatus === "error" ? (
+              <Text accessibilityRole="alert" style={styles.warning}>
+                {recipientError === "ens-no-record"
+                  ? "This ENS name has no address."
+                  : recipientError === "ens-unavailable"
+                    ? "ENS lookup is unavailable. Enter the full address or try again."
+                    : "Enter a valid, nonzero EVM address or ENS name."}
+              </Text>
+            ) : null}
+            <View style={styles.recipientActions}>
+              <WrenButton
+                label="Choose saved contact"
+                onPress={() => contactFlight.run(() => setContactOpen(true))}
+                variant="secondary"
+              />
+              <WrenButton
+                label="Scan address"
+                onPress={() =>
+                  scanFlight.run(() => {
+                    scanConsumed.current = false;
+                    setScanOpen(true);
+                  })
+                }
+                variant="secondary"
+              />
+            </View>
+          </>
+        )}
+      </Field>
+      <Field label="Amount">
+        <TextInput
+          accessibilityLabel={`Amount in ${definition.symbol}`}
+          autoCorrect={false}
+          inputMode="decimal"
+          keyboardType="decimal-pad"
+          onChangeText={(value) => {
+            cancel();
+            setPreflight(undefined);
+            setAmountDecimal(value);
+          }}
+          placeholder="0"
+          placeholderTextColor={wrenColors.textDisabled}
+          style={styles.input}
+          value={amountDecimal}
+        />
+        <Text style={styles.hint}>
+          Available:{" "}
+          {privacy.accountValuesHidden
+            ? MASKED_BALANCE_VALUE
+            : knownBalance === undefined
+              ? portfolio.phase === "loading"
+                ? "Loading…"
+                : "Unavailable"
+              : formatAssetAmount(
+                  knownBalance,
+                  definition.decimals,
+                  definition.symbol,
+                )}
+        </Text>
+        {amountTooHigh ? (
+          <Text accessibilityRole="alert" style={styles.warning}>
+            Amount is greater than the known token balance.
+          </Text>
+        ) : null}
+      </Field>
+      <WrenButton
+        busy={loading === "review"}
+        busyLabel="Checking…"
+        disabled={!canReview}
+        label="Review token transfer"
+        onPress={() => void buildReview()}
+        style={styles.primaryButton}
+      />
+    </>
+  ) : portfolio.phase === "ready" &&
+    portfolio.portfolio.chain.id !== route.chainId ? (
+    <WrenStateView
+      kind="empty"
+      message="The selected network changed. Return to Assets and choose this token on its network again."
+      title="Token network changed"
+    />
+  ) : portfolio.phase === "ready" ? (
+    <WrenStateView
+      actionLabel="Refresh assets"
+      kind="empty"
+      message="This token is not available in the current wallet inventory. Nothing was signed or sent."
+      onAction={portfolio.refresh}
+      title="Token unavailable"
+    />
+  ) : (
+    <WrenStateView
+      {...(portfolio.phase === "error"
+        ? { actionLabel: "Try again", onAction: portfolio.refresh }
+        : {})}
+      kind={portfolio.phase === "error" ? "error" : "loading"}
+      message={
+        portfolio.phase === "error"
+          ? "This token could not be loaded."
+          : "Reading the exact token and balance."
+      }
+      title={
+        portfolio.phase === "error" ? "Token unavailable" : "Loading token…"
+      }
+    />
+  );
+
+  return (
+    <SendCanvas>
+      <View
+        importantForAccessibility={
+          contactOpen || scanOpen ? "no-hide-descendants" : "auto"
+        }
+        style={styles.screen}
+      >
+        <Header label="Send token" onBack={onDone} />
+        <ScrollView
+          automaticallyAdjustKeyboardInsets
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+        >
+          {message ? (
+            <Text
+              accessibilityLiveRegion={
+                message.tone === "error" ? "assertive" : "polite"
+              }
+              style={message.tone === "error" ? styles.error : styles.notice}
+            >
+              {message.text}
+            </Text>
+          ) : null}
+          {main}
+        </ScrollView>
+      </View>
+      <ContactPicker
+        contacts={publicState.contacts}
+        onChoose={(contact) => {
+          cancel();
+          setContactId(contact.id);
+          setRecipientText("");
+          setRecipientSource("manual");
+          setRecipientStatus("resolved");
+          closeContacts();
+        }}
+        onClose={closeContacts}
+        onShown={contactFlight.release}
+        open={contactOpen}
+      />
+      <AddressScanSheet
+        error={scanError}
+        focused={focused}
+        mismatch={scanMismatch}
+        onCancel={closeScan}
+        onCameraError={() =>
+          setScanError(
+            "Camera preview could not be started. Close the scanner and try again.",
+          )
+        }
+        onLifecycleInactive={() => undefined}
+        onScan={(result) => {
+          if (scanConsumed.current || !focused || !scanOpen) return;
+          scanConsumed.current = true;
+          const parsed = parseAddressQr(result.data);
+          if (parsed.kind === "rejected") {
+            setScanError(addressQrRejectionCopy(parsed.reason));
+            scanConsumed.current = false;
+            return;
+          }
+          const match = matchAddressQrChain(parsed, route.chainId);
+          if (match.kind === "chain-mismatch") {
+            setScanMismatch(match);
+            scanConsumed.current = false;
+            return;
+          }
+          setRecipient(match.value.address, "scanned");
+          closeScan();
+        }}
+        onShown={scanFlight.release}
+        onTryAgain={() => {
+          scanConsumed.current = false;
+          setScanError(undefined);
+          setScanMismatch(undefined);
+        }}
+        open={scanOpen}
+        scannedNetworkName={(chainId) =>
+          networkPresentationName(
+            chainId,
+            publicState.chains.find((chain) => chain.id === chainId)?.name ??
+              "another network",
+          )
+        }
+        selectedNetworkName={networkPresentationName(
+          publicState.chain.id,
+          publicState.chain.name,
+        )}
       />
     </SendCanvas>
   );

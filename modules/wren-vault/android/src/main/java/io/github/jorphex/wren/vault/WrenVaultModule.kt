@@ -67,11 +67,13 @@ class WrenVaultModule : Module() {
         "walletCount" to 0,
         "qualificationBuild" to AndroidBuildCapabilities.qualificationBuild,
         "canStoreSecrets" to AndroidBuildCapabilities.secretFlowsEnabled,
+        "canTransferErc20" to AndroidBuildCapabilities.erc20TransferSigningEnabled,
         "canSign" to (
           AndroidBuildCapabilities.personalSigningEnabled &&
             AndroidBuildCapabilities.eip712V4SigningEnabled &&
             AndroidBuildCapabilities.nativeTransferSigningEnabled &&
-            AndroidBuildCapabilities.contractCallSigningEnabled
+            AndroidBuildCapabilities.contractCallSigningEnabled &&
+            AndroidBuildCapabilities.erc20TransferSigningEnabled
         ),
       )
     }
@@ -586,7 +588,7 @@ class WrenVaultModule : Module() {
       }
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("presentErc20TransferSigningFlowAsync") {
-        _: Map<String, Any?>,
+        request: Map<String, Any?>,
         promise: Promise,
       ->
       // Independent literal-false gate. It precedes parsing, review, outbox, auth, and signing.
@@ -597,13 +599,55 @@ class WrenVaultModule : Module() {
           null,
         )
       } else {
-        // Do not create a parser/controller/auth path merely by changing the gate. The exact
-        // production launcher must be installed atomically with its review UI and coordinator.
-        promise.reject(
-          "E_ERC20_TRANSFER_UNAVAILABLE",
-          "ERC-20 transfer signing has no enabled native launcher.",
-          null,
-        )
+        val activeCoordinator = coordinator
+        val activity = appContext.currentActivity as? FragmentActivity
+        when {
+          activeCoordinator == null || activity == null -> promise.reject(
+            "E_ERC20_TRANSFER_UNAVAILABLE", "Token transfer review is unavailable.", null,
+          )
+          secretFlow != null || seedChildDerivation != null || signingFlow != null -> promise.reject(
+            "E_ERC20_TRANSFER_BUSY", "A secure wallet operation is already in progress.", null,
+          )
+          else -> {
+            val parsed = AndroidErc20TransferRequestParser.parse(request, System.currentTimeMillis())
+            val snapshot = vaultSnapshots.current()
+            if (parsed == null || parsed.admittedSigner() != snapshot.selectedSigner ||
+              parsed.selectedChainAuthority() != snapshot.selectedChainAuthority
+            ) {
+              parsed?.clear()
+              promise.reject(
+                "E_ERC20_TRANSFER_INVALID_REQUEST", "The token transfer request is invalid.", null,
+              )
+            } else {
+              val admissionIsCurrent = {
+                vaultSnapshots.current() === snapshot &&
+                  parsed.admittedSigner() == snapshot.selectedSigner &&
+                  parsed.selectedChainAuthority() == snapshot.selectedChainAuthority
+              }
+              val reviewController = AndroidErc20TransferReviewController(parsed, admissionIsCurrent)
+              val facts = reviewController.review(System.currentTimeMillis())
+              if (facts == null) {
+                promise.reject(
+                  "E_ERC20_TRANSFER_INVALID_REQUEST", "The token transfer request is invalid.", null,
+                )
+              } else {
+                AndroidErc20TransferSigningFlowController(
+                  activity,
+                  activeCoordinator,
+                  parsed,
+                  facts,
+                  reviewController,
+                  parsed.signer.vaultId in snapshot.pendingBackupVaultIds,
+                  admissionIsCurrent,
+                  promise,
+                ) { signingFlow = null }.also {
+                  signingFlow = it
+                  it.present()
+                }
+              }
+            }
+          }
+        }
       }
     }.runOnQueue(Queues.MAIN)
   }
