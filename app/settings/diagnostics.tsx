@@ -19,8 +19,8 @@ interface DiagnosticsFacts {
   readonly bundle: string;
 }
 
-const walletConnectConfigured = Boolean(
-  process.env.EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID?.trim(),
+const walletConnectConfigured = /^[0-9a-f]{32}$/i.test(
+  process.env.EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID?.trim() ?? "",
 );
 
 export default function DiagnosticsScreen() {
@@ -44,8 +44,13 @@ export default function DiagnosticsScreen() {
           appVersion: Constants.expoConfig?.version ?? "unavailable",
           capabilities: {
             canExecuteWalletCalls: vaultStatus?.canExecuteWalletCalls ?? null,
+            canExecuteEarnWorkflow: vaultStatus?.canExecuteEarnWorkflow ?? null,
             canRevokeEip7702: vaultStatus?.canRevokeEip7702 ?? null,
-            canSign: vaultStatus?.canSign ?? null,
+            canDeriveSeedAccounts: vaultStatus?.canDeriveSeedAccounts ?? null,
+            canSignEip712V4: vaultStatus?.canSignEip712V4 ?? null,
+            canSignNativeTransfer: vaultStatus?.canSignNativeTransfer ?? null,
+            canSignContractCall: vaultStatus?.canSignContractCall ?? null,
+            canSignPersonalMessage: vaultStatus?.canSignPersonalMessage ?? null,
             canStoreSecrets: vaultStatus?.canStoreSecrets ?? null,
             canTransferErc20: vaultStatus?.canTransferErc20 ?? null,
             nativeCoreSelfTestPassed: vaultStatus?.coreSelfTestPassed ?? null,
@@ -87,20 +92,20 @@ export default function DiagnosticsScreen() {
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/settings")
       }
-      subtitle="A local, reviewable support bundle."
+      subtitle="A local support bundle with private data excluded."
       title="Diagnostics"
     >
       {!facts && !error ? (
         <WrenStateView
           kind="loading"
-          message="Reading local configuration."
+          message="Reading local configuration…"
           title="Loading diagnostics…"
         />
       ) : error ? (
         <WrenStateView
           actionLabel="Try again"
           kind="error"
-          message="Diagnostics could not be read."
+          message="Couldn’t read diagnostics."
           onAction={() => void load()}
           title="Diagnostics unavailable"
         />
@@ -118,7 +123,7 @@ export default function DiagnosticsScreen() {
             >
               {copyState === "copied"
                 ? "Diagnostics copied."
-                : "Diagnostics could not be copied."}
+                : "Couldn’t copy diagnostics."}
             </Text>
           ) : null}
           <Text accessibilityRole="header" style={styles.label}>

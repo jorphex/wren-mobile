@@ -35,4 +35,6 @@ internal object AndroidBuildCapabilities {
     DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED || qualificationBuild
   val eip7702RevocationSigningEnabled: Boolean =
     DISTRIBUTION_EIP7702_REVOCATION_SIGNING_ENABLED || qualificationBuild
+  /** Earn stays independently gated, but qualification may exercise its bounded workflow. */
+  val earnWorkflowEnabled: Boolean = qualificationBuild
 }

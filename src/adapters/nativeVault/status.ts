@@ -1,61 +1,78 @@
 import type { VaultStatus } from "../../ports/vault";
 
+const EXACT_CAPABILITY_NAMES = [
+  "canStoreSecrets",
+  "canDeriveSeedAccounts",
+  "canSignPersonalMessage",
+  "canSignEip712V4",
+  "canSignNativeTransfer",
+  "canSignContractCall",
+  "canTransferErc20",
+  "canRevokeEip7702",
+  "canExecuteWalletCalls",
+  "canExecuteEarnWorkflow",
+] as const;
+
+const STATUS_KEYS = [
+  "schemaVersion",
+  "implementation",
+  "coreAbiVersion",
+  "coreSelfTestPassed",
+  "locked",
+  "walletCount",
+  "qualificationBuild",
+  ...EXACT_CAPABILITY_NAMES,
+] as const;
+
+type StatusKey = (typeof STATUS_KEYS)[number];
+type NativeStatusRecord = Record<StatusKey, unknown>;
+
 export function validateFoundationStatus(value: unknown): VaultStatus {
+  if (typeof value !== "object" || value === null) unsupported();
+  const status = value as NativeStatusRecord;
+  const keys = Object.keys(value);
   if (
-    typeof value !== "object" ||
-    value === null ||
-    !("schemaVersion" in value) ||
-    value.schemaVersion !== 2 ||
-    !("implementation" in value) ||
-    value.implementation !== "foundation-core-canary" ||
-    !("coreAbiVersion" in value) ||
-    value.coreAbiVersion !== 1 ||
-    !("coreSelfTestPassed" in value) ||
-    value.coreSelfTestPassed !== true ||
-    !("locked" in value) ||
-    value.locked !== true ||
-    !("walletCount" in value) ||
-    value.walletCount !== 0 ||
-    !("qualificationBuild" in value) ||
-    typeof value.qualificationBuild !== "boolean" ||
-    !("canStoreSecrets" in value) ||
-    typeof value.canStoreSecrets !== "boolean" ||
-    !("canSign" in value) ||
-    typeof value.canSign !== "boolean" ||
-    !("canTransferErc20" in value) ||
-    typeof value.canTransferErc20 !== "boolean" ||
-    !("canRevokeEip7702" in value) ||
-    typeof value.canRevokeEip7702 !== "boolean" ||
-    !("canExecuteWalletCalls" in value) ||
-    typeof value.canExecuteWalletCalls !== "boolean" ||
-    (value.qualificationBuild === false &&
-      (value.canStoreSecrets !== false ||
-        value.canSign !== false ||
-        value.canTransferErc20 !== false ||
-        value.canRevokeEip7702 !== false ||
-        value.canExecuteWalletCalls !== false)) ||
-    (value.qualificationBuild === true &&
-      (value.canStoreSecrets !== true ||
-        value.canSign !== true ||
-        value.canTransferErc20 !== true ||
-        value.canRevokeEip7702 !== true ||
-        value.canExecuteWalletCalls !== true))
+    keys.length !== STATUS_KEYS.length ||
+    !STATUS_KEYS.every((name) =>
+      Object.prototype.hasOwnProperty.call(status, name),
+    ) ||
+    status.schemaVersion !== 3 ||
+    status.implementation !== "foundation-core-canary" ||
+    status.coreAbiVersion !== 1 ||
+    status.coreSelfTestPassed !== true ||
+    status.locked !== true ||
+    status.walletCount !== 0 ||
+    typeof status.qualificationBuild !== "boolean" ||
+    !EXACT_CAPABILITY_NAMES.every(
+      (name) => typeof status[name] === "boolean",
+    ) ||
+    (status.qualificationBuild === false &&
+      EXACT_CAPABILITY_NAMES.some((name) => status[name] !== false))
   ) {
-    throw new Error("Native vault returned an unsupported status");
+    unsupported();
   }
 
   return Object.freeze({
-    schemaVersion: 2,
+    schemaVersion: 3,
     implementation: "foundation-core-canary",
     coreAbiVersion: 1,
     coreSelfTestPassed: true,
     locked: true,
     walletCount: 0,
-    qualificationBuild: value.qualificationBuild,
-    canStoreSecrets: value.canStoreSecrets,
-    canSign: value.canSign,
-    canTransferErc20: value.canTransferErc20,
-    canRevokeEip7702: value.canRevokeEip7702,
-    canExecuteWalletCalls: value.canExecuteWalletCalls,
+    qualificationBuild: status.qualificationBuild as boolean,
+    canStoreSecrets: status.canStoreSecrets as boolean,
+    canDeriveSeedAccounts: status.canDeriveSeedAccounts as boolean,
+    canSignPersonalMessage: status.canSignPersonalMessage as boolean,
+    canSignEip712V4: status.canSignEip712V4 as boolean,
+    canSignNativeTransfer: status.canSignNativeTransfer as boolean,
+    canSignContractCall: status.canSignContractCall as boolean,
+    canTransferErc20: status.canTransferErc20 as boolean,
+    canRevokeEip7702: status.canRevokeEip7702 as boolean,
+    canExecuteWalletCalls: status.canExecuteWalletCalls as boolean,
+    canExecuteEarnWorkflow: status.canExecuteEarnWorkflow as boolean,
   });
+}
+
+function unsupported(): never {
+  throw new Error("Native vault returned an unsupported status");
 }

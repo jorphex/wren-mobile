@@ -15,6 +15,7 @@ import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import {
   beginTransactionReview,
   beginTransactionSubmission,
+  interruptTransactionReview,
   markTransactionSubmissionUncertain,
   readTransactionOperation,
   recordSignedTransaction,
@@ -95,6 +96,22 @@ const signed = Transaction.from(unsignedTransaction);
 signed.signature = signer.signingKey.sign(signed.unsignedHash);
 const rawTransaction = signed.serialized;
 const transactionHash = keccak256(rawTransaction) as `0x${string}`;
+const erc20UnsignedTransaction = Transaction.from({
+  type: 2,
+  chainId: 1,
+  nonce: 7,
+  to: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+  value: 0n,
+  gasLimit: 65_000n,
+  maxFeePerGas: 2_000_000_000n,
+  maxPriorityFeePerGas: 1_000_000_000n,
+  data: `0xa9059cbb${"00".repeat(12)}d8da6bf26964af9d7eed9e03e53415d37aa96045${"00".repeat(31)}01`,
+  accessList: [],
+}).unsignedSerialized;
+const erc20Signed = Transaction.from(erc20UnsignedTransaction);
+erc20Signed.signature = signer.signingKey.sign(erc20Signed.unsignedHash);
+const erc20RawTransaction = erc20Signed.serialized;
+const erc20TransactionHash = keccak256(erc20RawTransaction) as `0x${string}`;
 
 function chainFingerprint(chain: EvmChainConfig): `0x${string}` {
   return computeRpcConfigFingerprint({
@@ -189,7 +206,10 @@ interface Fixture {
   readonly operation: TransactionOperation;
 }
 
-async function fixture(): Promise<Fixture> {
+async function fixture(
+  profile: TransactionOperation["profile"] = "native-transfer-type2-v1",
+  signed = true,
+): Promise<Fixture> {
   const sqlite = new DatabaseSync(":memory:");
   const database = sqliteAdapter(sqlite);
   await migratePublicDatabase(database);
@@ -198,25 +218,39 @@ async function fixture(): Promise<Fixture> {
     (candidate) => candidate.id === "eip155:1",
   );
   assert.ok(chain);
+  const transaction =
+    profile === "erc20-transfer-type2-v1"
+      ? {
+          unsignedTransaction: erc20UnsignedTransaction,
+          rawTransaction: erc20RawTransaction,
+          transactionHash: erc20TransactionHash,
+        }
+      : {
+          unsignedTransaction,
+          rawTransaction,
+          transactionHash,
+        };
   const reviewing = await beginTransactionReview(database, {
     operationId,
-    profile: "native-transfer-type2-v1",
+    profile,
     chainId: chain.id,
     configFingerprint: chainFingerprint(chain),
     preflightFingerprint: `0x${"34".repeat(32)}`,
     signerId,
     signerAddress: signer.address,
-    unsignedTransaction,
+    unsignedTransaction: transaction.unsignedTransaction,
     createdAt: 100,
     updatedAt: 100,
   });
-  const operation = await recordSignedTransaction(database, {
-    operationId,
-    expectedUpdatedAt: reviewing.updatedAt,
-    rawTransaction,
-    hash: transactionHash,
-    updatedAt: 101,
-  });
+  const operation = signed
+    ? await recordSignedTransaction(database, {
+        operationId,
+        expectedUpdatedAt: reviewing.updatedAt,
+        rawTransaction: transaction.rawTransaction,
+        hash: transaction.transactionHash,
+        updatedAt: 101,
+      })
+    : reviewing;
   return { sqlite, database, chain, operation };
 }
 
@@ -370,6 +404,72 @@ describe("native transfer submission and reconciliation", () => {
       assert.equal(submission.calls.length, 1);
       value.sqlite.close();
     }
+  });
+
+  test("ERC-20 native-review interruption is terminal before any submission", async () => {
+    const value = await fixture("erc20-transfer-type2-v1", false);
+    const interrupted = await interruptTransactionReview(value.database, {
+      operationId,
+      expectedUpdatedAt: value.operation.updatedAt,
+      updatedAt: 101,
+    });
+    assert.equal(interrupted.profile, "erc20-transfer-type2-v1");
+    assert.equal(interrupted.state, "interrupted");
+    assert.equal(interrupted.rawTransaction, null);
+    assert.equal(interrupted.hash, null);
+    value.sqlite.close();
+  });
+
+  test("ERC-20 cancellation and restart recovery retain only its exact signed bytes", async () => {
+    const value = await fixture("erc20-transfer-type2-v1");
+    const controller = new AbortController();
+    const submission = new FakeSubmissionPort(value.chain, () => {
+      controller.abort();
+      return { transactionHash: value.operation.hash };
+    });
+    await assert.rejects(
+      submitSignedTransaction(
+        value.database,
+        operationId,
+        ports(new FakeReadPort(value.chain, () => null), submission),
+        { nowMs: () => 200, signal: controller.signal },
+      ),
+      assertCode("cancelled"),
+    );
+    const uncertain = await readTransactionOperation(
+      value.database,
+      operationId,
+    );
+    assert.equal(uncertain?.profile, "erc20-transfer-type2-v1");
+    assert.equal(uncertain?.state, "submission-uncertain");
+    assert.equal(uncertain?.hash, value.operation.hash);
+    assert.deepEqual(submission.calls, [
+      {
+        rawTransaction: value.operation.rawTransaction,
+        expectedHash: value.operation.hash,
+      },
+    ]);
+
+    // Simulated process restart: recovery receives no recipient, amount, or
+    // token metadata and checks only the durable profile/hash pair.
+    const recoveryRead = new FakeReadPort(value.chain, (method) => {
+      assert.equal(method, "eth_getTransactionReceipt");
+      return { transactionHash: value.operation.hash, status: "0x1" };
+    });
+    const recoverySubmission = new FakeSubmissionPort(value.chain, () => {
+      throw new Error("recovery must not submit again");
+    });
+    const recovered = await reconcileUncertainTransaction(
+      value.database,
+      operationId,
+      ports(recoveryRead, recoverySubmission),
+      { nowMs: () => 300 },
+    );
+    assert.equal(recovered.profile, "erc20-transfer-type2-v1");
+    assert.equal(recovered.state, "submitted");
+    assert.equal(recovered.hash, value.operation.hash);
+    assert.equal(recoverySubmission.calls.length, 0);
+    value.sqlite.close();
   });
 
   test("keeps durable submitting but exposes only uncertainty when both terminal writes fail", async () => {

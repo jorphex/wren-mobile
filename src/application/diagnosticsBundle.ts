@@ -2,11 +2,16 @@ import type { EvmChainConfig } from "../domain/chain";
 import type { TransactionNotificationPreference } from "../domain/transactionNotificationPreference";
 
 export interface DiagnosticsCapabilities {
-  readonly canSign: boolean | null;
   readonly canStoreSecrets: boolean | null;
+  readonly canDeriveSeedAccounts: boolean | null;
+  readonly canSignPersonalMessage: boolean | null;
+  readonly canSignEip712V4: boolean | null;
+  readonly canSignNativeTransfer: boolean | null;
+  readonly canSignContractCall: boolean | null;
   readonly canTransferErc20: boolean | null;
   readonly canRevokeEip7702: boolean | null;
   readonly canExecuteWalletCalls: boolean | null;
+  readonly canExecuteEarnWorkflow: boolean | null;
   readonly nativeCoreSelfTestPassed: boolean | null;
   readonly walletConnectConfigured: boolean;
 }
@@ -68,10 +73,15 @@ export function buildSanitizedDiagnosticsBundle(
     `notifications=${input.notificationPreference}`,
     `nativeCoreSelfTest=${capability(capabilities.nativeCoreSelfTestPassed)}`,
     `secretStorage=${capability(capabilities.canStoreSecrets)}`,
-    `nativeSigning=${capability(capabilities.canSign)}`,
+    `seedDerivation=${capability(capabilities.canDeriveSeedAccounts)}`,
+    `personalSigning=${capability(capabilities.canSignPersonalMessage)}`,
+    `eip712Signing=${capability(capabilities.canSignEip712V4)}`,
+    `nativeTransfers=${capability(capabilities.canSignNativeTransfer)}`,
+    `contractCalls=${capability(capabilities.canSignContractCall)}`,
     `erc20Transfers=${capability(capabilities.canTransferErc20)}`,
     `eip7702Revocation=${capability(capabilities.canRevokeEip7702)}`,
     `walletCalls=${capability(capabilities.canExecuteWalletCalls)}`,
+    `earnWorkflow=${capability(capabilities.canExecuteEarnWorkflow)}`,
     `walletConnect=${capabilities.walletConnectConfigured ? "configured" : "not-configured"}`,
     ...chains,
     "Excluded: addresses, balances, transaction history, hashes, keys, recovery phrases, contacts, RPC URLs and fingerprints, remote errors, WalletConnect topics.",

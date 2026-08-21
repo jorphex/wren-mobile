@@ -32,7 +32,7 @@ function deferred<T>() {
 }
 
 const status: VaultStatus = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   implementation: "foundation-core-canary",
   coreAbiVersion: 1,
   coreSelfTestPassed: true,
@@ -40,10 +40,15 @@ const status: VaultStatus = {
   walletCount: 0,
   qualificationBuild: false,
   canStoreSecrets: false,
-  canSign: false,
+  canDeriveSeedAccounts: false,
+  canSignPersonalMessage: false,
+  canSignEip712V4: false,
+  canSignNativeTransfer: false,
+  canSignContractCall: false,
   canTransferErc20: false,
   canRevokeEip7702: false,
   canExecuteWalletCalls: false,
+  canExecuteEarnWorkflow: false,
 };
 
 describe("native authority coordinator", () => {

@@ -85,6 +85,11 @@ if [[ "$keystore_certificate_sha256" != "$expected_certificate_sha256" ]]; then
   echo "Qualification keystore does not match the approved fingerprint" >&2
   exit 1
 fi
+walletconnect_project_id="${EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID:-}"
+if [[ ! "$walletconnect_project_id" =~ ^[0-9a-fA-F]{32}$ ]]; then
+  echo "EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID must be a valid Reown project ID for qualification builds" >&2
+  exit 1
+fi
 
 cd "$project_dir"
 WREN_QUALIFICATION_BUILD=1 npx expo prebuild --clean --platform android --no-install
@@ -207,6 +212,7 @@ sidecar="$artifact_dir/wren-qualification.sha256.txt"
   echo "Certificate SHA-256: $certificate_sha256"
   echo "Application ID: $application_id"
   echo "ABIs: $(IFS=,; echo "${packaged_abis[*]}")"
+  echo "WalletConnect: configured"
 } >"$sidecar"
 chmod 600 "$sidecar"
 if [[ "$(file_mode "$artifact_dir/wren-qualification.apk")" != "600" || \

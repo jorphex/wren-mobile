@@ -22,14 +22,17 @@ test("keeps transfer execution production-wired and native-gated", () => {
   assert.match(sendRoute, /buildNativeSendReview/);
   assert.match(sendRoute, /buildNativeTransferPreflight/);
   assert.match(sendRoute, /executeAndSubmitNativeTransfer/);
-  assert.match(sendRoute, /vault\.status\.canSign/);
+  assert.match(sendRoute, /vault\.status\.canSignNativeTransfer/);
   assert.match(
     sendRoute,
     /Native signing is gated for this build or[\s\S]*device/,
   );
   assert.match(sendRoute, /label="Continue to native review"/);
   assert.match(sendRoute, /disabled=\{!canExecute\}/);
-  assert.match(sendRoute, /evidenceStale[\s\S]*!vault\.status\.canSign/);
+  assert.match(
+    sendRoute,
+    /evidenceStale[\s\S]*!vault\.status\.canSignNativeTransfer/,
+  );
   assert.match(executionRuntime, /executeNativeTransfer\(/);
   assert.match(executionRuntime, /submitSignedTransaction\(/);
   assert.match(executionRuntime, /reconcileUncertainTransaction\(/);

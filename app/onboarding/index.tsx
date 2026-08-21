@@ -9,28 +9,30 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 export default function OnboardingWelcomeScreen() {
   const navigateOnce = useSingleNavigation();
   return (
-    <WrenScreen contentStyle={styles.content} scroll={false} title="Welcome">
+    <WrenScreen
+      contentStyle={styles.content}
+      footer={
+        <WrenButton
+          label="Get started"
+          onPress={() => navigateOnce("/onboarding/security")}
+        />
+      }
+      title="Welcome"
+    >
       <View style={styles.hero}>
         <WrenMark size={56} />
         <Text accessibilityRole="header" style={styles.heading}>
           Your wallet, on your device.
         </Text>
-        <Text style={styles.body}>
-          Wren starts without a signing account. Add a Watch account to track an
-          EVM address.
-        </Text>
+        <Text style={styles.body}>Self-custody with clear, local review.</Text>
       </View>
-      <WrenButton
-        label="Get started"
-        onPress={() => navigateOnce("/onboarding/security")}
-      />
     </WrenScreen>
   );
 }
 
 const styles = StyleSheet.create({
   body: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
-  content: { flex: 1, justifyContent: "space-between" },
+  content: { flex: 1 },
   heading: wrenTextStyles.display,
   hero: { gap: wrenSpace[5], paddingTop: wrenSpace[10] },
 });

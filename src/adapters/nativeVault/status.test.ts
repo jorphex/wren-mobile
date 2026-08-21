@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { validateFoundationStatus } from "./status";
 
 const VALID_STATUS = Object.freeze({
-  schemaVersion: 2,
+  schemaVersion: 3,
   implementation: "foundation-core-canary",
   coreAbiVersion: 1,
   coreSelfTestPassed: true,
@@ -12,10 +12,15 @@ const VALID_STATUS = Object.freeze({
   walletCount: 0,
   qualificationBuild: false,
   canStoreSecrets: false,
-  canSign: false,
+  canDeriveSeedAccounts: false,
+  canSignPersonalMessage: false,
+  canSignEip712V4: false,
+  canSignNativeTransfer: false,
+  canSignContractCall: false,
   canTransferErc20: false,
   canRevokeEip7702: false,
   canExecuteWalletCalls: false,
+  canExecuteEarnWorkflow: false,
 });
 
 describe("native vault status admission", () => {
@@ -28,7 +33,7 @@ describe("native vault status admission", () => {
       () =>
         validateFoundationStatus({
           ...VALID_STATUS,
-          schemaVersion: 1,
+          schemaVersion: 2,
           implementation: "foundation",
         }),
       /unsupported status/,
@@ -49,53 +54,84 @@ describe("native vault status admission", () => {
         ...VALID_STATUS,
         qualificationBuild: true,
         canStoreSecrets: true,
-        canSign: true,
+        canDeriveSeedAccounts: true,
+        canSignPersonalMessage: true,
+        canSignEip712V4: true,
+        canSignNativeTransfer: true,
+        canSignContractCall: true,
         canTransferErc20: true,
         canRevokeEip7702: true,
         canExecuteWalletCalls: true,
+        canExecuteEarnWorkflow: true,
       }),
       {
         ...VALID_STATUS,
         qualificationBuild: true,
         canStoreSecrets: true,
-        canSign: true,
+        canDeriveSeedAccounts: true,
+        canSignPersonalMessage: true,
+        canSignEip712V4: true,
+        canSignNativeTransfer: true,
+        canSignContractCall: true,
         canTransferErc20: true,
         canRevokeEip7702: true,
         canExecuteWalletCalls: true,
+        canExecuteEarnWorkflow: true,
+      },
+    );
+    assert.deepEqual(
+      validateFoundationStatus({
+        ...VALID_STATUS,
+        qualificationBuild: true,
+        canStoreSecrets: true,
+        canDeriveSeedAccounts: true,
+        canSignPersonalMessage: true,
+        canSignEip712V4: true,
+        canSignNativeTransfer: true,
+        canSignContractCall: true,
+        canTransferErc20: false,
+        canRevokeEip7702: false,
+        canExecuteWalletCalls: true,
+        canExecuteEarnWorkflow: false,
+      }),
+      {
+        ...VALID_STATUS,
+        qualificationBuild: true,
+        canStoreSecrets: true,
+        canDeriveSeedAccounts: true,
+        canSignPersonalMessage: true,
+        canSignEip712V4: true,
+        canSignNativeTransfer: true,
+        canSignContractCall: true,
+        canTransferErc20: false,
+        canRevokeEip7702: false,
+        canExecuteWalletCalls: true,
+        canExecuteEarnWorkflow: false,
       },
     );
     assert.throws(
-      () => validateFoundationStatus({ ...VALID_STATUS, canSign: true }),
-      /unsupported status/,
-    );
-    assert.throws(
-      () =>
-        validateFoundationStatus({
-          ...VALID_STATUS,
-          qualificationBuild: true,
-          canStoreSecrets: true,
-          canSign: true,
-          canTransferErc20: false,
-          canRevokeEip7702: true,
-          canExecuteWalletCalls: true,
-        }),
-      /unsupported status/,
-    );
-    assert.throws(
-      () =>
-        validateFoundationStatus({
-          ...VALID_STATUS,
-          qualificationBuild: true,
-          canStoreSecrets: false,
-          canSign: true,
-          canTransferErc20: true,
-          canRevokeEip7702: true,
-          canExecuteWalletCalls: true,
-        }),
-      /unsupported status/,
-    );
-    assert.throws(
       () => validateFoundationStatus({ ...VALID_STATUS, walletCount: 1 }),
+      /unsupported status/,
+    );
+    assert.throws(
+      () =>
+        validateFoundationStatus({
+          ...VALID_STATUS,
+          canSignNativeTransfer: true,
+        }),
+      /unsupported status/,
+    );
+    assert.throws(
+      () => validateFoundationStatus({ ...VALID_STATUS, canSign: false }),
+      /unsupported status/,
+    );
+    assert.throws(
+      () => validateFoundationStatus({ ...VALID_STATUS, futureFlag: false }),
+      /unsupported status/,
+    );
+    const { canSignEip712V4: _removed, ...missingCapability } = VALID_STATUS;
+    assert.throws(
+      () => validateFoundationStatus(missingCapability),
       /unsupported status/,
     );
   });

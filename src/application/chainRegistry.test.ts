@@ -24,7 +24,7 @@ function nativeAuthority() {
     },
     async getStatus() {
       return {
-        schemaVersion: 2 as const,
+        schemaVersion: 3 as const,
         implementation: "foundation-core-canary" as const,
         coreAbiVersion: 1 as const,
         coreSelfTestPassed: true as const,
@@ -32,10 +32,15 @@ function nativeAuthority() {
         walletCount: 0 as const,
         qualificationBuild: false as const,
         canStoreSecrets: false as const,
-        canSign: false as const,
+        canDeriveSeedAccounts: false as const,
+        canSignPersonalMessage: false as const,
+        canSignEip712V4: false as const,
+        canSignNativeTransfer: false as const,
+        canSignContractCall: false as const,
         canTransferErc20: false as const,
         canRevokeEip7702: false as const,
         canExecuteWalletCalls: false as const,
+        canExecuteEarnWorkflow: false as const,
       };
     },
   });

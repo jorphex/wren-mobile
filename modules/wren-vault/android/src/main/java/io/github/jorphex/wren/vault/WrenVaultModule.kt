@@ -65,7 +65,7 @@ class WrenVaultModule : Module() {
 
     AsyncFunction("getStatusAsync") {
       mapOf(
-        "schemaVersion" to 2,
+        "schemaVersion" to 3,
         "implementation" to "foundation-core-canary",
         "coreAbiVersion" to WrenCoreNative.abiVersion(),
         "coreSelfTestPassed" to WrenCoreNative.selfTest(),
@@ -73,16 +73,15 @@ class WrenVaultModule : Module() {
         "walletCount" to 0,
         "qualificationBuild" to AndroidBuildCapabilities.qualificationBuild,
         "canStoreSecrets" to AndroidBuildCapabilities.secretFlowsEnabled,
+        "canDeriveSeedAccounts" to AndroidBuildCapabilities.seedDerivationEnabled,
+        "canSignPersonalMessage" to AndroidBuildCapabilities.personalSigningEnabled,
+        "canSignEip712V4" to AndroidBuildCapabilities.eip712V4SigningEnabled,
+        "canSignNativeTransfer" to AndroidBuildCapabilities.nativeTransferSigningEnabled,
+        "canSignContractCall" to AndroidBuildCapabilities.contractCallSigningEnabled,
         "canTransferErc20" to AndroidBuildCapabilities.erc20TransferSigningEnabled,
         "canRevokeEip7702" to AndroidBuildCapabilities.eip7702RevocationSigningEnabled,
         "canExecuteWalletCalls" to AndroidBuildCapabilities.walletCallSigningEnabled,
-        "canSign" to (
-          AndroidBuildCapabilities.personalSigningEnabled &&
-            AndroidBuildCapabilities.eip712V4SigningEnabled &&
-            AndroidBuildCapabilities.nativeTransferSigningEnabled &&
-            AndroidBuildCapabilities.contractCallSigningEnabled &&
-            AndroidBuildCapabilities.erc20TransferSigningEnabled
-        ),
+        "canExecuteEarnWorkflow" to AndroidBuildCapabilities.earnWorkflowEnabled,
       )
     }
 

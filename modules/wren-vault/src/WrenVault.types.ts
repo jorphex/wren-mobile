@@ -20,7 +20,7 @@ import type {
 } from "../../../src/domain/walletCallNative";
 
 export interface WrenVaultStatus {
-  readonly schemaVersion: 2;
+  readonly schemaVersion: 3;
   readonly implementation: "foundation-core-canary";
   readonly coreAbiVersion: 1;
   readonly coreSelfTestPassed: true;
@@ -28,10 +28,15 @@ export interface WrenVaultStatus {
   readonly walletCount: 0;
   readonly qualificationBuild: boolean;
   readonly canStoreSecrets: boolean;
-  readonly canSign: boolean;
+  readonly canDeriveSeedAccounts: boolean;
+  readonly canSignPersonalMessage: boolean;
+  readonly canSignEip712V4: boolean;
+  readonly canSignNativeTransfer: boolean;
+  readonly canSignContractCall: boolean;
   readonly canTransferErc20: boolean;
   readonly canRevokeEip7702: boolean;
   readonly canExecuteWalletCalls: boolean;
+  readonly canExecuteEarnWorkflow: boolean;
 }
 
 export type WrenVaultSecretFlowRequest =

@@ -13,15 +13,13 @@ describe("onboarding route parameters", () => {
 
   test("hands post-onboarding navigation to the stable root coordinator", () => {
     const start = readFileSync("app/onboarding/start.tsx", "utf8");
-    const root = readFileSync("app/_layout.tsx", "utf8");
+    const watch = readFileSync("app/onboarding/watch.tsx", "utf8");
 
     assert.doesNotMatch(start, /setTimeout/u);
     assert.doesNotMatch(start, /router\.(?:push|replace|navigate)/u);
-    assert.match(
-      start,
-      /entryTarget: addWatchAccount \? "add-watch" : "wallet"/u,
-    );
-    assert.match(root, /requestAnimationFrame/u);
-    assert.match(root, /router\.replace\("\/accounts\/add-watch"\)/u);
+    assert.match(start, /navigateOnce\("\/onboarding\/watch"\)/u);
+    assert.match(start, /entryTarget: "wallet"/u);
+    assert.match(watch, /saveWatchOnlyAccount/u);
+    assert.match(watch, /completeProductOnboarding/u);
   });
 });

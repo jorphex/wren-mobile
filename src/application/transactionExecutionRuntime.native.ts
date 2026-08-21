@@ -52,6 +52,9 @@ export interface ProductionTransactionOptions {
   readonly nowMs?: () => number;
 }
 
+/** Distribution remains incapable of starting a native-transfer execution. */
+export const NATIVE_TRANSFER_EXECUTION_ENABLED: boolean = false;
+
 function submissionPorts(): NativeTransferSubmissionPorts {
   return Object.freeze({
     createReadPort: (chain: EvmChainConfig) =>
@@ -179,6 +182,13 @@ export async function executeAndSubmitNativeTransfer(
     Exclude<NativeTransferSigningAuthorization, { readonly outcome: "signed" }>
   >
 > {
+  const status = await nativeVault.getStatus();
+  if (
+    NATIVE_TRANSFER_EXECUTION_ENABLED !== true &&
+    status.canSignNativeTransfer !== true
+  ) {
+    throw new Error("Native transfer signing is not enabled in this build");
+  }
   const rpc = await currentRpc(database);
   try {
     const result = await runWithCancellation(rpc, options.signal, () =>

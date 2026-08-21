@@ -921,7 +921,7 @@ export default function SendScreen() {
       evidenceStale ||
       loading !== undefined ||
       vault.phase !== "ready" ||
-      !vault.status.canSign
+      !vault.status.canSignNativeTransfer
     ) {
       return;
     }
@@ -1183,6 +1183,7 @@ export default function SendScreen() {
         onDone={leaveSend}
         onViewActivity={() => navigateOnce("/activity")}
         publicState={publicState}
+        qualificationBuild={vault.status.qualificationBuild}
         route={routeAsset}
       />
     );
@@ -1325,7 +1326,7 @@ export default function SendScreen() {
               amountsHidden={privacy.accountValuesHidden}
               canExecute={
                 vault.phase === "ready" &&
-                vault.status.canSign &&
+                vault.status.canSignNativeTransfer &&
                 !evidenceStale
               }
               evidenceStale={evidenceStale}
@@ -1338,7 +1339,9 @@ export default function SendScreen() {
               preflight={preflight}
               recipientProvenance={reviewRecipientProvenance}
               ref={stageHeading}
-              signingAvailable={vault.phase === "ready" && vault.status.canSign}
+              signingAvailable={
+                vault.phase === "ready" && vault.status.canSignNativeTransfer
+              }
             />
           ) : stage === "outcome" && executionOutcome ? (
             <TransferOutcome
@@ -1402,12 +1405,15 @@ function Erc20SendScreen({
   onDone,
   onViewActivity,
   publicState,
+  qualificationBuild,
   route,
 }: {
   readonly focused: boolean;
   readonly onDone: () => void;
   readonly onViewActivity: () => void;
   readonly publicState: PublicState;
+  /** Native-attested build identity; never a caller-controlled product flag. */
+  readonly qualificationBuild: boolean;
   readonly route: Extract<SendRouteAsset, { readonly kind: "erc20" }>;
 }) {
   const database = useSQLiteContext();
@@ -1443,6 +1449,7 @@ function Erc20SendScreen({
   const router = useRef<RpcRouter | undefined>(undefined);
   const execution = useRef<AbortController | undefined>(undefined);
   const ensAdmission = useRef<AbortController | undefined>(undefined);
+  const appIsActive = useRef(AppState.currentState === "active");
   const scanConsumed = useRef(false);
   const heading = useRef<Text>(null);
 
@@ -1473,8 +1480,14 @@ function Erc20SendScreen({
     generation.current += 1;
     router.current?.cancelPending();
     router.current = undefined;
-    execution.current?.abort();
+    const activeExecution = execution.current;
+    activeExecution?.abort();
     execution.current = undefined;
+    if (activeExecution) {
+      // The secure native review may remain presented as the app backgrounds.
+      // Invalidate the matching native session so a late result is never used.
+      void cancelProductionTransactionExecution().catch(() => undefined);
+    }
     ensAdmission.current?.abort();
     ensAdmission.current = undefined;
     setLoading(undefined);
@@ -1487,6 +1500,20 @@ function Erc20SendScreen({
     },
     [cancel, ensController],
   );
+
+  useEffect(() => {
+    appIsActive.current = AppState.currentState === "active";
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      appIsActive.current = nextState === "active";
+      if (appIsActive.current) return;
+      // Priced evidence is foreground-bound. A background transition discards
+      // it and interrupts any native review owned by this screen.
+      cancel();
+      setPreflight(undefined);
+      setMessage(undefined);
+    });
+    return () => subscription.remove();
+  }, [cancel]);
 
   useEffect(() => {
     ensController.withdraw();
@@ -1615,7 +1642,8 @@ function Erc20SendScreen({
       if (!(await revalidateEns())) {
         throw new Erc20TransferExecutionError("authority-changed");
       }
-      if (request !== generation.current || !focused) return;
+      if (request !== generation.current || !focused || !appIsActive.current)
+        return;
       const nextRouter = new RpcRouter({
         chainId: publicState.chain.id,
         endpoints: publicState.chain.rpcEndpoints,
@@ -1630,12 +1658,13 @@ function Erc20SendScreen({
           recipient: resolvedRecipient.address,
           amountBaseUnits: amount,
         },
-        true,
+        qualificationBuild,
       );
-      if (request !== generation.current || !focused) return;
+      if (request !== generation.current || !focused || !appIsActive.current)
+        return;
       setPreflight(next);
     } catch {
-      if (request === generation.current && focused) {
+      if (request === generation.current && focused && appIsActive.current) {
         setMessage({
           tone: "error",
           text: "Current token, balance, fee, and simulation checks could not be completed. Nothing was signed or sent.",
@@ -1654,6 +1683,7 @@ function Erc20SendScreen({
     database,
     focused,
     publicState,
+    qualificationBuild,
     resolvedRecipient,
     revalidateEns,
     route.contractAddress,
@@ -1671,7 +1701,8 @@ function Erc20SendScreen({
       if (!(await revalidateEns())) {
         throw new Erc20TransferExecutionError("authority-changed");
       }
-      if (request !== generation.current || !focused) return;
+      if (request !== generation.current || !focused || !appIsActive.current)
+        return;
       const result = await executeAndSubmitErc20Transfer(
         database,
         {
@@ -1682,7 +1713,8 @@ function Erc20SendScreen({
         },
         { signal: abort.signal },
       );
-      if (request !== generation.current || !focused) return;
+      if (request !== generation.current || !focused || !appIsActive.current)
+        return;
       if (result.outcome === "rejected") {
         setMessage({
           tone: "notice",
@@ -1703,7 +1735,7 @@ function Erc20SendScreen({
         setOutcome(result);
       }
     } catch {
-      if (request === generation.current && focused) {
+      if (request === generation.current && focused && appIsActive.current) {
         setMessage({
           tone: "error",
           text: "Could not complete the token transfer. Check Activity before trying again.",

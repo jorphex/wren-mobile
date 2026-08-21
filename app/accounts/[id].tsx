@@ -32,7 +32,10 @@ import {
 import { removeWatchAccount } from "../../src/application/watchAccountRemoval";
 import { createWatchAccountRemovalDependencies } from "../../src/application/watchAccountRemovalRuntime.native";
 import { useEip7702Awareness } from "../../src/application/useEip7702Awareness";
-import { executeAndSubmitEip7702Revocation } from "../../src/application/transactionExecutionRuntime.native";
+import {
+  cancelProductionTransactionExecution,
+  executeAndSubmitEip7702Revocation,
+} from "../../src/application/transactionExecutionRuntime.native";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
@@ -613,39 +616,49 @@ function Eip7702RevocationAction({
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
   const execution = useRef<AbortController | undefined>(undefined);
+  const cancelSecureExecution = useCallback(() => {
+    const activeExecution = execution.current;
+    execution.current = undefined;
+    activeExecution?.abort();
+    if (activeExecution) {
+      // Native review is a separate UI session. It must be invalidated with
+      // its JavaScript owner whenever this route loses foreground authority.
+      void cancelProductionTransactionExecution().catch(() => undefined);
+    }
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
       active.current = AppState.currentState === "active";
       const subscription = AppState.addEventListener("change", (state) => {
         active.current = state === "active";
-        if (!active.current) execution.current?.abort();
+        if (!active.current) {
+          cancelSecureExecution();
+          setBusy(false);
+          onBusyChange(false);
+          alert.release();
+        }
       });
       return () => {
         active.current = false;
-        execution.current?.abort();
-        execution.current = undefined;
+        cancelSecureExecution();
         subscription.remove();
         onBusyChange(false);
         setBusy(false);
         alert.release();
       };
-    }, [alert, onBusyChange]),
+    }, [alert, cancelSecureExecution, onBusyChange]),
   );
 
   useEffect(
     () => () => {
-      execution.current?.abort();
+      cancelSecureExecution();
       alert.release();
     },
-    [alert],
+    [alert, cancelSecureExecution],
   );
 
-  if (
-    vault.phase !== "ready" ||
-    vault.status.qualificationBuild !== true ||
-    vault.status.canRevokeEip7702 !== true
-  ) {
+  if (vault.phase !== "ready" || vault.status.canRevokeEip7702 !== true) {
     return null;
   }
 

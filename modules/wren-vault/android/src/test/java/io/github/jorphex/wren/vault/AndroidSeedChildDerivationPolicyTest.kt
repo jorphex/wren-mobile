@@ -81,7 +81,7 @@ class AndroidSeedChildDerivationPolicyTest {
     assertTrue(module.contains("secretFlow != null ||\n        seedChildDerivation != null ||\n        signingFlow != null"))
     assertTrue(source("AndroidBuildCapabilities.kt").contains("const val DISTRIBUTION_SECRET_FLOWS_ENABLED = false"))
     assertTrue(module.contains("\"canStoreSecrets\" to AndroidBuildCapabilities.secretFlowsEnabled"))
-    assertTrue(module.contains("\"canSign\" to ("))
+    assertTrue(module.contains("\"canDeriveSeedAccounts\" to AndroidBuildCapabilities.seedDerivationEnabled"))
   }
 
   @Test fun `authentication cancellation lifecycle interruption and buffers cannot complete derivation`() {

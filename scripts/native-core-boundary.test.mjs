@@ -128,9 +128,12 @@ describe("native core boundary", () => {
       assert.match(source, /coreSelfTestPassed/);
     }
     assert.match(swift, /"canStoreSecrets": false/);
-    assert.match(swift, /"canSign": false/);
+    assert.match(swift, /"canSignPersonalMessage": false/);
+    assert.match(swift, /"canSignEip712V4": false/);
+    assert.match(swift, /"canSignNativeTransfer": false/);
+    assert.match(swift, /"canSignContractCall": false/);
     assert.match(swift, /"canTransferErc20": false/);
-    assert.match(status, /value\.qualificationBuild === false/);
+    assert.match(status, /status\.qualificationBuild === false/);
     assert.match(capabilities, /DISTRIBUTION_SECRET_FLOWS_ENABLED = false/);
     assert.match(capabilities, /DISTRIBUTION_PERSONAL_SIGNING_ENABLED = false/);
   });
@@ -856,7 +859,7 @@ describe("native core boundary", () => {
     assert.match(walletConnectClient, /method === EIP712_V4_METHOD/);
     assert.match(
       walletConnectClient,
-      /supportedMethods: supportedSessionMethods\(\s*account,\s*this\.canSign\(\),\s*false,?\s*\)/,
+      /supportedMethods: supportedSessionMethods\(\s*account,\s*this\.canPersonalSign\(\),\s*this\.canEip712V4\(\)/,
     );
   });
 

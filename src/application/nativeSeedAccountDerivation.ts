@@ -59,7 +59,7 @@ export interface AdmittedSeedAccountDerivationRuntime {
 export function canDeriveSeedAccounts(status?: VaultStatus): boolean {
   return (
     DISTRIBUTION_DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED ||
-    (status?.qualificationBuild === true && status.canStoreSecrets)
+    status?.canDeriveSeedAccounts === true
   );
 }
 

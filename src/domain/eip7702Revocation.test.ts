@@ -50,6 +50,10 @@ function fixture() {
 
 test("builds the exact self-revocation nonce and template contract", () => {
   const preflight = fixture();
+  // This deterministic delegated-account fixture is deliberately a marker,
+  // not an arbitrary contract code assumption. The configured RPC preflight
+  // must bind this exact first delegate before native review may open.
+  assert.equal(preflight.evidence.currentDelegate, `0x${"44".repeat(20)}`);
   assert.equal(preflight.transaction.nonce, 7n);
   assert.equal(preflight.transaction.authorizationNonce, 8n);
   assert.equal(preflight.transaction.expectedFinalNonce, 9n);

@@ -83,3 +83,22 @@ test("ERC-20 production runtime gates before constructing selected-chain RPC", a
       entry.indexOf("currentRpc(database)"),
   );
 });
+
+test("native-transfer runtime requires its exact capability before constructing selected-chain RPC", async () => {
+  const source = await readFile(
+    fileURLToPath(
+      new URL("./transactionExecutionRuntime.native.ts", import.meta.url),
+    ),
+    "utf8",
+  );
+  const entry = source.slice(
+    source.indexOf("export async function executeAndSubmitNativeTransfer"),
+    source.indexOf("export async function executeAndSubmitContractCall"),
+  );
+  assert.ok(entry.indexOf("NATIVE_TRANSFER_EXECUTION_ENABLED !== true") >= 0);
+  assert.ok(entry.indexOf("status.canSignNativeTransfer !== true") >= 0);
+  assert.ok(
+    entry.indexOf("NATIVE_TRANSFER_EXECUTION_ENABLED !== true") <
+      entry.indexOf("currentRpc(database)"),
+  );
+});

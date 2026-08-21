@@ -74,8 +74,10 @@ test("account detail renders only first-hop configured-RPC EIP-7702 awareness", 
   );
   assert.match(
     detail,
-    /if \(!active\.current\) execution\.current\?\.abort\(\)/u,
+    /if \(!active\.current\) \{\s+cancelSecureExecution\(\);/u,
   );
+  assert.match(detail, /cancelProductionTransactionExecution/u);
+  assert.match(detail, /vault\.status\.canRevokeEip7702 !== true/u);
   assert.match(
     detail,
     /label=\{copied \? "Delegate address copied" : "Copy first delegate"\}/u,

@@ -353,10 +353,14 @@ public class WrenVaultModule: Module {
   // authentication-owned handshake before enablement. Do not exempt generic
   // lifecycle notifications. Keep this false until an end-to-end review.
   private static let contractCallSigningFlowsEnabled = false
-  // Independent literal-false Earn gate. It remains separate from generic
-  // contract-call signing and rejects before parsing, cache access, Rust,
-  // UIKit, or LocalAuthentication.
-  private static let earnWorkflowSigningFlowsEnabled = false
+  // Independent literal-false distribution gate. It remains separate from
+  // generic contract-call signing and rejects before parsing, cache access,
+  // Rust, UIKit, or LocalAuthentication. iOS has no qualification capability
+  // yet, so the source-parity expression remains false here.
+  private static let distributionEarnWorkflowSigningFlowsEnabled = false
+  private static let qualificationEarnWorkflowSigningFlowsEnabled = false
+  private static let earnWorkflowSigningFlowsEnabled =
+    distributionEarnWorkflowSigningFlowsEnabled || qualificationEarnWorkflowSigningFlowsEnabled
   // Independent literal-false distribution gate. This must precede parsing,
   // native review, authentication, and any single-call finalizer.
   private static let walletCallSigningFlowsEnabled = false
@@ -448,7 +452,7 @@ public class WrenVaultModule: Module {
 
     AsyncFunction("getStatusAsync") {
       return [
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "implementation": "foundation-core-canary",
         "coreAbiVersion": Int(wren_core_abi_version()),
         "coreSelfTestPassed": wren_core_self_test() == 1,
@@ -456,10 +460,15 @@ public class WrenVaultModule: Module {
         "walletCount": 0,
         "qualificationBuild": false,
         "canStoreSecrets": false,
-        "canSign": false,
+        "canDeriveSeedAccounts": false,
+        "canSignPersonalMessage": false,
+        "canSignEip712V4": false,
+        "canSignNativeTransfer": false,
+        "canSignContractCall": false,
         "canTransferErc20": false,
         "canRevokeEip7702": Self.eip7702RevocationSigningEnabled,
         "canExecuteWalletCalls": Self.walletCallSigningFlowsEnabled,
+        "canExecuteEarnWorkflow": Self.earnWorkflowSigningFlowsEnabled,
       ] as [String : Any]
     }
 

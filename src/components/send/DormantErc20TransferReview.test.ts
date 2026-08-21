@@ -67,5 +67,8 @@ test("qualification token flow re-resolves ENS and uses exact preflight and dura
   assert.match(flow, /preflight\.nativeFeeCoverage\.maximumFee/u);
   assert.match(flow, /preflight\.nativeFeeCoverage\.remainingMinimum/u);
   assert.match(flow, /preflight\.rail\.evidence\.expiresAtMs/u);
+  assert.match(flow, /AppState\.addEventListener\("change"/u);
+  assert.match(flow, /cancelProductionTransactionExecution/u);
+  assert.match(flow, /appIsActive\.current/u);
   assert.doesNotMatch(flow, /executeAndSubmitNativeTransfer/u);
 });
