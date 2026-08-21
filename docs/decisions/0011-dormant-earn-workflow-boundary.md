@@ -2,9 +2,10 @@
 
 ## Status
 
-The complete fixed-mainnet workflow boundary is implemented but dormant. Earn remains visibly
-read-only. A separate literal-false production gate rejects before request parsing or any database,
-RPC, outbox, native, signing, or broadcast access.
+The complete fixed-mainnet workflow is actionable only in the isolated Android qualification build
+when its exact Earn capability is true. It includes serial native-reviewed steps, durable outbox and
+receipt-only recovery, plus a receipt-bound independently refreshed locked-yvUSD second exit.
+Ordinary Android distribution and current iOS gates remain false.
 
 ## Decision
 

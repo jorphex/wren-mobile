@@ -2,11 +2,10 @@
 
 ## Status
 
-The pure EIP-5792 request and status domains plus an isolated durable status store are implemented as
-non-authorizing foundations. WalletConnect does not advertise, parse, answer, review, sign, submit,
-or display `wallet_sendCalls`, `wallet_getCallsStatus`, `wallet_showCallsStatus`, or
-`wallet_getCapabilities`. No bundle can exist in production while the independent qualification
-gates remain false.
+The EIP-5792 request/status domains, durable bundle/receipt store, native bundle review, sequential
+submission, receipt/log recovery, and WalletConnect methods are implemented for the isolated
+Android qualification build. Advertisement requires the qualification identity plus the exact
+native wallet-call capability. Ordinary Android distribution and current iOS gates remain false.
 
 ## Decision
 

@@ -60,8 +60,8 @@ zero-copy/zeroization contract.
   library so header declarations and exported symbols cannot drift independently.
 - Keep host tests proving caller and Rust temporary buffers are cleared across successful, failed,
   overlapping, and panicking paths.
-- Keep `canStoreSecrets` and `canSign` false until storage, lifecycle, biometric invalidation, and
-  reviewed-digest tests pass on real devices.
+- Keep distribution `canStoreSecrets` and every exact signing capability false until storage,
+  lifecycle, biometric invalidation, and reviewed-digest tests pass on real devices.
 
 Reference: [UniFFI design](https://mozilla.github.io/uniffi-rs/latest/) and
 [Swift integration guidance](https://mozilla.github.io/uniffi-rs/latest/swift/xcode.html).

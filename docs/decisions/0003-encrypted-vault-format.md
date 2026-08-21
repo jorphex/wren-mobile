@@ -63,8 +63,9 @@ with all 44 header bytes as AAD before Rust parses the plaintext.
 
 ## Admission gates
 
-- Keep `canStoreSecrets` and `canSign` false until both platforms implement atomic persistence,
-  backup exclusion, key creation/deletion, authentication, and failure-path buffer clearing.
+- Keep distribution `canStoreSecrets` and every exact signing capability false until both platforms
+  implement atomic persistence, backup exclusion, key creation/deletion, authentication, and
+  failure-path buffer clearing.
 - Cross-platform tests must open the same known-answer envelope and reject modified header,
   ciphertext, and tag bytes.
 - Real-device tests must cover lock/background, process death, device reboot, passcode and biometric

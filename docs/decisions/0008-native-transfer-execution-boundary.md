@@ -4,10 +4,10 @@
 
 Domain, strict Rust analyzer/finalizer, versioned C/JNI bridge, crash-safe application orchestration,
 durable outbox, independently gated Android/iOS native review controllers, and an exact-byte
-submission/reconciliation service are implemented. A privacy-minimal, read-only activity observer
-can derive process-local receipt state from validated outbox bytes. Neither service is instantiated
-by production. No reachable transfer confirmation, signing capability, RPC submission, activity
-poller, or WalletConnect transaction method is enabled.
+submission/reconciliation service are implemented. A privacy-minimal Activity observer derives
+receipt state from validated outbox bytes. The isolated Android qualification build can execute this
+profile through Send or a bounded WalletConnect transaction when the exact native capability is
+present. Ordinary Android distribution and current iOS gates remain false.
 
 ## Decision
 
@@ -35,7 +35,7 @@ state is interrupted and never auto-signs. An ambiguous submission becomes
 `submission-uncertain`; reconciliation or retry may use only the same signed bytes. Repricing or
 replacement requires a new preflight and native approval.
 
-Generic and pinned RPC reads enforce an adapter-owned read-only method policy. The dormant broadcast
+Generic and pinned RPC reads enforce an adapter-owned read-only method policy. The dedicated broadcast
 adapter is a separate dedicated port: it accepts bounded canonical raw bytes, computes their hash
 locally, verifies the configured chain, calls only `eth_sendRawTransaction`, and accepts a returned
 hash only when it equals the local hash. Transport timeout or a malformed/mismatched response never
@@ -47,12 +47,12 @@ Transaction activity remains separate from delivery state. It derives transactio
 the locally validated signed bytes and may retain exact canonical receipt/block evidence from one
 pinned current-chain read session. The first canonical receipt gives immediate confirmed/failed
 feedback but does not claim chain finality. Receipt displacement is process-local reorg evidence; no observer call writes the
-outbox, submits bytes, or infers replacement from nonce movement. Durable history, incoming activity,
-and production polling are outside this milestone.
+outbox, submits bytes, or infers replacement from nonce movement. Bounded incoming-token observations
+remain a separate lossy Activity projection and never reinterpret this profile.
 
-WalletConnect `eth_sendTransaction` and `eth_signTransaction` are not part of this profile. Dapp
-transactions require their own calldata/effect review, capability, durable settlement, and
-broadcast policy.
+WalletConnect request authority is not part of this profile. Qualification-only
+`eth_sendTransaction` may select it through a separate grant, calldata/effect review, capability,
+durable settlement, and broadcast policy. `eth_signTransaction` remains unsupported.
 
 ## Remaining enablement gates
 

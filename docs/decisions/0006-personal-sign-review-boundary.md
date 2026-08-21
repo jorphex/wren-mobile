@@ -2,7 +2,8 @@
 
 ## Status
 
-Implemented behind false native and WalletConnect gates; not advertised or callable for signing.
+Implemented and advertised only in the isolated Android qualification build when its exact native
+personal-sign capability is true. Ordinary Android distribution and current iOS gates remain false.
 
 ## Decision
 
@@ -50,9 +51,9 @@ synchronously revokes affected topics, durably tombstones them until WalletKit c
 and cancels native work before settlement. This is at-most-once wallet effect plus idempotent
 response replay, not a distributed exactly-once delivery claim.
 
-## Remaining enablement gates
+## Remaining distribution gates
 
-Before advertising `personal_sign`, both platforms still need native compilation, real-device
-approval/authentication/lifecycle/capture qualification, and live relay testing of approval,
-rejection, expiry, restart, response retry, and disconnect races. `canSign` and both native signing
-gates remain false until those checks pass.
+Before an ordinary distribution advertises `personal_sign`, each platform still needs native
+compilation, real-device approval/authentication/lifecycle/capture qualification, and live relay
+testing of approval, rejection, expiry, restart, response retry, and disconnect races. Its exact
+personal-sign capability remains false until those checks pass.

@@ -3,9 +3,9 @@
 ## Status
 
 The public inventory, TypeScript application seam, Expo bridge, and Android/iOS derivation
-controllers are implemented. Product and platform entry gates remain independent literal `false`
-values. No production route exposes an affordance or reaches SQLite/native code while the product
-gate is false.
+controllers are implemented. The isolated Android qualification build exposes the route only under
+its exact native derivation capability. Ordinary Android distribution and current iOS gates remain
+false, and the route reaches neither SQLite nor native code without that capability.
 
 ## Decision
 
@@ -21,7 +21,7 @@ the exact flattened child set of non-deleting managed vaults, the selected signe
 set, and deletion inventory must exactly match the managed records. Native code rejects legacy,
 partial, duplicated, reordered, or contradictory views.
 
-After the dormant product gate, TypeScript rereads the active seed vault, maps the bounded account
+After the exact derivation-capability gate, TypeScript rereads the active seed vault, maps the bounded account
 number, and asks native code only for `{vaultId,index}`. Android and iOS independently require the
 same exact current managed-vault admission before authentication, after device-owner
 authentication, and before deriving the public address. Native returns only the vault ID, index,

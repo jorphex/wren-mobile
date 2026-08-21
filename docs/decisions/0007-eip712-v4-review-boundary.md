@@ -2,9 +2,9 @@
 
 ## Status
 
-Rust analysis ABI, independently gated native review controllers, and dormant durable
-WalletConnect intake landed. No EIP-712 signing capability is advertised or admitted; both native
-gates remain false.
+Rust analysis ABI, independently gated native review controllers, and durable WalletConnect intake
+are implemented. The isolated Android qualification build advertises and admits V4 only under its
+exact native capability; ordinary Android distribution and current iOS gates remain false.
 
 ## Decision
 
