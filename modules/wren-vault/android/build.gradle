@@ -18,6 +18,18 @@ if (wrenQualificationBuild != 'true' && wrenQualificationBuild != 'false') {
   throw new GradleException('wrenQualificationBuild must be true or false')
 }
 
+gradle.projectsEvaluated {
+  if (wrenQualificationBuild == 'true') {
+    def appProject = rootProject.findProject(':app')
+    def applicationId = appProject?.android?.defaultConfig?.applicationId
+    if (applicationId != 'io.github.jorphex.wren.mobile.qualification') {
+      throw new GradleException(
+        'wrenQualificationBuild requires io.github.jorphex.wren.mobile.qualification'
+      )
+    }
+  }
+}
+
 android {
   namespace "io.github.jorphex.wren.vault"
   ndkVersion "27.1.12297006"
