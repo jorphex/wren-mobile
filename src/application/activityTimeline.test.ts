@@ -619,6 +619,16 @@ describe("production activity timeline", () => {
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
     assert.match(rowSource, /label: "Successful receipt"/u);
     assert.match(rowSource, /label: "Failed receipt"/u);
+    assert.match(rowSource, /entry\.kind === "earn-workflow-step"/u);
+    assert.match(rowSource, /return "Earn step"/u);
+    assert.match(
+      rowSource,
+      /entry\.kind !== "earn-workflow-step" &&\s*entry\.status === "signed" &&\s*onSubmitSigned !== undefined/u,
+    );
+    assert.match(
+      rowSource,
+      /entry\.kind !== "earn-workflow-step" &&\s*entry\.status === "uncertain" &&\s*onCheckStatus !== undefined &&\s*onRetryIdenticalBytes !== undefined/u,
+    );
     assert.match(rowSource, /Configured network reports a successful receipt/u);
     assert.match(rowSource, /does not prove finality/u);
     assert.match(rowSource, /label="Check status"/u);

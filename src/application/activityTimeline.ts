@@ -62,6 +62,13 @@ export interface ContractCallActivityTimelineEntry extends ActivityTimelineEntry
   readonly valueBaseUnits: bigint;
 }
 
+/** Fixed-catalog workflow association is retained elsewhere; timeline is honest but generic. */
+export interface EarnWorkflowActivityTimelineEntry extends ActivityTimelineEntryBase {
+  readonly kind: "earn-workflow-step";
+  readonly to: string;
+  readonly valueBaseUnits: bigint;
+}
+
 export interface Erc20TransferActivityTimelineEntry extends ActivityTimelineEntryBase {
   readonly kind: "erc20-transfer";
   /** Immutable facts decoded from the admitted canonical transfer calldata. */
@@ -83,6 +90,7 @@ export interface Eip7702RevocationActivityTimelineEntry extends ActivityTimeline
  */
 export type ActivityTimelineEntry =
   | NativeTransferActivityTimelineEntry
+  | EarnWorkflowActivityTimelineEntry
   | ContractCallActivityTimelineEntry
   | Erc20TransferActivityTimelineEntry
   | Eip7702RevocationActivityTimelineEntry;
@@ -369,7 +377,9 @@ function transactionEntry(
         ? "erc20-transfer"
         : operation.profile === "eip7702-self-revocation-type4-v1"
           ? "eip7702-revocation"
-          : "contract-call";
+          : operation.profile === "earn-workflow-contract-call-type2-v1"
+            ? "earn-workflow-step"
+            : "contract-call";
   if (activity.kind !== expectedKind) {
     throw new Error("Activity kind no longer matches its local review");
   }

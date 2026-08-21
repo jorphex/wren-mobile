@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -24,10 +26,41 @@ test("Earn production gate rejects before parsing or touching any dependency", a
     },
   );
   await assert.rejects(
-    () => executeProductionEarnWorkflowStep(trap, trap, trap, trap, trap, trap),
+    () =>
+      executeProductionEarnWorkflowStep(
+        trap as never,
+        trap as never,
+        trap as never,
+        trap as never,
+      ),
     (error: unknown) =>
       error instanceof EarnWorkflowExecutionError &&
       error.code === "unavailable",
   );
   assert.equal(accesses, 0);
+});
+
+test("no product route imports the admitted Earn qualification seam", () => {
+  const root = new URL("..", import.meta.url).pathname;
+  const files = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(?:ts|tsx)$/u.test(entry.name))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((file) => !file.endsWith(".test.ts"));
+  const consumers = files.filter((file) =>
+    readFileSync(file, "utf8").includes("executeAdmittedEarnWorkflowStep"),
+  );
+  assert.deepEqual(consumers.map((file) => file.replace(root, "")).sort(), [
+    "application/earnWorkflowExecution.ts",
+    "application/earnWorkflowExecutionCoordinator.ts",
+  ]);
+});
+
+test("Activity never offers generic signed submission or retry for an Earn step", () => {
+  const source = readFileSync(
+    new URL("../components/activity/ActivityTimelineList.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /entry\.kind !== "earn-workflow-step"/u);
+  assert.match(source, /showSignedAction/u);
+  assert.match(source, /showUncertainActions/u);
 });

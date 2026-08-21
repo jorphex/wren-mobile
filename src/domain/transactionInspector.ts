@@ -34,11 +34,16 @@ const HALF_ORDER =
   0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 
 export type TransactionInspectorKind =
-  "native-transfer" | "contract-call" | "erc20-transfer" | "eip7702-revocation";
+  | "native-transfer"
+  | "contract-call"
+  | "earn-workflow-step"
+  | "erc20-transfer"
+  | "eip7702-revocation";
 
 export type TransactionInspectorProfile =
   | "native-transfer-type2-v1"
   | "single-contract-call-type2-v1"
+  | "earn-workflow-contract-call-type2-v1"
   | "erc20-transfer-type2-v1"
   | "eip7702-self-revocation-type4-v1";
 
@@ -162,7 +167,9 @@ function kindFor(
       ? "erc20-transfer"
       : profile === "eip7702-self-revocation-type4-v1"
         ? "eip7702-revocation"
-        : "contract-call";
+        : profile === "earn-workflow-contract-call-type2-v1"
+          ? "earn-workflow-step"
+          : "contract-call";
 }
 
 function sourceSnapshot(candidate: unknown): TransactionInspectorSource {
@@ -172,6 +179,7 @@ function sourceSnapshot(candidate: unknown): TransactionInspectorSource {
     !OPERATION_ID.test(source.operationId) ||
     (source.profile !== "native-transfer-type2-v1" &&
       source.profile !== "single-contract-call-type2-v1" &&
+      source.profile !== "earn-workflow-contract-call-type2-v1" &&
       source.profile !== "erc20-transfer-type2-v1" &&
       source.profile !== "eip7702-self-revocation-type4-v1") ||
     typeof source.unsignedTransaction !== "string" ||
@@ -367,7 +375,8 @@ export function inspectTransactionOperation(
     (source.profile === "native-transfer-type2-v1" &&
       transaction.value > 0n &&
       data === "0x") ||
-    (source.profile === "single-contract-call-type2-v1" &&
+    ((source.profile === "single-contract-call-type2-v1" ||
+      source.profile === "earn-workflow-contract-call-type2-v1") &&
       calldataByteCount <= 768) ||
     (source.profile === "erc20-transfer-type2-v1" &&
       transaction.value === 0n &&

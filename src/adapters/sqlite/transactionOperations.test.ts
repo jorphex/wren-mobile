@@ -1039,4 +1039,75 @@ describe("SQLite transaction operation outbox", () => {
     );
     database.close();
   });
+
+  test("shared retention skips an Earn-associated terminal outbox row", async () => {
+    const { database, adapter } = await setup();
+    const earn = await beginTransactionReview(adapter, reviewInput(30, 1));
+    await interruptTransactionReview(adapter, {
+      operationId: earn.operationId,
+      expectedUpdatedAt: 1,
+      updatedAt: 2,
+    });
+    const ordinary = await beginTransactionReview(adapter, reviewInput(31, 2));
+    await interruptTransactionReview(adapter, {
+      operationId: ordinary.operationId,
+      expectedUpdatedAt: 2,
+      updatedAt: 3,
+    });
+    const workflowId = `earnwf:${"e".repeat(32)}`;
+    database
+      .prepare(
+        `INSERT INTO earn_workflows VALUES (?, ?, ?, 'eip155:1', 'ethereum-yvusds-1', 'direct', 'deposit', 'single', '7', 1, ?, 'cancelled', 1, 2)`,
+      )
+      .run(workflowId, signerId, signerAddress, configFingerprint);
+    database
+      .prepare(
+        `INSERT INTO earn_workflow_steps VALUES (?, 0, 'action', ?, '0x1', ?, ?, 'interrupted', NULL, NULL, NULL, 1, 2)`,
+      )
+      .run(
+        workflowId,
+        preflightFingerprint,
+        preflightFingerprint,
+        earn.operationId,
+      );
+    database
+      .prepare(
+        `INSERT INTO transaction_operations (
+           operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+           signer_id, signer_address, unsigned_transaction, state, raw_transaction, hash,
+           created_at, updated_at
+         ) WITH RECURSIVE sequence(value) AS (
+           VALUES (100) UNION ALL SELECT value + 1 FROM sequence WHERE value < 997
+         ) SELECT 'txop:' || printf('%032x', value), 'native-transfer-type2-v1',
+                  'eip155:1', ?, ?, ?, ?, ?, 'reviewing', NULL, NULL, value + 10, value + 10
+         FROM sequence`,
+      )
+      .run(
+        configFingerprint,
+        preflightFingerprint,
+        signerId,
+        signerAddress,
+        unsignedTransaction,
+      );
+    assert.equal((await listTransactionOperations(adapter)).length, 900);
+    await beginTransactionReview(adapter, reviewInput(50_000, 2_000));
+    const retained = await listTransactionOperations(adapter);
+    assert.equal(retained.length, 900);
+    assert.equal(
+      retained.some((operation) => operation.operationId === earn.operationId),
+      true,
+    );
+    assert.equal(
+      retained.some(
+        (operation) => operation.operationId === ordinary.operationId,
+      ),
+      false,
+    );
+    assert.equal(
+      database.prepare("SELECT operation_id FROM earn_workflow_steps").get()
+        ?.operation_id,
+      earn.operationId,
+    );
+    database.close();
+  });
 });

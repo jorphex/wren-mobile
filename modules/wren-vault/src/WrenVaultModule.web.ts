@@ -13,6 +13,8 @@ import type {
   WrenVaultSignNextWalletCallResult,
   WrenVaultWalletCallBundleReviewRequest,
   WrenVaultWalletCallBundleReviewResult,
+  WrenVaultEarnWorkflowSigningRequest,
+  WrenVaultEarnWorkflowSigningResult,
 } from "./WrenVault.types";
 
 // WrenVaultModule is not available on the web platform.
@@ -62,6 +64,12 @@ class WrenVaultModule extends NativeModule {
   }
 
   async cancelWalletCallSessionAsync(_sessionId: string): Promise<void> {
+    throw new Error("WrenVault is unavailable on web");
+  }
+
+  async earnWorkflow(
+    _request: WrenVaultEarnWorkflowSigningRequest,
+  ): Promise<WrenVaultEarnWorkflowSigningResult> {
     throw new Error("WrenVault is unavailable on web");
   }
 }

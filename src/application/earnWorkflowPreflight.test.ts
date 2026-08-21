@@ -189,6 +189,7 @@ test("requires action-specific capacity and cooldown evidence", () => {
     stage: "locked-unlock",
   });
   const lockedEvidence = evidence(locked, "action", {
+    allowance: null,
     position: {
       variantSharesBaseUnits: "7",
       cooldownSharesBaseUnits: "7",
@@ -208,7 +209,7 @@ test("requires action-specific capacity and cooldown evidence", () => {
     createEarnWorkflowPreflight(
       start,
       "action",
-      evidence(start, "action"),
+      evidence(start, "action", { allowance: null }),
       () => 1_001,
     ),
   );
@@ -229,7 +230,7 @@ test("requires action-specific capacity and cooldown evidence", () => {
         createEarnWorkflowPreflight(
           start,
           "action",
-          evidence(start, "action", { position }),
+          evidence(start, "action", { allowance: null, position }),
           () => 1_001,
         ),
       errorCode("evidence-mismatch"),
@@ -273,6 +274,7 @@ test("requires action-specific capacity and cooldown evidence", () => {
       cancel,
       "action",
       evidence(cancel, "action", {
+        allowance: null,
         position: {
           variantSharesBaseUnits: "0",
           cooldownSharesBaseUnits: "7",

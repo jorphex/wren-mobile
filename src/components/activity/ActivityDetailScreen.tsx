@@ -383,6 +383,7 @@ function kindLabel(kind: ActivityDetail["local"]["kind"]): string {
   if (kind === "native-transfer") return "Native transfer";
   if (kind === "erc20-transfer") return "Token transfer";
   if (kind === "eip7702-revocation") return "Delegation removal";
+  if (kind === "earn-workflow-step") return "Earn step";
   return "Contract call";
 }
 

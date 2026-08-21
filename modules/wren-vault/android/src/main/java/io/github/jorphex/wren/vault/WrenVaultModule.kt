@@ -647,6 +647,73 @@ class WrenVaultModule : Module() {
       }
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("earnWorkflow") { request: Map<String, Any?>, promise: Promise ->
+      // Earn has a separate literal-false production gate. It deliberately runs before touching
+      // the outer workflow id, nested contract call, reconciliation snapshot, parser, core,
+      // review UI, authentication, outbox, or any secret-bearing vault operation.
+      if (AndroidEarnWorkflowLaunchGate.rejectsBeforeParse()) {
+        promise.reject(
+          "E_EARN_WORKFLOW_UNAVAILABLE",
+          "Earn workflow signing is not enabled in this build.",
+          null,
+        )
+      } else {
+        val activeCoordinator = coordinator
+        val activity = appContext.currentActivity as? FragmentActivity
+        when {
+          activeCoordinator == null || activity == null -> promise.reject(
+            "E_EARN_WORKFLOW_UNAVAILABLE", "Earn review is unavailable.", null,
+          )
+          secretFlow != null || seedChildDerivation != null || signingFlow != null || walletCallReview != null -> promise.reject(
+            "E_EARN_WORKFLOW_BUSY", "A secure wallet operation is already in progress.", null,
+          )
+          else -> {
+            val nowMs = System.currentTimeMillis()
+            val parsed = AndroidEarnWorkflowRequestParser.parse(request, nowMs)
+            val snapshot = vaultSnapshots.current()
+            if (parsed == null || parsed.contractCall.admittedSigner() != snapshot.selectedSigner ||
+              parsed.contractCall.selectedChainAuthority() != snapshot.selectedChainAuthority
+            ) {
+              parsed?.clear()
+              promise.reject("E_EARN_WORKFLOW_INVALID_REQUEST", "The Earn workflow request is invalid.", null)
+            } else if (parsed.contractCall.evidenceExpiresAtMs <= nowMs) {
+              val workflowId = parsed.workflowId
+              val stepIndex = parsed.stepIndex
+              val identity = parsed.contractCall.operationId
+              parsed.clear()
+              promise.resolve(mapOf(
+                "workflowId" to workflowId,
+                "stepIndex" to stepIndex,
+                "contractCall" to mapOf("outcome" to "expired", "identity" to identity),
+              ))
+            } else when (val analysis = AndroidContractCallAnalyzer.analyze(parsed.contractCall)) {
+              is AndroidContractCallAnalysisResult.Failed -> {
+                parsed.clear()
+                promise.reject("E_EARN_WORKFLOW_INVALID_REQUEST", "The Earn workflow request is invalid.", null)
+              }
+              is AndroidContractCallAnalysisResult.Ready -> {
+                val pendingBackup = parsed.contractCall.signer.vaultId in snapshot.pendingBackupVaultIds
+                val review = AndroidEarnWorkflowReviewPolicy.review(parsed, pendingBackup)
+                if (review == null) {
+                  AndroidContractCallAnalyzer.clear(analysis.analysis)
+                  parsed.clear()
+                  promise.reject("E_EARN_WORKFLOW_INVALID_REQUEST", "The Earn workflow request is invalid.", null)
+                } else AndroidEarnWorkflowSigningFlowController(
+                  activity, activeCoordinator, parsed, analysis.analysis, review,
+                  {
+                    vaultSnapshots.current() === snapshot &&
+                      parsed.contractCall.admittedSigner() == snapshot.selectedSigner &&
+                      parsed.contractCall.selectedChainAuthority() == snapshot.selectedChainAuthority
+                  },
+                  promise,
+                ) { signingFlow = null }.also { signingFlow = it; it.present() }
+              }
+            }
+          }
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("presentWalletCallBundleReviewAsync") {
         request: Map<String, Any?>,
         promise: Promise,

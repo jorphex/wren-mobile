@@ -17,6 +17,10 @@ import type {
   Eip7702RevocationSigningAuthorization,
   Eip7702RevocationSigningRequest,
 } from "../domain/eip7702Revocation";
+import type {
+  EarnWorkflowNativeResult,
+  EarnWorkflowSigningRequest,
+} from "../domain/earnWorkflowSigning";
 
 export interface VaultStatus {
   readonly schemaVersion: 2;
@@ -185,4 +189,11 @@ export interface Eip7702RevocationSigningFlowPort {
   eip7702Revocation(
     request: Eip7702RevocationSigningRequest,
   ): Promise<Eip7702RevocationSigningAuthorization>;
+}
+
+/** Fixed-catalog Earn signer. The outer workflow never grants broadcast authority. */
+export interface EarnWorkflowSigningFlowPort {
+  earnWorkflow(
+    request: EarnWorkflowSigningRequest,
+  ): Promise<EarnWorkflowNativeResult>;
 }

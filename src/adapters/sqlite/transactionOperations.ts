@@ -15,6 +15,9 @@ export const NATIVE_TRANSFER_TRANSACTION_PROFILE =
   "native-transfer-type2-v1" as const;
 export const CONTRACT_CALL_TRANSACTION_PROFILE =
   "single-contract-call-type2-v1" as const;
+/** Fixed-catalog Earn calls are never recorded as arbitrary contract calls. */
+export const EARN_WORKFLOW_TRANSACTION_PROFILE =
+  "earn-workflow-contract-call-type2-v1" as const;
 export const ERC20_TRANSFER_TRANSACTION_PROFILE =
   "erc20-transfer-type2-v1" as const;
 export const EIP7702_REVOCATION_TRANSACTION_PROFILE =
@@ -25,6 +28,7 @@ export const TRANSACTION_OPERATION_RETENTION_TARGET = 900;
 export type TransactionOperationProfile =
   | typeof NATIVE_TRANSFER_TRANSACTION_PROFILE
   | typeof CONTRACT_CALL_TRANSACTION_PROFILE
+  | typeof EARN_WORKFLOW_TRANSACTION_PROFILE
   | typeof ERC20_TRANSFER_TRANSACTION_PROFILE
   | typeof EIP7702_REVOCATION_TRANSACTION_PROFILE;
 
@@ -189,6 +193,7 @@ function canonicalizeProfile(value: unknown): TransactionOperationProfile {
   if (
     value !== NATIVE_TRANSFER_TRANSACTION_PROFILE &&
     value !== CONTRACT_CALL_TRANSACTION_PROFILE &&
+    value !== EARN_WORKFLOW_TRANSACTION_PROFILE &&
     value !== ERC20_TRANSFER_TRANSACTION_PROFILE &&
     value !== EIP7702_REVOCATION_TRANSACTION_PROFILE
   ) {
@@ -264,7 +269,8 @@ function canonicalizeUnsignedTransaction(
   if (
     (profile === NATIVE_TRANSFER_TRANSACTION_PROFILE &&
       (transaction.value <= 0n || transaction.data !== "0x")) ||
-    (profile === CONTRACT_CALL_TRANSACTION_PROFILE &&
+    ((profile === CONTRACT_CALL_TRANSACTION_PROFILE ||
+      profile === EARN_WORKFLOW_TRANSACTION_PROFILE) &&
       (transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2 ||
         transaction.data.length % 2 !== 0)) ||
     (profile === ERC20_TRANSFER_TRANSACTION_PROFILE &&
@@ -608,6 +614,34 @@ function compareRetentionAge(
   );
 }
 
+/**
+ * Earn workflow steps deliberately hold a RESTRICT FK to the exact immutable
+ * outbox operation. Shared retention is used by every profile, so it must not
+ * select one of those parents for deletion; the workflow repository owns its
+ * safe terminal-association cleanup. The schema bounds this set to 128×3.
+ */
+async function protectedEarnOperationIds(
+  database: SQLiteDatabase,
+): Promise<ReadonlySet<string>> {
+  const rows = await database.getAllAsync<{ readonly operation_id: unknown }>(
+    "SELECT operation_id FROM earn_workflow_steps LIMIT 385",
+  );
+  if (rows.length > 384) {
+    throw new Error("Earn workflow association capacity is corrupt");
+  }
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (
+      typeof row.operation_id !== "string" ||
+      !OPERATION_ID.test(row.operation_id)
+    ) {
+      throw new Error("Earn workflow operation association is corrupt");
+    }
+    ids.add(row.operation_id);
+  }
+  return ids;
+}
+
 async function pruneForNewReview(
   database: SQLiteDatabase,
   operations: readonly TransactionOperation[],
@@ -618,9 +652,11 @@ async function pruneForNewReview(
   }
   const requested =
     operations.length - TRANSACTION_OPERATION_RETENTION_TARGET + 1;
+  const protectedIds = await protectedEarnOperationIds(database);
   const prunable = operations
     .filter(
       (operation) =>
+        !protectedIds.has(operation.operationId) &&
         (operation.state === "interrupted" ||
           operation.state === "submitted") &&
         operation.updatedAt < newReviewCreatedAt,
@@ -656,7 +692,7 @@ async function pruneForNewReview(
   return retained;
 }
 
-export async function beginTransactionReview(
+export async function beginTransactionReviewInTransaction(
   database: SQLiteDatabase,
   input: BeginTransactionReviewInput,
 ): Promise<TransactionOperation> {
@@ -675,29 +711,26 @@ export async function beginTransactionReview(
     createdAt: input.createdAt,
     updatedAt: input.updatedAt,
   } as TransactionOperation);
-  let persisted: TransactionOperation | undefined;
-  await database.withExclusiveTransactionAsync(async (transaction) => {
-    let operations = await listInTransaction(transaction);
-    const existing = operations.find(
-      (operation) => operation.operationId === candidate.operationId,
-    );
-    if (existing) {
-      if (!operationEquals(existing, candidate)) {
-        throw new Error("Transaction operation identity already exists");
-      }
-      persisted = existing;
-      return;
+  let operations = await listInTransaction(database);
+  const existing = operations.find(
+    (operation) => operation.operationId === candidate.operationId,
+  );
+  if (existing) {
+    if (!operationEquals(existing, candidate)) {
+      throw new Error("Transaction operation identity already exists");
     }
-    operations = await pruneForNewReview(
-      transaction,
-      operations,
-      candidate.createdAt,
-    );
-    if (operations.length >= MAX_TRANSACTION_OPERATIONS) {
-      throw new Error("Transaction operation capacity reached");
-    }
-    const result = await transaction.runAsync(
-      `INSERT INTO transaction_operations (
+    return existing;
+  }
+  operations = await pruneForNewReview(
+    database,
+    operations,
+    candidate.createdAt,
+  );
+  if (operations.length >= MAX_TRANSACTION_OPERATIONS) {
+    throw new Error("Transaction operation capacity reached");
+  }
+  const result = await database.runAsync(
+    `INSERT INTO transaction_operations (
          operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
          signer_id, signer_address, unsigned_transaction, state,
          raw_transaction, hash,
@@ -708,17 +741,27 @@ export async function beginTransactionReview(
          $rawTransaction, $hash,
          $createdAt, $updatedAt
        )`,
-      parameters(candidate),
-    );
-    if (result.changes !== 1)
-      throw new Error("Transaction review was not recorded");
-    const after = await listInTransaction(transaction);
-    persisted = after.find(
-      (operation) => operation.operationId === candidate.operationId,
-    );
-    if (!persisted || !operationEquals(persisted, candidate)) {
-      throw new Error("Persisted transaction review verification failed");
-    }
+    parameters(candidate),
+  );
+  if (result.changes !== 1)
+    throw new Error("Transaction review was not recorded");
+  const after = await listInTransaction(database);
+  const persisted = after.find(
+    (operation) => operation.operationId === candidate.operationId,
+  );
+  if (!persisted || !operationEquals(persisted, candidate)) {
+    throw new Error("Persisted transaction review verification failed");
+  }
+  return persisted;
+}
+
+export async function beginTransactionReview(
+  database: SQLiteDatabase,
+  input: BeginTransactionReviewInput,
+): Promise<TransactionOperation> {
+  let persisted: TransactionOperation | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    persisted = await beginTransactionReviewInTransaction(transaction, input);
   });
   if (!persisted) throw new Error("Transaction review was not persisted");
   return persisted;

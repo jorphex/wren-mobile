@@ -34,7 +34,9 @@ import {
 } from "../../domain/walletCallReceipt";
 import { MAX_WALLET_CALL_STATUS_ID_BYTES } from "../../domain/walletCallStatus";
 
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 21;
+// v21 is the last committed public schema. Earn tables and the distinct Earn
+// profile land together in v22, so there is no invented v22→v23 rebuild.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 22;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -104,6 +106,9 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
     if (currentVersion < 20) {
       await removeEmptyFutureWalletCallArtifacts(transaction);
+    }
+    if (currentVersion < 22) {
+      await removeEmptyFutureEarnWorkflowArtifacts(transaction);
     }
     if (currentVersion === 0) {
       await transaction.execAsync(CREATE_PUBLIC_WALLET_SCHEMA);
@@ -189,6 +194,16 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       await transaction.execAsync(MIGRATE_TRANSACTION_OPERATIONS_TO_V19);
     }
 
+    // v21 has wallet-call child tables. SQLite permits this owned-table
+    // rebuild only after empty future Earn artifacts were removed above; the
+    // historical validator rejects any unrecognised parent schema first.
+    // Earlier profile upgrades above may have rebuilt the parent to its v19
+    // shape in this same transaction; finish the Earn CHECK widening here.
+    if (currentVersion >= 9 && currentVersion < 22) {
+      await validatePreEarnTransactionOperationPersistence(transaction);
+      await migrateTransactionOperationsToV22(transaction, currentVersion);
+    }
+
     await rejectTransactionOperationMigrationArtifact(transaction);
     await validateTransactionOperationPersistence(transaction);
 
@@ -209,6 +224,11 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       await transaction.execAsync(CREATE_WALLET_CALL_RECEIPT_LOG_SCHEMA);
     }
     await validateWalletCallOperationPersistence(transaction);
+
+    if (currentVersion < 22) {
+      await transaction.execAsync(CREATE_EARN_WORKFLOW_OPERATION_SCHEMA);
+    }
+    await validateEarnWorkflowOperationPersistence(transaction);
 
     if (currentVersion < 8) {
       await rejectPreexistingCustomErc20Definitions(transaction);
@@ -690,6 +710,7 @@ const CREATE_TRANSACTION_OPERATION_SCHEMA = `
       profile IN (
         'native-transfer-type2-v1',
         'single-contract-call-type2-v1',
+        'earn-workflow-contract-call-type2-v1',
         'erc20-transfer-type2-v1',
         'eip7702-self-revocation-type4-v1'
       )
@@ -804,6 +825,23 @@ const MIGRATE_TRANSACTION_OPERATIONS_TO_V19 = `
   ALTER TABLE transaction_operations_v19 RENAME TO transaction_operations;
 `;
 
+const MIGRATE_TRANSACTION_OPERATIONS_TO_V22 = `
+  ${CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
+    "CREATE TABLE transaction_operations",
+    "CREATE TABLE transaction_operations_v22",
+  )}
+  INSERT INTO transaction_operations_v22 (
+    operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+    signer_id, signer_address, unsigned_transaction, state,
+    raw_transaction, hash, created_at, updated_at
+  ) SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+           signer_id, signer_address, unsigned_transaction, state,
+           raw_transaction, hash, created_at, updated_at
+    FROM transaction_operations;
+  DROP TABLE transaction_operations;
+  ALTER TABLE transaction_operations_v22 RENAME TO transaction_operations;
+`;
+
 const CREATE_PRE_ERC20_TRANSACTION_OPERATION_SCHEMA =
   CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
     ",\n        'erc20-transfer-type2-v1'",
@@ -815,6 +853,12 @@ const CREATE_PRE_EIP7702_TRANSACTION_OPERATION_SCHEMA =
     ",\n        'eip7702-self-revocation-type4-v1'",
     "",
   ).replaceAll("IN ('0x02', '0x04')", "= '0x02'");
+
+const CREATE_PRE_EARN_TRANSACTION_OPERATION_SCHEMA =
+  CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
+    "        'earn-workflow-contract-call-type2-v1',\n",
+    "",
+  );
 
 const CREATE_WALLET_CALL_RECEIPT_LOG_SCHEMA = `
   CREATE UNIQUE INDEX wallet_call_bundle_sender_app_id_unique
@@ -915,6 +959,78 @@ const CREATE_WALLET_CALL_OPERATION_SCHEMA = `
   ) STRICT;
 
   ${CREATE_WALLET_CALL_RECEIPT_LOG_SCHEMA}
+`;
+
+/**
+ * Durable metadata for the dormant, fixed-catalog Earn path.  The exact
+ * signed bytes stay in transaction_operations; this relation prevents an
+ * outbox row from being repurposed as a different workflow step.
+ */
+const CREATE_EARN_WORKFLOW_OPERATION_SCHEMA = `
+  CREATE TABLE earn_workflows (
+    workflow_id TEXT PRIMARY KEY NOT NULL CHECK (
+      length(workflow_id) = 39 AND substr(workflow_id, 1, 7) = 'earnwf:' AND
+      substr(workflow_id, 8) NOT GLOB '*[^0-9a-f]*'
+    ),
+    account_id TEXT NOT NULL CHECK (length(account_id) >= 1 AND length(account_id) <= 256),
+    account_address TEXT NOT NULL CHECK (length(account_address) = 42),
+    chain_id TEXT NOT NULL CHECK (chain_id = 'eip155:1'),
+    vault_id TEXT NOT NULL CHECK (length(vault_id) >= 1 AND length(vault_id) <= 128),
+    variant_id TEXT NOT NULL CHECK (length(variant_id) >= 1 AND length(variant_id) <= 64),
+    action TEXT NOT NULL CHECK (length(action) >= 1 AND length(action) <= 64),
+    stage TEXT NOT NULL CHECK (stage IN ('single', 'locked-unlock')),
+    amount_base_units TEXT NOT NULL CHECK (
+      length(amount_base_units) >= 1 AND length(amount_base_units) <= 78 AND
+      amount_base_units NOT GLOB '*[^0-9]*' AND
+      (amount_base_units = '0' OR substr(amount_base_units, 1, 1) <> '0')
+    ),
+    policy_version INTEGER NOT NULL CHECK (policy_version = 1),
+    config_fingerprint TEXT NOT NULL CHECK (
+      length(config_fingerprint) = 66 AND substr(config_fingerprint, 1, 2) = '0x' AND
+      substr(config_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    state TEXT NOT NULL CHECK (state IN ('active', 'completed', 'failed', 'cancelled', 'uncertain')),
+    created_at INTEGER NOT NULL CHECK (created_at > 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at)
+  ) STRICT;
+
+  CREATE TABLE earn_workflow_steps (
+    workflow_id TEXT NOT NULL,
+    step_index INTEGER NOT NULL CHECK (step_index >= 0 AND step_index < 3),
+    profile TEXT NOT NULL CHECK (profile IN ('approval-reset', 'approval-exact', 'action')),
+    preflight_fingerprint TEXT NOT NULL CHECK (
+      length(preflight_fingerprint) = 66 AND substr(preflight_fingerprint, 1, 2) = '0x' AND
+      substr(preflight_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    anchor_number TEXT NOT NULL CHECK (
+      length(anchor_number) >= 3 AND length(anchor_number) <= 66 AND
+      substr(anchor_number, 1, 2) = '0x' AND substr(anchor_number, 3) NOT GLOB '*[^0-9a-f]*' AND
+      (anchor_number = '0x0' OR substr(anchor_number, 3, 1) <> '0')
+    ),
+    anchor_hash TEXT NOT NULL CHECK (
+      length(anchor_hash) = 66 AND substr(anchor_hash, 1, 2) = '0x' AND
+      substr(anchor_hash, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    operation_id TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL CHECK (state IN (
+      'reviewing', 'signed', 'submitting', 'submitted', 'confirmed', 'failed', 'interrupted', 'uncertain'
+    )),
+    receipt_status TEXT CHECK (receipt_status IN ('0x0', '0x1')),
+    receipt_block_number TEXT,
+    receipt_block_hash TEXT,
+    created_at INTEGER NOT NULL CHECK (created_at > 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),
+    PRIMARY KEY (workflow_id, step_index),
+    FOREIGN KEY (workflow_id) REFERENCES earn_workflows(workflow_id) ON DELETE RESTRICT,
+    FOREIGN KEY (operation_id) REFERENCES transaction_operations(operation_id) ON DELETE RESTRICT,
+    CHECK (
+      (state = 'confirmed' AND receipt_status = '0x1' AND receipt_block_number IS NOT NULL AND receipt_block_hash IS NOT NULL) OR
+      (state = 'failed' AND receipt_status = '0x0' AND receipt_block_number IS NOT NULL AND receipt_block_hash IS NOT NULL) OR
+      (state NOT IN ('confirmed', 'failed') AND receipt_status IS NULL AND receipt_block_number IS NULL AND receipt_block_hash IS NULL)
+    )
+  ) STRICT;
+  CREATE INDEX earn_workflow_steps_recovery
+    ON earn_workflow_steps(state, workflow_id, step_index);
 `;
 
 const CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA = `
@@ -1785,6 +1901,46 @@ async function validateTransactionOperationPersistence(
   }
 }
 
+async function validatePreEarnTransactionOperationPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const sql = await tableSql(database, "transaction_operations");
+  if (
+    sql !==
+      normalizeOwnedTableSql(CREATE_PRE_EARN_TRANSACTION_OPERATION_SCHEMA) &&
+    sql !== normalizeOwnedTableSql(CREATE_TRANSACTION_OPERATION_SCHEMA) &&
+    sql !==
+      normalizeOwnedTableSql(
+        CREATE_PRE_EARN_TRANSACTION_OPERATION_SCHEMA.replace(
+          "CREATE TABLE transaction_operations",
+          'CREATE TABLE "transaction_operations"',
+        ),
+      ) &&
+    sql !==
+      normalizeOwnedTableSql(
+        CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
+          "CREATE TABLE transaction_operations",
+          'CREATE TABLE "transaction_operations"',
+        ),
+      )
+  ) {
+    throw new Error(
+      "Historical v21 transaction operation schema is missing or corrupt",
+    );
+  }
+  const rows = await database.getAllAsync<TransactionOperationRow>(
+    `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+            signer_id, signer_address, unsigned_transaction, state, raw_transaction, hash,
+            created_at, updated_at FROM transaction_operations LIMIT ${MAX_TRANSACTION_OPERATIONS + 1}`,
+  );
+  if (rows.length > MAX_TRANSACTION_OPERATIONS)
+    throw new Error("Historical v21 transaction operation capacity is corrupt");
+  // A table rebuild would otherwise silently discard a hostile/corrupt trigger.
+  // Historical profile migrations have the same fail-closed rule.
+  await assertNoTransactionOperationTriggers(database);
+  for (const row of rows) revalidateTransactionOperation(row);
+}
+
 function walletCallTableSchema(name: string): string {
   const start = CREATE_WALLET_CALL_OPERATION_SCHEMA.indexOf(
     `CREATE TABLE ${name}`,
@@ -1793,6 +1949,182 @@ function walletCallTableSchema(name: string): string {
   if (start < 0 || end < 0)
     throw new Error("Wallet call schema definition is corrupt");
   return CREATE_WALLET_CALL_OPERATION_SCHEMA.slice(start, end + 1);
+}
+
+/**
+ * v21 wallet-call associations reference the outbox parent. Preserve them
+ * explicitly while widening that parent's CHECK; renaming/dropping the parent
+ * while the child exists would otherwise rewrite or cascade the FK.
+ */
+async function migrateTransactionOperationsToV22(
+  database: SQLiteDatabase,
+  historicalVersion: number,
+) {
+  // Validate dependent owned persistence before snapshot/drop.  Recreating a
+  // malformed child table would turn corruption into a clean-looking schema.
+  // v20 predates ordered receipt-log storage; its own upgrade validator runs
+  // immediately after this parent CHECK rebuild. v21 already has the exact
+  // current wallet child shape and must fail closed before snapshotting.
+  if (historicalVersion >= 21)
+    await validateWalletCallOperationPersistence(database);
+  if (historicalVersion >= 17)
+    await validateTransactionNotificationPersistence(database);
+  const associations =
+    historicalVersion >= 20
+      ? await database.getAllAsync<{
+          readonly topic: string;
+          readonly account: string;
+          readonly chain_id: string;
+          readonly id: string;
+          readonly call_index: number;
+          readonly operation_id: string;
+        }>(
+          "SELECT topic, account, chain_id, id, call_index, operation_id FROM wallet_call_bundle_operations ORDER BY topic, account, chain_id, id, call_index",
+        )
+      : [];
+  const reservations =
+    historicalVersion >= 17
+      ? await database.getAllAsync<{
+          readonly operation_id: string;
+          readonly hash: string;
+          readonly terminal_status: string;
+          readonly reserved_at: number;
+        }>(
+          "SELECT operation_id, hash, terminal_status, reserved_at FROM transaction_notification_reservations ORDER BY operation_id",
+        )
+      : [];
+  if (historicalVersion >= 20)
+    await database.execAsync("DROP TABLE wallet_call_bundle_operations;");
+  if (historicalVersion >= 17)
+    await database.execAsync(
+      "DROP TABLE transaction_notification_reservations;",
+    );
+  await database.execAsync(MIGRATE_TRANSACTION_OPERATIONS_TO_V22);
+  if (historicalVersion >= 20) {
+    await database.execAsync(
+      walletCallTableSchema("wallet_call_bundle_operations"),
+    );
+  }
+  if (historicalVersion >= 17) {
+    const reservationStart = CREATE_TRANSACTION_NOTIFICATION_SCHEMA.indexOf(
+      "CREATE TABLE transaction_notification_reservations",
+    );
+    const reservationEnd = CREATE_TRANSACTION_NOTIFICATION_SCHEMA.indexOf(
+      ";",
+      reservationStart,
+    );
+    await database.execAsync(
+      CREATE_TRANSACTION_NOTIFICATION_SCHEMA.slice(
+        reservationStart,
+        reservationEnd + 1,
+      ),
+    );
+  }
+  for (const association of associations) {
+    await database.runAsync(
+      `INSERT INTO wallet_call_bundle_operations (topic, account, chain_id, id, call_index, operation_id)
+       VALUES ($topic, $account, $chainId, $id, $callIndex, $operationId)`,
+      {
+        $topic: association.topic,
+        $account: association.account,
+        $chainId: association.chain_id,
+        $id: association.id,
+        $callIndex: association.call_index,
+        $operationId: association.operation_id,
+      },
+    );
+  }
+  for (const reservation of reservations) {
+    await database.runAsync(
+      "INSERT INTO transaction_notification_reservations (operation_id, hash, terminal_status, reserved_at) VALUES ($operationId, $hash, $status, $reservedAt)",
+      {
+        $operationId: reservation.operation_id,
+        $hash: reservation.hash,
+        $status: reservation.terminal_status,
+        $reservedAt: reservation.reserved_at,
+      },
+    );
+  }
+}
+
+function earnWorkflowTableSchema(name: string): string {
+  const start = CREATE_EARN_WORKFLOW_OPERATION_SCHEMA.indexOf(
+    `CREATE TABLE ${name}`,
+  );
+  const end = CREATE_EARN_WORKFLOW_OPERATION_SCHEMA.indexOf(";", start);
+  if (start < 0 || end < 0)
+    throw new Error("Earn workflow schema definition is corrupt");
+  return CREATE_EARN_WORKFLOW_OPERATION_SCHEMA.slice(start, end + 1);
+}
+
+/** The dormant workflow tables are strict durable associations, not a cache. */
+async function validateEarnWorkflowOperationPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const expected = new Map<string, readonly string[]>([
+    [
+      "earn_workflows",
+      [
+        "workflow_id",
+        "account_id",
+        "account_address",
+        "chain_id",
+        "vault_id",
+        "variant_id",
+        "action",
+        "stage",
+        "amount_base_units",
+        "policy_version",
+        "config_fingerprint",
+        "state",
+        "created_at",
+        "updated_at",
+      ],
+    ],
+    [
+      "earn_workflow_steps",
+      [
+        "workflow_id",
+        "step_index",
+        "profile",
+        "preflight_fingerprint",
+        "anchor_number",
+        "anchor_hash",
+        "operation_id",
+        "state",
+        "receipt_status",
+        "receipt_block_number",
+        "receipt_block_hash",
+        "created_at",
+        "updated_at",
+      ],
+    ],
+  ]);
+  for (const [name, columns] of expected) {
+    const actual = await database.getAllAsync<{ readonly name: string }>(
+      `SELECT name FROM pragma_table_info('${name}') ORDER BY cid ASC`,
+    );
+    if (
+      actual.length !== columns.length ||
+      actual.some((column, index) => column.name !== columns[index])
+    ) {
+      throw new Error("Earn workflow persistence schema is missing or corrupt");
+    }
+    if (
+      (await tableSql(database, name)) !==
+      normalizeOwnedTableSql(earnWorkflowTableSchema(name))
+    ) {
+      throw new Error(
+        "Earn workflow persistence constraints are missing or corrupt",
+      );
+    }
+  }
+  const foreignKeyProblems = await database.getFirstAsync<{
+    readonly count: number;
+  }>("SELECT count(*) AS count FROM pragma_foreign_key_check");
+  if ((foreignKeyProblems?.count ?? 1) !== 0) {
+    throw new Error("Earn workflow persistence foreign-key integrity failed");
+  }
 }
 
 /**
@@ -1830,6 +2162,29 @@ async function removeEmptyFutureWalletCallArtifacts(database: SQLiteDatabase) {
         ? "DROP TABLE wallet_call_receipt_log_topics; DROP TABLE wallet_call_receipt_logs;"
         : ""
     } DROP TABLE wallet_call_receipts; DROP TABLE wallet_call_bundle_operations; DROP TABLE wallet_call_bundles;`,
+  );
+}
+
+async function removeEmptyFutureEarnWorkflowArtifacts(
+  database: SQLiteDatabase,
+) {
+  const tables = await database.getAllAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'table'
+     AND name IN ('earn_workflows', 'earn_workflow_steps') ORDER BY name ASC`,
+  );
+  if (tables.length === 0) return;
+  for (const table of tables) {
+    const row = await database.getFirstAsync<{ readonly count: number }>(
+      `SELECT count(*) AS count FROM ${table.name}`,
+    );
+    if ((row?.count ?? -1) !== 0)
+      throw new Error(
+        "Pre-v22 public database contains nonempty Earn workflow state",
+      );
+  }
+  // Children first; this tolerates only empty interrupted-development artifacts.
+  await database.execAsync(
+    "DROP TABLE IF EXISTS earn_workflow_steps; DROP TABLE IF EXISTS earn_workflows;",
   );
 }
 

@@ -43,13 +43,13 @@ export interface EarnWorkflowFreshEvidence {
     readonly number: string;
     readonly hash: `0x${string}`;
   }>;
-  /** Always supplied, even for a step which does not consume an allowance. */
+  /** Present only when this exact step consumes or changes an allowance. */
   readonly allowance: Readonly<{
     readonly token: string;
     readonly spender: string;
     readonly owner: string;
     readonly valueBaseUnits: string;
-  }>;
+  }> | null;
   readonly position: Readonly<{
     readonly variantSharesBaseUnits: string;
     readonly cooldownSharesBaseUnits: string;
@@ -225,12 +225,15 @@ function evidence(value: unknown): EarnWorkflowFreshEvidence {
   ) {
     fail("invalid-request");
   }
-  const allowance = exactRecord(root.allowance, [
-    "token",
-    "spender",
-    "owner",
-    "valueBaseUnits",
-  ]);
+  const allowance =
+    root.allowance === null
+      ? null
+      : exactRecord(root.allowance, [
+          "token",
+          "spender",
+          "owner",
+          "valueBaseUnits",
+        ]);
   const position = exactRecord(root.position, [
     "variantSharesBaseUnits",
     "cooldownSharesBaseUnits",
@@ -272,12 +275,15 @@ function evidence(value: unknown): EarnWorkflowFreshEvidence {
       number: anchor.number,
       hash: anchor.hash as `0x${string}`,
     }),
-    allowance: Object.freeze({
-      token: address(allowance.token),
-      spender: address(allowance.spender),
-      owner: address(allowance.owner),
-      valueBaseUnits: amount(allowance.valueBaseUnits).toString(),
-    }),
+    allowance:
+      allowance === null
+        ? null
+        : Object.freeze({
+            token: address(allowance.token),
+            spender: address(allowance.spender),
+            owner: address(allowance.owner),
+            valueBaseUnits: amount(allowance.valueBaseUnits).toString(),
+          }),
     position: Object.freeze({
       variantSharesBaseUnits: amount(
         position.variantSharesBaseUnits,
@@ -380,7 +386,8 @@ export function createEarnWorkflowPreflight(
     throw error;
   }
   if (
-    current.allowance.owner !== current.authority.accountAddress ||
+    (current.allowance !== null &&
+      current.allowance.owner !== current.authority.accountAddress) ||
     current.simulation.from !== current.authority.accountAddress ||
     current.simulation.target !== step.target ||
     current.simulation.data !== step.data ||
@@ -389,6 +396,7 @@ export function createEarnWorkflowPreflight(
     fail("evidence-mismatch");
   }
   if (step.approval) {
+    if (current.allowance === null) fail("evidence-mismatch");
     if (
       current.allowance.token !== step.approval.token ||
       current.allowance.spender !== step.approval.spender
@@ -403,7 +411,7 @@ export function createEarnWorkflowPreflight(
     if (profile === "action" && allowance !== step.approval.amountBaseUnits) {
       fail("evidence-mismatch");
     }
-  } else if (profile !== "action") {
+  } else if (profile !== "action" || current.allowance !== null) {
     fail("evidence-mismatch");
   }
   actionConditions(step, current);

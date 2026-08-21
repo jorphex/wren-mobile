@@ -222,6 +222,20 @@ describe("transaction activity domain", () => {
     assert.equal(Reflect.ownKeys(activity).includes("data"), false);
   });
 
+  test("keeps a fixed-catalog Earn step distinct from a generic contract call", () => {
+    const activity = createTransactionActivity({
+      ...operation(),
+      profile: "earn-workflow-contract-call-type2-v1",
+      rawTransaction: contractCallRaw,
+      transactionHash: contractCallHash,
+    });
+    assert.ok(activity);
+    assert.equal(activity.kind, "earn-workflow-step");
+    assert.equal(activity.valueBaseUnits, 0n);
+    assert.equal(activity.transactionHash, contractCallHash);
+    assert.equal(Reflect.ownKeys(activity).includes("data"), false);
+  });
+
   test("projects a dedicated EIP-7702 self-revocation without authorization details", () => {
     const activity = createTransactionActivity({
       ...operation(),

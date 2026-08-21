@@ -33,6 +33,8 @@ test("Activity detail is a read-only inspector with distinct local and configure
   assert.match(screen, /return "Review cancelled";/u);
   assert.match(screen, /No transaction was signed or sent\./u);
   assert.match(screen, /return "Monitoring stopped";/u);
+  assert.match(screen, /kind === "earn-workflow-step"/u);
+  assert.match(screen, /return "Earn step"/u);
   assert.match(
     screen,
     /stopped checking after 30 days\. No current network evidence is shown\./u,

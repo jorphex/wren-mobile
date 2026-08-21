@@ -7,6 +7,10 @@ import type {
   Eip7702RevocationSigningRequest as DomainEip7702RevocationSigningRequest,
 } from "../../../src/domain/eip7702Revocation";
 import type {
+  EarnWorkflowNativeResult as DomainEarnWorkflowNativeResult,
+  EarnWorkflowSigningRequest as DomainEarnWorkflowSigningRequest,
+} from "../../../src/domain/earnWorkflowSigning";
+import type {
   SignNextWalletCallRequest as DomainSignNextWalletCallRequest,
   SignNextWalletCallResult as DomainSignNextWalletCallResult,
   WalletCallBundleReviewRequest as DomainWalletCallBundleReviewRequest,
@@ -348,3 +352,8 @@ export type WrenVaultEip7702RevocationSigningRequest =
   DomainEip7702RevocationSigningRequest;
 export type WrenVaultEip7702RevocationSigningResult =
   DomainEip7702RevocationSigningAuthorization;
+
+/** Canonical fixed-catalog Earn workflow bridge; distribution remains independently gated. */
+export type WrenVaultEarnWorkflowSigningRequest =
+  DomainEarnWorkflowSigningRequest;
+export type WrenVaultEarnWorkflowSigningResult = DomainEarnWorkflowNativeResult;

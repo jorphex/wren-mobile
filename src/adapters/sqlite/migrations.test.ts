@@ -362,6 +362,79 @@ describe("public database migrations", () => {
     database.close();
   });
 
+  test("upgrades a populated genuine v19 outbox with notification reservations before wallet tables existed", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const operationId = `txop:${"9".repeat(32)}`;
+    const transactionHash = keccak256(migrationRaw);
+    database
+      .prepare(
+        `INSERT INTO transaction_operations VALUES (?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?, 'submitted', ?, ?, 1, 2)`,
+      )
+      .run(
+        operationId,
+        `0x${"1".repeat(64)}`,
+        `0x${"2".repeat(64)}`,
+        `local:${"a".repeat(32)}:${migrationSigner.address.toLowerCase()}`,
+        migrationSigner.address,
+        migrationUnsigned,
+        migrationRaw,
+        transactionHash,
+      );
+    database
+      .prepare(
+        "INSERT INTO transaction_notification_reservations VALUES (?, ?, 'confirmed', 2)",
+      )
+      .run(operationId, transactionHash);
+    const transactionSql = database
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_operations'",
+      )
+      .get()?.sql as string;
+    const reservationSql = database
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_notification_reservations'",
+      )
+      .get()?.sql as string;
+    database.exec(
+      "DROP TABLE transaction_notification_reservations; ALTER TABLE transaction_operations RENAME TO transaction_operations_v19_fixture;",
+    );
+    database.exec(
+      transactionSql.replace(
+        "        'earn-workflow-contract-call-type2-v1',\n",
+        "",
+      ),
+    );
+    database.exec(
+      "INSERT INTO transaction_operations SELECT * FROM transaction_operations_v19_fixture; DROP TABLE transaction_operations_v19_fixture;",
+    );
+    database.exec(
+      `${reservationSql}; DROP TABLE earn_workflow_steps; DROP TABLE earn_workflows; DROP TABLE wallet_call_receipt_log_topics; DROP TABLE wallet_call_receipt_logs; DROP TABLE wallet_call_receipts; DROP TABLE wallet_call_bundle_operations; DROP TABLE wallet_call_bundles; PRAGMA user_version = 19;`,
+    );
+    database
+      .prepare(
+        "INSERT INTO transaction_notification_reservations VALUES (?, ?, 'confirmed', 2)",
+      )
+      .run(operationId, transactionHash);
+    await migratePublicDatabase(adapter);
+    assert.equal(
+      database
+        .prepare(
+          "SELECT operation_id FROM transaction_notification_reservations",
+        )
+        .get()?.operation_id,
+      operationId,
+    );
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM wallet_call_bundle_operations")
+        .get()?.count,
+      0,
+    );
+    database.close();
+  });
+
   test("creates and fails closed on the bounded v21 wallet-call persistence", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
@@ -455,6 +528,159 @@ describe("public database migrations", () => {
       /cannot be upgraded without required logs/,
     );
     terminal.close();
+  });
+
+  test("preserves populated v21 wallet-call associations while widening the outbox profile CHECK", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const operationId = `txop:${"a".repeat(32)}`;
+    const hash = keccak256(migrationRaw);
+    database
+      .prepare(
+        `INSERT INTO transaction_operations VALUES (?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?, 'submitted', ?, ?, 1, 2)`,
+      )
+      .run(
+        operationId,
+        `0x${"1".repeat(64)}`,
+        `0x${"2".repeat(64)}`,
+        `local:${"a".repeat(32)}:${migrationSigner.address.toLowerCase()}`,
+        migrationSigner.address,
+        migrationUnsigned,
+        migrationRaw,
+        hash,
+      );
+    database
+      .prepare(
+        `INSERT INTO wallet_call_bundles VALUES (?, ?, 'eip155:1', 'bundle', 100, 1, 200, 1, 1, 86401)`,
+      )
+      .run("b".repeat(64), migrationSigner.address);
+    database
+      .prepare(
+        `INSERT INTO wallet_call_bundle_operations VALUES (?, ?, 'eip155:1', 'bundle', 0, ?)`,
+      )
+      .run("b".repeat(64), migrationSigner.address, operationId);
+    database
+      .prepare(
+        `INSERT INTO wallet_call_receipts VALUES (?, ?, 'eip155:1', 'bundle', 0, '0x1', ?, '0x1', '0x1', ?)`,
+      )
+      .run(
+        "b".repeat(64),
+        migrationSigner.address,
+        `0x${"c".repeat(64)}`,
+        hash,
+      );
+    database
+      .prepare(
+        `INSERT INTO wallet_call_receipt_logs VALUES (?, ?, 'eip155:1', 'bundle', 0, 0, ?, '0x')`,
+      )
+      .run(
+        "b".repeat(64),
+        migrationSigner.address,
+        migrationSigner.address.toLowerCase(),
+      );
+    database
+      .prepare(
+        `INSERT INTO wallet_call_receipt_log_topics VALUES (?, ?, 'eip155:1', 'bundle', 0, 0, 0, ?)`,
+      )
+      .run("b".repeat(64), migrationSigner.address, `0x${"d".repeat(64)}`);
+    database
+      .prepare(
+        `INSERT INTO transaction_notification_reservations VALUES (?, ?, 'confirmed', 2)`,
+      )
+      .run(operationId, hash);
+    const transactionSql = database
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_operations'",
+      )
+      .get()?.sql as string;
+    const associationSql = database
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'wallet_call_bundle_operations'",
+      )
+      .get()?.sql as string;
+    const reservationSql = database
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_notification_reservations'",
+      )
+      .get()?.sql as string;
+    database.exec(
+      "DROP TABLE wallet_call_bundle_operations; DROP TABLE transaction_notification_reservations; ALTER TABLE transaction_operations RENAME TO transaction_operations_v21_fixture;",
+    );
+    database.exec(
+      transactionSql.replace(
+        "        'earn-workflow-contract-call-type2-v1',\n",
+        "",
+      ),
+    );
+    database.exec(
+      "INSERT INTO transaction_operations SELECT * FROM transaction_operations_v21_fixture; DROP TABLE transaction_operations_v21_fixture;",
+    );
+    database.exec(`${associationSql}; ${reservationSql};`);
+    database
+      .prepare(
+        `INSERT INTO wallet_call_bundle_operations VALUES (?, ?, 'eip155:1', 'bundle', 0, ?)`,
+      )
+      .run("b".repeat(64), migrationSigner.address, operationId);
+    database
+      .prepare(
+        `INSERT INTO transaction_notification_reservations VALUES (?, ?, 'confirmed', 2)`,
+      )
+      .run(operationId, hash);
+    database.exec(
+      "DROP TABLE earn_workflow_steps; DROP TABLE earn_workflows; PRAGMA user_version = 21",
+    );
+    await migratePublicDatabase(adapter);
+    assert.equal(
+      database
+        .prepare("SELECT operation_id FROM wallet_call_bundle_operations")
+        .get()?.operation_id,
+      operationId,
+    );
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM wallet_call_receipts")
+        .get()?.count,
+      1,
+    );
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM wallet_call_receipt_logs")
+        .get()?.count,
+      1,
+    );
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM wallet_call_receipt_log_topics")
+        .get()?.count,
+      1,
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT count(*) AS count FROM transaction_notification_reservations",
+        )
+        .get()?.count,
+      1,
+    );
+    database.close();
+  });
+
+  test("fails closed before v21 outbox rebuild when dependent or outbox triggers are present", async () => {
+    for (const target of [
+      "transaction_operations",
+      "wallet_call_bundle_operations",
+      "transaction_notification_reservations",
+    ]) {
+      const database = new DatabaseSync(":memory:");
+      const adapter = sqliteAdapter(database);
+      await migratePublicDatabase(adapter);
+      database.exec(
+        `CREATE TRIGGER v21_rebuild_spoof AFTER INSERT ON ${target} BEGIN SELECT 1; END; PRAGMA user_version = 21;`,
+      );
+      await assert.rejects(() => migratePublicDatabase(adapter));
+      database.close();
+    }
   });
 
   test("fails closed when current receipt-log schema is replaced or malformed", async () => {

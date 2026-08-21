@@ -13,6 +13,10 @@ import {
   type Eip7702RevocationSigningRequest,
   verifyEip7702RevocationSigningResult,
 } from "../../domain/eip7702Revocation";
+import {
+  type EarnWorkflowSigningRequest,
+  verifyEarnWorkflowNativeResult,
+} from "../../domain/earnWorkflowSigning";
 import type { Eip712Review } from "../../domain/eip712";
 import type { PersonalSignReview } from "../../domain/personalSign";
 import {
@@ -35,6 +39,7 @@ import type {
   ContractCallSigningFlowPort,
   Erc20TransferSigningFlowPort,
   Eip7702RevocationSigningFlowPort,
+  EarnWorkflowSigningFlowPort,
   VaultPort,
   VaultReconciliationSnapshot,
 } from "../../ports/vault";
@@ -65,6 +70,7 @@ export const nativeVault: VaultPort &
   ContractCallSigningFlowPort &
   Erc20TransferSigningFlowPort &
   Eip7702RevocationSigningFlowPort &
+  EarnWorkflowSigningFlowPort &
   WalletCallNativeFlowPort = Object.freeze({
   async getStatus() {
     return validateFoundationStatus(await WrenVaultModule.getStatusAsync());
@@ -208,6 +214,11 @@ export const nativeVault: VaultPort &
       request,
       await WrenVaultModule.presentEip7702RevocationSigningFlowAsync(request),
     );
+  },
+  async earnWorkflow(request: EarnWorkflowSigningRequest) {
+    const raw = await WrenVaultModule.earnWorkflow(request);
+    verifyEarnWorkflowNativeResult(request, raw);
+    return raw;
   },
   async reviewWalletCallBundle(request: WalletCallBundleReviewRequest) {
     return verifyWalletCallBundleReviewResult(

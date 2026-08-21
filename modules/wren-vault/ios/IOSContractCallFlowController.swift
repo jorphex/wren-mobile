@@ -497,6 +497,25 @@ struct IOSContractCallReview: Equatable {
   let warnings: [String]
 }
 
+/// Optional fixed-purpose copy layered on top of the core review. It may add
+/// disclosures, but never removes the analyzer-derived transaction fields or
+/// core warnings.
+struct IOSContractCallReviewPresentation: Sendable {
+  let title: String
+  let approvalLabel: String
+  let detailAcknowledgement: String
+  let supplementalWarnings: [String]
+  let summary: String?
+
+  static let generic = IOSContractCallReviewPresentation(
+    title: "Review contract call",
+    approvalLabel: "Sign contract call",
+    detailAcknowledgement: "I reviewed the contract, exact calldata, value, and fees",
+    supplementalWarnings: [],
+    summary: nil
+  )
+}
+
 struct IOSContractCallApprovalRequirements {
   let detailAcknowledged: Bool; let warningAcknowledgements: [Bool]; let requiredWarningCount: Int
   var satisfied: Bool { detailAcknowledged && warningAcknowledgements.count == requiredWarningCount && warningAcknowledgements.allSatisfy { $0 } }
@@ -643,6 +662,7 @@ private enum IOSContractCallWorkerOutcome: Sendable { case signed(Data); case ex
 final class IOSContractCallFlowController: NSObject, @unchecked Sendable {
   private let coordinator: IOSVaultCoordinator; private var request: IOSContractCallRequest
   private var analysis: IOSContractCallAnalysis; private let review: IOSContractCallReview
+  private let presentation: IOSContractCallReviewPresentation
   private let admissionValidation: (IOSContractCallRequest) -> Bool; private let terminal: (IOSContractCallTerminal) -> Void
   private let monitor = NSLock(); private let queue = DispatchQueue(label: "io.github.jorphex.wren.contract-call", qos: .userInitiated)
   private var terminalDelivered = false; private var securityPolicy = IOSContractCallSecurityGenerationPolicy(); private var approvalInFlight = false
@@ -650,8 +670,10 @@ final class IOSContractCallFlowController: NSObject, @unchecked Sendable {
 
   init(coordinator: IOSVaultCoordinator, request: IOSContractCallRequest, analysis: IOSContractCallAnalysis,
        review: IOSContractCallReview, admissionValidation: @escaping (IOSContractCallRequest) -> Bool,
+       presentation: IOSContractCallReviewPresentation = .generic,
        terminal: @escaping (IOSContractCallTerminal) -> Void) {
     self.coordinator = coordinator; self.request = request; self.analysis = analysis; self.review = review
+    self.presentation = presentation
     self.admissionValidation = admissionValidation; self.terminal = terminal
   }
   func present(from controller: UIViewController) {
@@ -665,7 +687,7 @@ final class IOSContractCallFlowController: NSObject, @unchecked Sendable {
     let navigation = UINavigationController(rootViewController: screen); navigation.modalPresentationStyle = .fullScreen; navigation.isModalInPresentation = true; self.navigation = navigation
     installObservers(); controller.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
       guard let self else { return }; guard UIApplication.shared.applicationState == .active, !UIScreen.main.isCaptured else { self.interrupt(); return }
-      screen.render(request: self.request, review: self.review)
+      screen.render(request: self.request, review: self.review, presentation: self.presentation)
     }
   }
   func rejectByUser() { finish(.rejected(identity: request.operationId)) }
@@ -729,10 +751,15 @@ final class IOSContractCallFlowController: NSObject, @unchecked Sendable {
 private final class IOSContractCallViewController: UIViewController {
   private weak var flow: IOSContractCallFlowController?; private let scroll = UIScrollView(); private let stack = UIStackView(); private var approveButton: UIButton?
   private var detailAcknowledged = false; private var warningAcknowledged = [Bool](); private var warningButtons = [UIButton](); private var detailButton: UIButton?; private var timer: Timer?
+  private var detailAcknowledgement = IOSContractCallReviewPresentation.standard.detailAcknowledgement
+  private var approvalLabel = IOSContractCallReviewPresentation.standard.approvalLabel
   init(flow: IOSContractCallFlowController) { self.flow = flow; super.init(nibName: nil, bundle: nil) }; required init?(coder: NSCoder) { nil }
   override func viewDidLoad() { super.viewDidLoad(); view.backgroundColor = UIColor(red: 7.0/255.0, green: 9.0/255.0, blue: 7.0/255.0, alpha: 1); scroll.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(scroll); stack.axis = .vertical; stack.spacing = 14; stack.translatesAutoresizingMaskIntoConstraints = false; stack.isLayoutMarginsRelativeArrangement = true; stack.layoutMargins = UIEdgeInsets(top: 24, left: 20, bottom: 24, right: 20); scroll.addSubview(stack); NSLayoutConstraint.activate([scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor), scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor), stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor), stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor), stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)]) }
-  func render(request: IOSContractCallRequest, review: IOSContractCallReview) {
-    title = "Review contract call"; let firstHeading = heading("Review contract call", .title1); field("From", request.signer.address, mono: true); field("Contract", request.targetAddress, mono: true)
+  func render(request: IOSContractCallRequest, review: IOSContractCallReview,
+              presentation: IOSContractCallReviewPresentation) {
+    detailAcknowledgement = presentation.detailAcknowledgement; approvalLabel = presentation.approvalLabel
+    title = presentation.title; let firstHeading = heading(presentation.title, .title1); field("From", request.signer.address, mono: true); field("Contract", request.targetAddress, mono: true)
+    if let summary = presentation.summary { field("Built-in Earn step", summary) }
     heading("Rust-verified transaction bytes", .headline)
     field("Native value · Rust-derived", review.value); field("Maximum fee · Rust-derived", review.maximumFee); field("Maximum cost · Rust-derived", review.maximumCost)
     heading("Call data", .headline); label(request.calldataHex, mono: true); field("Effect", "This calls contract code with the exact data shown. Wren cannot verify what the contract will do.")
@@ -742,27 +769,28 @@ private final class IOSContractCallViewController: UIViewController {
     field("Network fee observations (unverified)", "Gas estimate \(request.gasEstimated)\nNext base fee per gas \(request.nextBaseFeePerGas)\nSelected priority fee \(request.maxPriorityFeePerGas.decimal)\nSelected max fee \(request.maxFeePerGas.decimal)\nThe app and network service supplied these inputs; Rust verifies the resulting transaction bytes, not these observations.", mono: true)
     field("Advisory configured-RPC target code / hash", "Configured-RPC code (\(request.targetCode.count) bytes)\n0x\(request.targetCode.map { String(format: "%02x", $0) }.joined())\nHash \(review.targetCodeHash)", mono: true)
     field("Advisory simulation", "Unverified configured-RPC simulation succeeded at block \(request.simulationBlockNumber), using \(request.simulationGasUsed) gas; execution is not guaranteed.")
-    let detail = button("☐ I reviewed the contract, exact calldata, value, and fees", filled: false); detail.tag = -1; detail.accessibilityLabel = "I reviewed the contract, exact calldata, value, and fees"; detail.accessibilityValue = "Not checked"; detail.addTarget(self, action: #selector(toggle(_:)), for: .touchUpInside); stack.addArrangedSubview(detail); detailButton = detail
-    heading("Warnings", .headline); warningAcknowledged = Array(repeating: false, count: review.warnings.count)
-    for (index, warning) in review.warnings.enumerated() { let item = button("☐ \(warning)", filled: false); item.tag = index; item.accessibilityLabel = warning; item.accessibilityValue = "Not checked"; item.addTarget(self, action: #selector(toggle(_:)), for: .touchUpInside); warningButtons.append(item); stack.addArrangedSubview(item) }
+    let detail = button("☐ \(presentation.detailAcknowledgement)", filled: false); detail.tag = -1; detail.accessibilityLabel = presentation.detailAcknowledgement; detail.accessibilityValue = "Not checked"; detail.addTarget(self, action: #selector(toggle(_:)), for: .touchUpInside); stack.addArrangedSubview(detail); detailButton = detail
+    let warnings = review.warnings + presentation.supplementalWarnings
+    heading("Warnings", .headline); warningAcknowledged = Array(repeating: false, count: warnings.count)
+    for (index, warning) in warnings.enumerated() { let item = button("☐ \(warning)", filled: false); item.tag = index; item.accessibilityLabel = warning; item.accessibilityValue = "Not checked"; item.addTarget(self, action: #selector(toggle(_:)), for: .touchUpInside); warningButtons.append(item); stack.addArrangedSubview(item) }
     let formatter = DateFormatter(); formatter.dateStyle = .medium; formatter.timeStyle = .medium
     field("Review expires", formatter.string(from: Date(timeIntervalSince1970: TimeInterval(request.evidenceExpiresAtMs) / 1_000)))
     let separator = UIView(); separator.backgroundColor = UIColor(red: 61.0/255.0, green: 73.0/255.0, blue: 63.0/255.0, alpha: 1); separator.heightAnchor.constraint(equalToConstant: 1).isActive = true; stack.addArrangedSubview(separator)
     let reject = button("Reject", filled: false); reject.addTarget(self, action: #selector(reject), for: .touchUpInside); stack.addArrangedSubview(reject)
-    let approve = button("Sign contract call", filled: true); approve.addTarget(self, action: #selector(approve), for: .touchUpInside); stack.addArrangedSubview(approve); approveButton = approve; updateApproval(); schedule(request.evidenceExpiresAtMs)
+    let approve = button(presentation.approvalLabel, filled: true); approve.addTarget(self, action: #selector(approve), for: .touchUpInside); stack.addArrangedSubview(approve); approveButton = approve; updateApproval(); schedule(request.evidenceExpiresAtMs)
     UIAccessibility.post(notification: .screenChanged, argument: firstHeading)
   }
   var approvalRequirementsSatisfied: Bool { IOSContractCallApprovalRequirements(detailAcknowledged: detailAcknowledged, warningAcknowledgements: warningAcknowledged, requiredWarningCount: warningButtons.count).satisfied }
   func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Review all details and acknowledge every warning before signing.") }
   func setWorking(_ value: Bool) { approveButton?.isEnabled = !value && approvalRequirementsSatisfied; detailButton?.isEnabled = !value; warningButtons.forEach { $0.isEnabled = !value } }
-  func clearRequestUI() { timer?.invalidate(); timer = nil; detailAcknowledged = false; detailButton = nil; warningAcknowledged.removeAll(); warningButtons.removeAll(); stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
+  func clearRequestUI() { timer?.invalidate(); timer = nil; detailAcknowledged = false; detailButton = nil; detailAcknowledgement = IOSContractCallReviewPresentation.standard.detailAcknowledgement; approvalLabel = IOSContractCallReviewPresentation.standard.approvalLabel; warningAcknowledged.removeAll(); warningButtons.removeAll(); stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
   @discardableResult private func heading(_ text: String, _ style: UIFont.TextStyle) -> UILabel { let view = label(text); view.font = UIFontMetrics(forTextStyle: style).scaledFont(for: UIFont(name: "Recursive-SansLinearStatic", size: UIFont.preferredFont(forTextStyle: style).pointSize) ?? .preferredFont(forTextStyle: style)); view.accessibilityTraits = .header; return view }
   private func field(_ name: String, _ value: String, mono: Bool = false) { heading(name, .caption1); label(value, mono: mono) }
   @discardableResult private func label(_ text: String, mono: Bool = false) -> UILabel { let view = UILabel(); view.text = text; view.numberOfLines = 0; view.lineBreakMode = .byCharWrapping; view.textColor = UIColor(red: 242.0/255.0, green: 244.0/255.0, blue: 239.0/255.0, alpha: 1); view.adjustsFontForContentSizeCategory = true; let fallback = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular); let base = mono ? (UIFont(name: "FiraCode-Regular", size: 14) ?? fallback) : (UIFont(name: "Recursive-SansLinearStatic", size: 16) ?? .preferredFont(forTextStyle: .body)); view.font = UIFontMetrics(forTextStyle: mono ? .callout : .body).scaledFont(for: base); stack.addArrangedSubview(view); return view }
   private func button(_ title: String, filled: Bool) -> UIButton { var configuration = filled ? UIButton.Configuration.filled() : .plain(); configuration.title = title; configuration.baseForegroundColor = filled ? UIColor(red: 17.0/255.0, green: 19.0/255.0, blue: 15.0/255.0, alpha: 1) : .white; configuration.background.backgroundColor = filled ? UIColor(red: 166.0/255.0, green: 138.0/255.0, blue: 97.0/255.0, alpha: 1) : UIColor(red: 23.0/255.0, green: 29.0/255.0, blue: 25.0/255.0, alpha: 1); configuration.background.cornerRadius = filled ? 7 : 5; let view = UIButton(configuration: configuration); view.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true; return view }
   private func updateApproval() { let ready = approvalRequirementsSatisfied; approveButton?.isEnabled = ready; approveButton?.accessibilityHint = ready ? "Signs the exact contract call shown" : "Review the details and acknowledge every warning before signing" }
   private func schedule(_ milliseconds: Int64) { let interval = max(0, TimeInterval(milliseconds) / 1_000 - Date().timeIntervalSince1970); let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.flow?.expiredWhileVisible() }; self.timer = timer; RunLoop.main.add(timer, forMode: .common) }
-  @objc private func toggle(_ sender: UIButton) { let wasReady = approvalRequirementsSatisfied; var checked = false; if sender.tag == -1 { detailAcknowledged.toggle(); checked = detailAcknowledged; sender.configuration?.title = "\(checked ? "☑︎" : "☐") I reviewed the contract, exact calldata, value, and fees" } else if warningAcknowledged.indices.contains(sender.tag) { warningAcknowledged[sender.tag].toggle(); checked = warningAcknowledged[sender.tag]; sender.configuration?.title = "\(checked ? "☑︎" : "☐") \(sender.accessibilityLabel ?? "Warning")" }; sender.accessibilityValue = checked ? "Checked" : "Not checked"; if checked { sender.accessibilityTraits.insert(.selected) } else { sender.accessibilityTraits.remove(.selected) }; updateApproval(); UIAccessibility.post(notification: .announcement, argument: checked ? "Checked" : "Not checked"); if !wasReady && approvalRequirementsSatisfied { UIAccessibility.post(notification: .announcement, argument: "Sign contract call is available") } }
+  @objc private func toggle(_ sender: UIButton) { let wasReady = approvalRequirementsSatisfied; var checked = false; if sender.tag == -1 { detailAcknowledged.toggle(); checked = detailAcknowledged; sender.configuration?.title = "\(checked ? "☑︎" : "☐") \(detailAcknowledgement)" } else if warningAcknowledged.indices.contains(sender.tag) { warningAcknowledged[sender.tag].toggle(); checked = warningAcknowledged[sender.tag]; sender.configuration?.title = "\(checked ? "☑︎" : "☐") \(sender.accessibilityLabel ?? "Warning")" }; sender.accessibilityValue = checked ? "Checked" : "Not checked"; if checked { sender.accessibilityTraits.insert(.selected) } else { sender.accessibilityTraits.remove(.selected) }; updateApproval(); UIAccessibility.post(notification: .announcement, argument: checked ? "Checked" : "Not checked"); if !wasReady && approvalRequirementsSatisfied { UIAccessibility.post(notification: .announcement, argument: "\(approvalLabel) is available") } }
   @objc private func reject() { flow?.rejectByUser() }; @objc private func approve() { flow?.approve() }
 }
 

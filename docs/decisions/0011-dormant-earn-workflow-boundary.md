@@ -2,9 +2,9 @@
 
 ## Status
 
-The fixed mainnet action policy and pure preflight validator are implemented as non-authorizing
-foundations. Earn remains visibly read-only. A separate literal-false production gate rejects before
-request parsing or any database, RPC, outbox, native, signing, or broadcast access.
+The complete fixed-mainnet workflow boundary is implemented but dormant. Earn remains visibly
+read-only. A separate literal-false production gate rejects before request parsing or any database,
+RPC, outbox, native, signing, or broadcast access.
 
 ## Decision
 
@@ -33,22 +33,21 @@ caller-shaped receipt as predecessor proof. That leg requires an authoritative, 
 submitted-operation/receipt association plus a newly anchored secondary quote before it can be
 added.
 
-No current object can authorize an Earn action. The policy does not open RPC itself, the preflight
-is `confirmable: false`, the execution entry is unavailable, and no app route imports it. Read-only
+No current product route can authorize an Earn action. The configured-RPC coordinator, immutable
+workflow request, native review/finalization, durable outbox association, one-shot submission, and
+receipt-only recovery are reachable only through an admitted qualification seam behind the
+production gate. Preflight is `confirmable: false`, and no app route imports that seam. Read-only
 vault observations, external links, and risk copy remain presentation evidence only.
 
-## Remaining implementation and enablement gates
+## Remaining enablement gates
 
-- Add a configured-RPC coordinator that produces the exact anchored evidence rather than accepting
-  a supplied evidence object.
-- Add profile-specific immutable requests, Rust analyzers/finalizers, C/JNI/Swift bridges, and
-  Android/iOS review controllers for reset, exact approval, and each fixed action.
-- Add a dedicated durable workflow/outbox association, receipt-driven serial progression,
-  independently refreshed secondary quotes, one-shot broadcast, and uncertain/reorg recovery.
-- Add accessible mobile action/review UI only after the complete dormant path exists; do not add
-  disabled teasers before then.
-- Qualify every profile on supported physical devices and configured endpoints before changing the
-  independent JavaScript or native gates from literal false.
+- Keep product action UI absent while the JavaScript and native gates are literal false.
+- The second locked-yvUSD asset exit remains excluded until a receipt-bound first leg and an
+  independently refreshed secondary quote are specified and implemented.
+- Qualify every admitted profile on supported physical devices and configured endpoints before
+  changing either independent gate. iOS must also compile and run on the platform toolchain.
+- Re-run the complete security, accessibility, lifecycle, and recovery review before exposing any
+  action control. Qualification evidence does not itself authorize distribution.
 
 ## References
 

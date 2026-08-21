@@ -353,6 +353,10 @@ public class WrenVaultModule: Module {
   // authentication-owned handshake before enablement. Do not exempt generic
   // lifecycle notifications. Keep this false until an end-to-end review.
   private static let contractCallSigningFlowsEnabled = false
+  // Independent literal-false Earn gate. It remains separate from generic
+  // contract-call signing and rejects before parsing, cache access, Rust,
+  // UIKit, or LocalAuthentication.
+  private static let earnWorkflowSigningFlowsEnabled = false
   // Independent literal-false distribution gate. This must precede parsing,
   // native review, authentication, and any single-call finalizer.
   private static let walletCallSigningFlowsEnabled = false
@@ -481,6 +485,9 @@ public class WrenVaultModule: Module {
       walletCallReview?.interruptForSecurityFromModule()
       walletCallSigningFlow?.interruptForSecurityFromModule()
       walletCallSessions.cancel()
+      // Reconciliation publishes a new signer/config epoch. Any Earn review
+      // must terminate before that authority can be replaced.
+      contractCallSigningFlow?.interruptForSecurityFromModule()
       guard let snapshot = IOSAdmittedVaultSnapshot.parse(admittedSnapshot) else {
         clearReconciliationCaches()
         throw WrenVaultModuleError.invalidReconciliationInput
@@ -988,6 +995,88 @@ public class WrenVaultModule: Module {
       }
       parsed.clearBuffers(); var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
       contractCallSigningFlow = flow; flow.present(from: viewController)
+    }.runOnQueue(.main)
+
+    AsyncFunction("earnWorkflow") { (request: [String: Any], promise: Promise) in
+      // This independent literal-false gate is intentionally first. Do not
+      // move parsing, reconciliation reads, review construction, Rust calls,
+      // authentication, or presentation above it.
+      guard Self.earnWorkflowSigningFlowsEnabled else {
+        promise.reject("E_EARN_WORKFLOW_UNAVAILABLE", "Earn workflow signing is not enabled in this build.")
+        return
+      }
+      guard let coordinator else {
+        promise.reject("E_EARN_WORKFLOW_UNAVAILABLE", "Earn workflow signing is unavailable.")
+        return
+      }
+      guard secretFlow == nil, signingFlow == nil, eip712SigningFlow == nil,
+        nativeTransferSigningFlow == nil, erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
+        eip7702RevocationSigningFlow == nil, seedChildDerivation == nil,
+        walletCallReview == nil, walletCallSigningFlow == nil
+      else {
+        promise.reject("E_EARN_WORKFLOW_BUSY", "A wallet security flow is already in progress.")
+        return
+      }
+      guard var parsed = IOSEarnWorkflowRequestParser.parse(request) else {
+        promise.reject("E_EARN_WORKFLOW_INVALID_REQUEST", "The Earn workflow request is invalid.")
+        return
+      }
+      let workflowId = parsed.workflowId
+      let stepIndex = parsed.stepIndex
+      let contractCall = parsed.contractCall
+      if IOSContractCallRequestParser.currentTimeMs >= contractCall.evidenceExpiresAtMs {
+        parsed.clearBuffers()
+        promise.resolve([
+          "workflowId": workflowId,
+          "stepIndex": stepIndex,
+          "contractCall": ["outcome": "expired", "identity": contractCall.operationId],
+        ])
+        return
+      }
+      guard let admission = contractCallAdmission(for: contractCall) else {
+        parsed.clearBuffers()
+        promise.reject("E_EARN_WORKFLOW_UNAVAILABLE", "The selected signing account or network is unavailable.")
+        return
+      }
+      guard let analysis = IOSContractCallAnalyzer.analyze(contractCall),
+        let review = IOSContractCallReviewPolicy.review(
+          request: contractCall, analysis: analysis, pendingBackup: admission.pendingBackup
+        )
+      else {
+        parsed.clearBuffers()
+        promise.reject("E_EARN_WORKFLOW_INVALID_REQUEST", "The Earn workflow request is invalid.")
+        return
+      }
+      guard let viewController = appContext?.utilities?.currentViewController() else {
+        parsed.clearBuffers(); var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+        promise.reject("E_EARN_WORKFLOW_UNAVAILABLE", "A native presentation context is unavailable.")
+        return
+      }
+      let presentation = IOSEarnWorkflowReviewPresentation.make(for: parsed)
+      let flow = IOSContractCallFlowController(
+        coordinator: coordinator, request: contractCall, analysis: analysis, review: review,
+        admissionValidation: { [weak self] candidate in
+          self?.contractCallAdmissionIsCurrent(admission, for: candidate) == true
+        },
+        presentation: presentation
+      ) { [weak self] terminal in
+        self?.contractCallSigningFlow = nil
+        let result: [String: Any]
+        switch terminal {
+        case .signed(let identity, let rawTransaction):
+          result = ["outcome": "signed", "identity": identity, "rawTransaction": rawTransaction]
+        case .rejected(let identity): result = ["outcome": "rejected", "identity": identity]
+        case .expired(let identity): result = ["outcome": "expired", "identity": identity]
+        case .interrupted(let identity): result = ["outcome": "interrupted", "identity": identity]
+        case .failed(let code):
+          promise.reject(code, "The Earn workflow signing flow did not complete.")
+          return
+        }
+        promise.resolve(["workflowId": workflowId, "stepIndex": stepIndex, "contractCall": result])
+      }
+      parsed.clearBuffers(); var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
+      contractCallSigningFlow = flow
+      flow.present(from: viewController)
     }.runOnQueue(.main)
 
     AsyncFunction("presentWalletCallBundleReviewAsync") { (request: [String: Any], promise: Promise) in

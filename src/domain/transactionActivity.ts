@@ -60,6 +60,7 @@ const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
 const MAX_CONTRACT_CALL_DATA_BYTES = 768;
 const NATIVE_TRANSFER_PROFILE = "native-transfer-type2-v1";
 const CONTRACT_CALL_PROFILE = "single-contract-call-type2-v1";
+const EARN_WORKFLOW_PROFILE = "earn-workflow-contract-call-type2-v1";
 const ERC20_TRANSFER_PROFILE = "erc20-transfer-type2-v1";
 const EIP7702_REVOCATION_PROFILE = "eip7702-self-revocation-type4-v1";
 const ERC20_TRANSFER_DATA =
@@ -125,6 +126,7 @@ export interface TransactionActivitySource {
   readonly profile:
     | typeof NATIVE_TRANSFER_PROFILE
     | typeof CONTRACT_CALL_PROFILE
+    | typeof EARN_WORKFLOW_PROFILE
     | typeof ERC20_TRANSFER_PROFILE
     | typeof EIP7702_REVOCATION_PROFILE;
   readonly chainId: `eip155:${string}`;
@@ -141,6 +143,7 @@ export interface TransactionActivity {
   readonly kind:
     | "native-transfer"
     | "contract-call"
+    | "earn-workflow-step"
     | "erc20-transfer"
     | "eip7702-revocation";
   readonly operationId: `txop:${string}`;
@@ -556,6 +559,7 @@ function sourceSnapshot(candidate: unknown): TransactionActivitySource {
   if (
     record.profile !== NATIVE_TRANSFER_PROFILE &&
     record.profile !== CONTRACT_CALL_PROFILE &&
+    record.profile !== EARN_WORKFLOW_PROFILE &&
     record.profile !== ERC20_TRANSFER_PROFILE &&
     record.profile !== EIP7702_REVOCATION_PROFILE
   ) {
@@ -732,7 +736,8 @@ export function createTransactionActivity(
   if (
     (source.profile === NATIVE_TRANSFER_PROFILE &&
       (transaction.value <= 0n || transaction.data !== "0x")) ||
-    (source.profile === CONTRACT_CALL_PROFILE &&
+    ((source.profile === CONTRACT_CALL_PROFILE ||
+      source.profile === EARN_WORKFLOW_PROFILE) &&
       transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2) ||
     (source.profile === ERC20_TRANSFER_PROFILE &&
       (transaction.value !== 0n ||
@@ -750,7 +755,9 @@ export function createTransactionActivity(
           ? "erc20-transfer"
           : source.profile === EIP7702_REVOCATION_PROFILE
             ? "eip7702-revocation"
-            : "contract-call",
+            : source.profile === EARN_WORKFLOW_PROFILE
+              ? "earn-workflow-step"
+              : "contract-call",
     operationId: source.operationId,
     chainId: source.chainId,
     from: transaction.from,
@@ -802,6 +809,7 @@ function activitySnapshot(candidate: unknown): TransactionActivity {
   if (
     (record.kind !== "native-transfer" &&
       record.kind !== "contract-call" &&
+      record.kind !== "earn-workflow-step" &&
       record.kind !== "erc20-transfer" &&
       record.kind !== "eip7702-revocation") ||
     typeof record.operationId !== "string" ||

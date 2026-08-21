@@ -50,11 +50,15 @@ facts without exposing opaque topics or expanding authority. Contacts may record
 local statement that an address was checked outside Wren; this is never represented as verification
 or trust. A cross-platform child-account derivation boundary exists for exact recovery-phrase paths,
 but its independent product and native gates remain false and no current UI advertises it.
+The fixed Ethereum-mainnet Earn catalog also has a complete dormant qualification path: exact
+configured-RPC preflight, platform review, atomic workflow/outbox association, one-shot submission,
+and receipt-only crash recovery. Its independent JavaScript and native gates remain literal false,
+and no product route exposes an action control.
 Send also accepts strict address-only QR input, resolves ENS through enabled configured Ethereum
 mainnet RPC with fresh same-address checks, and derives a short-lived native Max from conservative
 fee evidence. The exact ERC-20 transfer profile, Rust/FFI analyzer, and durable outbox discriminator
-are present, but its JavaScript and platform launchers remain independently false-gated and its
-native signing integration is intentionally not enable-ready.
+are joined by exact native review/signing and one-shot recovery-aware submission in qualification
+builds. Distribution JavaScript and platform launchers remain independently false-gated.
 
 The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node and npm are
 exact-pinned; application versions are lockfile-resolved within Expo-compatible ranges. A local Swift/Kotlin vault module is linked but

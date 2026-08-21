@@ -112,6 +112,7 @@ function identityLabel(entry: ActivityTimelineEntry): string {
   if (entry.kind === "native-transfer") return "Native transfer";
   if (entry.kind === "erc20-transfer") return "Token transfer";
   if (entry.kind === "eip7702-revocation") return "Delegation removal";
+  if (entry.kind === "earn-workflow-step") return "Earn step";
   return "Contract call";
 }
 
@@ -183,8 +184,11 @@ export function ActivityTimelineRow({
     entry.status === "failed" ||
     entry.status === "monitoring-stopped";
   const showSignedAction =
-    entry.status === "signed" && onSubmitSigned !== undefined;
+    entry.kind !== "earn-workflow-step" &&
+    entry.status === "signed" &&
+    onSubmitSigned !== undefined;
   const showUncertainActions =
+    entry.kind !== "earn-workflow-step" &&
     entry.status === "uncertain" &&
     onCheckStatus !== undefined &&
     onRetryIdenticalBytes !== undefined;
