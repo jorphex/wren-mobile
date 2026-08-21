@@ -48,9 +48,10 @@ for signing_file in \
   fi
 done
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/wren-qualification-build.XXXXXX")"
+artifact_dir="$project_dir/artifacts"
 cleanup() {
   rm -rf "$work_dir"
-  rm -f "$project_dir/artifacts/.wren-qualification.apk.tmp"
+  rm -f "$artifact_dir/.wren-qualification.apk.tmp"
 }
 trap cleanup EXIT
 
@@ -85,10 +86,20 @@ WREN_QUALIFICATION_BUILD=1 npx expo prebuild --clean --platform android --no-ins
 cd "$project_dir/android"
 ./gradlew --no-daemon -PwrenQualificationBuild=true :app:assembleRelease
 
-mkdir -p "$project_dir/artifacts"
+if [[ -L "$artifact_dir" ]]; then
+  echo "Qualification artifact directory must not be a symlink" >&2
+  exit 1
+fi
+mkdir -p "$artifact_dir"
+chmod 700 "$artifact_dir"
+if [[ "$(file_mode "$artifact_dir")" != "700" ]]; then
+  echo "Qualification artifact directory must have mode 700" >&2
+  exit 1
+fi
 cp "$project_dir/android/app/build/outputs/apk/release/app-release.apk" \
-  "$project_dir/artifacts/.wren-qualification.apk.tmp"
-candidate_apk="$project_dir/artifacts/.wren-qualification.apk.tmp"
+  "$artifact_dir/.wren-qualification.apk.tmp"
+candidate_apk="$artifact_dir/.wren-qualification.apk.tmp"
+chmod 600 "$candidate_apk"
 
 android_build_tools_dir="$(
   WREN_ANDROID_BUILD_TOOLS_ROOT="$android_sdk/build-tools" node -e '
@@ -185,14 +196,22 @@ if [[ "$certificate_sha256" != "$expected_certificate_sha256" ]]; then
   echo "Qualification APK certificate does not match the approved fingerprint" >&2
   exit 1
 fi
-mv "$candidate_apk" "$project_dir/artifacts/wren-qualification.apk"
-apk_sha256="$(openssl dgst -sha256 -r "$project_dir/artifacts/wren-qualification.apk" | awk '{print $1}')"
+mv "$candidate_apk" "$artifact_dir/wren-qualification.apk"
+chmod 600 "$artifact_dir/wren-qualification.apk"
+apk_sha256="$(openssl dgst -sha256 -r "$artifact_dir/wren-qualification.apk" | awk '{print $1}')"
+sidecar="$artifact_dir/wren-qualification.sha256.txt"
 {
   echo "APK SHA-256: $apk_sha256"
   echo "Certificate SHA-256: $certificate_sha256"
   echo "Application ID: $application_id"
   echo "ABIs: $(IFS=,; echo "${packaged_abis[*]}")"
-} >"$project_dir/artifacts/wren-qualification.sha256.txt"
-echo "$project_dir/artifacts/wren-qualification.apk"
+} >"$sidecar"
+chmod 600 "$sidecar"
+if [[ "$(file_mode "$artifact_dir/wren-qualification.apk")" != "600" || \
+  "$(file_mode "$sidecar")" != "600" ]]; then
+  echo "Qualification artifacts must have mode 600" >&2
+  exit 1
+fi
+echo "$artifact_dir/wren-qualification.apk"
 echo "APK SHA-256: $apk_sha256"
 echo "Certificate SHA-256: $certificate_sha256"
