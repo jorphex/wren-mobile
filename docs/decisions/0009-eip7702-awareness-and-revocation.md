@@ -2,10 +2,13 @@
 
 ## Status
 
-First-hop delegation awareness is a public configured-RPC observation only. Wren does not expose an
-EIP-7702 authorization signer, revocation action, type-4 transaction builder, native review,
-submission path, or WalletConnect capability. Revocation remains design-only behind future
-independent literal-false gates.
+First-hop delegation awareness is a public configured-RPC observation. Dedicated self-revocation is
+implemented end to end for the separately identified Android qualification build: exact type-4
+construction, Rust two-signature analysis/finalization, native review, durable outbox, one bounded
+submission, Activity reconciliation, and independent block-bound code-clearance evidence. Every
+distribution gate remains literal false. iOS has source parity and static boundary coverage but has
+not been built in this environment. Wren exposes no general authorization signer or WalletConnect
+EIP-7702 capability.
 
 ## Decision
 
@@ -31,10 +34,13 @@ delegate, relayer, paymaster, call, or capability.
 For a current account nonce `n`, the outer transaction nonce is `n`, the authorization nonce is
 `n + 1`, and the expected nonce after a valid self-revocation is `n + 2`: the protocol increments the
 outer sender before processing the authorization, then increments the authorization authority.
-Preparation must bind the exact account, chain, ordered RPC fingerprint, current delegation,
+Preparation binds the exact viewed and selected account, chain, ordered RPC fingerprint, current delegation,
 delegate-code observation, balance, pending/latest nonce equality, fees, canonical block, successful
-simulation, and short expiry. All authority and code evidence is reread immediately before native
-review and again before finalization.
+simulation, and short expiry. The configured endpoint must support the bounded state-override call
+that simulates the zero-value self-call with the account code cleared. Authority and code evidence
+is reread immediately before native review; after device-owner authentication, Wren again requires
+the exact selected signer/configuration, delegation, delegate-code hash, pending nonce, fee balance,
+and chain before signed bytes may enter the durable outbox.
 
 Rust must independently parse the type-4 RLP and authorization tuple, derive both signing digests,
 enforce low-S signatures and the complete profile, recover the selected authority, and return only
@@ -56,15 +62,15 @@ Receipt status and clearance status remain separate; a failed receipt can still 
 delegation. Until that read is available and sufficiently confirmed, the terminal copy is
 `clearance unverified`, never success.
 
-## Remaining implementation and enablement gates
+## Remaining enablement gates
 
-- Add a strict type-4 Rust analyzer/finalizer plus versioned C, JNI, and Swift bridges.
-- Add dedicated Android/iOS review, authentication, exact signing, lifecycle, and accessibility
-  tests without exposing a general authorization signer.
-- Add profile-specific preflight, outbox, broadcast, restart, receipt/reorg, and no-code clearance
-  state with exhaustive `n / n+1 / n+2` and exact-byte adversarial vectors.
-- Qualify the complete flow on supported physical devices and configured endpoints before any
-  revocation UI or capability can appear.
+- Build and run the iOS implementation with XCTest before considering iOS capability exposure.
+- Qualify the complete Android flow on supported physical devices and representative configured
+  endpoints, including state-override simulation, biometric/device-credential cancellation,
+  background/capture interruption, restart recovery, nonce contention, receipt reorg, and failed
+  receipt with independently cleared code.
+- Keep the distribution JS and native capability gates false until qualification evidence is
+  reviewed in a separate enablement change.
 - Keep WalletConnect EIP-7702 authorization requests, relayers, sponsorship, modules, and delegated
   sender execution unsupported.
 

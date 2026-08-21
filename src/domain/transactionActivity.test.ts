@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { keccak256, Transaction, Wallet } from "ethers";
+import {
+  hashAuthorization,
+  keccak256,
+  Transaction,
+  Wallet,
+  ZeroAddress,
+} from "ethers";
 
 import {
   createTransactionActivity,
@@ -58,6 +64,36 @@ contractCallTransaction.signature = signer.signingKey.sign(
 );
 const contractCallRaw = contractCallTransaction.serialized;
 const contractCallHash = keccak256(contractCallRaw);
+const revocationAuthorization = {
+  address: ZeroAddress,
+  chainId: 1n,
+  nonce: 8n,
+};
+const revocationTransaction = Transaction.from({
+  type: 4,
+  chainId: 1n,
+  nonce: 7,
+  to: signer.address,
+  value: 0n,
+  data: "0x",
+  gasLimit: 55_000n,
+  maxFeePerGas: 2_000_000_000n,
+  maxPriorityFeePerGas: 1_000_000_000n,
+  accessList: [],
+  authorizationList: [
+    {
+      ...revocationAuthorization,
+      signature: signer.signingKey.sign(
+        hashAuthorization(revocationAuthorization),
+      ),
+    },
+  ],
+});
+revocationTransaction.signature = signer.signingKey.sign(
+  revocationTransaction.unsignedHash,
+);
+const revocationRaw = revocationTransaction.serialized;
+const revocationHash = revocationTransaction.hash;
 const receiptBlockHash = `0x${"33".repeat(32)}`;
 const latestBlockHash = `0x${"44".repeat(32)}`;
 
@@ -184,6 +220,25 @@ describe("transaction activity domain", () => {
     assert.equal(activity.nonce, 8n);
     assert.equal(activity.transactionHash, contractCallHash);
     assert.equal(Reflect.ownKeys(activity).includes("data"), false);
+  });
+
+  test("projects a dedicated EIP-7702 self-revocation without authorization details", () => {
+    const activity = createTransactionActivity({
+      ...operation(),
+      profile: "eip7702-self-revocation-type4-v1",
+      rawTransaction: revocationRaw,
+      transactionHash: revocationHash,
+    });
+    assert.ok(activity);
+    assert.equal(activity.kind, "eip7702-revocation");
+    assert.equal(activity.from, signer.address);
+    assert.equal(activity.to, signer.address);
+    assert.equal(activity.valueBaseUnits, 0n);
+    assert.equal(activity.transactionHash, revocationHash);
+    assert.equal(
+      Reflect.ownKeys(activity).includes("authorizationList"),
+      false,
+    );
   });
 
   test("revalidates activity into a newly owned deeply frozen snapshot", () => {

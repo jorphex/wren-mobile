@@ -21,6 +21,7 @@ const MAX_ENDPOINTS = 5;
 const MAX_JSON_RPC_ID = Number.MAX_SAFE_INTEGER;
 const TRANSACTION_HASH = /^0x[0-9a-f]{64}$/;
 const TYPE_2_TRANSACTION = /^0x02(?:[0-9a-f]{2})+$/;
+const TYPE_4_TRANSACTION = /^0x04(?:[0-9a-f]{2})+$/;
 const SECP256K1_HALF_ORDER =
   0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 const REQUEST_HEADERS = Object.freeze({
@@ -252,7 +253,7 @@ function snapshotOptions(
 }
 
 function canonicalizeInput(input: ExactRawTransactionSubmissionInput): {
-  readonly rawTransaction: `0x02${string}`;
+  readonly rawTransaction: `0x02${string}` | `0x04${string}`;
   readonly expectedHash: `0x${string}`;
   readonly chainId: bigint;
 } {
@@ -299,7 +300,8 @@ function canonicalizeInput(input: ExactRawTransactionSubmissionInput): {
     typeof rawTransaction !== "string" ||
     rawTransaction.length < 6 ||
     rawTransaction.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
-    !TYPE_2_TRANSACTION.test(rawTransaction) ||
+    (!TYPE_2_TRANSACTION.test(rawTransaction) &&
+      !TYPE_4_TRANSACTION.test(rawTransaction)) ||
     typeof expectedHash !== "string" ||
     !TRANSACTION_HASH.test(expectedHash)
   ) {
@@ -313,7 +315,7 @@ function canonicalizeInput(input: ExactRawTransactionSubmissionInput): {
     localHash = keccak256(rawTransaction);
     const signature = transaction.signature;
     if (
-      transaction.type !== 2 ||
+      (transaction.type !== 2 && transaction.type !== 4) ||
       signature === null ||
       !transaction.isValid() ||
       BigInt(signature.r) === 0n ||
@@ -331,7 +333,7 @@ function canonicalizeInput(input: ExactRawTransactionSubmissionInput): {
   }
 
   return {
-    rawTransaction: rawTransaction as `0x02${string}`,
+    rawTransaction: rawTransaction as `0x02${string}` | `0x04${string}`,
     expectedHash: expectedHash as `0x${string}`,
     chainId: transaction.chainId,
   };

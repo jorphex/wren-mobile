@@ -102,6 +102,7 @@ function valueLabel(entry: ActivityTimelineEntry): string {
   if (entry.kind === "erc20-transfer") {
     return `${entry.token.amountBaseUnits.toString()} base units`;
   }
+  if (entry.kind === "eip7702-revocation") return "Zero-value self-call";
   const symbol = entry.chainId === "eip155:11155111" ? "sepETH" : "ETH";
   const exact = formatBaseUnits(entry.valueBaseUnits, 18);
   return `${exact} ${symbol}`;
@@ -110,11 +111,14 @@ function valueLabel(entry: ActivityTimelineEntry): string {
 function identityLabel(entry: ActivityTimelineEntry): string {
   if (entry.kind === "native-transfer") return "Native transfer";
   if (entry.kind === "erc20-transfer") return "Token transfer";
+  if (entry.kind === "eip7702-revocation") return "Delegation removal";
   return "Contract call";
 }
 
 function recipient(entry: ActivityTimelineEntry): string {
-  return entry.kind === "erc20-transfer" ? entry.token.recipient : entry.to;
+  if (entry.kind === "erc20-transfer") return entry.token.recipient;
+  if (entry.kind === "eip7702-revocation") return entry.authority;
+  return entry.to;
 }
 
 function timeLabel(milliseconds: number): string {

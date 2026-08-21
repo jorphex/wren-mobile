@@ -343,6 +343,7 @@ public class WrenVaultModule: Module {
   private static let seedAccountDerivationEnabled = false
   private static let personalSigningEnabled = false
   private static let eip712V4SigningEnabled = false
+  private static let eip7702RevocationSigningEnabled = false
   private static let nativeTransferSigningFlowsEnabled = false
   // Pre-enable blocker: configured-RPC observations remain advisory and are not
   // repeated by native code. Native independently derives the exact preflight
@@ -361,6 +362,7 @@ public class WrenVaultModule: Module {
   private var nativeTransferSigningFlow: IOSNativeTransferFlowController?
   private var erc20TransferSigningFlow: IOSErc20TransferFlowController?
   private var contractCallSigningFlow: IOSContractCallFlowController?
+  private var eip7702RevocationSigningFlow: IOSEip7702RevocationFlowController?
   private var seedChildDerivation: IOSSeedChildDerivationController?
   private let recoverableVaultIdsMonitor = NSLock()
   private var reconciliationEpoch = IOSReconciliationEpochState()
@@ -391,6 +393,7 @@ public class WrenVaultModule: Module {
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
       erc20TransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
+      eip7702RevocationSigningFlow?.interruptForSecurityFromModule()
       seedChildDerivation?.interruptForSecurityFromModule()
       enterBackgroundAndClearReconciliationCaches()
       clearDeleteAuthorizations()
@@ -408,6 +411,7 @@ public class WrenVaultModule: Module {
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
       erc20TransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
+      eip7702RevocationSigningFlow?.interruptForSecurityFromModule()
       seedChildDerivation?.interruptForSecurityFromModule()
       secretFlow = nil
       signingFlow = nil
@@ -415,6 +419,7 @@ public class WrenVaultModule: Module {
       nativeTransferSigningFlow = nil
       erc20TransferSigningFlow = nil
       contractCallSigningFlow = nil
+      eip7702RevocationSigningFlow = nil
       seedChildDerivation = nil
       enterBackgroundAndClearReconciliationCaches()
       clearDeleteAuthorizations()
@@ -434,7 +439,8 @@ public class WrenVaultModule: Module {
         "qualificationBuild": false,
         "canStoreSecrets": false,
         "canSign": false,
-        "canTransferErc20": false
+        "canTransferErc20": false,
+        "canRevokeEip7702": Self.eip7702RevocationSigningEnabled
       ] as [String : Any]
     }
 
@@ -445,6 +451,7 @@ public class WrenVaultModule: Module {
       nativeTransferSigningFlow?.interruptForSecurityFromModule()
       erc20TransferSigningFlow?.interruptForSecurityFromModule()
       contractCallSigningFlow?.interruptForSecurityFromModule()
+      eip7702RevocationSigningFlow?.interruptForSecurityFromModule()
       seedChildDerivation?.interruptForSecurityFromModule()
       beginExplicitLockAndClearReconciliationCaches()
       clearDeleteAuthorizations()
@@ -850,6 +857,48 @@ public class WrenVaultModule: Module {
       var mutableAnalysis = analysis; mutableAnalysis.clearBuffers()
       nativeTransferSigningFlow = flow
       flow.present(from: viewController)
+    }.runOnQueue(.main)
+
+    AsyncFunction("presentEip7702RevocationSigningFlowAsync") { (request: [String: Any], promise: Promise) in
+      guard Self.eip7702RevocationSigningEnabled else {
+        promise.reject("E_EIP7702_REVOCATION_UNAVAILABLE", "EIP-7702 revocation signing is unavailable in this build.")
+        return
+      }
+      guard let coordinator else { promise.reject("E_EIP7702_REVOCATION_UNAVAILABLE", "EIP-7702 revocation signing is unavailable."); return }
+      guard eip7702RevocationSigningFlow == nil, secretFlow == nil, signingFlow == nil,
+        eip712SigningFlow == nil, nativeTransferSigningFlow == nil,
+        erc20TransferSigningFlow == nil, contractCallSigningFlow == nil,
+        seedChildDerivation == nil else {
+        promise.reject("E_EIP7702_REVOCATION_BUSY", "A wallet security flow is already in progress."); return
+      }
+      guard var parsed = IOSEip7702RevocationRequestParser.parse(request) else {
+        promise.reject("E_EIP7702_REVOCATION_INVALID_REQUEST", "The revocation request is invalid."); return
+      }
+      guard let admission = signingAdmission(vaultId: parsed.signer.vaultId, accountType: parsed.signer.type, address: parsed.signer.address, derivationPath: parsed.signer.derivationPath),
+        let selectedAuthority = IOSSelectedChainAuthority(["chainId": parsed.chainId, "configFingerprint": parsed.configFingerprint]),
+        selectedAuthority == latestSelectedChainAuthority,
+        let analysis = IOSEip7702RevocationCoreBridge.analyze(template: parsed.template, authority: parsed.signer.addressBytes),
+        analysis.matches(parsed) else {
+        parsed.clearBuffers(); promise.reject("E_EIP7702_REVOCATION_UNAVAILABLE", "The selected signing account or network is unavailable."); return
+      }
+      guard let viewController = appContext?.utilities?.currentViewController() else {
+        parsed.clearBuffers(); var mutable = analysis; mutable.clearBuffers(); promise.reject("E_EIP7702_REVOCATION_UNAVAILABLE", "A native presentation context is unavailable."); return
+      }
+      let resultPreflightFingerprint = parsed.preflightFingerprint
+      let resultExpiresAtMs = parsed.evidenceExpiresAtMs
+      let flow = IOSEip7702RevocationFlowController(coordinator: coordinator, request: parsed, analysis: analysis, admissionValidation: { [weak self] candidate in
+        self?.signingAdmissionIsCurrent(admission) == true && self?.latestSelectedChainAuthority == selectedAuthority && candidate.signer.address.lowercased() == admission.signer.address
+      }) { [weak self] result in
+        self?.eip7702RevocationSigningFlow = nil
+        switch result {
+        case .signed(let identity, let raw, let hash, let signer): promise.resolve(["outcome": "signed", "phase": "signed-eip7702-revocation-evidence", "profile": "eip7702-self-revocation-type4-v1", "broadcastable": false, "operationId": identity, "identity": identity, "rawTransaction": raw, "transactionHash": hash, "preflightFingerprint": resultPreflightFingerprint, "recoveredSigner": signer, "evidenceExpiresAtMs": resultExpiresAtMs])
+        case .rejected(let identity): promise.resolve(["outcome": "rejected", "identity": identity])
+        case .expired(let identity): promise.resolve(["outcome": "expired", "identity": identity])
+        case .interrupted(let identity): promise.resolve(["outcome": "interrupted", "identity": identity])
+        case .failed(let code): promise.reject(code, "The EIP-7702 revocation signing flow did not complete.")
+        }
+      }
+      parsed.clearBuffers(); var mutable = analysis; mutable.clearBuffers(); eip7702RevocationSigningFlow = flow; flow.present(from: viewController)
     }.runOnQueue(.main)
 
     AsyncFunction("presentContractCallSigningFlowAsync") { (request: [String: Any], promise: Promise) in

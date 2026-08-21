@@ -2,6 +2,10 @@ import type {
   Erc20TransferSigningAuthorization as DomainErc20TransferSigningAuthorization,
   Erc20TransferSigningRequest as DomainErc20TransferSigningRequest,
 } from "../../../src/domain/erc20TransferExecution";
+import type {
+  Eip7702RevocationSigningAuthorization as DomainEip7702RevocationSigningAuthorization,
+  Eip7702RevocationSigningRequest as DomainEip7702RevocationSigningRequest,
+} from "../../../src/domain/eip7702Revocation";
 
 export interface WrenVaultStatus {
   readonly schemaVersion: 2;
@@ -14,6 +18,7 @@ export interface WrenVaultStatus {
   readonly canStoreSecrets: boolean;
   readonly canSign: boolean;
   readonly canTransferErc20: boolean;
+  readonly canRevokeEip7702: boolean;
 }
 
 export type WrenVaultSecretFlowRequest =
@@ -313,3 +318,8 @@ export type WrenVaultErc20TransferSigningRequest =
   DomainErc20TransferSigningRequest;
 export type WrenVaultErc20TransferSigningResult =
   DomainErc20TransferSigningAuthorization;
+
+export type WrenVaultEip7702RevocationSigningRequest =
+  DomainEip7702RevocationSigningRequest;
+export type WrenVaultEip7702RevocationSigningResult =
+  DomainEip7702RevocationSigningAuthorization;

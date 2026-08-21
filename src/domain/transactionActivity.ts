@@ -1,4 +1,10 @@
-import { getAddress, keccak256, Transaction, ZeroAddress } from "ethers";
+import {
+  getAddress,
+  keccak256,
+  Transaction,
+  verifyAuthorization,
+  ZeroAddress,
+} from "ethers";
 
 import { canonicalizeEip155ChainId } from "./chain";
 
@@ -47,6 +53,7 @@ const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
 const MAX_UINT256 = (1n << 256n) - 1n;
 const RAW_TYPE_2_TRANSACTION = /^0x02(?:[0-9a-f]{2})+$/;
+const RAW_TYPE_4_TRANSACTION = /^0x04(?:[0-9a-f]{2})+$/;
 const MAX_RAW_TRANSACTION_BYTES = 1_024;
 const MAX_NATIVE_TRANSFER_GAS_LIMIT = 12_500_000n;
 const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
@@ -54,6 +61,7 @@ const MAX_CONTRACT_CALL_DATA_BYTES = 768;
 const NATIVE_TRANSFER_PROFILE = "native-transfer-type2-v1";
 const CONTRACT_CALL_PROFILE = "single-contract-call-type2-v1";
 const ERC20_TRANSFER_PROFILE = "erc20-transfer-type2-v1";
+const EIP7702_REVOCATION_PROFILE = "eip7702-self-revocation-type4-v1";
 const ERC20_TRANSFER_DATA =
   /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}$/;
 const SECP256K1_HALF_ORDER =
@@ -117,7 +125,8 @@ export interface TransactionActivitySource {
   readonly profile:
     | typeof NATIVE_TRANSFER_PROFILE
     | typeof CONTRACT_CALL_PROFILE
-    | typeof ERC20_TRANSFER_PROFILE;
+    | typeof ERC20_TRANSFER_PROFILE
+    | typeof EIP7702_REVOCATION_PROFILE;
   readonly chainId: `eip155:${string}`;
   readonly signerAddress: string;
   readonly state: TransactionActivitySourceState;
@@ -129,7 +138,11 @@ export interface TransactionActivitySource {
 
 /** Public transaction detail rebuilt only from locally validated signed bytes. */
 export interface TransactionActivity {
-  readonly kind: "native-transfer" | "contract-call" | "erc20-transfer";
+  readonly kind:
+    | "native-transfer"
+    | "contract-call"
+    | "erc20-transfer"
+    | "eip7702-revocation";
   readonly operationId: `txop:${string}`;
   readonly chainId: `eip155:${string}`;
   readonly from: string;
@@ -543,7 +556,8 @@ function sourceSnapshot(candidate: unknown): TransactionActivitySource {
   if (
     record.profile !== NATIVE_TRANSFER_PROFILE &&
     record.profile !== CONTRACT_CALL_PROFILE &&
-    record.profile !== ERC20_TRANSFER_PROFILE
+    record.profile !== ERC20_TRANSFER_PROFILE &&
+    record.profile !== EIP7702_REVOCATION_PROFILE
   ) {
     fail(TRANSACTION_ACTIVITY_VALIDATION.InvalidOperation);
   }
@@ -611,6 +625,42 @@ function durableStatus(
   return "submitted";
 }
 
+function validSignedRevocation(
+  transaction: Transaction,
+  signerAddress: string,
+): boolean {
+  const authorization = transaction.authorizationList?.[0];
+  if (!authorization) return false;
+  let authority: string;
+  try {
+    authority = verifyAuthorization(
+      {
+        address: authorization.address,
+        chainId: authorization.chainId,
+        nonce: authorization.nonce,
+      },
+      authorization.signature,
+    );
+  } catch {
+    return false;
+  }
+  return (
+    transaction.to === signerAddress &&
+    transaction.value === 0n &&
+    transaction.data === "0x" &&
+    transaction.gasLimit >= 46_000n &&
+    transaction.accessList?.length === 0 &&
+    transaction.authorizationList?.length === 1 &&
+    authorization.address === ZeroAddress &&
+    authorization.chainId === transaction.chainId &&
+    authorization.nonce === BigInt(transaction.nonce) + 1n &&
+    BigInt(authorization.signature.r) !== 0n &&
+    BigInt(authorization.signature._s) !== 0n &&
+    BigInt(authorization.signature._s) <= SECP256K1_HALF_ORDER &&
+    authority === signerAddress
+  );
+}
+
 /**
  * Creates the public activity snapshot from one independently revalidated
  * profile-aware outbox row. No remote transaction detail is trusted or retained.
@@ -628,7 +678,11 @@ export function createTransactionActivity(
     source.rawTransaction.length < 6 ||
     source.rawTransaction.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
     source.rawTransaction.length % 2 !== 0 ||
-    !RAW_TYPE_2_TRANSACTION.test(source.rawTransaction)
+    !(
+      source.profile === EIP7702_REVOCATION_PROFILE
+        ? RAW_TYPE_4_TRANSACTION
+        : RAW_TYPE_2_TRANSACTION
+    ).test(source.rawTransaction)
   ) {
     fail(TRANSACTION_ACTIVITY_VALIDATION.InvalidOperation);
   }
@@ -652,7 +706,8 @@ export function createTransactionActivity(
   }
   if (
     !signatureValid ||
-    transaction.type !== 2 ||
+    transaction.type !==
+      (source.profile === EIP7702_REVOCATION_PROFILE ? 4 : 2) ||
     transaction.serialized !== source.rawTransaction ||
     !Number.isSafeInteger(transaction.nonce) ||
     transaction.nonce < 0 ||
@@ -680,7 +735,10 @@ export function createTransactionActivity(
     (source.profile === CONTRACT_CALL_PROFILE &&
       transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2) ||
     (source.profile === ERC20_TRANSFER_PROFILE &&
-      (transaction.value !== 0n || !ERC20_TRANSFER_DATA.test(transaction.data)))
+      (transaction.value !== 0n ||
+        !ERC20_TRANSFER_DATA.test(transaction.data))) ||
+    (source.profile === EIP7702_REVOCATION_PROFILE &&
+      !validSignedRevocation(transaction, source.signerAddress))
   ) {
     fail(TRANSACTION_ACTIVITY_VALIDATION.InvalidOperation);
   }
@@ -690,7 +748,9 @@ export function createTransactionActivity(
         ? "native-transfer"
         : source.profile === ERC20_TRANSFER_PROFILE
           ? "erc20-transfer"
-          : "contract-call",
+          : source.profile === EIP7702_REVOCATION_PROFILE
+            ? "eip7702-revocation"
+            : "contract-call",
     operationId: source.operationId,
     chainId: source.chainId,
     from: transaction.from,
@@ -742,7 +802,8 @@ function activitySnapshot(candidate: unknown): TransactionActivity {
   if (
     (record.kind !== "native-transfer" &&
       record.kind !== "contract-call" &&
-      record.kind !== "erc20-transfer") ||
+      record.kind !== "erc20-transfer" &&
+      record.kind !== "eip7702-revocation") ||
     typeof record.operationId !== "string" ||
     !OPERATION_ID.test(record.operationId)
   ) {

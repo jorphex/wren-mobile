@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { keccak256, Transaction, Wallet } from "ethers";
+import {
+  hashAuthorization,
+  keccak256,
+  Transaction,
+  Wallet,
+  ZeroAddress,
+} from "ethers";
 
 import type { RpcEndpoint, RpcTransport } from "../../ports/rpc";
 import {
@@ -29,6 +35,37 @@ function signedType2(chainId = 1) {
     maxPriorityFeePerGas: 1_000_000_000n,
     data: "0x",
     accessList: [],
+  });
+  transaction.signature = signer.signingKey.sign(transaction.unsignedHash);
+  return Object.freeze({
+    rawTransaction: transaction.serialized,
+    expectedHash: keccak256(transaction.serialized),
+  });
+}
+
+function signedType4() {
+  const authorization = {
+    address: ZeroAddress,
+    chainId: 1n,
+    nonce: 8n,
+  };
+  const transaction = Transaction.from({
+    type: 4,
+    chainId: 1n,
+    nonce: 7,
+    to: signer.address,
+    value: 0n,
+    data: "0x",
+    gasLimit: 55_000n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    accessList: [],
+    authorizationList: [
+      {
+        ...authorization,
+        signature: signer.signingKey.sign(hashAuthorization(authorization)),
+      },
+    ],
   });
   transaction.signature = signer.signingKey.sign(transaction.unsignedHash);
   return Object.freeze({
@@ -144,6 +181,20 @@ test("submits one exact canonical transaction after live chain verification", as
   assert.equal(transport.calls[1]?.init.credentials, "omit");
   assert.equal(transport.calls[1]?.init.redirect, "error");
   assert.ok(transport.calls[1]?.init.signal instanceof AbortSignal);
+});
+
+test("submits an already-admitted canonical type-4 transaction as exact bytes", async () => {
+  const revocation = signedType4();
+  const transport = new FakeTransport([
+    (_url, init) => reply(init, "0x1"),
+    (_url, init) => reply(init, revocation.expectedHash),
+  ]);
+  const result = await adapter(transport).submitExact(revocation);
+  assert.equal(result.transactionHash, revocation.expectedHash);
+  const body = JSON.parse(String(transport.calls[1]?.init.body)) as {
+    readonly params: readonly string[];
+  };
+  assert.deepEqual(body.params, [revocation.rawTransaction]);
 });
 
 test("fingerprints and submits from one descriptor-safe owned endpoint snapshot", async () => {

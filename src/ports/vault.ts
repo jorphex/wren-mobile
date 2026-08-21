@@ -13,6 +13,10 @@ import type {
   Erc20TransferSigningAuthorization,
   Erc20TransferSigningRequest,
 } from "../domain/erc20TransferExecution";
+import type {
+  Eip7702RevocationSigningAuthorization,
+  Eip7702RevocationSigningRequest,
+} from "../domain/eip7702Revocation";
 
 export interface VaultStatus {
   readonly schemaVersion: 2;
@@ -25,6 +29,7 @@ export interface VaultStatus {
   readonly canStoreSecrets: boolean;
   readonly canSign: boolean;
   readonly canTransferErc20: boolean;
+  readonly canRevokeEip7702: boolean;
 }
 
 export interface VaultPort {
@@ -172,4 +177,11 @@ export interface Erc20TransferSigningFlowPort {
   erc20Transfer(
     request: Erc20TransferSigningRequest,
   ): Promise<Erc20TransferSigningAuthorization>;
+}
+
+/** Exact type-4 selected-account self-revocation signer. */
+export interface Eip7702RevocationSigningFlowPort {
+  eip7702Revocation(
+    request: Eip7702RevocationSigningRequest,
+  ): Promise<Eip7702RevocationSigningAuthorization>;
 }

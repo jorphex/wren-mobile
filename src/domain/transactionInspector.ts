@@ -1,4 +1,10 @@
-import { getAddress, keccak256, Transaction, ZeroAddress } from "ethers";
+import {
+  getAddress,
+  keccak256,
+  Transaction,
+  verifyAuthorization,
+  ZeroAddress,
+} from "ethers";
 
 import { canonicalizeEip155ChainId } from "./chain";
 
@@ -17,6 +23,7 @@ const SOURCE_KEYS = Object.freeze([
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
 const TYPE_2_TRANSACTION = /^0x02(?:[0-9a-f]{2})+$/;
+const TYPE_4_TRANSACTION = /^0x04(?:[0-9a-f]{2})+$/;
 const ERC20_TRANSFER_DATA =
   /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}$/;
 const MAX_RAW_TRANSACTION_BYTES = 1_024;
@@ -27,12 +34,13 @@ const HALF_ORDER =
   0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 
 export type TransactionInspectorKind =
-  "native-transfer" | "contract-call" | "erc20-transfer";
+  "native-transfer" | "contract-call" | "erc20-transfer" | "eip7702-revocation";
 
 export type TransactionInspectorProfile =
   | "native-transfer-type2-v1"
   | "single-contract-call-type2-v1"
-  | "erc20-transfer-type2-v1";
+  | "erc20-transfer-type2-v1"
+  | "eip7702-self-revocation-type4-v1";
 
 /** The minimal, already reread SQLite operation surface accepted by the inspector. */
 export interface TransactionInspectorSource {
@@ -40,7 +48,7 @@ export interface TransactionInspectorSource {
   readonly profile: TransactionInspectorProfile;
   readonly chainId: `eip155:${string}`;
   readonly signerAddress: string;
-  readonly unsignedTransaction: `0x02${string}`;
+  readonly unsignedTransaction: `0x02${string}` | `0x04${string}`;
   readonly state:
     | "reviewing"
     | "interrupted"
@@ -48,7 +56,7 @@ export interface TransactionInspectorSource {
     | "submitting"
     | "submission-uncertain"
     | "submitted";
-  readonly rawTransaction: `0x02${string}` | null;
+  readonly rawTransaction: `0x02${string}` | `0x04${string}` | null;
   readonly hash: `0x${string}` | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -152,7 +160,9 @@ function kindFor(
     ? "native-transfer"
     : profile === "erc20-transfer-type2-v1"
       ? "erc20-transfer"
-      : "contract-call";
+      : profile === "eip7702-self-revocation-type4-v1"
+        ? "eip7702-revocation"
+        : "contract-call";
 }
 
 function sourceSnapshot(candidate: unknown): TransactionInspectorSource {
@@ -162,9 +172,14 @@ function sourceSnapshot(candidate: unknown): TransactionInspectorSource {
     !OPERATION_ID.test(source.operationId) ||
     (source.profile !== "native-transfer-type2-v1" &&
       source.profile !== "single-contract-call-type2-v1" &&
-      source.profile !== "erc20-transfer-type2-v1") ||
+      source.profile !== "erc20-transfer-type2-v1" &&
+      source.profile !== "eip7702-self-revocation-type4-v1") ||
     typeof source.unsignedTransaction !== "string" ||
-    !TYPE_2_TRANSACTION.test(source.unsignedTransaction) ||
+    !(
+      source.profile === "eip7702-self-revocation-type4-v1"
+        ? TYPE_4_TRANSACTION
+        : TYPE_2_TRANSACTION
+    ).test(source.unsignedTransaction) ||
     source.unsignedTransaction.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
     source.unsignedTransaction.length < 6 ||
     source.unsignedTransaction.length % 2 !== 0 ||
@@ -194,7 +209,11 @@ function sourceSnapshot(candidate: unknown): TransactionInspectorSource {
     unsigned !== (source.rawTransaction === null && source.hash === null) ||
     (!unsigned &&
       (typeof source.rawTransaction !== "string" ||
-        !TYPE_2_TRANSACTION.test(source.rawTransaction) ||
+        !(
+          source.profile === "eip7702-self-revocation-type4-v1"
+            ? TYPE_4_TRANSACTION
+            : TYPE_2_TRANSACTION
+        ).test(source.rawTransaction) ||
         source.rawTransaction.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
         source.rawTransaction.length < 6 ||
         source.rawTransaction.length % 2 !== 0 ||
@@ -208,13 +227,57 @@ function sourceSnapshot(candidate: unknown): TransactionInspectorSource {
     profile: source.profile as TransactionInspectorProfile,
     chainId,
     signerAddress,
-    unsignedTransaction: source.unsignedTransaction as `0x02${string}`,
+    unsignedTransaction: source.unsignedTransaction as
+      `0x02${string}` | `0x04${string}`,
     state: source.state as TransactionInspectorSource["state"],
-    rawTransaction: source.rawTransaction as `0x02${string}` | null,
+    rawTransaction: source.rawTransaction as
+      `0x02${string}` | `0x04${string}` | null,
     hash: source.hash as `0x${string}` | null,
     createdAt,
     updatedAt,
   });
+}
+
+function signedRevocationMatchesTemplate(
+  transaction: Transaction,
+  template: Transaction,
+  signerAddress: string,
+): boolean {
+  const authorization = transaction.authorizationList?.[0];
+  const expected = template.authorizationList?.[0];
+  if (!authorization || !expected) return false;
+  let authority: string;
+  try {
+    authority = verifyAuthorization(
+      {
+        address: authorization.address,
+        chainId: authorization.chainId,
+        nonce: authorization.nonce,
+      },
+      authorization.signature,
+    );
+  } catch {
+    return false;
+  }
+  return (
+    transaction.chainId === template.chainId &&
+    transaction.nonce === template.nonce &&
+    transaction.to === template.to &&
+    transaction.value === template.value &&
+    transaction.data === template.data &&
+    transaction.gasLimit === template.gasLimit &&
+    transaction.maxFeePerGas === template.maxFeePerGas &&
+    transaction.maxPriorityFeePerGas === template.maxPriorityFeePerGas &&
+    transaction.accessList?.length === 0 &&
+    transaction.authorizationList?.length === 1 &&
+    authorization.address === ZeroAddress &&
+    authorization.chainId === expected.chainId &&
+    authorization.nonce === expected.nonce &&
+    BigInt(authorization.signature.r) !== 0n &&
+    BigInt(authorization.signature._s) !== 0n &&
+    BigInt(authorization.signature._s) <= HALF_ORDER &&
+    authority === signerAddress
+  );
 }
 
 function validateTransaction(source: TransactionInspectorSource): {
@@ -243,7 +306,8 @@ function validateTransaction(source: TransactionInspectorSource): {
     fail();
   }
   if (
-    transaction.type !== 2 ||
+    transaction.type !==
+      (source.profile === "eip7702-self-revocation-type4-v1" ? 4 : 2) ||
     transaction.to === null ||
     transaction.to === ZeroAddress ||
     transaction.chainId.toString() !== source.chainId.slice(7) ||
@@ -264,7 +328,13 @@ function validateTransaction(source: TransactionInspectorSource): {
     (signed &&
       (!signatureValid ||
         transaction.serialized !== source.rawTransaction ||
-        transaction.unsignedSerialized !== source.unsignedTransaction ||
+        (source.profile === "eip7702-self-revocation-type4-v1"
+          ? !signedRevocationMatchesTemplate(
+              transaction,
+              Transaction.from(source.unsignedTransaction),
+              source.signerAddress,
+            )
+          : transaction.unsignedSerialized !== source.unsignedTransaction) ||
         transaction.from !== source.signerAddress ||
         transaction.hash !== source.hash ||
         keccak256(source.rawTransaction as string) !== source.hash))
@@ -301,7 +371,11 @@ export function inspectTransactionOperation(
       calldataByteCount <= 768) ||
     (source.profile === "erc20-transfer-type2-v1" &&
       transaction.value === 0n &&
-      ERC20_TRANSFER_DATA.test(data));
+      ERC20_TRANSFER_DATA.test(data)) ||
+    (source.profile === "eip7702-self-revocation-type4-v1" &&
+      transaction.value === 0n &&
+      data === "0x" &&
+      transaction.to === source.signerAddress);
   const maxFeeReserveBaseUnits = transaction.gasLimit * maxFeePerGas;
   if (!profileValid || maxFeeReserveBaseUnits > MAX_UINT256) fail();
 

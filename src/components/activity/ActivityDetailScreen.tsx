@@ -5,6 +5,7 @@ import type {
   ActivityDetail,
   ActivityDetailSnapshot,
 } from "../../application/activityDetail";
+import type { Eip7702ClearanceViewState } from "../../application/useEip7702Clearance";
 import {
   wrenColors,
   wrenFonts,
@@ -18,6 +19,7 @@ import { WrenStateView } from "../WrenStateView";
 export function ActivityDetailScreen({
   copyFeedback,
   copyFailure,
+  eip7702Clearance,
   onBack,
   onCopy,
   onRefresh,
@@ -26,6 +28,7 @@ export function ActivityDetailScreen({
 }: Readonly<{
   copyFeedback?: "From" | "To" | "Transaction hash" | undefined;
   copyFailure?: string | undefined;
+  eip7702Clearance: Eip7702ClearanceViewState;
   onBack: () => void;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   onRefresh: () => void;
@@ -49,6 +52,7 @@ export function ActivityDetailScreen({
             copyFeedback={copyFeedback}
             copyFailure={copyFailure}
             detail={snapshot.detail}
+            eip7702Clearance={eip7702Clearance}
             onCopy={onCopy}
             refreshedAtMs={snapshot.refreshedAtMs}
           />
@@ -126,12 +130,14 @@ function DetailContent({
   copyFeedback,
   copyFailure,
   detail,
+  eip7702Clearance,
   onCopy,
   refreshedAtMs,
 }: Readonly<{
   copyFeedback?: "From" | "To" | "Transaction hash" | undefined;
   copyFailure?: string | undefined;
   detail: ActivityDetail;
+  eip7702Clearance: Eip7702ClearanceViewState;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   refreshedAtMs: number | null;
 }>) {
@@ -183,6 +189,41 @@ function DetailContent({
           </>
         ) : null}
       </DetailSection>
+
+      {local.kind === "eip7702-revocation" ? (
+        <DetailSection title="Delegation clearance">
+          {eip7702Clearance.phase === "ready" ? (
+            <>
+              <Fact
+                label="Receipt"
+                value={
+                  eip7702Clearance.evidence.receipt === "successful"
+                    ? "Successful"
+                    : "Failed"
+                }
+              />
+              <Fact
+                label="Delegation"
+                value={
+                  eip7702Clearance.evidence.clearance === "cleared"
+                    ? "Cleared at receipt block"
+                    : "Code remains at receipt block"
+                }
+              />
+              <Text style={styles.evidenceNote}>
+                Receipt outcome and account-code clearance are checked
+                separately on the configured network.
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.evidenceNote}>
+              {eip7702Clearance.phase === "loading"
+                ? "Checking receipt and account code at the same canonical block…"
+                : "Clearance unverified. No current canonical empty-code proof is shown."}
+            </Text>
+          )}
+        </DetailSection>
+      ) : null}
 
       <DetailSection title="Configured-network evidence">
         <Fact label="Network" value={detail.chain.name} />
@@ -341,6 +382,7 @@ function CopyFact({
 function kindLabel(kind: ActivityDetail["local"]["kind"]): string {
   if (kind === "native-transfer") return "Native transfer";
   if (kind === "erc20-transfer") return "Token transfer";
+  if (kind === "eip7702-revocation") return "Delegation removal";
   return "Contract call";
 }
 

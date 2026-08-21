@@ -15,6 +15,7 @@ internal object AndroidBuildCapabilities {
   const val DISTRIBUTION_NATIVE_TRANSFER_SIGNING_ENABLED = false
   const val DISTRIBUTION_CONTRACT_CALL_SIGNING_ENABLED = false
   const val DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED = false
+  const val DISTRIBUTION_EIP7702_REVOCATION_SIGNING_ENABLED = false
 
   val qualificationBuild: Boolean = BuildConfig.WREN_QUALIFICATION_BUILD
   val secretFlowsEnabled: Boolean = DISTRIBUTION_SECRET_FLOWS_ENABLED || qualificationBuild
@@ -28,4 +29,6 @@ internal object AndroidBuildCapabilities {
 
   val erc20TransferSigningEnabled: Boolean =
     DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED || qualificationBuild
+  val eip7702RevocationSigningEnabled: Boolean =
+    DISTRIBUTION_EIP7702_REVOCATION_SIGNING_ENABLED || qualificationBuild
 }

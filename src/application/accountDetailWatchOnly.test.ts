@@ -66,6 +66,18 @@ test("account detail renders only first-hop configured-RPC EIP-7702 awareness", 
   assert.match(detail, /Configured RPC · eth_getCode/u);
   assert.match(
     detail,
+    /<Eip7702RevocationAction\s+accountId=\{account\.id\}\s+address=\{account\.address\}/u,
+  );
+  assert.match(
+    detail,
+    /executeAndSubmitEip7702Revocation\(\s+database,\s+\{\s+accountId,\s+address,/u,
+  );
+  assert.match(
+    detail,
+    /if \(!active\.current\) execution\.current\?\.abort\(\)/u,
+  );
+  assert.match(
+    detail,
     /label=\{copied \? "Delegate address copied" : "Copy first delegate"\}/u,
   );
   assert.match(detail, /Clipboard\.setStringAsync\(observation\.delegate\)/u);

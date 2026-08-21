@@ -72,6 +72,11 @@ export interface Erc20TransferActivityTimelineEntry extends ActivityTimelineEntr
   }>;
 }
 
+export interface Eip7702RevocationActivityTimelineEntry extends ActivityTimelineEntryBase {
+  readonly kind: "eip7702-revocation";
+  readonly authority: string;
+}
+
 /**
  * Token rows deliberately omit generic `to` and `valueBaseUnits`: their
  * transaction destination is a token contract and their native value is zero.
@@ -79,7 +84,8 @@ export interface Erc20TransferActivityTimelineEntry extends ActivityTimelineEntr
 export type ActivityTimelineEntry =
   | NativeTransferActivityTimelineEntry
   | ContractCallActivityTimelineEntry
-  | Erc20TransferActivityTimelineEntry;
+  | Erc20TransferActivityTimelineEntry
+  | Eip7702RevocationActivityTimelineEntry;
 
 export type ActivityTimelinePhase =
   "loading" | "ready" | "stale" | "error" | "private";
@@ -265,6 +271,13 @@ function interruptedEntry(
       token: unsignedErc20Facts(operation, transaction),
     });
   }
+  if (operation.profile === "eip7702-self-revocation-type4-v1") {
+    return Object.freeze({
+      ...base,
+      kind: "eip7702-revocation",
+      authority: operation.signerAddress,
+    });
+  }
   return Object.freeze({
     ...base,
     kind:
@@ -354,7 +367,9 @@ function transactionEntry(
       ? "native-transfer"
       : operation.profile === "erc20-transfer-type2-v1"
         ? "erc20-transfer"
-        : "contract-call";
+        : operation.profile === "eip7702-self-revocation-type4-v1"
+          ? "eip7702-revocation"
+          : "contract-call";
   if (activity.kind !== expectedKind) {
     throw new Error("Activity kind no longer matches its local review");
   }
@@ -378,6 +393,13 @@ function transactionEntry(
       ...base,
       kind: "erc20-transfer",
       token: signedErc20Facts(operation, activity),
+    });
+  }
+  if (activity.kind === "eip7702-revocation") {
+    return Object.freeze({
+      ...base,
+      kind: "eip7702-revocation",
+      authority: activity.from,
     });
   }
   return Object.freeze({

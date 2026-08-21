@@ -24,7 +24,7 @@ export interface ExactRawTransactionSubmissionPort {
   getConfigFingerprint(): `0x${string}`;
   /** Abort in-flight verification or submission without exposing endpoint data. */
   cancelPending(): void;
-  /** Submit exactly one canonical signed type-2 transaction. */
+  /** Submit exactly one canonical signed type-2 or admitted type-4 transaction. */
   submitExact(
     input: ExactRawTransactionSubmissionInput,
   ): Promise<ExactRawTransactionSubmissionResult>;

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { keccak256, Transaction, Wallet } from "ethers";
+import {
+  hashAuthorization,
+  keccak256,
+  Transaction,
+  Wallet,
+  ZeroAddress,
+} from "ethers";
 
 import {
   inspectTransactionOperation,
@@ -13,6 +19,42 @@ const signer = new Wallet(
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
 );
 const target = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+
+function revocationSource(): TransactionInspectorSource {
+  const authorization = { address: ZeroAddress, chainId: 1n, nonce: 8n };
+  const transaction = Transaction.from({
+    type: 4,
+    chainId: 1n,
+    nonce: 7,
+    to: signer.address,
+    value: 0n,
+    data: "0x",
+    gasLimit: 55_000n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    accessList: [],
+    authorizationList: [
+      {
+        ...authorization,
+        signature: signer.signingKey.sign(hashAuthorization(authorization)),
+      },
+    ],
+  });
+  const unsignedTransaction = transaction.unsignedSerialized as `0x04${string}`;
+  transaction.signature = signer.signingKey.sign(transaction.unsignedHash);
+  return Object.freeze({
+    operationId: `txop:${"34".repeat(16)}`,
+    profile: "eip7702-self-revocation-type4-v1",
+    chainId: "eip155:1",
+    signerAddress: signer.address,
+    unsignedTransaction,
+    state: "submitted",
+    rawTransaction: transaction.serialized as `0x04${string}`,
+    hash: transaction.hash as `0x${string}`,
+    createdAt: 100,
+    updatedAt: 101,
+  });
+}
 
 function source(
   profile: TransactionInspectorSource["profile"],
@@ -121,6 +163,18 @@ describe("transaction inspector", () => {
     });
     assert.equal(erc20.nativeValueBaseUnits, 0n);
     assert.equal(erc20.calldataSelector, "0xa9059cbb");
+  });
+
+  test("projects dedicated self-revocation facts without exposing authorization bytes", () => {
+    const revocation = inspectTransactionOperation(revocationSource());
+    assert.equal(revocation.kind, "eip7702-revocation");
+    assert.equal(revocation.from, signer.address);
+    assert.equal(revocation.to, signer.address);
+    assert.equal(revocation.nativeValueBaseUnits, 0n);
+    assert.equal(revocation.nonce, 7n);
+    assert.equal(revocation.calldataByteCount, 0);
+    assert.equal("authorizationList" in revocation, false);
+    assert.equal("rawTransaction" in revocation, false);
   });
 
   test("enforces reviewed-profile and fee arithmetic bounds", () => {

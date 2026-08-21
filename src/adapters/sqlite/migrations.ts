@@ -27,7 +27,7 @@ import {
 } from "./customErc20Definitions";
 import { revalidateProductState } from "../../domain/productState";
 
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 18;
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 19;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -138,6 +138,12 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       await validatePreErc20TransactionOperationPersistence(transaction);
       await rejectTransactionOperationMigrationArtifact(transaction);
       await transaction.execAsync(MIGRATE_TRANSACTION_OPERATIONS_TO_V14);
+    }
+
+    if (currentVersion >= 14 && currentVersion < 19) {
+      await validatePreEip7702TransactionOperationPersistence(transaction);
+      await rejectTransactionOperationMigrationArtifact(transaction);
+      await transaction.execAsync(MIGRATE_TRANSACTION_OPERATIONS_TO_V19);
     }
 
     await rejectTransactionOperationMigrationArtifact(transaction);
@@ -623,7 +629,8 @@ const CREATE_TRANSACTION_OPERATION_SCHEMA = `
       profile IN (
         'native-transfer-type2-v1',
         'single-contract-call-type2-v1',
-        'erc20-transfer-type2-v1'
+        'erc20-transfer-type2-v1',
+        'eip7702-self-revocation-type4-v1'
       )
     ),
     chain_id TEXT NOT NULL,
@@ -652,7 +659,7 @@ const CREATE_TRANSACTION_OPERATION_SCHEMA = `
       length(unsigned_transaction) >= 6 AND
       length(unsigned_transaction) <= ${MAX_RAW_TRANSACTION_BYTES * 2 + 2} AND
       length(unsigned_transaction) % 2 = 0 AND
-      substr(unsigned_transaction, 1, 4) = '0x02' AND
+      substr(unsigned_transaction, 1, 4) IN ('0x02', '0x04') AND
       substr(unsigned_transaction, 5) NOT GLOB '*[^0-9a-f]*'
     ),
     state TEXT NOT NULL CHECK (
@@ -675,7 +682,7 @@ const CREATE_TRANSACTION_OPERATION_SCHEMA = `
         length(raw_transaction) >= 6 AND
         length(raw_transaction) <= ${MAX_RAW_TRANSACTION_BYTES * 2 + 2} AND
         length(raw_transaction) % 2 = 0 AND
-        substr(raw_transaction, 1, 4) = '0x02' AND
+        substr(raw_transaction, 1, 4) IN ('0x02', '0x04') AND
         substr(raw_transaction, 5) NOT GLOB '*[^0-9a-f]*' AND
         hash IS NOT NULL AND
         length(hash) = 66 AND
@@ -717,11 +724,36 @@ const MIGRATE_TRANSACTION_OPERATIONS_TO_V14 = `
   DROP TABLE transaction_operations_v13;
 `;
 
+/** Adds the exact type-4 self-revocation profile without revising prior rows. */
+const MIGRATE_TRANSACTION_OPERATIONS_TO_V19 = `
+  ${CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
+    "CREATE TABLE transaction_operations",
+    "CREATE TABLE transaction_operations_v19",
+  )}
+  INSERT INTO transaction_operations_v19 (
+    operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+    signer_id, signer_address, unsigned_transaction, state,
+    raw_transaction, hash, created_at, updated_at
+  )
+  SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+         signer_id, signer_address, unsigned_transaction, state,
+         raw_transaction, hash, created_at, updated_at
+  FROM transaction_operations;
+  DROP TABLE transaction_operations;
+  ALTER TABLE transaction_operations_v19 RENAME TO transaction_operations;
+`;
+
 const CREATE_PRE_ERC20_TRANSACTION_OPERATION_SCHEMA =
   CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
     ",\n        'erc20-transfer-type2-v1'",
     "",
   );
+
+const CREATE_PRE_EIP7702_TRANSACTION_OPERATION_SCHEMA =
+  CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
+    ",\n        'eip7702-self-revocation-type4-v1'",
+    "",
+  ).replaceAll("IN ('0x02', '0x04')", "= '0x02'");
 
 const CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA = `
   CREATE TABLE custom_erc20_definitions (
@@ -1311,7 +1343,8 @@ async function rejectTransactionOperationMigrationArtifact(
        SELECT name FROM sqlite_temp_master
      )
      WHERE name COLLATE NOCASE IN (
-       'transaction_operations_v8', 'transaction_operations_v13'
+       'transaction_operations_v8', 'transaction_operations_v13',
+       'transaction_operations_v18', 'transaction_operations_v19'
      )
      LIMIT 1`,
   );
@@ -1552,7 +1585,16 @@ async function validateTransactionOperationPersistence(
   }
 
   const sql = await tableSql(database, "transaction_operations");
-  if (sql !== normalizeOwnedTableSql(CREATE_TRANSACTION_OPERATION_SCHEMA)) {
+  if (
+    sql !== normalizeOwnedTableSql(CREATE_TRANSACTION_OPERATION_SCHEMA) &&
+    sql !==
+      normalizeOwnedTableSql(
+        CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
+          "CREATE TABLE transaction_operations",
+          'CREATE TABLE "transaction_operations"',
+        ),
+      )
+  ) {
     throw new Error(
       "Public transaction operation constraints are missing or corrupt",
     );
@@ -1629,6 +1671,8 @@ async function validatePreErc20TransactionOperationPersistence(
   if (
     storedSql !==
       normalizeOwnedTableSql(CREATE_PRE_ERC20_TRANSACTION_OPERATION_SCHEMA) &&
+    storedSql !==
+      normalizeOwnedTableSql(CREATE_PRE_EIP7702_TRANSACTION_OPERATION_SCHEMA) &&
     // Some development fixtures already carry the widened table while their
     // user_version models an older adjacent schema. It remains safe to rebuild
     // that exact owned schema, while arbitrary variants still fail closed.
@@ -1650,6 +1694,13 @@ async function validatePreErc20TransactionOperationPersistence(
     throw new Error("Historical transaction operation capacity is corrupt");
   }
   for (const row of rows) revalidateTransactionOperation(row);
+}
+
+/** Strictly admits the v14-v18 type-2-only outbox before adding type 4. */
+async function validatePreEip7702TransactionOperationPersistence(
+  database: SQLiteDatabase,
+) {
+  await validatePreErc20TransactionOperationPersistence(database);
 }
 
 async function rejectPreexistingCustomErc20Definitions(

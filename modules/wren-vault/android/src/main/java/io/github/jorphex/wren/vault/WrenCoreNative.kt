@@ -37,6 +37,36 @@ internal object WrenCoreNative {
     analysisOut: ByteBuffer,
   ): Int
 
+  /** Strictly analyzes one type-4 self-revocation template and selected authority. */
+  external fun analyzeEip7702Revoke(
+    template: ByteBuffer,
+    templateLength: Int,
+    authority: ByteBuffer,
+    analysisOut: ByteBuffer,
+  ): Int
+
+  /** High 32 bits are status; low 32 bits are the signed type-4 length. */
+  external fun finalizeEip7702Revoke(
+    template: ByteBuffer,
+    templateLength: Int,
+    authority: ByteBuffer,
+    authorizationSignature: ByteBuffer,
+    outerSignature: ByteBuffer,
+    rawTransactionOut: ByteBuffer,
+    transactionHashOut: ByteBuffer,
+    recoveredSignerOut: ByteBuffer,
+    recoveredAuthorizationOut: ByteBuffer,
+  ): Long
+
+  /** Computes the outer type-4 digest after replacing the one authorization signature. */
+  external fun eip7702RevokeOuterDigest(
+    template: ByteBuffer,
+    templateLength: Int,
+    authority: ByteBuffer,
+    authorizationSignature: ByteBuffer,
+    digestOut: ByteBuffer,
+  ): Int
+
   /** High 32 bits are status; low 32 bits are the canonical signed transaction length. */
   external fun finalizeNativeTransfer(
     unsignedTransaction: ByteBuffer,

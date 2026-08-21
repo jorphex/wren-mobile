@@ -1,5 +1,11 @@
 import type { SQLiteDatabase } from "expo-sqlite";
-import { getAddress, keccak256, Transaction, ZeroAddress } from "ethers";
+import {
+  getAddress,
+  keccak256,
+  Transaction,
+  verifyAuthorization,
+  ZeroAddress,
+} from "ethers";
 
 import { canonicalizeEip155ChainId } from "../../domain/chain";
 
@@ -11,13 +17,19 @@ export const CONTRACT_CALL_TRANSACTION_PROFILE =
   "single-contract-call-type2-v1" as const;
 export const ERC20_TRANSFER_TRANSACTION_PROFILE =
   "erc20-transfer-type2-v1" as const;
+export const EIP7702_REVOCATION_TRANSACTION_PROFILE =
+  "eip7702-self-revocation-type4-v1" as const;
 /** New reviews trim the oldest safe terminal rows toward this bounded total. */
 export const TRANSACTION_OPERATION_RETENTION_TARGET = 900;
 
 export type TransactionOperationProfile =
   | typeof NATIVE_TRANSFER_TRANSACTION_PROFILE
   | typeof CONTRACT_CALL_TRANSACTION_PROFILE
-  | typeof ERC20_TRANSFER_TRANSACTION_PROFILE;
+  | typeof ERC20_TRANSFER_TRANSACTION_PROFILE
+  | typeof EIP7702_REVOCATION_TRANSACTION_PROFILE;
+
+export type UnsignedTransactionPayload = `0x02${string}` | `0x04${string}`;
+export type SignedTransactionPayload = `0x02${string}` | `0x04${string}`;
 
 export type TransactionOperationState =
   | "reviewing"
@@ -35,9 +47,9 @@ export interface TransactionOperation {
   readonly preflightFingerprint: `0x${string}`;
   readonly signerId: `local:${string}:${string}`;
   readonly signerAddress: string;
-  readonly unsignedTransaction: `0x02${string}`;
+  readonly unsignedTransaction: UnsignedTransactionPayload;
   readonly state: TransactionOperationState;
-  readonly rawTransaction: `0x02${string}` | null;
+  readonly rawTransaction: SignedTransactionPayload | null;
   readonly hash: `0x${string}` | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -94,6 +106,7 @@ const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const FINGERPRINT = /^0x[0-9a-f]{64}$/;
 const SIGNER_ID = /^local:([0-9a-f]{32}):(0x[0-9a-f]{40})$/;
 const TYPE_2_TRANSACTION = /^0x02(?:[0-9a-f]{2})+$/;
+const TYPE_4_TRANSACTION = /^0x04(?:[0-9a-f]{2})+$/;
 const SECP256K1_HALF_ORDER =
   0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 const MAX_NATIVE_TRANSFER_GAS_LIMIT = 12_500_000n;
@@ -176,7 +189,8 @@ function canonicalizeProfile(value: unknown): TransactionOperationProfile {
   if (
     value !== NATIVE_TRANSFER_TRANSACTION_PROFILE &&
     value !== CONTRACT_CALL_TRANSACTION_PROFILE &&
-    value !== ERC20_TRANSFER_TRANSACTION_PROFILE
+    value !== ERC20_TRANSFER_TRANSACTION_PROFILE &&
+    value !== EIP7702_REVOCATION_TRANSACTION_PROFILE
   ) {
     invalid("profile");
   }
@@ -202,13 +216,18 @@ function canonicalizeUnsignedTransaction(
   candidate: unknown,
   chainId: `eip155:${string}`,
   profile: TransactionOperationProfile,
-): `0x02${string}` {
+  signerAddress: string,
+): UnsignedTransactionPayload {
+  const expectedType =
+    profile === EIP7702_REVOCATION_TRANSACTION_PROFILE ? 4 : 2;
+  const expectedPattern =
+    expectedType === 4 ? TYPE_4_TRANSACTION : TYPE_2_TRANSACTION;
   if (
     typeof candidate !== "string" ||
     candidate.length < 6 ||
     candidate.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
     candidate.length % 2 !== 0 ||
-    !TYPE_2_TRANSACTION.test(candidate)
+    !expectedPattern.test(candidate)
   ) {
     invalid("unsigned transaction");
   }
@@ -219,7 +238,7 @@ function canonicalizeUnsignedTransaction(
     invalid("unsigned transaction");
   }
   if (
-    transaction.type !== 2 ||
+    transaction.type !== expectedType ||
     transaction.signature !== null ||
     transaction.chainId !== BigInt(chainId.slice("eip155:".length)) ||
     !Number.isSafeInteger(transaction.nonce) ||
@@ -249,21 +268,46 @@ function canonicalizeUnsignedTransaction(
       (transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2 ||
         transaction.data.length % 2 !== 0)) ||
     (profile === ERC20_TRANSFER_TRANSACTION_PROFILE &&
-      (transaction.value !== 0n || !ERC20_TRANSFER_DATA.test(transaction.data)))
+      (transaction.value !== 0n ||
+        !ERC20_TRANSFER_DATA.test(transaction.data))) ||
+    (profile === EIP7702_REVOCATION_TRANSACTION_PROFILE &&
+      !isRevocationTemplate(transaction, signerAddress))
   ) {
     invalid("unsigned transaction profile");
   }
-  return candidate as `0x02${string}`;
+  return candidate as UnsignedTransactionPayload;
+}
+
+function isRevocationTemplate(
+  transaction: Transaction,
+  signerAddress: string,
+): boolean {
+  const auth = transaction.authorizationList?.[0];
+  return (
+    transaction.to === signerAddress &&
+    transaction.value === 0n &&
+    transaction.data === "0x" &&
+    transaction.gasLimit >= 46_000n &&
+    transaction.accessList?.length === 0 &&
+    transaction.authorizationList?.length === 1 &&
+    auth?.address === ZeroAddress &&
+    auth.chainId === transaction.chainId &&
+    auth.nonce === BigInt(transaction.nonce) + 1n &&
+    auth.signature.yParity === 0 &&
+    BigInt(auth.signature.r) === 1n &&
+    BigInt(auth.signature._s) === 1n
+  );
 }
 
 function canonicalizeSignedPayload(
   rawCandidate: unknown,
   hashCandidate: unknown,
-  unsignedTransaction: `0x02${string}`,
+  unsignedTransaction: UnsignedTransactionPayload,
   chainId: `eip155:${string}`,
   signerAddress: string,
+  profile: TransactionOperationProfile,
 ): {
-  readonly rawTransaction: `0x02${string}`;
+  readonly rawTransaction: SignedTransactionPayload;
   readonly hash: `0x${string}`;
 } {
   if (
@@ -271,7 +315,11 @@ function canonicalizeSignedPayload(
     rawCandidate.length < 6 ||
     rawCandidate.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
     rawCandidate.length % 2 !== 0 ||
-    !TYPE_2_TRANSACTION.test(rawCandidate)
+    !(
+      profile === EIP7702_REVOCATION_TRANSACTION_PROFILE
+        ? TYPE_4_TRANSACTION
+        : TYPE_2_TRANSACTION
+    ).test(rawCandidate)
   ) {
     invalid("raw transaction");
   }
@@ -292,14 +340,21 @@ function canonicalizeSignedPayload(
   try {
     const signature = transaction.signature;
     authorityValid =
-      transaction.type === 2 &&
+      transaction.type ===
+        (profile === EIP7702_REVOCATION_TRANSACTION_PROFILE ? 4 : 2) &&
       signature !== null &&
       transaction.isValid() &&
       BigInt(signature.r) !== 0n &&
       BigInt(signature._s) !== 0n &&
       BigInt(signature._s) <= SECP256K1_HALF_ORDER &&
       transaction.serialized === rawCandidate &&
-      transaction.unsignedSerialized === unsignedTransaction &&
+      (profile === EIP7702_REVOCATION_TRANSACTION_PROFILE
+        ? signedRevocationMatchesTemplate(
+            transaction,
+            Transaction.from(unsignedTransaction),
+            signerAddress,
+          )
+        : transaction.unsignedSerialized === unsignedTransaction) &&
       transaction.chainId === BigInt(chainId.slice("eip155:".length)) &&
       transaction.from === signerAddress &&
       transaction.hash === hashCandidate &&
@@ -311,9 +366,47 @@ function canonicalizeSignedPayload(
     invalid("signed transaction authority");
   }
   return {
-    rawTransaction: rawCandidate as `0x02${string}`,
+    rawTransaction: rawCandidate as SignedTransactionPayload,
     hash: hashCandidate as `0x${string}`,
   };
+}
+
+function signedRevocationMatchesTemplate(
+  transaction: Transaction,
+  template: Transaction,
+  signerAddress: string,
+): boolean {
+  const auth = transaction.authorizationList?.[0];
+  const expected = template.authorizationList?.[0];
+  if (!auth || !expected) return false;
+  let recovered: string;
+  try {
+    recovered = verifyAuthorization(
+      { address: auth.address, chainId: auth.chainId, nonce: auth.nonce },
+      auth.signature,
+    );
+  } catch {
+    return false;
+  }
+  return (
+    transaction.chainId === template.chainId &&
+    transaction.nonce === template.nonce &&
+    transaction.to === template.to &&
+    transaction.value === template.value &&
+    transaction.data === template.data &&
+    transaction.gasLimit === template.gasLimit &&
+    transaction.maxFeePerGas === template.maxFeePerGas &&
+    transaction.maxPriorityFeePerGas === template.maxPriorityFeePerGas &&
+    transaction.accessList?.length === 0 &&
+    transaction.authorizationList?.length === 1 &&
+    auth.address === ZeroAddress &&
+    auth.chainId === expected.chainId &&
+    auth.nonce === expected.nonce &&
+    BigInt(auth.signature.r) !== 0n &&
+    BigInt(auth.signature._s) !== 0n &&
+    BigInt(auth.signature._s) <= SECP256K1_HALF_ORDER &&
+    recovered === signerAddress
+  );
 }
 
 export function revalidateTransactionOperation(
@@ -344,6 +437,7 @@ export function revalidateTransactionOperation(
     isRow ? value.unsigned_transaction : value.unsignedTransaction,
     chainId,
     profile,
+    signer.address,
   );
   const state = canonicalizeState(value.state);
   const rawCandidate = isRow ? value.raw_transaction : value.rawTransaction;
@@ -358,7 +452,7 @@ export function revalidateTransactionOperation(
   );
   if (updatedAt < createdAt) invalid("update time precedes creation");
 
-  let rawTransaction: `0x02${string}` | null = null;
+  let rawTransaction: SignedTransactionPayload | null = null;
   let hash: `0x${string}` | null = null;
   if (SIGNED_STATES.has(state)) {
     const payload = canonicalizeSignedPayload(
@@ -367,6 +461,7 @@ export function revalidateTransactionOperation(
       unsignedTransaction,
       chainId,
       signer.address,
+      profile,
     );
     rawTransaction = payload.rawTransaction;
     hash = payload.hash;
@@ -845,6 +940,7 @@ export async function recordSignedTransaction(
       existing.unsignedTransaction,
       existing.chainId,
       existing.signerAddress,
+      existing.profile,
     );
     const candidate = revalidateTransactionOperation({
       ...existing,

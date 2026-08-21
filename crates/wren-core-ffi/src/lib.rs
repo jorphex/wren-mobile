@@ -18,11 +18,13 @@ use wren_core::{
     Erc20TransferError, EvmAddress, MAX_CONTRACT_CALL_CODE_LENGTH, MAX_CONTRACT_CALL_DATA_LENGTH,
     MAX_CONTRACT_CALL_SIGNED_LENGTH, MAX_CONTRACT_CALL_UNSIGNED_LENGTH,
     MAX_EIP712_V4_CHAIN_ID_LENGTH, MAX_EIP712_V4_PAYLOAD_LENGTH, MAX_EIP712_V4_REVIEW_LENGTH,
+    MAX_EIP7702_REVOKE_SIGNED_LENGTH, MAX_EIP7702_REVOKE_UNSIGNED_LENGTH,
     MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH, NativeTransferError, SecretMnemonic, SecretPrivateKey,
     VAULT_AAD_LENGTH, VAULT_CIPHERTEXT_LENGTH, VAULT_ENVELOPE_LENGTH, VAULT_ID_LENGTH,
     VAULT_NONCE_LENGTH, VAULT_PLAINTEXT_LENGTH, VAULT_TAG_LENGTH, VaultEnvelope,
     VaultEnvelopeHeader, VaultId, VaultSecret, analyze_contract_call, analyze_eip712_v4,
-    analyze_erc20_transfer, analyze_native_transfer, finalize_contract_call,
+    analyze_eip7702_revoke, analyze_erc20_transfer, analyze_native_transfer,
+    eip7702_revoke_outer_digest, finalize_contract_call, finalize_eip7702_revoke,
     finalize_erc20_transfer, finalize_native_transfer, personal_sign_digest, recover_evm_address,
 };
 
@@ -47,6 +49,7 @@ const MAX_NATIVE_TRANSFER_SIGNED_LENGTH: usize = MAX_NATIVE_TRANSFER_UNSIGNED_LE
 const CONTRACT_CALL_ANALYSIS_LENGTH: usize = 1_116;
 const ERC20_TRANSFER_ANALYSIS_LENGTH: usize = 344;
 const ERC20_TRANSFER_ADMISSION_LENGTH: usize = 169;
+const EIP7702_REVOKE_ANALYSIS_LENGTH: usize = wren_core::EIP7702_REVOKE_ANALYSIS_LENGTH;
 const PRIVATE_KEY_LENGTH: usize = 32;
 const MAX_DERIVATION_PATH_LENGTH: usize = 128;
 const MAX_MNEMONIC_PHRASE_LENGTH: usize = 256;
@@ -136,7 +139,59 @@ pub enum WrenCoreStatus {
     Erc20TransferNonEmptyAccessList = 69,
     Erc20TransferReviewMismatch = 70,
     Erc20TransferSignerMismatch = 71,
+    Eip7702RevokeInputTooLong = 72,
+    Eip7702RevokeInvalidType = 73,
+    Eip7702RevokeInvalidRlp = 74,
+    Eip7702RevokeTrailingBytes = 75,
+    Eip7702RevokeInvalidFieldCount = 76,
+    Eip7702RevokeInvalidChainId = 77,
+    Eip7702RevokeInvalidNonce = 78,
+    Eip7702RevokeInvalidAuthorizationNonce = 79,
+    Eip7702RevokeInvalidPriorityFee = 80,
+    Eip7702RevokeInvalidMaxFee = 81,
+    Eip7702RevokeInvalidGasLimit = 82,
+    Eip7702RevokeInvalidDestination = 83,
+    Eip7702RevokeNonZeroValue = 84,
+    Eip7702RevokeNonEmptyData = 85,
+    Eip7702RevokeNonEmptyAccessList = 86,
+    Eip7702RevokeInvalidAuthorizationList = 87,
+    Eip7702RevokeInvalidAuthorizationChain = 88,
+    Eip7702RevokeInvalidAuthorizationAddress = 89,
+    Eip7702RevokeInvalidAuthorizationSignature = 90,
+    Eip7702RevokeTemplateMismatch = 91,
+    Eip7702RevokeInvalidSignature = 92,
+    Eip7702RevokeSignedTooLong = 93,
     Panic = 255,
+}
+
+impl From<wren_core::Eip7702RevokeError> for WrenCoreStatus {
+    fn from(error: wren_core::Eip7702RevokeError) -> Self {
+        use wren_core::Eip7702RevokeError as E;
+        match error {
+            E::InputTooLong => Self::Eip7702RevokeInputTooLong,
+            E::InvalidTransactionType => Self::Eip7702RevokeInvalidType,
+            E::InvalidRlp => Self::Eip7702RevokeInvalidRlp,
+            E::TrailingBytes => Self::Eip7702RevokeTrailingBytes,
+            E::InvalidFieldCount => Self::Eip7702RevokeInvalidFieldCount,
+            E::InvalidChainId => Self::Eip7702RevokeInvalidChainId,
+            E::InvalidNonce => Self::Eip7702RevokeInvalidNonce,
+            E::InvalidAuthorizationNonce => Self::Eip7702RevokeInvalidAuthorizationNonce,
+            E::InvalidPriorityFee => Self::Eip7702RevokeInvalidPriorityFee,
+            E::InvalidMaxFee => Self::Eip7702RevokeInvalidMaxFee,
+            E::InvalidGasLimit => Self::Eip7702RevokeInvalidGasLimit,
+            E::InvalidDestination => Self::Eip7702RevokeInvalidDestination,
+            E::NonZeroValue => Self::Eip7702RevokeNonZeroValue,
+            E::NonEmptyData => Self::Eip7702RevokeNonEmptyData,
+            E::NonEmptyAccessList => Self::Eip7702RevokeNonEmptyAccessList,
+            E::InvalidAuthorizationList => Self::Eip7702RevokeInvalidAuthorizationList,
+            E::InvalidAuthorizationChain => Self::Eip7702RevokeInvalidAuthorizationChain,
+            E::InvalidAuthorizationAddress => Self::Eip7702RevokeInvalidAuthorizationAddress,
+            E::InvalidAuthorizationSignature => Self::Eip7702RevokeInvalidAuthorizationSignature,
+            E::TemplateMismatch => Self::Eip7702RevokeTemplateMismatch,
+            E::InvalidSignature => Self::Eip7702RevokeInvalidSignature,
+            E::SignedTransactionTooLong => Self::Eip7702RevokeSignedTooLong,
+        }
+    }
 }
 
 impl From<NativeTransferError> for WrenCoreStatus {
@@ -659,6 +714,276 @@ pub unsafe extern "C" fn wren_native_transfer_analyze(
         output[192..212].copy_from_slice(analysis.destination().as_bytes());
         output[212..244].copy_from_slice(analysis.digest());
         output[244] = 1;
+        output_guard.disarm();
+        Ok(())
+    })
+}
+
+/// Analyze the canonical type-4 EIP-7702 self-revocation template.
+///
+/// `analysis_out` is exactly 312 bytes: chain ID, transaction nonce, authorization nonce,
+/// expected final nonce, priority fee, maximum fee, and gas limit as 32-byte words; authority at
+/// [224,244); placeholder-template digest at [244,276); authorization digest at [276,308); schema
+/// version one at 308; and three reserved zero bytes. The template must contain exactly one
+/// zero-address authorization with the fixed qualification signature placeholder.
+///
+/// # Safety
+///
+/// All ranges must remain valid for the call and template, authority, and output must be
+/// pairwise disjoint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wren_eip7702_revoke_analyze(
+    template: *const u8,
+    template_length: usize,
+    authority: *const u8,
+    authority_length: usize,
+    analysis_out: *mut u8,
+    analysis_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let output_range = validate_exact_mutable(
+            analysis_out,
+            analysis_out_length,
+            EIP7702_REVOKE_ANALYSIS_LENGTH,
+        )?;
+        // SAFETY: The exact output range was validated immediately above.
+        let mut output_guard = unsafe { zero_output(analysis_out, analysis_out_length) };
+        if template_length > MAX_EIP7702_REVOKE_UNSIGNED_LENGTH {
+            return Err(WrenCoreStatus::Eip7702RevokeInputTooLong);
+        }
+        let template_range = BufferRange::new(template, template_length)?;
+        let authority_range = validate_exact(authority, authority_length, EVM_ADDRESS_LENGTH)?;
+        if template_range.overlaps(authority_range)
+            || template_range.overlaps(output_range)
+            || authority_range.overlaps(output_range)
+        {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        // SAFETY: Every range is validated, bounded, and pairwise disjoint.
+        let template_bytes = unsafe { input_bytes(template, template_length) };
+        // SAFETY: The exact authority range is valid and disjoint.
+        let authority_bytes = unsafe { input_bytes(authority, authority_length) };
+        let authority = EvmAddress::from_bytes(
+            authority_bytes
+                .try_into()
+                .map_err(|_| WrenCoreStatus::InvalidArgument)?,
+        );
+        let analysis =
+            analyze_eip7702_revoke(template_bytes, &authority).map_err(WrenCoreStatus::from)?;
+        let output = unsafe { output_bytes(analysis_out, analysis_out_length) };
+        output[0..32].copy_from_slice(analysis.chain_id());
+        output[32..64].copy_from_slice(analysis.nonce());
+        output[64..96].copy_from_slice(analysis.authorization_nonce());
+        output[96..128].copy_from_slice(analysis.expected_final_nonce());
+        output[128..160].copy_from_slice(analysis.max_priority_fee_per_gas());
+        output[160..192].copy_from_slice(analysis.max_fee_per_gas());
+        output[192..224].copy_from_slice(analysis.gas_limit());
+        output[224..244].copy_from_slice(analysis.authority().as_bytes());
+        output[244..276].copy_from_slice(analysis.digest());
+        output[276..308].copy_from_slice(analysis.authorization_digest());
+        output[308] = wren_core::EIP7702_REVOKE_REVIEW_SCHEMA_VERSION;
+        output_guard.disarm();
+        Ok(())
+    })
+}
+
+/// Replace the template authorization with one canonical authorization signature and attach one
+/// canonical outer signature. The output is a signed type-4 transaction and is the only bytes
+/// that a later native layer may consider broadcastable.
+///
+/// # Safety
+///
+/// All pointer/length ranges must be valid for the call and pairwise disjoint;
+/// output buffers must have their published fixed lengths and the size scalar
+/// must be writable and properly aligned.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
+pub unsafe extern "C" fn wren_eip7702_revoke_finalize(
+    template: *const u8,
+    template_length: usize,
+    authority: *const u8,
+    authority_length: usize,
+    authorization_signature: *const u8,
+    authorization_signature_length: usize,
+    outer_signature: *const u8,
+    outer_signature_length: usize,
+    raw_transaction_out: *mut u8,
+    raw_transaction_out_capacity: usize,
+    raw_transaction_written: *mut usize,
+    transaction_hash_out: *mut u8,
+    transaction_hash_out_length: usize,
+    recovered_signer_out: *mut u8,
+    recovered_signer_out_length: usize,
+    recovered_authorization_out: *mut u8,
+    recovered_authorization_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let raw_range = BufferRange::new(
+            raw_transaction_out.cast_const(),
+            raw_transaction_out_capacity,
+        )?;
+        let hash_range = validate_exact_mutable(
+            transaction_hash_out,
+            transaction_hash_out_length,
+            EVM_DIGEST_LENGTH,
+        )?;
+        let signer_range = validate_exact_mutable(
+            recovered_signer_out,
+            recovered_signer_out_length,
+            EVM_ADDRESS_LENGTH,
+        )?;
+        let authorization_range = validate_exact_mutable(
+            recovered_authorization_out,
+            recovered_authorization_out_length,
+            EVM_ADDRESS_LENGTH,
+        )?;
+        if raw_transaction_out_capacity == 0
+            || raw_transaction_out_capacity > MAX_EIP7702_REVOKE_SIGNED_LENGTH
+            || raw_transaction_written.is_null()
+            || !raw_transaction_written.is_aligned()
+        {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let written_range = BufferRange::new(
+            raw_transaction_written.cast::<u8>().cast_const(),
+            size_of::<usize>(),
+        )?;
+        let mut raw_guard =
+            unsafe { zero_output(raw_transaction_out, raw_transaction_out_capacity) };
+        let mut hash_guard =
+            unsafe { zero_output(transaction_hash_out, transaction_hash_out_length) };
+        let mut signer_guard =
+            unsafe { zero_output(recovered_signer_out, recovered_signer_out_length) };
+        let mut authorization_guard = unsafe {
+            zero_output(
+                recovered_authorization_out,
+                recovered_authorization_out_length,
+            )
+        };
+        unsafe { raw_transaction_written.write(0) };
+        let mut written_guard = ZeroSizeOnDrop::new(raw_transaction_written);
+        if template_length > MAX_EIP7702_REVOKE_UNSIGNED_LENGTH {
+            return Err(WrenCoreStatus::Eip7702RevokeInputTooLong);
+        }
+        let template_range = BufferRange::new(template, template_length)?;
+        let authority_range = validate_exact(authority, authority_length, EVM_ADDRESS_LENGTH)?;
+        let authorization_signature_range = validate_exact(
+            authorization_signature,
+            authorization_signature_length,
+            EVM_SIGNATURE_LENGTH,
+        )?;
+        let outer_signature_range = validate_exact(
+            outer_signature,
+            outer_signature_length,
+            EVM_SIGNATURE_LENGTH,
+        )?;
+        if !ranges_are_pairwise_disjoint(&[
+            template_range,
+            authority_range,
+            authorization_signature_range,
+            outer_signature_range,
+            raw_range,
+            written_range,
+            hash_range,
+            signer_range,
+            authorization_range,
+        ]) {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let template_bytes = unsafe { input_bytes(template, template_length) };
+        let authority_bytes = unsafe { input_bytes(authority, authority_length) };
+        let authorization_signature_bytes =
+            unsafe { input_bytes(authorization_signature, authorization_signature_length) };
+        let outer_signature_bytes = unsafe { input_bytes(outer_signature, outer_signature_length) };
+        let authority = EvmAddress::from_bytes(
+            authority_bytes
+                .try_into()
+                .map_err(|_| WrenCoreStatus::InvalidArgument)?,
+        );
+        let finalized = finalize_eip7702_revoke(
+            template_bytes,
+            &authority,
+            authorization_signature_bytes,
+            outer_signature_bytes,
+        )
+        .map_err(WrenCoreStatus::from)?;
+        if finalized.raw_transaction().len() > raw_transaction_out_capacity {
+            return Err(WrenCoreStatus::BufferTooSmall);
+        }
+        let raw_output = unsafe { output_bytes(raw_transaction_out, raw_transaction_out_capacity) };
+        raw_output[..finalized.raw_transaction().len()]
+            .copy_from_slice(finalized.raw_transaction());
+        unsafe { output_bytes(transaction_hash_out, transaction_hash_out_length) }
+            .copy_from_slice(finalized.transaction_hash());
+        unsafe { output_bytes(recovered_signer_out, recovered_signer_out_length) }
+            .copy_from_slice(finalized.recovered_signer().as_bytes());
+        unsafe {
+            output_bytes(
+                recovered_authorization_out,
+                recovered_authorization_out_length,
+            )
+        }
+        .copy_from_slice(finalized.recovered_authorization().as_bytes());
+        unsafe { raw_transaction_written.write(finalized.raw_transaction().len()) };
+        raw_guard.disarm();
+        hash_guard.disarm();
+        signer_guard.disarm();
+        authorization_guard.disarm();
+        written_guard.disarm();
+        Ok(())
+    })
+}
+
+/// Compute the outer type-4 signing digest after the one authorization signature is replaced.
+///
+/// # Safety
+///
+/// All pointer/length ranges must be valid for the call and pairwise disjoint;
+/// `digest_out` must be a writable 32-byte buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wren_eip7702_revoke_outer_digest(
+    template: *const u8,
+    template_length: usize,
+    authority: *const u8,
+    authority_length: usize,
+    authorization_signature: *const u8,
+    authorization_signature_length: usize,
+    digest_out: *mut u8,
+    digest_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let output_range =
+            validate_exact_mutable(digest_out, digest_out_length, EVM_DIGEST_LENGTH)?;
+        let mut output_guard = unsafe { zero_output(digest_out, digest_out_length) };
+        let template_range = BufferRange::new(template, template_length)?;
+        let authority_range = validate_exact(authority, authority_length, EVM_ADDRESS_LENGTH)?;
+        let signature_range = validate_exact(
+            authorization_signature,
+            authorization_signature_length,
+            EVM_SIGNATURE_LENGTH,
+        )?;
+        if template_range.overlaps(authority_range)
+            || template_range.overlaps(signature_range)
+            || template_range.overlaps(output_range)
+            || authority_range.overlaps(signature_range)
+            || authority_range.overlaps(output_range)
+            || signature_range.overlaps(output_range)
+        {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let template_bytes = unsafe { input_bytes(template, template_length) };
+        let authority_bytes = unsafe { input_bytes(authority, authority_length) };
+        let signature_bytes =
+            unsafe { input_bytes(authorization_signature, authorization_signature_length) };
+        let authority = EvmAddress::from_bytes(
+            authority_bytes
+                .try_into()
+                .map_err(|_| WrenCoreStatus::InvalidArgument)?,
+        );
+        let digest = eip7702_revoke_outer_digest(template_bytes, &authority, signature_bytes)
+            .map_err(WrenCoreStatus::from)?;
+        unsafe { output_bytes(digest_out, digest_out_length) }.copy_from_slice(&digest);
         output_guard.disarm();
         Ok(())
     })
@@ -2159,6 +2484,258 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalize
                     guard.disarm();
                 }
                 Ok(pack_jni_status_and_length(status, raw_written))
+            })
+            .into_outcome(),
+    )
+}
+
+/// Direct-buffer JNI adapter for the dedicated EIP-7702 revocation analyzer.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeEip7702Revoke<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    template: JByteBuffer<'local>,
+    template_length: i32,
+    authority: JByteBuffer<'local>,
+    analysis_out: JByteBuffer<'local>,
+) -> i32 {
+    resolve_jni_status(
+        &environment
+            .with_env(|environment| -> Result<i32, JniError> {
+                let (output_pointer, output_length) =
+                    direct_buffer_parts(environment, &analysis_out)?;
+                let authority_parts = direct_buffer_parts(environment, &authority);
+                let template_parts = direct_buffer_prefix(environment, &template, template_length);
+                let (
+                    Ok((authority_pointer, authority_length)),
+                    Ok((template_pointer, template_length)),
+                ) = (authority_parts, template_parts)
+                else {
+                    return Ok(unsafe {
+                        wren_eip7702_revoke_analyze(
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            output_pointer,
+                            output_length,
+                        )
+                    });
+                };
+                Ok(unsafe {
+                    wren_eip7702_revoke_analyze(
+                        template_pointer.cast_const(),
+                        template_length,
+                        authority_pointer.cast_const(),
+                        authority_length,
+                        output_pointer,
+                        output_length,
+                    )
+                })
+            })
+            .into_outcome(),
+    )
+}
+
+/// Direct-buffer JNI adapter for the dedicated EIP-7702 revocation finalizer.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalizeEip7702Revoke<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    template: JByteBuffer<'local>,
+    template_length: i32,
+    authority: JByteBuffer<'local>,
+    authorization_signature: JByteBuffer<'local>,
+    outer_signature: JByteBuffer<'local>,
+    raw_transaction_out: JByteBuffer<'local>,
+    transaction_hash_out: JByteBuffer<'local>,
+    recovered_signer_out: JByteBuffer<'local>,
+    recovered_authorization_out: JByteBuffer<'local>,
+) -> i64 {
+    resolve_jni_status_and_length(
+        &environment
+            .with_env(|environment| -> Result<i64, JniError> {
+                let raw = direct_buffer_parts(environment, &raw_transaction_out);
+                // SAFETY: Each successfully resolved published output remains alive for this
+                // closure and must be wiped if any later output or input lookup fails.
+                let mut raw_guard = match raw.as_ref() {
+                    Ok((pointer, length))
+                        if (1..=MAX_EIP7702_REVOKE_SIGNED_LENGTH).contains(length) =>
+                    {
+                        Some(unsafe { zero_output(*pointer, *length) })
+                    }
+                    _ => None,
+                };
+                let hash = direct_buffer_parts(environment, &transaction_hash_out);
+                let mut hash_guard = match hash.as_ref() {
+                    Ok((pointer, EVM_DIGEST_LENGTH)) => {
+                        Some(unsafe { zero_output(*pointer, EVM_DIGEST_LENGTH) })
+                    }
+                    _ => None,
+                };
+                let signer = direct_buffer_parts(environment, &recovered_signer_out);
+                let mut signer_guard = match signer.as_ref() {
+                    Ok((pointer, EVM_ADDRESS_LENGTH)) => {
+                        Some(unsafe { zero_output(*pointer, EVM_ADDRESS_LENGTH) })
+                    }
+                    _ => None,
+                };
+                let recovered_authorization =
+                    direct_buffer_parts(environment, &recovered_authorization_out);
+                let mut recovered_authorization_guard = match recovered_authorization.as_ref() {
+                    Ok((pointer, EVM_ADDRESS_LENGTH)) => {
+                        Some(unsafe { zero_output(*pointer, EVM_ADDRESS_LENGTH) })
+                    }
+                    _ => None,
+                };
+                let (
+                    Ok((raw_pointer, raw_capacity)),
+                    Ok((hash_pointer, hash_length)),
+                    Ok((signer_pointer, signer_length)),
+                    Ok((recovered_authorization_pointer, recovered_authorization_length)),
+                ) = (raw, hash, signer, recovered_authorization)
+                else {
+                    return Ok(pack_jni_status_and_length(
+                        WrenCoreStatus::InvalidArgument as i32,
+                        0,
+                    ));
+                };
+                let authority = direct_buffer_parts(environment, &authority);
+                let authorization_signature =
+                    direct_buffer_parts(environment, &authorization_signature);
+                let outer_signature = direct_buffer_parts(environment, &outer_signature);
+                let template = direct_buffer_prefix(environment, &template, template_length);
+                let mut raw_written = 0usize;
+                let status = match (
+                    template,
+                    authority,
+                    authorization_signature,
+                    outer_signature,
+                ) {
+                    (
+                        Ok((template_pointer, template_length)),
+                        Ok((authority_pointer, authority_length)),
+                        Ok((authorization_pointer, authorization_length)),
+                        Ok((outer_pointer, outer_length)),
+                    ) => unsafe {
+                        wren_eip7702_revoke_finalize(
+                            template_pointer.cast_const(),
+                            template_length,
+                            authority_pointer.cast_const(),
+                            authority_length,
+                            authorization_pointer.cast_const(),
+                            authorization_length,
+                            outer_pointer.cast_const(),
+                            outer_length,
+                            raw_pointer,
+                            raw_capacity,
+                            &raw mut raw_written,
+                            hash_pointer,
+                            hash_length,
+                            signer_pointer,
+                            signer_length,
+                            recovered_authorization_pointer,
+                            recovered_authorization_length,
+                        )
+                    },
+                    _ => unsafe {
+                        wren_eip7702_revoke_finalize(
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            raw_pointer,
+                            raw_capacity,
+                            &raw mut raw_written,
+                            hash_pointer,
+                            hash_length,
+                            signer_pointer,
+                            signer_length,
+                            recovered_authorization_pointer,
+                            recovered_authorization_length,
+                        )
+                    },
+                };
+                if let Some(guard) = raw_guard.as_mut() {
+                    guard.disarm();
+                }
+                if let Some(guard) = hash_guard.as_mut() {
+                    guard.disarm();
+                }
+                if let Some(guard) = signer_guard.as_mut() {
+                    guard.disarm();
+                }
+                if let Some(guard) = recovered_authorization_guard.as_mut() {
+                    guard.disarm();
+                }
+                Ok(pack_jni_status_and_length(status, raw_written))
+            })
+            .into_outcome(),
+    )
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_eip7702RevokeOuterDigest<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    template: JByteBuffer<'local>,
+    template_length: i32,
+    authority: JByteBuffer<'local>,
+    authorization_signature: JByteBuffer<'local>,
+    digest_out: JByteBuffer<'local>,
+) -> i32 {
+    resolve_jni_status(
+        &environment
+            .with_env(|environment| -> Result<i32, JniError> {
+                let (output_pointer, output_length) =
+                    direct_buffer_parts(environment, &digest_out)?;
+                let template = direct_buffer_prefix(environment, &template, template_length);
+                let authority = direct_buffer_parts(environment, &authority);
+                let signature = direct_buffer_parts(environment, &authorization_signature);
+                let (
+                    Ok((template_pointer, template_length)),
+                    Ok((authority_pointer, authority_length)),
+                    Ok((signature_pointer, signature_length)),
+                ) = (template, authority, signature)
+                else {
+                    return Ok(unsafe {
+                        wren_eip7702_revoke_outer_digest(
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            output_pointer,
+                            output_length,
+                        )
+                    });
+                };
+                Ok(unsafe {
+                    wren_eip7702_revoke_outer_digest(
+                        template_pointer.cast_const(),
+                        template_length,
+                        authority_pointer.cast_const(),
+                        authority_length,
+                        signature_pointer.cast_const(),
+                        signature_length,
+                        output_pointer,
+                        output_length,
+                    )
+                })
             })
             .into_outcome(),
     )

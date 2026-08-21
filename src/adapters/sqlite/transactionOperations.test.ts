@@ -3,7 +3,16 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 
 import type { SQLiteDatabase } from "expo-sqlite";
-import { encodeRlp, keccak256, toBeHex, Transaction, Wallet } from "ethers";
+import {
+  encodeRlp,
+  hashAuthorization,
+  keccak256,
+  Signature,
+  toBeHex,
+  Transaction,
+  Wallet,
+  ZeroAddress,
+} from "ethers";
 
 import { migratePublicDatabase } from "./migrations";
 import {
@@ -99,6 +108,51 @@ function signUnsigned(unsigned: string) {
   return {
     rawTransaction: transaction.serialized,
     hash: keccak256(transaction.serialized),
+  };
+}
+
+function revocationPayload() {
+  const authorization = {
+    address: ZeroAddress,
+    chainId: 1n,
+    nonce: 8n,
+  };
+  const template = Transaction.from({
+    type: 4,
+    chainId: 1n,
+    nonce: 7,
+    to: signerAddress,
+    value: 0n,
+    data: "0x",
+    gasLimit: 55_000n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    accessList: [],
+    authorizationList: [
+      {
+        ...authorization,
+        signature: Signature.from({
+          yParity: 0,
+          r: toBeHex(1n, 32),
+          s: toBeHex(1n, 32),
+        }),
+      },
+    ],
+  });
+  const signed = Transaction.from({
+    ...template.toJSON(),
+    authorizationList: [
+      {
+        ...authorization,
+        signature: signer.signingKey.sign(hashAuthorization(authorization)),
+      },
+    ],
+  });
+  signed.signature = signer.signingKey.sign(signed.unsignedHash);
+  return {
+    template: template.unsignedSerialized,
+    raw: signed.serialized,
+    hash: keccak256(signed.serialized),
   };
 }
 
@@ -265,6 +319,52 @@ describe("SQLite transaction operation outbox", () => {
           value: 1n,
           data: transfer,
         }),
+      }),
+    );
+    database.close();
+  });
+
+  test("persists an exact type-4 self-revocation without treating its template as broadcastable", async () => {
+    const { database, adapter } = await setup();
+    const payload = revocationPayload();
+    const reviewing = await beginTransactionReview(adapter, {
+      ...reviewInput(39, 300),
+      profile: "eip7702-self-revocation-type4-v1",
+      unsignedTransaction: payload.template,
+    });
+    assert.equal(
+      Transaction.from(reviewing.unsignedTransaction).signature,
+      null,
+    );
+    const signed = await recordSignedTransaction(adapter, {
+      operationId: reviewing.operationId,
+      expectedUpdatedAt: reviewing.updatedAt,
+      rawTransaction: payload.raw,
+      hash: payload.hash,
+      updatedAt: 301,
+    });
+    assert.equal(signed.profile, "eip7702-self-revocation-type4-v1");
+    assert.equal(Transaction.from(signed.rawTransaction!).type, 4);
+
+    const wrongAuthorization = Transaction.from(payload.raw);
+    wrongAuthorization.authorizationList = [
+      {
+        address: ZeroAddress,
+        chainId: 1n,
+        nonce: 9n,
+        signature: signer.signingKey.sign(
+          hashAuthorization({ address: ZeroAddress, chainId: 1n, nonce: 9n }),
+        ),
+      },
+    ];
+    wrongAuthorization.signature = signer.signingKey.sign(
+      wrongAuthorization.unsignedHash,
+    );
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(40, 400),
+        profile: "eip7702-self-revocation-type4-v1",
+        unsignedTransaction: wrongAuthorization.unsignedSerialized,
       }),
     );
     database.close();

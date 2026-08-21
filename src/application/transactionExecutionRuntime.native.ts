@@ -27,6 +27,12 @@ import {
   type Erc20TransferExecutionInput,
 } from "./erc20TransferExecution";
 import {
+  EIP7702_REVOCATION_EXECUTION_ENABLED,
+  Eip7702RevocationExecutionError,
+  executeProductionEip7702Revocation,
+} from "./eip7702Revocation";
+import type { Eip7702RevocationSigningAuthorization } from "../domain/eip7702Revocation";
+import {
   NativeTransferSubmissionError,
   reconcileUncertainTransaction,
   retryUncertainTransaction,
@@ -249,6 +255,44 @@ export async function executeAndSubmitErc20Transfer(
       executeProductionErc20Transfer(database, rpc, nativeVault, input, {
         randomBytes: getRandomBytesAsync,
         qualificationBuild: status.qualificationBuild,
+        ...(options.nowMs ? { nowMs: options.nowMs } : {}),
+      }),
+    );
+    if (result.outcome !== "signed") return result;
+    return submitDurableSignedOperation(database, result.operationId, options);
+  } finally {
+    rpc.cancelPending();
+  }
+}
+
+/** Exact type-4 self-revocation; distribution rejects before opening SQLite/RPC. */
+export async function executeAndSubmitEip7702Revocation(
+  database: SQLiteDatabase,
+  target: Readonly<{ readonly accountId: string; readonly address: string }>,
+  options: ProductionTransactionOptions = {},
+): Promise<
+  ProductionTransactionResult<
+    Exclude<
+      Eip7702RevocationSigningAuthorization,
+      { readonly outcome: "signed" }
+    >
+  >
+> {
+  const status = await nativeVault.getStatus();
+  if (
+    EIP7702_REVOCATION_EXECUTION_ENABLED !== true &&
+    (status.qualificationBuild !== true || status.canRevokeEip7702 !== true)
+  ) {
+    throw new Eip7702RevocationExecutionError("unavailable");
+  }
+  const rpc = await currentRpc(database);
+  try {
+    const result = await runWithCancellation(rpc, options.signal, () =>
+      executeProductionEip7702Revocation(database, rpc, nativeVault, {
+        randomBytes: getRandomBytesAsync,
+        qualificationBuild: status.qualificationBuild,
+        target,
+        ...(options.signal ? { signal: options.signal } : {}),
         ...(options.nowMs ? { nowMs: options.nowMs } : {}),
       }),
     );

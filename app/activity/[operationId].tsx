@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { useActivityDetail } from "../../src/application/useActivityDetail";
+import { useEip7702Clearance } from "../../src/application/useEip7702Clearance";
 import { ActivityDetailScreen } from "../../src/components/activity/ActivityDetailScreen";
 import { useSingleAction } from "../../src/components/useSingleAction";
 
@@ -37,6 +38,12 @@ export default function ActivityDetailRoute() {
       : undefined;
   }, [params.operationId]);
   const detail = useActivityDetail(database, operationId ?? "");
+  const clearance = useEip7702Clearance(
+    database,
+    detail.detail?.local.kind === "eip7702-revocation"
+      ? operationId
+      : undefined,
+  );
 
   const clearCopyFeedback = useCallback(() => {
     copyGeneration.current += 1;
@@ -122,6 +129,7 @@ export default function ActivityDetailRoute() {
 
   return (
     <ActivityDetailScreen
+      eip7702Clearance={clearance}
       {...(copyFeedback === undefined ? {} : { copyFeedback })}
       {...(copyFailure === undefined ? {} : { copyFailure })}
       onBack={onBack}

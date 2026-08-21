@@ -42,6 +42,7 @@ const status: VaultStatus = {
   canStoreSecrets: false,
   canSign: false,
   canTransferErc20: false,
+  canRevokeEip7702: false,
 };
 
 describe("native authority coordinator", () => {

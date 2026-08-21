@@ -200,6 +200,9 @@ describe("native core boundary", () => {
       "analyzeEip712V4",
       "analyzeNativeTransfer",
       "finalizeNativeTransfer",
+      "analyzeEip7702Revoke",
+      "finalizeEip7702Revoke",
+      "eip7702RevokeOuterDigest",
       "analyzeContractCall",
       "finalizeContractCall",
       "recoverEvmAddress",
@@ -237,7 +240,7 @@ describe("native core boundary", () => {
       'pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalizeNativeTransfer',
     );
     const finalizeEnd = ffi.indexOf(
-      "/// Direct-buffer JNI adapter for [`wren_contract_call_analyze`]",
+      "/// Direct-buffer JNI adapter for the dedicated EIP-7702 revocation analyzer.",
       finalizeStart,
     );
     assert.ok(finalizeStart >= 0 && finalizeEnd > finalizeStart);
@@ -255,6 +258,25 @@ describe("native core boundary", () => {
       finalizeJni,
       /return Ok\(pack_jni_status_and_length\([\s\S]*WrenCoreStatus::InvalidArgument as i32,[\s\S]*0,/,
     );
+
+    const eip7702FinalizeStart = ffi.indexOf(
+      'pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalizeEip7702Revoke',
+    );
+    const eip7702FinalizeEnd = ffi.indexOf(
+      'pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_eip7702RevokeOuterDigest',
+      eip7702FinalizeStart,
+    );
+    assert.ok(
+      eip7702FinalizeStart >= 0 && eip7702FinalizeEnd > eip7702FinalizeStart,
+    );
+    const eip7702Finalize = ffi.slice(eip7702FinalizeStart, eip7702FinalizeEnd);
+    for (const output of ["raw", "hash", "signer", "recovered_authorization"]) {
+      assert.match(eip7702Finalize, new RegExp(`let mut ${output}_guard`));
+      assert.match(
+        eip7702Finalize,
+        new RegExp(`${output}_guard\\.as_mut\\(\\)`),
+      );
+    }
 
     const contractAnalyzeStart = ffi.indexOf(
       'pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeContractCall',

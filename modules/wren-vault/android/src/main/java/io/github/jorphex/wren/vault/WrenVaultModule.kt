@@ -68,6 +68,7 @@ class WrenVaultModule : Module() {
         "qualificationBuild" to AndroidBuildCapabilities.qualificationBuild,
         "canStoreSecrets" to AndroidBuildCapabilities.secretFlowsEnabled,
         "canTransferErc20" to AndroidBuildCapabilities.erc20TransferSigningEnabled,
+        "canRevokeEip7702" to AndroidBuildCapabilities.eip7702RevocationSigningEnabled,
         "canSign" to (
           AndroidBuildCapabilities.personalSigningEnabled &&
             AndroidBuildCapabilities.eip712V4SigningEnabled &&
@@ -490,6 +491,54 @@ class WrenVaultModule : Module() {
                     signingFlow = it
                     it.present()
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("presentEip7702RevocationSigningFlowAsync") {
+        request: Map<String, Any?>,
+        promise: Promise,
+      ->
+      // Independent literal-false distribution gate: do not inspect request fields while closed.
+      if (!AndroidBuildCapabilities.eip7702RevocationSigningEnabled) {
+        promise.reject("E_EIP7702_REVOCATION_UNAVAILABLE", "EIP-7702 delegation removal is not enabled in this build.", null)
+      } else {
+        val activeCoordinator = coordinator
+        val activity = appContext.currentActivity as? FragmentActivity
+        when {
+          activeCoordinator == null || activity == null -> promise.reject("E_EIP7702_REVOCATION_UNAVAILABLE", "The delegation removal review is unavailable.", null)
+          secretFlow != null || seedChildDerivation != null || signingFlow != null -> promise.reject("E_EIP7702_REVOCATION_BUSY", "A secure wallet operation is already in progress.", null)
+          else -> {
+            val nowMs = System.currentTimeMillis()
+            val parsed = AndroidEip7702RevocationRequestParser.parse(request, nowMs)
+            val snapshot = vaultSnapshots.current()
+            if (parsed == null || parsed.signer.admittedSigner() != snapshot.selectedSigner || AndroidSelectedChainAuthority(parsed.chainId, parsed.configFingerprint) != snapshot.selectedChainAuthority) {
+              parsed?.clear()
+              promise.reject("E_EIP7702_REVOCATION_INVALID_REQUEST", "The delegation removal request is invalid.", null)
+            } else if (parsed.evidenceExpiresAtMs <= nowMs) {
+              val identity = parsed.operationId
+              parsed.clear()
+              promise.resolve(mapOf("outcome" to "expired", "identity" to identity))
+            } else when (val analyzed = AndroidEip7702RevocationAnalyzer.analyze(parsed)) {
+              is AndroidEip7702RevocationAnalysisResult.Failed -> {
+                parsed.clear()
+                promise.reject("E_EIP7702_REVOCATION_INVALID_REQUEST", "The delegation removal request is invalid.", null)
+              }
+              is AndroidEip7702RevocationAnalysisResult.Ready -> {
+                if (!AndroidEip7702RevocationAnalyzer.matches(parsed, analyzed.analysis)) {
+                  AndroidEip7702RevocationAnalyzer.clear(analyzed.analysis)
+                  parsed.clear()
+                  promise.reject("E_EIP7702_REVOCATION_INVALID_REQUEST", "The delegation removal request is invalid.", null)
+                } else {
+                  AndroidEip7702RevocationSigningFlowController(
+                    activity, activeCoordinator, parsed, analyzed.analysis,
+                    { vaultSnapshots.current() === snapshot && parsed.signer.admittedSigner() == snapshot.selectedSigner && AndroidSelectedChainAuthority(parsed.chainId, parsed.configFingerprint) == snapshot.selectedChainAuthority },
+                    promise,
+                  ) { signingFlow = null }.also { signingFlow = it; it.present() }
                 }
               }
             }

@@ -18,6 +18,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 mod contract_call;
 mod eip712;
+mod eip7702_revocation;
 mod erc20_transfer;
 mod native_transfer;
 mod vault;
@@ -31,6 +32,14 @@ pub use contract_call::{
     MAX_CONTRACT_CALL_FEE_PER_GAS, MAX_CONTRACT_CALL_GAS_LIMIT, MAX_CONTRACT_CALL_NONCE,
     MAX_CONTRACT_CALL_SIGNED_LENGTH, MAX_CONTRACT_CALL_UNSIGNED_LENGTH, analyze_contract_call,
     finalize_contract_call,
+};
+
+pub use eip7702_revocation::{
+    EIP7702_REVOKE_ANALYSIS_LENGTH, EIP7702_REVOKE_INTRINSIC_GAS,
+    EIP7702_REVOKE_REVIEW_SCHEMA_VERSION, Eip7702RevokeAnalysis, Eip7702RevokeError,
+    FinalizedEip7702Revoke, MAX_EIP7702_REVOKE_FEE_PER_GAS, MAX_EIP7702_REVOKE_GAS_LIMIT,
+    MAX_EIP7702_REVOKE_NONCE, MAX_EIP7702_REVOKE_SIGNED_LENGTH, MAX_EIP7702_REVOKE_UNSIGNED_LENGTH,
+    analyze_eip7702_revoke, eip7702_revoke_outer_digest, finalize_eip7702_revoke,
 };
 
 pub use erc20_transfer::{

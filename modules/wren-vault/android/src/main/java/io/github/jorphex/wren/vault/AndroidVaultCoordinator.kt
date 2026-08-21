@@ -125,6 +125,12 @@ internal sealed interface AndroidVaultContractCallResult {
   data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultContractCallResult
 }
 
+internal sealed interface AndroidVaultEip7702RevocationResult {
+  data class Signed(val evidence: AndroidFinalizedEip7702Revocation) : AndroidVaultEip7702RevocationResult
+  data object Expired : AndroidVaultEip7702RevocationResult
+  data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultEip7702RevocationResult
+}
+
 internal sealed interface AndroidVaultErc20TransferResult {
   data class Signed(val evidence: AndroidErc20TransferSignedEvidence) : AndroidVaultErc20TransferResult
 
@@ -640,6 +646,27 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     }
   }
 
+  /** Dedicated two-signature EIP-7702 revocation; never routes through generic transaction signing. */
+  fun finishEip7702RevocationSign(
+    operation: AndroidVaultOpenAuthorization,
+    request: AndroidEip7702RevocationRequest,
+    reviewedAnalysis: AndroidEip7702RevocationAnalysis,
+    finalValidation: () -> Boolean,
+  ): AndroidVaultEip7702RevocationResult = when (
+    val opened = finishOpen(
+      operation,
+      consume = { plaintext -> executeEip7702RevocationSign(operation, plaintext, request, reviewedAnalysis, finalValidation) },
+      discard = { result -> if (result is AndroidEip7702RevocationExecution.Signed) AndroidEip7702RevocationFinalizer.clear(result.evidence) },
+    )
+  ) {
+    is AndroidVaultOpenResult.Failed -> AndroidVaultEip7702RevocationResult.Failed(opened.reason)
+    is AndroidVaultOpenResult.Opened -> when (val result = opened.value) {
+      AndroidEip7702RevocationExecution.Expired -> AndroidVaultEip7702RevocationResult.Expired
+      is AndroidEip7702RevocationExecution.Failed -> AndroidVaultEip7702RevocationResult.Failed(result.reason)
+      is AndroidEip7702RevocationExecution.Signed -> AndroidVaultEip7702RevocationResult.Signed(result.evidence)
+    }
+  }
+
   /** Deletes the ciphertext before its wrapping key so cleanup cannot strand recoverable data. */
   fun deleteVault(vaultId: String): AndroidVaultDeleteResult {
     val operation = Any()
@@ -1063,6 +1090,75 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       finalized?.let(AndroidNativeTransferFinalizer::clear)
     }
   }
+
+  private fun executeEip7702RevocationSign(
+    operation: AndroidVaultOpenAuthorization,
+    plaintext: ByteBuffer,
+    request: AndroidEip7702RevocationRequest,
+    reviewedAnalysis: AndroidEip7702RevocationAnalysis,
+    finalValidation: () -> Boolean,
+  ): AndroidEip7702RevocationExecution {
+    val path = when {
+      request.signer.accountType == "seed" && request.signer.derivationPath != null && isCanonicalDerivationPath(request.signer.derivationPath) -> request.signer.derivationPath
+      request.signer.accountType == "private-key" && request.signer.derivationPath == null -> ""
+      else -> return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+    }
+    if (request.evidenceExpiresAtMs <= System.currentTimeMillis()) return AndroidEip7702RevocationExecution.Expired
+    val pathBuffer = directPublic(path)
+    var derived: ByteBuffer? = null
+    var rerun: AndroidEip7702RevocationAnalysis? = null
+    var authSignature: ByteArray? = null
+    var outerSignature: ByteArray? = null
+    var finalized: AndroidFinalizedEip7702Revocation? = null
+    return try {
+      when (val result = deriveFromPlaintextCopy(plaintext, path)) {
+        is AndroidVaultPublicBytesResult.Failed -> return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.Core(result.reason))
+        is AndroidVaultPublicBytesResult.Ready -> derived = result.bytes
+      }
+      if (!matchesAddress(derived!!, request.signer.addressBytes) || operation.cancelled.get() || !finalValidation()) return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      when (val result = AndroidEip7702RevocationAnalyzer.analyze(request)) {
+        is AndroidEip7702RevocationAnalysisResult.Failed -> return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.Core(result.reason))
+        is AndroidEip7702RevocationAnalysisResult.Ready -> rerun = result.analysis
+      }
+      if (!AndroidEip7702RevocationAnalyzer.same(rerun!!, reviewedAnalysis) || !AndroidEip7702RevocationAnalyzer.matches(request, rerun!!) || operation.cancelled.get() || !finalValidation()) return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      val authDigest = directPublicBytes(rerun!!.authorizationDigest)
+      try {
+        val signingCopy = copyPlaintext(plaintext)
+        try {
+          when (val signed = AndroidVaultSecretOperations.signEvmDigest(signingCopy, pathBuffer, authDigest)) {
+            is AndroidVaultPublicBytesResult.Failed -> return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.Core(signed.reason))
+            is AndroidVaultPublicBytesResult.Ready -> authSignature = bytes(signed.bytes)
+          }
+        } finally { wipeRejectedPlaintext(signingCopy) }
+      } finally { wipeRejectedPlaintext(authDigest) }
+      val outerDigest = AndroidEip7702RevocationFinalizer.outerDigest(request, authSignature!!) ?: return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      val outerDigestBuffer = directPublicBytes(outerDigest)
+      try {
+        val signingCopy = copyPlaintext(plaintext)
+        try {
+          when (val signed = AndroidVaultSecretOperations.signEvmDigest(signingCopy, pathBuffer, outerDigestBuffer)) {
+            is AndroidVaultPublicBytesResult.Failed -> return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.Core(signed.reason))
+            is AndroidVaultPublicBytesResult.Ready -> outerSignature = bytes(signed.bytes)
+          }
+        } finally { wipeRejectedPlaintext(signingCopy) }
+      } finally { wipeRejectedPlaintext(outerDigestBuffer); outerDigest.fill(0) }
+      if (operation.cancelled.get() || !finalValidation()) return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      when (val result = AndroidEip7702RevocationFinalizer.finalize(request, authSignature!!, outerSignature!!)) {
+        is AndroidEip7702RevocationFinalizationResult.Failed -> return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.Core(result.reason))
+        is AndroidEip7702RevocationFinalizationResult.Ready -> finalized = result.signed
+      }
+      val signed = finalized!!
+      if (!signed.recoveredSigner.contentEquals(request.signer.addressBytes) || !signed.recoveredAuthorization.contentEquals(request.signer.addressBytes) || operation.cancelled.get() || !finalValidation()) return AndroidEip7702RevocationExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      if (request.evidenceExpiresAtMs <= System.currentTimeMillis()) return AndroidEip7702RevocationExecution.Expired
+      finalized = null
+      AndroidEip7702RevocationExecution.Signed(signed)
+    } finally {
+      wipeRejectedPlaintext(pathBuffer); derived?.let(::wipeRejectedPlaintext); rerun?.let { AndroidEip7702RevocationAnalyzer.clear(it) }; authSignature?.fill(0); outerSignature?.fill(0); finalized?.let(AndroidEip7702RevocationFinalizer::clear)
+    }
+  }
+
+  private fun directPublicBytes(value: ByteArray) = ByteBuffer.allocateDirect(value.size).apply { put(value); flip() }
+  private fun bytes(value: ByteBuffer) = ByteArray(value.remaining()).also { value.duplicate().get(it) }
 
   private fun discardNativeTransferExecution(result: AndroidVaultNativeTransferExecution) {
     if (result is AndroidVaultNativeTransferExecution.Signed) result.rawTransaction.fill(0)
@@ -1498,6 +1594,12 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     data object Expired : AndroidVaultContractCallExecution
 
     data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultContractCallExecution
+  }
+
+  private sealed interface AndroidEip7702RevocationExecution {
+    data class Signed(val evidence: AndroidFinalizedEip7702Revocation) : AndroidEip7702RevocationExecution
+    data object Expired : AndroidEip7702RevocationExecution
+    data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidEip7702RevocationExecution
   }
 
   private sealed interface State {

@@ -23,6 +23,7 @@ extern "C" {
 #define WREN_CONTRACT_CALL_ANALYSIS_LENGTH 1116U
 #define WREN_ERC20_TRANSFER_ANALYSIS_LENGTH 344U
 #define WREN_ERC20_TRANSFER_ADMISSION_LENGTH 169U
+#define WREN_EIP7702_REVOKE_ANALYSIS_LENGTH 312U
 #define WREN_PRIVATE_KEY_LENGTH 32U
 #define WREN_MAX_DERIVATION_PATH_LENGTH 128U
 #define WREN_MAX_MNEMONIC_PHRASE_LENGTH 256U
@@ -37,6 +38,8 @@ extern "C" {
 #define WREN_MAX_CONTRACT_CALL_UNSIGNED_LENGTH 1024U
 #define WREN_MAX_CONTRACT_CALL_SIGNED_LENGTH 1024U
 #define WREN_MAX_SECRET_BUFFER_LENGTH 4096U
+#define WREN_MAX_EIP7702_REVOKE_UNSIGNED_LENGTH 2048U
+#define WREN_MAX_EIP7702_REVOKE_SIGNED_LENGTH 3072U
 
 typedef enum WrenCoreStatus {
   WREN_CORE_STATUS_OK = 0,
@@ -111,6 +114,28 @@ typedef enum WrenCoreStatus {
   WREN_CORE_STATUS_ERC20_TRANSFER_NONEMPTY_ACCESS_LIST = 69,
   WREN_CORE_STATUS_ERC20_TRANSFER_REVIEW_MISMATCH = 70,
   WREN_CORE_STATUS_ERC20_TRANSFER_SIGNER_MISMATCH = 71,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INPUT_TOO_LONG = 72,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_TYPE = 73,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_RLP = 74,
+  WREN_CORE_STATUS_EIP7702_REVOKE_TRAILING_BYTES = 75,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_FIELD_COUNT = 76,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_CHAIN_ID = 77,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_NONCE = 78,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_AUTHORIZATION_NONCE = 79,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_PRIORITY_FEE = 80,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_MAX_FEE = 81,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_GAS_LIMIT = 82,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_DESTINATION = 83,
+  WREN_CORE_STATUS_EIP7702_REVOKE_NONZERO_VALUE = 84,
+  WREN_CORE_STATUS_EIP7702_REVOKE_NONEMPTY_DATA = 85,
+  WREN_CORE_STATUS_EIP7702_REVOKE_NONEMPTY_ACCESS_LIST = 86,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_AUTHORIZATION_LIST = 87,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_AUTHORIZATION_CHAIN = 88,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_AUTHORIZATION_ADDRESS = 89,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_AUTHORIZATION_SIGNATURE = 90,
+  WREN_CORE_STATUS_EIP7702_REVOKE_TEMPLATE_MISMATCH = 91,
+  WREN_CORE_STATUS_EIP7702_REVOKE_INVALID_SIGNATURE = 92,
+  WREN_CORE_STATUS_EIP7702_REVOKE_SIGNED_TOO_LONG = 93,
   WREN_CORE_STATUS_PANIC = 255
 } WrenCoreStatus;
 
@@ -179,6 +204,50 @@ int32_t wren_native_transfer_analyze(
     size_t unsigned_transaction_length,
     uint8_t *analysis_out,
     size_t analysis_out_length);
+
+/* Strictly analyze a type-4 self-revocation template. The template contains one zero-address
+ * authorization with the fixed qualification placeholder signature. The 312-byte analysis is
+ * chain, n, n+1, n+2, fee/gas words, authority, template digest, authorization digest, schema one,
+ * and zero reserved bytes. */
+int32_t wren_eip7702_revoke_analyze(
+    const uint8_t *template_bytes,
+    size_t template_length,
+    const uint8_t *authority,
+    size_t authority_length,
+    uint8_t *analysis_out,
+    size_t analysis_out_length);
+
+/* Replace only the one authorization signature and attach one outer signature. Outputs are zero
+ * on failure after validation; raw_transaction_written receives the exact signed length. */
+int32_t wren_eip7702_revoke_finalize(
+    const uint8_t *template_bytes,
+    size_t template_length,
+    const uint8_t *authority,
+    size_t authority_length,
+    const uint8_t *authorization_signature,
+    size_t authorization_signature_length,
+    const uint8_t *outer_signature,
+    size_t outer_signature_length,
+    uint8_t *raw_transaction_out,
+    size_t raw_transaction_out_capacity,
+    size_t *raw_transaction_written,
+    uint8_t *transaction_hash_out,
+    size_t transaction_hash_out_length,
+    uint8_t *recovered_signer_out,
+    size_t recovered_signer_out_length,
+    uint8_t *recovered_authorization_out,
+    size_t recovered_authorization_out_length);
+
+/* Compute the outer type-4 digest after replacing the one authorization signature. */
+int32_t wren_eip7702_revoke_outer_digest(
+    const uint8_t *template_bytes,
+    size_t template_length,
+    const uint8_t *authority,
+    size_t authority_length,
+    const uint8_t *authorization_signature,
+    size_t authorization_signature_length,
+    uint8_t *digest_out,
+    size_t digest_out_length);
 
 /*
  * Revalidate exact unsigned transfer bytes and attach an exact canonical r || s || yParity

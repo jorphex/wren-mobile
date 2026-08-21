@@ -7,7 +7,14 @@ import {
 import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Alert,
+  AppState,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
 import { readAccountRegistry } from "../../src/application/accountRegistry";
 import { notifyAccountProfilesChanged } from "../../src/application/accountProfileEvents";
@@ -25,6 +32,7 @@ import {
 import { removeWatchAccount } from "../../src/application/watchAccountRemoval";
 import { createWatchAccountRemovalDependencies } from "../../src/application/watchAccountRemovalRuntime.native";
 import { useEip7702Awareness } from "../../src/application/useEip7702Awareness";
+import { executeAndSubmitEip7702Revocation } from "../../src/application/transactionExecutionRuntime.native";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
@@ -395,6 +403,7 @@ export default function AccountDetailScreen() {
           <Eip7702AwarenessFacts
             account={detail.account}
             copied={delegateCopied}
+            onBusyChange={setBusy}
             onCopyDelegate={copyDelegate}
             state={awareness}
           />
@@ -490,11 +499,13 @@ function SeedDerivationAction({
 function Eip7702AwarenessFacts({
   account,
   copied,
+  onBusyChange,
   onCopyDelegate,
   state,
 }: {
   readonly account: Account;
   readonly copied: boolean;
+  readonly onBusyChange: (busy: boolean) => void;
   readonly onCopyDelegate: () => void;
   readonly state: ReturnType<typeof useEip7702Awareness>;
 }) {
@@ -568,15 +579,145 @@ function Eip7702AwarenessFacts({
         />
       </View>
       {account.type !== "watch" ? (
-        <Text style={styles.signerWarning}>
-          Delegated code can change how this account behaves. Review it before
-          signing.
-        </Text>
+        <>
+          <Text style={styles.signerWarning}>
+            Delegated code can change how this account behaves. Review it before
+            signing.
+          </Text>
+          <Eip7702RevocationAction
+            accountId={account.id}
+            address={account.address}
+            onBusyChange={onBusyChange}
+          />
+        </>
       ) : null}
       <WrenEvidenceText trust="configured-rpc">
         Configured RPC · eth_getCode
       </WrenEvidenceText>
     </View>
+  );
+}
+
+function Eip7702RevocationAction({
+  accountId,
+  address,
+  onBusyChange,
+}: {
+  readonly accountId: string;
+  readonly address: string;
+  readonly onBusyChange: (busy: boolean) => void;
+}) {
+  const database = useSQLiteContext();
+  const vault = useVaultLifecycle(database);
+  const alert = useSingleAction();
+  const [busy, setBusy] = useState(false);
+  const active = useRef(false);
+  const execution = useRef<AbortController | undefined>(undefined);
+
+  useFocusEffect(
+    useCallback(() => {
+      active.current = AppState.currentState === "active";
+      const subscription = AppState.addEventListener("change", (state) => {
+        active.current = state === "active";
+        if (!active.current) execution.current?.abort();
+      });
+      return () => {
+        active.current = false;
+        execution.current?.abort();
+        execution.current = undefined;
+        subscription.remove();
+        onBusyChange(false);
+        setBusy(false);
+        alert.release();
+      };
+    }, [alert, onBusyChange]),
+  );
+
+  useEffect(
+    () => () => {
+      execution.current?.abort();
+      alert.release();
+    },
+    [alert],
+  );
+
+  if (
+    vault.phase !== "ready" ||
+    vault.status.qualificationBuild !== true ||
+    vault.status.canRevokeEip7702 !== true
+  ) {
+    return null;
+  }
+
+  const run = async () => {
+    if (busy || !active.current) return;
+    const controller = new AbortController();
+    execution.current = controller;
+    setBusy(true);
+    onBusyChange(true);
+    try {
+      const result = await executeAndSubmitEip7702Revocation(
+        database,
+        {
+          accountId,
+          address,
+        },
+        {
+          signal: controller.signal,
+        },
+      );
+      if (!active.current || controller.signal.aborted) return;
+      const submitted = result.outcome === "submitted";
+      Alert.alert(
+        submitted ? "Removal submitted" : "Submission needs attention",
+        submitted
+          ? "Wren submitted the exact removal transaction. Delegation is cleared only after Activity confirms the receipt and an empty-code check."
+          : "Review Activity before retrying. Wren will not create another signature automatically.",
+      );
+    } catch {
+      if (active.current && !controller.signal.aborted) {
+        Alert.alert(
+          "Delegation not removed",
+          "Wren could not complete the secure removal. Nothing new was signed automatically.",
+        );
+      }
+    } finally {
+      if (execution.current === controller) execution.current = undefined;
+      if (active.current) {
+        setBusy(false);
+        onBusyChange(false);
+      }
+    }
+  };
+
+  return (
+    <WrenButton
+      accessibilityHint="Reviews and submits an exact zero-delegate self-revocation"
+      busy={busy}
+      busyLabel="Preparing secure review…"
+      label="Remove delegation"
+      onPress={() =>
+        alert.run(() =>
+          Alert.alert(
+            "Remove this delegation?",
+            "This signs two linked EIP-7702 signatures in one transaction. Network fees apply. A receipt alone does not prove the account code was cleared.",
+            [
+              { onPress: alert.release, style: "cancel", text: "Cancel" },
+              {
+                onPress: () => {
+                  alert.release();
+                  void run();
+                },
+                style: "destructive",
+                text: "Review removal",
+              },
+            ],
+            { onDismiss: alert.release },
+          ),
+        )
+      }
+      variant="danger"
+    />
   );
 }
 

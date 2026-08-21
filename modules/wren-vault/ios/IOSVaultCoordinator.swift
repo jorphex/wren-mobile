@@ -109,6 +109,14 @@ enum IOSVaultContractCallOperationResult {
   case failed(IOSNativeCoreFailure)
 }
 
+enum IOSVaultEip7702RevocationOperationResult {
+  case signed(raw: Data, hash: Data, signer: Data, authorization: Data)
+  case expired
+  case reviewRequired
+  case accountMismatch
+  case failed(IOSNativeCoreFailure)
+}
+
 private final class IOSVaultOperationToken {
   let authenticationContext: LAContext
   private let monitor = NSLock()
@@ -521,6 +529,93 @@ final class IOSVaultCoordinator: @unchecked Sendable {
         }
       }
     )
+  }
+
+  /// Dedicated two-signature EIP-7702 revocation. The type-4 parser and
+  /// finalizer remain the only code allowed to construct this transaction.
+  func eip7702RevocationSign(
+    vaultId: String,
+    authenticationReason: String,
+    path: Data,
+    request: IOSEip7702RevocationRequest,
+    reviewedAnalysis: IOSEip7702RevocationAnalysis,
+    preOpenValidation: @escaping () -> Bool,
+    willAuthenticate: @escaping () -> Void,
+    didAuthenticate: @escaping () -> Void,
+    finalValidation: @escaping () -> Bool
+  ) -> IOSVaultOpenResult<IOSVaultEip7702RevocationOperationResult> {
+    open(
+      vaultId: vaultId,
+      authenticationReason: authenticationReason,
+      preOpenResult: {
+        guard IOSEip7702RevocationRequestParser.currentTimeMs < request.evidenceExpiresAtMs,
+          preOpenValidation() else { return .reviewRequired }
+        return nil
+      },
+      willAuthenticate: willAuthenticate,
+      didAuthenticate: didAuthenticate,
+      operation: { plaintext in
+        self.eip7702RevocationSign(
+          plaintext: plaintext, path: path, request: request,
+          reviewedAnalysis: reviewedAnalysis, finalValidation: finalValidation
+        )
+      },
+      discard: { result in
+        if case .signed(var raw, var hash, var signer, var authorization) = result {
+          raw.resetBytes(in: 0..<raw.count); hash.resetBytes(in: 0..<hash.count)
+          signer.resetBytes(in: 0..<signer.count); authorization.resetBytes(in: 0..<authorization.count)
+        }
+      }
+    )
+  }
+
+  private func eip7702RevocationSign(
+    plaintext: UnsafeMutableRawBufferPointer,
+    path: Data,
+    request: IOSEip7702RevocationRequest,
+    reviewedAnalysis: IOSEip7702RevocationAnalysis,
+    finalValidation: () -> Bool
+  ) -> IOSVaultEip7702RevocationOperationResult {
+    guard IOSEip7702RevocationRequestParser.currentTimeMs < request.evidenceExpiresAtMs else { return .expired }
+    guard case .ready(let derived) = deriveFromDuplicate(plaintext: plaintext, path: path),
+      derived == request.signerBytes else { return .accountMismatch }
+    guard let fresh = IOSEip7702RevocationCoreBridge.analyze(
+      template: request.template, authority: request.signerBytes
+    ), fresh == reviewedAnalysis, fresh.matches(request),
+      finalValidation() else { return .reviewRequired }
+    var authDigest = fresh.authorizationDigest
+    let authorization: IOSNativeSecret
+    switch path.withUnsafeBytes({ pathBytes in
+      authDigest.withUnsafeBytes { digestBytes in
+        IOSVaultSecretOperations.signEvmDigestNative(plaintext: plaintext, path: pathBytes, digest: digestBytes)
+      }
+    }) {
+    case .failed(let failure): return .failed(failure)
+    case .ready(let value): authorization = value
+    }
+    defer { authorization.close(); authDigest.resetBytes(in: 0..<authDigest.count) }
+    let authBytes = authorization.withUnsafeBytes { bytes in Data(bytes: bytes.baseAddress!, count: bytes.count) }
+    guard finalValidation(),
+      let outerDigest = IOSEip7702RevocationCoreBridge.outerDigest(
+        template: request.template, authority: request.signerBytes, authorization: authBytes
+      ) else { return .reviewRequired }
+    let outer: IOSNativeSecret
+    switch path.withUnsafeBytes({ pathBytes in
+      outerDigest.withUnsafeBytes { digestBytes in
+        IOSVaultSecretOperations.signEvmDigestNative(plaintext: plaintext, path: pathBytes, digest: digestBytes)
+      }
+    }) {
+    case .failed(let failure): return .failed(failure)
+    case .ready(let value): outer = value
+    }
+    defer { outer.close() }
+    guard finalValidation(), let finalized = IOSEip7702RevocationCoreBridge.finalize(
+      template: request.template, authority: request.signerBytes,
+      authorization: authBytes, outer: outer
+    ), finalized.signer == request.signerBytes,
+      finalized.authorization == request.signerBytes else { return .accountMismatch }
+    return .signed(raw: finalized.raw, hash: finalized.hash,
+      signer: finalized.signer, authorization: finalized.authorization)
   }
 
   func exportMnemonic(
