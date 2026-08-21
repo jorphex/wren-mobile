@@ -1,12 +1,13 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { PressableProps, StyleProp, ViewStyle } from "react-native";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   useWrenReducedMotion,
   wrenColors,
   wrenFonts,
   wrenRadii,
+  wrenMotion,
   wrenSpace,
   wrenTargets,
 } from "../design/wren";
@@ -18,6 +19,7 @@ export type WrenButtonProps = Readonly<{
   disabled?: boolean;
   busy?: boolean;
   busyLabel?: string;
+  selected?: boolean;
   accessibilityHint?: string;
   accessibilityLabel?: string;
   icon?: ReactNode;
@@ -34,34 +36,74 @@ export function WrenButton({
   icon,
   label,
   onPress,
+  selected = false,
   style,
   testID,
   variant = "primary",
 }: WrenButtonProps) {
   const reduceMotion = useWrenReducedMotion();
   const unavailable = disabled || busy;
+  const [pressProgress] = useState(() => new Animated.Value(1));
+  const animatePress = (toValue: number) => {
+    pressProgress.stopAnimation();
+    if (reduceMotion) {
+      pressProgress.setValue(1);
+      return;
+    }
+    Animated.timing(pressProgress, {
+      duration: wrenMotion.fast,
+      toValue,
+      useNativeDriver: true,
+    }).start();
+  };
+  useEffect(
+    () => () => {
+      pressProgress.stopAnimation();
+    },
+    [pressProgress],
+  );
   return (
     <Pressable
       accessibilityHint={accessibilityHint}
       accessibilityLabel={busy ? busyLabel : (accessibilityLabel ?? label)}
       accessibilityRole="button"
-      accessibilityState={{ busy, disabled: unavailable }}
+      accessibilityState={{ busy, disabled: unavailable, selected }}
       disabled={unavailable}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.base,
-        styles[variant],
-        unavailable && styles.disabled,
-        pressed && !unavailable && styles[`${variant}Pressed`],
-        pressed && !unavailable && !reduceMotion && styles.pressed,
-        style,
-      ]}
+      onPressIn={() => animatePress(0)}
+      onPressOut={() => animatePress(1)}
+      style={style}
       testID={testID}
     >
-      {icon ? <View accessibilityElementsHidden>{icon}</View> : null}
-      <Text style={[styles.label, styles[`${variant}Label`]]}>
-        {busy ? busyLabel : label}
-      </Text>
+      {({ pressed }) => (
+        <Animated.View
+          style={[
+            styles.base,
+            styles[variant],
+            unavailable && styles.disabled,
+            pressed && !unavailable && styles[`${variant}Pressed`],
+            !reduceMotion && {
+              opacity: pressProgress.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0.82, 1],
+              }),
+              transform: [
+                {
+                  scale: pressProgress.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.985, 1],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          {icon ? <View accessibilityElementsHidden>{icon}</View> : null}
+          <Text style={[styles.label, styles[`${variant}Label`]]}>
+            {busy ? busyLabel : label}
+          </Text>
+        </Animated.View>
+      )}
     </Pressable>
   );
 }
@@ -107,6 +149,5 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.52 },
   primaryPressed: { backgroundColor: wrenColors.goldActive },
   secondaryPressed: { backgroundColor: wrenColors.active },
-  dangerPressed: { backgroundColor: "#351C1A" },
-  pressed: { transform: [{ translateY: 1 }] },
+  dangerPressed: { backgroundColor: wrenColors.dangerActive },
 });

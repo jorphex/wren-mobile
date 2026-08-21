@@ -50,8 +50,7 @@ export function WrenBackground({
   const mossY = height * -0.08;
   const brassY = height * 0.54 + verticalShift;
   const violetY = height * 1.04 - verticalShift;
-  const entryX = (motionSeed % 2 === 0 ? -1 : 1) * width * 0.12;
-  const entryY = (motionSeed % 3 === 0 ? 1 : -1) * height * 0.035;
+  const entryY = motionSeed % 2 === 0 ? 4 : -4;
 
   useFocusEffect(
     useCallback(() => {
@@ -72,7 +71,7 @@ export function WrenBackground({
           useNativeDriver: true,
         }),
         Animated.timing(contentTransition, {
-          duration: wrenMotion.fast,
+          duration: wrenMotion.standard,
           easing: Easing.out(Easing.quad),
           toValue: 1,
           useNativeDriver: true,
@@ -96,12 +95,6 @@ export function WrenBackground({
             }),
             transform: [
               {
-                translateX: transition.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [entryX, 0],
-                }),
-              },
-              {
                 translateY: transition.interpolate({
                   inputRange: [0, 1],
                   outputRange: [entryY, 0],
@@ -110,7 +103,7 @@ export function WrenBackground({
               {
                 scale: transition.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [1.035, 1],
+                  outputRange: [1.006, 1],
                 }),
               },
             ],
@@ -173,7 +166,21 @@ export function WrenBackground({
         <Image resizeMode="repeat" source={grainSource} style={styles.grain} />
       </View>
       <Animated.View
-        style={[styles.content, contentStyle, { opacity: contentTransition }]}
+        style={[
+          styles.content,
+          contentStyle,
+          {
+            opacity: contentTransition,
+            transform: [
+              {
+                translateY: contentTransition.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [4, 0],
+                }),
+              },
+            ],
+          },
+        ]}
       >
         {children}
       </Animated.View>

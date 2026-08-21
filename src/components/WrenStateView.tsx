@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
 import { wrenColors, wrenSpace, wrenTextStyles } from "../design/wren";
 import { WrenButton } from "./WrenButton";
@@ -28,6 +28,13 @@ export function WrenStateView({
       accessibilityRole={alert ? "alert" : undefined}
       style={styles.root}
     >
+      {kind === "loading" ? (
+        <ActivityIndicator
+          accessibilityElementsHidden
+          color={wrenColors.gold}
+          size="small"
+        />
+      ) : null}
       {icon ? (
         <WrenIcon
           accessibilityElementsHidden

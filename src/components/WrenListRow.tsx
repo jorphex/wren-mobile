@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   useWrenReducedMotion,
   wrenColors,
+  wrenMotion,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
@@ -39,6 +40,25 @@ export function WrenListRow({
   trailing,
 }: WrenListRowProps) {
   const reduceMotion = useWrenReducedMotion();
+  const [pressProgress] = useState(() => new Animated.Value(1));
+  const animatePress = (toValue: number) => {
+    pressProgress.stopAnimation();
+    if (reduceMotion) {
+      pressProgress.setValue(1);
+      return;
+    }
+    Animated.timing(pressProgress, {
+      duration: wrenMotion.fast,
+      toValue,
+      useNativeDriver: true,
+    }).start();
+  };
+  useEffect(
+    () => () => {
+      pressProgress.stopAnimation();
+    },
+    [pressProgress],
+  );
   const body = (
     <>
       {leading ? (
@@ -61,9 +81,9 @@ export function WrenListRow({
       ) : null}
     </>
   );
-  const rowStyle = [styles.row, divided && styles.divided, style];
+  const rowStyle = [styles.row, divided && styles.divided];
 
-  if (!onPress) return <View style={rowStyle}>{body}</View>;
+  if (!onPress) return <View style={[rowStyle, style]}>{body}</View>;
   return (
     <Pressable
       accessibilityHint={accessibilityHint}
@@ -74,12 +94,35 @@ export function WrenListRow({
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
-        rowStyle,
-        pressed && !reduceMotion && styles.pressed,
-      ]}
+      onPressIn={() => animatePress(0)}
+      onPressOut={() => animatePress(1)}
+      style={style}
     >
-      {body}
+      {({ pressed }) => (
+        <Animated.View
+          style={[
+            rowStyle,
+            disabled && styles.disabled,
+            pressed && styles.pressed,
+            !reduceMotion && {
+              opacity: pressProgress.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0.78, 1],
+              }),
+              transform: [
+                {
+                  scale: pressProgress.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.992, 1],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          {body}
+        </Animated.View>
+      )}
     </Pressable>
   );
 }
@@ -91,6 +134,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[3],
     minHeight: 64,
     paddingVertical: wrenSpace[3],
+    width: "100%",
   },
   divided: {
     borderBottomColor: wrenColors.borderSubtle,
@@ -109,8 +153,8 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
   },
   trailing: { alignItems: "flex-end", flexShrink: 1 },
+  disabled: { opacity: 0.48 },
   pressed: {
     backgroundColor: wrenColors.hover,
-    transform: [{ translateX: 1 }],
   },
 });

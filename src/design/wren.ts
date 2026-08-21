@@ -35,12 +35,15 @@ export const wrenColors = {
   mossHover: "#98BA90",
   mossActive: "#75956F",
   mossSoft: "#172219",
+  mossBorder: "#456145",
   success: "#8FB687",
   successSoft: "#152318",
   warning: "#DDB467",
   warningSoft: "#281F12",
+  warningBorder: "#66502A",
   danger: "#DF8377",
   dangerSoft: "#2A1716",
+  dangerActive: "#351C1A",
   info: "#8AB5C7",
   infoSoft: "#142128",
   focus: "#BFA77E",
@@ -192,7 +195,7 @@ export const wrenMotion = {
   standard: 180,
   slow: 240,
   /** Deliberate route atmosphere transition; never run before preference resolves. */
-  page: 560,
+  page: 260,
 } as const;
 
 let reduceMotion = true;
