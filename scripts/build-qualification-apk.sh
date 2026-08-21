@@ -47,11 +47,17 @@ for signing_file in \
     exit 1
   fi
 done
-work_dir="$(mktemp -d "${TMPDIR:-/tmp}/wren-qualification-build.XXXXXX")"
 artifact_dir="$project_dir/artifacts"
+if [[ -L "$artifact_dir" ]]; then
+  echo "Qualification artifact directory must not be a symlink" >&2
+  exit 1
+fi
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/wren-qualification-build.XXXXXX")"
 cleanup() {
   rm -rf "$work_dir"
-  rm -f "$artifact_dir/.wren-qualification.apk.tmp"
+  if [[ ! -L "$artifact_dir" ]]; then
+    rm -f "$artifact_dir/.wren-qualification.apk.tmp"
+  fi
 }
 trap cleanup EXIT
 
@@ -86,10 +92,6 @@ WREN_QUALIFICATION_BUILD=1 npx expo prebuild --clean --platform android --no-ins
 cd "$project_dir/android"
 ./gradlew --no-daemon -PwrenQualificationBuild=true :app:assembleRelease
 
-if [[ -L "$artifact_dir" ]]; then
-  echo "Qualification artifact directory must not be a symlink" >&2
-  exit 1
-fi
 mkdir -p "$artifact_dir"
 chmod 700 "$artifact_dir"
 if [[ "$(file_mode "$artifact_dir")" != "700" ]]; then

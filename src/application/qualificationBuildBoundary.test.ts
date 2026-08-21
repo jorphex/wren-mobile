@@ -75,7 +75,10 @@ test("qualification requires both an explicit config environment and Gradle prop
   assert.match(buildScript, /stat -f '%Lp'/u);
   assert.match(buildScript, /WREN_ANDROID_BUILD_TOOLS_ROOT/u);
   assert.match(buildScript, /openssl dgst -sha256 -r/u);
-  assert.match(buildScript, /Qualification artifact directory must have mode 700/u);
+  assert.match(
+    buildScript,
+    /Qualification artifact directory must have mode 700/u,
+  );
   assert.match(buildScript, /Qualification artifacts must have mode 600/u);
   assert.doesNotMatch(buildScript, /sort -V|sha256sum|-mindepth|-maxdepth/u);
   assert.match(buildScript, /pwd -P/u);
