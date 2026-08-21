@@ -117,12 +117,9 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
   assert.match(workflowActions, /qualificationBuild === true/u);
   assert.match(workflowActions, /canExecuteEarnWorkflow === true/u);
   assert.match(workflowActions, /WorkflowAvailability/u);
-  assert.match(workflowActions, /Checking whether Earn actions are available/u);
-  assert.match(workflowActions, /Earn actions are unavailable in this build/u);
-  assert.match(
-    workflowActions,
-    /Earn action availability could not be checked/u,
-  );
+  assert.match(workflowActions, /Checking action availability/u);
+  assert.match(workflowActions, /cannot open secure Earn reviews/u);
+  assert.match(workflowActions, /Action availability could not be checked/u);
   assert.match(workflowActions, /executeQualificationEarnWorkflowStep/u);
   assert.match(workflowActions, /new AbortController\(\)/u);
   assert.match(workflowActions, /signal: controller\.signal/u);

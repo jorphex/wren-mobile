@@ -6,7 +6,7 @@ import {
   revalidateTransactionOperation,
   type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
-import type { EvmChainConfig } from "../domain/chain";
+import type { EvmChainConfig, EvmNativeCurrency } from "../domain/chain";
 import {
   inspectTransactionOperation,
   type TransactionInspectorLocalFacts,
@@ -51,6 +51,7 @@ export interface ActivityDetail {
   readonly chain: Readonly<{
     readonly id: `eip155:${string}`;
     readonly name: string;
+    readonly nativeCurrency: EvmNativeCurrency | null;
     /** Exact local availability; non-enabled values never permit RPC evidence. */
     readonly availability: ActivityDetailChainAvailability;
   }>;
@@ -228,6 +229,7 @@ function detail(
     chain: Object.freeze({
       id: operation.chainId,
       name: chain?.name ?? operation.chainId,
+      nativeCurrency: chain?.nativeCurrency ?? null,
       availability: chainAvailability,
     }),
     status,

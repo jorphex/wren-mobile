@@ -651,7 +651,7 @@ describe("production activity timeline", () => {
     assert.match(rowSource, /checkedAfterReconciliation/u);
     assert.match(
       rowSource,
-      /accessibilityLabel=\{`\$\{identity\}\.[\s\S]*to \$\{compact\(recipient\(entry\)\)\}/u,
+      /const accessibilityLabel = `\$\{identity\}\.[\s\S]*\$\{contextLabel\(entry\)\}/u,
     );
     assert.match(
       rowSource,

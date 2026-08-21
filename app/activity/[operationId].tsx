@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { useActivityDetail } from "../../src/application/useActivityDetail";
+import { listCustomErc20Definitions } from "../../src/adapters/sqlite/customErc20Definitions";
 import { useEip7702Clearance } from "../../src/application/useEip7702Clearance";
 import { ActivityDetailScreen } from "../../src/components/activity/ActivityDetailScreen";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
@@ -33,6 +34,18 @@ export default function ActivityDetailRoute() {
   );
   const [copyFeedback, setCopyFeedback] = useState<CopyLabel>();
   const [copyFailure, setCopyFailure] = useState<string>();
+  const [loadedTokenPresentation, setLoadedTokenPresentation] = useState<
+    | Readonly<{
+        identity: string;
+        value: Readonly<{
+          decimals: number;
+          symbol: string;
+          unverified: true;
+        }>;
+      }>
+    | undefined
+  >();
+  const tokenPresentationGeneration = useRef(0);
   const operationId = useMemo(() => {
     const candidate = params.operationId;
     return typeof candidate === "string" && OPERATION_ID.test(candidate)
@@ -50,6 +63,49 @@ export default function ActivityDetailRoute() {
       ? operationId
       : undefined,
   );
+  const tokenIdentity = detail.detail?.local.erc20
+    ? `${detail.detail.local.chainId}/${detail.detail.local.erc20.tokenContract.toLowerCase()}`
+    : undefined;
+  const tokenPresentation =
+    loadedTokenPresentation &&
+    loadedTokenPresentation.identity === tokenIdentity
+      ? loadedTokenPresentation.value
+      : undefined;
+
+  useEffect(() => {
+    const generation = ++tokenPresentationGeneration.current;
+    const token = detail.detail?.local.erc20;
+    if (!token || !tokenIdentity) return;
+    void listCustomErc20Definitions(database)
+      .then((records) => {
+        if (
+          generation !== tokenPresentationGeneration.current ||
+          !focused.current ||
+          !appActive.current
+        ) {
+          return;
+        }
+        const record = records.find(
+          ({ observation }) =>
+            observation.definition.chainId === detail.detail?.local.chainId &&
+            observation.definition.contractAddress.toLowerCase() ===
+              token.tokenContract.toLowerCase(),
+        );
+        if (!record) return;
+        setLoadedTokenPresentation({
+          identity: tokenIdentity,
+          value: {
+            decimals: record.observation.definition.decimals,
+            symbol: record.observation.definition.symbol,
+            unverified: true,
+          },
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      tokenPresentationGeneration.current += 1;
+    };
+  }, [database, detail.detail, tokenIdentity]);
 
   const clearCopyFeedback = useCallback(() => {
     copyGeneration.current += 1;
@@ -82,6 +138,10 @@ export default function ActivityDetailRoute() {
     const subscription = AppState.addEventListener("change", (nextState) => {
       appActive.current = nextState === "active";
       if (!appActive.current) clearCopyFeedback();
+      if (!appActive.current) {
+        tokenPresentationGeneration.current += 1;
+        setLoadedTokenPresentation(undefined);
+      }
     });
     return () => subscription.remove();
   }, [clearCopyFeedback]);
@@ -142,6 +202,7 @@ export default function ActivityDetailRoute() {
       onCopy={onCopy}
       onRefresh={detail.refresh}
       snapshot={detail}
+      {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
       titleRef={titleRef}
       valuesHidden={privacy.accountValuesHidden}
     />

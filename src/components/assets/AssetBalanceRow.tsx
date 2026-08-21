@@ -28,6 +28,7 @@ export function AssetBalanceRow({
   name,
   network,
   amount,
+  identityDetail,
   detail,
   chainId,
   contractAddress,
@@ -41,7 +42,8 @@ export function AssetBalanceRow({
   readonly symbol: string;
   readonly name: string;
   readonly network: string;
-  readonly amount: string;
+  readonly amount?: string;
+  readonly identityDetail?: string;
   readonly detail?: string;
   readonly chainId: string;
   readonly contractAddress?: string;
@@ -56,13 +58,17 @@ export function AssetBalanceRow({
   const { fontScale } = useWindowDimensions();
   const stacked = fontScale >= wrenTextScale.large;
   const amountSuffix = ` ${symbol}`;
-  const amountHasSymbol = amount.endsWith(amountSuffix);
-  const amountValue = amountHasSymbol
-    ? amount.slice(0, -amountSuffix.length)
-    : amount;
+  const amountHasSymbol = amount?.endsWith(amountSuffix) ?? false;
+  const amountValue =
+    amount === undefined
+      ? undefined
+      : amountHasSymbol
+        ? amount.slice(0, -amountSuffix.length)
+        : amount;
   const accessibilityLabel = [
     name,
     symbol,
+    identityDetail,
     `on ${network}`,
     unverified ? "contract-reported token labels, not verified" : undefined,
     masked ? "account balance and holding value hidden" : amount,
@@ -92,6 +98,12 @@ export function AssetBalanceRow({
         </View>
         <View style={styles.identity}>
           <Text style={styles.name}>{name}</Text>
+          {identityDetail ? (
+            <Text style={styles.network}>{identityDetail}</Text>
+          ) : null}
+          {unverified ? (
+            <Text style={styles.unverified}>Unverified token labels</Text>
+          ) : null}
           {showNetwork ? (
             <Text
               style={[styles.network, { color: assetChainColorFor(chainId) }]}
@@ -100,15 +112,17 @@ export function AssetBalanceRow({
             </Text>
           ) : null}
         </View>
-        <View style={[styles.amountColumn, stacked && styles.amountStacked]}>
-          <Text style={[styles.amount, stacked && styles.amountTextStacked]}>
-            {masked ? MASKED_BALANCE_VALUE : amountValue}
-            {amountHasSymbol ? (
-              <Text style={styles.amountSymbol}> {symbol}</Text>
-            ) : null}
-          </Text>
-          {detail ? <Text style={styles.detail}>{detail}</Text> : null}
-        </View>
+        {amount === undefined ? null : (
+          <View style={[styles.amountColumn, stacked && styles.amountStacked]}>
+            <Text style={[styles.amount, stacked && styles.amountTextStacked]}>
+              {masked ? MASKED_BALANCE_VALUE : amountValue}
+              {amountHasSymbol ? (
+                <Text style={styles.amountSymbol}> {symbol}</Text>
+              ) : null}
+            </Text>
+            {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+          </View>
+        )}
       </View>
       {quote ? (
         <View
@@ -199,6 +213,13 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     marginTop: 1,
     textTransform: "uppercase",
+  },
+  unverified: {
+    color: wrenColors.warning,
+    fontFamily: wrenFonts.uiMedium,
+    fontSize: 10,
+    lineHeight: 14,
+    marginTop: 1,
   },
   amountColumn: {
     alignItems: "flex-end",

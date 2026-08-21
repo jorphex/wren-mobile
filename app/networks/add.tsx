@@ -1,14 +1,7 @@
 import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useRef, useState } from "react";
-import {
-  Keyboard,
-  Pressable,
-  StyleSheet,
-  Text,
-  type TextInput,
-  View,
-} from "react-native";
+import { Keyboard, StyleSheet, Text, type TextInput, View } from "react-native";
 
 import { verifyAndSaveCustomChain } from "../../src/application/chainRegistry";
 import {
@@ -21,14 +14,10 @@ import { validateCustomChainForm } from "../../src/application/customChainForm";
 import { RpcAdapterError } from "../../src/adapters/rpc/router";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenCheckbox } from "../../src/components/WrenCheckbox";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import {
-  wrenColors,
-  wrenRadii,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../src/design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 export default function AddNetworkScreen() {
   const database = useSQLiteContext();
@@ -159,6 +148,7 @@ export default function AddNetworkScreen() {
             onSubmitEditing={() => nameRef.current?.focus()}
             placeholder="1"
             returnKeyType="next"
+            valueRole="technical"
             value={chainNumber}
           />
           <WrenInput
@@ -166,14 +156,14 @@ export default function AddNetworkScreen() {
             editable={!verifying}
             {...(fieldErrors.name ? { error: fieldErrors.name } : {})}
             label="Network name"
-            maxLength={MAX_CHAIN_NAME_LENGTH * 4}
+            maxLength={MAX_CHAIN_NAME_LENGTH}
             onChangeText={(value) => {
               setName(value);
               setFieldErrors({});
               setMessage(undefined);
             }}
             onSubmitEditing={() => currencyNameRef.current?.focus()}
-            placeholder="Network name"
+            placeholder="Ethereum Mainnet"
             returnKeyType="next"
             value={name}
           />
@@ -190,7 +180,7 @@ export default function AddNetworkScreen() {
               ? { error: fieldErrors.currencyName }
               : {})}
             label="Currency name"
-            maxLength={MAX_NATIVE_CURRENCY_NAME_LENGTH * 4}
+            maxLength={MAX_NATIVE_CURRENCY_NAME_LENGTH}
             onChangeText={(value) => {
               setCurrencyName(value);
               setFieldErrors({});
@@ -207,7 +197,7 @@ export default function AddNetworkScreen() {
             editable={!verifying}
             {...(fieldErrors.symbol ? { error: fieldErrors.symbol } : {})}
             label="Currency symbol"
-            maxLength={MAX_NATIVE_CURRENCY_SYMBOL_LENGTH * 4}
+            maxLength={MAX_NATIVE_CURRENCY_SYMBOL_LENGTH}
             onChangeText={(value) => {
               setSymbol(value);
               setFieldErrors({});
@@ -233,6 +223,7 @@ export default function AddNetworkScreen() {
             onSubmitEditing={() => explorerRef.current?.focus()}
             placeholder="18"
             returnKeyType="next"
+            valueRole="technical"
             value={decimals}
           />
         </View>
@@ -259,6 +250,7 @@ export default function AddNetworkScreen() {
             placeholder="https://…"
             returnKeyType="next"
             spellCheck={false}
+            valueRole="technical"
             value={explorer}
           />
           <WrenInput
@@ -279,6 +271,7 @@ export default function AddNetworkScreen() {
             placeholder="https://…"
             returnKeyType="done"
             spellCheck={false}
+            valueRole="technical"
             value={rpcUrl}
           />
         </View>
@@ -288,26 +281,16 @@ export default function AddNetworkScreen() {
           The endpoint can see your IP and requests.
         </Text>
 
-        <Pressable
-          accessibilityLabel="Mark as testnet"
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: testnet, disabled: verifying }}
+        <WrenCheckbox
+          checked={testnet}
+          description="Marks this network clearly throughout Wren."
           disabled={verifying}
-          onPress={() => {
-            setTestnet((current) => !current);
+          label="This is a testnet"
+          onCheckedChange={(checked) => {
+            setTestnet(checked);
             setMessage(undefined);
           }}
-          style={({ pressed }) => [
-            styles.checkRow,
-            pressed && styles.pressed,
-            verifying && styles.disabled,
-          ]}
-        >
-          <View style={[styles.checkbox, testnet && styles.checkboxChecked]}>
-            <Text style={styles.checkmark}>{testnet ? "✓" : ""}</Text>
-          </View>
-          <Text style={styles.checkLabel}>This is a testnet</Text>
-        </Pressable>
+        />
 
         {message ? (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -333,28 +316,5 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
   },
   privacy: { ...wrenTextStyles.small, color: wrenColors.warning },
-  checkRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    minHeight: 48,
-  },
-  checkbox: {
-    alignItems: "center",
-    borderColor: wrenColors.borderStrong,
-    borderRadius: wrenRadii.control,
-    borderWidth: 1,
-    height: 24,
-    justifyContent: "center",
-    marginRight: wrenSpace[3],
-    width: 24,
-  },
-  checkboxChecked: {
-    backgroundColor: wrenColors.gold,
-    borderColor: wrenColors.gold,
-  },
-  checkmark: { color: wrenColors.textInverse, fontSize: 16 },
-  checkLabel: { ...wrenTextStyles.body, flex: 1 },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
-  pressed: { opacity: 0.68 },
-  disabled: { opacity: 0.46 },
 });

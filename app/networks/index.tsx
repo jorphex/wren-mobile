@@ -16,10 +16,12 @@ import { computeRpcConfigFingerprint } from "../../src/adapters/rpc/router";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { WrenSwitch } from "../../src/components/WrenSwitch";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { networkPresentationName } from "../../src/design/networkPresentation";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import {
   readRpcHealthEvidence,
@@ -27,7 +29,7 @@ import {
 } from "../../src/domain/rpcHealthEvidence";
 
 const displayNameFor = (chain: EvmChainConfig) =>
-  chain.id === "eip155:1" ? "Ethereum" : chain.name;
+  networkPresentationName(chain.id, chain.name);
 
 const compareChains = (left: EvmChainConfig, right: EvmChainConfig) => {
   if (left.enabled !== right.enabled) return left.enabled ? -1 : 1;
@@ -292,36 +294,13 @@ export default function NetworksScreen() {
               ) : null}
             </View>
           </Pressable>
-          <Pressable
-            accessibilityLabel={`${chain.enabled ? "Disable" : "Enable"} ${name}${chainBusy && busy?.action === "toggle" ? ", saving" : ""}`}
-            accessibilityRole="switch"
-            accessibilityState={{
-              busy: chainBusy && busy?.action === "toggle",
-              checked: chain.enabled,
-              disabled: mutationBusy,
-            }}
+          <WrenSwitch
+            checked={chain.enabled}
+            compact
             disabled={mutationBusy}
-            onPress={() => toggle(chain)}
-            style={({ pressed }) => [
-              styles.switchControl,
-              pressed && styles.pressed,
-              mutationBusy && styles.disabled,
-            ]}
-          >
-            <View
-              style={[
-                styles.switchTrack,
-                chain.enabled && styles.switchTrackEnabled,
-              ]}
-            >
-              <View
-                style={[
-                  styles.switchThumb,
-                  chain.enabled && styles.switchThumbEnabled,
-                ]}
-              />
-            </View>
-          </Pressable>
+            label={`${chain.enabled ? "Disable" : "Enable"} ${name}${chainBusy && busy?.action === "toggle" ? ", saving" : ""}`}
+            onCheckedChange={() => toggle(chain)}
+          />
         </View>
         {hasSecondaryActions ? (
           <View style={styles.secondaryActions}>
@@ -450,36 +429,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: wrenSpace[2],
   },
   deleteActionText: { ...wrenTextStyles.small, color: wrenColors.danger },
-  switchControl: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 48,
-  },
-  switchTrack: {
-    backgroundColor: wrenColors.subtle,
-    borderColor: wrenColors.borderStrong,
-    borderRadius: 3,
-    borderWidth: 1,
-    height: 24,
-    justifyContent: "center",
-    paddingHorizontal: 4,
-    width: 44,
-  },
-  switchTrackEnabled: {
-    backgroundColor: wrenColors.mossSoft,
-    borderColor: wrenColors.moss,
-  },
-  switchThumb: {
-    backgroundColor: wrenColors.textMuted,
-    borderRadius: 2,
-    height: 16,
-    width: 16,
-  },
-  switchThumbEnabled: {
-    alignSelf: "flex-end",
-    backgroundColor: wrenColors.moss,
-  },
   addNetwork: { marginTop: wrenSpace[1], minHeight: 48 },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.46 },

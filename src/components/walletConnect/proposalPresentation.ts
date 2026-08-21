@@ -19,7 +19,9 @@ export function presentWalletConnectMethod(method: string): string {
 export function presentWalletConnectMethods(
   methods: readonly string[],
 ): string {
-  return methods.map(presentWalletConnectMethod).join(", ") || "None";
+  return (
+    [...new Set(methods.map(presentWalletConnectMethod))].join(", ") || "None"
+  );
 }
 
 export function ungrantedWalletConnectValues(

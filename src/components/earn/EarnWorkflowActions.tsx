@@ -1,16 +1,9 @@
 import { getRandomBytesAsync } from "expo-crypto";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { parseUnits } from "ethers";
+import { formatUnits, parseUnits } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  AppState,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   listEarnLockedExitHandoffs,
@@ -33,11 +26,17 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { useSingleAction } from "../useSingleAction";
+import { useSingleNavigation } from "../useSingleNavigation";
+import { WrenInput } from "../WrenInput";
 import { EarnNotice, EarnSection } from "./EarnPrimitives";
 
 type AvailableAction =
   Exclude<EarnAction, "cancel-cooldown"> | "cancel-cooldown";
 type WorkflowAvailability = "checking" | "available" | "unavailable" | "error";
+type EarnActionMessage = Readonly<{
+  readonly text: string;
+  readonly tone: "error" | "neutral";
+}>;
 
 function actionsFor(
   vault: EarnCatalogDefinition,
@@ -155,7 +154,7 @@ export function EarnWorkflowActions({
   readonly vault: EarnCatalogDefinition;
 }>) {
   const database = useSQLiteContext();
-  const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const actionGate = useSingleAction();
   const [availability, setAvailability] =
     useState<WorkflowAvailability>("checking");
@@ -167,7 +166,7 @@ export function EarnWorkflowActions({
     () => actionsFor(vault, variantId)[0] ?? "deposit",
   );
   const [amount, setAmount] = useState("");
-  const [message, setMessage] = useState<string>();
+  const [message, setMessage] = useState<EarnActionMessage>();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(false);
   const viewGeneration = useRef(0);
@@ -344,9 +343,10 @@ export function EarnWorkflowActions({
           if (!current()) return;
           const profile = active ? resumeProfile : "auto";
           if (!profile) {
-            setMessage(
-              "This step is waiting for its transaction result in Activity.",
-            );
+            setMessage({
+              text: "This step is waiting for its transaction result in Activity.",
+              tone: "neutral",
+            });
             return;
           }
           const result = await executeQualificationEarnWorkflowStep(
@@ -363,20 +363,31 @@ export function EarnWorkflowActions({
           if (!current()) return;
           setMessage(
             result.outcome === "submitted"
-              ? "Submitted. Wait for confirmation in Activity before the next step."
+              ? {
+                  text: "Submitted. Wait for confirmation in Activity before the next step.",
+                  tone: "neutral",
+                }
               : result.outcome === "uncertain"
-                ? "Submission is uncertain. Check Activity; do not repeat this step."
-                : "This step was not signed.",
+                ? {
+                    text: "Submission is uncertain. Check Activity; do not repeat this step.",
+                    tone: "error",
+                  }
+                : {
+                    text: "This step was not signed.",
+                    tone: "neutral",
+                  },
           );
           onRefresh();
           await load(generation);
         } catch (error) {
           if (!current()) return;
-          setMessage(
-            error instanceof EarnAmountInputError
-              ? error.message
-              : "Earn could not prepare this step. Nothing was signed.",
-          );
+          setMessage({
+            text:
+              error instanceof EarnAmountInputError
+                ? error.message
+                : "Earn could not prepare this step. Nothing was signed.",
+            tone: "error",
+          });
         } finally {
           settle();
         }
@@ -393,16 +404,16 @@ export function EarnWorkflowActions({
   }
   if (availability === "checking") {
     return (
-      <EarnSection aside="Qualification only" label="Actions">
-        <EarnNotice busy text="Checking whether Earn actions are available…" />
+      <EarnSection aside="Secure review" label="Actions">
+        <EarnNotice busy text="Checking action availability…" />
       </EarnSection>
     );
   }
   if (availability === "error") {
     return (
-      <EarnSection aside="Qualification only" label="Actions">
+      <EarnSection aside="Secure review" label="Actions">
         <EarnNotice
-          text="Earn action availability could not be checked. Nothing was signed. Try again by reopening this vault."
+          text="Action availability could not be checked. Nothing was signed. Reopen this vault to try again."
           tone="error"
         />
       </EarnSection>
@@ -410,8 +421,8 @@ export function EarnWorkflowActions({
   }
   if (availability === "unavailable") {
     return (
-      <EarnSection aside="Qualification only" label="Actions">
-        <EarnNotice text="Earn actions are unavailable in this build or on this device. This vault remains view only." />
+      <EarnSection aside="Unavailable" label="Actions">
+        <EarnNotice text="This device cannot open secure Earn reviews. Position details remain available." />
       </EarnSection>
     );
   }
@@ -430,10 +441,10 @@ export function EarnWorkflowActions({
   const amountAsset = amountAssetFor(vault, variantId, currentAction);
   const amountSymbol = amountAsset.symbol;
   return (
-    <EarnSection label="Actions" aside="Qualification only">
+    <EarnSection label="Actions" aside="Secure review">
       <Text style={styles.disclosure}>
-        Each confirmation is a separate Mainnet transaction. APY is not used to
-        prepare an action.
+        Built-in vault rules determine each action. Every confirmation is a
+        separate transaction; APY is not used to prepare it.
       </Text>
       <View style={styles.choices}>
         {allowed.map((action) => (
@@ -465,11 +476,11 @@ export function EarnWorkflowActions({
         ))}
       </View>
       {childExit ? (
-        <EarnNotice text="A prior locked exit is confirmed. Wren will refresh an independent Mainnet quote before this final withdrawal." />
+        <EarnNotice text="A prior locked exit is confirmed. Wren will refresh an independent network quote before this final withdrawal." />
       ) : null}
       {hasAmbiguousLockedExitHandoffs && currentAction === "withdraw" ? (
         <EarnNotice
-          text="More than one locked-exit receipt is pending. This qualification build will not choose one for you."
+          text="More than one locked-exit receipt is pending. Wren will not choose one automatically."
           tone="warning"
         />
       ) : null}
@@ -478,25 +489,46 @@ export function EarnWorkflowActions({
       ) : null}
       {currentAction !== "cancel-cooldown" ? (
         <View style={styles.amountRow}>
-          <Text style={styles.amountLabel}>{amountSymbol} amount</Text>
-          <TextInput
-            accessibilityLabel={`${amountSymbol} amount`}
+          <WrenInput
             autoCapitalize="none"
             inputMode="decimal"
             keyboardType="decimal-pad"
+            label={`${amountSymbol} amount`}
             onChangeText={setAmount}
             placeholder="0"
-            placeholderTextColor={wrenColors.textMuted}
-            style={styles.input}
+            valueRole="technical"
             value={amount}
           />
+          {(currentAction === "deposit" || currentAction === "stake") &&
+          snapshot.assetBalanceBaseUnits > 0n ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() =>
+                setAmount(
+                  formatUnits(
+                    snapshot.assetBalanceBaseUnits,
+                    amountAsset.decimals,
+                  ),
+                )
+              }
+              style={({ pressed }) => [
+                styles.amountMax,
+                pressed && styles.submitPressed,
+              ]}
+            >
+              <Text style={styles.amountMaxText}>
+                Use available {amountSymbol}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       {waiting ? (
         <EarnNotice
           action={{
             label: "Open Activity",
-            onPress: () => router.push("/activity"),
+            onPress: () => navigateOnce("/activity"),
           }}
           text="This workflow is waiting for its submitted transaction to settle. Do not repeat it."
           tone="warning"
@@ -526,8 +558,18 @@ export function EarnWorkflowActions({
         </Pressable>
       )}
       {message ? (
-        <Text accessibilityRole="alert" style={styles.message}>
-          {message}
+        <Text
+          accessibilityLiveRegion={
+            message.tone === "error" ? "assertive" : "polite"
+          }
+          {...(message.tone === "error"
+            ? { accessibilityRole: "alert" as const }
+            : {})}
+          style={
+            message.tone === "error" ? styles.messageError : styles.message
+          }
+        >
+          {message.text}
         </Text>
       ) : null}
       <Text style={styles.rpc}>
@@ -544,7 +586,7 @@ const styles = StyleSheet.create({
     borderColor: wrenColors.border,
     borderRadius: wrenRadii.input,
     borderWidth: StyleSheet.hairlineWidth,
-    minHeight: 38,
+    minHeight: 48,
     justifyContent: "center",
     paddingHorizontal: wrenSpace[3],
   },
@@ -555,6 +597,13 @@ const styles = StyleSheet.create({
   choiceText: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   choiceTextSelected: { color: wrenColors.textPrimary, fontWeight: "700" },
   amountRow: { gap: wrenSpace[1] },
+  amountMax: {
+    alignSelf: "flex-start",
+    minHeight: 48,
+    justifyContent: "center",
+    paddingHorizontal: wrenSpace[2],
+  },
+  amountMaxText: { ...wrenTextStyles.small, color: wrenColors.gold },
   amountLabel: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
   input: {
     borderColor: wrenColors.border,
@@ -580,5 +629,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   message: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
+  messageError: { ...wrenTextStyles.small, color: wrenColors.danger },
   rpc: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
 });

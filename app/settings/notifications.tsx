@@ -13,9 +13,9 @@ import {
   type TransactionNotificationPermissionOutcome,
 } from "../../src/application/transactionNotificationRuntime.native";
 import { WrenButton } from "../../src/components/WrenButton";
-import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { WrenSwitch } from "../../src/components/WrenSwitch";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import type { TransactionNotificationPreference } from "../../src/domain/transactionNotificationPreference";
@@ -95,7 +95,7 @@ export default function NotificationSettingsScreen() {
   }, [openSettingsAction]);
   const permissionMessage =
     permissionIssue === "declined"
-      ? "Notifications were not enabled."
+      ? "Notifications remain off. Turn them on in system settings."
       : permissionIssue === "blocked"
         ? "Notifications are off in system settings."
         : permissionIssue === "unavailable"
@@ -126,18 +126,13 @@ export default function NotificationSettingsScreen() {
         />
       ) : (
         <View style={styles.section}>
-          <WrenListRow
-            accessibilityLabel={`Transaction status updates, ${preference === "on" ? "on" : "off"}`}
+          <WrenSwitch
+            accessibilityHint="Asks the device for permission when you turn this on."
+            checked={preference === "on"}
             disabled={saving}
-            onPress={() => void toggle()}
-            showChevron={false}
-            subtitle="Get local status updates for submitted transactions."
-            title="Transaction status updates"
-            trailing={
-              <Text style={styles.value}>
-                {preference === "on" ? "On" : "Off"}
-              </Text>
-            }
+            description="Get local status updates for submitted transactions."
+            label="Transaction status updates"
+            onCheckedChange={toggle}
           />
           <Text style={styles.note}>
             Local and best effort. Wren checks only while it can run in the
@@ -148,7 +143,7 @@ export default function NotificationSettingsScreen() {
               {permissionMessage}
             </Text>
           ) : null}
-          {permissionIssue === "blocked" ? (
+          {permissionIssue === "blocked" || permissionIssue === "declined" ? (
             <WrenButton
               label="Open system settings"
               onPress={openSystemSettings}
@@ -167,7 +162,6 @@ export default function NotificationSettingsScreen() {
 }
 const styles = StyleSheet.create({
   section: { gap: wrenSpace[3] },
-  value: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

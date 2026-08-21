@@ -96,7 +96,9 @@ export function AppPrivacyCover({
         promptMessage: "Unlock Wren",
       });
       if (!result.success) {
-        if (isCurrent()) setMessage("Still hidden.");
+        if (isCurrent()) {
+          setMessage("Authentication was cancelled. Wallet stays hidden.");
+        }
         return;
       }
       if (!isCurrent()) return;

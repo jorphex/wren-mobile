@@ -14,6 +14,7 @@ import {
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
+import { compactAddress } from "../../design/addressPresentation";
 
 /** Explicit-tap convenience choices. They neither select nor grant trust. */
 export function RecentRecipientSuggestions({
@@ -90,10 +91,6 @@ export function RecentRecipientSuggestions({
       </View>
     </View>
   );
-}
-
-function compactAddress(address: string) {
-  return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
 const styles = StyleSheet.create({

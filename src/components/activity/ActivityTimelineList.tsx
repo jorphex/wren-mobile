@@ -19,7 +19,12 @@ import {
   wrenTextScale,
   wrenTextStyles,
 } from "../../design/wren";
+import { compactAddress } from "../../design/addressPresentation";
 import { WrenButton } from "../WrenButton";
+import {
+  activityNativeSymbol,
+  activityNetworkLabel,
+} from "./activityNetworkPresentation";
 const STATUS_COPY: Readonly<
   Record<
     ActivityTimelineStatus,
@@ -103,30 +108,20 @@ const STATUS_PIXELS: Readonly<
   unavailable: ["01110", "10001", "00100", "00000", "00100"],
 });
 
-function compact(value: string): string {
-  return `${value.slice(0, 6)}…${value.slice(-4)}`;
-}
-
-function networkLabel(chainId: string): string {
-  if (chainId === "eip155:1") return "Mainnet";
-  if (chainId === "eip155:11155111") return "Sepolia";
-  return `Network ${chainId.slice("eip155:".length)}`;
-}
-
 function valueLabel(
   entry: ActivityTimelineEntry,
   valuesHidden: boolean,
 ): string {
   if (valuesHidden) return "Amount hidden";
   if (entry.kind === "incoming-erc20") {
-    return `${entry.amountBaseUnits.toString()} base units received`;
+    return "Token received · raw amount in details";
   }
   if (entry.kind === "walletconnect-request") return "No transaction amount";
   if (entry.kind === "erc20-transfer") {
-    return `${entry.token.amountBaseUnits.toString()} base units`;
+    return "Token sent · raw amount in details";
   }
   if (entry.kind === "eip7702-revocation") return "Zero-value self-call";
-  const symbol = entry.chainId === "eip155:11155111" ? "sepETH" : "ETH";
+  const symbol = activityNativeSymbol(entry.chainId);
   const exact = formatBaseUnits(entry.valueBaseUnits, 18);
   return `${exact} ${symbol}`;
 }
@@ -163,12 +158,12 @@ function recipient(entry: ActivityTimelineEntry): string {
 
 function contextLabel(entry: ActivityTimelineEntry): string {
   if (entry.kind === "incoming-erc20") {
-    return `${networkLabel(entry.chainId)} · token contract ${compact(entry.contractAddress)}`;
+    return `${activityNetworkLabel(entry.chainId)} · token contract ${compactAddress(entry.contractAddress)}`;
   }
   if (entry.kind === "walletconnect-request") {
-    return `${networkLabel(entry.chainId)} · account ${compact(entry.accountAddress)}`;
+    return `${activityNetworkLabel(entry.chainId)} · account ${compactAddress(entry.accountAddress)}`;
   }
-  return `${networkLabel(entry.chainId)} · to ${compact(recipient(entry))}`;
+  return `${activityNetworkLabel(entry.chainId)} · to ${compactAddress(recipient(entry))}`;
 }
 
 function timeLabel(milliseconds: number): string {
@@ -311,7 +306,6 @@ export function ActivityTimelineRow({
     <View style={[styles.row, showDetail && styles.rowWithDetail]}>
       {transactionEntry ? (
         <Pressable
-          // accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry, valuesHidden)} to ${compact(recipient(entry))}. ${networkLabel(entry.chainId)}`}
           accessibilityHint="Opens transaction details"
           accessibilityLabel={accessibilityLabel}
           accessibilityRole="button"

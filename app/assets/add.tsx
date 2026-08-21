@@ -5,9 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   AppState,
-  Modal,
   Pressable,
-  ScrollView,
   findNodeHandle,
   Keyboard,
   StyleSheet,
@@ -34,15 +32,11 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenSheet } from "../../src/components/WrenSheet";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { EvmChainConfig } from "../../src/domain/chain";
-import {
-  useWrenReducedMotion,
-  wrenColors,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../src/design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 type AddStage = "address" | "review";
 type ChainStatus = "loading" | "ready" | "error";
@@ -75,7 +69,6 @@ export default function AddAssetScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
-  const reduceMotion = useWrenReducedMotion();
   const networkPickerFlight = useSingleAction();
   const navigateOnce = useSingleNavigation();
   const service = useMemo(
@@ -99,18 +92,8 @@ export default function AddAssetScreen() {
   const reviewRef = useRef<CustomErc20AdmissionReview | undefined>(undefined);
   const addressInput = useRef<TextInput>(null);
   const networkLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
-  const networkPickerTitle = useRef<React.ElementRef<typeof Text>>(null);
   const reviewHeading = useRef<React.ElementRef<typeof Text>>(null);
   const allowRemoval = useRef(false);
-
-  useEffect(() => {
-    if (!networkPickerOpen) return;
-    const timer = setTimeout(() => {
-      const node = findNodeHandle(networkPickerTitle.current);
-      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [networkPickerOpen]);
 
   const closeNetworkPicker = useCallback((restoreFocus = true) => {
     setNetworkPickerOpen(false);
@@ -205,14 +188,6 @@ export default function AddAssetScreen() {
     });
     return unsubscribe;
   }, [cancelReview, loadChain]);
-
-  useEffect(() => {
-    if (stage !== "address" || chainStatus !== "ready" || !focused.current) {
-      return;
-    }
-    const timer = setTimeout(() => addressInput.current?.focus(), 120);
-    return () => clearTimeout(timer);
-  }, [chainStatus, stage]);
 
   useEffect(() => {
     if (stage !== "review" || !review) return;
@@ -418,6 +393,7 @@ export default function AddAssetScreen() {
                 void checkContract();
               }}
               placeholder="0x…"
+              valueRole="technical"
               returnKeyType="done"
               spellCheck={false}
               value={address}
@@ -432,57 +408,30 @@ export default function AddAssetScreen() {
             label="Check contract"
             onPress={() => void checkContract()}
           />
-          <Modal
-            animationType={reduceMotion ? "none" : "slide"}
-            onShow={networkPickerFlight.release}
-            onRequestClose={() => closeNetworkPicker()}
-            transparent
+          <WrenSheet
+            onClose={() => closeNetworkPicker()}
+            onShown={networkPickerFlight.release}
+            title="Choose network"
             visible={networkPickerOpen}
           >
-            <View style={styles.modalBackdrop}>
-              <Pressable
-                accessibilityLabel="Close network picker"
-                accessibilityRole="button"
-                onPress={() => closeNetworkPicker()}
-                style={styles.modalDismiss}
-              />
-              <ScrollView
-                accessibilityViewIsModal
-                contentContainerStyle={styles.networkSheetContent}
-                style={styles.networkSheet}
-              >
-                <Text
-                  ref={networkPickerTitle}
-                  accessibilityRole="header"
-                  style={styles.sheetTitle}
-                >
-                  Choose network
-                </Text>
-                {enabledChains.map((candidate) => (
-                  <WrenButton
-                    key={candidate.id}
-                    label={
-                      candidate.id === chain?.id
-                        ? `${candidate.name} · selected`
-                        : candidate.name
-                    }
-                    onPress={() => {
-                      cancelReview();
-                      setChain(candidate);
-                      closeNetworkPicker();
-                      setMessage(undefined);
-                    }}
-                    variant={candidate.id === chain?.id ? "primary" : "secondary"}
-                  />
-                ))}
+            <View style={styles.networkSheetContent}>
+              {enabledChains.map((candidate) => (
                 <WrenButton
-                  label="Cancel"
-                  onPress={() => closeNetworkPicker()}
-                  variant="secondary"
+                  key={candidate.id}
+                  accessibilityLabel={`${candidate.name}${candidate.id === chain?.id ? ", selected" : ""}`}
+                  label={candidate.name}
+                  onPress={() => {
+                    cancelReview();
+                    setChain(candidate);
+                    closeNetworkPicker();
+                    setMessage(undefined);
+                  }}
+                  selected={candidate.id === chain?.id}
+                  variant={candidate.id === chain?.id ? "primary" : "secondary"}
                 />
-              </ScrollView>
+              ))}
             </View>
-          </Modal>
+          </WrenSheet>
         </View>
       ) : evidence ? (
         <View style={styles.flow}>
@@ -632,19 +581,6 @@ const styles = StyleSheet.create({
     color: wrenColors.danger,
     marginTop: wrenSpace[4],
   },
-  modalBackdrop: {
-    backgroundColor: "rgba(0, 0, 0, 0.56)",
-    flex: 1,
-    justifyContent: "flex-end",
-    padding: wrenSpace[4],
-  },
-  modalDismiss: { ...StyleSheet.absoluteFill },
-  networkSheet: {
-    backgroundColor: wrenColors.panelStrong,
-    flexGrow: 0,
-    maxHeight: "80%",
-  },
   networkSheetContent: { gap: wrenSpace[2], padding: wrenSpace[5] },
-  sheetTitle: { ...wrenTextStyles.heading, marginBottom: wrenSpace[2] },
   pressed: { opacity: 0.62 },
 });

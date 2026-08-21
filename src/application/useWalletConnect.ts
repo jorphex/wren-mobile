@@ -25,6 +25,7 @@ import {
 } from "./walletCallRuntime.native";
 import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
 import { createSqliteWalletConnectActivityRecorder } from "../adapters/sqlite/activityEvents";
+import { presentWalletConnectRequester } from "../components/walletConnect/sessionPresentation";
 
 const PROJECT_ID = /^[0-9a-f]{32}$/i;
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
@@ -97,6 +98,7 @@ export function useWalletConnect(
   qualification?: WalletConnectQualificationOptions,
 ) {
   const [projectId] = useState(() => configuredProjectId());
+  const [restartRevision, setRestartRevision] = useState(0);
   const qualificationBuild = qualification?.qualificationBuild === true;
   const canSignPersonalMessage = qualification?.canSignPersonalMessage === true;
   const canSignEip712V4 = qualification?.canSignEip712V4 === true;
@@ -198,7 +200,13 @@ export function useWalletConnect(
           pending.resolve(false);
         }, 30_000);
         chainPresentation.current = { resolve, timer };
-        setState((current) => ({ ...current, chainSwitch: review }));
+        setState((current) => ({
+          ...current,
+          chainSwitch: Object.freeze({
+            ...review,
+            requester: presentWalletConnectRequester(review.requester),
+          }),
+        }));
       }),
     [],
   );
@@ -258,7 +266,7 @@ export function useWalletConnect(
       active = false;
       unsubscribe?.();
     };
-  }, [projectId, qualificationBuild]);
+  }, [projectId, qualificationBuild, restartRevision]);
 
   useEffect(() => {
     if (state.status !== "ready") return;
@@ -406,10 +414,20 @@ export function useWalletConnect(
   const run = useCallback(
     async <Result>(
       operation: (client: WalletConnectTransport) => Promise<Result>,
+      failureMessage: string,
     ): Promise<Result> => {
       const client = transport.current;
-      if (!client) throw new Error("WalletConnect is not ready");
-      const operationId = operationFence.current.begin();
+      if (!client) {
+        setState((current) => ({ ...current, message: failureMessage }));
+        throw new Error(failureMessage);
+      }
+      let operationId: number;
+      try {
+        operationId = operationFence.current.begin();
+      } catch {
+        setState((current) => ({ ...current, message: failureMessage }));
+        throw new Error(failureMessage);
+      }
       setBusy(true);
       setState((current) => ({ ...current, message: undefined }));
       try {
@@ -417,9 +435,9 @@ export function useWalletConnect(
       } catch {
         setState((current) => ({
           ...current,
-          message: "WalletConnect action failed.",
+          message: failureMessage,
         }));
-        throw new Error("WalletConnect action failed");
+        throw new Error(failureMessage);
       } finally {
         if (operationFence.current.complete(operationId)) setBusy(false);
       }
@@ -491,23 +509,51 @@ export function useWalletConnect(
     confirmWalletCallStatusShown,
     dismissWalletCallStatus,
     resolveChainSwitch,
-    pair: (uri: string) => run((client) => client.pair(uri)),
+    retryStart: () => {
+      if (!projectId || state.status === "starting") return;
+      setState((current) => ({
+        ...current,
+        status: "starting",
+        message: undefined,
+      }));
+      setRestartRevision((current) => current + 1);
+    },
+    pair: (uri: string) =>
+      run((client) => client.pair(uri), "Could not pair this app."),
     approveProposal: () => {
       const proposal = state.proposals[0];
-      if (!account || !proposal)
-        return Promise.reject(new Error("Proposal is not approvable"));
-      return run((client) => client.approveProposal(proposal.id));
+      if (!account || !proposal) {
+        const message = "Could not approve this connection.";
+        setState((current) => ({ ...current, message }));
+        return Promise.reject(new Error(message));
+      }
+      return run(
+        (client) => client.approveProposal(proposal.id),
+        "Could not approve this connection.",
+      );
     },
     rejectProposal: () => {
       const proposal = state.proposals[0];
-      if (!proposal)
-        return Promise.reject(new Error("Proposal is not available"));
-      return run((client) => client.rejectProposal(proposal.id));
+      if (!proposal) {
+        const message = "Could not reject this connection.";
+        setState((current) => ({ ...current, message }));
+        return Promise.reject(new Error(message));
+      }
+      return run(
+        (client) => client.rejectProposal(proposal.id),
+        "Could not reject this connection.",
+      );
     },
     disconnectAllSessions: () =>
-      run((client) => client.disconnectAllSessions()),
+      run(
+        (client) => client.disconnectAllSessions(),
+        "Could not disconnect connected apps.",
+      ),
     disconnectSession: (id: string) =>
-      run((client) => client.disconnectSession(id)),
+      run(
+        (client) => client.disconnectSession(id),
+        "Could not disconnect this app.",
+      ),
     restoreCurrentAccount,
     withdrawAllSessionsForCurrentAccount: (
       expectedAccountId: string,
@@ -527,8 +573,10 @@ export function useWalletConnect(
           }),
         );
       }
-      return run((client) =>
-        client.withdrawAllSessionsForCurrentAccount(expectedAccountId),
+      return run(
+        (client) =>
+          client.withdrawAllSessionsForCurrentAccount(expectedAccountId),
+        "Could not withdraw connected-app access.",
       );
     },
   };

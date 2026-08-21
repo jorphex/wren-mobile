@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import {
   wrenColors,
@@ -8,7 +8,12 @@ import {
   wrenTextStyles,
 } from "../design/wren";
 import { contactOutsideWrenStatus } from "../application/contactProvenancePresentation";
+import {
+  MAX_CONTACT_LABEL_LENGTH,
+  MAX_CONTACT_NOTE_LENGTH,
+} from "../domain/contact";
 import { WrenButton } from "./WrenButton";
+import { WrenCheckbox } from "./WrenCheckbox";
 import { WrenInput } from "./WrenInput";
 
 interface ContactEditorProps {
@@ -61,7 +66,7 @@ export function ContactEditor(props: ContactEditorProps) {
       }
     };
   const changeLabel = (value: string) => {
-    if (Array.from(value).length > 80) return;
+    if (Array.from(value).length > MAX_CONTACT_LABEL_LENGTH) return;
     labelWasEdited.current = true;
     setLabel(value);
     props.onChange?.();
@@ -73,10 +78,10 @@ export function ContactEditor(props: ContactEditorProps) {
         editable={!props.busy}
         value={label}
         onChangeText={changeLabel}
-        maxLength={352}
-        placeholder="Name"
+        maxLength={MAX_CONTACT_LABEL_LENGTH * 4}
+        placeholder="Alice"
         returnKeyType="next"
-        supportingText={`${Array.from(label).length}/80 characters`}
+        supportingText={`${Array.from(label).length}/${MAX_CONTACT_LABEL_LENGTH} characters`}
         onSubmitEditing={() =>
           props.addressEditable
             ? addressRef.current?.focus()
@@ -101,6 +106,7 @@ export function ContactEditor(props: ContactEditorProps) {
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}
+          valueRole="technical"
           style={styles.monoInput}
         />
       ) : (
@@ -120,56 +126,23 @@ export function ContactEditor(props: ContactEditorProps) {
         label="Note · optional"
         editable={!props.busy}
         value={note}
-        onChangeText={changeWithin(280, setNote)}
-        maxLength={1152}
-        placeholder="Optional note"
+        onChangeText={changeWithin(MAX_CONTACT_NOTE_LENGTH, setNote)}
+        maxLength={MAX_CONTACT_NOTE_LENGTH * 4}
+        placeholder="How you know this contact"
         multiline
-        supportingText={`${Array.from(note).length}/280 characters`}
+        supportingText={`${Array.from(note).length}/${MAX_CONTACT_NOTE_LENGTH} characters`}
         style={styles.noteInput}
       />
-      <Pressable
-        accessibilityHint="Records your own statement only; it does not verify the address."
-        accessibilityLabel="I checked this address outside Wren"
-        accessibilityRole="switch"
-        accessibilityState={{
-          checked: checkedOutsideWren,
-          disabled: props.busy,
-        }}
+      <WrenCheckbox
+        checked={checkedOutsideWren}
+        description={`Wren records only your statement. It does not verify this address.${!props.addressEditable ? ` ${outsideCheckStatus}` : ""}`}
         disabled={props.busy}
-        onPress={() => {
-          setCheckedOutsideWren((current) => !current);
+        label="I checked this address outside Wren"
+        onCheckedChange={(checked) => {
+          setCheckedOutsideWren(checked);
           props.onChange?.();
         }}
-        style={({ pressed }) => [
-          styles.outsideCheck,
-          checkedOutsideWren && styles.outsideCheckSelected,
-          props.busy && styles.outsideCheckDisabled,
-          pressed && !props.busy && styles.outsideCheckPressed,
-        ]}
-      >
-        <View style={styles.outsideCheckCopy}>
-          <Text style={styles.outsideCheckLabel}>
-            I checked this address outside Wren
-          </Text>
-          <Text style={styles.outsideCheckHint}>
-            Wren records only your statement. It does not verify this address.
-          </Text>
-          {!props.addressEditable ? (
-            <Text style={styles.outsideCheckStatus}>{outsideCheckStatus}</Text>
-          ) : null}
-        </View>
-        <View
-          accessible={false}
-          style={[styles.switchTrack, checkedOutsideWren && styles.switchOn]}
-        >
-          <View
-            style={[
-              styles.switchThumb,
-              checkedOutsideWren && styles.switchThumbOn,
-            ]}
-          />
-        </View>
-      </Pressable>
+      />
       {props.error ? (
         <Text accessibilityRole="alert" style={styles.error}>
           {props.error}
@@ -202,50 +175,6 @@ const styles = StyleSheet.create({
   },
   monoInput: { fontFamily: wrenFonts.monoRegular },
   noteInput: { minHeight: 104, textAlignVertical: "top" },
-  outsideCheck: {
-    alignItems: "center",
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.border,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: wrenSpace[3],
-    justifyContent: "space-between",
-    minHeight: 48,
-    padding: wrenSpace[3],
-  },
-  outsideCheckSelected: { borderColor: wrenColors.moss },
-  outsideCheckDisabled: { opacity: 0.52 },
-  outsideCheckPressed: { backgroundColor: wrenColors.active },
-  outsideCheckCopy: { flex: 1, gap: wrenSpace[1] },
-  outsideCheckLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-  },
-  outsideCheckHint: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  outsideCheckStatus: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textSecondary,
-  },
-  switchTrack: {
-    alignItems: "flex-start",
-    backgroundColor: wrenColors.panelStrong,
-    borderColor: wrenColors.borderStrong,
-    borderRadius: 12,
-    borderWidth: 1,
-    height: 24,
-    justifyContent: "center",
-    paddingHorizontal: 2,
-    width: 42,
-  },
-  switchOn: { alignItems: "flex-end", backgroundColor: wrenColors.moss },
-  switchThumb: {
-    backgroundColor: wrenColors.textSecondary,
-    borderRadius: 9,
-    height: 18,
-    width: 18,
-  },
-  switchThumbOn: { backgroundColor: wrenColors.textInverse },
   readOnlyAddress: {
     backgroundColor: wrenColors.inset,
     borderColor: wrenColors.borderSubtle,

@@ -24,15 +24,14 @@ const tabs = readFileSync("app/(tabs)/_layout.tsx", "utf8");
 test("Contacts use the approved ledger, empty art, and exact retry states", () => {
   assert.match(contacts, /WrenEmptyState/u);
   assert.match(contacts, /empty-contacts-v5\.png/u);
-  assert.match(contacts, /imageStyle=\{styles\.emptyArtworkShift\}/u);
+  assert.doesNotMatch(contacts, /emptyArtworkShift/u);
   assert.match(emptyState, /imageStyle\?: StyleProp<ImageStyle>/u);
   assert.match(emptyState, /largeText && styles\.largeTextImage/u);
-  assert.match(contacts, /showChevron=\{false\}/u);
+  assert.match(contacts, /showChevron/u);
   assert.match(contacts, /refreshGeneration/u);
   assert.doesNotMatch(contacts, /Contact names are local labels/u);
   assert.doesNotMatch(contacts, /footer=\{/u);
-  assert.match(contacts, /divided=\{false\}/u);
-  assert.doesNotMatch(contacts, /divided=\{index/u);
+  assert.doesNotMatch(contacts, /showChevron=\{false\}/u);
   assert.match(contacts, /<WrenButton[\s\S]*?label="Add contact"/u);
   assert.match(contactDetail, /loadFailed/u);
   assert.match(contactDetail, /title="Contact unavailable"/u);
@@ -66,10 +65,10 @@ test("shared primitives respect system motion, text scale, and accessible contro
   );
   assert.match(tokens, /reduceMotionSubscription\?\.remove\(\)/u);
   assert.match(tokens, /useSyncExternalStore\(/u);
-  assert.match(tokens, /page: 560,/u);
+  assert.match(tokens, /page: 260,/u);
   assert.match(background, /const reduceMotion = useWrenReducedMotion\(\)/u);
   assert.match(background, /duration: wrenMotion\.page/u);
-  assert.match(background, /duration: wrenMotion\.fast/u);
+  assert.match(background, /duration: wrenMotion\.standard/u);
   assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
   assert.match(tabs, /tabBarAllowFontScaling: true/u);
   assert.match(tabs, /fontScale >= wrenTextScale\.extraLarge/u);
@@ -92,7 +91,7 @@ test("Network mutations and endpoint verification are synchronously fenced", () 
   assert.match(networks, /mutationInFlight\.current/u);
   assert.match(networks, /action: "toggle" \| "delete"/u);
   assert.match(networks, /"Deleting…"/u);
-  assert.match(networks, /accessibilityRole="switch"/u);
+  assert.match(networks, /<WrenSwitch/u);
   assert.match(addNetwork, /inFlight\.current/u);
   assert.match(addNetwork, /activeProbe\.current\?\.abort\(\)/u);
   assert.match(editNetwork, /verifyAndSaveChainEndpoints/u);
@@ -122,5 +121,6 @@ test("Add network keeps validation local, actionable, and keyboard-safe", () => 
   assert.match(addNetwork, /autoCorrect=\{false\}/u);
   assert.match(addNetwork, /spellCheck=\{false\}/u);
   assert.match(addNetwork, /label="Verify and add network"/u);
-  assert.match(addNetwork, /disabled: verifying/u);
+  assert.match(addNetwork, /<WrenCheckbox/u);
+  assert.match(addNetwork, /disabled=\{verifying\}/u);
 });

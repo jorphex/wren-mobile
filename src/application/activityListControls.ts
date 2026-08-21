@@ -13,7 +13,7 @@ export interface ActivityListFilters {
   readonly chainId: "all" | `eip155:${string}`;
   /** Archive is a local visibility state, never a network-history assertion. */
   readonly visibility: "current" | "archived";
-  /** Searches only exact durable identifiers and addresses, never rendered copy. */
+  /** Searches only durable identifier/address fields, never rendered copy. */
   readonly query: string;
 }
 
@@ -82,7 +82,7 @@ function searchableFields(entry: ActivityTimelineEntry): readonly string[] {
 
 /**
  * A deliberately small local-only filter. Query matching is constrained to
- * exact persisted identifier/address fields so user-entered text is never
+ * persisted identifier/address fields so user-entered text is never
  * matched against descriptive network copy or RPC-derived content.
  */
 export function filterActivityEntries(

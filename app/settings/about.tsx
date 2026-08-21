@@ -1,12 +1,22 @@
 import Constants from "expo-constants";
 import { useRouter } from "expo-router";
-import { StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { WrenScreen } from "../../src/components/WrenScreen";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { useSingleAction } from "../../src/components/useSingleAction";
+import {
+  wrenColors,
+  wrenSpace,
+  wrenTargets,
+  wrenTextStyles,
+} from "../../src/design/wren";
+
+// Matches the repository URL declared by the Rust workspace and native module.
+const SOURCE_URL = "https://github.com/jorphex/wren-mobile";
 
 export default function AboutWrenScreen() {
   const router = useRouter();
+  const openSource = useSingleAction();
   return (
     <WrenScreen
       backLabel="Settings"
@@ -26,15 +36,15 @@ export default function AboutWrenScreen() {
         </View>
         <View style={styles.section}>
           <Text accessibilityRole="header" style={styles.heading}>
-            Privacy
+            Qualification build
+          </Text>
+          <Text style={styles.body}>
+            This build is for qualification. Use test funds only; they can be
+            lost and have no value.
           </Text>
           <Text style={styles.body}>
             Wren stores wallet data on this device. This build has no Wren
             account or cloud wallet backend.
-          </Text>
-          <Text style={styles.body}>
-            Your configured RPC providers and connected apps may receive the
-            requests needed to provide their services.
           </Text>
         </View>
         <View style={styles.section}>
@@ -55,6 +65,14 @@ export default function AboutWrenScreen() {
           Third-party services and open-source licenses are governed by their
           own terms and licenses.
         </Text>
+        <Pressable
+          accessibilityHint="Opens the Wren source repository in your browser"
+          accessibilityRole="link"
+          onPress={() => openSource.run(() => Linking.openURL(SOURCE_URL))}
+          style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
+        >
+          <Text style={styles.linkText}>View source code</Text>
+        </Pressable>
       </View>
     </WrenScreen>
   );
@@ -68,4 +86,7 @@ const styles = StyleSheet.create({
   heading: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   body: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
   label: { ...wrenTextStyles.small, color: wrenColors.textMuted },
+  link: { justifyContent: "center", minHeight: wrenTargets.action },
+  linkPressed: { opacity: 0.68 },
+  linkText: { ...wrenTextStyles.body, color: wrenColors.gold },
 });

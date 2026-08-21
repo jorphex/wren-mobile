@@ -4,17 +4,18 @@ import { test } from "node:test";
 
 const hook = readFileSync("src/application/useWalletConnect.ts", "utf8");
 const home = readFileSync("app/(tabs)/index.tsx", "utf8");
+const sheet = readFileSync("src/components/WrenSheet.tsx", "utf8");
 
 test("wallet_showCallsStatus resolves only after the private status sheet is rendered", () => {
   assert.match(hook, /new Promise<void>/u);
   assert.match(hook, /Wallet-call status was not shown/u);
   assert.match(home, /activeSheet === "wallet-call-status"/u);
-  assert.match(home, /onShown\(\)/u);
-  assert.match(home, /onShow=/u);
-  assert.match(home, /previousVisible/u);
-  assert.match(home, /!wasVisible/u);
+  assert.match(home, /onShown=\{\(\) => \{/u);
+  assert.match(home, /<WrenSheet/u);
+  assert.match(sheet, /previousVisible/u);
+  assert.match(sheet, /!wasVisible/u);
   assert.match(home, /confirmWalletCallStatusShown/u);
-  assert.match(home, /announceForAccessibility\(announcement/u);
+  assert.match(sheet, /announceForAccessibility\(announcement/u);
   assert.match(home, /navigateOnce\("\/\(tabs\)"\)/u);
   assert.match(home, /pendingSheetFocusRestore/u);
   assert.doesNotMatch(

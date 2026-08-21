@@ -1,6 +1,11 @@
 import type { BarcodeScanningResult } from "expo-camera";
 import * as Clipboard from "expo-clipboard";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
   forwardRef,
@@ -15,7 +20,6 @@ import {
   AppState,
   FlatList,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -74,6 +78,7 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenCameraScanner } from "../../src/components/WrenCameraScanner";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenSheet } from "../../src/components/WrenSheet";
 import { RecentRecipientSuggestions } from "../../src/components/recipients/RecentRecipientSuggestions";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -113,7 +118,6 @@ import {
 import { addressQrRejectionCopy } from "../../src/components/send/addressScanCopy";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import {
-  useWrenReducedMotion,
   wrenColors,
   wrenFonts,
   wrenRadii,
@@ -235,7 +239,6 @@ export default function SendScreen() {
   const [recipientStatus, setRecipientStatus] =
     useState<RecipientStatus>("empty");
   const [recipientError, setRecipientError] = useState<RecipientError>();
-  const [ensResolutionRevision, setEnsResolutionRevision] = useState(0);
   const [contactId, setContactId] = useState<string>();
   const [amountDecimal, setAmountDecimal] = useState("");
   const [contactPickerOpen, setContactPickerOpen] = useState(false);
@@ -319,14 +322,7 @@ export default function SendScreen() {
       resolve: (candidate, signal) =>
         resolveEnsName(database, candidate, signal),
     });
-  }, [
-    contactId,
-    database,
-    ensController,
-    ensResolutionRevision,
-    manualAddress,
-    publicState,
-  ]);
+  }, [contactId, database, ensController, manualAddress, publicState]);
 
   const selectedSigner = publicState?.signer;
   const selectedContact = useMemo(
@@ -580,19 +576,6 @@ export default function SendScreen() {
     manualRecipientProvenance,
     publicState,
   ]);
-
-  const withdrawEnsResolution = useCallback(() => {
-    ensController.withdraw();
-    if (recipientStatus === "resolving") setRecipientStatus("typing");
-  }, [ensController, recipientStatus]);
-
-  const resumeEnsResolution = useCallback(() => {
-    if (contactId || recipientStatus === "resolved") return;
-    if (classifyManualRecipientInput(manualAddress).kind === "ens") {
-      setRecipientStatus("resolving");
-      setEnsResolutionRevision((current) => current + 1);
-    }
-  }, [contactId, manualAddress, recipientStatus]);
 
   const revalidateEnsForAdmission = useCallback(async (): Promise<boolean> => {
     if (manualRecipientProvenance !== "ens" || !ensObservation) return true;
@@ -903,7 +886,7 @@ export default function SendScreen() {
     reviewRequest,
   ]);
 
-  const backToNew = () => {
+  const backToNew = useCallback(() => {
     cancelRequests();
     setStage("new");
     setReview(undefined);
@@ -912,7 +895,7 @@ export default function SendScreen() {
     setExecutionOutcome(undefined);
     setEvidenceStale(false);
     setMessage(undefined);
-  };
+  }, [cancelRequests]);
 
   const executeTransfer = useCallback(async () => {
     if (
@@ -1008,14 +991,24 @@ export default function SendScreen() {
     vault,
   ]);
 
-  const backToReview = () => {
+  const backToReview = useCallback(() => {
     cancelRequests();
     setStage("review");
     setPreflight(undefined);
     setExecutionOutcome(undefined);
     setEvidenceStale(false);
     setMessage(undefined);
-  };
+  }, [cancelRequests]);
+
+  const navigation = useNavigation();
+  useEffect(() => {
+    return navigation.addListener("beforeRemove", (event) => {
+      if (stage === "new" || stage === "outcome") return;
+      event.preventDefault();
+      if (stage === "review") backToNew();
+      else backToReview();
+    });
+  }, [backToNew, backToReview, navigation, stage]);
 
   const setManualRecipient = useCallback(
     (value: string) => {
@@ -1299,17 +1292,13 @@ export default function SendScreen() {
                   onChoose={setManualRecipient}
                 />
               }
-              onRecipientBlur={withdrawEnsResolution}
-              onRecipientFocus={resumeEnsResolution}
-              onSelectSigner={() => undefined}
               recipientValid={Boolean(resolvedRecipient)}
               recipientStatus={recipientStatus}
               recipientError={recipientError}
               recipientCopied={copyFeedback}
               usingMax={loading === "max"}
               ref={stageHeading}
-              selectedSigner={selectedSigner}
-              signers={[publicState.signer]}
+              signer={publicState.signer}
             />
           ) : stage === "review" && review ? (
             <ReviewTransfer
@@ -1333,7 +1322,6 @@ export default function SendScreen() {
               executing={loading === "execution"}
               loading={loading === "preflight"}
               onBack={backToReview}
-              onDone={leaveSend}
               onExecute={() => void executeTransfer()}
               onRetry={() => void buildPreflight()}
               preflight={preflight}
@@ -1959,20 +1947,20 @@ function Erc20SendScreen({
             </Text>
             <WrenButton
               label="Choose another recipient"
-              onPress={() => setRecipient(" ")}
+              onPress={() => setRecipient("")}
               variant="secondary"
             />
           </>
         ) : (
           <>
-            <TextInput
-              accessibilityLabel="Recipient EVM address or ENS name"
+            <WrenInput
               autoCapitalize="none"
               autoCorrect={false}
+              label="Recipient EVM address or ENS name"
+              labelVisible={false}
               onChangeText={setRecipient}
               placeholder="0x… or name.eth"
-              placeholderTextColor={wrenColors.textDisabled}
-              style={styles.input}
+              valueRole="technical"
               value={recipientText}
             />
             {recipientStatus === "resolving" ? (
@@ -2019,19 +2007,19 @@ function Erc20SendScreen({
         )}
       </Field>
       <Field label="Amount">
-        <TextInput
-          accessibilityLabel={`Amount in ${definition.symbol}`}
+        <WrenInput
           autoCorrect={false}
           inputMode="decimal"
           keyboardType="decimal-pad"
+          label={`Amount in ${definition.symbol}`}
+          labelVisible={false}
           onChangeText={(value) => {
             cancel();
             setPreflight(undefined);
             setAmountDecimal(value);
           }}
           placeholder="0"
-          placeholderTextColor={wrenColors.textDisabled}
-          style={styles.input}
+          valueRole="technical"
           value={amountDecimal}
         />
         <Text style={styles.hint}>
@@ -2262,15 +2250,11 @@ const NewTransfer = forwardRef<
     readonly onCopyRecipient: () => void;
     readonly onOpenContacts: () => void;
     readonly onOpenScanner: () => void;
-    readonly onRecipientBlur: () => void;
-    readonly onRecipientFocus: () => void;
     readonly onRefreshBalance: () => void;
     readonly onReview: () => void;
     readonly onSetManualAddress: (value: string) => void;
-    readonly onSelectSigner: (id: string) => void;
     readonly onUseMax: () => void;
-    readonly selectedSigner: SecretAccount | undefined;
-    readonly signers: readonly SecretAccount[];
+    readonly signer: SecretAccount;
     readonly recipientValid: boolean;
     readonly recipientError: RecipientError | undefined;
     readonly recipientCopied: boolean;
@@ -2333,56 +2317,12 @@ const NewTransfer = forwardRef<
         />
       </Field>
       <Field label="From">
-        {props.signers.length === 1 && props.selectedSigner ? (
-          <>
-            <Address value={props.selectedSigner.address} />
-            <Text style={styles.hint}>
-              {props.selectedSigner.type === "seed"
-                ? "Recovery phrase account"
-                : "Imported private-key account"}
-            </Text>
-          </>
-        ) : (
-          <View
-            accessibilityLabel="Sending wallet"
-            accessibilityRole="radiogroup"
-          >
-            {props.signers.map((signer) => (
-              <Pressable
-                key={signer.id}
-                accessibilityLabel={`${props.selectedSigner?.id === signer.id ? "Selected wallet" : "Select wallet"}, ${signer.address}, ${signer.type === "seed" ? "recovery phrase account" : "imported private-key account"}`}
-                accessibilityRole="radio"
-                accessibilityState={{
-                  checked: props.selectedSigner?.id === signer.id,
-                }}
-                onPress={() => props.onSelectSigner(signer.id)}
-                style={({ pressed }) => [
-                  styles.accountChoice,
-                  props.selectedSigner?.id === signer.id &&
-                    styles.accountChoiceSelected,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.choiceTitle}>
-                  {props.selectedSigner?.id === signer.id
-                    ? "Selected wallet"
-                    : "Select wallet"}
-                </Text>
-                <Address value={signer.address} />
-                <Text style={styles.hint}>
-                  {signer.type === "seed"
-                    ? "Recovery phrase account"
-                    : "Imported private-key account"}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
-        {props.signers.length > 1 && !props.selectedSigner ? (
-          <Text style={styles.warning}>
-            Choose the full wallet address to continue.
-          </Text>
-        ) : null}
+        <Address value={props.signer.address} />
+        <Text style={styles.hint}>
+          {props.signer.type === "seed"
+            ? "Recovery phrase account"
+            : "Private-key account"}
+        </Text>
       </Field>
       <Field label="Send to">
         {props.contact ? (
@@ -2420,22 +2360,20 @@ const NewTransfer = forwardRef<
           </>
         ) : (
           <>
-            <TextInput
-              accessibilityLabel="Recipient EVM address"
+            <WrenInput
               autoCapitalize="none"
               autoCorrect={false}
+              label="Recipient EVM address or ENS name"
+              labelVisible={false}
               onChangeText={props.onSetManualAddress}
               onBlur={() => {
                 setRecipientTouched(true);
-                props.onRecipientBlur();
               }}
-              onFocus={props.onRecipientFocus}
               onSubmitEditing={() => amountRef.current?.focus()}
-              placeholder="0x…"
-              placeholderTextColor={wrenColors.textDisabled}
+              placeholder="0x… or name.eth"
               returnKeyType="next"
               spellCheck={false}
-              style={styles.input}
+              valueRole="technical"
               value={props.manualAddress}
             />
             <Text style={styles.unverified}>
@@ -2512,12 +2450,13 @@ const NewTransfer = forwardRef<
         ) : null}
       </Field>
       <Field label="Amount">
-        <TextInput
+        <WrenInput
           ref={amountRef}
-          accessibilityLabel={`Amount in ${props.chain.nativeCurrency.symbol}`}
           autoCorrect={false}
           inputMode="decimal"
           keyboardType="decimal-pad"
+          label={`Amount in ${props.chain.nativeCurrency.symbol}`}
+          labelVisible={false}
           onChangeText={props.onAmountChange}
           onBlur={() => setAmountTouched(true)}
           onSubmitEditing={() => {
@@ -2525,9 +2464,8 @@ const NewTransfer = forwardRef<
             if (props.canReview) props.onReview();
           }}
           placeholder="0"
-          placeholderTextColor={wrenColors.textDisabled}
           returnKeyType="done"
-          style={styles.input}
+          valueRole="technical"
           value={props.amountDecimal}
         />
         <Text accessibilityLiveRegion="polite" style={styles.hint}>
@@ -2617,113 +2555,72 @@ function ContactPicker({
   readonly onShown: () => void;
   readonly open: boolean;
 }) {
-  const titleRef = useRef<React.ElementRef<typeof Text>>(null);
-  const reduceMotion = useWrenReducedMotion();
   const [query, setQuery] = useState("");
   const visibleContacts = useMemo(
     () => searchContacts(contacts, query),
     [contacts, query],
   );
 
-  useEffect(() => {
-    if (!open) return;
-    const timer = setTimeout(() => {
-      const node = findNodeHandle(titleRef.current);
-      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [open]);
-
   return (
-    <Modal
-      animationType={reduceMotion ? "none" : "slide"}
-      onRequestClose={onClose}
-      onShow={onShown}
-      statusBarTranslucent
-      transparent
+    <WrenSheet
+      onClose={onClose}
+      onShown={onShown}
+      scroll={false}
+      title="Saved contacts"
       visible={open}
     >
-      <SafeAreaView style={styles.modalSafeArea}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={styles.modalBackdrop}
+      <Text style={styles.modalBody}>
+        Names are local labels. Wren does not verify addresses. Review the full
+        address.
+      </Text>
+      <View style={styles.contactSearch}>
+        <WrenInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          label="Search saved contacts"
+          maxLength={120}
+          onChangeText={setQuery}
+          placeholder="Name, address, or note"
+          returnKeyType="search"
+          value={query}
+        />
+        <Text
+          accessibilityLiveRegion="polite"
+          style={styles.contactSearchStatus}
         >
-          <View
-            accessibilityViewIsModal
-            importantForAccessibility="yes"
-            style={styles.modal}
+          {visibleContacts.length}{" "}
+          {visibleContacts.length === 1 ? "contact" : "contacts"}
+        </Text>
+      </View>
+      <FlatList
+        contentContainerStyle={styles.contactList}
+        data={visibleContacts}
+        keyExtractor={(contact) => contact.id}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          <Text style={styles.hint}>
+            {contacts.length === 0
+              ? "No saved contacts."
+              : "No saved contacts match that search."}
+          </Text>
+        }
+        renderItem={({ item }) => (
+          <Pressable
+            accessibilityLabel={`${item.label}, ${item.address}, local label, ${contactProvenance(item)}, not verified by Wren`}
+            accessibilityRole="button"
+            onPress={() => onChoose(item)}
+            style={({ pressed }) => [
+              styles.contactRow,
+              pressed && styles.pressed,
+            ]}
           >
-            <Text
-              ref={titleRef}
-              accessible
-              accessibilityRole="header"
-              style={styles.modalTitle}
-            >
-              Saved contacts
-            </Text>
-            <Text style={styles.modalBody}>
-              Names are local labels. Wren does not verify addresses. Review the
-              full address.
-            </Text>
-            <View style={styles.contactSearch}>
-              <WrenInput
-                autoCapitalize="none"
-                autoCorrect={false}
-                label="Search saved contacts"
-                maxLength={120}
-                onChangeText={setQuery}
-                placeholder="Name, address, or note"
-                returnKeyType="search"
-                value={query}
-              />
-              <Text
-                accessibilityLiveRegion="polite"
-                style={styles.contactSearchStatus}
-              >
-                {visibleContacts.length}{" "}
-                {visibleContacts.length === 1 ? "contact" : "contacts"}
-              </Text>
-            </View>
-            <FlatList
-              contentContainerStyle={styles.contactList}
-              data={visibleContacts}
-              keyExtractor={(contact) => contact.id}
-              keyboardShouldPersistTaps="handled"
-              ListEmptyComponent={
-                <Text style={styles.hint}>
-                  {contacts.length === 0
-                    ? "No saved contacts."
-                    : "No saved contacts match that search."}
-                </Text>
-              }
-              renderItem={({ item }) => (
-                <Pressable
-                  accessibilityLabel={`${item.label}, ${item.address}, local label, ${contactProvenance(item)}, not verified by Wren`}
-                  accessibilityRole="button"
-                  onPress={() => onChoose(item)}
-                  style={({ pressed }) => [
-                    styles.contactRow,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.contactLabel}>{item.label}</Text>
-                  <Address value={item.address} />
-                  <Text style={styles.unverified}>
-                    {contactProvenance(item)}
-                  </Text>
-                </Pressable>
-              )}
-            />
-            <WrenButton
-              label="Close"
-              onPress={onClose}
-              style={styles.modalClose}
-              variant="secondary"
-            />
-          </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+            <Text style={styles.contactLabel}>{item.label}</Text>
+            <Address value={item.address} />
+            <Text style={styles.unverified}>{contactProvenance(item)}</Text>
+          </Pressable>
+        )}
+      />
+    </WrenSheet>
   );
 }
 
@@ -2755,112 +2652,67 @@ function AddressScanSheet({
   readonly scannedNetworkName: (chainId: string) => string;
   readonly selectedNetworkName: string;
 }) {
-  const titleRef = useRef<React.ElementRef<typeof Text>>(null);
-  const reduceMotion = useWrenReducedMotion();
   const paused = Boolean(error || mismatch);
 
-  useEffect(() => {
-    if (!open) return;
-    const timer = setTimeout(() => {
-      const node = findNodeHandle(titleRef.current);
-      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [open]);
-
   return (
-    <Modal
-      animationType={reduceMotion ? "none" : "slide"}
-      onRequestClose={onCancel}
-      onShow={onShown}
-      statusBarTranslucent
-      transparent
+    <WrenSheet
+      onClose={onCancel}
+      onShown={onShown}
+      scroll={false}
+      title="Scan recipient address"
       visible={open}
     >
-      <SafeAreaView style={styles.modalSafeArea}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={styles.modalBackdrop}
-        >
-          <View
-            accessibilityViewIsModal
-            importantForAccessibility="yes"
-            style={styles.modal}
-          >
-            <Text
-              ref={titleRef}
-              accessible
-              accessibilityRole="header"
-              style={styles.modalTitle}
-            >
-              Scan recipient address
+      <WrenCameraScanner
+        focused={focused}
+        instruction="Scan a bare wallet address or address-only Ethereum URI."
+        onBarcodeScanned={onScan}
+        onCameraError={onCameraError}
+        onLifecycleInactive={() => {
+          // Native callbacks from a blurred/backgrounded preview must not apply.
+          onLifecycleInactive();
+        }}
+        onCancel={onCancel}
+        paused={paused}
+        title="Recipient QR"
+        visible={open}
+      >
+        {error ? (
+          <View style={styles.scanFeedback}>
+            <Text accessibilityRole="alert" style={styles.warning}>
+              {error}
             </Text>
-            <WrenCameraScanner
-              focused={focused}
-              instruction="Scan a bare wallet address or address-only Ethereum URI."
-              onBarcodeScanned={onScan}
-              onCameraError={onCameraError}
-              onLifecycleInactive={() => {
-                // Native callbacks from a blurred/backgrounded preview must not apply.
-                onLifecycleInactive();
-              }}
-              onCancel={onCancel}
-              paused={paused}
-              title="Recipient QR"
-              visible={open}
-            >
-              {error ? (
-                <View style={styles.scanFeedback}>
-                  <Text accessibilityRole="alert" style={styles.warning}>
-                    {error}
-                  </Text>
-                  <WrenButton
-                    label="Scan again"
-                    onPress={onTryAgain}
-                    variant="secondary"
-                  />
-                  <WrenButton
-                    label="Cancel"
-                    onPress={onCancel}
-                    variant="secondary"
-                  />
-                </View>
-              ) : null}
-              {mismatch ? (
-                <View style={styles.scanFeedback}>
-                  <Text accessibilityRole="alert" style={styles.warning}>
-                    This QR names a different network. Its address cannot be
-                    used here.
-                  </Text>
-                  <Text style={styles.unverified}>
-                    This address URI is for{" "}
-                    {scannedNetworkName(mismatch.scannedChainId)}. Your selected
-                    network is {selectedNetworkName}.
-                  </Text>
-                  <WrenButton
-                    label="Keep scanning"
-                    onPress={onTryAgain}
-                    variant="secondary"
-                  />
-                  <WrenButton
-                    label="Cancel"
-                    onPress={onCancel}
-                    variant="secondary"
-                  />
-                </View>
-              ) : null}
-              {!paused ? (
-                <WrenButton
-                  label="Cancel"
-                  onPress={onCancel}
-                  variant="secondary"
-                />
-              ) : null}
-            </WrenCameraScanner>
+            <WrenButton
+              label="Scan again"
+              onPress={onTryAgain}
+              variant="secondary"
+            />
+            <WrenButton label="Cancel" onPress={onCancel} variant="secondary" />
           </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+        ) : null}
+        {mismatch ? (
+          <View style={styles.scanFeedback}>
+            <Text accessibilityRole="alert" style={styles.warning}>
+              This QR names a different network. Its address cannot be used
+              here.
+            </Text>
+            <Text style={styles.unverified}>
+              This address URI is for{" "}
+              {scannedNetworkName(mismatch.scannedChainId)}. Your selected
+              network is {selectedNetworkName}.
+            </Text>
+            <WrenButton
+              label="Keep scanning"
+              onPress={onTryAgain}
+              variant="secondary"
+            />
+            <WrenButton label="Cancel" onPress={onCancel} variant="secondary" />
+          </View>
+        ) : null}
+        {!paused ? (
+          <WrenButton label="Cancel" onPress={onCancel} variant="secondary" />
+        ) : null}
+      </WrenCameraScanner>
+    </WrenSheet>
   );
 }
 
@@ -2926,7 +2778,7 @@ const ReviewTransfer = forwardRef<
         style={styles.primaryButton}
       />
       <WrenButton
-        label="Cancel"
+        label="Edit transfer"
         onPress={onBack}
         style={styles.secondaryButton}
         variant="secondary"
@@ -2944,7 +2796,6 @@ const FinalCheck = forwardRef<
     readonly executing: boolean;
     readonly loading: boolean;
     readonly onBack: () => void;
-    readonly onDone: () => void;
     readonly onExecute: () => void;
     readonly onRetry: () => void;
     readonly preflight: NativeTransferPreflight;
@@ -2959,7 +2810,6 @@ const FinalCheck = forwardRef<
     executing,
     loading,
     onBack,
-    onDone,
     onExecute,
     onRetry,
     preflight,
@@ -2972,7 +2822,6 @@ const FinalCheck = forwardRef<
   const pricedValueStyle = evidenceStale
     ? [styles.value, styles.staleValue]
     : styles.value;
-  const checkedAt = dateText(preflight.evidence.evaluatedAtMs);
   return (
     <>
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
@@ -3019,6 +2868,15 @@ const FinalCheck = forwardRef<
           {recipientProvenance ?? "Manual address"}
         </Text>
       </Field>
+      {preflight.risks.length > 0 ? (
+        <Field label="Review before continuing">
+          {preflight.risks.map((risk) => (
+            <Text key={risk} style={styles.warning}>
+              {riskText(risk)}
+            </Text>
+          ))}
+        </Field>
+      ) : null}
       <Field label="Amount">
         <Text style={styles.value}>
           {amountsHidden
@@ -3032,17 +2890,11 @@ const FinalCheck = forwardRef<
             ? MASKED_BALANCE_VALUE
             : amountText(preflight.maximumFee, preflight.chain.currency)}
         </Text>
-        {evidenceStale ? (
-          <Text style={styles.hint}>Last checked: {checkedAt}</Text>
-        ) : null}
       </Field>
       <Field label="Maximum total">
         <Text style={pricedValueStyle}>
           {amountsHidden ? MASKED_BALANCE_VALUE : totalText}
         </Text>
-        {evidenceStale ? (
-          <Text style={styles.hint}>Last checked: {checkedAt}</Text>
-        ) : null}
       </Field>
       <Field label="Balance after maximum total">
         <Text style={pricedValueStyle}>
@@ -3050,9 +2902,6 @@ const FinalCheck = forwardRef<
             ? MASKED_BALANCE_VALUE
             : amountText(preflight.remainingBalance, preflight.chain.currency)}
         </Text>
-        {evidenceStale ? (
-          <Text style={styles.hint}>Last checked: {checkedAt}</Text>
-        ) : null}
       </Field>
       <Field label="Account sequence / nonce">
         <Text style={styles.mono}>
@@ -3067,15 +2916,6 @@ const FinalCheck = forwardRef<
           Last checked: {dateText(preflight.evidence.evaluatedAtMs)}
         </Text>
       </Field>
-      {preflight.risks.length > 0 ? (
-        <Field label="Risks">
-          {preflight.risks.map((risk) => (
-            <Text key={risk} style={styles.warning}>
-              {riskText(risk)}
-            </Text>
-          ))}
-        </Field>
-      ) : null}
       {evidenceStale ? (
         <>
           <WrenButton
@@ -3085,12 +2925,6 @@ const FinalCheck = forwardRef<
             label="Retry final check"
             onPress={onRetry}
             style={styles.primaryButton}
-          />
-          <WrenButton
-            label="Done"
-            onPress={onDone}
-            style={styles.secondaryButton}
-            variant="secondary"
           />
         </>
       ) : (
@@ -3107,12 +2941,6 @@ const FinalCheck = forwardRef<
           <WrenButton
             label="Back to review"
             onPress={onBack}
-            style={styles.secondaryButton}
-            variant="secondary"
-          />
-          <WrenButton
-            label="Done"
-            onPress={onDone}
             style={styles.secondaryButton}
             variant="secondary"
           />
@@ -3134,7 +2962,8 @@ const TransferOutcome = forwardRef<
     outcome.outcome === "submitted"
       ? {
           title: "Submitted",
-          message: "Submitted to the network.",
+          message:
+            "Submitted to the network. Track confirmation in Activity; Wren will not submit it again.",
           tone: "polite" as const,
         }
       : outcome.outcome === "uncertain"
@@ -3145,9 +2974,9 @@ const TransferOutcome = forwardRef<
             tone: "assertive" as const,
           }
         : {
-            title: "Signed, not submitted",
+            title: "Not submitted",
             message:
-              "Current network or configuration prevented submission, or the request was cancelled.",
+              "Wren did not confirm submission. Review may have been cancelled, or the network configuration changed. Nothing will retry automatically.",
             tone: "assertive" as const,
           };
   return (
@@ -3165,9 +2994,30 @@ const TransferOutcome = forwardRef<
         {content.message}
       </Text>
       {outcome.operation.hash ? (
-        <Field label="Transaction hash">
-          <Address value={outcome.operation.hash} />
-        </Field>
+        <>
+          <Field label="Transaction hash">
+            <Address value={outcome.operation.hash} />
+          </Field>
+          <WrenButton
+            label="Copy transaction hash"
+            onPress={() => {
+              void Clipboard.setStringAsync(outcome.operation.hash ?? "")
+                .then((copied) => {
+                  AccessibilityInfo.announceForAccessibility(
+                    copied
+                      ? "Transaction hash copied"
+                      : "Transaction hash could not be copied",
+                  );
+                })
+                .catch(() => {
+                  AccessibilityInfo.announceForAccessibility(
+                    "Transaction hash could not be copied",
+                  );
+                });
+            }}
+            variant="secondary"
+          />
+        </>
       ) : null}
       <WrenButton
         label="View in Activity"
@@ -3371,25 +3221,6 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.gold,
     fontFamily: wrenFonts.uiSemibold,
-  },
-  accountChoice: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.border,
-    borderRadius: wrenRadii.control,
-    borderWidth: 1,
-    marginTop: wrenSpace[2],
-    minHeight: 48,
-    padding: wrenSpace[3],
-  },
-  accountChoiceSelected: {
-    backgroundColor: wrenColors.goldSoft,
-    borderColor: wrenColors.gold,
-  },
-  choiceTitle: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiSemibold,
-    marginBottom: wrenSpace[1],
   },
   pressed: { opacity: 0.72 },
   networkIdentity: {

@@ -9,13 +9,15 @@ import {
 } from "./contactProvenancePresentation";
 
 const editor = readFileSync("src/components/ContactEditor.tsx", "utf8");
+const checkbox = readFileSync("src/components/WrenCheckbox.tsx", "utf8");
 const addContact = readFileSync("app/contacts/add.tsx", "utf8");
 const contactList = readFileSync("app/contacts/index.tsx", "utf8");
 const send = readFileSync("app/send/index.tsx", "utf8");
 
 test("contact provenance is a 48dp user-attestation control, not verification", () => {
-  assert.match(editor, /accessibilityRole="switch"/u);
-  assert.match(editor, /minHeight: 48/u);
+  assert.match(editor, /<WrenCheckbox/u);
+  assert.match(checkbox, /accessibilityRole="checkbox"/u);
+  assert.match(checkbox, /minHeight: wrenTargets\.action/u);
   assert.match(editor, /I checked this address outside Wren/u);
   assert.match(
     editor,

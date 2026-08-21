@@ -34,6 +34,7 @@ import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenFonts, wrenTextStyles } from "../../src/design/wren";
+import { compactAddress } from "../../src/design/addressPresentation";
 import type { Contact } from "../../src/domain/contact";
 import {
   MAX_CONTACT_ARCHIVE_BYTES,
@@ -287,7 +288,6 @@ export default function ContactsScreen() {
             </View>
           }
           image={require("../../assets/ui/empty-contacts-v5.png") as number}
-          imageStyle={styles.emptyArtworkShift}
           message="Saved names and addresses will appear here."
           title="No contacts yet"
         />
@@ -319,9 +319,13 @@ export default function ContactsScreen() {
             </View>
           }
           ListEmptyComponent={
-            <Text style={styles.noResults}>
-              No local contacts match that search.
-            </Text>
+            <WrenStateView
+              actionLabel="Clear search"
+              kind="empty"
+              message="No local contacts match that search."
+              onAction={() => setQuery("")}
+              title="No matching contacts"
+            />
           }
           ListFooterComponent={
             <View style={styles.footerActions}>
@@ -356,8 +360,7 @@ export default function ContactsScreen() {
           renderItem={({ item: contact }) => (
             <WrenListRow
               accessibilityHint="View or edit this saved contact"
-              accessibilityLabel={`${contact.label}, ${contact.address}, ${contactProvenance(contact)}, not verified by Wren${contact.note ? `, note: ${contact.note}` : ""}`}
-              divided={false}
+              accessibilityLabel={`${contact.label}, ${compactAddress(contact.address)}, ${contactProvenance(contact)}, not verified by Wren`}
               leading={
                 <WrenIcon
                   color={wrenColors.textSecondary}
@@ -371,20 +374,13 @@ export default function ContactsScreen() {
                   params: { id: contact.id },
                 })
               }
-              showChevron={false}
+              showChevron
               subtitle={[
                 compactAddress(contact.address),
                 contactProvenance(contact),
                 ...(largeText && contact.note ? [contact.note] : []),
               ].join("\n")}
               title={contact.label}
-              trailing={
-                contact.note && !largeText ? (
-                  <Text numberOfLines={2} style={styles.note}>
-                    {contact.note}
-                  </Text>
-                ) : undefined
-              }
             />
           )}
           showsVerticalScrollIndicator={false}
@@ -396,8 +392,7 @@ export default function ContactsScreen() {
 
 const styles = StyleSheet.create({
   screenContent: { flex: 1, gap: 0, paddingBottom: 0 },
-  emptyArtworkShift: { transform: [{ translateX: 10 }] },
-  content: { gap: 20 },
+  content: { gap: 0 },
   footerActions: { gap: 20 },
   search: { gap: 6 },
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
@@ -457,10 +452,6 @@ function confirmImport(
       },
     },
   );
-}
-
-function compactAddress(address: string): string {
-  return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
 function contactProvenance(contact: Contact): string {

@@ -5,6 +5,8 @@ import type { WalletConnectSessionView } from "../../adapters/walletConnect/clie
 import { DEFAULT_EVM_CHAINS } from "../../domain/chain";
 import {
   formatWalletConnectSessionExpiry,
+  presentWalletConnectProposal,
+  presentWalletConnectRequester,
   presentWalletConnectSessionPermissions,
 } from "./sessionPresentation";
 
@@ -26,8 +28,35 @@ test("presents session permissions without exposing its opaque session id", () =
     {
       account: "0x0000000000000000000000000000000000000001",
       expires: formatWalletConnectSessionExpiry(session.expiresAt),
-      methods: "eth_accounts, eth_requestAccounts",
+      methods: "View address",
       networks: "Ethereum, eip155:999999",
+    },
+  );
+});
+
+test("bounds untrusted requester display metadata", () => {
+  const requester = presentWalletConnectRequester({
+    label: `  Example\u202E app ${"x".repeat(120)}  `,
+    url: `https://example.test/\u0000${"a".repeat(180)}`,
+  });
+
+  assert.equal(requester.label.includes("\u202E"), false);
+  assert.equal(requester.label.length, 80);
+  assert.equal(requester.url?.includes("\u0000"), false);
+  assert.equal(requester.url?.length, 160);
+});
+
+test("proposal presentation sanitizes every pre-consent requester string", () => {
+  assert.deepEqual(
+    presentWalletConnectProposal({
+      name: "\u202eFake\u0000 App",
+      url: "https://example.test/\u2066hidden",
+      description: "  Sign\u0007   everything  ",
+    }),
+    {
+      label: "Fake App",
+      url: "https://example.test/hidden",
+      description: "Sign everything",
     },
   );
 });

@@ -12,17 +12,14 @@ import {
   AccessibilityInfo,
   FlatList,
   findNodeHandle,
-  Modal,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
   type ViewToken,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 
 import {
   assetPortfolioTokenDefinition,
@@ -60,12 +57,12 @@ import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
-  useWrenReducedMotion,
   wrenColors,
   wrenFonts,
   wrenRadii,
@@ -73,6 +70,7 @@ import {
   wrenTextStyles,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
+import { compactAddress } from "../../src/design/addressPresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
@@ -108,9 +106,6 @@ interface AssetInventoryQuote {
   readonly quote: AssetBalanceQuote;
   readonly totalUsdMicros: bigint | undefined;
 }
-
-const compactAddress = (value: string) =>
-  `${value.slice(0, 6)}…${value.slice(-4)}`;
 
 export default function AssetsScreen() {
   const database = useSQLiteContext();
@@ -646,6 +641,14 @@ export default function AssetsScreen() {
     () => void navigateOnce("/assets/manage"),
     [navigateOnce],
   );
+  const receiveNative = useCallback(
+    (chainId: string) =>
+      void navigateOnce({
+        pathname: "/",
+        params: { chainId, origin: "assets", sheet: "receive" },
+      }),
+    [navigateOnce],
+  );
   const renderAsset = useCallback(
     ({ item }: Readonly<{ item: AssetInventoryRow }>) => (
       <AssetBalanceRow
@@ -658,25 +661,25 @@ export default function AssetsScreen() {
         native={item.native}
         network={item.network}
         showNetwork={scope === "all"}
-        {...(item.contractAddress
-          ? {
-              onPress: () =>
+        onPress={
+          item.contractAddress
+            ? () =>
                 navigateOnce({
                   pathname: "/assets/[contractAddress]",
                   params: {
                     contractAddress: item.contractAddress as string,
                     chainId: item.chainId,
                   },
-                }),
-            }
-          : {})}
+                })
+            : () => receiveNative(item.chainId)
+        }
         quote={item.quote}
         symbol={item.symbol}
         masked={privacy.accountValuesHidden}
         unverified={item.unverified}
       />
     ),
-    [navigateOnce, privacy.accountValuesHidden, scope],
+    [navigateOnce, privacy.accountValuesHidden, receiveNative, scope],
   );
 
   const listEmptyComponent =
@@ -1090,8 +1093,6 @@ function NetworkScopeModal({
   snapshot: ChainRegistrySnapshot | undefined;
   visible: boolean;
 }>) {
-  const titleRef = useRef<Text>(null);
-  const reduceMotion = useWrenReducedMotion();
   const enabled = useMemo(
     () => snapshot?.chains.filter((chain) => chain.enabled) ?? [],
     [snapshot],
@@ -1099,11 +1100,6 @@ function NetworkScopeModal({
   const mainnets = enabled.filter((chain) => !chain.testnet);
   const testnets = enabled.filter((chain) => chain.testnet);
   const mutationBusy = busyChainId !== undefined;
-  const focusTitle = () => {
-    const node = findNodeHandle(titleRef.current);
-    if (node) AccessibilityInfo.setAccessibilityFocus(node);
-  };
-
   const renderChain = (chain: EvmChainConfig) => {
     const home = snapshot?.selected.id === chain.id;
     const selected = scope === "home" && home;
@@ -1142,59 +1138,14 @@ function NetworkScopeModal({
   };
 
   return (
-    <Modal
-      animationType={reduceMotion ? "none" : "slide"}
-      onRequestClose={onClose}
-      onShow={() => {
-        onShown();
-        focusTitle();
-      }}
-      statusBarTranslucent
-      transparent
+    <WrenSheet
+      dismissDisabled={mutationBusy}
+      onClose={onClose}
+      onShown={onShown}
+      title="Network scope"
       visible={visible}
     >
-      <View style={styles.modalRoot}>
-        <Pressable
-          accessibilityLabel="Close network scope"
-          accessibilityRole="button"
-          accessibilityState={{ disabled: mutationBusy }}
-          disabled={mutationBusy}
-          onPress={onClose}
-          style={styles.modalBackdrop}
-        />
-        <SafeAreaView
-          accessibilityViewIsModal
-          edges={["bottom"]}
-          style={styles.sheet}
-        >
-          <View style={styles.sheetHeader}>
-            <Text
-              accessibilityRole="header"
-              ref={titleRef}
-              style={styles.sheetTitle}
-            >
-              Network scope
-            </Text>
-            <Pressable
-              accessibilityLabel="Close network scope"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: mutationBusy }}
-              disabled={mutationBusy}
-              onPress={onClose}
-              style={({ pressed }) => [
-                styles.sheetClose,
-                pressed && styles.pressed,
-                mutationBusy && styles.disabled,
-              ]}
-            >
-              <Text style={styles.sheetCloseText}>Done</Text>
-            </Pressable>
-          </View>
-          <ScrollView
-            contentContainerStyle={styles.sheetContent}
-            showsVerticalScrollIndicator={false}
-          >
-            <View accessibilityRole="radiogroup" style={styles.networkGroups}>
+      <View accessibilityRole="radiogroup" style={styles.networkGroups}>
               <Pressable
                 accessibilityHint="Does not change the Home network"
                 accessibilityLabel="All enabled networks"
@@ -1248,22 +1199,19 @@ function NetworkScopeModal({
                   </View>
                 </View>
               ) : null}
-            </View>
-            {feedback ? (
-              <Text accessibilityRole="alert" style={styles.sheetFeedback}>
-                {feedback}
-              </Text>
-            ) : null}
-            <WrenButton
-              disabled={mutationBusy}
-              label="Manage networks"
-              onPress={onManage}
-              variant="secondary"
-            />
-          </ScrollView>
-        </SafeAreaView>
       </View>
-    </Modal>
+      {feedback ? (
+        <Text accessibilityRole="alert" style={styles.sheetFeedback}>
+          {feedback}
+        </Text>
+      ) : null}
+      <WrenButton
+        disabled={mutationBusy}
+        label="Manage networks"
+        onPress={onManage}
+        variant="secondary"
+      />
+    </WrenSheet>
   );
 }
 

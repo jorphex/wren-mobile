@@ -17,6 +17,7 @@ import {
   formatUntrustedEarnUsd,
 } from "../../application/earnReadOnlyCatalog";
 import type { Account } from "../../domain/account";
+import { compactAddress } from "../../design/addressPresentation";
 import {
   wrenColors,
   wrenFonts,
@@ -30,9 +31,6 @@ import { YearnLogo } from "./YearnLogo";
 
 const earnGarden =
   require("../../../assets/ui/earn-garden-header-v1.png") as number;
-
-export const compactEarnAddress = (value: string) =>
-  `${value.slice(0, 6)}…${value.slice(-4)}`;
 
 export function EarnHero() {
   const { fontScale } = useWindowDimensions();
@@ -193,7 +191,7 @@ export function EarnAccountSelector({
   return (
     <Pressable
       accessibilityHint="Opens the account selector"
-      accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account ${compactEarnAddress(selected.address)}`}
+      accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account ${compactAddress(selected.address)}`}
       accessibilityRole="button"
       onPress={onManage}
       style={({ pressed }) => [
@@ -206,7 +204,7 @@ export function EarnAccountSelector({
         {selected.type === "watch" ? "WATCH" : "LOCAL"}
       </Text>
       <Text style={styles.accountAddress}>
-        {compactEarnAddress(selected.address)}
+        {compactAddress(selected.address)}
       </Text>
       <Text style={styles.accountKindSelected}>Change</Text>
     </Pressable>
@@ -277,7 +275,7 @@ export function EarnNotice({
 }) {
   return (
     <View
-      accessibilityLiveRegion={busy || tone !== "neutral" ? "polite" : "none"}
+      accessibilityLiveRegion={tone !== "neutral" ? "polite" : "none"}
       style={[
         styles.notice,
         tone === "warning" && styles.noticeWarning,
@@ -429,7 +427,6 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     marginTop: wrenSpace[1],
   },
-  accountStrip: { gap: wrenSpace[2], paddingVertical: wrenSpace[1] },
   accountChoice: {
     borderColor: wrenColors.borderSubtle,
     borderWidth: 1,

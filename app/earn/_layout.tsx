@@ -1,5 +1,5 @@
-import { Stack } from "expo-router";
+import { WrenRouteStack } from "../../src/components/WrenRouteStack";
 
 export default function EarnLayout() {
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return <WrenRouteStack />;
 }

@@ -2,14 +2,17 @@ import { useMemo, useState } from "react";
 import {
   FlatList,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 
-import type { ActivityTimelineSnapshot } from "../../application/activityTimeline";
+import {
+  MAX_ACTIVITY_TIMELINE_ENTRIES,
+  type ActivityTimelineSnapshot,
+} from "../../application/activityTimeline";
 import {
   canClearActivityEntry,
   DEFAULT_ACTIVITY_LIST_FILTERS,
@@ -23,9 +26,11 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
+import { WrenInput } from "../WrenInput";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
 import { ActivityTimelineRow } from "./ActivityTimelineList";
+import { activityNetworkLabel } from "./activityNetworkPresentation";
 
 export function ActivityScreen({
   snapshot,
@@ -118,6 +123,15 @@ export function ActivityScreen({
         contentContainerStyle={styles.content}
         data={entries}
         keyExtractor={(entry) => entry.operationId}
+        refreshControl={
+          <RefreshControl
+            colors={[wrenColors.gold]}
+            onRefresh={onRefresh}
+            progressBackgroundColor={wrenColors.panel}
+            refreshing={refreshing}
+            tintColor={wrenColors.gold}
+          />
+        }
         renderItem={({ item }) => (
           <ActivityTimelineRow
             archived={archivedOperationIds.has(item.operationId)}
@@ -169,7 +183,8 @@ export function ActivityScreen({
                 ) : null}
                 {snapshot.truncated ? (
                   <Text style={styles.note}>
-                    Showing the 250 most recent local entries.
+                    Showing the {MAX_ACTIVITY_TIMELINE_ENTRIES} most recent
+                    local entries.
                   </Text>
                 ) : null}
               </View>
@@ -301,14 +316,15 @@ function ActivityControls({
   );
   return (
     <View style={styles.controls}>
-      <TextInput
-        accessibilityLabel="Search local Activity"
+      <WrenInput
         autoCapitalize="none"
         autoCorrect={false}
+        label="Search Activity"
+        maxLength={160}
         onChangeText={(query) => onChange({ ...filters, query })}
-        placeholder="Search address, hash, or ID"
-        placeholderTextColor={wrenColors.textMuted}
-        style={styles.search}
+        placeholder="Address or transaction hash"
+        returnKeyType="search"
+        valueRole="technical"
         value={filters.query}
       />
       <FilterRow
@@ -352,7 +368,9 @@ function ActivityControls({
           onSelect={(chainId) => onChange({ ...filters, chainId })}
           options={[
             ["all", "All"],
-            ...chains.map((chainId) => [chainId, chainLabel(chainId)] as const),
+            ...chains.map(
+              (chainId) => [chainId, activityNetworkLabel(chainId)] as const,
+            ),
           ]}
           selected={filters.chainId}
         />
@@ -373,7 +391,7 @@ function FilterRow<T extends string>({
   selected: T;
 }>) {
   return (
-    <View style={styles.filterLine}>
+    <View accessibilityRole="radiogroup" style={styles.filterLine}>
       <Text style={styles.filterLabel}>{label}</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View style={styles.filterOptions}>
@@ -381,8 +399,8 @@ function FilterRow<T extends string>({
             const active = value === selected;
             return (
               <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: active }}
                 key={value}
                 onPress={() => onSelect(value)}
                 style={({ pressed }) => [
@@ -414,12 +432,6 @@ function kindLabel(kind: ActivityListFilters["kind"]): string {
   return "All";
 }
 
-function chainLabel(chainId: string): string {
-  if (chainId === "eip155:1") return "Mainnet";
-  if (chainId === "eip155:11155111") return "Sepolia";
-  return chainId;
-}
-
 const styles = StyleSheet.create({
   screenContent: {
     flex: 1,
@@ -439,20 +451,10 @@ const styles = StyleSheet.create({
   },
   noticeBlock: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
   controls: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
-  search: {
-    ...wrenTextStyles.small,
-    borderColor: wrenColors.border,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    color: wrenColors.textPrimary,
-    minHeight: wrenTargets.action,
-    paddingHorizontal: wrenSpace[3],
-  },
-  filterLine: { alignItems: "center", flexDirection: "row", gap: wrenSpace[2] },
+  filterLine: { alignItems: "flex-start", gap: wrenSpace[1] },
   filterLabel: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    width: 54,
   },
   filterOptions: {
     flexDirection: "row",

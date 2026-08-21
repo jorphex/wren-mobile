@@ -49,12 +49,15 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(wallet, /compareNormalizedAmounts/u);
   assert.match(wallet, /left\.assetId\.localeCompare\(right\.assetId\)/u);
   assert.doesNotMatch(wallet, /walletAssetOverflow|Assets · \+/u);
-  assert.match(wallet, /<Text style=\{styles\.sectionAction\}>Assets<\/Text>/u);
+  assert.match(
+    wallet,
+    /<Text style=\{styles\.sectionAction\}>[\s\S]*?\{walletAssetInventory\.length\} assets[\s\S]*?<\/Text>/u,
+  );
   assert.match(
     wallet,
     /accessibilityLabel=\{`View all \$\{walletAssetInventory\.length\} assets`\}/u,
   );
-  assert.match(wallet, /if \(!presentation\) return undefined/u);
+  assert.match(wallet, /if \(!presentation\) \{/u);
   assert.match(wallet, /balance\.snapshot\.baseUnits === 0n\) continue/u);
   assert.doesNotMatch(wallet, /sortedVisibleTokens/u);
   assert.match(wallet, /<RefreshControl/u);
@@ -67,7 +70,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(wallet, /displayAccount && styles\.contentWithAccount/u);
   assert.match(
     wallet,
-    /function WalletAssetPreviewRow[\s\S]*?<View[\s\S]*?accessible[\s\S]*?accessibilityLabel=\{accessibilityLabel\}/u,
+    /function WalletAssetPreviewRow[\s\S]*?<Pressable[\s\S]*?accessible[\s\S]*?accessibilityLabel=\{accessibilityLabel\}/u,
   );
   assert.match(
     wallet,
@@ -82,7 +85,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   );
   assert.match(wallet, /networkPresentationName/u);
   assert.match(control, /navigateOnce\("\/earn"\)/u);
-  assert.match(control, /showChevron=\{false\}/u);
+  assert.match(control, /showChevron/u);
   assert.match(wallet, /useAccountRegistry\(database\)/u);
   assert.match(wallet, /accountRegistry\.snapshot\.selected/u);
   assert.match(wallet, /selectCurrentAccount/u);
@@ -265,7 +268,10 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   assert.match(wallet, /AppState\.addEventListener\("change"/u);
   assert.match(wallet, /setPairingUri\(""\)/u);
   assert.match(wallet, /Disconnect all apps\?/u);
-  assert.match(wallet, /Connection request from \$\{proposal\.name\}/u);
+  assert.match(
+    wallet,
+    /Connection request from \$\{proposalPresentation\?\.label \?\? "Unknown app"\}/u,
+  );
   assert.match(wallet, /Switching accounts disconnects/u);
   assert.match(wallet, /Domain check/u);
   assert.match(wallet, /Domain checked/u);
@@ -276,14 +282,17 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   assert.match(wallet, /confirmDisconnectSession/u);
   assert.match(wallet, /This ends the WalletConnect session for/u);
   assert.match(wallet, /supportedSessionMethods/u);
-  assert.match(wallet, /reduceMotion \? "none" : "slide"/u);
+  assert.match(wallet, /<WrenSheet/u);
   assert.match(wallet, /proposal\.verification === "UNKNOWN"/u);
-  assert.match(wallet, /formatProposalExpiry\(proposal\.expiresAt\)/u);
+  assert.match(
+    wallet,
+    /formatWalletConnectSessionExpiry\(proposal\.expiresAt\)/u,
+  );
   assert.match(wallet, /dismissDisabled=\{/u);
   assert.doesNotMatch(wallet, /styles\.sheetHandle/u);
   assert.match(wallet, /onCancel=\{closeSheet\}/u);
   assert.match(wallet, /onPaired=\{\(\) => setPairingMode\("waiting"\)\}/u);
-  assert.match(wallet, /title="App paired"/u);
+  assert.match(wallet, /title="Pairing ready"/u);
   assert.match(walletConnect, /restoreCurrentAccount/u);
   assert.match(
     walletConnect,
@@ -325,25 +334,31 @@ test("pushed routes optically align only the back glyph", async () => {
 });
 
 test("shared route motion is brief and respects Reduce Motion", async () => {
-  const [background, design, assets, send] = await Promise.all([
+  const [background, design, assets, send, sheet] = await Promise.all([
     source("src/components/WrenBackground.tsx"),
     source("src/design/wren.ts"),
     source("app/assets/index.tsx"),
     source("app/send/index.tsx"),
+    source("src/components/WrenSheet.tsx"),
   ]);
 
   assert.match(design, /AccessibilityInfo\.isReduceMotionEnabled/u);
   assert.match(design, /reduceMotionChanged/u);
   assert.match(background, /useWrenReducedMotion/u);
   assert.match(background, /contentTransition\.setValue\(0\.08\)/u);
-  assert.match(background, /duration: wrenMotion\.fast/u);
-  assert.match(background, /\{ opacity: contentTransition \}/u);
+  assert.match(background, /duration: wrenMotion\.standard/u);
+  assert.match(
+    background,
+    /opacity: contentTransition,[\s\S]*?translateY: contentTransition\.interpolate/u,
+  );
   assert.match(
     background,
     /if \(reduceMotion\)[\s\S]*contentTransition\.setValue\(1\)/u,
   );
-  assert.match(assets, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
-  assert.match(send, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
+  assert.match(assets, /<WrenSheet/u);
+  assert.match(send, /<WrenSheet/u);
+  assert.match(sheet, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
+  assert.match(sheet, /useWrenReducedMotion/u);
 });
 
 test("Trezor remains design-only and explicitly non-broadcasting", async () => {

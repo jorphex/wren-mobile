@@ -1,7 +1,12 @@
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   computeRpcConfigFingerprint,
@@ -19,15 +24,12 @@ import {
 } from "../../src/application/chainRegistry";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
-import {
-  wrenColors,
-  wrenRadii,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../src/design/wren";
+import { WrenSwitch } from "../../src/components/WrenSwitch";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import {
   MAX_RPC_ENDPOINT_URL_LENGTH,
@@ -44,6 +46,7 @@ export default function NetworkEndpointEditorScreen() {
   const chainId =
     typeof params.chainId === "string" ? params.chainId : undefined;
   const database = useSQLiteContext();
+  const navigation = useNavigation();
   const router = useRouter();
   const [original, setOriginal] = useState<EvmChainConfig>();
   const originalRef = useRef<EvmChainConfig | undefined>(undefined);
@@ -54,6 +57,8 @@ export default function NetworkEndpointEditorScreen() {
   const mounted = useRef(false);
   const generation = useRef(0);
   const probe = useRef<AbortController | undefined>(undefined);
+  const allowRemoval = useRef(false);
+  const discardAlertOpen = useRef(false);
   const [healthClock, setHealthClock] = useState(() => ({ nowMs: Date.now() }));
   useEffect(
     () =>
@@ -122,6 +127,44 @@ export default function NetworkEndpointEditorScreen() {
       ),
     [endpoints, original],
   );
+  useEffect(
+    () =>
+      navigation.addListener("beforeRemove", (event) => {
+        if (!dirty || saving || allowRemoval.current) return;
+        event.preventDefault();
+        if (discardAlertOpen.current) return;
+        discardAlertOpen.current = true;
+        Alert.alert(
+          "Discard RPC changes?",
+          "Your endpoint edits have not been saved.",
+          [
+            {
+              style: "cancel",
+              text: "Keep editing",
+              onPress: () => {
+                discardAlertOpen.current = false;
+              },
+            },
+            {
+              style: "destructive",
+              text: "Discard",
+              onPress: () => {
+                allowRemoval.current = true;
+                discardAlertOpen.current = false;
+                navigation.dispatch(event.data.action);
+              },
+            },
+          ],
+          {
+            cancelable: true,
+            onDismiss: () => {
+              discardAlertOpen.current = false;
+            },
+          },
+        );
+      }),
+    [dirty, navigation, saving],
+  );
   const savedHealth = useMemo(
     () =>
       original
@@ -163,7 +206,10 @@ export default function NetworkEndpointEditorScreen() {
         edited,
         controller.signal,
       );
-      if (mounted.current) leave();
+      if (mounted.current) {
+        allowRemoval.current = true;
+        leave();
+      }
     } catch (error) {
       if (mounted.current) {
         setMessage(
@@ -171,7 +217,7 @@ export default function NetworkEndpointEditorScreen() {
             ? "Every enabled endpoint must respond over HTTPS and report this exact chain ID."
             : error instanceof Error && error.message.includes("enabled")
               ? error.message
-              : "These RPC changes are invalid or the saved network changed. Reload and try again.",
+              : "These RPC changes could not be saved. Reopen this network and try again.",
         );
       }
     } finally {
@@ -231,7 +277,7 @@ export default function NetworkEndpointEditorScreen() {
                     <SmallAction
                       accessibilityLabel={`Move endpoint ${index + 1} up`}
                       disabled={saving || index === 0}
-                      label="↑"
+                      icon="chevron-up"
                       onPress={() =>
                         setEndpoints((current) =>
                           moveRpcEndpoint(current, index, -1),
@@ -241,7 +287,7 @@ export default function NetworkEndpointEditorScreen() {
                     <SmallAction
                       accessibilityLabel={`Move endpoint ${index + 1} down`}
                       disabled={saving || index === endpoints.length - 1}
-                      label="↓"
+                      icon="chevron-down"
                       onPress={() =>
                         setEndpoints((current) =>
                           moveRpcEndpoint(current, index, 1),
@@ -252,22 +298,19 @@ export default function NetworkEndpointEditorScreen() {
                       accessibilityLabel={`Remove endpoint ${index + 1}`}
                       danger
                       disabled={saving || endpoints.length === 1}
-                      label="×"
+                      icon="failed"
                       onPress={() =>
                         setEndpoints((current) =>
                           current.filter(({ id }) => id !== endpoint.id),
                         )
                       }
                     />
-                    <Pressable
-                      accessibilityLabel={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
-                      accessibilityRole="switch"
-                      accessibilityState={{
-                        checked: endpoint.enabled,
-                        disabled: saving,
-                      }}
+                    <WrenSwitch
+                      checked={endpoint.enabled}
+                      compact
                       disabled={saving}
-                      onPress={() =>
+                      label={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
+                      onCheckedChange={() =>
                         setEndpoints((current) =>
                           current.map((candidate) =>
                             candidate.id === endpoint.id
@@ -276,22 +319,7 @@ export default function NetworkEndpointEditorScreen() {
                           ),
                         )
                       }
-                      style={styles.switchControl}
-                    >
-                      <View
-                        style={[
-                          styles.switchTrack,
-                          endpoint.enabled && styles.switchTrackEnabled,
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.switchThumb,
-                            endpoint.enabled && styles.switchThumbEnabled,
-                          ]}
-                        />
-                      </View>
-                    </Pressable>
+                    />
                   </View>
                 </View>
                 <WrenInput
@@ -313,6 +341,7 @@ export default function NetworkEndpointEditorScreen() {
                   }}
                   placeholder="https://…"
                   spellCheck={false}
+                  valueRole="technical"
                   value={endpoint.url}
                 />
                 {endpointHealth ? (
@@ -330,7 +359,7 @@ export default function NetworkEndpointEditorScreen() {
             disabled={saving || endpoints.length >= MAX_CHAIN_ENDPOINTS}
             label={
               endpoints.length >= MAX_CHAIN_ENDPOINTS
-                ? "Maximum of 5 RPC endpoints"
+                ? `Maximum of ${MAX_CHAIN_ENDPOINTS} RPC endpoints`
                 : "Add RPC endpoint"
             }
             onPress={() =>
@@ -372,13 +401,13 @@ function SmallAction({
   accessibilityLabel,
   danger = false,
   disabled,
-  label,
+  icon,
   onPress,
 }: {
   readonly accessibilityLabel?: string;
   readonly danger?: boolean;
   readonly disabled: boolean;
-  readonly label: string;
+  readonly icon: WrenIconName;
   readonly onPress: () => void;
 }) {
   return (
@@ -394,15 +423,17 @@ function SmallAction({
         pressed && !disabled && styles.pressed,
       ]}
     >
-      <Text style={danger ? styles.dangerText : styles.actionText}>
-        {label}
-      </Text>
+      <WrenIcon
+        color={danger ? wrenColors.danger : wrenColors.textSecondary}
+        name={icon}
+        size={18}
+      />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { gap: wrenSpace[4] },
+  content: { gap: wrenSpace[3] },
   heading: wrenTextStyles.heading,
   help: {
     ...wrenTextStyles.small,
@@ -410,12 +441,10 @@ const styles = StyleSheet.create({
     marginTop: wrenSpace[1],
   },
   endpointCard: {
-    backgroundColor: wrenColors.panel,
     borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.md,
-    borderWidth: 1,
+    borderBottomWidth: 1,
     gap: wrenSpace[2],
-    padding: wrenSpace[3],
+    paddingBottom: wrenSpace[3],
   },
   endpointHeading: {
     alignItems: "center",
@@ -440,36 +469,6 @@ const styles = StyleSheet.create({
   dangerText: { ...wrenTextStyles.small, color: wrenColors.danger },
   privacy: { ...wrenTextStyles.small, color: wrenColors.warning },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
-  switchControl: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 48,
-  },
-  switchTrack: {
-    backgroundColor: wrenColors.subtle,
-    borderColor: wrenColors.borderStrong,
-    borderRadius: 3,
-    borderWidth: 1,
-    height: 24,
-    justifyContent: "center",
-    paddingHorizontal: 4,
-    width: 44,
-  },
-  switchTrackEnabled: {
-    backgroundColor: wrenColors.mossSoft,
-    borderColor: wrenColors.moss,
-  },
-  switchThumb: {
-    backgroundColor: wrenColors.textMuted,
-    borderRadius: 2,
-    height: 16,
-    width: 16,
-  },
-  switchThumbEnabled: {
-    alignSelf: "flex-end",
-    backgroundColor: wrenColors.moss,
-  },
   disabled: { opacity: 0.42 },
   pressed: { opacity: 0.68 },
 });

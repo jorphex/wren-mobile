@@ -36,6 +36,7 @@ import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import {
+  EARN_CATALOG_VERSION,
   getEarnVariants,
   getEarnVault,
   type EarnVariantId,
@@ -147,7 +148,7 @@ export default function EarnVaultDetailScreen() {
           tintColor={wrenColors.gold}
         />
       }
-      subtitle={`${vault.chainName} · view only`}
+      subtitle={`${vault.chainName} · position and actions`}
       title={vault.name}
     >
       <View style={styles.content}>
@@ -167,7 +168,7 @@ export default function EarnVaultDetailScreen() {
         <Text style={styles.description}>{vault.description}</Text>
 
         <EarnSection label="Yearn data">
-          {vault.kind === "yvUSD" ? (
+          {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
             <View style={styles.variantChoices}>
               <Text style={styles.variantHeading}>Choose how to earn</Text>
               {variants.map((variant) => {
@@ -178,7 +179,7 @@ export default function EarnVaultDetailScreen() {
                 );
                 return (
                   <Pressable
-                    accessibilityLabel={`${variant.id === "locked" ? "Locked" : "Flexible"}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}`}
+                    accessibilityLabel={`${earnVariantTitle(vault.kind, variant.id)}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}`}
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
                     key={variant.id}
@@ -190,7 +191,7 @@ export default function EarnVaultDetailScreen() {
                     ]}
                   >
                     <Text style={styles.variantChoiceTitle}>
-                      {variant.id === "locked" ? "Locked" : "Flexible"}
+                      {earnVariantTitle(vault.kind, variant.id)}
                     </Text>
                     <Text style={styles.variantChoiceValue}>
                       {formatUntrustedEarnPercent(
@@ -198,11 +199,11 @@ export default function EarnVaultDetailScreen() {
                       )}
                     </Text>
                     <Text style={styles.variantChoiceDescription}>
-                      {variant.id === "locked"
-                        ? lockedCooldown
-                          ? `Higher displayed APY with a ${formatEarnDuration(lockedCooldown.cooldownDuration)} cooldown and ${formatEarnDuration(lockedCooldown.withdrawalWindow)} withdrawal window.`
-                          : "Higher displayed APY with a cooldown and a limited withdrawal window."
-                        : "Deposit and withdraw without a cooldown."}
+                      {earnVariantDescription(
+                        vault.kind,
+                        variant.id,
+                        lockedCooldown,
+                      )}
                     </Text>
                   </Pressable>
                 );
@@ -355,12 +356,15 @@ export default function EarnVaultDetailScreen() {
             selectable
             value={vault.asset.address}
           />
-          <EarnFact label="Built into Wren" value="Catalog version 2" />
+          <EarnFact
+            label="Built into Wren"
+            value={`Catalog version ${EARN_CATALOG_VERSION}`}
+          />
         </EarnSection>
 
         <Text style={styles.boundary}>
           {vault.chainId === "eip155:1"
-            ? "Qualification actions are limited to the fixed Mainnet policy."
+            ? "Built-in vault rules apply. Every transaction opens a separate secure review."
             : "View only · no approvals, transactions, signing, or broadcasting."}
         </Text>
       </View>
@@ -561,6 +565,27 @@ function variantLabel(vaultId: string, id: string, fallback: string): string {
   return fallback;
 }
 
+function earnVariantTitle(kind: string, id: EarnVariantId): string {
+  if (kind === "yBOLD") return id === "direct" ? "Stake yBOLD" : "BOLD zap";
+  return id === "locked" ? "Locked" : "Flexible";
+}
+
+function earnVariantDescription(
+  kind: string,
+  id: EarnVariantId,
+  cooldown: EarnPositionCooldown | null | undefined,
+): string {
+  if (kind === "yBOLD") {
+    return id === "direct"
+      ? "Stake existing yBOLD directly."
+      : "Deposit BOLD through the fixed zap, or withdraw staked yBOLD.";
+  }
+  if (id !== "locked") return "Deposit and withdraw without a cooldown.";
+  return cooldown
+    ? `Higher displayed APY with a ${formatEarnDuration(cooldown.cooldownDuration)} cooldown and ${formatEarnDuration(cooldown.withdrawalWindow)} withdrawal window.`
+    : "Higher displayed APY with a cooldown and a limited withdrawal window.";
+}
+
 function cooldownLabel(status: EarnPositionCooldown["status"]): string {
   switch (status) {
     case "none":
@@ -590,7 +615,7 @@ function cooldownExplanation(status: EarnPositionCooldown["status"]): string {
 function formatUnixSeconds(value: bigint): string {
   const milliseconds = value * 1_000n;
   if (milliseconds > 8_640_000_000_000_000n) {
-    return `Unix ${value.toString()}`;
+    return "Time outside supported range";
   }
   return new Date(Number(milliseconds)).toLocaleString();
 }

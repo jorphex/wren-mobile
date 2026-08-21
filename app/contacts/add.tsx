@@ -22,6 +22,7 @@ import {
 import { contactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
 import {
   createEnsResolutionController,
+  reResolveEnsObservation,
   resolveEnsName,
   type EnsResolutionObservation,
 } from "../../src/application/ensResolution";
@@ -54,6 +55,8 @@ export default function AddContactScreen() {
   const [candidate, setCandidate] = useState<Contact>();
   const [ensStatus, setEnsStatus] = useState<string>();
   const [suggestedLabel, setSuggestedLabel] = useState<string>();
+  const [ensObservation, setEnsObservation] =
+    useState<EnsResolutionObservation>();
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const allowRemoval = useRef(false);
@@ -92,6 +95,7 @@ export default function AddContactScreen() {
     ensController.withdraw();
     setEnsStatus(undefined);
     setSuggestedLabel(undefined);
+    setEnsObservation(undefined);
     setError(undefined);
     const input = classifyManualRecipientInput(value);
     if (input.kind !== "ens") return;
@@ -101,6 +105,7 @@ export default function AddContactScreen() {
       resolve: (name, signal) => resolveEnsName(database, name, signal),
       onResolved: (observation) => {
         if (!mounted.current || AppState.currentState !== "active") return;
+        setEnsObservation(observation);
         setSuggestedLabel(observation.name);
         setEnsStatus(`${observation.name} resolves to ${observation.address}`);
       },
@@ -142,14 +147,40 @@ export default function AddContactScreen() {
       if (needsEnsResolution) {
         const controller = new AbortController();
         resolver.current = controller;
-        const observation = await resolveEnsName(
-          database,
-          value.address,
-          controller.signal,
-        );
+        const input = classifyManualRecipientInput(value.address);
+        if (input.kind !== "ens") throw new Error("invalid ENS input");
+        let observation: EnsResolutionObservation;
+        if (ensObservation?.name === input.name) {
+          const comparison = await reResolveEnsObservation(
+            ensObservation,
+            (name, signal) => resolveEnsName(database, name, signal),
+            controller.signal,
+          );
+          observation = comparison.fresh;
+          if (comparison.kind === "changed") {
+            if (mounted.current) {
+              setEnsObservation(observation);
+              setSuggestedLabel(observation.name);
+              setEnsStatus(
+                `${observation.name} now resolves to ${observation.address}`,
+              );
+              setError(
+                "This ENS name resolved differently since lookup. Review the new address.",
+              );
+            }
+            return;
+          }
+        } else {
+          observation = await resolveEnsName(
+            database,
+            input.name,
+            controller.signal,
+          );
+        }
         if (controller.signal.aborted) return;
         resolvedAddress = observation.address;
         resolvedName = observation.name;
+        setEnsObservation(observation);
         setSuggestedLabel(observation.name);
       }
       const preparedValue = {

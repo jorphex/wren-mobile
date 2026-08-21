@@ -48,12 +48,10 @@ import {
   wrenTextStyles,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
+import { compactAddress } from "../../src/design/addressPresentation";
 
 const emptyTokensImage =
   require("../../assets/ui/empty-custom-tokens-v1.png") as number;
-
-const compactAddress = (value: string) =>
-  `${value.slice(0, 6)}…${value.slice(-4)}`;
 
 interface LocalTokenManagementState {
   readonly accountId: string | undefined;
@@ -290,10 +288,9 @@ export default function ManageLocalTokensScreen() {
           {startsHidden ? <Text style={styles.sectionLabel}>Hidden</Text> : null}
           <View style={styles.rowGroup}>
             <AssetBalanceRow
-              amount={item.symbol}
               chainId={item.chainId}
               contractAddress={item.contractAddress}
-              detail={compactAddress(item.contractAddress)}
+              identityDetail={`${item.symbol} · ${compactAddress(item.contractAddress)}`}
               name={item.name}
               network={item.network}
               {...(item.detailAvailable

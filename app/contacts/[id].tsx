@@ -108,7 +108,7 @@ export default function ContactDetailScreen() {
     try {
       const next = await updateContactMetadata(database, contact.id, {
         label: value.label,
-        ...(value.note.trim() ? { note: value.note } : {}),
+        note: value.note.trim() || undefined,
         expectedUpdatedAt: contact.updatedAt,
         updatedAt,
         checkedOutsideWrenAt: value.checkedOutsideWren
@@ -134,7 +134,7 @@ export default function ContactDetailScreen() {
             setLoadFailed(false);
             setContact(latest);
             setError(
-              "Contact changed on another screen. Review and try again.",
+              "This contact changed since you opened it. Review and try again.",
             );
           } else if (!latest) {
             setLoadFailed(false);
@@ -217,7 +217,7 @@ export default function ContactDetailScreen() {
                       } else if (latest.updatedAt !== contact.updatedAt) {
                         setContact(latest);
                         setError(
-                          "Contact changed on another screen. Review it before deleting.",
+                          "This contact changed since you opened it. Review it before deleting.",
                         );
                       } else {
                         setError("Couldn’t delete contact. Try again.");
@@ -324,9 +324,11 @@ export default function ContactDetailScreen() {
         />
       ) : (
         <WrenStateView
+          actionLabel="Back to contacts"
           icon="alert"
           kind="error"
           message={error ?? "This saved contact does not exist."}
+          onAction={leaveContact}
           title="Contact not found"
         />
       )}

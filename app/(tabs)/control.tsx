@@ -31,15 +31,8 @@ export default function ControlScreen() {
       open: () => navigateOnce("/accounts"),
     },
     {
-      title: "WalletConnect",
-      subtitle: "Pair an app with WalletConnect",
-      icon: "qr",
-      open: () =>
-        navigateOnce({ pathname: "/", params: { sheet: "walletconnect" } }),
-    },
-    {
       title: "Earn",
-      subtitle: "Explore selected Yearn vaults",
+      subtitle: "View positions and fixed-policy actions",
       icon: "earn",
       open: () => navigateOnce("/earn"),
     },
@@ -51,7 +44,7 @@ export default function ControlScreen() {
     },
     {
       title: "Connected apps",
-      subtitle: "Review access and disconnect apps",
+      subtitle: "Pair apps, review access, and disconnect",
       icon: "apps",
       open: () =>
         navigateOnce({ pathname: "/", params: { sheet: "connections" } }),
@@ -94,8 +87,8 @@ export default function ControlScreen() {
         ) : null
       }
       presentation="tab"
-      subtitle="Manage accounts, apps, networks, and tokens."
-      title="Control center"
+      subtitle="Manage accounts, connected apps, networks, and tokens."
+      title="Control"
     >
       <ControlSection label="Wallet" rows={walletRows} />
       <ControlSection label="Configuration" rows={configurationRows} />
@@ -115,15 +108,16 @@ function ControlSection({
       <Text accessibilityRole="header" style={styles.sectionLabel}>
         {label}
       </Text>
-      {rows.map((row) => (
+      {rows.map((row, index) => (
         <WrenListRow
           key={row.title}
-          divided={false}
+          accessibilityHint={`Opens ${row.title}`}
+          divided={index < rows.length - 1}
           leading={
             <WrenIcon color={wrenColors.gold} name={row.icon} size={20} />
           }
           onPress={row.open}
-          showChevron={false}
+          showChevron
           style={styles.row}
           subtitle={row.subtitle}
           title={row.title}

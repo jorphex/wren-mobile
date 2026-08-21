@@ -6,6 +6,8 @@ import type {
   ActivityDetailSnapshot,
 } from "../../application/activityDetail";
 import type { Eip7702ClearanceViewState } from "../../application/useEip7702Clearance";
+import { formatBaseUnits } from "../../domain/balance";
+import { findReviewedTokenCatalogEntry } from "../../domain/reviewedTokenCatalog";
 import {
   wrenColors,
   wrenFonts,
@@ -25,6 +27,7 @@ export function ActivityDetailScreen({
   onCopy,
   onRefresh,
   snapshot,
+  tokenPresentation,
   titleRef,
   valuesHidden = true,
 }: Readonly<{
@@ -35,6 +38,11 @@ export function ActivityDetailScreen({
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   onRefresh: () => void;
   snapshot: ActivityDetailSnapshot;
+  tokenPresentation?: Readonly<{
+    decimals: number;
+    symbol: string;
+    unverified?: boolean;
+  }>;
   titleRef: RefObject<Text | null>;
   valuesHidden?: boolean;
 }>) {
@@ -58,6 +66,7 @@ export function ActivityDetailScreen({
             eip7702Clearance={eip7702Clearance}
             onCopy={onCopy}
             refreshedAtMs={snapshot.refreshedAtMs}
+            {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
             valuesHidden={valuesHidden}
           />
         ) : (
@@ -137,6 +146,7 @@ function DetailContent({
   eip7702Clearance,
   onCopy,
   refreshedAtMs,
+  tokenPresentation,
   valuesHidden,
 }: Readonly<{
   copyFeedback?: "From" | "To" | "Transaction hash" | undefined;
@@ -145,12 +155,35 @@ function DetailContent({
   eip7702Clearance: Eip7702ClearanceViewState;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   refreshedAtMs: number | null;
+  tokenPresentation?: Readonly<{
+    decimals: number;
+    symbol: string;
+    unverified?: boolean;
+  }>;
   valuesHidden: boolean;
 }>) {
   const local = detail.local;
   const recipient = local.erc20?.recipient ?? local.to;
   const failedOrReorged =
     detail.status === "failed" || detail.status === "reorged";
+  const nativeValue = nativeValueLabel(
+    detail.chain.nativeCurrency,
+    local.nativeValueBaseUnits,
+    valuesHidden,
+  );
+  const reviewedToken = local.erc20
+    ? findReviewedTokenCatalogEntry(local.chainId, local.erc20.tokenContract)
+    : undefined;
+  const tokenMetadata = tokenPresentation ?? reviewedToken?.definition;
+  const tokenValue =
+    local.erc20 && tokenMetadata
+      ? assetValueLabel(
+          local.erc20.amountBaseUnits,
+          tokenMetadata.decimals,
+          tokenMetadata.symbol,
+          valuesHidden,
+        )
+      : undefined;
 
   return (
     <View style={styles.flow}>
@@ -181,25 +214,28 @@ function DetailContent({
           value={recipient}
         />
         <Fact
-          label="Native value (base units)"
-          mono
-          value={
-            valuesHidden
-              ? MASKED_BALANCE_VALUE
-              : String(local.nativeValueBaseUnits)
-          }
+          label="Native value"
+          mono={nativeValue.mono}
+          value={nativeValue.value}
         />
         {local.erc20 ? (
           <>
             <Fact
-              label="Token amount (base units)"
-              mono
+              label="Token amount"
+              mono={tokenValue !== undefined}
               value={
-                valuesHidden
+                tokenValue ??
+                (valuesHidden
                   ? MASKED_BALANCE_VALUE
-                  : String(local.erc20.amountBaseUnits)
+                  : "Metadata unavailable · raw amount in Technical details")
               }
             />
+            {tokenPresentation?.unverified ? (
+              <Text style={styles.evidenceNote}>
+                Token symbol and decimals were added locally and are not
+                verified by Wren.
+              </Text>
+            ) : null}
           </>
         ) : null}
       </DetailSection>
@@ -290,6 +326,15 @@ function DetailContent({
       <DetailSection title="Technical details">
         <Fact label="Profile" value={local.profile} />
         <Fact label="Chain" value={local.chainId} />
+        <Fact
+          label="Raw native value"
+          mono
+          value={
+            valuesHidden
+              ? MASKED_BALANCE_VALUE
+              : String(local.nativeValueBaseUnits)
+          }
+        />
         <Fact label="Nonce" value={String(local.nonce)} />
         <Fact label="Gas limit" value={String(local.gasLimit)} />
         <Fact
@@ -307,7 +352,7 @@ function DetailContent({
           }
         />
         <Fact
-          label="Maximum fee reserve (base units)"
+          label="Raw maximum fee reserve"
           value={
             valuesHidden
               ? MASKED_BALANCE_VALUE
@@ -316,7 +361,22 @@ function DetailContent({
         />
         <Fact label="Calldata bytes" value={String(local.calldataByteCount)} />
         {local.erc20 ? (
-          <Fact label="Token contract" mono value={local.erc20.tokenContract} />
+          <>
+            <Fact
+              label="Raw token amount"
+              mono
+              value={
+                valuesHidden
+                  ? MASKED_BALANCE_VALUE
+                  : String(local.erc20.amountBaseUnits)
+              }
+            />
+            <Fact
+              label="Token contract"
+              mono
+              value={local.erc20.tokenContract}
+            />
+          </>
         ) : null}
         {local.calldataSelector ? (
           <Fact label="Calldata selector" mono value={local.calldataSelector} />
@@ -404,6 +464,34 @@ function CopyFact({
       />
     </View>
   );
+}
+
+function nativeValueLabel(
+  currency: ActivityDetail["chain"]["nativeCurrency"],
+  value: bigint,
+  hidden: boolean,
+): Readonly<{ mono: boolean; value: string }> {
+  if (hidden) return { mono: true, value: MASKED_BALANCE_VALUE };
+  if (!currency)
+    return {
+      mono: false,
+      value: "Metadata unavailable · raw value in Technical details",
+    };
+  return {
+    mono: true,
+    value: assetValueLabel(value, currency.decimals, currency.symbol, false),
+  };
+}
+
+function assetValueLabel(
+  value: bigint,
+  decimals: number,
+  symbol: string,
+  hidden: boolean,
+): string {
+  return hidden
+    ? MASKED_BALANCE_VALUE
+    : `${formatBaseUnits(value, decimals)} ${symbol}`;
 }
 
 function kindLabel(kind: ActivityDetail["local"]["kind"]): string {
