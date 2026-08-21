@@ -45,7 +45,7 @@ separately remove one eligible seed child or resume an
 irreversible two-phase vault deletion. Ordinary Android and iOS distribution capabilities remain
 independently false pending physical-device qualification, so a distribution build still cannot
 store secrets or sign. The separately identified Android qualification build reports exact
-per-flow capabilities and can exercise create/import, signing, submission, and recovery without
+per-flow capabilities and can exercise recovery-phrase and private-key creation/import, signing, submission, and recovery without
 weakening those distribution constants. A strict EIP-712 V4 path binds exact JSON bytes to canonical
 signed and safe display trees and journals bounded WalletConnect requests; it is advertised only
 when that exact native capability is present.

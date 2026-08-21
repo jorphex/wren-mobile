@@ -35,7 +35,7 @@ Schema v13 stores a singleton public `product_state` row. A newly created databa
 onboarding; every intact pre-v13 database migrates as returning, including a wallet whose last
 account was deliberately removed. Completing onboarding is a durable write performed only after
 the selected account path has settled. The isolated Android qualification variant offers native
-12-word creation, mnemonic import, private-key import, a dedicated Watch form, or account-free
+12-word creation, native CSPRNG private-key creation, mnemonic import, private-key import, a dedicated Watch form, or account-free
 entry according to exact native capabilities. A restart after account admission but before product
 completion offers only the idempotent completion step, never another secret-creation flow. Ordinary
 distribution and current iOS secret capabilities remain false. The root owns the post-commit route
@@ -439,7 +439,7 @@ Earn each have an independent boolean. Unknown, missing, legacy aggregate, or re
 values fail closed. UI, WalletConnect namespace construction, and execution entry points consume
 only the capability for their own operation.
 
-Seed generation, import fields, recovery display, password processing, key derivation, and secret
+Seed/private-key generation, import fields, recovery display, password processing, key derivation, and secret
 buffer clearing belong to native-owned views or native calls designed not to copy secrets into
 React state. Biometrics authorize access to a device-bound wrapping key; they do not replace the
 user's recovery material. Backgrounding, screen lock, capture risk, biometric-set changes, and vault
@@ -496,7 +496,9 @@ coordinators expose only typed derive, sign, and recovery operations internally;
 plaintext callbacks are private, and lifecycle cancellation disposes any recovery output produced
 during the race. Android passes explicit logical derivation-path lengths through JNI so an empty
 private-key path never depends on a zero-capacity buffer address. Both platforms now connect those
-operations to internal native create/import/reveal screens. Ordinary distribution entry points are
+operations to internal native create/import/reveal screens. Generated private keys come from
+Rust-backed OS CSPRNG bytes with secp256k1 scalar rejection/retry, are fully verified inside native
+presentation before commit, and return only public account metadata. Ordinary distribution entry points are
 hard-disabled and report exact capabilities false; the Android qualification entry point reports
 only the exercised capability set. Adapter admission and device testing remain separate gates under
 [ADR 0002](decisions/0002-native-core-bridge.md).
