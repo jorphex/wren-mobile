@@ -18,10 +18,13 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import {
   defaultSeedAccountNumber,
   deriveSeedAccount,
+  MAX_SEED_ACCOUNT_NUMBER,
+  MIN_SEED_ACCOUNT_NUMBER,
   seedAccountDerivationFromPath,
 } from "../../src/domain/seedAccountDerivation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
@@ -34,6 +37,10 @@ type RouteState =
       readonly phase: "ready";
       readonly accountNumber: number;
       readonly usedAccountNumbers: readonly number[];
+      readonly usedAccounts: readonly Readonly<{
+        accountNumber: number;
+        accountId: string;
+      }>[];
     }
   | { readonly phase: "unavailable"; readonly message: string };
 
@@ -73,6 +80,7 @@ function DerivationUnavailableScreen() {
 
 function EnabledDeriveAccountScreen() {
   const database = useSQLiteContext();
+  const navigateOnce = useSingleNavigation();
   const navigation = useNavigation();
   const params = useLocalSearchParams<{ vaultId?: string | string[] }>();
   const router = useRouter();
@@ -127,10 +135,14 @@ function EnabledDeriveAccountScreen() {
         database,
         vaultId,
       );
-      const usedAccountNumbers = snapshot.accounts.map(
-        (account) =>
-          seedAccountDerivationFromPath(account.derivationPath ?? "")
-            .accountNumber,
+      const usedAccounts = snapshot.accounts.map((account) => ({
+        accountId: account.id,
+        accountNumber: seedAccountDerivationFromPath(
+          account.derivationPath ?? "",
+        ).accountNumber,
+      }));
+      const usedAccountNumbers = usedAccounts.map(
+        ({ accountNumber }) => accountNumber,
       );
       const accountNumber = defaultSeedAccountNumber(usedAccountNumbers);
       if (
@@ -138,7 +150,12 @@ function EnabledDeriveAccountScreen() {
         AppState.currentState === "active" &&
         request === operationGeneration.current
       ) {
-        setState({ phase: "ready", accountNumber, usedAccountNumbers });
+        setState({
+          phase: "ready",
+          accountNumber,
+          usedAccountNumbers,
+          usedAccounts,
+        });
       }
     } catch {
       if (
@@ -249,9 +266,16 @@ function EnabledDeriveAccountScreen() {
     setState({ ...state, accountNumber });
   };
 
-  const accountNumber = state.phase === "ready" ? state.accountNumber : 1;
+  const accountNumber =
+    state.phase === "ready" ? state.accountNumber : MIN_SEED_ACCOUNT_NUMBER;
   const accountNumberAlreadyAdded =
     state.phase === "ready" && state.usedAccountNumbers.includes(accountNumber);
+  const existingAccount =
+    state.phase === "ready"
+      ? state.usedAccounts.find(
+          (candidate) => candidate.accountNumber === accountNumber,
+        )
+      : undefined;
   const derivationPath = deriveSeedAccount(accountNumber).derivationPath;
 
   return (
@@ -285,14 +309,14 @@ function EnabledDeriveAccountScreen() {
             <View style={styles.pickerControls}>
               <WrenButton
                 accessibilityLabel="Previous account number"
-                disabled={busy || accountNumber <= 1}
+                disabled={busy || accountNumber <= MIN_SEED_ACCOUNT_NUMBER}
                 label="Previous"
                 onPress={() => chooseAccountNumber(accountNumber - 1)}
                 style={styles.pickerButton}
                 variant="secondary"
               />
               <Text
-                accessibilityLabel={`Account number ${accountNumber}, from 1 to 100`}
+                accessibilityLabel={`Account number ${accountNumber}, from ${MIN_SEED_ACCOUNT_NUMBER} to ${MAX_SEED_ACCOUNT_NUMBER}`}
                 accessibilityLiveRegion="polite"
                 style={styles.accountNumber}
               >
@@ -300,7 +324,7 @@ function EnabledDeriveAccountScreen() {
               </Text>
               <WrenButton
                 accessibilityLabel="Next account number"
-                disabled={busy || accountNumber >= 100}
+                disabled={busy || accountNumber >= MAX_SEED_ACCOUNT_NUMBER}
                 label="Next"
                 onPress={() => chooseAccountNumber(accountNumber + 1)}
                 style={styles.pickerButton}
@@ -308,9 +332,25 @@ function EnabledDeriveAccountScreen() {
               />
             </View>
             {accountNumberAlreadyAdded ? (
-              <Text accessibilityRole="alert" style={styles.alreadyAdded}>
+              <Text
+                accessibilityLiveRegion="polite"
+                style={styles.alreadyAdded}
+              >
                 Already added
               </Text>
+            ) : null}
+            {existingAccount ? (
+              <WrenButton
+                disabled={busy}
+                label="View account"
+                onPress={() =>
+                  navigateOnce({
+                    pathname: "/accounts/[id]",
+                    params: { id: existingAccount.accountId },
+                  })
+                }
+                variant="secondary"
+              />
             ) : null}
           </View>
           <View style={styles.fact}>

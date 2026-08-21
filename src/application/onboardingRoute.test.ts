@@ -16,9 +16,10 @@ describe("onboarding route parameters", () => {
     const watch = readFileSync("app/onboarding/watch.tsx", "utf8");
 
     assert.doesNotMatch(start, /setTimeout/u);
-    assert.doesNotMatch(start, /router\.(?:push|replace|navigate)/u);
+    assert.doesNotMatch(start, /router\.(?:push|navigate)/u);
+    assert.match(start, /router\.replace\("\/onboarding"\)/u);
     assert.match(start, /navigateOnce\("\/onboarding\/watch"\)/u);
-    assert.match(start, /entryTarget: "wallet"/u);
+    assert.doesNotMatch(start, /entryTarget/u);
     assert.match(watch, /saveWatchOnlyAccount/u);
     assert.match(watch, /completeProductOnboarding/u);
   });

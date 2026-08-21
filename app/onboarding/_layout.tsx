@@ -1,7 +1,8 @@
-import { Stack, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 
 import { parseOnboardingRouteParams } from "../../src/application/onboardingRoute";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenRouteStack } from "../../src/components/WrenRouteStack";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 
@@ -24,5 +25,5 @@ export default function OnboardingLayout() {
       </WrenScreen>
     );
   }
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return <WrenRouteStack />;
 }

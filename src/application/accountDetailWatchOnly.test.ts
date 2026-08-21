@@ -39,10 +39,7 @@ test("account detail copies the full address with an accessible bounded confirma
     /Clipboard\.setStringAsync\(detail\.account\.address\)/u,
   );
   assert.match(detail, /accessibilityHint="Copies the full public address"/u);
-  assert.match(
-    detail,
-    /addressCopied \? "Address copied" : "Copy full address"/u,
-  );
+  assert.match(detail, /addressCopied \? "Copied" : "Copy address"/u);
   assert.match(
     detail,
     /AccessibilityInfo\.announceForAccessibility\("Address copied"\)/u,

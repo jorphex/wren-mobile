@@ -1,23 +1,27 @@
 import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import {
+  createPrivateKeyAccount,
   createSeedAccount,
   importMnemonicAccount,
   importPrivateKeyAccount,
 } from "../../src/application/nativeSecretAccounts";
+import { nativeSecretFlowFailureMessage } from "../../src/application/nativeSecretFlowPresentation";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
-import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
+import {
+  AccountSetupGroup,
+  AccountSetupOption,
+} from "../../src/components/accounts/AccountSetupOptions";
 import { WrenButton } from "../../src/components/WrenButton";
-import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
-type NativeAccountFlow = "create" | "mnemonic" | "private-key";
+type NativeAccountFlow =
+  "create-seed" | "create-key" | "import-seed" | "import-key";
 
 export default function AddAccountScreen() {
   const database = useSQLiteContext();
@@ -42,14 +46,16 @@ export default function AddAccountScreen() {
     setError(undefined);
     try {
       const result =
-        flow === "create"
+        flow === "create-seed"
           ? await createSeedAccount(database, 12)
-          : flow === "mnemonic"
-            ? await importMnemonicAccount(database)
-            : await importPrivateKeyAccount(database);
+          : flow === "create-key"
+            ? await createPrivateKeyAccount(database)
+            : flow === "import-seed"
+              ? await importMnemonicAccount(database)
+              : await importPrivateKeyAccount(database);
       if (result.outcome === "admitted") router.replace("/accounts");
-    } catch {
-      setError("Account setup could not be completed.");
+    } catch (cause) {
+      setError(nativeSecretFlowFailureMessage(cause));
     } finally {
       operationPending.current = false;
       setActiveFlow(undefined);
@@ -63,7 +69,7 @@ export default function AddAccountScreen() {
       onBack={leave}
       title="Add account"
     >
-      <AccountTypeGroup label="Local accounts">
+      <View style={styles.localStatus}>
         {vault.phase === "starting" ? (
           <Text accessibilityLiveRegion="polite" style={styles.unavailable}>
             Checking secure storage and authentication…
@@ -87,41 +93,58 @@ export default function AddAccountScreen() {
             incomplete. Watch address remains available.
           </Text>
         ) : null}
-        <AccountTypeRow
+      </View>
+
+      <AccountSetupGroup title="Create new">
+        <AccountSetupOption
           disabled={activeFlow !== undefined || !localSecretsAvailable}
           icon="wallet"
-          label="New recovery phrase"
-          onPress={() => void beginNativeFlow("create")}
-          subtitle="Create a new wallet on this device."
-          working={activeFlow === "create"}
+          onPress={() => void beginNativeFlow("create-seed")}
+          subtitle="Create a new 12-word wallet on this device."
+          title="Recovery phrase"
+          working={activeFlow === "create-seed"}
         />
-        <AccountTypeRow
-          disabled={activeFlow !== undefined || !localSecretsAvailable}
-          icon="receive"
-          label="Import recovery phrase"
-          onPress={() => void beginNativeFlow("mnemonic")}
-          subtitle="Use an existing recovery phrase."
-          working={activeFlow === "mnemonic"}
-        />
-        <AccountTypeRow
+        <AccountSetupOption
           disabled={activeFlow !== undefined || !localSecretsAvailable}
           icon="key"
-          label="Private key"
-          onPress={() => void beginNativeFlow("private-key")}
-          subtitle="Import one EVM private key."
-          working={activeFlow === "private-key"}
+          last
+          onPress={() => void beginNativeFlow("create-key")}
+          subtitle="Create one standalone account on this device."
+          title="Private key"
+          working={activeFlow === "create-key"}
         />
-      </AccountTypeGroup>
+      </AccountSetupGroup>
 
-      <AccountTypeGroup label="Watch-only">
-        <AccountTypeRow
-          disabled={activeFlow !== undefined}
-          icon="account"
-          label="Watch account"
-          onPress={() => navigateOnce("/accounts/add-watch")}
-          subtitle="Track an EVM address without signing."
+      <AccountSetupGroup title="Import existing">
+        <AccountSetupOption
+          disabled={activeFlow !== undefined || !localSecretsAvailable}
+          icon="receive"
+          onPress={() => void beginNativeFlow("import-seed")}
+          subtitle="Use an existing recovery phrase."
+          title="Recovery phrase"
+          working={activeFlow === "import-seed"}
         />
-      </AccountTypeGroup>
+        <AccountSetupOption
+          disabled={activeFlow !== undefined || !localSecretsAvailable}
+          icon="key"
+          last
+          onPress={() => void beginNativeFlow("import-key")}
+          subtitle="Import one private key."
+          title="Private key"
+          working={activeFlow === "import-key"}
+        />
+      </AccountSetupGroup>
+
+      <AccountSetupGroup title="Watch-only">
+        <AccountSetupOption
+          disabled={activeFlow !== undefined}
+          icon="eye"
+          last
+          onPress={() => navigateOnce("/accounts/add-watch")}
+          subtitle="Follow balances and activity without signing access."
+          title="Watch account"
+        />
+      </AccountSetupGroup>
 
       {error ? (
         <Text accessibilityRole="alert" style={styles.error}>
@@ -132,61 +155,8 @@ export default function AddAccountScreen() {
   );
 }
 
-function AccountTypeGroup({
-  children,
-  label,
-}: Readonly<{ children: ReactNode; label: string }>) {
-  return (
-    <View style={styles.group}>
-      <Text accessibilityRole="header" style={styles.groupLabel}>
-        {label}
-      </Text>
-      <View>{children}</View>
-    </View>
-  );
-}
-
-function AccountTypeRow({
-  disabled,
-  icon,
-  label,
-  onPress,
-  subtitle,
-  working = false,
-}: Readonly<{
-  disabled: boolean;
-  icon: WrenIconName;
-  label: string;
-  onPress: () => void;
-  subtitle: string;
-  working?: boolean;
-}>) {
-  return (
-    <WrenListRow
-      accessibilityLabel={`${label}, ${subtitle}`}
-      disabled={disabled}
-      divided={false}
-      leading={<WrenIcon color={wrenColors.gold} name={icon} size={20} />}
-      onPress={onPress}
-      subtitle={subtitle}
-      title={label}
-      trailing={
-        working ? <Text style={styles.working}>Opening…</Text> : undefined
-      }
-    />
-  );
-}
-
 const styles = StyleSheet.create({
-  group: { gap: wrenSpace[1] },
-  groupLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-  },
-  working: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-  },
+  localStatus: { gap: wrenSpace[2] },
   error: {
     ...wrenTextStyles.small,
     color: wrenColors.danger,

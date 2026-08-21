@@ -14,19 +14,22 @@ export default function OnboardingWelcomeScreen() {
       footer={
         <WrenButton
           label="Get started"
-          onPress={() => navigateOnce("/onboarding/security")}
+          onPress={() => navigateOnce("/onboarding/start")}
         />
       }
+      hero={
+        <View style={styles.hero}>
+          <WrenMark size={64} />
+          <Text accessibilityRole="header" style={styles.heading}>
+            Your wallet, on your device.
+          </Text>
+          <Text style={styles.body}>
+            Self-custody with clear, local review.
+          </Text>
+        </View>
+      }
       title="Welcome"
-    >
-      <View style={styles.hero}>
-        <WrenMark size={56} />
-        <Text accessibilityRole="header" style={styles.heading}>
-          Your wallet, on your device.
-        </Text>
-        <Text style={styles.body}>Self-custody with clear, local review.</Text>
-      </View>
-    </WrenScreen>
+    />
   );
 }
 

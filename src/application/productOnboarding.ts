@@ -3,13 +3,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { completePersistedOnboarding } from "../adapters/sqlite/productState";
 import type { ProductState } from "../domain/productState";
 
-export type ProductEntryTarget = "wallet" | "add-watch";
-
-export type ProductStateEvent = Readonly<{
-  entryTarget: ProductEntryTarget;
-}>;
-
-export type ProductStateListener = (event: ProductStateEvent) => void;
+export type ProductStateListener = () => void;
 
 const listeners = new Set<ProductStateListener>();
 
@@ -17,17 +11,13 @@ const listeners = new Set<ProductStateListener>();
 export async function completeProductOnboarding(
   database: SQLiteDatabase,
   options: Readonly<{
-    entryTarget?: ProductEntryTarget;
     now?: () => number;
   }> = {},
 ): Promise<ProductState> {
   const state = await completePersistedOnboarding(database, options.now);
-  const event = Object.freeze({
-    entryTarget: options.entryTarget ?? "wallet",
-  });
   for (const listener of listeners) {
     try {
-      listener(event);
+      listener();
     } catch {
       // A stale presentation listener cannot invalidate durable state.
     }

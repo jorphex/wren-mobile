@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import {
+  createPrivateKeyAccount,
   createSeedAccount,
   importMnemonicAccount,
   importPrivateKeyAccount,
@@ -11,9 +12,13 @@ import {
 import { completeProductOnboarding } from "../../src/application/productOnboarding";
 import { OnboardingSettlement } from "../../src/application/onboardingSettlement";
 import { readAccountRegistry } from "../../src/application/accountRegistry";
+import { nativeSecretFlowFailureMessage } from "../../src/application/nativeSecretFlowPresentation";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
+import {
+  AccountSetupGroup,
+  AccountSetupOption,
+} from "../../src/components/accounts/AccountSetupOptions";
 import { WrenButton } from "../../src/components/WrenButton";
-import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
@@ -33,39 +38,46 @@ export default function OnboardingStartScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [activeFlow, setActiveFlow] = useState<
-    "create" | "mnemonic" | "private-key"
+    "create-seed" | "create-key" | "import-seed" | "import-key"
   >();
   const [existingAdmission, setExistingAdmission] = useState<
     "checking" | "none" | "present" | "error"
   >("checking");
+  const registryGeneration = useRef(0);
   const localSecretsAvailable =
     vault.phase === "ready" && vault.status.canStoreSecrets;
   const admissionPending =
     existingAdmission === "present" || onboardingSettlement.pendingCompletion;
 
+  const checkExistingAdmission = useCallback(() => {
+    registryGeneration.current += 1;
+    const generation = registryGeneration.current;
+    setExistingAdmission("checking");
+    void readAccountRegistry(database)
+      .then((registry) => {
+        if (registryGeneration.current !== generation) return;
+        if (registry.accounts.length === 0) {
+          setExistingAdmission("none");
+          return;
+        }
+        onboardingSettlement.resumePendingAdmission();
+        setExistingAdmission("present");
+      })
+      .catch(() => {
+        if (registryGeneration.current === generation) {
+          setExistingAdmission("error");
+        }
+      });
+  }, [database, onboardingSettlement]);
+
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      setExistingAdmission("checking");
-      void readAccountRegistry(database)
-        .then((registry) => {
-          if (!active) return;
-          if (registry.accounts.length === 0) {
-            setExistingAdmission("none");
-            return;
-          }
-          onboardingSettlement.resumePendingAdmission();
-          setExistingAdmission("present");
-        })
-        .catch(() => {
-          if (active) setExistingAdmission("error");
-        });
+      checkExistingAdmission();
       return () => {
-        active = false;
+        registryGeneration.current += 1;
       };
-    }, [database, onboardingSettlement]),
+    }, [checkExistingAdmission]),
   );
 
   const finishWithoutAccount = async () => {
@@ -75,9 +87,7 @@ export default function OnboardingStartScreen() {
     setError(undefined);
     setNotice(undefined);
     try {
-      await completeProductOnboarding(database, {
-        entryTarget: "wallet",
-      });
+      await completeProductOnboarding(database);
     } catch {
       setError("Setup could not be completed. Try again.");
     } finally {
@@ -87,7 +97,7 @@ export default function OnboardingStartScreen() {
   };
 
   const finishWithLocalAccount = async (
-    flow: "create" | "mnemonic" | "private-key",
+    flow: "create-seed" | "create-key" | "import-seed" | "import-key",
   ) => {
     if (pending.current || !localSecretsAvailable) return;
     pending.current = true;
@@ -98,18 +108,20 @@ export default function OnboardingStartScreen() {
     try {
       const outcome = await onboardingSettlement.begin(async () => {
         const result =
-          flow === "create"
+          flow === "create-seed"
             ? await createSeedAccount(database, 12)
-            : flow === "mnemonic"
-              ? await importMnemonicAccount(database)
-              : await importPrivateKeyAccount(database);
+            : flow === "create-key"
+              ? await createPrivateKeyAccount(database)
+              : flow === "import-seed"
+                ? await importMnemonicAccount(database)
+                : await importPrivateKeyAccount(database);
         return result.outcome === "admitted";
       });
       if (outcome === "pending-completion") {
         setNotice("Account is ready. Finish setup to continue.");
       }
-    } catch {
-      setError("Wallet setup could not be completed. Try again.");
+    } catch (cause) {
+      setError(nativeSecretFlowFailureMessage(cause));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -138,19 +150,29 @@ export default function OnboardingStartScreen() {
   return (
     <WrenScreen
       backDisabled={busy}
-      backLabel="About recovery"
-      onBack={() => router.back()}
-      subtitle="Create or import a wallet, watch an address, or continue without one."
-      title="Start with Wren"
+      backLabel="Welcome"
+      onBack={() => {
+        if (router.canGoBack()) router.back();
+        else router.replace("/onboarding");
+      }}
+      subtitle="Choose how you want to use Wren. You can add more accounts later."
+      title="Add your first account"
     >
       {existingAdmission === "checking" ? (
         <Text accessibilityLiveRegion="polite" style={styles.unavailable}>
           Checking for existing accounts…
         </Text>
       ) : existingAdmission === "error" ? (
-        <Text accessibilityRole="alert" style={styles.unavailable}>
-          Couldn’t check existing accounts. Try restarting Wren.
-        </Text>
+        <View style={styles.retry}>
+          <Text accessibilityRole="alert" style={styles.unavailable}>
+            Existing accounts could not be checked.
+          </Text>
+          <WrenButton
+            label="Try checking again"
+            onPress={checkExistingAdmission}
+            variant="secondary"
+          />
+        </View>
       ) : null}
       {admissionPending ? (
         <WrenButton
@@ -161,10 +183,7 @@ export default function OnboardingStartScreen() {
         />
       ) : (
         <>
-          <View style={styles.local}>
-            <Text accessibilityRole="header" style={styles.label}>
-              Local wallet
-            </Text>
+          <View style={styles.localStatus}>
             {vault.phase === "starting" ? (
               <Text accessibilityLiveRegion="polite" style={styles.unavailable}>
                 Checking secure storage and authentication…
@@ -187,80 +206,80 @@ export default function OnboardingStartScreen() {
                 You can still add a Watch account or continue without one.
               </Text>
             ) : null}
-            <Text style={styles.optionNote}>
-              Generate a new 12-word recovery phrase on this device.
-            </Text>
-            <WrenButton
-              busy={activeFlow === "create"}
-              busyLabel="Creating wallet…"
+          </View>
+
+          <AccountSetupGroup title="Create new">
+            <AccountSetupOption
               disabled={
                 busy || !localSecretsAvailable || existingAdmission !== "none"
               }
-              label="Create wallet"
-              onPress={() => void finishWithLocalAccount("create")}
+              icon="wallet"
+              onPress={() => void finishWithLocalAccount("create-seed")}
+              subtitle="Create a new 12-word wallet on this device."
+              title="Recovery phrase"
+              working={activeFlow === "create-seed"}
             />
+            <AccountSetupOption
+              disabled={
+                busy || !localSecretsAvailable || existingAdmission !== "none"
+              }
+              icon="key"
+              last
+              onPress={() => void finishWithLocalAccount("create-key")}
+              subtitle="Create one standalone account on this device."
+              title="Private key"
+              working={activeFlow === "create-key"}
+            />
+          </AccountSetupGroup>
+
+          <AccountSetupGroup title="Import existing">
+            <AccountSetupOption
+              disabled={
+                busy || !localSecretsAvailable || existingAdmission !== "none"
+              }
+              icon="receive"
+              onPress={() => void finishWithLocalAccount("import-seed")}
+              subtitle="Use an existing recovery phrase."
+              title="Recovery phrase"
+              working={activeFlow === "import-seed"}
+            />
+            <AccountSetupOption
+              disabled={
+                busy || !localSecretsAvailable || existingAdmission !== "none"
+              }
+              icon="key"
+              last
+              onPress={() => void finishWithLocalAccount("import-key")}
+              subtitle="Import one private key."
+              title="Private key"
+              working={activeFlow === "import-key"}
+            />
+          </AccountSetupGroup>
+
+          <AccountSetupGroup title="Watch-only">
+            <AccountSetupOption
+              disabled={busy || existingAdmission !== "none"}
+              icon="eye"
+              last
+              onPress={() => navigateOnce("/onboarding/watch")}
+              subtitle="Follow balances and activity without signing access."
+              title="Watch account"
+            />
+          </AccountSetupGroup>
+
+          <View style={styles.withoutAccount}>
+            <WrenButton
+              disabled={busy || existingAdmission !== "none"}
+              label="Continue without an account"
+              onPress={() => void finishWithoutAccount()}
+              variant="secondary"
+            />
+            <Text style={styles.withoutAccountNote}>
+              You can add an account later from Control.
+            </Text>
           </View>
-          <WrenButton
-            disabled={busy || existingAdmission !== "none"}
-            label={showMoreOptions ? "Fewer options" : "More options"}
-            onPress={() => setShowMoreOptions((current) => !current)}
-            variant="secondary"
-          />
         </>
       )}
-      {!admissionPending && showMoreOptions ? (
-        <>
-          <View style={styles.local}>
-            <Text accessibilityRole="header" style={styles.label}>
-              Import
-            </Text>
-            <WrenListRow
-              disabled={
-                busy || !localSecretsAvailable || existingAdmission !== "none"
-              }
-              divided={false}
-              onPress={() => void finishWithLocalAccount("mnemonic")}
-              subtitle="Use an existing recovery phrase."
-              title={
-                activeFlow === "mnemonic"
-                  ? "Importing recovery phrase…"
-                  : "Import recovery phrase"
-              }
-            />
-            <WrenListRow
-              disabled={
-                busy || !localSecretsAvailable || existingAdmission !== "none"
-              }
-              divided={false}
-              onPress={() => void finishWithLocalAccount("private-key")}
-              subtitle="Import one EVM private key."
-              title={
-                activeFlow === "private-key"
-                  ? "Importing private key…"
-                  : "Import private key"
-              }
-            />
-          </View>
-          <View style={styles.watch}>
-            <Text accessibilityRole="header" style={styles.label}>
-              Watch account
-            </Text>
-            <WrenButton
-              busy={busy}
-              disabled={busy || existingAdmission !== "none"}
-              busyLabel="Opening Watch account…"
-              label="Add Watch account"
-              onPress={() => navigateOnce("/onboarding/watch")}
-            />
-          </View>
-          <WrenButton
-            disabled={busy || existingAdmission !== "none"}
-            label="Continue without an account"
-            onPress={() => void finishWithoutAccount()}
-            variant="secondary"
-          />
-        </>
-      ) : null}
       {notice ? (
         <Text accessibilityLiveRegion="polite" style={styles.notice}>
           {notice}
@@ -277,11 +296,14 @@ export default function OnboardingStartScreen() {
 
 const styles = StyleSheet.create({
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
-  label: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  local: { gap: wrenSpace[1] },
+  localStatus: { gap: wrenSpace[2] },
   notice: { ...wrenTextStyles.small, color: wrenColors.warning },
-  optionNote: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   retry: { gap: wrenSpace[2] },
   unavailable: { ...wrenTextStyles.small, color: wrenColors.warning },
-  watch: { gap: wrenSpace[3] },
+  withoutAccount: { gap: wrenSpace[2] },
+  withoutAccountNote: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+    textAlign: "center",
+  },
 });

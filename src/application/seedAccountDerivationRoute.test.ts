@@ -60,8 +60,10 @@ test("empty-vault presentation failure cannot withdraw pending deletion evidence
 });
 
 test("derived-account route keeps the bounded picker and reviewed copy", () => {
-  assert.match(route, /accountNumber <= 1/u);
-  assert.match(route, /accountNumber >= 100/u);
+  assert.match(route, /accountNumber <= MIN_SEED_ACCOUNT_NUMBER/u);
+  assert.match(route, /accountNumber >= MAX_SEED_ACCOUNT_NUMBER/u);
+  assert.match(route, /label="View account"/u);
+  assert.match(route, /navigateOnce\(\{/u);
   assert.match(route, /Derivation path/u);
   assert.match(route, /Add another address from this recovery phrase\./u);
   assert.doesNotMatch(

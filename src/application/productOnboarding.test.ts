@@ -56,24 +56,18 @@ describe("product onboarding", () => {
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
     let notifications = 0;
-    const events: unknown[] = [];
-    const unsubscribe = subscribeToProductState((event) => {
+    const unsubscribe = subscribeToProductState(() => {
       notifications += 1;
-      events.push(event);
     });
     try {
       assert.deepEqual(
-        await completeProductOnboarding(adapter, {
-          entryTarget: "add-watch",
-          now: () => 7,
-        }),
+        await completeProductOnboarding(adapter, { now: () => 7 }),
         {
           onboarding: "complete",
           completedAt: 7,
         },
       );
       assert.equal(notifications, 1);
-      assert.deepEqual(events, [{ entryTarget: "add-watch" }]);
       assert.deepEqual(await readProductState(adapter), {
         onboarding: "complete",
         completedAt: 7,

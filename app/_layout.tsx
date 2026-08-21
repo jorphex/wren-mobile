@@ -1,5 +1,5 @@
 import { useFonts } from "expo-font";
-import { Stack, useRouter } from "expo-router";
+import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { SQLiteProvider, useSQLiteContext } from "expo-sqlite";
 import {
@@ -10,21 +10,25 @@ import {
   useState,
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import WrenVaultModule from "../modules/wren-vault";
 import { readProductState } from "../src/adapters/sqlite/productState";
 import { BOOTSTRAP_WATCHDOG_MS } from "../src/application/bootstrapWatchdog";
 import { bootstrapProductForProvider } from "../src/application/productBootstrap";
-import {
-  subscribeToProductState,
-  type ProductEntryTarget,
-} from "../src/application/productOnboarding";
+import { subscribeToProductState } from "../src/application/productOnboarding";
 import { WrenScreen } from "../src/components/WrenScreen";
 import { WrenStateView } from "../src/components/WrenStateView";
 import { TransactionNotificationMonitor } from "../src/components/TransactionNotificationMonitor";
 import { AppPrivacyCover } from "../src/components/privacy/AppPrivacyCover";
 import { EarnWorkflowRecoveryMonitor } from "../src/components/earn/EarnWorkflowRecoveryMonitor";
-import { useWrenReducedMotion, wrenColors } from "../src/design/wren";
+import {
+  useWrenReducedMotion,
+  wrenColors,
+  wrenFonts,
+  wrenSpace,
+  wrenTextStyles,
+} from "../src/design/wren";
 
 // SDK 57 requires this at module scope so the native splash cannot disappear
 // before the local, fail-closed bootstrap decision is usable.
@@ -88,11 +92,17 @@ export default function RootLayout() {
   return (
     <View style={styles.root}>
       {qualificationBuild ? (
-        <View accessible accessibilityRole="alert" style={styles.qualification}>
-          <Text style={styles.qualificationText}>
-            QUALIFICATION BUILD · TEST FUNDS ONLY
-          </Text>
-        </View>
+        <SafeAreaView edges={["top"]} style={styles.qualificationSafeArea}>
+          <View
+            accessible
+            accessibilityRole="alert"
+            style={styles.qualification}
+          >
+            <Text style={styles.qualificationText}>
+              QUALIFICATION BUILD · TEST FUNDS ONLY
+            </Text>
+          </View>
+        </SafeAreaView>
       ) : null}
       <BootstrapBoundary
         key={databaseAttempt}
@@ -153,20 +163,18 @@ function BootstrapGate({ onDecision }: Readonly<{ onDecision: () => void }>) {
     | Readonly<{
         phase: "ready";
         returning: boolean;
-        entryTarget?: ProductEntryTarget;
       }>
     | Readonly<{ phase: "error" }>
   >({ phase: "loading" });
 
   const load = useCallback(
-    async (preserveReady = false, entryTarget?: ProductEntryTarget) => {
+    async (preserveReady = false) => {
       if (!preserveReady) setState({ phase: "loading" });
       try {
         const productState = await readProductState(database);
         setState({
           phase: "ready",
           returning: productState.onboarding === "complete",
-          ...(entryTarget === undefined ? {} : { entryTarget }),
         });
       } catch {
         setState({ phase: "error" });
@@ -176,8 +184,8 @@ function BootstrapGate({ onDecision }: Readonly<{ onDecision: () => void }>) {
   );
 
   useEffect(() => {
-    const unsubscribe = subscribeToProductState((event) => {
-      void load(true, event.entryTarget);
+    const unsubscribe = subscribeToProductState(() => {
+      void load(true);
     });
     const task = setTimeout(() => {
       void load();
@@ -202,33 +210,12 @@ function BootstrapGate({ onDecision }: Readonly<{ onDecision: () => void }>) {
     );
   }
 
-  return (
-    <ProductStack
-      {...(state.entryTarget === undefined
-        ? {}
-        : { entryTarget: state.entryTarget })}
-      returning={state.returning}
-    />
-  );
+  return <ProductStack returning={state.returning} />;
 }
 
-function ProductStack({
-  entryTarget,
-  returning,
-}: Readonly<{
-  entryTarget?: ProductEntryTarget;
-  returning: boolean;
-}>) {
+function ProductStack({ returning }: Readonly<{ returning: boolean }>) {
   const database = useSQLiteContext();
-  const router = useRouter();
   const reduceMotion = useWrenReducedMotion();
-  useEffect(() => {
-    if (!returning || entryTarget !== "add-watch") return;
-    const frame = requestAnimationFrame(() => {
-      router.replace("/accounts/add-watch");
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [entryTarget, returning, router]);
   return (
     <AppPrivacyCover database={database}>
       {returning ? <TransactionNotificationMonitor /> : null}
@@ -312,38 +299,35 @@ class BootstrapBoundary extends Component<
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  qualificationSafeArea: { backgroundColor: wrenColors.danger },
   qualification: {
     alignItems: "center",
     backgroundColor: wrenColors.danger,
     justifyContent: "center",
     minHeight: 28,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingHorizontal: wrenSpace[3],
+    paddingVertical: wrenSpace[1],
   },
   qualificationText: {
+    ...wrenTextStyles.caption,
     color: wrenColors.walletCanvas,
-    fontSize: 12,
-    fontWeight: "700",
+    fontFamily: wrenFonts.uiBold,
     letterSpacing: 0.4,
     textAlign: "center",
   },
   systemPending: {
     backgroundColor: wrenColors.walletCanvas,
     flex: 1,
-    gap: 12,
+    gap: wrenSpace[3],
     justifyContent: "center",
-    padding: 24,
+    padding: wrenSpace[6],
   },
   systemPendingBody: {
+    ...wrenTextStyles.body,
     color: wrenColors.textTertiary,
-    fontSize: 16,
-    lineHeight: 24,
   },
   systemPendingTitle: {
-    color: wrenColors.textPrimary,
-    fontSize: 28,
-    fontWeight: "600",
-    lineHeight: 34,
+    ...wrenTextStyles.title,
   },
   watchdog: {
     bottom: 0,

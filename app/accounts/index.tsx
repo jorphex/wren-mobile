@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -13,17 +13,22 @@ import { useAccountRegistry } from "../../src/application/useAccountRegistry";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
 import { useAccountProfiles } from "../../src/application/useAccountProfiles";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { compactAddress } from "../../src/design/addressPresentation";
 import type { Account } from "../../src/domain/account";
 
 export default function AccountsScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const params = useLocalSearchParams<{ notice?: string | string[] }>();
+  const notice =
+    params.notice === "vault-deleted" ? "Vault deleted." : undefined;
   const navigateOnce = useSingleNavigation();
   const registry = useAccountRegistry(database);
   const profiles = useAccountProfiles(database);
@@ -87,6 +92,11 @@ export default function AccountsScreen() {
       subtitle="Wallets and watch accounts."
       title="Accounts"
     >
+      {notice ? (
+        <Text accessibilityLiveRegion="polite" style={styles.notice}>
+          {notice}
+        </Text>
+      ) : null}
       {registry.phase === "loading" ? (
         <WrenStateView
           kind="loading"
@@ -115,7 +125,7 @@ export default function AccountsScreen() {
                     leading={
                       <WrenIcon
                         color={wrenColors.gold}
-                        name={account.type === "watch" ? "account" : "wallet"}
+                        name={account.type === "watch" ? "eye" : "wallet"}
                         size={20}
                       />
                     }
@@ -138,8 +148,8 @@ export default function AccountsScreen() {
               </View>
             </View>
           ) : (
-            <WrenStateView
-              kind="empty"
+            <WrenEmptyState
+              image={require("../../assets/ui/empty-accounts-v2.png") as number}
               message="Create a wallet, import one, or track an address."
               title="No accounts yet"
             />
@@ -240,11 +250,8 @@ function accountLabel(
   );
 }
 
-function compactAddress(address: string): string {
-  return `${address.slice(0, 6)}…${address.slice(-4)}`;
-}
-
 const styles = StyleSheet.create({
+  notice: { ...wrenTextStyles.small, color: wrenColors.success },
   content: { gap: wrenSpace[5] },
   section: { gap: wrenSpace[2] },
   sectionLabel: {

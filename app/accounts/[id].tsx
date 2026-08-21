@@ -47,7 +47,13 @@ import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { Account } from "../../src/domain/account";
 import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import {
+  wrenColors,
+  wrenFonts,
+  wrenRadii,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 
 interface DetailState {
   readonly account: Account;
@@ -83,6 +89,7 @@ export default function AccountDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [labelDraft, setLabelDraft] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const [savingLabel, setSavingLabel] = useState(false);
   const [addressCopied, setAddressCopied] = useState(false);
   const [delegateCopied, setDelegateCopied] = useState(false);
@@ -97,6 +104,8 @@ export default function AccountDetailScreen() {
   const awareness = useEip7702Awareness(database, detail?.account.id);
   const seedVaultId =
     detail?.account.type === "seed" ? detail.account.vaultId : undefined;
+  const privateKeyVaultId =
+    detail?.account.type === "private-key" ? detail.account.vaultId : undefined;
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
@@ -130,6 +139,7 @@ export default function AccountDetailScreen() {
       if (mounted.current && requestGeneration === generation.current) {
         setDetail({ account, label: profile?.label, vaultAccountCount });
         setLabelDraft(profile?.label ?? "");
+        setRenaming(false);
       }
     } catch {
       if (mounted.current && requestGeneration === generation.current) {
@@ -222,6 +232,7 @@ export default function AccountDetailScreen() {
       if (!mounted.current) return;
       setDetail({ ...detail, label: profile.label });
       setLabelDraft(profile.label);
+      setRenaming(false);
       notifyAccountProfilesChanged();
     } catch {
       if (mounted.current) setError("Enter a valid account label.");
@@ -311,8 +322,14 @@ export default function AccountDetailScreen() {
       backDisabled={busy}
       backLabel="Accounts"
       onBack={leave}
-      subtitle="Public account details and local controls."
-      title="Account"
+      subtitle={
+        detail
+          ? accountTypeLabel(detail.account)
+          : "Public account details and local controls."
+      }
+      title={
+        detail ? detail.label || defaultAccountLabel(detail.account) : "Account"
+      }
     >
       {loading ? (
         <WrenStateView
@@ -344,56 +361,85 @@ export default function AccountDetailScreen() {
               {error}
             </Text>
           ) : null}
-          <View style={styles.facts}>
-            <WrenInput
-              autoCapitalize="words"
-              autoCorrect
-              editable={!busy && !savingLabel}
-              label="Label"
-              maxLength={MAX_ACCOUNT_LABEL_LENGTH}
-              onChangeText={setLabelDraft}
-              placeholder={
-                detail.account.type === "watch"
-                  ? "Watch account"
-                  : "Local wallet"
-              }
-              value={labelDraft}
-            />
-            <WrenButton
-              busy={savingLabel}
-              busyLabel="Saving label…"
-              disabled={
-                busy ||
-                labelDraft.trim().length === 0 ||
-                labelDraft.trim() === detail.label
-              }
-              label="Save label"
-              onPress={() => void saveLabel()}
-              variant="secondary"
-            />
-            <View style={styles.fact}>
-              <Text style={styles.label}>Address</Text>
-              <Text selectable style={styles.mono}>
-                {detail.account.address}
-              </Text>
+          <View style={styles.identity}>
+            <View style={styles.identityHeading}>
+              <View style={styles.identityMark}>
+                <WrenIcon
+                  color={wrenColors.gold}
+                  name={detail.account.type === "watch" ? "eye" : "wallet"}
+                  size={22}
+                />
+              </View>
+              <View style={styles.identityCopy}>
+                <Text style={styles.identityLabel}>
+                  {detail.label || defaultAccountLabel(detail.account)}
+                </Text>
+                <Text style={styles.identityType}>
+                  {accountTypeLabel(detail.account)}
+                </Text>
+              </View>
+            </View>
+            <Text selectable style={styles.identityAddress}>
+              {detail.account.address}
+            </Text>
+            <View style={styles.identityActions}>
               <WrenButton
                 accessibilityHint="Copies the full public address"
                 disabled={busy}
-                label={addressCopied ? "Address copied" : "Copy full address"}
+                label={addressCopied ? "Copied" : "Copy address"}
                 onPress={() => void copyAddress()}
                 variant="secondary"
               />
+              {!renaming ? (
+                <WrenButton
+                  disabled={busy}
+                  label="Rename"
+                  onPress={() => setRenaming(true)}
+                  variant="secondary"
+                />
+              ) : null}
             </View>
-            <Fact
-              label="Account type"
-              value={
-                detail.account.type === "watch"
-                  ? "Watch account"
-                  : detail.account.type === "seed"
-                    ? "Recovery phrase account"
-                    : "Imported private-key account"
-              }
-            />
+            {renaming ? (
+              <View style={styles.rename}>
+                <WrenInput
+                  autoCapitalize="words"
+                  autoCorrect
+                  editable={!busy && !savingLabel}
+                  label="Account label"
+                  maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+                  onChangeText={setLabelDraft}
+                  placeholder={defaultAccountLabel(detail.account)}
+                  value={labelDraft}
+                />
+                <View style={styles.renameActions}>
+                  <WrenButton
+                    busy={savingLabel}
+                    busyLabel="Saving…"
+                    disabled={
+                      busy ||
+                      labelDraft.trim().length === 0 ||
+                      labelDraft.trim() === detail.label
+                    }
+                    label="Save label"
+                    onPress={() => void saveLabel()}
+                  />
+                  <WrenButton
+                    disabled={busy || savingLabel}
+                    label="Cancel"
+                    onPress={() => {
+                      setLabelDraft(detail.label ?? "");
+                      setRenaming(false);
+                    }}
+                    variant="secondary"
+                  />
+                </View>
+              </View>
+            ) : null}
+          </View>
+          <View style={styles.facts}>
+            <Text accessibilityRole="header" style={styles.sectionLabel}>
+              Account details
+            </Text>
             {detail.account.type !== "watch" &&
             detail.account.derivationPath ? (
               <Fact
@@ -411,7 +457,10 @@ export default function AccountDetailScreen() {
             state={awareness}
           />
           {detail.account.type === "watch" ? (
-            <View style={styles.watchOnlyControls}>
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={styles.sectionLabel}>
+                Signing
+              </Text>
               <Text style={styles.note}>
                 {"Watch-only account. It can't sign or send."}
               </Text>
@@ -425,49 +474,67 @@ export default function AccountDetailScreen() {
             </View>
           ) : null}
           {seedVaultId ? (
-            <SeedDerivationAction
-              disabled={busy}
-              onOpen={() =>
-                navigateOnce({
-                  pathname: "/accounts/derive",
-                  params: { vaultId: seedVaultId },
-                })
-              }
-            />
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={styles.sectionLabel}>
+                Recovery phrase
+              </Text>
+              <SeedDerivationAction
+                disabled={busy}
+                onOpen={() =>
+                  navigateOnce({
+                    pathname: "/accounts/derive",
+                    params: { vaultId: seedVaultId },
+                  })
+                }
+              />
+              <WrenButton
+                accessibilityHint="Opens separate vault controls"
+                disabled={busy}
+                label="Vault settings"
+                onPress={() => navigateOnce(`/vaults/${seedVaultId}`)}
+                variant="secondary"
+              />
+            </View>
+          ) : privateKeyVaultId ? (
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={styles.sectionLabel}>
+                Private key
+              </Text>
+              <WrenButton
+                accessibilityHint="Opens separate vault controls"
+                disabled={busy}
+                label="Vault settings"
+                onPress={() => navigateOnce(`/vaults/${privateKeyVaultId}`)}
+                variant="secondary"
+              />
+            </View>
           ) : null}
-          {detail.account.type === "watch" ||
-          (detail.account.type === "seed" &&
-            (detail.vaultAccountCount ?? 0) > 1) ? (
-            <WrenButton
-              accessibilityHint={
-                detail.account.type === "watch"
-                  ? "Stops tracking this public address"
-                  : "Removes this account but keeps its recovery phrase vault"
-              }
-              busy={busy}
-              busyLabel="Removing account…"
-              label="Remove account"
-              onPress={confirmRemoval}
-              variant="danger"
-            />
-          ) : (
-            <Text style={styles.note}>
-              This account cannot be removed on its own. Its secret belongs to
-              the vault.
+          <View style={styles.dangerZone}>
+            <Text accessibilityRole="header" style={styles.dangerLabel}>
+              Remove from Wren
             </Text>
-          )}
-          {detail.account.type !== "watch" ? (
-            <WrenButton
-              accessibilityHint="Opens separate vault controls"
-              disabled={busy}
-              label="Vault settings"
-              onPress={() => {
-                if (detail.account.type === "watch") return;
-                navigateOnce(`/vaults/${detail.account.vaultId}`);
-              }}
-              variant="secondary"
-            />
-          ) : null}
+            {detail.account.type === "watch" ||
+            (detail.account.type === "seed" &&
+              (detail.vaultAccountCount ?? 0) > 1) ? (
+              <WrenButton
+                accessibilityHint={
+                  detail.account.type === "watch"
+                    ? "Stops tracking this public address"
+                    : "Removes this account but keeps its recovery phrase vault"
+                }
+                busy={busy}
+                busyLabel="Removing account…"
+                label="Remove account"
+                onPress={confirmRemoval}
+                variant="danger"
+              />
+            ) : (
+              <Text style={styles.note}>
+                This account cannot be removed on its own. Its secret belongs to
+                the vault.
+              </Text>
+            )}
+          </View>
         </View>
       )}
     </WrenScreen>
@@ -753,6 +820,18 @@ function Fact({
   );
 }
 
+function defaultAccountLabel(account: Account): string {
+  return account.type === "watch" ? "Watch account" : "Local wallet";
+}
+
+function accountTypeLabel(account: Account): string {
+  return account.type === "watch"
+    ? "Watch-only account"
+    : account.type === "seed"
+      ? "Recovery phrase account"
+      : "Private-key account";
+}
+
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[5] },
   awareness: {
@@ -763,8 +842,47 @@ const styles = StyleSheet.create({
     padding: wrenSpace[4],
   },
   awarenessNeutral: { backgroundColor: wrenColors.card },
-  facts: { gap: wrenSpace[4] },
-  watchOnlyControls: { gap: wrenSpace[3] },
+  identity: {
+    backgroundColor: wrenColors.card,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: wrenRadii.emphasized,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: wrenSpace[4],
+    padding: wrenSpace[4],
+  },
+  identityHeading: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[3],
+  },
+  identityMark: {
+    alignItems: "center",
+    backgroundColor: wrenColors.goldSoft,
+    borderRadius: wrenRadii.control,
+    height: 42,
+    justifyContent: "center",
+    width: 42,
+  },
+  identityCopy: { flex: 1, gap: wrenSpace[1] },
+  identityLabel: {
+    ...wrenTextStyles.heading,
+    fontFamily: wrenFonts.uiHeadingSemibold,
+  },
+  identityType: { ...wrenTextStyles.small, color: wrenColors.textMuted },
+  identityAddress: {
+    ...wrenTextStyles.mono,
+    color: wrenColors.textPrimary,
+  },
+  identityActions: { flexDirection: "row", gap: wrenSpace[2] },
+  rename: { gap: wrenSpace[3] },
+  renameActions: { gap: wrenSpace[2] },
+  facts: { gap: wrenSpace[3] },
+  section: { gap: wrenSpace[3] },
+  sectionLabel: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+    fontFamily: wrenFonts.uiSemibold,
+  },
   fact: {
     gap: wrenSpace[2],
   },
@@ -784,6 +902,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   signerWarning: { ...wrenTextStyles.small, color: wrenColors.warning },
+  dangerZone: {
+    borderTopColor: wrenColors.borderSubtle,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: wrenSpace[3],
+    marginTop: wrenSpace[2],
+    paddingTop: wrenSpace[5],
+  },
+  dangerLabel: {
+    ...wrenTextStyles.small,
+    color: wrenColors.danger,
+    fontFamily: wrenFonts.uiSemibold,
+  },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
   success: { ...wrenTextStyles.small, color: wrenColors.success },
 });

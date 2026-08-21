@@ -16,6 +16,10 @@ import { createProductionAccountRemovalDependencies } from "../../src/applicatio
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { canDeriveSeedAccounts } from "../../src/application/nativeSeedAccountDerivation";
 import {
+  revealPrivateKey,
+  revealRecoveryPhrase,
+} from "../../src/application/nativeSecretAccounts";
+import {
   readManagedVaultAccountSnapshot,
   type ManagedVaultAccountSnapshot,
 } from "../../src/adapters/sqlite/secretAccounts";
@@ -109,7 +113,10 @@ export default function VaultSettingsScreen() {
       if (!mounted.current) return;
       if (result.outcome === "deleted") {
         allowNavigation.current = true;
-        router.replace("/accounts");
+        router.replace({
+          pathname: "/accounts",
+          params: { notice: "vault-deleted" },
+        });
         return;
       }
       if (result.deletionPending) {
@@ -123,6 +130,25 @@ export default function VaultSettingsScreen() {
       await load();
       if (!mounted.current) return;
       setMessage("Could not finish vault deletion. Retry to continue.");
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const reveal = async () => {
+    if (!snapshot || !nativeAvailable || pending || busy) return;
+    setBusy(true);
+    setMessage(undefined);
+    try {
+      if (snapshot.vault.type === "seed") {
+        await revealRecoveryPhrase(database, snapshot.vault.vaultId);
+      } else {
+        await revealPrivateKey(database, snapshot.vault.vaultId);
+      }
+    } catch {
+      if (mounted.current) {
+        setMessage("The protected secret view could not be opened. Try again.");
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -170,11 +196,7 @@ export default function VaultSettingsScreen() {
             </View>
           ) : null}
           {message ? (
-            <Text
-              accessibilityLiveRegion="assertive"
-              accessibilityRole="alert"
-              style={styles.error}
-            >
+            <Text accessibilityRole="alert" style={styles.error}>
               {message}
             </Text>
           ) : null}
@@ -193,6 +215,30 @@ export default function VaultSettingsScreen() {
               </Text>
             ))}
           </View>
+          {!pending ? (
+            <View style={styles.recoverySection}>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>
+                Backup and recovery
+              </Text>
+              <Text style={styles.body}>
+                The secret stays inside Wren’s protected native view and closes
+                automatically when Wren leaves the foreground.
+              </Text>
+              <WrenButton
+                accessibilityHint="Opens a protected, timed secret view after device authentication"
+                busy={busy}
+                busyLabel="Opening protected view…"
+                disabled={!nativeAvailable}
+                label={
+                  snapshot.vault.type === "seed"
+                    ? "View recovery phrase"
+                    : "View private key"
+                }
+                onPress={() => void reveal()}
+                variant="secondary"
+              />
+            </View>
+          ) : null}
           {snapshot.vault.type === "seed" &&
           !pending &&
           nativeAvailable &&
@@ -287,6 +333,12 @@ const styles = StyleSheet.create({
     paddingTop: wrenSpace[5],
   },
   deriveSection: {
+    borderTopColor: wrenColors.borderSubtle,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: wrenSpace[3],
+    paddingTop: wrenSpace[5],
+  },
+  recoverySection: {
     borderTopColor: wrenColors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
     gap: wrenSpace[3],
