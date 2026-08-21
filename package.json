@@ -55,6 +55,9 @@
     "@types/react": "19.2.18",
     "eslint": "9.39.5",
     "eslint-config-expo": "57.0.1",
+    "metro": "0.84.5",
+    "metro-config": "0.84.5",
+    "metro-transform-worker": "0.84.5",
     "prettier": "3.9.6",
     "tsx": "4.23.12",
     "typescript": "6.0.3"
