@@ -158,6 +158,19 @@ internal class AndroidContractCallSigningFlowController(
       section(context, "Transaction maximum fee", review.maximumFee, mono = true)
       section(context, "Transaction maximum total", review.maximumTotal, mono = true)
       section(context, "Network balance after maximum (unverified)", review.balanceAfter, mono = true)
+      review.feeEdit?.let { fee ->
+        addView(label(context, "Fees edited", 18, heading = true))
+        section(context, "Original max base fee per gas", "${fee.originalMaxBaseFeePerGas} wei", mono = true)
+        section(context, "New max base fee per gas", "${fee.newMaxBaseFeePerGas} wei", mono = true)
+        section(context, "Original max priority fee per gas", "${fee.originalMaxPriorityFeePerGas} wei", mono = true)
+        section(context, "New max priority fee per gas", "${fee.newMaxPriorityFeePerGas} wei", mono = true)
+        section(context, "Original max fee per gas", "${fee.originalMaxFeePerGas} wei", mono = true)
+        section(context, "New max fee per gas", "${fee.newMaxFeePerGas} wei", mono = true)
+        section(context, "Original maximum network fee", fee.originalMaximumNetworkFee, mono = true)
+        section(context, "New maximum network fee", fee.newMaximumNetworkFee, mono = true)
+        section(context, "Original maximum total", fee.originalMaximumTotal, mono = true)
+        section(context, "New maximum total", fee.newMaximumTotal, mono = true)
+      }
 
       val details = vertical(context).apply {
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
@@ -190,6 +203,12 @@ internal class AndroidContractCallSigningFlowController(
   }
 
   fun rejectByUser() = settle("rejected")
+
+  fun cancelForApplication(operationId: String): Boolean {
+    if (operationId != request.operationId || settled.get()) return false
+    settle("interrupted", lockCoordinator = false)
+    return true
+  }
   fun dismissedUnexpectedly() { if (!settled.get()) settle("interrupted") }
   override fun interruptForLifecycle() = settle("interrupted")
 
@@ -284,8 +303,8 @@ internal class AndroidContractCallSigningFlowController(
     container.addView(label(context, "Rust transaction facts", 18, heading = true))
     section(context, "Transaction nonce", initialAnalysis.nonce.toString(), true, receiver = container)
     section(context, "Transaction gas limit", initialAnalysis.gasLimit.toString(), true, receiver = container)
-    section(context, "Transaction maximum fee per gas", initialAnalysis.maxFeePerGas.toString(), true, receiver = container)
-    section(context, "Transaction priority fee per gas", initialAnalysis.maxPriorityFeePerGas.toString(), true, receiver = container)
+    section(context, "Transaction maximum fee per gas", "${initialAnalysis.maxFeePerGas} wei", true, receiver = container)
+    section(context, "Transaction priority fee per gas", "${initialAnalysis.maxPriorityFeePerGas} wei", true, receiver = container)
     section(context, "Transaction calldata hash", hex(initialAnalysis.calldataHash), true, receiver = container)
     section(context, "Unsigned transaction digest", hex(initialAnalysis.digest), true, receiver = container)
     section(context, "Rust review commitment", hex(initialAnalysis.reviewCommitment), true, receiver = container)
@@ -325,13 +344,13 @@ internal class AndroidContractCallSigningFlowController(
     promise.resolve(mapOf("outcome" to "signed", "identity" to request.operationId, "rawTransaction" to rawHex))
   }
 
-  private fun settle(outcome: String) {
+  private fun settle(outcome: String, lockCoordinator: Boolean = true) {
     if (!settled.compareAndSet(false, true)) return
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
     runCatching { biometric?.cancelAuthentication() }
     biometric = null
-    if (outcome == "interrupted") runCatching(coordinator::lock)
+    if (outcome == "interrupted" && lockCoordinator) runCatching(coordinator::lock)
     if (outcome == "expired" && announceExpiryAndDelayClose()) return
     finishOutcome(outcome)
   }

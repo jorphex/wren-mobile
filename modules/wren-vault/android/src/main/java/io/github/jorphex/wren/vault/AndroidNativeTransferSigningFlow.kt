@@ -166,6 +166,19 @@ internal class AndroidNativeTransferSigningFlowController(
       section(context, "Maximum fee", review.maximumFee, mono = true)
       section(context, "Maximum total", review.maximumTotal, mono = true)
       section(context, "Balance after maximum fee", review.balanceAfter, mono = true)
+      review.feeEdit?.let { fee ->
+        addView(label(context, "Fees edited", 18, heading = true))
+        section(context, "Original max base fee per gas", "${fee.originalMaxBaseFeePerGas} wei", mono = true)
+        section(context, "New max base fee per gas", "${fee.newMaxBaseFeePerGas} wei", mono = true)
+        section(context, "Original max priority fee per gas", "${fee.originalMaxPriorityFeePerGas} wei", mono = true)
+        section(context, "New max priority fee per gas", "${fee.newMaxPriorityFeePerGas} wei", mono = true)
+        section(context, "Original max fee per gas", "${fee.originalMaxFeePerGas} wei", mono = true)
+        section(context, "New max fee per gas", "${fee.newMaxFeePerGas} wei", mono = true)
+        section(context, "Original maximum network fee", fee.originalMaximumNetworkFee, mono = true)
+        section(context, "New maximum network fee", fee.newMaximumNetworkFee, mono = true)
+        section(context, "Original maximum total", fee.originalMaximumTotal, mono = true)
+        section(context, "New maximum total", fee.newMaximumTotal, mono = true)
+      }
 
       val details = vertical(context).apply {
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
@@ -201,6 +214,12 @@ internal class AndroidNativeTransferSigningFlowController(
   }
 
   fun rejectByUser() = settle("rejected")
+
+  fun cancelForApplication(operationId: String): Boolean {
+    if (operationId != request.operationId || settled.get()) return false
+    settle("interrupted", lockCoordinator = false)
+    return true
+  }
 
   fun dismissedUnexpectedly() {
     if (!settled.get()) settle("interrupted")
@@ -288,14 +307,14 @@ internal class AndroidNativeTransferSigningFlowController(
     section(
       context,
       "Maximum fee per gas",
-      initialAnalysis.maxFeePerGas.toString(),
+      "${initialAnalysis.maxFeePerGas} wei",
       mono = true,
       receiver = container,
     )
     section(
       context,
       "Priority fee per gas",
-      initialAnalysis.maxPriorityFeePerGas.toString(),
+      "${initialAnalysis.maxPriorityFeePerGas} wei",
       mono = true,
       receiver = container,
     )
@@ -322,12 +341,12 @@ internal class AndroidNativeTransferSigningFlowController(
     )
   }
 
-  private fun settle(outcome: String) {
+  private fun settle(outcome: String, lockCoordinator: Boolean = true) {
     if (!settled.compareAndSet(false, true)) return
     clear()
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
-    if (outcome == "interrupted") runCatching(coordinator::lock)
+    if (outcome == "interrupted" && lockCoordinator) runCatching(coordinator::lock)
     closeAndRelease()
     promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId))
   }

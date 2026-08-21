@@ -3,6 +3,9 @@ package io.github.jorphex.wren.vault
 import android.app.KeyguardManager
 import android.app.Dialog
 import android.content.Context
+import android.content.ContentResolver
+import android.content.Intent
+import android.net.Uri
 import android.content.res.ColorStateList
 import android.graphics.text.LineBreaker
 import android.graphics.drawable.GradientDrawable
@@ -39,7 +42,10 @@ import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import expo.modules.kotlin.Promise
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import android.os.ParcelFileDescriptor
 import java.util.UUID
 import java.util.Locale
 import java.security.SecureRandom
@@ -131,6 +137,8 @@ internal sealed interface AndroidSecretFlowRequest {
 
   data object ImportPrivateKey : AndroidSecretFlowRequest
 
+  data object ImportKeystore : AndroidSecretFlowRequest
+
   data class RevealMnemonic(val vaultId: String) : AndroidSecretFlowRequest
 
   data class RevealPrivateKey(val vaultId: String) : AndroidSecretFlowRequest
@@ -153,6 +161,7 @@ internal object AndroidSecretFlowRequestParser {
     "createPrivateKey" -> if (value.keys == setOf("kind")) AndroidSecretFlowRequest.CreatePrivateKey else null
     "importMnemonic" -> if (value.keys == setOf("kind")) AndroidSecretFlowRequest.ImportMnemonic else null
     "importPrivateKey" -> if (value.keys == setOf("kind")) AndroidSecretFlowRequest.ImportPrivateKey else null
+    "importKeystore" -> if (value.keys == setOf("kind")) AndroidSecretFlowRequest.ImportKeystore else null
     "revealMnemonic" -> if (value.keys == setOf("kind", "vaultId")) (value["vaultId"] as? String)
       ?.takeIf(AndroidVaultCryptography::isValidVaultId)
       ?.let(AndroidSecretFlowRequest::RevealMnemonic) else null
@@ -176,6 +185,14 @@ internal object AndroidSecretFlowRequestParser {
     if (!number.isFinite() || number != number.toInt().toDouble()) return null
     return number.toInt()
   }
+}
+
+internal enum class AndroidKeystoreAdmissionState { AVAILABLE, DUPLICATE, STALE }
+
+private sealed interface AndroidKeystoreFileResult {
+  data class Ready(val bytes: ByteBuffer) : AndroidKeystoreFileResult
+  data object ResourceLimit : AndroidKeystoreFileResult
+  data object Failed : AndroidKeystoreFileResult
 }
 
 /**
@@ -241,8 +258,30 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
     }
   }
 
+  fun openKeystoreDocument() {
+    startActivityForResult(
+      Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "application/json"
+        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "application/octet-stream", "text/plain"))
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      },
+      KEYSTORE_PICKER_REQUEST,
+    )
+  }
+
+  @Deprecated("Android framework callback required for the native-only document picker")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode != KEYSTORE_PICKER_REQUEST) return
+    controller?.onKeystoreDocumentSelected(
+      if (resultCode == android.app.Activity.RESULT_OK) data?.data else null,
+    )
+  }
+
   companion object {
     private const val ARG_SESSION_ID = "wren.secret-flow.session-id"
+    private const val KEYSTORE_PICKER_REQUEST = 0x5752
 
     fun show(activity: FragmentActivity, sessionId: String): AndroidSecretFlowFragment {
       val fragment = AndroidSecretFlowFragment().apply {
@@ -265,6 +304,7 @@ internal class AndroidSecretFlowController(
   private val promise: Promise,
   private val onSettled: () -> Unit,
   private val onDeleteAuthorized: (String) -> Unit,
+  private val keystoreAdmission: (String) -> AndroidKeystoreAdmissionState,
 ) {
   val sessionId: String = UUID.randomUUID().toString()
   private val settled = AtomicBoolean(false)
@@ -274,6 +314,11 @@ internal class AndroidSecretFlowController(
   private var biometricPrompt: BiometricPrompt? = null
   private var pendingSecretInput: ByteBuffer? = null
   private var pendingGeneratedPrivateKey: AndroidGeneratedPrivateKey? = null
+  private var pendingImportedPlaintext: AndroidVaultPlaintext? = null
+  private var pendingImportedAddress: String? = null
+  private var selectedKeystoreUri: Uri? = null
+  private var documentPickerInFlight = false
+  private val keystoreImportInFlight = AtomicBoolean(false)
   private var stopCaptureProtection: (() -> Unit)? = null
   private var input: EditText? = null
   private var recoveryText: TextView? = null
@@ -330,6 +375,13 @@ internal class AndroidSecretFlowController(
         "Import private key",
         "Never share your key. Wren cannot recover it if lost.",
         true,
+      )
+      AndroidSecretFlowRequest.ImportKeystore -> actionScreen(
+        context,
+        "Import keystore file",
+        "Choose a Web3 Secret Storage V3 JSON file. The file and password stay inside this native security screen.",
+        "Choose keystore file",
+        ::startKeystorePicker,
       )
       is AndroidSecretFlowRequest.RevealMnemonic -> actionScreen(
         context,
@@ -833,6 +885,251 @@ internal class AndroidSecretFlowController(
     })
   }
 
+  private fun startKeystorePicker() {
+    if (
+      request !== AndroidSecretFlowRequest.ImportKeystore || settled.get() ||
+      keystoreImportInFlight.get()
+    ) return
+    input?.text?.clear()
+    documentPickerInFlight = true
+    try {
+      fragment?.openKeystoreDocument() ?: run {
+        documentPickerInFlight = false
+        reject(Failure.INTERRUPTED)
+      }
+    } catch (_: RuntimeException) {
+      documentPickerInFlight = false
+      reject(Failure.INTERRUPTED)
+    }
+  }
+
+  fun onKeystoreDocumentSelected(uri: Uri?) {
+    documentPickerInFlight = false
+    if (request !== AndroidSecretFlowRequest.ImportKeystore || settled.get()) return
+    if (uri == null) {
+      cancelByUser()
+      return
+    }
+    if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
+      reject(Failure.KEYSTORE_MALFORMED)
+      return
+    }
+    selectedKeystoreUri = uri
+    showKeystorePasswordScreen()
+  }
+
+  /** The system picker temporarily covers the app before any file/password bytes exist. */
+  fun isKeystoreDocumentPickerInFlight(): Boolean =
+    request === AndroidSecretFlowRequest.ImportKeystore && documentPickerInFlight &&
+      pendingImportedPlaintext == null
+
+  private fun showKeystorePasswordScreen() {
+    val view = root(activity) {
+      addView(label(activity, "Unlock keystore", 26))
+      addView(label(
+        activity,
+        "Enter the password for this file. Wren supports only Web3 V3 files using PBKDF2-HMAC-SHA256 and AES-128-CTR. V1 and scrypt keystores are not supported.",
+        17,
+      ))
+      val field = hardenedSecretInput(activity, privateKey = true).apply {
+        hint = "Keystore password"
+      }
+      input = field
+      addView(label(activity, "Keystore password", 16).apply { labelFor = field.id })
+      addView(field)
+      field.setOnEditorActionListener { _, actionId, _ ->
+        if (actionId != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
+        startKeystoreImport()
+        true
+      }
+      addView(button(activity, "Unlock and import", ::startKeystoreImport))
+      addView(button(activity, "Choose another file", ::startKeystorePicker, secondary = true))
+      addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
+    }
+    dialogView(view)
+    input?.requestFocus()
+  }
+
+  private fun startKeystoreImport() {
+    val uri = selectedKeystoreUri ?: return reject(Failure.INTERRUPTED)
+    val password = takeKeystorePassword(input?.text) ?: run {
+      showInputError("Enter a valid keystore password of at most 1,024 UTF-8 bytes.")
+      return
+    }
+    if (!keystoreImportInFlight.compareAndSet(false, true)) {
+      wipeNativeSecret(password)
+      return
+    }
+    input?.text?.clear()
+    input?.isEnabled = false
+    Thread({
+      when (val read = readKeystore(uri)) {
+        AndroidKeystoreFileResult.ResourceLimit -> {
+          wipeNativeSecret(password)
+          finishKeystoreWork { reject(Failure.KEYSTORE_RESOURCE_LIMIT) }
+        }
+        AndroidKeystoreFileResult.Failed -> {
+          wipeNativeSecret(password)
+          finishKeystoreWork { reject(Failure.KEYSTORE_MALFORMED) }
+        }
+        is AndroidKeystoreFileResult.Ready -> {
+          val imported = AndroidVaultSecretOperations.importWeb3Keystore(read.bytes, password)
+          finishKeystoreWork { handleKeystoreImport(imported) }
+        }
+      }
+    }, "wren-keystore-import").start()
+  }
+
+  private fun finishKeystoreWork(completion: () -> Unit) {
+    activity.runOnUiThread {
+      keystoreImportInFlight.set(false)
+      input?.isEnabled = true
+      completion()
+    }
+  }
+
+  private fun handleKeystoreImport(imported: AndroidWeb3KeystoreImportResult) {
+    if (settled.get()) {
+      if (imported is AndroidWeb3KeystoreImportResult.Ready) {
+        imported.plaintext.close()
+        wipeNativeSecret(imported.address)
+      }
+      return
+    }
+    when (imported) {
+      is AndroidWeb3KeystoreImportResult.Failed -> when (imported.reason.status) {
+        WEB3_KEYSTORE_AUTHENTICATION_FAILED -> {
+          showInputError("That password did not unlock this keystore.")
+        }
+        WEB3_KEYSTORE_UNSUPPORTED -> reject(Failure.KEYSTORE_UNSUPPORTED)
+        WEB3_KEYSTORE_RESOURCE_LIMIT -> reject(Failure.KEYSTORE_RESOURCE_LIMIT)
+        else -> reject(Failure.KEYSTORE_MALFORMED)
+      }
+      is AndroidWeb3KeystoreImportResult.Ready -> {
+        val address = addressString(imported.address)
+        wipeNativeSecret(imported.address)
+        when (keystoreAdmission(address)) {
+          AndroidKeystoreAdmissionState.DUPLICATE -> {
+            imported.plaintext.close()
+            reject(Failure.KEYSTORE_DUPLICATE)
+          }
+          AndroidKeystoreAdmissionState.STALE -> {
+            imported.plaintext.close()
+            reject(Failure.INTERRUPTED)
+          }
+          AndroidKeystoreAdmissionState.AVAILABLE -> {
+            pendingImportedPlaintext = imported.plaintext
+            pendingImportedAddress = address
+            authenticateCreate("Authorize keystore import", keystoreCommit@{
+              val plaintext = pendingImportedPlaintext ?: run {
+                reject(Failure.INTERRUPTED)
+                return@keystoreCommit
+              }
+              val pendingAddress = pendingImportedAddress ?: run {
+                plaintext.close()
+                pendingImportedPlaintext = null
+                reject(Failure.INTERRUPTED)
+                return@keystoreCommit
+              }
+              when (keystoreAdmission(pendingAddress)) {
+                AndroidKeystoreAdmissionState.DUPLICATE -> {
+                  clearPendingKeystore()
+                  createAuthorization?.let(coordinator::cancel)
+                  createAuthorization = null
+                  reject(Failure.KEYSTORE_DUPLICATE)
+                }
+                AndroidKeystoreAdmissionState.STALE -> {
+                  clearPendingKeystore()
+                  createAuthorization?.let(coordinator::cancel)
+                  createAuthorization = null
+                  reject(Failure.INTERRUPTED)
+                }
+                AndroidKeystoreAdmissionState.AVAILABLE -> {
+                  val operation = createAuthorization ?: run {
+                    clearPendingKeystore()
+                    reject(Failure.INTERRUPTED)
+                    return@keystoreCommit
+                  }
+                  pendingImportedPlaintext = null
+                  pendingImportedAddress = null
+                  when (val committed = coordinator.finishCreate(operation, plaintext)) {
+                    is AndroidVaultCommitResult.Failed -> reject(mapFailure(committed.reason))
+                    is AndroidVaultCommitResult.Stored -> resolve(mapOf(
+                      "outcome" to "created",
+                      "vaultId" to committed.vaultId,
+                      "accountType" to "private-key",
+                      "address" to pendingAddress,
+                      "derivationPath" to null,
+                    ))
+                  }
+                }
+              }
+            })
+          }
+        }
+      }
+    }
+  }
+
+  private fun readKeystore(uri: Uri): AndroidKeystoreFileResult {
+    val staging = ByteArray(MAX_WEB3_KEYSTORE_LENGTH + 1)
+    return try {
+      val descriptor = activity.contentResolver.openFileDescriptor(uri, "r")
+        ?: return AndroidKeystoreFileResult.Failed
+      if (descriptor.statSize > MAX_WEB3_KEYSTORE_LENGTH) {
+        descriptor.close()
+        return AndroidKeystoreFileResult.ResourceLimit
+      }
+      var total = 0
+      ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
+        while (total < staging.size) {
+          val read = stream.read(staging, total, staging.size - total)
+          if (read < 0) break
+          if (read == 0) continue
+          total += read
+        }
+      }
+      if (total == 0) AndroidKeystoreFileResult.Failed
+      else if (total > MAX_WEB3_KEYSTORE_LENGTH) AndroidKeystoreFileResult.ResourceLimit
+      else AndroidKeystoreFileResult.Ready(ByteBuffer.allocateDirect(total).apply {
+        put(staging, 0, total)
+        flip()
+      })
+    } catch (_: Exception) {
+      AndroidKeystoreFileResult.Failed
+    } finally {
+      staging.fill(0)
+    }
+  }
+
+  private fun takeKeystorePassword(value: CharSequence?): ByteBuffer? {
+    if (value.isNullOrEmpty()) return null
+    val staging = ByteBuffer.allocateDirect(MAX_WEB3_KEYSTORE_PASSWORD_LENGTH)
+    return try {
+      val encoder = StandardCharsets.UTF_8.newEncoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+      val chars = CharBuffer.wrap(value)
+      val encoded = encoder.encode(chars, staging, true)
+      val flushed = if (encoded.isUnderflow) encoder.flush(staging) else encoded
+      val length = staging.position()
+      if (!flushed.isUnderflow || length !in 1..MAX_WEB3_KEYSTORE_PASSWORD_LENGTH) null
+      else ByteBuffer.allocateDirect(length).apply {
+        staging.flip()
+        put(staging)
+        flip()
+      }
+    } finally {
+      wipeNativeSecret(staging)
+    }
+  }
+
+  private fun clearPendingKeystore() {
+    pendingImportedPlaintext?.close()
+    pendingImportedPlaintext = null
+    pendingImportedAddress = null
+  }
+
   private fun startImportMnemonic() {
     val phrase = takeInputUtf8(normalizeMnemonic(input?.text?.toString().orEmpty()))
     if (phrase == null) {
@@ -898,6 +1195,7 @@ internal class AndroidSecretFlowController(
             createAuthorization = null
             pendingSecretInput?.let(::wipeNativeSecret)
             pendingSecretInput = null
+            clearPendingKeystore()
             showAuthenticationCancelled()
           },
           completed = afterAuthentication,
@@ -1345,6 +1643,10 @@ internal class AndroidSecretFlowController(
     pendingSecretInput = null
     pendingGeneratedPrivateKey?.close()
     pendingGeneratedPrivateKey = null
+    clearPendingKeystore()
+    selectedKeystoreUri = null
+    documentPickerInFlight = false
+    keystoreImportInFlight.set(false)
     input?.text?.clear()
     input = null
     recoveryText?.text = ""
@@ -1503,6 +1805,10 @@ internal class AndroidSecretFlowController(
     CAPTURED("E_SECRET_FLOW_CAPTURED", "For your security, this operation was cancelled."),
     INTERRUPTED("E_SECRET_FLOW_INTERRUPTED", "For your security, this operation was cancelled."),
     FAILED("E_SECRET_FLOW_FAILED", "The secure wallet operation could not be completed."),
+    KEYSTORE_MALFORMED("E_KEYSTORE_MALFORMED", "This is not a supported Web3 V3 keystore."),
+    KEYSTORE_RESOURCE_LIMIT("E_KEYSTORE_RESOURCE_LIMIT", "The keystore exceeds a secure import limit."),
+    KEYSTORE_UNSUPPORTED("E_KEYSTORE_UNSUPPORTED", "Only PBKDF2 Web3 V3 keystores are supported."),
+    KEYSTORE_DUPLICATE("E_KEYSTORE_DUPLICATE", "That account already exists in Wren."),
   }
 
   private fun buttonBackground(
@@ -1635,6 +1941,12 @@ internal class AndroidSecretFlowController(
     const val RECOVERY_WARNING_LEAD_MILLIS = 30_000L
     const val ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L
     const val MAX_BACKUP_COMPARISON_FAILURES = 3
+    const val MAX_WEB3_KEYSTORE_LENGTH = 65_536
+    const val MAX_WEB3_KEYSTORE_PASSWORD_LENGTH = 1_024
+    const val WEB3_KEYSTORE_MALFORMED = 122
+    const val WEB3_KEYSTORE_RESOURCE_LIMIT = 123
+    const val WEB3_KEYSTORE_UNSUPPORTED = 124
+    const val WEB3_KEYSTORE_AUTHENTICATION_FAILED = 125
     const val SPACE_BYTE = 0x20
     const val CONCEALED_PRIVATE_KEY = "•••• •••• •••• ••••"
     val WREN_CANVAS: Int = AndroidWrenSigningUi.canvas

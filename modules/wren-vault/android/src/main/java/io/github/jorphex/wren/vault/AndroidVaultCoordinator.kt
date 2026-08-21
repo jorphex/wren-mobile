@@ -117,6 +117,15 @@ internal sealed interface AndroidVaultNativeTransferResult {
   data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultNativeTransferResult
 }
 
+/** Dedicated type-2 replacement evidence. It carries no submit/broadcast authority. */
+internal sealed interface AndroidVaultEip1559ReplacementResult {
+  data class Signed(val rawTransaction: ByteArray) : AndroidVaultEip1559ReplacementResult
+
+  data object Expired : AndroidVaultEip1559ReplacementResult
+
+  data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultEip1559ReplacementResult
+}
+
 internal sealed interface AndroidVaultContractCallResult {
   data class Signed(val rawTransaction: ByteArray) : AndroidVaultContractCallResult
 
@@ -474,6 +483,35 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       }
     }
 
+  /** Dedicated legacy V3 digest path; its final validation reruns only the V3 analyzer. */
+  fun finishEip712V3Sign(
+    operation: AndroidVaultOpenAuthorization,
+    accountType: String,
+    derivationPath: String?,
+    expectedAddress: ByteArray,
+    digestBytes: ByteArray,
+    expiresAt: Long,
+    finalValidation: () -> Boolean,
+  ): AndroidVaultPersonalSignResult =
+    when (
+      val opened = finishOpen(
+        operation,
+        consume = { plaintext ->
+          executeEip712V3Sign(
+            operation, plaintext, accountType, derivationPath, expectedAddress, digestBytes,
+            expiresAt, finalValidation,
+          )
+        },
+      )
+    ) {
+      is AndroidVaultOpenResult.Failed -> AndroidVaultPersonalSignResult.Failed(opened.reason)
+      is AndroidVaultOpenResult.Opened -> when (val result = opened.value) {
+        AndroidVaultPersonalSignExecution.Expired -> AndroidVaultPersonalSignResult.Expired
+        is AndroidVaultPersonalSignExecution.Failed -> AndroidVaultPersonalSignResult.Failed(result.reason)
+        is AndroidVaultPersonalSignExecution.Signed -> AndroidVaultPersonalSignResult.Signed(result.signature)
+      }
+    }
+
   /**
    * Repeats the native transaction analysis and performs derivation, signing, canonical
    * finalization, and signer recovery inside one freshly-authenticated plaintext scope.
@@ -505,9 +543,72 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         is AndroidVaultNativeTransferExecution.Failed -> AndroidVaultNativeTransferResult.Failed(
           result.reason,
         )
-        is AndroidVaultNativeTransferExecution.Signed -> AndroidVaultNativeTransferResult.Signed(
-          result.rawTransaction,
-        )
+        is AndroidVaultNativeTransferExecution.Signed -> {
+          result.transactionHash.fill(0)
+          AndroidVaultNativeTransferResult.Signed(result.rawTransaction)
+        }
+      }
+    }
+
+  /** Same exact native-transfer analyzer/finalizer, retaining hash evidence for one Sweep call. */
+  fun finishSweepNativeTransferSign(
+    operation: AndroidVaultOpenAuthorization,
+    request: AndroidNativeTransferRequest,
+    reviewedAnalysis: AndroidNativeTransferAnalysis,
+    finalValidation: () -> Boolean,
+  ): AndroidSweepNativeSignResult = when (
+    val opened = finishOpen(
+      operation,
+      consume = { plaintext ->
+        executeNativeTransferSign(operation, plaintext, request, reviewedAnalysis, finalValidation)
+      },
+      discard = ::discardNativeTransferExecution,
+    )
+  ) {
+    is AndroidVaultOpenResult.Failed -> AndroidSweepNativeSignResult.Failed(opened.reason)
+    is AndroidVaultOpenResult.Opened -> when (val result = opened.value) {
+      AndroidVaultNativeTransferExecution.Expired -> AndroidSweepNativeSignResult.Expired
+      is AndroidVaultNativeTransferExecution.Failed -> AndroidSweepNativeSignResult.Failed(result.reason)
+      is AndroidVaultNativeTransferExecution.Signed -> AndroidSweepNativeSignResult.Signed(
+        result.rawTransaction,
+        result.transactionHash,
+      )
+    }
+  }
+
+  /**
+   * Signs only a digest recomputed by the dedicated parent/replacement controller after device
+   * authentication. The controller reruns exact pair analysis again during finalization; this
+   * method cannot receive an app-supplied digest or turn the result into submit authority.
+   */
+  fun finishEip1559ReplacementSign(
+    operation: AndroidVaultOpenAuthorization,
+    request: AndroidEip1559ReplacementRequest,
+    reviewedFacts: AndroidEip1559ReplacementReviewFacts,
+    reviewController: AndroidEip1559ReplacementReviewController,
+    finalValidation: () -> Boolean,
+  ): AndroidVaultEip1559ReplacementResult =
+    when (
+      val opened = finishOpen(
+        operation,
+        consume = { plaintext ->
+          executeEip1559ReplacementSign(
+            operation,
+            plaintext,
+            request,
+            reviewedFacts,
+            reviewController,
+            finalValidation,
+          )
+        },
+        discard = ::discardEip1559ReplacementExecution,
+      )
+    ) {
+      is AndroidVaultOpenResult.Failed -> AndroidVaultEip1559ReplacementResult.Failed(opened.reason)
+      is AndroidVaultOpenResult.Opened -> when (val result = opened.value) {
+        AndroidVaultEip1559ReplacementExecution.Expired -> AndroidVaultEip1559ReplacementResult.Expired
+        is AndroidVaultEip1559ReplacementExecution.Failed -> AndroidVaultEip1559ReplacementResult.Failed(result.reason)
+        is AndroidVaultEip1559ReplacementExecution.Signed -> AndroidVaultEip1559ReplacementResult.Signed(result.rawTransaction)
       }
     }
 
@@ -983,6 +1084,104 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     }
   }
 
+  private fun executeEip712V3Sign(
+    operation: AndroidVaultOpenAuthorization,
+    plaintext: ByteBuffer,
+    accountType: String,
+    derivationPath: String?,
+    expectedAddress: ByteArray,
+    digestBytes: ByteArray,
+    expiresAt: Long,
+    finalValidation: () -> Boolean,
+  ): AndroidVaultPersonalSignExecution {
+    val path = when {
+      accountType == "seed" && derivationPath != null && isCanonicalDerivationPath(derivationPath) -> derivationPath
+      accountType == "private-key" && derivationPath == null -> ""
+      else -> return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+    }
+    if (expectedAddress.size != EVM_ADDRESS_LENGTH || digestBytes.size != EVM_DIGEST_LENGTH || expiresAt <= System.currentTimeMillis() / 1_000L) {
+      return if (expiresAt <= System.currentTimeMillis() / 1_000L) AndroidVaultPersonalSignExecution.Expired
+      else AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+    }
+    val pathBuffer = directPublic(path)
+    val digest = ByteBuffer.allocateDirect(EVM_DIGEST_LENGTH).apply { put(digestBytes); flip() }
+    var derivedAddress: ByteBuffer? = null
+    var signature: ByteBuffer? = null
+    var recoveredAddress: ByteBuffer? = null
+    return try {
+      when (val derived = deriveFromPlaintextCopy(plaintext, path)) {
+        is AndroidVaultPublicBytesResult.Failed -> return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.Core(derived.reason))
+        is AndroidVaultPublicBytesResult.Ready -> derivedAddress = derived.bytes
+      }
+      if (!matchesAddress(derivedAddress!!, expectedAddress)) return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      val signingCopy = copyPlaintext(plaintext)
+      try {
+        // This gate is intentionally inside the authenticated plaintext scope and immediately
+        // beside the primitive. The caller reruns native analysis and checks UI security here.
+        when (
+          AndroidEip712FinalValidationPolicy.evaluate(
+            operation.cancelled.get(),
+            expiresAt,
+            System.currentTimeMillis() / 1_000L,
+            finalValidation,
+          )
+        ) {
+          AndroidEip712FinalValidationVerdict.EXPIRED -> return AndroidVaultPersonalSignExecution.Expired
+          AndroidEip712FinalValidationVerdict.REJECTED -> return AndroidVaultPersonalSignExecution.Failed(
+            AndroidVaultCoordinatorFailure.InvalidOperation,
+          )
+          AndroidEip712FinalValidationVerdict.ALLOWED -> Unit
+        }
+        when (val signed = AndroidVaultSecretOperations.signEvmDigest(signingCopy, pathBuffer, digest)) {
+          is AndroidVaultPublicBytesResult.Failed -> return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.Core(signed.reason))
+          is AndroidVaultPublicBytesResult.Ready -> signature = signed.bytes
+        }
+      } finally { wipeRejectedPlaintext(signingCopy) }
+      when (
+        AndroidEip712FinalValidationPolicy.evaluate(
+          operation.cancelled.get(),
+          expiresAt,
+          System.currentTimeMillis() / 1_000L,
+          finalValidation,
+        )
+      ) {
+        AndroidEip712FinalValidationVerdict.EXPIRED -> return AndroidVaultPersonalSignExecution.Expired
+        AndroidEip712FinalValidationVerdict.REJECTED -> return AndroidVaultPersonalSignExecution.Failed(
+          AndroidVaultCoordinatorFailure.InvalidOperation,
+        )
+        AndroidEip712FinalValidationVerdict.ALLOWED -> Unit
+      }
+      when (val recovered = AndroidVaultSecretOperations.recoverEvmAddress(digest, signature!!)) {
+        is AndroidVaultPublicBytesResult.Failed -> return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.Core(recovered.reason))
+        is AndroidVaultPublicBytesResult.Ready -> recoveredAddress = recovered.bytes
+      }
+      if (!matchesAddress(recoveredAddress!!, expectedAddress)) return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      when (
+        AndroidEip712FinalValidationPolicy.evaluate(
+          operation.cancelled.get(),
+          expiresAt,
+          System.currentTimeMillis() / 1_000L,
+          finalValidation,
+        )
+      ) {
+        AndroidEip712FinalValidationVerdict.EXPIRED -> return AndroidVaultPersonalSignExecution.Expired
+        AndroidEip712FinalValidationVerdict.REJECTED -> return AndroidVaultPersonalSignExecution.Failed(
+          AndroidVaultCoordinatorFailure.InvalidOperation,
+        )
+        AndroidEip712FinalValidationVerdict.ALLOWED -> Unit
+      }
+      val rpc = AndroidPersonalSignSignaturePolicy.toRpc(signature!!)
+        ?: return AndroidVaultPersonalSignExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      AndroidVaultPersonalSignExecution.Signed(rpc)
+    } finally {
+      wipeRejectedPlaintext(pathBuffer)
+      wipeRejectedPlaintext(digest)
+      derivedAddress?.let(::wipeRejectedPlaintext)
+      signature?.let(::wipeRejectedPlaintext)
+      recoveredAddress?.let(::wipeRejectedPlaintext)
+    }
+  }
+
   private fun executeNativeTransferSign(
     operation: AndroidVaultOpenAuthorization,
     plaintext: ByteBuffer,
@@ -1029,6 +1228,8 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         is AndroidNativeTransferAnalysisResult.Ready -> rerun = analyzed.analysis
       }
       if (!AndroidNativeTransferAnalyzer.same(reviewedAnalysis, rerun!!) ||
+        !AndroidNativeTransferAnalyzer.validatesFeeEditSource(request, rerun!!) ||
+        AndroidNativeTransferReviewPolicy.review(request, rerun!!, pendingBackup = false) == null ||
         operation.cancelled.get() || !finalValidation()
       ) {
         return AndroidVaultNativeTransferExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
@@ -1077,10 +1278,10 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         return AndroidVaultNativeTransferExecution.Expired
       }
       val raw = completed.rawTransaction
-      completed.transactionHash.fill(0)
+      val transactionHash = completed.transactionHash
       completed.recoveredSigner.fill(0)
       finalized = null
-      AndroidVaultNativeTransferExecution.Signed(raw)
+      AndroidVaultNativeTransferExecution.Signed(raw, transactionHash)
     } finally {
       wipeRejectedPlaintext(pathBuffer)
       derivedAddress?.let(::wipeRejectedPlaintext)
@@ -1088,6 +1289,105 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       digest?.let(::wipeRejectedPlaintext)
       signature?.let(::wipeRejectedPlaintext)
       finalized?.let(AndroidNativeTransferFinalizer::clear)
+    }
+  }
+
+  private fun executeEip1559ReplacementSign(
+    operation: AndroidVaultOpenAuthorization,
+    plaintext: ByteBuffer,
+    request: AndroidEip1559ReplacementRequest,
+    reviewedFacts: AndroidEip1559ReplacementReviewFacts,
+    reviewController: AndroidEip1559ReplacementReviewController,
+    finalValidation: () -> Boolean,
+  ): AndroidVaultEip1559ReplacementExecution {
+    val path = when {
+      request.signer.accountType == "seed" && request.signer.derivationPath != null &&
+        isCanonicalDerivationPath(request.signer.derivationPath) -> request.signer.derivationPath
+      request.signer.accountType == "private-key" && request.signer.derivationPath == null -> ""
+      else -> return AndroidVaultEip1559ReplacementExecution.Failed(
+        AndroidVaultCoordinatorFailure.InvalidOperation,
+      )
+    }
+    if (request.admission.signer.size != EVM_ADDRESS_LENGTH ||
+      request.expiresAtMs <= System.currentTimeMillis()
+    ) {
+      return if (request.expiresAtMs <= System.currentTimeMillis()) {
+        AndroidVaultEip1559ReplacementExecution.Expired
+      } else {
+        AndroidVaultEip1559ReplacementExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      }
+    }
+    val pathBuffer = directPublic(path)
+    var derivedAddress: ByteBuffer? = null
+    var rerun: AndroidEip1559ReplacementReviewFacts? = null
+    var digest: ByteBuffer? = null
+    var signature: ByteBuffer? = null
+    return try {
+      when (val derived = deriveFromPlaintextCopy(plaintext, path)) {
+        is AndroidVaultPublicBytesResult.Failed -> return AndroidVaultEip1559ReplacementExecution.Failed(
+          AndroidVaultCoordinatorFailure.Core(derived.reason),
+        )
+        is AndroidVaultPublicBytesResult.Ready -> derivedAddress = derived.bytes
+      }
+      if (!matchesAddress(derivedAddress!!, request.admission.signer) || operation.cancelled.get()) {
+        return AndroidVaultEip1559ReplacementExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      }
+      rerun = reviewController.review(System.currentTimeMillis()) ?: return AndroidVaultEip1559ReplacementExecution.Failed(
+        AndroidVaultCoordinatorFailure.InvalidOperation,
+      )
+      if (!reviewedFacts.sameAs(rerun!!) || operation.cancelled.get() || !finalValidation()) {
+        return AndroidVaultEip1559ReplacementExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      }
+      if (request.expiresAtMs <= System.currentTimeMillis()) return AndroidVaultEip1559ReplacementExecution.Expired
+
+      digest = directPublicBytes(rerun!!.replacementDigest)
+      val signingCopy = copyPlaintext(plaintext)
+      try {
+        when (val signed = AndroidVaultSecretOperations.signEvmDigest(signingCopy, pathBuffer, digest!!)) {
+          is AndroidVaultPublicBytesResult.Failed -> return AndroidVaultEip1559ReplacementExecution.Failed(
+            AndroidVaultCoordinatorFailure.Core(signed.reason),
+          )
+          is AndroidVaultPublicBytesResult.Ready -> signature = signed.bytes
+        }
+      } finally {
+        wipeRejectedPlaintext(signingCopy)
+      }
+      if (operation.cancelled.get() || !finalValidation()) {
+        return AndroidVaultEip1559ReplacementExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      }
+      val signatureBytes = bytes(signature!!)
+      val finalized = try {
+        reviewController.finalize(System.currentTimeMillis(), signatureBytes)
+      } finally {
+        signatureBytes.fill(0)
+      }
+      when (finalized) {
+        AndroidEip1559ReplacementTerminal.Expired -> AndroidVaultEip1559ReplacementExecution.Expired
+        is AndroidEip1559ReplacementTerminal.Signed -> {
+          if (finalized.broadcastable || !finalized.signer.contentEquals(request.admission.signer) ||
+            !matchesAddress(derivedAddress!!, finalized.signer) || operation.cancelled.get() ||
+            !finalValidation() || request.expiresAtMs <= System.currentTimeMillis()
+          ) {
+            finalized.rawTransaction.fill(0); finalized.hash.fill(0); finalized.signer.fill(0)
+            return if (request.expiresAtMs <= System.currentTimeMillis()) {
+              AndroidVaultEip1559ReplacementExecution.Expired
+            } else {
+              AndroidVaultEip1559ReplacementExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+            }
+          }
+          finalized.hash.fill(0); finalized.signer.fill(0)
+          AndroidVaultEip1559ReplacementExecution.Signed(finalized.rawTransaction)
+        }
+        else -> AndroidVaultEip1559ReplacementExecution.Failed(
+          AndroidVaultCoordinatorFailure.InvalidOperation,
+        )
+      }
+    } finally {
+      wipeRejectedPlaintext(pathBuffer)
+      derivedAddress?.let(::wipeRejectedPlaintext)
+      rerun?.clear()
+      digest?.let(::wipeRejectedPlaintext)
+      signature?.let(::wipeRejectedPlaintext)
     }
   }
 
@@ -1161,7 +1461,14 @@ internal class AndroidVaultCoordinator(private val context: Context) {
   private fun bytes(value: ByteBuffer) = ByteArray(value.remaining()).also { value.duplicate().get(it) }
 
   private fun discardNativeTransferExecution(result: AndroidVaultNativeTransferExecution) {
-    if (result is AndroidVaultNativeTransferExecution.Signed) result.rawTransaction.fill(0)
+    if (result is AndroidVaultNativeTransferExecution.Signed) {
+      result.rawTransaction.fill(0)
+      result.transactionHash.fill(0)
+    }
+  }
+
+  private fun discardEip1559ReplacementExecution(result: AndroidVaultEip1559ReplacementExecution) {
+    if (result is AndroidVaultEip1559ReplacementExecution.Signed) result.rawTransaction.fill(0)
   }
 
   private fun executeContractCallSign(
@@ -1206,7 +1513,10 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         )
         is AndroidContractCallAnalysisResult.Ready -> rerun = analyzed.analysis
       }
-      if (!AndroidContractCallAnalyzer.same(reviewedAnalysis, rerun!!) || operation.cancelled.get() ||
+      if (!AndroidContractCallAnalyzer.same(reviewedAnalysis, rerun!!) ||
+        !AndroidContractCallAnalyzer.validatesFeeEditSource(request, rerun!!) ||
+        AndroidContractCallReviewPolicy.review(request, rerun!!, pendingBackup = false) == null ||
+        operation.cancelled.get() ||
         !finalValidation()
       ) return AndroidVaultContractCallExecution.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
       if (request.evidenceExpiresAtMs <= System.currentTimeMillis()) return AndroidVaultContractCallExecution.Expired
@@ -1280,6 +1590,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     val expectedSigner = request.signer.addressBytes.copyOf()
     val pathBuffer = directPublic(path)
     var derivedAddress: ByteBuffer? = null
+    var rerun: AndroidErc20TransferReviewFacts? = null
     var digest: ByteBuffer? = null
     var signature: ByteBuffer? = null
     return try {
@@ -1293,7 +1604,12 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         !finalValidation()
       ) return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
       if (request.expiresAtMs <= System.currentTimeMillis()) return AndroidVaultErc20TransferResult.Expired
-      digest = ByteBuffer.allocateDirect(EVM_DIGEST_LENGTH).apply { put(reviewedFacts.digest); flip() }
+      rerun = reviewController.revalidate(System.currentTimeMillis())
+        ?: return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      if (operation.cancelled.get() || !finalValidation()) {
+        return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.Cancelled)
+      }
+      digest = ByteBuffer.allocateDirect(EVM_DIGEST_LENGTH).apply { put(rerun!!.digest); flip() }
       val signingCopy = copyPlaintext(plaintext)
       try {
         when (val signed = AndroidVaultSecretOperations.signEvmDigest(signingCopy, pathBuffer, digest!!)) {
@@ -1329,6 +1645,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       derivedAddress?.let(::wipeRejectedPlaintext)
       digest?.let(::wipeRejectedPlaintext)
       signature?.let(::wipeRejectedPlaintext)
+      rerun?.let(reviewController::clearRevalidation)
       expectedSigner.fill(0)
     }
   }
@@ -1581,11 +1898,22 @@ internal class AndroidVaultCoordinator(private val context: Context) {
   }
 
   private sealed interface AndroidVaultNativeTransferExecution {
-    data class Signed(val rawTransaction: ByteArray) : AndroidVaultNativeTransferExecution
+    data class Signed(
+      val rawTransaction: ByteArray,
+      val transactionHash: ByteArray,
+    ) : AndroidVaultNativeTransferExecution
 
     data object Expired : AndroidVaultNativeTransferExecution
 
     data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultNativeTransferExecution
+  }
+
+  private sealed interface AndroidVaultEip1559ReplacementExecution {
+    data class Signed(val rawTransaction: ByteArray) : AndroidVaultEip1559ReplacementExecution
+
+    data object Expired : AndroidVaultEip1559ReplacementExecution
+
+    data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultEip1559ReplacementExecution
   }
 
   private sealed interface AndroidVaultContractCallExecution {

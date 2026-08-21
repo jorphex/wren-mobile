@@ -80,6 +80,121 @@ class AndroidContractCallPolicyTest {
   }
 
   @Test
+  fun `generic and fixed Earn rails isolate chains and exact additional fees`() {
+    val mainnetFixed = request(
+      "reviewEvidence" to (evidence() +
+        ("additionalFee" to mapOf("kind" to "none", "l1Fee" to "0"))),
+    )
+    assertNull(AndroidContractCallRequestParser.parse(mainnetFixed, NOW))
+    assertTrue(AndroidContractCallRequestParser.parseFixedEarn(mainnetFixed, NOW) != null)
+    assertNull(AndroidContractCallRequestParser.parseFixedEarn(request(), NOW))
+    assertNull(AndroidContractCallRequestParser.parseFixedEarn(
+      mainnetFixed + ("reviewEvidence" to
+        ((mainnetFixed["reviewEvidence"] as Map<String, Any?>) + ("feeEdit" to emptyMap<String, Any?>()))),
+      NOW,
+    ))
+
+    val base = fixedRequest(
+      chainId = "eip155:8453",
+      chainName = "Base",
+      transactionChainId = "8453",
+      additionalFee = mapOf(
+        "kind" to "op-stack-l1-fee",
+        "l1Fee" to "123",
+        "oracle" to "0x420000000000000000000000000000000000000F",
+        "unsignedTransaction" to KAT_UNSIGNED,
+      ),
+    )
+    val parsedBase = requireNotNull(AndroidContractCallRequestParser.parseFixedEarn(base, NOW))
+    assertEquals(BigInteger.valueOf(123), parsedBase.additionalFee?.l1Fee)
+    assertNull(AndroidContractCallRequestParser.parse(base, NOW))
+    assertNull(AndroidContractCallRequestParser.parseFixedEarn(
+      fixedRequest("eip155:8453", "Base", "8453", (base["reviewEvidence"] as Map<String, Any?>).let {
+        (it["additionalFee"] as Map<String, Any?>) + ("oracle" to RECIPIENT)
+      }),
+      NOW,
+    ))
+    assertNull(AndroidContractCallRequestParser.parseFixedEarn(
+      fixedRequest("eip155:8453", "Base", "8453", mapOf(
+        "kind" to "op-stack-l1-fee", "l1Fee" to "123",
+        "oracle" to "0x420000000000000000000000000000000000000F",
+        "unsignedTransaction" to "0x02aa",
+      )),
+      NOW,
+    ))
+
+    val katana = fixedRequest(
+      "eip155:747474", "Katana", "747474",
+      mapOf("kind" to "none", "l1Fee" to "0"),
+    )
+    assertTrue(AndroidContractCallRequestParser.parseFixedEarn(katana, NOW) != null)
+    assertNull(AndroidContractCallRequestParser.parse(katana, NOW))
+  }
+
+  @Test
+  fun `fixed Earn L1 fee changes fingerprint maximum cost and balance after`() {
+    val parsed = requireNotNull(AndroidContractCallRequestParser.parseFixedEarn(
+      fixedRequest(
+        "eip155:8453", "Base", "8453",
+        mapOf(
+          "kind" to "op-stack-l1-fee", "l1Fee" to "123",
+          "oracle" to "0x420000000000000000000000000000000000000F",
+          "unsignedTransaction" to KAT_UNSIGNED,
+        ),
+      ),
+      NOW,
+    ))
+    val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(parsed), parsed))
+    val fingerprint = AndroidContractCallFingerprint.compute(parsed, decoded)
+    val mutated = parsed.copy(
+      additionalFee = AndroidContractCallAdditionalFee.OpStack(
+        BigInteger.valueOf(124),
+        "0x420000000000000000000000000000000000000F",
+        KAT_UNSIGNED,
+      ),
+    )
+    assertTrue(fingerprint != AndroidContractCallFingerprint.compute(mutated, decoded))
+    val review = requireNotNull(AndroidContractCallReviewPolicy.review(parsed, decoded, false))
+    assertEquals("0.000169921875000123 ETH", review.maximumTotal)
+    assertEquals("0.999830078124999877 ETH", review.balanceAfter)
+  }
+
+  @Test
+  fun `outer fixed Earn admission binds workflow authority anchor and exact catalog call`() {
+    val amount = BigInteger.valueOf(7)
+    val target = "0x182863131F9a4630fF9E27830d945B1413e347E8"
+    val calldata = "0x6e553f65${word(amount)}${addressWord(ADDRESS)}"
+    val nested = request(
+      "intent" to intent(target = target, data = calldata),
+      "transaction" to transaction(data = calldata, target = target),
+      "reviewEvidence" to (evidence() +
+        ("additionalFee" to mapOf("kind" to "none", "l1Fee" to "0"))),
+    )
+    val exact = earnRequest(nested)
+    val parsed = requireNotNull(AndroidEarnWorkflowRequestParser.parse(exact, NOW))
+    assertEquals("ethereum-yvusds-1", parsed.policy.vaultId)
+    assertEquals(ADDRESS, parsed.authority.accountAddress)
+
+    val workflow = exact["workflow"] as Map<String, Any?>
+    val authority = workflow["authority"] as Map<String, Any?>
+    assertNull(AndroidEarnWorkflowRequestParser.parse(
+      exact + ("workflow" to (workflow + ("authority" to
+        (authority + ("accountAddress" to RECIPIENT))))),
+      NOW,
+    ))
+    assertNull(AndroidEarnWorkflowRequestParser.parse(
+      exact + ("workflow" to (workflow + ("anchor" to
+        mapOf("number" to "101", "hash" to hash('4'))))),
+      NOW,
+    ))
+    assertNull(AndroidEarnWorkflowRequestParser.parse(
+      exact + ("contractCall" to (nested + ("transaction" to
+        transaction(data = "0x1234", target = target)))),
+      NOW,
+    ))
+  }
+
+  @Test
   fun `analysis decoder validates every fixed ABI control and padded calldata`() {
     val parsed = requireNotNull(AndroidContractCallRequestParser.parse(request(), NOW))
     val wire = analysis(parsed)
@@ -217,6 +332,23 @@ class AndroidContractCallPolicyTest {
     "createdAtMs" to NOW,
   ).apply { changes.forEach { this[it.first] = it.second } }
 
+  private fun fixedRequest(
+    chainId: String,
+    chainName: String,
+    transactionChainId: String,
+    additionalFee: Map<String, Any?>,
+  ) = request(
+    "intent" to intent(chainId = chainId),
+    "chain" to mapOf(
+      "id" to chainId,
+      "name" to chainName,
+      "testnet" to false,
+      "currency" to mapOf("symbol" to "ETH", "decimals" to 18),
+    ),
+    "transaction" to transaction(chainId = transactionChainId),
+    "reviewEvidence" to (evidence() + ("additionalFee" to additionalFee)),
+  )
+
   private fun intent(
     chainId: String = "eip155:1",
     value: String = "0",
@@ -253,11 +385,12 @@ class AndroidContractCallPolicyTest {
     chainId: String = "1",
     value: String = "0",
     data: String = "0x1234",
+    target: String = RECIPIENT,
   ) = mapOf(
     "type" to "eip1559",
     "chainId" to chainId,
     "nonce" to "7",
-    "to" to RECIPIENT,
+    "to" to target,
     "value" to value,
     "gasLimit" to "75000",
     "maxFeePerGas" to "2265625000",
@@ -290,6 +423,35 @@ class AndroidContractCallPolicyTest {
   )
 
   private fun hash(character: Char) = "0x${character.toString().repeat(64)}"
+
+  private fun earnRequest(contractCall: Map<String, Any?>) = mapOf(
+    "kind" to "earnWorkflow",
+    "phase" to "earn-workflow-signing-request",
+    "workflow" to mapOf(
+      "workflowId" to "earnwf:${"a".repeat(32)}",
+      "stepIndex" to 0,
+      "stepProfile" to "action",
+      "policyVersion" to 1,
+      "request" to mapOf(
+        "vaultId" to "ethereum-yvusds-1",
+        "variantId" to "direct",
+        "action" to "deposit",
+        "stage" to "single",
+        "amountBaseUnits" to "7",
+      ),
+      "authority" to mapOf(
+        "accountId" to "local:$VAULT_ID:${ADDRESS.lowercase()}",
+        "accountAddress" to ADDRESS,
+        "chainId" to "eip155:1",
+        "rpcConfigFingerprint" to hash('2'),
+      ),
+      "anchor" to mapOf("number" to "100", "hash" to hash('4')),
+    ),
+    "contractCall" to contractCall,
+  )
+
+  private fun addressWord(value: String) = value.substring(2).lowercase().padStart(64, '0')
+  private fun word(value: BigInteger) = value.toString(16).padStart(64, '0')
 
   private companion object {
     const val NOW = 1_700_000_000_000L

@@ -11,6 +11,14 @@ internal object WrenCoreNative {
 
   external fun selfTest(): Boolean
 
+  /** All arguments are exact-capacity direct buffers; Rust wipes both mutable inputs. */
+  external fun importWeb3KeystoreV3(
+    keystoreJson: ByteBuffer,
+    password: ByteBuffer,
+    plaintextOut: ByteBuffer,
+    addressOut: ByteBuffer,
+  ): Int
+
   external fun wipeSecret(secret: ByteBuffer): Int
 
   /** Hashes the exact logical message prefix; both buffers must be direct. */
@@ -30,12 +38,52 @@ internal object WrenCoreNative {
     analysisOut: ByteBuffer,
   ): Long
 
+  /** Dedicated legacy V3 analyzer. Exact input bytes are never routed through V4. */
+  external fun analyzeEip712V3(
+    typedDataJson: ByteBuffer,
+    typedDataJsonLength: Int,
+    activeChainId: ByteBuffer,
+    activeChainIdLength: Int,
+    reviewOut: ByteBuffer,
+    analysisOut: ByteBuffer,
+  ): Long
+
   /** Strictly analyzes an exact logical unsigned type-2 native-transfer prefix. */
   external fun analyzeNativeTransfer(
     unsignedTransaction: ByteBuffer,
     unsignedTransactionLength: Int,
     analysisOut: ByteBuffer,
   ): Int
+
+  /** Dedicated parent/replacement type-2 review; status is never generic signer authority. */
+  external fun analyzeEip1559Replacement(
+    signedParent: ByteBuffer,
+    signedParentLength: Int,
+    replacementUnsigned: ByteBuffer,
+    replacementUnsignedLength: Int,
+    admission: ByteBuffer,
+    kind: Int,
+    candidates: ByteBuffer,
+    candidatesLength: Int,
+    analysisOut: ByteBuffer,
+  ): Int
+
+  /** High 32 bits are status; low 32 bits are the canonical replacement raw length. */
+  external fun finalizeEip1559Replacement(
+    signedParent: ByteBuffer,
+    signedParentLength: Int,
+    replacementUnsigned: ByteBuffer,
+    replacementUnsignedLength: Int,
+    admission: ByteBuffer,
+    kind: Int,
+    candidates: ByteBuffer,
+    candidatesLength: Int,
+    reviewedCommitment: ByteBuffer,
+    signature: ByteBuffer,
+    rawTransactionOut: ByteBuffer,
+    transactionHashOut: ByteBuffer,
+    recoveredSignerOut: ByteBuffer,
+  ): Long
 
   /** Strictly analyzes one type-4 self-revocation template and selected authority. */
   external fun analyzeEip7702Revoke(

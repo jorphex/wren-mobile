@@ -369,7 +369,10 @@ final class IOSWalletCallSignNextController: NSObject, @unchecked Sendable {
     case .opened(.expired): return .expired
     case .opened(.reviewRequired): return .interrupted
     case .opened(.accountMismatch), .opened(.failed): return .failed
-    case .opened(.signed(let raw)): return .signed(raw)
+    case .opened(.signed(let raw, var hash)):
+      hash.resetBytes(in: 0..<hash.count)
+      hash.removeAll(keepingCapacity: false)
+      return .signed(raw)
     }
   }
 

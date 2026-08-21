@@ -22,6 +22,12 @@ internal sealed interface AndroidVaultRecoveryResult {
   data class Failed(val reason: AndroidNativeCoreFailure) : AndroidVaultRecoveryResult
 }
 
+internal sealed interface AndroidWeb3KeystoreImportResult {
+  data class Ready(val plaintext: AndroidVaultPlaintext, val address: ByteBuffer) :
+    AndroidWeb3KeystoreImportResult
+  data class Failed(val reason: AndroidNativeCoreFailure) : AndroidWeb3KeystoreImportResult
+}
+
 /** A one-shot native recovery buffer that wipes its full capacity after consumption. */
 internal class AndroidNativeSecret internal constructor(
   private val bytes: ByteBuffer,
@@ -50,6 +56,37 @@ internal class AndroidNativeSecret internal constructor(
 
 /** Exact-capacity, direct-buffer access to Rust secret operations for native-owned views only. */
 internal object AndroidVaultSecretOperations {
+  fun importWeb3Keystore(
+    keystoreJson: ByteBuffer,
+    password: ByteBuffer,
+  ): AndroidWeb3KeystoreImportResult {
+    val plaintext = ByteBuffer.allocateDirect(PLAINTEXT_LENGTH)
+    val address = ByteBuffer.allocateDirect(EVM_ADDRESS_LENGTH)
+    val status = try {
+      if (
+        !keystoreJson.isMutableDirect(1, MAX_WEB3_KEYSTORE_LENGTH) ||
+        !password.isMutableDirect(1, MAX_WEB3_KEYSTORE_PASSWORD_LENGTH)
+      ) {
+        CORE_INVALID_ARGUMENT
+      } else {
+        WrenCoreNative.importWeb3KeystoreV3(keystoreJson, password, plaintext, address)
+      }
+    } finally {
+      // Rust wipes both inputs on every valid direct-buffer call. These calls cover local
+      // validation/JNI failures as well and never retain a second copy.
+      wipeNativeSecret(keystoreJson)
+      wipeNativeSecret(password)
+    }
+    if (status != CORE_OK) {
+      wipeNativeSecret(plaintext)
+      wipeNativeSecret(address)
+      return AndroidWeb3KeystoreImportResult.Failed(AndroidNativeCoreFailure(status))
+    }
+    plaintext.position(0); plaintext.limit(PLAINTEXT_LENGTH)
+    address.position(0); address.limit(EVM_ADDRESS_LENGTH)
+    return AndroidWeb3KeystoreImportResult.Ready(AndroidVaultPlaintext(plaintext), address)
+  }
+
   fun generatePrivateKey(): AndroidGeneratedPrivateKeyResult {
     val privateKey = ByteBuffer.allocateDirect(PRIVATE_KEY_LENGTH)
     val status = WrenCoreNative.generatePrivateKey(privateKey)
@@ -234,6 +271,8 @@ internal object AndroidVaultSecretOperations {
   private const val MAX_PATH_LENGTH = 128
   private const val MAX_MNEMONIC_LENGTH = 256
   private const val MAX_PERSONAL_SIGN_MESSAGE_LENGTH = 8 * 1024
+  private const val MAX_WEB3_KEYSTORE_LENGTH = 65_536
+  private const val MAX_WEB3_KEYSTORE_PASSWORD_LENGTH = 1_024
 }
 
 private fun ByteBuffer.isMutableDirect(minimum: Int, maximum: Int): Boolean =

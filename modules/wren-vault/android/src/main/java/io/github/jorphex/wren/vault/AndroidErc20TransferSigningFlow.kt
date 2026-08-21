@@ -113,6 +113,9 @@ internal class AndroidErc20TransferSigningFlowController(
   private val preflightReviewFingerprint =
     "0x${request.admission.preflightReviewFingerprint.joinToString("") { "%02x".format(it.toInt() and 0xff) }}"
   private val warnings = buildList {
+    if (request.feeEdit != null) {
+      add("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
+    }
     if (pendingBackup) add("Back up this account before sending funds.")
     for (warning in facts.warnings) add(warningCopy(warning))
   }
@@ -154,6 +157,20 @@ internal class AndroidErc20TransferSigningFlowController(
       addFact(context, "Network", request.chain.name)
       addFact(context, "From", request.signer.address, mono = true)
       addFact(context, "Maximum network fee", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
+      request.feeEdit?.let { proof ->
+        val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
+        addView(text(context, "Fees edited", 18, true))
+        addFact(context, "Original max base fee per gas", "${proof.original.maxFeePerGas.subtract(proof.original.maxPriorityFeePerGas)} wei", mono = true)
+        addFact(context, "New max base fee per gas", "${proof.maxBaseFeePerGas} wei", mono = true)
+        addFact(context, "Original max priority fee per gas", "${proof.original.maxPriorityFeePerGas} wei", mono = true)
+        addFact(context, "New max priority fee per gas", "${proof.edited.maxPriorityFeePerGas} wei", mono = true)
+        addFact(context, "Original max fee per gas", "${proof.original.maxFeePerGas} wei", mono = true)
+        addFact(context, "New max fee per gas", "${proof.edited.maxFeePerGas} wei", mono = true)
+        addFact(context, "Original maximum network fee", "${units(originalNetworkFee, 18)} ${request.chain.currencySymbol}", mono = true)
+        addFact(context, "New maximum network fee", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
+        addFact(context, "Original maximum total", "${units(originalNetworkFee, 18)} ${request.chain.currencySymbol}", mono = true)
+        addFact(context, "New maximum total", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
+      }
       addFact(context, "Token balance after", units(facts.tokenBalanceAfter, facts.tokenDecimals), mono = true)
       addFact(context, "Native balance after maximum fee", "${units(facts.nativeBalanceAfter, 18)} ${request.chain.currencySymbol}", mono = true)
       addFact(
@@ -182,6 +199,12 @@ internal class AndroidErc20TransferSigningFlowController(
   }
 
   fun rejectByUser() = settle("rejected")
+
+  fun cancelForApplication(operationId: String): Boolean {
+    if (operationId != request.operationId || settled.get()) return false
+    settle("interrupted")
+    return true
+  }
 
   fun dismissedUnexpectedly() {
     if (!settled.get()) settle("interrupted")

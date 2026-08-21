@@ -91,6 +91,11 @@ struct IOSErc20TransferReviewRequest: Sendable {
   let recipient: Data
   let amount: IOSUInt256
   let tokenDecimals: Int
+  let transactionNonce: IOSUInt256 = .zero
+  let transactionGasLimit: IOSUInt256 = .zero
+  let transactionMaxFeePerGas: IOSUInt256 = .zero
+  let transactionMaxPriorityFeePerGas: IOSUInt256 = .zero
+  let transactionData: String = "0x"
   let preflightReviewFingerprint: Data
   let configFingerprint: String
   let maximumNativeFee: IOSUInt256
@@ -99,11 +104,13 @@ struct IOSErc20TransferReviewRequest: Sendable {
   let expiresAtMs: Int64
   let provenance: IOSErc20TokenProvenance
   let warnings: Set<IOSErc20TransferWarning>
+  var feeEdit: IOSEip1559FeeEditProof? = nil
 
   mutating func clear() {
     unsigned.resetBytes(in: 0..<unsigned.count); admission.resetBytes(in: 0..<admission.count)
     signer.resetBytes(in: 0..<signer.count); signerRecord.addressBytes.resetBytes(in: 0..<signerRecord.addressBytes.count)
     unsigned.removeAll(); admission.removeAll(); signer.removeAll(); signerRecord.addressBytes.removeAll()
+    feeEdit?.clear()
   }
 }
 
@@ -151,7 +158,8 @@ enum IOSErc20TransferRequestParser {
       unsignedHex.utf8.count >= 4, unsignedHex.utf8.count <= 2_050,
       unsignedHex.utf8.count % 2 == 0, matches(unsignedHex, "^0x02[0-9a-f]+$"),
       let unsigned = decodeHex(unsignedHex),
-      let evidence = record(value["reviewEvidence"], evidenceKeys),
+      let evidence = value["reviewEvidence"] as? [String: Any],
+      Set(evidence.keys) == (evidence.keys.contains("feeEdit") ? evidenceKeys.union(["feeEdit"]) : evidenceKeys),
       let maximumNativeFee = decimal(evidence["maximumNativeFee"], 78),
       let tokenAfter = decimal(evidence["tokenBalanceAfter"], 78),
       let nativeAfter = decimal(evidence["nativeBalanceAfter"], 78),
@@ -167,6 +175,22 @@ enum IOSErc20TransferRequestParser {
       nowMs >= 0, createdAt >= 0, createdAt <= nowMs, expiresAt > createdAt, expiresAt - createdAt <= 60_000,
       let chainId = IOSUInt256(decimal: String(chain.id.dropFirst("eip155:".count)), maximumDigits: 20)
     else { return nil }
+    let feeEdit: IOSEip1559FeeEditProof?
+    if let candidate = evidence["feeEdit"] {
+      guard let parsed = IOSEip1559FeeEditParser.parse(
+        candidate,
+        expected: IOSEip1559FeeEditExpectation(
+          profile: "erc20-transfer-type2-v1", operationId: operationId,
+          chainId: chain.id, configFingerprint: configText,
+          signerId: signer.id, signerAddress: signer.address,
+          nonce: nonce, to: tokenAddress, value: .zero, data: calldata,
+          gasLimit: gas, maxFeePerGas: maximum, maxPriorityFeePerGas: priority,
+          unsignedSerialized: unsignedHex, evidenceExpiresAtMs: expiresAt
+        ),
+        nowMs: nowMs
+      ) else { return nil }
+      feeEdit = parsed
+    } else { feeEdit = nil }
     var admission = Data(); admission.append(signer.addressBytes); admission.append(word(chainId)); admission.append(config)
     admission.append(tokenBytes); admission.append(provenanceFingerprint); admission.append(UInt8(decimals)); admission.append(review)
     guard admission.count == IOSErc20TransferCoreBridge.admissionLength else { return nil }
@@ -174,10 +198,13 @@ enum IOSErc20TransferRequestParser {
       operationId: operationId, signerRecord: signer, chain: chain, unsigned: unsigned,
       admission: admission, signer: signer.addressBytes, chainId: chainId,
       tokenContract: tokenBytes, recipient: recipient, amount: amount, tokenDecimals: Int(decimals),
+      transactionNonce: nonce, transactionGasLimit: gas,
+      transactionMaxFeePerGas: maximum, transactionMaxPriorityFeePerGas: priority,
+      transactionData: calldata,
       preflightReviewFingerprint: review, configFingerprint: configText,
       maximumNativeFee: maximumNativeFee,
       tokenBalanceAfter: tokenAfter, nativeBalanceAfter: nativeAfter, expiresAtMs: expiresAt,
-      provenance: provenance, warnings: warnings
+      provenance: provenance, warnings: warnings, feeEdit: feeEdit
     )
   }
 
@@ -291,7 +318,9 @@ final class IOSErc20TransferReviewController {
       var bytes = IOSErc20TransferCoreBridge.analyze(unsigned: request.unsigned, admission: request.admission)
     else { _ = settle(.invalid); return nil }
     defer { bytes.resetBytes(in: 0..<bytes.count); bytes.removeAll(keepingCapacity: false) }
-    guard let decoded = decode(bytes) else { _ = settle(.invalid); return nil }
+    guard let decoded = decode(bytes, requestValue: request),
+      validatesFeeEditSource(edited: decoded)
+    else { _ = settle(.invalid); return nil }
     facts = decoded; return decoded
   }
 
@@ -334,30 +363,80 @@ final class IOSErc20TransferReviewController {
     data.removeAll(keepingCapacity: false)
   }
 
-  private func decode(_ bytes: Data) -> IOSErc20TransferReviewFacts? {
+  private func validatesFeeEditSource(edited: IOSErc20TransferReviewFacts) -> Bool {
+    guard let proof = request.feeEdit,
+      let sourcePreflight = decodeHex(proof.sourcePreflightFingerprint), sourcePreflight.count == 32,
+      let originalGas = proof.original.gasLimit.exactUInt64,
+      let originalMaximumNativeFee = proof.original.maxFeePerGas.multiplied(by: originalGas)
+    else { return request.feeEdit == nil }
+    var sourceAdmission = request.admission
+    sourceAdmission.replaceSubrange(137..<169, with: sourcePreflight)
+    var source = IOSErc20TransferReviewRequest(
+      operationId: proof.sourceOperationId, signerRecord: request.signerRecord,
+      chain: request.chain, unsigned: proof.original.unsignedBytes,
+      admission: sourceAdmission, signer: request.signer, chainId: request.chainId,
+      tokenContract: request.tokenContract, recipient: request.recipient, amount: request.amount,
+      tokenDecimals: request.tokenDecimals, transactionNonce: proof.original.nonce,
+      transactionGasLimit: proof.original.gasLimit,
+      transactionMaxFeePerGas: proof.original.maxFeePerGas,
+      transactionMaxPriorityFeePerGas: proof.original.maxPriorityFeePerGas,
+      transactionData: proof.original.data, preflightReviewFingerprint: sourcePreflight,
+      configFingerprint: request.configFingerprint, maximumNativeFee: originalMaximumNativeFee,
+      tokenBalanceAfter: request.tokenBalanceAfter, nativeBalanceAfter: request.nativeBalanceAfter,
+      expiresAtMs: proof.expiresAtMs, provenance: request.provenance,
+      warnings: request.warnings, feeEdit: nil
+    )
+    defer { source.clear() }
+    guard var bytes = IOSErc20TransferCoreBridge.analyze(unsigned: source.unsigned, admission: source.admission) else { return false }
+    defer { bytes.resetBytes(in: 0..<bytes.count); bytes.removeAll(keepingCapacity: false) }
+    guard var original = decode(bytes, requestValue: source) else { return false }
+    defer { original.clear() }
+    return original.tokenContract == edited.tokenContract && original.recipient == edited.recipient &&
+      original.amount == edited.amount && original.tokenDecimals == edited.tokenDecimals
+  }
+
+  private func decode(_ bytes: Data, requestValue: IOSErc20TransferReviewRequest) -> IOSErc20TransferReviewFacts? {
     guard bytes.count == IOSErc20TransferCoreBridge.analysisLength, bytes[296] == 1,
       bytes[297..<344].allSatisfy({ $0 == 0 })
     else { return nil }
     let chain = IOSUInt256(bigEndian: bytes.subdata(in: 0..<32)); let priority = IOSUInt256(bigEndian: bytes.subdata(in: 64..<96))
     let maximum = IOSUInt256(bigEndian: bytes.subdata(in: 96..<128)); let gas = IOSUInt256(bigEndian: bytes.subdata(in: 128..<160))
     let token = bytes.subdata(in: 160..<180); let recipient = bytes.subdata(in: 180..<200); let amount = IOSUInt256(bigEndian: bytes.subdata(in: 200..<232))
-    guard request.signer.count == 20, request.admission[0..<20].elementsEqual(request.signer),
-      IOSUInt256(bigEndian: request.admission.subdata(in: 20..<52)) == request.chainId,
-      request.admission[84..<104].elementsEqual(request.tokenContract),
-      chain == request.chainId, priority <= maximum, gas > .zero, token == request.tokenContract,
-      recipient == request.recipient, amount == request.amount, amount > .zero, (0...255).contains(request.tokenDecimals),
-      request.admission[136] == UInt8(request.tokenDecimals), request.preflightReviewFingerprint.count == 32,
-      request.admission[137..<169].elementsEqual(request.preflightReviewFingerprint),
-      let fee = maximum.exactUInt64.flatMap({ gas.multiplied(by: $0) }), fee == request.maximumNativeFee,
-      request.tokenBalanceAfter >= .zero, request.nativeBalanceAfter >= .zero
+    guard requestValue.signer.count == 20, requestValue.admission[0..<20].elementsEqual(requestValue.signer),
+      IOSUInt256(bigEndian: requestValue.admission.subdata(in: 20..<52)) == requestValue.chainId,
+      requestValue.admission[84..<104].elementsEqual(requestValue.tokenContract),
+      chain == requestValue.chainId, priority == requestValue.transactionMaxPriorityFeePerGas,
+      maximum == requestValue.transactionMaxFeePerGas, gas == requestValue.transactionGasLimit,
+      gas > .zero, token == requestValue.tokenContract,
+      recipient == requestValue.recipient, amount == requestValue.amount, amount > .zero,
+      (0...255).contains(requestValue.tokenDecimals),
+      requestValue.admission[136] == UInt8(requestValue.tokenDecimals), requestValue.preflightReviewFingerprint.count == 32,
+      requestValue.admission[137..<169].elementsEqual(requestValue.preflightReviewFingerprint),
+      let fee = maximum.exactUInt64.flatMap({ gas.multiplied(by: $0) }), fee == requestValue.maximumNativeFee,
+      requestValue.tokenBalanceAfter >= .zero, requestValue.nativeBalanceAfter >= .zero
     else { return nil }
-    return IOSErc20TransferReviewFacts(tokenContract: token, recipient: recipient, amount: amount, tokenDecimals: request.tokenDecimals,
-      maximumNativeFee: fee, tokenBalanceAfter: request.tokenBalanceAfter, nativeBalanceAfter: request.nativeBalanceAfter,
-      expiresAtMs: request.expiresAtMs, provenance: request.provenance, warnings: request.warnings,
+    return IOSErc20TransferReviewFacts(tokenContract: token, recipient: recipient, amount: amount, tokenDecimals: requestValue.tokenDecimals,
+      maximumNativeFee: fee, tokenBalanceAfter: requestValue.tokenBalanceAfter, nativeBalanceAfter: requestValue.nativeBalanceAfter,
+      expiresAtMs: requestValue.expiresAtMs, provenance: requestValue.provenance, warnings: requestValue.warnings,
       digest: bytes.subdata(in: 232..<264), commitment: bytes.subdata(in: 264..<296))
   }
 
-  func decodeAnalysisForTest(_ bytes: Data) -> IOSErc20TransferReviewFacts? { decode(bytes) }
+  private func decodeHex(_ value: String) -> Data? {
+    guard value.hasPrefix("0x"), value.utf8.count % 2 == 0 else { return nil }
+    let digits = Array(value.dropFirst(2).utf8); var output = Data(capacity: digits.count / 2)
+    for index in stride(from: 0, to: digits.count, by: 2) {
+      func nibble(_ byte: UInt8) -> UInt8? {
+        if (48...57).contains(byte) { return byte - 48 }
+        if (97...102).contains(byte) { return byte - 87 }
+        return nil
+      }
+      guard let high = nibble(digits[index]), let low = nibble(digits[index + 1]) else { return nil }
+      output.append((high << 4) | low)
+    }
+    return output
+  }
+
+  func decodeAnalysisForTest(_ bytes: Data) -> IOSErc20TransferReviewFacts? { decode(bytes, requestValue: request) }
   func injectReviewedFactsForTest(_ value: IOSErc20TransferReviewFacts) { facts = value }
 }
 
@@ -455,6 +534,17 @@ final class IOSErc20TransferFlowController: NSObject, @unchecked Sendable {
     else { DispatchQueue.main.async { [self] in interruptForSecurity() } }
   }
 
+  @discardableResult
+  func cancelForApplication(operationId: String) -> Bool {
+    let shouldCancel = locked { !delivered && request.operationId == operationId }
+    guard shouldCancel else { return false }
+    let cancel = { [self] in
+      finish(.interrupted(identity: request.operationId), lockCoordinator: false)
+    }
+    if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
+    return true
+  }
+
   private func handle(_ outcome: IOSErc20TransferWorkerOutcome, request: IOSErc20TransferReviewRequest) {
     guard !isDelivered, operationBoundaryIsCurrent(request) else { discard(outcome); interruptForSecurity(); return }
     switch outcome {
@@ -507,11 +597,12 @@ final class IOSErc20TransferFlowController: NSObject, @unchecked Sendable {
     finish(.interrupted(identity: request.operationId))
   }
 
-  private func finish(_ result: IOSErc20TransferFlowTerminal) {
+  private func finish(_ result: IOSErc20TransferFlowTerminal, lockCoordinator: Bool = true) {
     dispatchPrecondition(condition: .onQueue(.main))
     let shouldDeliver = locked { guard !delivered else { return false }; delivered = true; boundaryActive = false; return true }
     guard shouldDeliver else { return }
-    coordinator.lock(); request.clear(); facts.clear()
+    if lockCoordinator { coordinator.lock() }
+    request.clear(); facts.clear()
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     screen?.clearRequestUI()
     if let navigation { navigation.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { self.terminal(result) } }
@@ -561,6 +652,28 @@ private final class IOSErc20TransferViewController: UIViewController {
     add("From", request.signerRecord.address); add("Token contract", hex(request.tokenContract)); add("Send to", hex(request.recipient))
     add("Token amount", IOSNativeTransferReviewPolicy.format(facts.amount, decimals: facts.tokenDecimals, symbol: "token units"))
     add("Maximum native fee", IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))
+    if let proof = request.feeEdit,
+      let originalMaximumNetworkFee = proof.original.gasLimit.exactUInt64.flatMap({ proof.original.maxFeePerGas.multiplied(by: $0) }),
+      let originalMaxBase = proof.original.maxFeePerGas.subtracting(proof.original.maxPriorityFeePerGas)
+    {
+      let heading = UILabel(); heading.font = .preferredFont(forTextStyle: .headline); heading.text = "Fees edited"
+      stack.addArrangedSubview(heading)
+      add("Original max base fee per gas", "\(originalMaxBase.decimal) wei")
+      add("New max base fee per gas", "\(proof.maxBaseFeePerGas.decimal) wei")
+      add("Original max priority fee per gas", "\(proof.original.maxPriorityFeePerGas.decimal) wei")
+      add("New max priority fee per gas", "\(proof.edited.maxPriorityFeePerGas.decimal) wei")
+      add("Original max fee per gas", "\(proof.original.maxFeePerGas.decimal) wei")
+      add("New max fee per gas", "\(proof.edited.maxFeePerGas.decimal) wei")
+      add("Original maximum network fee", IOSNativeTransferReviewPolicy.format(originalMaximumNetworkFee, decimals: 18, symbol: request.chain.currencySymbol))
+      add("New maximum network fee", IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))
+      add("Original maximum total", IOSNativeTransferReviewPolicy.format(originalMaximumNetworkFee, decimals: 18, symbol: request.chain.currencySymbol))
+      add("New maximum total", IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))
+      let acknowledgement = "I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown."
+      let button = UIButton(type: .system); button.contentHorizontalAlignment = .leading
+      button.setTitle("☐ " + acknowledgement, for: .normal); button.setTitle("☑ " + acknowledgement, for: .selected)
+      button.addTarget(self, action: #selector(toggleWarning(_:)), for: .touchUpInside)
+      warningButtons.append(button); stack.addArrangedSubview(button)
+    }
     add("Token balance after", IOSNativeTransferReviewPolicy.format(facts.tokenBalanceAfter, decimals: facts.tokenDecimals, symbol: "token units"))
     add("Native balance after maximum fee", IOSNativeTransferReviewPolicy.format(facts.nativeBalanceAfter, decimals: 18, symbol: request.chain.currencySymbol))
     add("Token source", facts.provenance == .custom ? "Added by you · metadata not verified by Wren" : "Wren reviewed catalog")

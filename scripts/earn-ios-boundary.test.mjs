@@ -54,7 +54,7 @@ describe("iOS dormant Earn signing boundary", () => {
     assert.match(earn, /\(0\.\.\.2\)\.contains\(stepIndex\)/);
     assert.match(
       earn,
-      /IOSContractCallRequestParser\.parse\(nested, nowMs: nowMs\)/,
+      /IOSContractCallRequestParser\.parseFixedEarn\(nested, nowMs: nowMs\)/,
     );
     assert.match(
       earn,
@@ -74,6 +74,10 @@ describe("iOS dormant Earn signing boundary", () => {
       "ethereum-yvusds-1",
       "ethereum-yvweth-1",
       "ethereum-ybold",
+      "base-yvusdc-h",
+      "katana-yvvbusdc",
+      "katana-yvvbeth",
+      "katana-yvvbusdt",
     ]) {
       assert.match(earn, new RegExp(`"${vault}"`));
     }
@@ -81,6 +85,7 @@ describe("iOS dormant Earn signing boundary", () => {
       "approve(address,uint256)",
       "deposit(uint256,address)",
       "withdraw(uint256,address,address)",
+      "redeem(uint256,address,address)",
       "zapIn(uint256,address)",
       "zapOut(uint256,address,uint256)",
       "startCooldown(uint256)",
@@ -106,9 +111,43 @@ describe("iOS dormant Earn signing boundary", () => {
     );
   });
 
+  it("uses a separate additional-fee parser rail and exact scoped cancellation", () => {
+    assert.match(
+      contract,
+      /private enum Rail: Equatable \{ case generic; case fixedEarn \}/,
+    );
+    assert.match(
+      contract,
+      /if rail == \.fixedEarn \{ keys\.insert\("additionalFee"\) \}/,
+    );
+    assert.match(
+      contract,
+      /if rail == \.generic, hasFeeEdit \{ keys\.insert\("feeEdit"\) \}/,
+    );
+    assert.match(contract, /0x420000000000000000000000000000000000000F/);
+    assert.match(contract, /additionalFee\.fingerprintFields/);
+    assert.match(contract, /Maximum network cost \(execution \+ L1 data fee\)/);
+    assert.match(
+      module,
+      /AsyncFunction\("cancelEarnWorkflowSigningFlowAsync"\)/,
+    );
+    assert.match(module, /earnWorkflowOperationId == operationId/);
+    assert.match(module, /cancelForApplication\(operationId: operationId\)/);
+    assert.match(
+      contract,
+      /finish\(\.interrupted\(identity: request\.operationId\), lockCoordinator: false\)/,
+    );
+  });
+
   it("uses a full-screen review with step warnings and current authority checks throughout signing", () => {
     assert.match(earn, /Each Earn step is independent/);
     assert.match(earn, /resets an existing token approval to zero/);
+    assert.match(earn, /This approval is limited to the exact amount shown/);
+    assert.match(
+      earn,
+      /This is a smart-contract interaction\. Wren cannot guarantee execution or the contract outcome\./,
+    );
+    assert.match(earn, /Signing returns only this step's raw transaction/);
     assert.match(earn, /No token amount moves in this call/);
     assert.match(contract, /modalPresentationStyle = \.fullScreen/);
     assert.match(
@@ -126,5 +165,9 @@ describe("iOS dormant Earn signing boundary", () => {
       /sender\.configuration\?\.title = "\\\(checked \? "☑︎" : "☐"\) \\\(detailAcknowledgement\)"/,
     );
     assert.match(contract, /argument: "\\\(approvalLabel\) is available"/);
+    assert.doesNotMatch(
+      contract,
+      /IOSContractCallReviewPresentation\.standard/,
+    );
   });
 });

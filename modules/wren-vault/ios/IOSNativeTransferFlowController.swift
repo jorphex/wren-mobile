@@ -155,6 +155,7 @@ struct IOSNativeTransferRequest: Sendable {
   let recipientCode: String
   let evidenceExpiresAtMs: Int64
   let createdAtMs: Int64
+  var feeEdit: IOSEip1559FeeEditProof? = nil
 
   /// Best-effort hygiene for public, value-semantic Data. Copies may retain
   /// their backing storage; this is not a deterministic secret wipe.
@@ -165,6 +166,7 @@ struct IOSNativeTransferRequest: Sendable {
     signer.addressBytes.removeAll(keepingCapacity: false)
     recipientBytes.removeAll(keepingCapacity: false)
     unsignedTransaction.removeAll(keepingCapacity: false)
+    feeEdit?.clear()
   }
 }
 
@@ -211,7 +213,8 @@ enum IOSNativeTransferRequestParser {
     } else { contact = nil }
     guard let transaction = record(value["transaction"], keys: transactionKeys),
       let fields = parseTransaction(transaction, chain: chain, recipient: recipient),
-      let evidence = record(value["reviewEvidence"], keys: evidenceKeys),
+      let evidence = value["reviewEvidence"] as? [String: Any],
+      Set(evidence.keys) == (evidence.keys.contains("feeEdit") ? evidenceKeys.union(["feeEdit"]) : evidenceKeys),
       let simulation = record(evidence["simulation"], keys: simulationKeys),
       let balance = decimal(evidence["availableBalance"], digits: 78),
       let block = decimal(simulation["blockNumber"], digits: 20), block <= maximumUInt64,
@@ -220,13 +223,31 @@ enum IOSNativeTransferRequestParser {
       exactBool(simulation["succeeded"]) == true,
       let recipientCode = evidence["recipientCode"] as? String,
       ["no-code", "contract", "eip-7702-delegation"].contains(recipientCode),
-      isHash(value["preflightFingerprint"]), isHash(value["configFingerprint"]),
+      let preflightFingerprint = value["preflightFingerprint"] as? String, isHash(preflightFingerprint),
+      let configFingerprint = value["configFingerprint"] as? String, isHash(configFingerprint),
       let createdAt = safeInteger(value["createdAtMs"]),
       let expiresAt = safeInteger(value["evidenceExpiresAtMs"]),
       nowMs >= 0, createdAt >= 0, createdAt <= nowMs,
       expiresAt > createdAt,
       expiresAt - createdAt <= maximumEvidenceTTL
     else { return nil }
+    let feeEdit: IOSEip1559FeeEditProof?
+    if let candidate = evidence["feeEdit"] {
+      guard let parsed = IOSEip1559FeeEditParser.parse(
+        candidate,
+        expected: IOSEip1559FeeEditExpectation(
+          profile: "native-transfer-type2-v1", operationId: operationId,
+          chainId: chain.id, configFingerprint: configFingerprint,
+          signerId: signer.id, signerAddress: signer.address,
+          nonce: fields.nonce, to: recipient, value: fields.value, data: "0x",
+          gasLimit: fields.gasLimit, maxFeePerGas: fields.maximumFee,
+          maxPriorityFeePerGas: fields.priorityFee, unsignedSerialized: fields.hex,
+          evidenceExpiresAtMs: expiresAt
+        ),
+        nowMs: nowMs
+      ) else { return nil }
+      feeEdit = parsed
+    } else { feeEdit = nil }
     return IOSNativeTransferRequest(
       operationId: operationId, signer: signer, chain: chain,
       recipientAddress: recipient, recipientBytes: recipientBytes, contact: contact,
@@ -236,7 +257,7 @@ enum IOSNativeTransferRequestParser {
       unsignedTransactionHex: fields.hex, unsignedTransaction: fields.bytes,
       availableBalance: balance, simulationBlockNumber: block,
       simulationGasUsed: gasUsed, recipientCode: recipientCode,
-      evidenceExpiresAtMs: expiresAt, createdAtMs: createdAt
+      evidenceExpiresAtMs: expiresAt, createdAtMs: createdAt, feeEdit: feeEdit
     )
   }
 
@@ -556,11 +577,41 @@ enum IOSNativeTransferAnalyzer {
                                      result.nativeTransferUInt8BaseAddress, result.count)
       }
     }
-    guard status == 0, let analysis = decode(output, request: request) else {
+    guard status == 0, let analysis = decode(output, request: request),
+      validatesFeeEditSource(request: request, edited: analysis)
+    else {
       output.resetBytes(in: 0..<output.count)
       return nil
     }
     return analysis
+  }
+
+  private static func validatesFeeEditSource(
+    request: IOSNativeTransferRequest,
+    edited: IOSNativeTransferAnalysis
+  ) -> Bool {
+    guard let proof = request.feeEdit else { return true }
+    var source = IOSNativeTransferRequest(
+      operationId: proof.sourceOperationId, signer: request.signer, chain: request.chain,
+      recipientAddress: request.recipientAddress, recipientBytes: request.recipientBytes,
+      contact: request.contact, transactionChainId: proof.original.chainId == "eip155:1"
+        ? IOSUInt256(limbs: [1, 0, 0, 0]) : IOSUInt256(limbs: [11_155_111, 0, 0, 0]),
+      nonce: proof.original.nonce, value: proof.original.value,
+      gasLimit: proof.original.gasLimit, maxFeePerGas: proof.original.maxFeePerGas,
+      maxPriorityFeePerGas: proof.original.maxPriorityFeePerGas,
+      unsignedTransactionHex: proof.original.unsignedSerialized,
+      unsignedTransaction: proof.original.unsignedBytes,
+      availableBalance: request.availableBalance,
+      simulationBlockNumber: request.simulationBlockNumber,
+      simulationGasUsed: request.simulationGasUsed, recipientCode: request.recipientCode,
+      evidenceExpiresAtMs: proof.expiresAtMs, createdAtMs: proof.observedAtMs, feeEdit: nil
+    )
+    defer { source.clearBuffers() }
+    guard var original = analyze(source) else { return false }
+    defer { original.clearBuffers() }
+    return original.chainId == edited.chainId && original.nonce == edited.nonce &&
+      original.gasLimit == edited.gasLimit && original.value == edited.value &&
+      original.destination == edited.destination
   }
 
   static func decode(_ bytes: Data, request: IOSNativeTransferRequest) -> IOSNativeTransferAnalysis? {
@@ -590,6 +641,20 @@ struct IOSNativeTransferReview: Equatable {
   let maximumTotal: String
   let balanceAfter: String
   let warnings: [String]
+  let feeEdit: IOSNativeTransferFeeEditReview? = nil
+}
+
+struct IOSNativeTransferFeeEditReview: Equatable {
+  let originalMaxBaseFeePerGas: String
+  let newMaxBaseFeePerGas: String
+  let originalMaxPriorityFeePerGas: String
+  let newMaxPriorityFeePerGas: String
+  let originalMaxFeePerGas: String
+  let newMaxFeePerGas: String
+  let originalMaximumNetworkFee: String
+  let newMaximumNetworkFee: String
+  let originalMaximumTotal: String
+  let newMaximumTotal: String
 }
 
 struct IOSNativeTransferApprovalRequirements {
@@ -606,6 +671,26 @@ enum IOSNativeTransferReviewPolicy {
       let balanceAfter = request.availableBalance.subtracting(maximumTotal),
       request.simulationGasUsed <= analysis.gasLimit
     else { return nil }
+    let feeEditReview: IOSNativeTransferFeeEditReview?
+    if let proof = request.feeEdit {
+      guard let originalGas = proof.original.gasLimit.exactUInt64,
+        let originalMaximumNetworkFee = proof.original.maxFeePerGas.multiplied(by: originalGas),
+        let originalMaximumTotal = proof.original.value.adding(originalMaximumNetworkFee),
+        let originalMaxBase = proof.original.maxFeePerGas.subtracting(proof.original.maxPriorityFeePerGas)
+      else { return nil }
+      feeEditReview = IOSNativeTransferFeeEditReview(
+        originalMaxBaseFeePerGas: originalMaxBase.decimal,
+        newMaxBaseFeePerGas: proof.maxBaseFeePerGas.decimal,
+        originalMaxPriorityFeePerGas: proof.original.maxPriorityFeePerGas.decimal,
+        newMaxPriorityFeePerGas: proof.edited.maxPriorityFeePerGas.decimal,
+        originalMaxFeePerGas: proof.original.maxFeePerGas.decimal,
+        newMaxFeePerGas: proof.edited.maxFeePerGas.decimal,
+        originalMaximumNetworkFee: format(originalMaximumNetworkFee, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
+        newMaximumNetworkFee: format(maximumFee, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
+        originalMaximumTotal: format(originalMaximumTotal, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
+        newMaximumTotal: format(maximumTotal, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol)
+      )
+    } else { feeEditReview = nil }
     var warnings = [String]()
     if request.signer.addressBytes == request.recipientBytes { warnings.append("You are sending to this same account.") }
     if request.chain.testnet { warnings.append("This transfer is on a test network.") }
@@ -613,12 +698,15 @@ enum IOSNativeTransferReviewPolicy {
     if request.recipientCode == "contract" { warnings.append("The recipient contains contract code.") }
     if request.recipientCode == "eip-7702-delegation" { warnings.append("The recipient uses an EIP-7702 delegation marker.") }
     if pendingBackup { warnings.append("This wallet backup has not been verified.") }
+    if feeEditReview != nil {
+      warnings.append("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
+    }
     return IOSNativeTransferReview(
       amount: format(analysis.value, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
       maximumFee: format(maximumFee, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
       maximumTotal: format(maximumTotal, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
       balanceAfter: format(balanceAfter, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
-      warnings: warnings
+      warnings: warnings, feeEdit: feeEditReview
     )
   }
 
@@ -820,6 +908,17 @@ final class IOSNativeTransferFlowController: NSObject, @unchecked Sendable {
     else { DispatchQueue.main.async { [self] in interruptForSecurity() } }
   }
 
+  @discardableResult
+  func cancelForApplication(operationId: String) -> Bool {
+    let shouldCancel = withLock { !terminalDelivered && request.operationId == operationId }
+    guard shouldCancel else { return false }
+    let cancel = { [self] in
+      finish(.interrupted(identity: request.operationId), lockCoordinator: false)
+    }
+    if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
+    return true
+  }
+
   private func securityBoundaryIsCurrent() -> Bool {
     withLock { securityBoundaryActive && !terminalDelivered }
   }
@@ -854,7 +953,7 @@ final class IOSNativeTransferFlowController: NSObject, @unchecked Sendable {
     coordinator.lock(); finish(.interrupted(identity: request.operationId))
   }
 
-  private func finish(_ result: IOSNativeTransferTerminal) {
+  private func finish(_ result: IOSNativeTransferTerminal, lockCoordinator: Bool = true) {
     dispatchPrecondition(condition: .onQueue(.main))
     let deliver = withLock { () -> Bool in
       guard !terminalDelivered else { return false }
@@ -862,7 +961,8 @@ final class IOSNativeTransferFlowController: NSObject, @unchecked Sendable {
       return true
     }
     guard deliver else { return }
-    coordinator.lock(); clearBuffers()
+    if lockCoordinator { coordinator.lock() }
+    clearBuffers()
     DispatchQueue.main.async { [self] in
       observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
       screen?.clearRequestUI()
@@ -885,7 +985,10 @@ final class IOSNativeTransferFlowController: NSObject, @unchecked Sendable {
     case .opened(.expired): return .expired
     case .opened(.reviewRequired): return .interrupted
     case .opened(.accountMismatch), .opened(.failed): return .failed
-    case .opened(.signed(let raw)): return .signed(raw)
+    case .opened(.signed(let raw, var hash)):
+      hash.resetBytes(in: 0..<hash.count)
+      hash.removeAll(keepingCapacity: false)
+      return .signed(raw)
     }
   }
   private func discardLate(_ outcome: IOSNativeTransferWorkerOutcome) {
@@ -943,12 +1046,25 @@ private final class IOSNativeTransferViewController: UIViewController {
     addField("Maximum fee", review.maximumFee)
     addField("Maximum total", review.maximumTotal)
     addField("Balance after", review.balanceAfter)
+    if let fee = review.feeEdit {
+      addHeading("Fees edited", style: .headline)
+      addField("Original max base fee per gas", "\(fee.originalMaxBaseFeePerGas) wei", mono: true)
+      addField("New max base fee per gas", "\(fee.newMaxBaseFeePerGas) wei", mono: true)
+      addField("Original max priority fee per gas", "\(fee.originalMaxPriorityFeePerGas) wei", mono: true)
+      addField("New max priority fee per gas", "\(fee.newMaxPriorityFeePerGas) wei", mono: true)
+      addField("Original max fee per gas", "\(fee.originalMaxFeePerGas) wei", mono: true)
+      addField("New max fee per gas", "\(fee.newMaxFeePerGas) wei", mono: true)
+      addField("Original maximum network fee", fee.originalMaximumNetworkFee, mono: true)
+      addField("New maximum network fee", fee.newMaximumNetworkFee, mono: true)
+      addField("Original maximum total", fee.originalMaximumTotal, mono: true)
+      addField("New maximum total", fee.newMaximumTotal, mono: true)
+    }
     let detailsButton = makeButton("Transaction details", filled: false)
     detailsButton.contentHorizontalAlignment = .leading
     detailsButton.accessibilityHint = "Shows nonce and fee parameters"
     detailsButton.addTarget(self, action: #selector(showDetails), for: .touchUpInside)
     stack.addArrangedSubview(detailsButton); self.detailsButton = detailsButton
-    let details = makeLabel("Network \(request.chain.name) · \(request.chain.id)\nValue (base units) \(request.value.decimal)\nNonce \(request.nonce.decimal)\nGas limit \(request.gasLimit.decimal)\nMax priority fee \(request.maxPriorityFeePerGas.decimal)\nMax fee per gas \(request.maxFeePerGas.decimal)", mono: true)
+    let details = makeLabel("Network \(request.chain.name) · \(request.chain.id)\nValue (base units) \(request.value.decimal)\nNonce \(request.nonce.decimal)\nGas limit \(request.gasLimit.decimal)\nMax priority fee \(request.maxPriorityFeePerGas.decimal) wei\nMax fee per gas \(request.maxFeePerGas.decimal) wei", mono: true)
     details.backgroundColor = UIColor(red: 7.0 / 255.0, green: 10.0 / 255.0, blue: 8.0 / 255.0, alpha: 1); details.layer.cornerRadius = 0
     details.isAccessibilityElement = true; details.isHidden = true
     stack.addArrangedSubview(details); detailsLabel = details

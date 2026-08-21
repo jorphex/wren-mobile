@@ -48,6 +48,11 @@ internal data class AndroidErc20TransferReviewRequest(
   val admission: AndroidErc20TransferAdmission,
   val recipient: ByteArray,
   val amount: BigInteger,
+  val transactionNonce: BigInteger,
+  val transactionGasLimit: BigInteger,
+  val transactionMaxFeePerGas: BigInteger,
+  val transactionMaxPriorityFeePerGas: BigInteger,
+  val transactionData: String,
   val preflightReviewFingerprint: ByteArray,
   val maximumNativeFee: BigInteger,
   val tokenBalanceAfter: BigInteger,
@@ -55,6 +60,7 @@ internal data class AndroidErc20TransferReviewRequest(
   val expiresAtMs: Long,
   val provenance: AndroidErc20TokenProvenance,
   val warnings: Set<AndroidErc20TransferWarning>,
+  val feeEdit: AndroidEip1559FeeEditProof?,
 ) {
   fun admittedSigner(): AndroidAdmittedSigner = AndroidAdmittedSigner(
     signer.vaultId,
@@ -77,6 +83,7 @@ internal data class AndroidErc20TransferReviewRequest(
     admission.tokenContract.fill(0)
     admission.erc20TokenIdentityFingerprint.fill(0)
     admission.preflightReviewFingerprint.fill(0)
+    feeEdit?.clear()
   }
 }
 
@@ -119,7 +126,14 @@ internal object AndroidErc20TransferRequestParser {
         it.startsWith("0x02") && it.substring(2).all { character -> character in '0'..'9' || character in 'a'..'f' }
     } ?: return null
     val unsigned = decodeHex(unsignedHex) ?: return null
-    val evidence = record(value["reviewEvidence"], EVIDENCE_KEYS) ?: return null
+    val evidenceRaw = value["reviewEvidence"] as? Map<*, *> ?: return null
+    if (evidenceRaw.keys.any { it !is String }) return null
+    @Suppress("UNCHECKED_CAST") val evidenceCandidate = evidenceRaw as Map<String, Any?>
+    val hasFeeEdit = evidenceCandidate.containsKey("feeEdit")
+    val evidence = record(
+      evidenceCandidate,
+      if (hasFeeEdit) EVIDENCE_WITH_FEE_EDIT_KEYS else EVIDENCE_KEYS,
+    ) ?: return null
     val maximumNativeFee = decimal(evidence["maximumNativeFee"], 78) ?: return null
     val tokenAfter = decimal(evidence["tokenBalanceAfter"], 78) ?: return null
     val nativeAfter = decimal(evidence["nativeBalanceAfter"], 78) ?: return null
@@ -144,15 +158,24 @@ internal object AndroidErc20TransferRequestParser {
       if (provenance == AndroidErc20TokenProvenance.CUSTOM) add(AndroidErc20TransferWarning.CUSTOM_TOKEN)
     }
     if (warnings.toList() != expectedWarnings) return null
-    val configFingerprint = (value["configFingerprint"] as? String)
-      ?.takeIf(HASH::matches)?.let(::decodeHex) ?: return null
-    val reviewFingerprint = (value["preflightReviewFingerprint"] as? String)
-      ?.takeIf(HASH::matches)?.let(::decodeHex) ?: return null
+    val configFingerprintHex = (value["configFingerprint"] as? String)?.takeIf(HASH::matches) ?: return null
+    val configFingerprint = decodeHex(configFingerprintHex) ?: return null
+    val reviewFingerprintHex = (value["preflightReviewFingerprint"] as? String)?.takeIf(HASH::matches) ?: return null
+    val reviewFingerprint = decodeHex(reviewFingerprintHex) ?: return null
     val createdAt = safeLong(value["createdAtMs"] as? Number) ?: return null
     val expiresAt = safeLong(value["evidenceExpiresAtMs"] as? Number) ?: return null
     if (nowMs < 0 || createdAt < 0 || createdAt > nowMs || expiresAt <= createdAt ||
       expiresAt - createdAt > MAX_EVIDENCE_TTL_MILLIS
     ) return null
+    val feeEdit = if (hasFeeEdit) AndroidEip1559FeeEditParser.parse(
+      evidence["feeEdit"],
+      AndroidEip1559FeeEditExpectation(
+        "erc20-transfer-type2-v1", operationId, chain.id, configFingerprintHex,
+        signer.id, signer.address, nonce, tokenAddress, BigInteger.ZERO, calldata,
+        gasLimit, maximum, priority, unsignedHex, expiresAt,
+      ),
+      nowMs,
+    ) ?: return null else null
     val admission = AndroidErc20TransferAdmission(
       signer.addressBytes.copyOf(),
       BigInteger(chain.id.substringAfter(':')),
@@ -163,8 +186,9 @@ internal object AndroidErc20TransferRequestParser {
       reviewFingerprint.copyOf(),
     )
     return AndroidErc20TransferReviewRequest(
-      operationId, signer, chain, unsigned, admission, recipient, amount, reviewFingerprint,
-      maximumNativeFee, tokenAfter, nativeAfter, expiresAt, provenance, warnings,
+      operationId, signer, chain, unsigned, admission, recipient, amount, nonce, gasLimit,
+      maximum, priority, calldata, reviewFingerprint, maximumNativeFee, tokenAfter, nativeAfter,
+      expiresAt, provenance, warnings, feeEdit,
     )
   }
 
@@ -249,6 +273,7 @@ internal object AndroidErc20TransferRequestParser {
   private val TRANSFER_KEYS = setOf("recipient", "amount")
   private val TRANSACTION_KEYS = setOf("chainId", "nonce", "to", "value", "data", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "unsignedSerialized")
   private val EVIDENCE_KEYS = setOf("maximumNativeFee", "tokenBalanceAfter", "nativeBalanceAfter", "provenance", "warnings")
+  private val EVIDENCE_WITH_FEE_EDIT_KEYS = EVIDENCE_KEYS + "feeEdit"
   private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
   private val VAULT_ID = Regex("[0-9a-f]{32}")
   private val HASH = Regex("0x[0-9a-f]{64}")
@@ -261,6 +286,8 @@ internal object AndroidErc20TransferRequestParser {
 }
 
 internal data class AndroidErc20TransferReviewFacts(
+  val nonce: BigInteger, val gasLimit: BigInteger, val maxFeePerGas: BigInteger,
+  val maxPriorityFeePerGas: BigInteger,
   val tokenContract: ByteArray, val recipient: ByteArray, val amount: BigInteger,
   val tokenDecimals: Int, val maximumNativeFee: BigInteger, val tokenBalanceAfter: BigInteger,
   val nativeBalanceAfter: BigInteger, val expiresAtMs: Long, val provenance: AndroidErc20TokenProvenance,
@@ -298,15 +325,38 @@ internal class AndroidErc20TransferReviewController(
     if (terminal != null) return null
     if (nowMs >= request.expiresAtMs) { settle(AndroidErc20TransferTerminal.Expired); return null }
     if (!admissionIsCurrent()) { settle(AndroidErc20TransferTerminal.Interrupted); return null }
-    val encodedAdmission = request.admission.encode() ?: run { settle(AndroidErc20TransferTerminal.Invalid); return null }
-    val transaction = direct(request.unsignedTransaction); val admission = direct(encodedAdmission); val output = ByteBuffer.allocateDirect(344)
-    return try {
-      val status = WrenCoreNative.analyzeErc20Transfer(transaction, request.unsignedTransaction.size, admission, output)
-      if (status != 0) { settle(AndroidErc20TransferTerminal.Invalid); null } else decode(outputBytes(output, 344))?.also { decoded -> facts = decoded } ?: run { settle(AndroidErc20TransferTerminal.Invalid); null }
-    } finally { encodedAdmission.fill(0); wipe(transaction); wipe(admission); wipe(output) }
+    val decoded = analyze(
+      request.unsignedTransaction, request.admission, request.transactionNonce,
+      request.transactionGasLimit, request.transactionMaxFeePerGas,
+      request.transactionMaxPriorityFeePerGas, request.maximumNativeFee,
+    )
+      ?: run { settle(AndroidErc20TransferTerminal.Invalid); return null }
+    if (!validatesFeeEditSource(decoded)) {
+      clearFacts(decoded)
+      settle(AndroidErc20TransferTerminal.Invalid)
+      return null
+    }
+    facts = decoded
+    return decoded
   }
 
   fun acknowledge(warning: AndroidErc20TransferWarning) { if (warning in request.warnings) acknowledgements += warning }
+
+  /** Fresh post-auth core pass; the retained review commitment cannot substitute for it. */
+  fun revalidate(nowMs: Long): AndroidErc20TransferReviewFacts? {
+    val reviewed = facts ?: return null
+    if (terminal != null || nowMs >= request.expiresAtMs || !admissionIsCurrent()) return null
+    val rerun = analyze(
+      request.unsignedTransaction, request.admission, request.transactionNonce,
+      request.transactionGasLimit, request.transactionMaxFeePerGas,
+      request.transactionMaxPriorityFeePerGas, request.maximumNativeFee,
+    ) ?: return null
+    if (!validatesFeeEditSource(rerun) || !sameFacts(reviewed, rerun)) {
+      clearFacts(rerun)
+      return null
+    }
+    return rerun
+  }
   fun beginAuthorization(nowMs: Long): AndroidErc20TransferTerminal? = ready(nowMs)
   /** Biometric cancellation restores the existing reviewed state; it never signs or clears it. */
   fun authenticationCancelled(nowMs: Long): AndroidErc20TransferTerminal? = ready(nowMs)
@@ -353,23 +403,127 @@ internal class AndroidErc20TransferReviewController(
     request.clear()
   }
 
-  private fun decode(bytes: ByteArray): AndroidErc20TransferReviewFacts? {
+  private fun analyze(
+    unsignedTransaction: ByteArray,
+    admissionValue: AndroidErc20TransferAdmission,
+    expectedNonce: BigInteger,
+    expectedGasLimit: BigInteger,
+    expectedMaxFeePerGas: BigInteger,
+    expectedMaxPriorityFeePerGas: BigInteger,
+    maximumNativeFee: BigInteger,
+  ): AndroidErc20TransferReviewFacts? {
+    val encodedAdmission = admissionValue.encode() ?: return null
+    val transaction = direct(unsignedTransaction)
+    val admission = direct(encodedAdmission)
+    val output = ByteBuffer.allocateDirect(344)
+    return try {
+      val status = WrenCoreNative.analyzeErc20Transfer(
+        transaction, unsignedTransaction.size, admission, output,
+      )
+      if (status != 0) null else decode(
+        outputBytes(output, 344), admissionValue, expectedNonce, expectedGasLimit,
+        expectedMaxFeePerGas, expectedMaxPriorityFeePerGas, maximumNativeFee,
+      )
+    } finally {
+      encodedAdmission.fill(0); wipe(transaction); wipe(admission); wipe(output)
+    }
+  }
+
+  private fun validatesFeeEditSource(edited: AndroidErc20TransferReviewFacts): Boolean {
+    val proof = request.feeEdit ?: return true
+    val sourceFingerprint = decodeHash(proof.sourcePreflightFingerprint) ?: return false
+    val sourceAdmission = request.admission.copy(
+      signer = request.admission.signer.copyOf(),
+      configFingerprint = request.admission.configFingerprint.copyOf(),
+      tokenContract = request.admission.tokenContract.copyOf(),
+      erc20TokenIdentityFingerprint = request.admission.erc20TokenIdentityFingerprint.copyOf(),
+      preflightReviewFingerprint = sourceFingerprint,
+    )
+    val originalMaximum = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
+    val original = analyze(
+      proof.original.unsignedBytes, sourceAdmission, proof.original.nonce,
+      proof.original.gasLimit, proof.original.maxFeePerGas,
+      proof.original.maxPriorityFeePerGas, originalMaximum,
+    )
+    val valid = original != null &&
+      original.tokenContract.contentEquals(edited.tokenContract) &&
+      original.recipient.contentEquals(edited.recipient) && original.amount == edited.amount &&
+      original.tokenDecimals == edited.tokenDecimals &&
+      proof.original.gasLimit == request.transactionGasLimit &&
+      proof.original.nonce == request.transactionNonce &&
+      proof.original.data == request.transactionData
+    original?.let(::clearFacts)
+    sourceAdmission.signer.fill(0); sourceAdmission.configFingerprint.fill(0)
+    sourceAdmission.tokenContract.fill(0); sourceAdmission.erc20TokenIdentityFingerprint.fill(0)
+    sourceAdmission.preflightReviewFingerprint.fill(0)
+    return valid
+  }
+
+  private fun decode(
+    bytes: ByteArray,
+    admissionValue: AndroidErc20TransferAdmission,
+    expectedNonce: BigInteger,
+    expectedGasLimit: BigInteger,
+    expectedMaxFeePerGas: BigInteger,
+    expectedMaxPriorityFeePerGas: BigInteger,
+    maximumNativeFee: BigInteger,
+  ): AndroidErc20TransferReviewFacts? {
     if (bytes.size != 344 || bytes[296].toInt() != 1 || bytes.copyOfRange(297, 344).any { it != 0.toByte() }) return null
-    val chain = word(bytes, 0); val priority = word(bytes, 64); val maximum = word(bytes, 96); val gas = word(bytes, 128)
+    val chain = word(bytes, 0); val nonce = word(bytes, 32); val priority = word(bytes, 64)
+    val maximum = word(bytes, 96); val gas = word(bytes, 128)
     val token = bytes.copyOfRange(160, 180); val recipient = bytes.copyOfRange(180, 200); val amount = word(bytes, 200)
     val commitment = bytes.copyOfRange(264, 296)
-    if (chain != request.admission.chainId || priority > maximum || gas.signum() <= 0 || !token.contentEquals(request.admission.tokenContract) ||
+    if (chain != admissionValue.chainId || nonce != expectedNonce || priority != expectedMaxPriorityFeePerGas ||
+      maximum != expectedMaxFeePerGas || gas != expectedGasLimit || priority > maximum || gas.signum() <= 0 ||
+      !token.contentEquals(admissionValue.tokenContract) ||
       !recipient.contentEquals(request.recipient) || amount != request.amount || amount.signum() <= 0 || request.admission.tokenDecimals !in 0..255 ||
-      !request.preflightReviewFingerprint.contentEquals(request.admission.preflightReviewFingerprint) ||
-      gas.multiply(maximum) != request.maximumNativeFee || request.maximumNativeFee.signum() < 0 ||
+      gas.multiply(maximum) != maximumNativeFee || maximumNativeFee.signum() < 0 ||
       request.tokenBalanceAfter.signum() < 0 || request.nativeBalanceAfter.signum() < 0 || commitment.all { it == 0.toByte() }
     ) return null
-    return AndroidErc20TransferReviewFacts(token, recipient, amount, request.admission.tokenDecimals, request.maximumNativeFee,
+    return AndroidErc20TransferReviewFacts(nonce, gas, maximum, priority, token, recipient, amount, admissionValue.tokenDecimals, maximumNativeFee,
       request.tokenBalanceAfter, request.nativeBalanceAfter, request.expiresAtMs, request.provenance, request.warnings,
       bytes.copyOfRange(232, 264), commitment)
   }
 
-  internal fun decodeAnalysisForTest(bytes: ByteArray): AndroidErc20TransferReviewFacts? = decode(bytes)
+  private fun clearFacts(value: AndroidErc20TransferReviewFacts) {
+    value.tokenContract.fill(0); value.recipient.fill(0); value.digest.fill(0)
+    value.reviewCommitment.fill(0)
+  }
+
+  fun clearRevalidation(value: AndroidErc20TransferReviewFacts) = clearFacts(value)
+
+  private fun sameFacts(
+    first: AndroidErc20TransferReviewFacts,
+    second: AndroidErc20TransferReviewFacts,
+  ): Boolean = first.nonce == second.nonce && first.gasLimit == second.gasLimit &&
+    first.maxFeePerGas == second.maxFeePerGas &&
+    first.maxPriorityFeePerGas == second.maxPriorityFeePerGas &&
+    first.tokenContract.contentEquals(second.tokenContract) &&
+    first.recipient.contentEquals(second.recipient) && first.amount == second.amount &&
+    first.tokenDecimals == second.tokenDecimals && first.maximumNativeFee == second.maximumNativeFee &&
+    first.digest.contentEquals(second.digest) &&
+    first.reviewCommitment.contentEquals(second.reviewCommitment)
+
+  private fun decodeHash(value: String): ByteArray? {
+    if (!Regex("0x[0-9a-f]{64}").matches(value)) return null
+    return ByteArray(32).also { output ->
+      for (index in output.indices) {
+        val high = value[index * 2 + 2].digitToIntOrNull(16) ?: return null
+        val low = value[index * 2 + 3].digitToIntOrNull(16) ?: return null
+        output[index] = ((high shl 4) or low).toByte()
+      }
+    }
+  }
+
+  internal fun decodeAnalysisForTest(bytes: ByteArray): AndroidErc20TransferReviewFacts? = decode(
+    bytes,
+    request.admission,
+    request.transactionNonce,
+    request.transactionGasLimit,
+    request.transactionMaxFeePerGas,
+    request.transactionMaxPriorityFeePerGas,
+    request.maximumNativeFee,
+  )
   internal fun injectReviewedFactsForTest(value: AndroidErc20TransferReviewFacts) { facts = value }
 }
 

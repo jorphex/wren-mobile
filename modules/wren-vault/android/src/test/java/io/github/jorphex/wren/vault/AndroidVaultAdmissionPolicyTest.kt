@@ -54,6 +54,9 @@ class AndroidVaultAdmissionPolicyTest {
     invalid(snapshot(listOf(child), operational = emptyList()))
     invalid(snapshot(listOf(child), deleting = listOf(VAULT_ID)))
     invalid(snapshot(listOf(child), preserved = emptyList()))
+    invalid(snapshot(listOf(child), occupied = emptyList()))
+    invalid(snapshot(listOf(child), occupied = listOf("0x${"22".repeat(20)}", child["address"] as String)))
+    invalid(snapshot(listOf(child), occupied = listOf((child["address"] as String).uppercase())))
     invalid(snapshot(listOf(child)).withManaged(listOf(managed(VAULT_ID, "seed", false, listOf(child)) + ("extra" to true))))
     invalid(snapshot(listOf(child)).withManaged(listOf(
       managed(VAULT_ID, "seed", false, listOf(child + ("address" to "0x${"22".repeat(20)}"))),
@@ -82,6 +85,7 @@ class AndroidVaultAdmissionPolicyTest {
     accountType: String = "seed",
     managedChildren: List<Map<String, Any?>> = children,
     operational: List<Map<String, Any?>> = children.filter { it["vaultId"] !in deleting },
+    occupied: List<String> = managedChildren.map { it["address"] as String }.distinct().sorted(),
   ): Map<String, Any?> = mapOf(
     "managedVaults" to preserved.map { vaultId ->
       val vaultChildren = managedChildren.filter { it["vaultId"] == vaultId }
@@ -96,6 +100,7 @@ class AndroidVaultAdmissionPolicyTest {
     "selectedSigner" to selected,
     "preservedVaultIds" to preserved,
     "deletingVaultIds" to deleting,
+    "occupiedAddresses" to occupied,
     "selectedChainAuthority" to mapOf(
       "chainId" to "eip155:1",
       "configFingerprint" to "0x${"12".repeat(32)}",

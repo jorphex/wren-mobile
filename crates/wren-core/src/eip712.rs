@@ -1,4 +1,4 @@
-//! Strict, bounded EIP-712 V4 request analysis.
+//! Strict, bounded EIP-712 V3 and V4 request analysis.
 //!
 //! The analyser owns only untrusted typed-data bytes and an active EIP-155 chain.  Requester,
 //! account, expiry, approval, and signing authority deliberately remain at the boundary layer.
@@ -14,6 +14,9 @@ use sha3::{Digest, Keccak256};
 pub const MAX_EIP712_V4_PAYLOAD_LENGTH: usize = 32 * 1024;
 pub const MAX_EIP712_V4_CHAIN_ID_LENGTH: usize = 85;
 pub const MAX_EIP712_V4_REVIEW_LENGTH: usize = 256 * 1024;
+pub const MAX_EIP712_V3_PAYLOAD_LENGTH: usize = MAX_EIP712_V4_PAYLOAD_LENGTH;
+pub const MAX_EIP712_V3_CHAIN_ID_LENGTH: usize = MAX_EIP712_V4_CHAIN_ID_LENGTH;
+pub const MAX_EIP712_V3_REVIEW_LENGTH: usize = MAX_EIP712_V4_REVIEW_LENGTH;
 const MAX_JSON_DEPTH: usize = 16;
 const MAX_JSON_NODES: usize = 2_048;
 const MAX_STRING_BYTES: usize = 8 * 1024;
@@ -32,6 +35,8 @@ pub const EIP712_V4_RISK_NON_PRINTING_CHARACTERS: u8 = 1 << 4;
 
 const EIP2612_MAX_UINT256: &str =
     "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+const PERMIT2_MAX_UINT160: &str = "1461501637330902918203684832716283019655932542975";
+const PERMIT2_CANONICAL_ADDRESS: &str = "0x000000000022d473030f116ddee9f6b43ac78ba3";
 const ZERO_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
 
 /// Hashes and review-safe evidence produced from an admitted V4 request.
@@ -42,6 +47,19 @@ pub struct Eip712V4Analysis {
     pub digest: [u8; 32],
     pub risk_flags: u8,
     /// Canonical, display-safe JSON with fixed schema `version: 2`.
+    pub review_json: String,
+}
+
+/// Hashes and exact-input review evidence produced from an admitted V3 request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Eip712V3Analysis {
+    pub domain_separator: [u8; 32],
+    pub message_hash: [u8; 32],
+    pub digest: [u8; 32],
+    /// Keccak-256 over the exact caller-provided JSON bytes, including whitespace and key order.
+    pub input_commitment: [u8; 32],
+    pub risk_flags: u8,
+    /// Canonical, display-safe JSON with fixed V3 review schema `version: 1`.
     pub review_json: String,
 }
 
@@ -77,6 +95,7 @@ impl fmt::Display for Eip712V4Error {
     }
 }
 impl Error for Eip712V4Error {}
+pub type Eip712V3Error = Eip712V4Error;
 type Result<T> = std::result::Result<T, Eip712V4Error>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -490,7 +509,7 @@ fn parse_type(source: &str, declared: &HashSet<String>) -> Result<Type> {
     })
 }
 
-fn validate_types(v: &Json, primary: &str) -> Result<Types> {
+fn validate_types(v: &Json, primary: &str, allow_empty_domain: bool) -> Result<Types> {
     let o = v.object().ok_or(Eip712V4Error::InvalidTypes)?;
     if o.is_empty()
         || o.len() > MAX_TYPES
@@ -540,7 +559,7 @@ fn validate_types(v: &Json, primary: &str) -> Result<Types> {
     let domain = out
         .get("EIP712Domain")
         .ok_or(Eip712V4Error::InvalidDomain)?;
-    if domain.is_empty() {
+    if domain.is_empty() && !allow_empty_domain {
         return Err(Eip712V4Error::InvalidDomain);
     }
     for f in domain {
@@ -810,6 +829,61 @@ fn normalize_struct(v: &Json, name: &str, ts: &Types, domain: bool) -> Result<Js
     Ok(Json::Obj(out))
 }
 
+fn normalize_v3(
+    v: &Json,
+    ty: &Type,
+    ts: &Types,
+    domain: bool,
+    path: &str,
+    omitted: &mut Vec<Json>,
+) -> Result<Json> {
+    if !ty.dims.is_empty() {
+        return Err(Eip712V4Error::InvalidTypes);
+    }
+    match &ty.kind {
+        Kind::Struct => normalize_struct_v3(v, &ty.base, ts, domain, path, omitted),
+        _ => normalize(v, ty, -1, ts, domain),
+    }
+}
+
+fn normalize_struct_v3(
+    v: &Json,
+    name: &str,
+    ts: &Types,
+    domain: bool,
+    path: &str,
+    omitted: &mut Vec<Json>,
+) -> Result<Json> {
+    let fs = ts.get(name).ok_or(Eip712V4Error::InvalidTypes)?;
+    let o = v.object().ok_or(if domain {
+        Eip712V4Error::InvalidDomain
+    } else {
+        Eip712V4Error::InvalidMessage
+    })?;
+    if o.iter()
+        .any(|(field, _)| !fs.iter().any(|f| f.name == *field))
+    {
+        return Err(if domain {
+            Eip712V4Error::InvalidDomain
+        } else {
+            Eip712V4Error::InvalidMessage
+        });
+    }
+    let mut out = Vec::new();
+    for field in fs {
+        let field_path = format!("{path}.{}", field.name);
+        if let Some(value) = v.get(&field.name) {
+            out.push((
+                field.name.clone(),
+                normalize_v3(value, &field.ty, ts, false, &field_path, omitted)?,
+            ));
+        } else {
+            omitted.push(Json::Str(field_path));
+        }
+    }
+    Ok(Json::Obj(out))
+}
+
 fn keccak(data: &[u8]) -> [u8; 32] {
     Keccak256::digest(data).into()
 }
@@ -854,6 +928,28 @@ fn hash_struct(name: &str, v: &Json, ts: &Types) -> Result<[u8; 32]> {
         )?);
     }
     Ok(keccak(&data))
+}
+
+fn hash_struct_v3(name: &str, v: &Json, ts: &Types) -> Result<[u8; 32]> {
+    let fs = ts.get(name).ok_or(Eip712V4Error::InvalidTypes)?;
+    let mut data = Vec::with_capacity((fs.len() + 1) * 32);
+    data.extend_from_slice(&keccak(type_encoding(name, ts)?.as_bytes()));
+    for field in fs {
+        if let Some(value) = v.get(&field.name) {
+            data.extend_from_slice(&encode_v3(value, &field.ty, ts)?);
+        }
+    }
+    Ok(keccak(&data))
+}
+
+fn encode_v3(v: &Json, ty: &Type, ts: &Types) -> Result<[u8; 32]> {
+    if !ty.dims.is_empty() {
+        return Err(Eip712V4Error::InvalidTypes);
+    }
+    match &ty.kind {
+        Kind::Struct => hash_struct_v3(&ty.base, v, ts),
+        _ => encode(v, ty, -1, ts),
+    }
 }
 fn encode(v: &Json, ty: &Type, dim: isize, ts: &Types) -> Result<[u8; 32]> {
     if dim >= 0 {
@@ -985,12 +1081,39 @@ fn exact_fields(types: &Types, name: &str, expected: &[(&str, &str)]) -> bool {
     })
 }
 
-fn eip2612_permit_review(
+fn unrecognized_authority() -> Json {
+    Json::Obj(vec![("recognized".into(), Json::Bool(false))])
+}
+
+fn recognized_authority(authority: Json) -> Json {
+    Json::Obj(vec![
+        ("recognized".into(), Json::Bool(true)),
+        ("authority".into(), authority),
+    ])
+}
+
+fn authority_string(object: &Json, key: &str) -> Result<String> {
+    json_str(object.get(key).ok_or(Eip712V4Error::InvalidTypedData)?)
+        .map(str::to_owned)
+        .ok_or(Eip712V4Error::InvalidTypedData)
+}
+
+fn standard_token_domain(types: &Types) -> bool {
+    const DOMAIN_FIELDS: &[(&str, &str)] = &[
+        ("name", "string"),
+        ("version", "string"),
+        ("chainId", "uint256"),
+        ("verifyingContract", "address"),
+    ];
+    exact_fields(types, "EIP712Domain", DOMAIN_FIELDS)
+}
+
+fn eip2612_permit_authority(
     primary: &str,
     types: &Types,
     domain: &Json,
     message: &Json,
-) -> Result<Json> {
+) -> Result<Option<Json>> {
     const PERMIT_FIELDS: &[(&str, &str)] = &[
         ("owner", "address"),
         ("spender", "address"),
@@ -998,27 +1121,14 @@ fn eip2612_permit_review(
         ("nonce", "uint256"),
         ("deadline", "uint256"),
     ];
-    const DOMAIN_FIELDS: &[(&str, &str)] = &[
-        ("name", "string"),
-        ("version", "string"),
-        ("chainId", "uint256"),
-        ("verifyingContract", "address"),
-    ];
 
     if primary != "Permit"
         || !exact_fields(types, "Permit", PERMIT_FIELDS)
-        || !exact_fields(types, "EIP712Domain", DOMAIN_FIELDS)
+        || !standard_token_domain(types)
     {
-        return Ok(Json::Obj(vec![("recognized".into(), Json::Bool(false))]));
+        return Ok(None);
     }
 
-    // Exact types plus successful normalization guarantee these strings. Keep the projection
-    // fail-closed if that invariant ever changes instead of silently downgrading an exact permit.
-    let authority_string = |object: &Json, key: &str| -> Result<String> {
-        json_str(object.get(key).ok_or(Eip712V4Error::InvalidTypedData)?)
-            .map(str::to_owned)
-            .ok_or(Eip712V4Error::InvalidTypedData)
-    };
     let owner = authority_string(message, "owner")?;
     let spender = authority_string(message, "spender")?;
     let value = authority_string(message, "value")?;
@@ -1039,26 +1149,567 @@ fn eip2612_permit_review(
         structural_risks.push(Json::Str("zero-spender".into()));
     }
 
-    Ok(Json::Obj(vec![
-        ("recognized".into(), Json::Bool(true)),
+    Ok(Some(Json::Obj(vec![
+        ("kind".into(), Json::Str("eip2612-permit".into())),
+        ("version".into(), Json::Num("1".into())),
+        ("owner".into(), Json::Str(owner)),
+        ("spender".into(), Json::Str(spender)),
+        ("value".into(), Json::Str(value)),
+        ("nonce".into(), Json::Str(nonce)),
+        ("deadline".into(), Json::Str(deadline)),
+        ("verifyingContract".into(), Json::Str(verifying_contract)),
+        ("domainChainId".into(), Json::Str(domain_chain_id)),
+        ("grantsAuthority".into(), Json::Bool(grants_authority)),
+        ("maximumAmount".into(), Json::Bool(maximum_amount)),
+        ("structuralRisks".into(), Json::Arr(structural_risks)),
+    ])))
+}
+
+fn dai_permit_authority(
+    primary: &str,
+    types: &Types,
+    domain: &Json,
+    message: &Json,
+) -> Result<Option<Json>> {
+    const PERMIT_FIELDS: &[(&str, &str)] = &[
+        ("holder", "address"),
+        ("spender", "address"),
+        ("nonce", "uint256"),
+        ("expiry", "uint256"),
+        ("allowed", "bool"),
+    ];
+    if primary != "Permit"
+        || !exact_fields(types, "Permit", PERMIT_FIELDS)
+        || !standard_token_domain(types)
+    {
+        return Ok(None);
+    }
+
+    let holder = authority_string(message, "holder")?;
+    let spender = authority_string(message, "spender")?;
+    let nonce = authority_string(message, "nonce")?;
+    let expiry = authority_string(message, "expiry")?;
+    let allowed = match message.get("allowed") {
+        Some(Json::Bool(value)) => *value,
+        _ => return Err(Eip712V4Error::InvalidTypedData),
+    };
+    let verifying_contract = authority_string(domain, "verifyingContract")?;
+    let domain_chain_id = authority_string(domain, "chainId")?;
+    let mut structural_risks = Vec::new();
+    if allowed {
+        structural_risks.push(Json::Str("token-spend-authority".into()));
+        structural_risks.push(Json::Str("unlimited-allowance".into()));
+    }
+    if spender == ZERO_ADDRESS {
+        structural_risks.push(Json::Str("zero-spender".into()));
+    }
+
+    Ok(Some(Json::Obj(vec![
+        ("kind".into(), Json::Str("dai-permit".into())),
+        ("version".into(), Json::Num("1".into())),
+        ("holder".into(), Json::Str(holder)),
+        ("spender".into(), Json::Str(spender)),
+        ("nonce".into(), Json::Str(nonce)),
+        ("expiry".into(), Json::Str(expiry.clone())),
+        ("unboundedExpiry".into(), Json::Bool(expiry == "0")),
+        ("allowed".into(), Json::Bool(allowed)),
+        ("verifyingContract".into(), Json::Str(verifying_contract)),
+        ("domainChainId".into(), Json::Str(domain_chain_id)),
+        ("grantsAuthority".into(), Json::Bool(allowed)),
+        ("unlimitedAllowance".into(), Json::Bool(allowed)),
+        ("structuralRisks".into(), Json::Arr(structural_risks)),
+    ])))
+}
+
+fn permit2_permissions(
+    value: &Json,
+    batch: bool,
+    allowance: bool,
+) -> Result<Option<(Vec<Json>, bool, bool)>> {
+    let entries: Vec<&Json> = if batch {
+        let Json::Arr(entries) = value else {
+            return Err(Eip712V4Error::InvalidTypedData);
+        };
+        if entries.is_empty() || entries.len() > MAX_ARRAY {
+            return Ok(None);
+        }
+        entries.iter().collect()
+    } else {
+        vec![value]
+    };
+    let maximum = if allowance {
+        PERMIT2_MAX_UINT160
+    } else {
+        EIP2612_MAX_UINT256
+    };
+    let mut permissions = Vec::with_capacity(entries.len());
+    let mut grants_authority = false;
+    let mut maximum_amount = false;
+    for entry in entries {
+        let token = authority_string(entry, "token")?;
+        let amount = authority_string(entry, "amount")?;
+        grants_authority |= amount != "0";
+        maximum_amount |= amount == maximum;
+        let mut projection = vec![
+            ("token".into(), Json::Str(token)),
+            ("amount".into(), Json::Str(amount)),
+        ];
+        if allowance {
+            projection.push((
+                "expiration".into(),
+                Json::Str(authority_string(entry, "expiration")?),
+            ));
+            projection.push(("nonce".into(), Json::Str(authority_string(entry, "nonce")?)));
+        }
+        permissions.push(Json::Obj(projection));
+    }
+    Ok(Some((permissions, grants_authority, maximum_amount)))
+}
+
+fn permit2_shape<'a>(primary: &str, types: &'a Types) -> Option<(bool, bool, Option<&'a Field>)> {
+    const PERMIT_DETAILS: &[(&str, &str)] = &[
+        ("token", "address"),
+        ("amount", "uint160"),
+        ("expiration", "uint48"),
+        ("nonce", "uint48"),
+    ];
+    const TOKEN_PERMISSIONS: &[(&str, &str)] = &[("token", "address"), ("amount", "uint256")];
+    const PERMIT_SINGLE: &[(&str, &str)] = &[
+        ("details", "PermitDetails"),
+        ("spender", "address"),
+        ("sigDeadline", "uint256"),
+    ];
+    const PERMIT_BATCH: &[(&str, &str)] = &[
+        ("details", "PermitDetails[]"),
+        ("spender", "address"),
+        ("sigDeadline", "uint256"),
+    ];
+    const TRANSFER_SINGLE: &[(&str, &str)] = &[
+        ("permitted", "TokenPermissions"),
+        ("spender", "address"),
+        ("nonce", "uint256"),
+        ("deadline", "uint256"),
+    ];
+    const TRANSFER_BATCH: &[(&str, &str)] = &[
+        ("permitted", "TokenPermissions[]"),
+        ("spender", "address"),
+        ("nonce", "uint256"),
+        ("deadline", "uint256"),
+    ];
+
+    let (allowance, batch, witness, expected) = match primary {
+        "PermitSingle" => (true, false, false, PERMIT_SINGLE),
+        "PermitBatch" => (true, true, false, PERMIT_BATCH),
+        "PermitTransferFrom" => (false, false, false, TRANSFER_SINGLE),
+        "PermitBatchTransferFrom" => (false, true, false, TRANSFER_BATCH),
+        "PermitWitnessTransferFrom" => (false, false, true, TRANSFER_SINGLE),
+        "PermitBatchWitnessTransferFrom" => (false, true, true, TRANSFER_BATCH),
+        _ => return None,
+    };
+    if !exact_fields(
+        types,
+        if allowance {
+            "PermitDetails"
+        } else {
+            "TokenPermissions"
+        },
+        if allowance {
+            PERMIT_DETAILS
+        } else {
+            TOKEN_PERMISSIONS
+        },
+    ) {
+        return None;
+    }
+
+    let witness_field = if witness {
+        let fields = types.get(primary)?;
+        if fields.len() != expected.len() + 1
+            || !fields
+                .iter()
+                .zip(expected)
+                .all(|(field, expected)| field.name == expected.0 && field.ty.source == expected.1)
+        {
+            return None;
+        }
+        let field = &fields[expected.len()];
+        if field.name != "witness"
+            || field.ty.source == "TokenPermissions"
+            || !field.ty.dims.is_empty()
+            || !matches!(&field.ty.kind, Kind::Struct)
+            || !types.contains_key(&field.ty.base)
+        {
+            return None;
+        }
+        Some(field)
+    } else {
+        if !exact_fields(types, primary, expected) {
+            return None;
+        }
+        None
+    };
+    Some((allowance, batch, witness_field))
+}
+
+fn permit2_authority(
+    primary: &str,
+    types: &Types,
+    domain: &Json,
+    message: &Json,
+) -> Result<Option<Json>> {
+    const DOMAIN_FIELDS: &[(&str, &str)] = &[
+        ("name", "string"),
+        ("chainId", "uint256"),
+        ("verifyingContract", "address"),
+    ];
+    if !exact_fields(types, "EIP712Domain", DOMAIN_FIELDS)
+        || !matches!(domain.get("name"), Some(Json::Str(name)) if name == "Permit2")
+    {
+        return Ok(None);
+    }
+    let Some((allowance, batch, witness_field)) = permit2_shape(primary, types) else {
+        return Ok(None);
+    };
+    let witness = witness_field.is_some();
+
+    let permissions_key = if allowance { "details" } else { "permitted" };
+    let Some((permissions, grants_authority, maximum_amount)) = permit2_permissions(
+        message
+            .get(permissions_key)
+            .ok_or(Eip712V4Error::InvalidTypedData)?,
+        batch,
+        allowance,
+    )?
+    else {
+        return Ok(None);
+    };
+    let spender = authority_string(message, "spender")?;
+    let deadline = authority_string(message, if allowance { "sigDeadline" } else { "deadline" })?;
+    let verifying_contract = authority_string(domain, "verifyingContract")?;
+    let domain_chain_id = authority_string(domain, "chainId")?;
+    let canonical_contract = verifying_contract == PERMIT2_CANONICAL_ADDRESS;
+    let mut structural_risks = Vec::new();
+    if grants_authority {
+        structural_risks.push(Json::Str(
+            if allowance {
+                "token-spend-authority"
+            } else {
+                "token-transfer-authority"
+            }
+            .into(),
+        ));
+    }
+    if maximum_amount {
+        structural_risks.push(Json::Str("maximum-amount".into()));
+    }
+    if !canonical_contract {
+        structural_risks.push(Json::Str("noncanonical-permit2-contract".into()));
+    }
+    if spender == ZERO_ADDRESS {
+        structural_risks.push(Json::Str("zero-spender".into()));
+    }
+
+    let mut projection = vec![
         (
-            "authority".into(),
-            Json::Obj(vec![
-                ("kind".into(), Json::Str("eip2612-permit".into())),
-                ("version".into(), Json::Num("1".into())),
-                ("owner".into(), Json::Str(owner)),
-                ("spender".into(), Json::Str(spender)),
-                ("value".into(), Json::Str(value)),
-                ("nonce".into(), Json::Str(nonce)),
-                ("deadline".into(), Json::Str(deadline)),
-                ("verifyingContract".into(), Json::Str(verifying_contract)),
-                ("domainChainId".into(), Json::Str(domain_chain_id)),
-                ("grantsAuthority".into(), Json::Bool(grants_authority)),
-                ("maximumAmount".into(), Json::Bool(maximum_amount)),
-                ("structuralRisks".into(), Json::Arr(structural_risks)),
-            ]),
+            "kind".into(),
+            Json::Str(
+                if allowance {
+                    "permit2-allowance"
+                } else {
+                    "permit2-transfer"
+                }
+                .into(),
+            ),
         ),
-    ]))
+        ("version".into(), Json::Num("1".into())),
+        ("primaryType".into(), Json::Str(primary.into())),
+        ("verifyingContract".into(), Json::Str(verifying_contract)),
+        ("domainChainId".into(), Json::Str(domain_chain_id)),
+        ("canonicalContract".into(), Json::Bool(canonical_contract)),
+        ("spender".into(), Json::Str(spender)),
+        ("deadline".into(), Json::Str(deadline)),
+        ("permissions".into(), Json::Arr(permissions)),
+        ("batch".into(), Json::Bool(batch)),
+        ("witness".into(), Json::Bool(witness)),
+        ("grantsAuthority".into(), Json::Bool(grants_authority)),
+        ("maximumAmount".into(), Json::Bool(maximum_amount)),
+        ("structuralRisks".into(), Json::Arr(structural_risks)),
+    ];
+    if !allowance {
+        projection.push((
+            "nonce".into(),
+            Json::Str(authority_string(message, "nonce")?),
+        ));
+    }
+    if let Some(field) = witness_field {
+        let witness = message
+            .get("witness")
+            .ok_or(Eip712V4Error::InvalidTypedData)?;
+        projection.push((
+            "witnessHash".into(),
+            Json::Str(format!(
+                "0x{}",
+                hex_digest(hash_struct(&field.ty.base, witness, types)?)
+            )),
+        ));
+    }
+    Ok(Some(Json::Obj(projection)))
+}
+
+fn erc3009_authority(
+    primary: &str,
+    types: &Types,
+    domain: &Json,
+    message: &Json,
+) -> Result<Option<Json>> {
+    const TRANSFER_FIELDS: &[(&str, &str)] = &[
+        ("from", "address"),
+        ("to", "address"),
+        ("value", "uint256"),
+        ("validAfter", "uint256"),
+        ("validBefore", "uint256"),
+        ("nonce", "bytes32"),
+    ];
+    const CANCEL_FIELDS: &[(&str, &str)] = &[("authorizer", "address"), ("nonce", "bytes32")];
+    if !standard_token_domain(types) {
+        return Ok(None);
+    }
+    let verifying_contract = authority_string(domain, "verifyingContract")?;
+    let domain_chain_id = authority_string(domain, "chainId")?;
+
+    if primary == "CancelAuthorization" {
+        if !exact_fields(types, primary, CANCEL_FIELDS) {
+            return Ok(None);
+        }
+        return Ok(Some(Json::Obj(vec![
+            ("kind".into(), Json::Str("erc3009-cancel".into())),
+            ("version".into(), Json::Num("1".into())),
+            ("primaryType".into(), Json::Str(primary.into())),
+            (
+                "authorizer".into(),
+                Json::Str(authority_string(message, "authorizer")?),
+            ),
+            (
+                "nonce".into(),
+                Json::Str(authority_string(message, "nonce")?),
+            ),
+            ("verifyingContract".into(), Json::Str(verifying_contract)),
+            ("domainChainId".into(), Json::Str(domain_chain_id)),
+            ("grantsAuthority".into(), Json::Bool(false)),
+            ("maximumAmount".into(), Json::Bool(false)),
+            ("structuralRisks".into(), Json::Arr(Vec::new())),
+        ])));
+    }
+    let kind = match primary {
+        "TransferWithAuthorization" => "erc3009-transfer",
+        "ReceiveWithAuthorization" => "erc3009-receive",
+        _ => return Ok(None),
+    };
+    if !exact_fields(types, primary, TRANSFER_FIELDS) {
+        return Ok(None);
+    }
+    let value = authority_string(message, "value")?;
+    let grants_authority = value != "0";
+    let maximum_amount = value == EIP2612_MAX_UINT256;
+    let mut structural_risks = Vec::new();
+    if grants_authority {
+        structural_risks.push(Json::Str("token-transfer-authority".into()));
+    }
+    if maximum_amount {
+        structural_risks.push(Json::Str("maximum-amount".into()));
+    }
+    Ok(Some(Json::Obj(vec![
+        ("kind".into(), Json::Str(kind.into())),
+        ("version".into(), Json::Num("1".into())),
+        ("primaryType".into(), Json::Str(primary.into())),
+        ("from".into(), Json::Str(authority_string(message, "from")?)),
+        ("to".into(), Json::Str(authority_string(message, "to")?)),
+        ("value".into(), Json::Str(value)),
+        (
+            "validAfter".into(),
+            Json::Str(authority_string(message, "validAfter")?),
+        ),
+        (
+            "validBefore".into(),
+            Json::Str(authority_string(message, "validBefore")?),
+        ),
+        (
+            "nonce".into(),
+            Json::Str(authority_string(message, "nonce")?),
+        ),
+        ("verifyingContract".into(), Json::Str(verifying_contract)),
+        ("domainChainId".into(), Json::Str(domain_chain_id)),
+        ("grantsAuthority".into(), Json::Bool(grants_authority)),
+        ("maximumAmount".into(), Json::Bool(maximum_amount)),
+        ("structuralRisks".into(), Json::Arr(structural_risks)),
+    ])))
+}
+
+fn authority_review(primary: &str, types: &Types, domain: &Json, message: &Json) -> Result<Json> {
+    if let Some(authority) = eip2612_permit_authority(primary, types, domain, message)? {
+        return Ok(recognized_authority(authority));
+    }
+    if let Some(authority) = dai_permit_authority(primary, types, domain, message)? {
+        return Ok(recognized_authority(authority));
+    }
+    if let Some(authority) = permit2_authority(primary, types, domain, message)? {
+        return Ok(recognized_authority(authority));
+    }
+    if let Some(authority) = erc3009_authority(primary, types, domain, message)? {
+        return Ok(recognized_authority(authority));
+    }
+    Ok(unrecognized_authority())
+}
+
+fn type_review(types: &Types) -> Json {
+    Json::Obj(
+        types
+            .iter()
+            .map(|(name, fields)| {
+                (
+                    name.clone(),
+                    Json::Arr(
+                        fields
+                            .iter()
+                            .map(|field| {
+                                Json::Obj(vec![
+                                    ("name".into(), Json::Str(field.name.clone())),
+                                    ("type".into(), Json::Str(field.ty.source.clone())),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn generic_risks(domain: &Json, active_chain_id: &str) -> Result<u8> {
+    let mut risks = 0;
+    match domain.get("chainId") {
+        None => risks |= EIP712_V4_RISK_DOMAIN_CHAIN_MISSING,
+        Some(Json::Str(value)) if value != parse_chain(active_chain_id)? => {
+            risks |= EIP712_V4_RISK_DOMAIN_CHAIN_MISMATCH;
+        }
+        _ => {}
+    }
+    match domain.get("verifyingContract") {
+        None => risks |= EIP712_V4_RISK_VERIFYING_CONTRACT_MISSING,
+        Some(Json::Str(value)) if value == ZERO_ADDRESS => {
+            risks |= EIP712_V4_RISK_VERIFYING_CONTRACT_ZERO;
+        }
+        _ => {}
+    }
+    Ok(risks)
+}
+
+fn hex_digest(digest: [u8; 32]) -> String {
+    let mut output = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
+
+/// Parse, review-encode, and hash an exact V3 typed-data JSON payload.
+///
+/// V3 deliberately rejects every array type and every recursive type. Missing declared fields are
+/// omitted from the encoded tuple exactly as `@metamask/eth-sig-util` V3 does; they are also listed
+/// explicitly in the review evidence. The exact input bytes are never reconstructed for signing:
+/// their Keccak-256 commitment is returned beside the V3 digest.
+///
+/// # Errors
+///
+/// Returns a bounded, stable [`Eip712V3Error`] when the chain, JSON, types, domain, or message is
+/// not admitted.
+pub fn analyze_eip712_v3(
+    typed_data_json: &[u8],
+    active_chain_id: &str,
+) -> std::result::Result<Eip712V3Analysis, Eip712V3Error> {
+    if typed_data_json.len() > MAX_EIP712_V3_PAYLOAD_LENGTH {
+        return Err(Eip712V4Error::PayloadTooLarge);
+    }
+    parse_chain(active_chain_id)?;
+    std::str::from_utf8(typed_data_json).map_err(|_| Eip712V4Error::InvalidJson)?;
+    let root = Parser::new(typed_data_json).parse()?;
+    if !obj_exact(&root, &["types", "primaryType", "domain", "message"]) {
+        return Err(Eip712V4Error::InvalidTypedData);
+    }
+    let primary = json_str(
+        root.get("primaryType")
+            .ok_or(Eip712V4Error::InvalidTypedData)?,
+    )
+    .ok_or(Eip712V4Error::InvalidTypes)?;
+    let types_value = root.get("types").ok_or(Eip712V4Error::InvalidTypedData)?;
+    let types = validate_types(types_value, primary, true)?;
+    if types
+        .values()
+        .flat_map(|fields| fields.iter())
+        .any(|field| !field.ty.dims.is_empty())
+    {
+        return Err(Eip712V4Error::InvalidTypes);
+    }
+
+    let mut omitted = Vec::new();
+    let domain = normalize_struct_v3(
+        root.get("domain").ok_or(Eip712V4Error::InvalidTypedData)?,
+        "EIP712Domain",
+        &types,
+        true,
+        "domain",
+        &mut omitted,
+    )?;
+    let message = normalize_struct_v3(
+        root.get("message").ok_or(Eip712V4Error::InvalidTypedData)?,
+        primary,
+        &types,
+        false,
+        "message",
+        &mut omitted,
+    )?;
+    let domain_separator = hash_struct_v3("EIP712Domain", &domain, &types)?;
+    let message_hash = hash_struct_v3(primary, &message, &types)?;
+    let mut envelope = Vec::with_capacity(66);
+    envelope.extend_from_slice(b"\x19\x01");
+    envelope.extend_from_slice(&domain_separator);
+    envelope.extend_from_slice(&message_hash);
+    let digest = keccak(&envelope);
+    let input_commitment = keccak(typed_data_json);
+    let mut risks = generic_risks(&domain, active_chain_id)?;
+    let review = Json::Obj(vec![
+        ("version".into(), Json::Num("1".into())),
+        ("encoding".into(), Json::Str("V3".into())),
+        (
+            "inputCommitment".into(),
+            Json::Str(format!("0x{}", hex_digest(input_commitment))),
+        ),
+        ("primaryType".into(), Json::Str(primary.into())),
+        ("types".into(), type_review(&types)),
+        ("domain".into(), domain),
+        ("message".into(), message),
+        ("omittedFields".into(), Json::Arr(omitted)),
+        (
+            "permit".into(),
+            Json::Obj(vec![("recognized".into(), Json::Bool(false))]),
+        ),
+    ]);
+    let mut changed = false;
+    let review_json = canonical(&review, true, &mut changed);
+    if review_json.len() > MAX_EIP712_V3_REVIEW_LENGTH {
+        return Err(Eip712V4Error::InvalidTypedData);
+    }
+    if changed {
+        risks |= EIP712_V4_RISK_NON_PRINTING_CHARACTERS;
+    }
+    Ok(Eip712V3Analysis {
+        domain_separator,
+        message_hash,
+        digest,
+        input_commitment,
+        risk_flags: risks,
+        review_json,
+    })
 }
 
 /// Parse, normalize, review-encode, and hash a V4 typed-data JSON payload.
@@ -1087,10 +1738,10 @@ pub fn analyze_eip712_v4(
     let types_value = root.get("types").ok_or(Eip712V4Error::InvalidTypedData)?;
     let domain_value = root.get("domain").ok_or(Eip712V4Error::InvalidTypedData)?;
     let message_value = root.get("message").ok_or(Eip712V4Error::InvalidTypedData)?;
-    let types = validate_types(types_value, primary)?;
+    let types = validate_types(types_value, primary, false)?;
     let domain = normalize_struct(domain_value, "EIP712Domain", &types, true)?;
     let message = normalize_struct(message_value, primary, &types, false)?;
-    let permit = eip2612_permit_review(primary, &types, &domain, &message)?;
+    let permit = authority_review(primary, &types, &domain, &message)?;
     let domain_separator = hash_struct("EIP712Domain", &domain, &types)?;
     let message_hash = hash_struct(primary, &message, &types)?;
     let mut prefix = Vec::with_capacity(66);
@@ -1098,41 +1749,8 @@ pub fn analyze_eip712_v4(
     prefix.extend_from_slice(&domain_separator);
     prefix.extend_from_slice(&message_hash);
     let digest = keccak(&prefix);
-    let mut risks = 0;
-    match domain.get("chainId") {
-        None => risks |= EIP712_V4_RISK_DOMAIN_CHAIN_MISSING,
-        Some(Json::Str(x)) if x != parse_chain(active_chain_id)? => {
-            risks |= EIP712_V4_RISK_DOMAIN_CHAIN_MISMATCH;
-        }
-        _ => {}
-    }
-    match domain.get("verifyingContract") {
-        None => risks |= EIP712_V4_RISK_VERIFYING_CONTRACT_MISSING,
-        Some(Json::Str(x)) if x == "0x0000000000000000000000000000000000000000" => {
-            risks |= EIP712_V4_RISK_VERIFYING_CONTRACT_ZERO;
-        }
-        _ => {}
-    }
-    let type_json = Json::Obj(
-        types
-            .iter()
-            .map(|(n, fs)| {
-                (
-                    n.clone(),
-                    Json::Arr(
-                        fs.iter()
-                            .map(|f| {
-                                Json::Obj(vec![
-                                    ("name".into(), Json::Str(f.name.clone())),
-                                    ("type".into(), Json::Str(f.ty.source.clone())),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                )
-            })
-            .collect(),
-    );
+    let mut risks = generic_risks(&domain, active_chain_id)?;
+    let type_json = type_review(&types);
     let review = Json::Obj(vec![
         ("version".into(), Json::Num("2".into())),
         ("primaryType".into(), Json::Str(primary.into())),
@@ -1162,11 +1780,30 @@ pub fn analyze_eip712_v4(
 mod tests {
     use super::*;
     const MAIL: &[u8] = br#"{"types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"Person":[{"name":"name","type":"string"},{"name":"wallet","type":"address"}],"Mail":[{"name":"from","type":"Person"},{"name":"to","type":"Person"},{"name":"contents","type":"string"}]},"primaryType":"Mail","domain":{"name":"Ether Mail","version":"1","chainId":1,"verifyingContract":"0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC"},"message":{"from":{"name":"Cow","wallet":"0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826"},"to":{"name":"Bob","wallet":"0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"},"contents":"Hello, Bob!"}}"#;
+    const V3_MISSING_NESTED: &[u8] = br#"{"types":{"EIP712Domain":[{"name":"chainId","type":"uint256"}],"Inner":[{"name":"label","type":"string"},{"name":"count","type":"uint256"}],"Outer":[{"name":"inner","type":"Inner"},{"name":"note","type":"string"},{"name":"flag","type":"bool"}]},"primaryType":"Outer","domain":{"chainId":1},"message":{"inner":{"label":"hello"},"flag":true}}"#;
+    const V3_MISSING_STRUCT: &[u8] = br#"{"types":{"EIP712Domain":[{"name":"chainId","type":"uint256"}],"Inner":[{"name":"label","type":"string"}],"Outer":[{"name":"inner","type":"Inner"},{"name":"note","type":"string"}]},"primaryType":"Outer","domain":{"chainId":1},"message":{"note":"present"}}"#;
+    const V3_EMPTY_DOMAIN: &[u8] = br#"{"types":{"EIP712Domain":[],"Ping":[{"name":"value","type":"string"}]},"primaryType":"Ping","domain":{},"message":{"value":"hello"}}"#;
+    const V3_SCALARS: &[u8] = br#"{"types":{"EIP712Domain":[{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"Scalars":[{"name":"active","type":"bool"},{"name":"owner","type":"address"},{"name":"blob","type":"bytes"},{"name":"tag","type":"bytes4"},{"name":"delta","type":"int8"},{"name":"total","type":"uint256"},{"name":"label","type":"string"}]},"primaryType":"Scalars","domain":{"chainId":"1","verifyingContract":"0x1111111111111111111111111111111111111111"},"message":{"active":true,"owner":"0x2222222222222222222222222222222222222222","blob":"0x1234","tag":"0xdeadbeef","delta":"-7","total":"42","label":"hello"}}"#;
     const EIP2612_DOMAIN_FIELDS: &str = r#"[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}]"#;
     const EIP2612_PERMIT_FIELDS: &str = r#"[{"name":"owner","type":"address"},{"name":"spender","type":"address"},{"name":"value","type":"uint256"},{"name":"nonce","type":"uint256"},{"name":"deadline","type":"uint256"}]"#;
+    const DAI_PERMIT_FIELDS: &str = r#"[{"name":"holder","type":"address"},{"name":"spender","type":"address"},{"name":"nonce","type":"uint256"},{"name":"expiry","type":"uint256"},{"name":"allowed","type":"bool"}]"#;
+    const PERMIT2_DOMAIN_FIELDS: &str = r#"[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}]"#;
+    const PERMIT_DETAILS_FIELDS: &str = r#"[{"name":"token","type":"address"},{"name":"amount","type":"uint160"},{"name":"expiration","type":"uint48"},{"name":"nonce","type":"uint48"}]"#;
+    const TOKEN_PERMISSIONS_FIELDS: &str =
+        r#"[{"name":"token","type":"address"},{"name":"amount","type":"uint256"}]"#;
+    const PERMIT_SINGLE_FIELDS: &str = r#"[{"name":"details","type":"PermitDetails"},{"name":"spender","type":"address"},{"name":"sigDeadline","type":"uint256"}]"#;
+    const PERMIT_BATCH_FIELDS: &str = r#"[{"name":"details","type":"PermitDetails[]"},{"name":"spender","type":"address"},{"name":"sigDeadline","type":"uint256"}]"#;
+    const PERMIT_TRANSFER_FIELDS: &str = r#"[{"name":"permitted","type":"TokenPermissions"},{"name":"spender","type":"address"},{"name":"nonce","type":"uint256"},{"name":"deadline","type":"uint256"}]"#;
+    const PERMIT_BATCH_TRANSFER_FIELDS: &str = r#"[{"name":"permitted","type":"TokenPermissions[]"},{"name":"spender","type":"address"},{"name":"nonce","type":"uint256"},{"name":"deadline","type":"uint256"}]"#;
+    const ERC3009_TRANSFER_FIELDS: &str = r#"[{"name":"from","type":"address"},{"name":"to","type":"address"},{"name":"value","type":"uint256"},{"name":"validAfter","type":"uint256"},{"name":"validBefore","type":"uint256"},{"name":"nonce","type":"bytes32"}]"#;
+    const ERC3009_CANCEL_FIELDS: &str =
+        r#"[{"name":"authorizer","type":"address"},{"name":"nonce","type":"bytes32"}]"#;
     const EIP2612_OWNER: &str = "0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826";
     const EIP2612_SPENDER: &str = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
     const EIP2612_CONTRACT: &str = "0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC";
+    const TOKEN: &str = "0x1111111111111111111111111111111111111111";
+    const RECIPIENT: &str = "0x2222222222222222222222222222222222222222";
+    const NONCE: &str = "0xabababababababababababababababababababababababababababababababab";
     fn hx(x: [u8; 32]) -> String {
         let mut result = String::with_capacity(64);
         for byte in x {
@@ -1202,6 +1839,166 @@ mod tests {
                 r#"{{"owner":"{EIP2612_OWNER}","spender":"{spender}","value":{value},"nonce":"7","deadline":"1800000060"}}"#
             ),
         )
+    }
+    fn typed_document(
+        domain_fields: &str,
+        additional_types: &str,
+        primary: &str,
+        domain: &str,
+        message: &str,
+    ) -> Vec<u8> {
+        format!(
+            r#"{{"types":{{"EIP712Domain":{domain_fields},{additional_types}}},"primaryType":"{primary}","domain":{domain},"message":{message}}}"#
+        )
+        .into_bytes()
+    }
+    fn permit2_document(
+        primary: &str,
+        support_name: &str,
+        support_fields: &str,
+        primary_fields: &str,
+        message: &str,
+    ) -> Vec<u8> {
+        typed_document(
+            PERMIT2_DOMAIN_FIELDS,
+            &format!(r#""{support_name}":{support_fields},"{primary}":{primary_fields}"#),
+            primary,
+            &format!(
+                r#"{{"name":"Permit2","chainId":"1","verifyingContract":"{PERMIT2_CANONICAL_ADDRESS}"}}"#
+            ),
+            message,
+        )
+    }
+    type Permit2Case = (Vec<u8>, &'static str, &'static str, bool, bool);
+
+    fn permit2_allowance_message() -> String {
+        format!(
+            r#"{{"details":{{"token":"{TOKEN}","amount":"{PERMIT2_MAX_UINT160}","expiration":"281474976710655","nonce":"7"}},"spender":"{EIP2612_SPENDER}","sigDeadline":"1800000060"}}"#
+        )
+    }
+
+    fn permit2_basic_cases() -> Vec<Permit2Case> {
+        let allowance_batch = format!(
+            r#"{{"details":[{{"token":"{TOKEN}","amount":"42","expiration":"100","nonce":"7"}},{{"token":"{RECIPIENT}","amount":"0","expiration":"200","nonce":"8"}}],"spender":"{EIP2612_SPENDER}","sigDeadline":"1800000060"}}"#
+        );
+        let transfer = format!(
+            r#"{{"permitted":{{"token":"{TOKEN}","amount":"{EIP2612_MAX_UINT256}"}},"spender":"{EIP2612_SPENDER}","nonce":"9","deadline":"1800000060"}}"#
+        );
+        let transfer_batch = format!(
+            r#"{{"permitted":[{{"token":"{TOKEN}","amount":"42"}},{{"token":"{RECIPIENT}","amount":"0"}}],"spender":"{EIP2612_SPENDER}","nonce":"9","deadline":"1800000060"}}"#
+        );
+        vec![
+            (
+                permit2_document(
+                    "PermitSingle",
+                    "PermitDetails",
+                    PERMIT_DETAILS_FIELDS,
+                    PERMIT_SINGLE_FIELDS,
+                    &permit2_allowance_message(),
+                ),
+                "PermitSingle",
+                "permit2-allowance",
+                false,
+                false,
+            ),
+            (
+                permit2_document(
+                    "PermitBatch",
+                    "PermitDetails",
+                    PERMIT_DETAILS_FIELDS,
+                    PERMIT_BATCH_FIELDS,
+                    &allowance_batch,
+                ),
+                "PermitBatch",
+                "permit2-allowance",
+                true,
+                false,
+            ),
+            (
+                permit2_document(
+                    "PermitTransferFrom",
+                    "TokenPermissions",
+                    TOKEN_PERMISSIONS_FIELDS,
+                    PERMIT_TRANSFER_FIELDS,
+                    &transfer,
+                ),
+                "PermitTransferFrom",
+                "permit2-transfer",
+                false,
+                false,
+            ),
+            (
+                permit2_document(
+                    "PermitBatchTransferFrom",
+                    "TokenPermissions",
+                    TOKEN_PERMISSIONS_FIELDS,
+                    PERMIT_BATCH_TRANSFER_FIELDS,
+                    &transfer_batch,
+                ),
+                "PermitBatchTransferFrom",
+                "permit2-transfer",
+                true,
+                false,
+            ),
+        ]
+    }
+
+    fn permit2_witness_cases() -> Vec<Permit2Case> {
+        let witness_type = r#"[{"name":"salt","type":"bytes32"}]"#;
+        [
+            (
+                "PermitWitnessTransferFrom",
+                PERMIT_TRANSFER_FIELDS,
+                format!(
+                    r#"{{"permitted":{{"token":"{TOKEN}","amount":"42"}},"spender":"{EIP2612_SPENDER}","nonce":"9","deadline":"1800000060","witness":{{"salt":"{NONCE}"}}}}"#
+                ),
+                false,
+            ),
+            (
+                "PermitBatchWitnessTransferFrom",
+                PERMIT_BATCH_TRANSFER_FIELDS,
+                format!(
+                    r#"{{"permitted":[{{"token":"{TOKEN}","amount":"42"}}],"spender":"{EIP2612_SPENDER}","nonce":"9","deadline":"1800000060","witness":{{"salt":"{NONCE}"}}}}"#
+                ),
+                true,
+            ),
+        ]
+        .into_iter()
+        .map(|(primary, fields, message, batch)| {
+            let fields = format!(
+                r#"{},{{"name":"witness","type":"Order"}}]"#,
+                fields.strip_suffix(']').unwrap()
+            );
+            (
+                typed_document(
+                    PERMIT2_DOMAIN_FIELDS,
+                    &format!(
+                        r#""TokenPermissions":{TOKEN_PERMISSIONS_FIELDS},"Order":{witness_type},"{primary}":{fields}"#
+                    ),
+                    primary,
+                    &format!(
+                        r#"{{"name":"Permit2","chainId":"1","verifyingContract":"{PERMIT2_CANONICAL_ADDRESS}"}}"#
+                    ),
+                    &message,
+                ),
+                primary,
+                "permit2-transfer",
+                batch,
+                true,
+            )
+        })
+        .collect()
+    }
+
+    fn assert_generic_authority(payload: &[u8]) {
+        let analysis = analyze_eip712_v4(payload, "eip155:1").unwrap();
+        assert!(
+            analysis
+                .review_json
+                .contains(r#""permit":{"recognized":false}"#),
+            "{}",
+            analysis.review_json
+        );
     }
     #[test]
     fn mail_known_answer() {
@@ -1239,6 +2036,141 @@ mod tests {
         assert_eq!(
             hx(a.digest),
             "be609aee343fb3c4b28e1df9e632fca64fcfaede20f02e86244efddf30957bd2"
+        );
+    }
+
+    #[test]
+    fn v3_missing_nested_fields_match_desktop_eth_sig_util() {
+        let nested = analyze_eip712_v3(V3_MISSING_NESTED, "eip155:1").unwrap();
+        assert_eq!(
+            hx(nested.domain_separator),
+            "2d9145f2f941cb14d4c738374c6ebde69c75a737e93da5905ee040bab57e46a8"
+        );
+        assert_eq!(
+            hx(nested.message_hash),
+            "70990d70c37776a6977a9b8e79790940b16d185a3f6a9e88c92e9d52f5cac376"
+        );
+        assert_eq!(
+            hx(nested.digest),
+            "27102216d371e13f80d628eb4d0c630b875e5cf6e149f0dc31cae65370f0bbae"
+        );
+        assert_eq!(
+            hx(nested.input_commitment),
+            "4ecc7cb7314b9c54f57924548ddcc4a39d6557e4898fc517f8fd0e29727bb600"
+        );
+        assert!(
+            nested
+                .review_json
+                .contains(r#""omittedFields":["message.inner.count","message.note"]"#)
+        );
+        assert!(nested.review_json.contains(r#""encoding":"V3""#));
+        assert!(nested.review_json.ends_with(r#""version":1}"#));
+
+        let missing_struct = analyze_eip712_v3(V3_MISSING_STRUCT, "eip155:1").unwrap();
+        assert_eq!(
+            hx(missing_struct.message_hash),
+            "c1852a85dabdf71575e2746c6cbb825a418a4c54df59ad85f6e5c72135f4f373"
+        );
+        assert_eq!(
+            hx(missing_struct.digest),
+            "6b6e706da4f5014406d94afb682d1168642cd89e2a05d16916b99aad8ef12368"
+        );
+        assert_eq!(
+            hx(missing_struct.input_commitment),
+            "821ffa4042d9310ea445353459b73da77c5643afdcb9e20949aedbbc61fddd80"
+        );
+        assert!(
+            missing_struct
+                .review_json
+                .contains(r#""omittedFields":["message.inner"]"#)
+        );
+
+        let empty_domain = analyze_eip712_v3(V3_EMPTY_DOMAIN, "eip155:1").unwrap();
+        assert_eq!(
+            hx(empty_domain.domain_separator),
+            "6192106f129ce05c9075d319c1fa6ea9b3ae37cbd0c1ef92e2be7137bb07baa1"
+        );
+        assert_eq!(
+            hx(empty_domain.message_hash),
+            "3856bf07eab8a66d9e28f83cd13960783e81a1d52a2a416e9b882651386a0e71"
+        );
+        assert_eq!(
+            hx(empty_domain.digest),
+            "024991fcb9276f61a55f6e338c38a180a74b42251e42ecb4f43cf4a4ae58ec8b"
+        );
+        assert_eq!(
+            empty_domain.risk_flags,
+            EIP712_V4_RISK_DOMAIN_CHAIN_MISSING | EIP712_V4_RISK_VERIFYING_CONTRACT_MISSING
+        );
+    }
+
+    #[test]
+    fn v3_scalar_vector_matches_desktop_eth_sig_util() {
+        let analysis = analyze_eip712_v3(V3_SCALARS, "eip155:1").unwrap();
+        assert_eq!(
+            hx(analysis.domain_separator),
+            "f0dcfe86ad4a409690a57dbaae9b1e14c5ea1750a48271a0a3a6037a8100624d"
+        );
+        assert_eq!(
+            hx(analysis.message_hash),
+            "e48f5a0d2a2053d227f0563a5c162a1cff43d2cbe2954c7a586b6c5b6cf19335"
+        );
+        assert_eq!(
+            hx(analysis.digest),
+            "7ed5a3f94fefc6e46d670606644abd1fd425c053abb52b4ff79c301f2a687047"
+        );
+        assert_eq!(
+            hx(analysis.input_commitment),
+            "97ce5bf8c6885cd980c265cff63d6f8ce6787a02daadb866999bd2db1ab3cb16"
+        );
+        assert_eq!(analysis.risk_flags, 0);
+        assert!(analysis.review_json.contains(r#""delta":"-7""#));
+        assert!(analysis.review_json.contains(r#""tag":"0xdeadbeef""#));
+        assert!(analysis.review_json.contains(r#""omittedFields":[]"#));
+    }
+
+    #[test]
+    fn v3_is_exact_input_bound_and_rejects_v4_only_or_ambiguous_shapes() {
+        let spaced = format!(" {}\n", std::str::from_utf8(V3_SCALARS).unwrap());
+        let compact = analyze_eip712_v3(V3_SCALARS, "eip155:1").unwrap();
+        let spaced = analyze_eip712_v3(spaced.as_bytes(), "eip155:1").unwrap();
+        assert_eq!(compact.digest, spaced.digest);
+        assert_ne!(compact.input_commitment, spaced.input_commitment);
+        assert_ne!(compact.review_json, spaced.review_json);
+
+        let array = br#"{"types":{"EIP712Domain":[{"name":"chainId","type":"uint256"}],"Values":[{"name":"items","type":"uint256[]"}]},"primaryType":"Values","domain":{"chainId":1},"message":{"items":[1]}}"#;
+        assert_eq!(
+            analyze_eip712_v3(array, "eip155:1"),
+            Err(Eip712V4Error::InvalidTypes)
+        );
+        let recursive = br#"{"types":{"EIP712Domain":[{"name":"chainId","type":"uint256"}],"Node":[{"name":"next","type":"Node"}]},"primaryType":"Node","domain":{"chainId":1},"message":{}}"#;
+        assert_eq!(
+            analyze_eip712_v3(recursive, "eip155:1"),
+            Err(Eip712V4Error::InvalidTypes)
+        );
+        let duplicate =
+            br#"{"types":{},"types":{},"primaryType":"Value","domain":{},"message":{}}"#;
+        assert_eq!(
+            analyze_eip712_v3(duplicate, "eip155:1"),
+            Err(Eip712V4Error::DuplicateJsonKey)
+        );
+        assert_eq!(
+            analyze_eip712_v3(&vec![b' '; MAX_EIP712_V3_PAYLOAD_LENGTH + 1], "eip155:1"),
+            Err(Eip712V4Error::PayloadTooLarge)
+        );
+        let complex = format!("[{}]", vec!["0"; MAX_JSON_NODES].join(","));
+        assert_eq!(
+            analyze_eip712_v3(complex.as_bytes(), "eip155:1"),
+            Err(Eip712V4Error::JsonTooComplex)
+        );
+        let deeply_nested = format!(
+            "{}0{}",
+            "[".repeat(MAX_JSON_DEPTH + 1),
+            "]".repeat(MAX_JSON_DEPTH + 1)
+        );
+        assert_eq!(
+            analyze_eip712_v3(deeply_nested.as_bytes(), "eip155:1"),
+            Err(Eip712V4Error::JsonTooDeep)
         );
     }
 
@@ -1383,7 +2315,7 @@ mod tests {
     }
 
     #[test]
-    fn dai_and_permit2_shapes_are_not_classified_as_eip2612() {
+    fn dai_is_recognized_without_changing_eip2612_and_wrong_permit2_domain_is_generic() {
         let domain = format!(
             r#"{{"name":"Example","version":"1","chainId":1,"verifyingContract":"{EIP2612_CONTRACT}"}}"#
         );
@@ -1398,14 +2330,336 @@ mod tests {
         let permit2 = format!(
             r#"{{"types":{{"EIP712Domain":{EIP2612_DOMAIN_FIELDS},"PermitDetails":[{{"name":"token","type":"address"}},{{"name":"amount","type":"uint160"}},{{"name":"expiration","type":"uint48"}},{{"name":"nonce","type":"uint48"}}],"PermitSingle":[{{"name":"details","type":"PermitDetails"}},{{"name":"spender","type":"address"}},{{"name":"sigDeadline","type":"uint256"}}]}},"primaryType":"PermitSingle","domain":{domain},"message":{{"details":{{"token":"{EIP2612_CONTRACT}","amount":"42","expiration":"1800000060","nonce":"7"}},"spender":"{EIP2612_SPENDER}","sigDeadline":"1800000060"}}}}"#
         );
-        for payload in [dai, permit2.into_bytes()] {
+        let dai = analyze_eip712_v4(&dai, "eip155:1").unwrap();
+        assert!(dai.review_json.contains(r#""kind":"dai-permit""#));
+        assert!(!dai.review_json.contains(r#""kind":"eip2612-permit""#));
+        let permit2 = analyze_eip712_v4(permit2.as_bytes(), "eip155:1").unwrap();
+        assert!(
+            permit2
+                .review_json
+                .contains(r#""permit":{"recognized":false}"#)
+        );
+    }
+
+    #[test]
+    fn dai_projection_binds_authority_replay_expiry_and_domain() {
+        let domain = format!(
+            r#"{{"name":"Dai Stablecoin","version":"1","chainId":"1","verifyingContract":"{EIP2612_CONTRACT}"}}"#
+        );
+        let payload = permit_document(
+            EIP2612_DOMAIN_FIELDS,
+            DAI_PERMIT_FIELDS,
+            &domain,
+            &format!(
+                r#"{{"holder":"{EIP2612_OWNER}","spender":"{EIP2612_SPENDER}","nonce":"7","expiry":"0","allowed":true}}"#
+            ),
+        );
+        let analysis = analyze_eip712_v4(&payload, "eip155:1").unwrap();
+        assert_eq!(
+            hx(analysis.digest),
+            "0978fa94e4a9a60e5d551244f0a35a619ee538d5ec194a7711e15d4f3eda26d3"
+        );
+        assert!(analysis.review_json.contains(
+            r#""permit":{"authority":{"allowed":true,"domainChainId":"1","expiry":"0","grantsAuthority":true,"holder":"0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826","kind":"dai-permit","nonce":"7","spender":"0xd8da6bf26964af9d7eed9e03e53415d37aa96045","structuralRisks":["token-spend-authority","unlimited-allowance"],"unboundedExpiry":true,"unlimitedAllowance":true,"verifyingContract":"0xcccccccccccccccccccccccccccccccccccccccc","version":1},"recognized":true}"#
+        ));
+        assert!(!analysis.review_json.contains("expired"));
+        assert!(!analysis.review_json.contains("signerMatches"));
+    }
+
+    #[test]
+    fn permit2_exact_allowance_transfer_batch_and_witness_forms_are_projected() {
+        for (payload, primary, kind, batch, witness) in permit2_basic_cases()
+            .into_iter()
+            .chain(permit2_witness_cases())
+        {
+            let analysis = analyze_eip712_v4(&payload, "eip155:1").unwrap_or_else(|error| {
+                panic!(
+                    "{primary}: {error:?}: {}",
+                    String::from_utf8_lossy(&payload)
+                )
+            });
+            assert!(analysis.review_json.contains(r#""recognized":true"#));
+            assert!(
+                analysis
+                    .review_json
+                    .contains(&format!(r#""kind":"{kind}""#))
+            );
+            assert!(
+                analysis
+                    .review_json
+                    .contains(&format!(r#""primaryType":"{primary}""#))
+            );
+            assert!(
+                analysis
+                    .review_json
+                    .contains(&format!(r#""batch":{batch}"#))
+            );
+            assert!(
+                analysis
+                    .review_json
+                    .contains(&format!(r#""witness":{witness}"#))
+            );
+            assert!(analysis.review_json.contains(r#""domainChainId":"1""#));
+            assert!(analysis.review_json.contains(r#""canonicalContract":true"#));
+            assert!(!analysis.review_json.contains("expired"));
+            if witness {
+                assert!(analysis.review_json.contains(
+                    r#""witnessHash":"0xc7d88a23fb64f69ce4d63ca83499557c40d6361cdf0936e2a727cf98b32191e0""#
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn permit2_projection_binds_replay_maximum_and_contract_risks() {
+        let allowance = permit2_allowance_message();
+        let single = analyze_eip712_v4(
+            &permit2_document(
+                "PermitSingle",
+                "PermitDetails",
+                PERMIT_DETAILS_FIELDS,
+                PERMIT_SINGLE_FIELDS,
+                &allowance,
+            ),
+            "eip155:1",
+        )
+        .unwrap();
+        assert_eq!(
+            hx(single.digest),
+            "6af5d11d53bd223c0381ff19c570f6a134495af0ef14dbbae9a132e0a02cba5c"
+        );
+        assert!(single.review_json.contains(&format!(
+            r#""permissions":[{{"amount":"{PERMIT2_MAX_UINT160}","expiration":"281474976710655","nonce":"7","token":"{TOKEN}"}}]"#
+        )));
+        assert!(
+            single
+                .review_json
+                .contains(r#""structuralRisks":["token-spend-authority","maximum-amount"]"#)
+        );
+
+        let noncanonical_zero_spender = String::from_utf8(permit2_document(
+            "PermitSingle",
+            "PermitDetails",
+            PERMIT_DETAILS_FIELDS,
+            PERMIT_SINGLE_FIELDS,
+            &allowance,
+        ))
+        .unwrap()
+        .replace(PERMIT2_CANONICAL_ADDRESS, EIP2612_CONTRACT)
+        .replace(EIP2612_SPENDER, ZERO_ADDRESS);
+        let noncanonical_zero_spender =
+            analyze_eip712_v4(noncanonical_zero_spender.as_bytes(), "eip155:1").unwrap();
+        assert!(
+            noncanonical_zero_spender
+                .review_json
+                .contains(r#""canonicalContract":false"#)
+        );
+        assert!(noncanonical_zero_spender.review_json.contains(
+            r#""structuralRisks":["token-spend-authority","maximum-amount","noncanonical-permit2-contract","zero-spender"]"#
+        ));
+    }
+
+    #[test]
+    fn erc3009_exact_transfer_receive_and_cancel_forms_are_projected() {
+        let domain = format!(
+            r#"{{"name":"USD Coin","version":"2","chainId":"1","verifyingContract":"{EIP2612_CONTRACT}"}}"#
+        );
+        let transfer_message = format!(
+            r#"{{"from":"{EIP2612_OWNER}","to":"{RECIPIENT}","value":"{EIP2612_MAX_UINT256}","validAfter":"100","validBefore":"200","nonce":"{NONCE}"}}"#
+        );
+        for (primary, kind) in [
+            ("TransferWithAuthorization", "erc3009-transfer"),
+            ("ReceiveWithAuthorization", "erc3009-receive"),
+        ] {
+            let payload = typed_document(
+                EIP2612_DOMAIN_FIELDS,
+                &format!(r#""{primary}":{ERC3009_TRANSFER_FIELDS}"#),
+                primary,
+                &domain,
+                &transfer_message,
+            );
             let analysis = analyze_eip712_v4(&payload, "eip155:1").unwrap();
             assert!(
                 analysis
                     .review_json
-                    .contains(r#""permit":{"recognized":false}"#)
+                    .contains(&format!(r#""kind":"{kind}""#))
             );
+            assert!(
+                analysis
+                    .review_json
+                    .contains(r#""structuralRisks":["token-transfer-authority","maximum-amount"]"#)
+            );
+            assert!(analysis.review_json.contains(r#""validAfter":"100""#));
+            assert!(analysis.review_json.contains(r#""validBefore":"200""#));
+            assert!(
+                analysis
+                    .review_json
+                    .contains(&format!(r#""nonce":"{NONCE}""#))
+            );
+            assert!(!analysis.review_json.contains("notYetValid"));
+            assert!(!analysis.review_json.contains("signerMatches"));
         }
+        let cancel = typed_document(
+            EIP2612_DOMAIN_FIELDS,
+            &format!(r#""CancelAuthorization":{ERC3009_CANCEL_FIELDS}"#),
+            "CancelAuthorization",
+            &domain,
+            &format!(r#"{{"authorizer":"{EIP2612_OWNER}","nonce":"{NONCE}"}}"#),
+        );
+        let cancel = analyze_eip712_v4(&cancel, "eip155:1").unwrap();
+        assert!(cancel.review_json.contains(r#""kind":"erc3009-cancel""#));
+        assert!(cancel.review_json.contains(r#""grantsAuthority":false"#));
+        assert_eq!(
+            hx(cancel.digest),
+            "1fca072c3192b5096661013ac4d2948061651d9b1bb2abd738604771240cc2ed"
+        );
+    }
+
+    #[test]
+    fn dai_near_matches_are_generic() {
+        let standard_domain = format!(
+            r#"{{"name":"Example","version":"1","chainId":"1","verifyingContract":"{EIP2612_CONTRACT}"}}"#
+        );
+        let reordered_dai = r#"[{"name":"spender","type":"address"},{"name":"holder","type":"address"},{"name":"nonce","type":"uint256"},{"name":"expiry","type":"uint256"},{"name":"allowed","type":"bool"}]"#;
+        assert_generic_authority(&permit_document(
+            EIP2612_DOMAIN_FIELDS,
+            reordered_dai,
+            &standard_domain,
+            &format!(
+                r#"{{"holder":"{EIP2612_OWNER}","spender":"{EIP2612_SPENDER}","nonce":"7","expiry":"10","allowed":true}}"#
+            ),
+        ));
+        let extra_dai = DAI_PERMIT_FIELDS.replace(']', r#",{"name":"witness","type":"bytes32"}]"#);
+        assert_generic_authority(&permit_document(
+            EIP2612_DOMAIN_FIELDS,
+            &extra_dai,
+            &standard_domain,
+            &format!(
+                r#"{{"holder":"{EIP2612_OWNER}","spender":"{EIP2612_SPENDER}","nonce":"7","expiry":"10","allowed":true,"witness":"{NONCE}"}}"#
+            ),
+        ));
+    }
+
+    #[test]
+    fn permit2_near_matches_are_generic_and_recursive_witnesses_are_rejected() {
+        let permit2_domain = format!(
+            r#"{{"name":"Permit2","chainId":"1","verifyingContract":"{PERMIT2_CANONICAL_ADDRESS}"}}"#
+        );
+        let reordered_single = r#"[{"name":"spender","type":"address"},{"name":"details","type":"PermitDetails"},{"name":"sigDeadline","type":"uint256"}]"#;
+        let allowance_message = format!(
+            r#"{{"details":{{"token":"{TOKEN}","amount":"42","expiration":"100","nonce":"7"}},"spender":"{EIP2612_SPENDER}","sigDeadline":"1800000060"}}"#
+        );
+        assert_generic_authority(&permit2_document(
+            "PermitSingle",
+            "PermitDetails",
+            PERMIT_DETAILS_FIELDS,
+            reordered_single,
+            &allowance_message,
+        ));
+        assert_generic_authority(&permit2_document(
+            "PermitBatch",
+            "PermitDetails",
+            PERMIT_DETAILS_FIELDS,
+            PERMIT_BATCH_FIELDS,
+            &format!(
+                r#"{{"details":[],"spender":"{EIP2612_SPENDER}","sigDeadline":"1800000060"}}"#
+            ),
+        ));
+        let ambiguous_witness = format!(
+            r#"{},{{"name":"witness","type":"TokenPermissions"}}]"#,
+            PERMIT_TRANSFER_FIELDS.strip_suffix(']').unwrap()
+        );
+        assert_generic_authority(&typed_document(
+            PERMIT2_DOMAIN_FIELDS,
+            &format!(
+                r#""TokenPermissions":{TOKEN_PERMISSIONS_FIELDS},"PermitWitnessTransferFrom":{ambiguous_witness}"#
+            ),
+            "PermitWitnessTransferFrom",
+            &permit2_domain,
+            &format!(
+                r#"{{"permitted":{{"token":"{TOKEN}","amount":"42"}},"spender":"{EIP2612_SPENDER}","nonce":"9","deadline":"1800000060","witness":{{"token":"{RECIPIENT}","amount":"1"}}}}"#
+            ),
+        ));
+        let array_witness = format!(
+            r#"{},{{"name":"witness","type":"Order[]"}}]"#,
+            PERMIT_TRANSFER_FIELDS.strip_suffix(']').unwrap()
+        );
+        assert_generic_authority(&typed_document(
+            PERMIT2_DOMAIN_FIELDS,
+            &format!(
+                r#""TokenPermissions":{TOKEN_PERMISSIONS_FIELDS},"Order":[{{"name":"salt","type":"bytes32"}}],"PermitWitnessTransferFrom":{array_witness}"#
+            ),
+            "PermitWitnessTransferFrom",
+            &permit2_domain,
+            &format!(
+                r#"{{"permitted":{{"token":"{TOKEN}","amount":"42"}},"spender":"{EIP2612_SPENDER}","nonce":"9","deadline":"1800000060","witness":[{{"salt":"{NONCE}"}}]}}"#
+            ),
+        ));
+        let wrong_name = permit2_document(
+            "PermitSingle",
+            "PermitDetails",
+            PERMIT_DETAILS_FIELDS,
+            PERMIT_SINGLE_FIELDS,
+            &allowance_message,
+        );
+        let wrong_name = String::from_utf8(wrong_name)
+            .unwrap()
+            .replace(r#""name":"Permit2""#, r#""name":"Permit Two""#);
+        assert_generic_authority(wrong_name.as_bytes());
+
+        let recursive_witness = format!(
+            r#"{},{{"name":"witness","type":"Order"}}]"#,
+            PERMIT_TRANSFER_FIELDS.strip_suffix(']').unwrap()
+        );
+        let recursive = typed_document(
+            PERMIT2_DOMAIN_FIELDS,
+            &format!(
+                r#""TokenPermissions":{TOKEN_PERMISSIONS_FIELDS},"Order":[{{"name":"next","type":"Order"}}],"PermitWitnessTransferFrom":{recursive_witness}"#
+            ),
+            "PermitWitnessTransferFrom",
+            &permit2_domain,
+            &format!(
+                r#"{{"permitted":{{"token":"{TOKEN}","amount":"42"}},"spender":"{EIP2612_SPENDER}","nonce":"9","deadline":"1800000060","witness":{{"next":{{}}}}}}"#
+            ),
+        );
+        assert_eq!(
+            analyze_eip712_v4(&recursive, "eip155:1"),
+            Err(Eip712V4Error::InvalidTypes)
+        );
+    }
+
+    #[test]
+    fn erc3009_near_matches_are_generic() {
+        let standard_domain = format!(
+            r#"{{"name":"Example","version":"1","chainId":"1","verifyingContract":"{EIP2612_CONTRACT}"}}"#
+        );
+        let reordered_erc_domain = r#"[{"name":"version","type":"string"},{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}]"#;
+        let transfer_message = format!(
+            r#"{{"from":"{EIP2612_OWNER}","to":"{RECIPIENT}","value":"42","validAfter":"100","validBefore":"200","nonce":"{NONCE}"}}"#
+        );
+        assert_generic_authority(&typed_document(
+            reordered_erc_domain,
+            &format!(r#""TransferWithAuthorization":{ERC3009_TRANSFER_FIELDS}"#),
+            "TransferWithAuthorization",
+            &standard_domain,
+            &transfer_message,
+        ));
+        let minimal_erc_domain = r#"[{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}]"#;
+        assert_generic_authority(&typed_document(
+            minimal_erc_domain,
+            &format!(r#""TransferWithAuthorization":{ERC3009_TRANSFER_FIELDS}"#),
+            "TransferWithAuthorization",
+            &format!(r#"{{"chainId":"1","verifyingContract":"{EIP2612_CONTRACT}"}}"#),
+            &transfer_message,
+        ));
+        let reordered_erc = r#"[{"name":"to","type":"address"},{"name":"from","type":"address"},{"name":"value","type":"uint256"},{"name":"validAfter","type":"uint256"},{"name":"validBefore","type":"uint256"},{"name":"nonce","type":"bytes32"}]"#;
+        assert_generic_authority(&typed_document(
+            EIP2612_DOMAIN_FIELDS,
+            &format!(r#""TransferWithAuthorization":{reordered_erc}"#),
+            "TransferWithAuthorization",
+            &standard_domain,
+            &transfer_message,
+        ));
     }
 
     #[test]

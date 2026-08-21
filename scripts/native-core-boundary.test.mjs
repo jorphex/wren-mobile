@@ -19,6 +19,7 @@ describe("native core boundary", () => {
     for (const symbol of [
       "wren_core_wipe_secret_buffer",
       "wren_personal_sign_digest",
+      "wren_eip712_v3_analyze",
       "wren_eip712_v4_analyze",
       "wren_native_transfer_analyze",
       "wren_native_transfer_finalize",
@@ -45,6 +46,9 @@ describe("native core boundary", () => {
     assert.match(header, /Mutable secret inputs are wiped/);
     assert.match(header, /must not overlap/);
     assert.match(header, /WREN_MAX_PERSONAL_SIGN_MESSAGE_LENGTH 8192U/);
+    assert.match(header, /WREN_MAX_EIP712_V3_PAYLOAD_LENGTH 32768U/);
+    assert.match(header, /WREN_MAX_EIP712_V3_REVIEW_LENGTH 262144U/);
+    assert.match(header, /WREN_EIP712_V3_ANALYSIS_LENGTH 132U/);
     assert.match(header, /WREN_MAX_EIP712_V4_PAYLOAD_LENGTH 32768U/);
     assert.match(header, /WREN_MAX_EIP712_V4_REVIEW_LENGTH 262144U/);
     assert.match(header, /WREN_EIP712_V4_ANALYSIS_LENGTH 100U/);
@@ -169,6 +173,10 @@ describe("native core boundary", () => {
     assert.match(kotlin, /personalSignDigest\([\s\S]*messageLength: Int/);
     assert.match(
       kotlin,
+      /analyzeEip712V3\([\s\S]*typedDataJsonLength: Int[\s\S]*activeChainIdLength: Int[\s\S]*reviewOut: ByteBuffer[\s\S]*analysisOut: ByteBuffer/,
+    );
+    assert.match(
+      kotlin,
       /analyzeEip712V4\([\s\S]*typedDataJsonLength: Int[\s\S]*activeChainIdLength: Int[\s\S]*reviewOut: ByteBuffer[\s\S]*analysisOut: ByteBuffer/,
     );
     assert.match(kotlin, /recoverEvmAddress\([\s\S]*signature: ByteBuffer/);
@@ -202,6 +210,7 @@ describe("native core boundary", () => {
       "exportMnemonic",
       "exportPrivateKey",
       "personalSignDigest",
+      "analyzeEip712V3",
       "analyzeEip712V4",
       "analyzeNativeTransfer",
       "finalizeNativeTransfer",
@@ -228,6 +237,7 @@ describe("native core boundary", () => {
       "exportMnemonic",
       "exportPrivateKey",
       "personalSignDigest",
+      "analyzeEip712V3",
       "analyzeEip712V4",
       "analyzeNativeTransfer",
       "finalizeNativeTransfer",
@@ -565,8 +575,9 @@ describe("native core boundary", () => {
     );
     assert.match(module, /AsyncFunction\("presentSecretFlowAsync"\)/);
     assert.ok(
-      module.indexOf("if (!AndroidBuildCapabilities.secretFlowsEnabled)") <
-        module.indexOf("AndroidSecretFlowRequestParser.parse(request)"),
+      module.indexOf(
+        "!isKeystoreImport && !AndroidBuildCapabilities.secretFlowsEnabled",
+      ) < module.indexOf("AndroidSecretFlowRequestParser.parse(request)"),
     );
     assert.match(flow, /value\.keys == setOf\("kind", "wordCount"\)/);
     assert.match(flow, /value\.keys == setOf\("kind"\)/);
@@ -808,6 +819,32 @@ describe("native core boundary", () => {
     assert.match(androidPolicy, /WrenCoreNative\.analyzeEip712V4\(/);
     assert.match(androidPolicy, /block\[96\].*REVIEW_SCHEMA/);
     assert.match(androidPolicy, /block\[98\].*0.*block\[99\].*0/);
+    for (const discriminant of [
+      "dai-permit",
+      "permit2-allowance",
+      "permit2-transfer",
+      "erc3009-transfer",
+      "erc3009-receive",
+      "erc3009-cancel",
+    ]) {
+      assert.match(androidPolicy, new RegExp(discriminant));
+    }
+    assert.match(androidPolicy, /holder != admittedOwner/);
+    assert.match(androidPolicy, /from != admittedOwner/);
+    assert.match(androidPolicy, /authorizer != admittedOwner/);
+    assert.match(androidPolicy, /Permission \$position token/);
+    assert.match(
+      androidPolicy,
+      /Witness hash \(only; witness content is hidden\)/,
+    );
+    assert.match(androidPolicy, /present \(content hidden\)/);
+    assert.match(androidFlow, /Recognized authorization structure/);
+    assert.match(androidFlow, /Unverified requester/);
+    assert.match(
+      androidFlow,
+      /does not establish token, contract, or spender trust/,
+    );
+    assert.match(androidPolicy, /NONCANONICAL_PERMIT2_CONTRACT/);
     assert.match(androidFlow, /AndroidEip712V4Analyzer\.analyze\(request\)/);
     assert.match(androidFlow, /AndroidEip712V4Analyzer\.same\(/);
     assert.match(androidFlow, /finishEip712V4Sign\(/);
@@ -844,8 +881,33 @@ describe("native core boundary", () => {
     assert.match(iosFlow, /wren_eip712_v4_analyze\(/);
     assert.match(iosFlow, /analysis\[96\] == 2/);
     assert.match(iosFlow, /analysis\[98\] == 0, analysis\[99\] == 0/);
+    for (const discriminant of [
+      "dai-permit",
+      "permit2-allowance",
+      "permit2-transfer",
+      "erc3009-transfer",
+      "erc3009-receive",
+      "erc3009-cancel",
+    ]) {
+      assert.match(iosFlow, new RegExp(discriminant));
+    }
+    assert.match(iosFlow, /case \.dai.*holder == address/s);
+    assert.match(iosFlow, /case \.erc3009Transfer.*from == address/s);
+    assert.match(iosFlow, /case \.erc3009Cancel.*authorizer == address/s);
+    assert.match(iosFlow, /IOSEIP712AuthorityClock/);
+    assert.match(iosFlow, /Permission \\\(position\) token/);
+    assert.match(iosFlow, /Witness hash \(only; witness content is hidden\)/);
+    assert.match(iosFlow, /present \(content hidden\)/);
+    assert.match(iosFlow, /Recognized authorization structure/);
+    assert.match(
+      iosFlow,
+      /Recognition explains the exact structure\. It does not establish token, contract, or spender trust\./,
+    );
     assert.match(iosFlow, /IOSStrictJSONDuplicateKeyScanner\.accepts\(json\)/);
-    assert.match(iosFlow, /IOSEIP712V4Analyzer\.analyze\(typedData: typedData/);
+    assert.match(
+      iosFlow,
+      /IOSEIP712V4Analyzer\.analyze\(\s*typedData: typedData/,
+    );
     assert.match(iosFlow, /fresh == analysis/);
     assert.match(iosFlow, /admissionValidation\(\)/);
     assert.match(
@@ -1021,21 +1083,35 @@ describe("native core boundary", () => {
 
   it("keeps contract-call review separately gated, Rust-authoritative, and non-broadcastable", () => {
     const types = read("modules/wren-vault/src/WrenVault.types.ts");
-    const requestStart = types.indexOf(
-      "export interface WrenVaultContractCallSigningRequest",
+    const domainTypes = read("src/domain/contractCallExecution.ts");
+    assert.match(
+      types,
+      /ContractCallSigningRequest as DomainContractCallSigningRequest/,
     );
-    const requestEnd = types.indexOf(
-      "export type WrenVaultContractCallSigningResult",
+    assert.match(
+      types,
+      /export type WrenVaultContractCallSigningRequest = Omit<\s*DomainContractCallSigningRequest,\s*"reviewEvidence"\s*>/,
+    );
+    assert.match(
+      types,
+      /DomainContractCallSigningRequest\["reviewEvidence"\],\s*"feeEdit"/,
+    );
+    assert.match(
+      types,
+      /readonly feeEdit\?: WrenVaultEip1559FeeEditPreparation/,
+    );
+    const requestStart = domainTypes.indexOf(
+      "export interface ContractCallSigningRequest",
+    );
+    const requestEnd = domainTypes.indexOf(
+      "export type ContractCallSigningAuthorization",
       requestStart,
     );
     assert.notEqual(requestStart, -1);
     assert.notEqual(requestEnd, -1);
-    const publicRequest = types.slice(requestStart, requestEnd);
+    const publicRequest = domainTypes.slice(requestStart, requestEnd);
     assert.match(publicRequest, /readonly kind: "contractCall"/);
-    assert.match(
-      publicRequest,
-      /readonly unsignedSerialized: `0x02\$\{string\}`/,
-    );
+    assert.match(publicRequest, /unsignedSerialized: `0x02\$\{string\}`/);
     assert.match(publicRequest, /readonly reviewEvidence:/);
     assert.doesNotMatch(
       publicRequest,
@@ -1043,7 +1119,10 @@ describe("native core boundary", () => {
     );
 
     const adapter = read("src/adapters/nativeVault/vault.ts");
-    assert.match(adapter, /presentContractCallSigningFlowAsync\(request\)/);
+    assert.match(
+      adapter,
+      /presentContractCallSigningFlowAsync\(\s*nativeContractCallRequest\(request\),?\s*\)/,
+    );
     assert.match(adapter, /verifyContractCallSigningResult\(/);
 
     const androidModule = read(
@@ -1354,8 +1433,9 @@ describe("native core boundary", () => {
     assert.match(module, /private static let secretFlowsEnabled = false/);
     assert.match(module, /AsyncFunction\("presentSecretFlowAsync"\)/);
     assert.ok(
-      module.indexOf("guard Self.secretFlowsEnabled") <
-        module.indexOf("IOSSecretFlowRequest(record: request)"),
+      module.indexOf(
+        "isKeystoreImport ? Self.web3KeystoreImportEnabled : Self.secretFlowsEnabled",
+      ) < module.indexOf("IOSSecretFlowRequest(record: request)"),
     );
     assert.match(flow, /record\.keys\.allSatisfy/);
     assert.match(
@@ -1477,14 +1557,15 @@ describe("native core boundary", () => {
     );
     assert.ok(
       androidModule.indexOf(
-        "if (!AndroidBuildCapabilities.secretFlowsEnabled)",
+        "!isKeystoreImport && !AndroidBuildCapabilities.secretFlowsEnabled",
       ) <
         androidModule.indexOf("AndroidSecretFlowRequestParser.parse(request)"),
     );
     assert.match(iosModule, /private static let secretFlowsEnabled = false/);
     assert.ok(
-      iosModule.indexOf("guard Self.secretFlowsEnabled") <
-        iosModule.indexOf("IOSSecretFlowRequest(record: request)"),
+      iosModule.indexOf(
+        "isKeystoreImport ? Self.web3KeystoreImportEnabled : Self.secretFlowsEnabled",
+      ) < iosModule.indexOf("IOSSecretFlowRequest(record: request)"),
     );
     assert.match(
       androidFlow,
@@ -1567,7 +1648,7 @@ describe("native core boundary", () => {
     // Both platforms reject alternate or contradictory public reconciliation views.
     assert.match(
       androidAdmission,
-      /OUTER_KEYS = setOf\([\s\S]*"managedVaults", "operationalSigners", "selectedSigner", "preservedVaultIds",[\s\S]*"deletingVaultIds", "selectedChainAuthority"/,
+      /OUTER_KEYS = setOf\([\s\S]*"managedVaults", "operationalSigners", "selectedSigner", "preservedVaultIds",[\s\S]*"deletingVaultIds", "occupiedAddresses", "selectedChainAuthority"/,
     );
     assert.match(
       androidAdmission,
@@ -1580,7 +1661,7 @@ describe("native core boundary", () => {
     assert.match(androidAdmission, /operationalSigners != expectedOperational/);
     assert.match(
       iosModule,
-      /Set\(candidate\.keys\) == Set\(\[[\s\S]*"managedVaults",[\s\S]*"operationalSigners",[\s\S]*"selectedSigner",[\s\S]*"preservedVaultIds",[\s\S]*"deletingVaultIds",[\s\S]*"selectedChainAuthority"[\s\S]*\]\)/,
+      /Set\(candidate\.keys\) == Set\(\[[\s\S]*"managedVaults",[\s\S]*"operationalSigners",[\s\S]*"selectedSigner",[\s\S]*"preservedVaultIds",[\s\S]*"deletingVaultIds",[\s\S]*"occupiedAddresses",[\s\S]*"selectedChainAuthority"[\s\S]*\]\)/,
     );
     assert.match(iosModule, /ids == ids\.sorted\(\)/);
     assert.match(iosModule, /Set\(ids\)\.count == ids\.count/);

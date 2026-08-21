@@ -63,6 +63,7 @@ for rust_target in ${WREN_TARGETS}; do
     _wren_core_self_test \
     _wren_core_wipe_secret_buffer \
     _wren_personal_sign_digest \
+    _wren_eip712_v3_analyze \
     _wren_eip712_v4_analyze \
     _wren_native_transfer_analyze \
     _wren_native_transfer_finalize \

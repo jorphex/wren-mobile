@@ -17,6 +17,10 @@ int main(void) {
       0x98, 0x58, 0xef, 0xfd, 0x23, 0x2b, 0x40, 0x33, 0xe4, 0x7d,
       0x90, 0x00, 0x3d, 0x41, 0xec, 0x34, 0xec, 0xae, 0xda, 0x94,
   };
+  static const uint8_t expected_web3_address[WREN_EVM_ADDRESS_LENGTH] = {
+      0x00, 0x8a, 0xee, 0xda, 0x4d, 0x80, 0x54, 0x71, 0xdf, 0x9b,
+      0x2a, 0x5b, 0x0f, 0x38, 0xa0, 0xc3, 0xbc, 0xba, 0x78, 0x6b,
+  };
   static const uint8_t expected_empty_personal_sign_digest[WREN_EVM_DIGEST_LENGTH] = {
       0x5f, 0x35, 0xdc, 0xe9, 0x8b, 0xa4, 0xfb, 0xa2,
       0x55, 0x30, 0xa0, 0x26, 0xed, 0x80, 0xb2, 0xce,
@@ -46,6 +50,30 @@ int main(void) {
       0xb2, 0x8e, 0x1d, 0xf9, 0xe6, 0x32, 0xfc, 0xa6,
       0x4f, 0xcf, 0xae, 0xde, 0x20, 0xf0, 0x2e, 0x86,
       0x24, 0x4e, 0xfd, 0xdf, 0x30, 0x95, 0x7b, 0xd2,
+  };
+  static const uint8_t expected_eip712_v3_domain[WREN_EVM_DIGEST_LENGTH] = {
+      0x2d, 0x91, 0x45, 0xf2, 0xf9, 0x41, 0xcb, 0x14,
+      0xd4, 0xc7, 0x38, 0x37, 0x4c, 0x6e, 0xbd, 0xe6,
+      0x9c, 0x75, 0xa7, 0x37, 0xe9, 0x3d, 0xa5, 0x90,
+      0x5e, 0xe0, 0x40, 0xba, 0xb5, 0x7e, 0x46, 0xa8,
+  };
+  static const uint8_t expected_eip712_v3_message[WREN_EVM_DIGEST_LENGTH] = {
+      0x70, 0x99, 0x0d, 0x70, 0xc3, 0x77, 0x76, 0xa6,
+      0x97, 0x7a, 0x9b, 0x8e, 0x79, 0x79, 0x09, 0x40,
+      0xb1, 0x6d, 0x18, 0x5a, 0x3f, 0x6a, 0x9e, 0x88,
+      0xc9, 0x2e, 0x9d, 0x52, 0xf5, 0xca, 0xc3, 0x76,
+  };
+  static const uint8_t expected_eip712_v3_digest[WREN_EVM_DIGEST_LENGTH] = {
+      0x27, 0x10, 0x22, 0x16, 0xd3, 0x71, 0xe1, 0x3f,
+      0x80, 0xd6, 0x28, 0xeb, 0x4d, 0x0c, 0x63, 0x0b,
+      0x87, 0x5e, 0x5c, 0xf6, 0xe1, 0x49, 0xf0, 0xdc,
+      0x31, 0xca, 0xe6, 0x53, 0x70, 0xf0, 0xbb, 0xae,
+  };
+  static const uint8_t expected_eip712_v3_input[WREN_EVM_DIGEST_LENGTH] = {
+      0x4e, 0xcc, 0x7c, 0xb7, 0x31, 0x4b, 0x9c, 0x54,
+      0xf5, 0x79, 0x24, 0x54, 0x8d, 0xdc, 0xc4, 0xa3,
+      0x9d, 0x65, 0x57, 0xe4, 0x89, 0x8f, 0xc5, 0x17,
+      0xf8, 0xfd, 0x0e, 0x29, 0x72, 0x7b, 0xb6, 0x00,
   };
   static const uint8_t native_transfer_unsigned[] = {
       0x02, 0xf0, 0x01, 0x07, 0x84, 0x59, 0x68, 0x2f, 0x00, 0x85,
@@ -79,6 +107,26 @@ int main(void) {
       0xf3, 0x9f, 0xd6, 0xe5, 0x1a, 0xad, 0x88, 0xf6, 0xf4, 0xce,
       0x6a, 0xb8, 0x82, 0x72, 0x79, 0xcf, 0xff, 0xb9, 0x22, 0x66,
   };
+  static const uint8_t replacement_parent_signed[] = {
+      0x02, 0xf8, 0x73, 0x01, 0x07, 0x84, 0x59, 0x68, 0x2f, 0x00, 0x85,
+      0x06, 0xfc, 0x23, 0xac, 0x00, 0x82, 0x52, 0x08, 0x94, 0x11, 0x11,
+      0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+      0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x88, 0x01, 0xb6, 0x9b,
+      0x4b, 0xa5, 0x74, 0x92, 0x00, 0x80, 0xc0, 0x80, 0xa0, 0xb8, 0x09,
+      0x11, 0xfd, 0x31, 0x3d, 0xe0, 0x7a, 0x6f, 0x7c, 0xf6, 0x68, 0x59,
+      0x87, 0xbb, 0xeb, 0x60, 0x30, 0xe4, 0x1a, 0x9d, 0x27, 0xf1, 0x27,
+      0x95, 0x7b, 0x02, 0xb2, 0x86, 0x91, 0x4d, 0x15, 0xa0, 0x4d, 0x08,
+      0x2d, 0x0b, 0x35, 0xb3, 0xd1, 0xa2, 0xcf, 0xa0, 0x14, 0xaa, 0xb0,
+      0x75, 0xe5, 0x5e, 0xc6, 0x14, 0xb7, 0xc7, 0x40, 0x88, 0x97, 0x3c,
+      0x1b, 0x0d, 0xaf, 0x92, 0x27, 0x9c, 0xff, 0x3f,
+  };
+  static const uint8_t replacement_unsigned[] = {
+      0x02, 0xf0, 0x01, 0x07, 0x84, 0x62, 0x59, 0x00, 0x80, 0x85, 0x07,
+      0xae, 0xf4, 0x0a, 0x00, 0x82, 0x52, 0x08, 0x94, 0x11, 0x11, 0x11,
+      0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+      0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x88, 0x01, 0xb6, 0x9b,
+      0x4b, 0xa5, 0x74, 0x92, 0x00, 0x80, 0xc0,
+  };
   static const uint8_t contract_code[] = {0x60, 0x00};
   static const uint8_t eip712_mail[] =
       "{\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},"
@@ -93,7 +141,26 @@ int main(void) {
       "\"name\":\"Cow\",\"wallet\":\"0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826\"},"
       "\"to\":{\"name\":\"Bob\",\"wallet\":\"0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB\"},"
       "\"contents\":\"Hello, Bob!\"}}";
+  static const uint8_t eip712_v3_missing_nested[] =
+      "{\"types\":{\"EIP712Domain\":[{\"name\":\"chainId\",\"type\":\"uint256\"}],"
+      "\"Inner\":[{\"name\":\"label\",\"type\":\"string\"},{\"name\":\"count\","
+      "\"type\":\"uint256\"}],\"Outer\":[{\"name\":\"inner\",\"type\":\"Inner\"},"
+      "{\"name\":\"note\",\"type\":\"string\"},{\"name\":\"flag\",\"type\":\"bool\"}]},"
+      "\"primaryType\":\"Outer\",\"domain\":{\"chainId\":1},\"message\":{\"inner\":{"
+      "\"label\":\"hello\"},\"flag\":true}}";
   static const uint8_t active_chain[] = "eip155:1";
+  uint8_t web3_keystore[] =
+      "{\"crypto\":{\"cipher\":\"aes-128-ctr\",\"cipherparams\":{\"iv\":"
+      "\"6087dab2f9fdbbfaddc31a909735c1e6\"},\"ciphertext\":"
+      "\"5318b4d5bcd28de64ee5559e671353e16f075ecae9f99c7a79a38af5f869aa46\","
+      "\"kdf\":\"pbkdf2\",\"kdfparams\":{\"c\":262144,\"dklen\":32,\"prf\":"
+      "\"hmac-sha256\",\"salt\":"
+      "\"ae3cd4e7013836a3df6bd7241b12db061dbe2c6785853cce422d148a624ce0bd\"},"
+      "\"mac\":\"517ead924a9d0dc3124507e3393d175ce3ff7c1e96529c6c555ce9e51205e9b2\"},"
+      "\"id\":\"3198bc9c-6672-5ab3-d995-4942343ae5b6\",\"version\":3}";
+  uint8_t malformed_web3_keystore[] = "{}";
+  uint8_t web3_password[] = "testpassword";
+  uint8_t malformed_web3_password[] = "testpassword";
   uint8_t phrase[] =
       "abandon abandon abandon abandon abandon abandon abandon abandon "
       "abandon abandon abandon about";
@@ -119,6 +186,9 @@ int main(void) {
   uint8_t eip712_review[4096];
   uint8_t eip712_analysis[WREN_EIP712_V4_ANALYSIS_LENGTH];
   size_t eip712_review_written = 0U;
+  uint8_t eip712_v3_review[4096];
+  uint8_t eip712_v3_analysis[WREN_EIP712_V3_ANALYSIS_LENGTH];
+  size_t eip712_v3_review_written = 0U;
   uint8_t native_transfer_analysis[WREN_NATIVE_TRANSFER_ANALYSIS_LENGTH];
   uint8_t native_transfer_raw[WREN_MAX_NATIVE_TRANSFER_SIGNED_LENGTH];
   size_t native_transfer_written = 0U;
@@ -135,9 +205,69 @@ int main(void) {
   uint8_t erc20_hash[WREN_EVM_DIGEST_LENGTH];
   uint8_t erc20_signer[WREN_EVM_ADDRESS_LENGTH];
   size_t erc20_written = 99U;
+  uint8_t replacement_admission[WREN_EIP1559_REPLACEMENT_ADMISSION_LENGTH] = {0};
+  uint8_t replacement_candidates[1U + 2U + sizeof(native_transfer_unsigned)];
+  uint8_t replacement_analysis[WREN_EIP1559_REPLACEMENT_ANALYSIS_LENGTH];
+  uint8_t web3_plaintext[WREN_VAULT_PLAINTEXT_LENGTH];
+  uint8_t web3_address[WREN_EVM_ADDRESS_LENGTH];
 
   if (wren_core_abi_version() != 1U || wren_core_self_test() != 1U) {
     return 1;
+  }
+
+  memset(web3_plaintext, 0xaa, sizeof(web3_plaintext));
+  memset(web3_address, 0xaa, sizeof(web3_address));
+  if (WREN_MAX_WEB3_KEYSTORE_LENGTH != 65536U ||
+      WREN_MAX_WEB3_KEYSTORE_PASSWORD_LENGTH != 1024U ||
+      WREN_CORE_STATUS_WEB3_KEYSTORE_MALFORMED != 122 ||
+      WREN_CORE_STATUS_WEB3_KEYSTORE_RESOURCE_LIMIT != 123 ||
+      WREN_CORE_STATUS_WEB3_KEYSTORE_UNSUPPORTED != 124 ||
+      WREN_CORE_STATUS_WEB3_KEYSTORE_AUTHENTICATION_FAILED != 125 ||
+      wren_vault_import_web3_keystore_v3(
+          web3_keystore, sizeof(web3_keystore) - 1U, web3_password,
+          sizeof(web3_password) - 1U, web3_plaintext, sizeof(web3_plaintext), web3_address,
+          sizeof(web3_address)) != WREN_CORE_STATUS_OK ||
+      !all_zero(web3_keystore, sizeof(web3_keystore)) ||
+      !all_zero(web3_password, sizeof(web3_password)) ||
+      memcmp(web3_plaintext, "WSEC", 4U) != 0 ||
+      memcmp(web3_address, expected_web3_address, sizeof(web3_address)) != 0) {
+    return 24;
+  }
+
+  memset(web3_plaintext, 0xaa, sizeof(web3_plaintext));
+  memset(web3_address, 0xaa, sizeof(web3_address));
+  if (wren_vault_import_web3_keystore_v3(
+          malformed_web3_keystore, sizeof(malformed_web3_keystore) - 1U,
+          malformed_web3_password, sizeof(malformed_web3_password) - 1U, web3_plaintext,
+          sizeof(web3_plaintext), web3_address, sizeof(web3_address)) !=
+          WREN_CORE_STATUS_WEB3_KEYSTORE_MALFORMED ||
+      !all_zero(malformed_web3_keystore, sizeof(malformed_web3_keystore)) ||
+      !all_zero(malformed_web3_password, sizeof(malformed_web3_password)) ||
+      !all_zero(web3_plaintext, sizeof(web3_plaintext)) ||
+      !all_zero(web3_address, sizeof(web3_address))) {
+    return 25;
+  }
+
+  /* Exact parent/replacement C ABI: candidates contain the parent unsigned bytes exactly once.
+   * Rust independently checks the raw-Keccak candidate order, relationship, and fee floors. */
+  replacement_candidates[0U] = 1U;
+  replacement_candidates[1U] = 0U;
+  replacement_candidates[2U] = (uint8_t)sizeof(native_transfer_unsigned);
+  memcpy(replacement_candidates + 3U, native_transfer_unsigned, sizeof(native_transfer_unsigned));
+  memcpy(replacement_admission, expected_native_transfer_signer, WREN_EVM_ADDRESS_LENGTH);
+  replacement_admission[51U] = 1U;
+  memset(replacement_admission + 52U, 0x11, WREN_EVM_DIGEST_LENGTH);
+  memset(replacement_admission + 84U, 0x22, WREN_EVM_DIGEST_LENGTH);
+  memset(replacement_analysis, 0xaa, sizeof(replacement_analysis));
+  if (wren_eip1559_replacement_analyze(
+          replacement_parent_signed, sizeof(replacement_parent_signed), replacement_unsigned,
+          sizeof(replacement_unsigned), replacement_admission, sizeof(replacement_admission),
+          0U, replacement_candidates, sizeof(replacement_candidates), replacement_analysis,
+          sizeof(replacement_analysis)) != WREN_CORE_STATUS_OK ||
+      memcmp(replacement_analysis, expected_native_transfer_hash, WREN_EVM_DIGEST_LENGTH) != 0 ||
+      replacement_analysis[612U] != 0U || replacement_analysis[613U] != 1U ||
+      replacement_analysis[614U] != 1U || replacement_analysis[615U] != 0U) {
+    return 23;
   }
 
   /* Header constants, statuses, and both ERC-20 declarations must compile and agree with the
@@ -217,6 +347,32 @@ int main(void) {
       !all_zero(eip712_review + eip712_review_written,
                 sizeof(eip712_review) - eip712_review_written)) {
     return 13;
+  }
+
+  memset(eip712_v3_review, 0xaa, sizeof(eip712_v3_review));
+  memset(eip712_v3_analysis, 0xaa, sizeof(eip712_v3_analysis));
+  if (wren_eip712_v3_analyze(
+          eip712_v3_missing_nested, sizeof(eip712_v3_missing_nested) - 1U, active_chain,
+          sizeof(active_chain) - 1U, eip712_v3_review, sizeof(eip712_v3_review),
+          &eip712_v3_review_written, eip712_v3_analysis, sizeof(eip712_v3_analysis)) !=
+          WREN_CORE_STATUS_OK ||
+      eip712_v3_review_written == 0U ||
+      eip712_v3_review_written >= sizeof(eip712_v3_review) ||
+      memcmp(eip712_v3_analysis, expected_eip712_v3_domain, WREN_EVM_DIGEST_LENGTH) != 0 ||
+      memcmp(eip712_v3_analysis + 32U, expected_eip712_v3_message,
+             WREN_EVM_DIGEST_LENGTH) != 0 ||
+      memcmp(eip712_v3_analysis + 64U, expected_eip712_v3_digest,
+             WREN_EVM_DIGEST_LENGTH) != 0 ||
+      memcmp(eip712_v3_analysis + 96U, expected_eip712_v3_input,
+             WREN_EVM_DIGEST_LENGTH) != 0 ||
+      eip712_v3_analysis[128U] != 1U || eip712_v3_analysis[129U] != 3U ||
+      eip712_v3_analysis[130U] != 4U || eip712_v3_analysis[131U] != 0U ||
+      strstr((const char *)eip712_v3_review, "\"encoding\":\"V3\"") == NULL ||
+      strstr((const char *)eip712_v3_review,
+             "\"omittedFields\":[\"message.inner.count\",\"message.note\"]") == NULL ||
+      !all_zero(eip712_v3_review + eip712_v3_review_written,
+                sizeof(eip712_v3_review) - eip712_v3_review_written)) {
+    return 24;
   }
 
   memset(eip712_review, 0xaa, sizeof(eip712_review));

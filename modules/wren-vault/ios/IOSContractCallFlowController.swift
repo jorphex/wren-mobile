@@ -18,6 +18,27 @@ struct IOSContractCallChain: Sendable {
   let symbol: String
 }
 
+enum IOSContractCallAdditionalFee: Equatable, Sendable {
+  case none
+  case opStackL1Fee(l1Fee: IOSUInt256, oracle: String, unsignedTransaction: String)
+
+  var l1Fee: IOSUInt256 {
+    switch self {
+    case .none: return .zero
+    case .opStackL1Fee(let l1Fee, _, _): return l1Fee
+    }
+  }
+
+  var fingerprintFields: [String] {
+    switch self {
+    case .none:
+      return ["additional-fee", "none", "0"]
+    case .opStackL1Fee(let l1Fee, let oracle, let unsignedTransaction):
+      return ["additional-fee", "op-stack-l1-fee", l1Fee.decimal, oracle, unsignedTransaction]
+    }
+  }
+}
+
 struct IOSContractCallRequest: Sendable {
   let operationId: String
   let intentIdentity: String
@@ -54,6 +75,8 @@ struct IOSContractCallRequest: Sendable {
   let evaluatedAtMs: Int64
   let evidenceExpiresAtMs: Int64
   let createdAtMs: Int64
+  let additionalFee: IOSContractCallAdditionalFee?
+  var feeEdit: IOSEip1559FeeEditProof? = nil
 
   mutating func clearBuffers() {
     // These are public transaction/evidence bytes held by value-semantic Data.
@@ -68,10 +91,13 @@ struct IOSContractCallRequest: Sendable {
     calldata.removeAll(keepingCapacity: false)
     unsignedTransaction.removeAll(keepingCapacity: false)
     targetCode.removeAll(keepingCapacity: false)
+    feeEdit?.clear()
   }
 }
 
 enum IOSContractCallRequestParser {
+  private enum Rail: Equatable { case generic; case fixedEarn }
+  private struct AdditionalFeeParse { let value: IOSContractCallAdditionalFee? }
   private static let rootKeys: Set<String> = ["kind", "phase", "profile", "confirmable", "operationId", "intent", "signer", "chain", "transaction", "reviewEvidence", "preflightFingerprint", "configFingerprint", "observedAtMs", "evaluatedAtMs", "evidenceExpiresAtMs", "createdAtMs"]
   private static let intentKeys: Set<String> = ["identity", "fingerprint", "expiresAtMs", "account", "chainId", "call"]
   private static let callKeys: Set<String> = ["to", "value", "data"]
@@ -95,6 +121,16 @@ enum IOSContractCallRequestParser {
   }
 
   static func parse(_ value: [String: Any], nowMs: Int64 = currentTimeMs) -> IOSContractCallRequest? {
+    parse(value, rail: .generic, nowMs: nowMs)
+  }
+
+  static func parseFixedEarn(_ value: [String: Any], nowMs: Int64 = currentTimeMs) -> IOSContractCallRequest? {
+    parse(value, rail: .fixedEarn, nowMs: nowMs)
+  }
+
+  private static func parse(
+    _ value: [String: Any], rail: Rail, nowMs: Int64
+  ) -> IOSContractCallRequest? {
     guard Set(value.keys) == rootKeys,
       value["kind"] as? String == "contractCall",
       value["phase"] as? String == "contract-call-signing-request",
@@ -113,7 +149,7 @@ enum IOSContractCallRequestParser {
       let signer = parseSigner(signerRecord),
       intent["account"] as? String == signer.address,
       let chainRecord = record(value["chain"], keys: chainKeys),
-      let chain = parseChain(chainRecord), intent["chainId"] as? String == chain.id,
+      let chain = parseChain(chainRecord, rail: rail), intent["chainId"] as? String == chain.id,
       let targetAddress = intentCall["to"] as? String,
       IOSNativeTransferRequestParser.canonicalAddress(targetAddress),
       let target = decodeAddress(targetAddress),
@@ -124,7 +160,13 @@ enum IOSContractCallRequestParser {
       let fields = parseTransaction(transaction, chain: chain),
       fields.targetAddress == targetAddress, fields.value == intentValue,
       fields.calldata == intentData,
-      let evidence = record(value["reviewEvidence"], keys: evidenceKeys),
+      let evidence = value["reviewEvidence"] as? [String: Any],
+      Set(evidence.keys) == expectedEvidenceKeys(rail: rail, hasFeeEdit: evidence.keys.contains("feeEdit")),
+      let additionalFeeParse = parseAdditionalFee(
+        evidence["additionalFee"], rail: rail, chain: chain,
+        unsignedTransaction: fields.unsigned,
+        unsignedTransactionHex: transaction["unsignedSerialized"] as? String
+      ),
       let anchor = record(evidence["anchor"], keys: anchorKeys),
       let balances = record(evidence["balances"], keys: pairKeys),
       let nonces = record(evidence["nonces"], keys: pairKeys),
@@ -165,13 +207,32 @@ enum IOSContractCallRequestParser {
       let priority = fields.maxPriorityFeePerGas.exactUInt64,
       let maximum = fields.maxFeePerGas.exactUInt64,
       let derivedFee = derivedMaximumFee(nextBaseFee: nextBaseFee, priority: priority),
-      derivedFee == maximum, maximum <= maxFee,
+      (evidence.keys.contains("feeEdit") || derivedFee == maximum), maximum <= maxFee,
       let maximumFee = fields.maxFeePerGas.multiplied(by: expectedGas),
-      let maximumCost = fields.value.adding(maximumFee),
+      let valueAndNetworkFee = fields.value.adding(maximumFee),
+      let maximumCost = valueAndNetworkFee.adding(additionalFeeParse.value?.l1Fee ?? .zero),
       let minimumBalance = min(anchoredBalance, pendingBalance),
       minimumBalance >= maximumCost
     else { return nil }
 
+    let feeEdit: IOSEip1559FeeEditProof?
+    if let candidate = evidence["feeEdit"] {
+      guard let parsed = IOSEip1559FeeEditParser.parse(
+        candidate,
+        expected: IOSEip1559FeeEditExpectation(
+          profile: "single-contract-call-type2-v1", operationId: operationId,
+          chainId: chain.id, configFingerprint: configFingerprint,
+          signerId: signer.id, signerAddress: signer.address,
+          nonce: fields.nonce, to: targetAddress, value: fields.value, data: fields.calldataHex,
+          gasLimit: fields.gasLimit, maxFeePerGas: fields.maxFeePerGas,
+          maxPriorityFeePerGas: fields.maxPriorityFeePerGas,
+          unsignedSerialized: "0x" + fields.unsigned.map { String(format: "%02x", $0) }.joined(),
+          evidenceExpiresAtMs: expiresAt
+        ),
+        nowMs: nowMs
+      ) else { return nil }
+      feeEdit = parsed
+    } else { feeEdit = nil }
     return IOSContractCallRequest(
       operationId: operationId, intentIdentity: intentIdentity,
       intentFingerprint: intentFingerprint, intentExpiresAtMs: intentExpiry,
@@ -188,7 +249,9 @@ enum IOSContractCallRequestParser {
       simulationBlockNumber: simulationBlock, simulationBlockHash: simulationBlockHash,
       simulationParentHash: simulationParentHash,
       simulationGasUsed: simulationGas, observedAtMs: observedAt,
-      evaluatedAtMs: evaluatedAt, evidenceExpiresAtMs: expiresAt, createdAtMs: createdAt
+      evaluatedAtMs: evaluatedAt, evidenceExpiresAtMs: expiresAt, createdAtMs: createdAt,
+      additionalFee: additionalFeeParse.value,
+      feeEdit: feeEdit
     )
   }
 
@@ -257,7 +320,7 @@ enum IOSContractCallRequestParser {
     return total.overflow ? nil : total.partialValue
   }
 
-  private static func parseChain(_ value: [String: Any]) -> IOSContractCallChain? {
+  private static func parseChain(_ value: [String: Any], rail: Rail) -> IOSContractCallChain? {
     guard let currency = record(value["currency"], keys: currencyKeys),
       let id = value["id"] as? String, let name = value["name"] as? String,
       let testnet = exactBool(value["testnet"]), let symbol = currency["symbol"] as? String,
@@ -266,10 +329,53 @@ enum IOSContractCallRequestParser {
     if id == "eip155:1", name == "Mainnet", !testnet, symbol == "ETH" {
       return IOSContractCallChain(id: id, name: name, testnet: false, symbol: symbol)
     }
-    if id == "eip155:11155111", name == "Sepolia", testnet, symbol == "sepETH" {
+    if rail == .generic, id == "eip155:11155111", name == "Sepolia", testnet, symbol == "sepETH" {
       return IOSContractCallChain(id: id, name: name, testnet: true, symbol: symbol)
     }
+    if rail == .fixedEarn, id == "eip155:8453", name == "Base", !testnet, symbol == "ETH" {
+      return IOSContractCallChain(id: id, name: name, testnet: false, symbol: symbol)
+    }
+    if rail == .fixedEarn, id == "eip155:747474", name == "Katana", !testnet, symbol == "ETH" {
+      return IOSContractCallChain(id: id, name: name, testnet: false, symbol: symbol)
+    }
     return nil
+  }
+
+  private static func expectedEvidenceKeys(rail: Rail, hasFeeEdit: Bool) -> Set<String> {
+    var keys = evidenceKeys
+    if rail == .fixedEarn { keys.insert("additionalFee") }
+    if rail == .generic, hasFeeEdit { keys.insert("feeEdit") }
+    return keys
+  }
+
+  private static func parseAdditionalFee(
+    _ candidate: Any?, rail: Rail, chain: IOSContractCallChain,
+    unsignedTransaction: Data, unsignedTransactionHex: String?
+  ) -> AdditionalFeeParse? {
+    guard rail == .fixedEarn else {
+      return candidate == nil ? AdditionalFeeParse(value: nil) : nil
+    }
+    guard let value = candidate as? [String: Any], let kind = value["kind"] as? String else {
+      return nil
+    }
+    if kind == "none" {
+      guard Set(value.keys) == Set(["kind", "l1Fee"]), value["l1Fee"] as? String == "0",
+        chain.id == "eip155:1" || chain.id == "eip155:747474"
+      else { return nil }
+      return AdditionalFeeParse(value: .none)
+    }
+    guard kind == "op-stack-l1-fee", chain.id == "eip155:8453",
+      Set(value.keys) == Set(["kind", "l1Fee", "oracle", "unsignedTransaction"]),
+      value["oracle"] as? String == "0x420000000000000000000000000000000000000F",
+      let l1Fee = decimal(value["l1Fee"], digits: 78),
+      let encoded = value["unsignedTransaction"] as? String,
+      encoded == unsignedTransactionHex,
+      lowerHex(encoded, maximum: 1_024, allowEmpty: false) == unsignedTransaction
+    else { return nil }
+    return AdditionalFeeParse(value: .opStackL1Fee(
+      l1Fee: l1Fee, oracle: "0x420000000000000000000000000000000000000F",
+      unsignedTransaction: encoded
+    ))
   }
 
   private static func record(_ value: Any?, keys: Set<String>) -> [String: Any]? {
@@ -341,7 +447,10 @@ struct IOSContractCallAnalysis: Equatable, Sendable {
 }
 
 enum IOSContractCallAnalyzer {
-  static func analyze(_ request: IOSContractCallRequest) -> IOSContractCallAnalysis? {
+  static func analyze(
+    _ request: IOSContractCallRequest,
+    verifyPreflightFingerprint: Bool = true
+  ) -> IOSContractCallAnalysis? {
     var output = Data(count: 1_116)
     let status = request.unsignedTransaction.withUnsafeBytes { unsigned in
       request.targetCode.withUnsafeBytes { targetCode in
@@ -357,10 +466,50 @@ enum IOSContractCallAnalyzer {
     guard status == 0, var decoded = decode(output, request: request) else {
       output.resetBytes(in: 0..<output.count); return nil
     }
-    guard IOSContractCallFingerprint.matches(request: request, analysis: decoded) else {
+    guard (!verifyPreflightFingerprint || IOSContractCallFingerprint.matches(request: request, analysis: decoded)),
+      validatesFeeEditSource(request: request, edited: decoded)
+    else {
       output.resetBytes(in: 0..<output.count); decoded.clearBuffers(); return nil
     }
     return decoded
+  }
+
+  private static func validatesFeeEditSource(
+    request: IOSContractCallRequest,
+    edited: IOSContractCallAnalysis
+  ) -> Bool {
+    guard let proof = request.feeEdit else { return true }
+    var source = IOSContractCallRequest(
+      operationId: proof.sourceOperationId, intentIdentity: request.intentIdentity,
+      intentFingerprint: request.intentFingerprint, intentExpiresAtMs: request.intentExpiresAtMs,
+      preflightFingerprint: proof.sourcePreflightFingerprint,
+      configFingerprint: request.configFingerprint, signer: request.signer, chain: request.chain,
+      target: request.target, targetAddress: request.targetAddress,
+      chainId: proof.original.chainId == "eip155:1"
+        ? IOSUInt256(limbs: [1, 0, 0, 0]) : IOSUInt256(limbs: [11_155_111, 0, 0, 0]),
+      nonce: proof.original.nonce, value: proof.original.value,
+      gasLimit: proof.original.gasLimit, maxFeePerGas: proof.original.maxFeePerGas,
+      maxPriorityFeePerGas: proof.original.maxPriorityFeePerGas,
+      calldata: request.calldata, calldataHex: proof.original.data,
+      unsignedTransaction: proof.original.unsignedBytes, targetCode: request.targetCode,
+      anchorNumber: request.anchorNumber, anchorHash: request.anchorHash,
+      anchorGasLimit: request.anchorGasLimit, anchoredBalance: request.anchoredBalance,
+      pendingBalance: request.pendingBalance, gasEstimated: request.gasEstimated,
+      nextBaseFeePerGas: request.nextBaseFeePerGas,
+      simulationBlockNumber: request.simulationBlockNumber,
+      simulationBlockHash: request.simulationBlockHash,
+      simulationParentHash: request.simulationParentHash,
+      simulationGasUsed: request.simulationGasUsed, observedAtMs: proof.observedAtMs,
+      evaluatedAtMs: proof.observedAtMs, evidenceExpiresAtMs: proof.expiresAtMs,
+      createdAtMs: proof.observedAtMs, additionalFee: request.additionalFee, feeEdit: nil
+    )
+    defer { source.clearBuffers() }
+    guard var original = analyze(source, verifyPreflightFingerprint: false) else { return false }
+    defer { original.clearBuffers() }
+    return original.chainId == edited.chainId && original.nonce == edited.nonce &&
+      original.gasLimit == edited.gasLimit && original.value == edited.value &&
+      original.destination == edited.destination && original.calldataHash == edited.calldataHash &&
+      original.targetCodeHash == edited.targetCodeHash && original.targetClass == edited.targetClass
   }
 
   static func decode(_ bytes: Data, request: IOSContractCallRequest) -> IOSContractCallAnalysis? {
@@ -399,11 +548,13 @@ enum IOSContractCallFingerprint {
   static func compute(request: IOSContractCallRequest, analysis: IOSContractCallAnalysis) -> String? {
     guard let gas = analysis.gasLimit.exactUInt64,
       let maximumFee = analysis.maxFeePerGas.multiplied(by: gas),
-      let maximumCost = analysis.value.adding(maximumFee)
+      let valueAndNetworkFee = analysis.value.adding(maximumFee),
+      let maximumCost = valueAndNetworkFee.adding(request.additionalFee?.l1Fee ?? .zero)
     else { return nil }
-    let maximumBase = (request.nextBaseFeePerGas * 81 + 63) / 64
+    let automaticMaximumBase = (request.nextBaseFeePerGas * 81 + 63) / 64
+    let maximumBase = request.feeEdit?.maxBaseFeePerGas.decimal ?? String(automaticMaximumBase)
     let targetClassification = analysis.targetClass == 2 ? "eip-7702-delegation" : "contract"
-    let preparation = digest([
+    var preparationFields = [
       preparationDomain,
       request.intentIdentity,
       request.intentFingerprint,
@@ -442,15 +593,21 @@ enum IOSContractCallFingerprint {
       String(request.gasEstimated),
       request.gasLimit.decimal,
       String(request.nextBaseFeePerGas),
-      String(maximumBase),
+      maximumBase,
       request.maxPriorityFeePerGas.decimal,
       request.maxFeePerGas.decimal,
       maximumFee.decimal,
       maximumCost.decimal,
       hex(request.unsignedTransaction),
-      String(request.observedAtMs),
-      String(request.evidenceExpiresAtMs),
-    ])
+    ]
+    if let additionalFee = request.additionalFee {
+      preparationFields.append(contentsOf: additionalFee.fingerprintFields)
+    }
+    if let feeEdit = request.feeEdit {
+      preparationFields.append(contentsOf: ["fee-policy", "user-override", feeEdit.fingerprint])
+    }
+    preparationFields.append(contentsOf: [String(request.observedAtMs), String(request.evidenceExpiresAtMs)])
+    let preparation = digest(preparationFields)
     var risks = ["opaque-contract-call"]
     if analysis.riskFlags & 2 != 0 { risks.append("native-value") }
     if analysis.riskFlags & 4 != 0 { risks.append("empty-calldata") }
@@ -495,6 +652,17 @@ struct IOSContractCallReview: Equatable {
   let value: String; let maximumFee: String; let maximumCost: String; let balanceAfter: String
   let calldataHash: String; let targetCodeHash: String
   let warnings: [String]
+  let additionalFee: String? = nil
+  let maximumNetworkCost: String? = nil
+  let feeEdit: IOSContractCallFeeEditReview? = nil
+}
+
+struct IOSContractCallFeeEditReview: Equatable {
+  let originalMaxBaseFeePerGas: String; let newMaxBaseFeePerGas: String
+  let originalMaxPriorityFeePerGas: String; let newMaxPriorityFeePerGas: String
+  let originalMaxFeePerGas: String; let newMaxFeePerGas: String
+  let originalMaximumNetworkFee: String; let newMaximumNetworkFee: String
+  let originalMaximumTotal: String; let newMaximumTotal: String
 }
 
 /// Optional fixed-purpose copy layered on top of the core review. It may add
@@ -506,6 +674,7 @@ struct IOSContractCallReviewPresentation: Sendable {
   let detailAcknowledgement: String
   let supplementalWarnings: [String]
   let summary: String?
+  let networkName: String? = nil
 
   static let generic = IOSContractCallReviewPresentation(
     title: "Review contract call",
@@ -525,22 +694,61 @@ enum IOSContractCallReviewPolicy {
   static func review(request: IOSContractCallRequest, analysis: IOSContractCallAnalysis,
                      pendingBackup: Bool) -> IOSContractCallReview? {
     guard let gas = analysis.gasLimit.exactUInt64,
-      let fee = analysis.maxFeePerGas.multiplied(by: gas), let cost = analysis.value.adding(fee),
+      let fee = analysis.maxFeePerGas.multiplied(by: gas),
+      let networkCost = fee.adding(request.additionalFee?.l1Fee ?? .zero),
+      let cost = analysis.value.adding(networkCost),
       let balance = min(request.anchoredBalance, request.pendingBalance).subtracting(cost),
       request.simulationGasUsed <= gas else { return nil }
+    let feeEditReview: IOSContractCallFeeEditReview?
+    if let proof = request.feeEdit {
+      guard let originalGas = proof.original.gasLimit.exactUInt64,
+        let originalMaximumNetworkFee = proof.original.maxFeePerGas.multiplied(by: originalGas),
+        let originalMaximumTotal = proof.original.value.adding(originalMaximumNetworkFee),
+        let originalMaxBase = proof.original.maxFeePerGas.subtracting(proof.original.maxPriorityFeePerGas)
+      else { return nil }
+      feeEditReview = IOSContractCallFeeEditReview(
+        originalMaxBaseFeePerGas: originalMaxBase.decimal, newMaxBaseFeePerGas: proof.maxBaseFeePerGas.decimal,
+        originalMaxPriorityFeePerGas: proof.original.maxPriorityFeePerGas.decimal,
+        newMaxPriorityFeePerGas: proof.edited.maxPriorityFeePerGas.decimal,
+        originalMaxFeePerGas: proof.original.maxFeePerGas.decimal, newMaxFeePerGas: proof.edited.maxFeePerGas.decimal,
+        originalMaximumNetworkFee: IOSNativeTransferReviewPolicy.format(originalMaximumNetworkFee, decimals: 18, symbol: request.chain.symbol),
+        newMaximumNetworkFee: IOSNativeTransferReviewPolicy.format(fee, decimals: 18, symbol: request.chain.symbol),
+        originalMaximumTotal: IOSNativeTransferReviewPolicy.format(originalMaximumTotal, decimals: 18, symbol: request.chain.symbol),
+        newMaximumTotal: IOSNativeTransferReviewPolicy.format(cost, decimals: 18, symbol: request.chain.symbol)
+      )
+    } else { feeEditReview = nil }
     var warnings = ["Opaque contract call. Verify the contract and full calldata."]
     if analysis.value > .zero { warnings.append("This call transfers native currency.") }
     if request.calldata.isEmpty { warnings.append("This contract call has empty calldata.") }
     if request.chain.testnet { warnings.append("This call is on a test network.") }
     if analysis.targetClass == 2 { warnings.append("The target uses an EIP-7702 delegation marker.") }
     warnings.append("Configured-RPC evidence is unverified; it does not guarantee execution.")
+    if case .some(.opStackL1Fee(_, _, _)) = request.additionalFee {
+      warnings.append("The Base L1 data fee is an app-observed maximum-cost input from the fixed GasPriceOracle; it is not derived by Rust transaction analysis.")
+    }
     if pendingBackup { warnings.append("This wallet backup has not been verified.") }
+    if feeEditReview != nil {
+      warnings.append("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
+    }
     return IOSContractCallReview(
       value: IOSNativeTransferReviewPolicy.format(analysis.value, decimals: 18, symbol: request.chain.symbol),
       maximumFee: IOSNativeTransferReviewPolicy.format(fee, decimals: 18, symbol: request.chain.symbol),
       maximumCost: IOSNativeTransferReviewPolicy.format(cost, decimals: 18, symbol: request.chain.symbol),
       balanceAfter: IOSNativeTransferReviewPolicy.format(balance, decimals: 18, symbol: request.chain.symbol),
-      calldataHash: hex(analysis.calldataHash), targetCodeHash: hex(analysis.targetCodeHash), warnings: warnings)
+      calldataHash: hex(analysis.calldataHash), targetCodeHash: hex(analysis.targetCodeHash),
+      warnings: warnings,
+      additionalFee: request.additionalFee.map {
+        switch $0 {
+        case .none:
+          return IOSNativeTransferReviewPolicy.format(.zero, decimals: 18, symbol: request.chain.symbol)
+        case .opStackL1Fee(let l1Fee, _, _):
+          return IOSNativeTransferReviewPolicy.format(l1Fee, decimals: 18, symbol: request.chain.symbol)
+        }
+      },
+      maximumNetworkCost: request.additionalFee.map { _ in
+        IOSNativeTransferReviewPolicy.format(networkCost, decimals: 18, symbol: request.chain.symbol)
+      },
+      feeEdit: feeEditReview)
   }
 
   private static func hex(_ bytes: Data) -> String {
@@ -715,6 +923,16 @@ final class IOSContractCallFlowController: NSObject, @unchecked Sendable {
     }
   }
   func interruptForSecurityFromModule() { if Thread.isMainThread { interrupt() } else { DispatchQueue.main.async { [self] in interrupt() } } }
+  @discardableResult func cancelForApplication(operationId: String) -> Bool {
+    let shouldCancel = locked { !terminalDelivered && request.operationId == operationId }
+    guard shouldCancel else { return false }
+    let cancel = { [self] in
+      locked { securityPolicy.invalidate() }
+      finish(.interrupted(identity: request.operationId), lockCoordinator: false)
+    }
+    if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
+    return true
+  }
   private func handle(_ outcome: IOSContractCallWorkerOutcome, request: IOSContractCallRequest) {
     guard !isTerminal else { discard(outcome); return }
     guard UIApplication.shared.applicationState == .active, !UIScreen.main.isCaptured,
@@ -732,7 +950,7 @@ final class IOSContractCallFlowController: NSObject, @unchecked Sendable {
     center.addObserver(forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main) { [weak self] _ in self?.interrupt() }] }
   private func installPrivacyCover() { dispatchPrecondition(condition: .onQueue(.main)); if privacyCover == nil, let view = navigation?.view { let cover = UIView(frame: view.bounds); cover.backgroundColor = .systemBackground; cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]; cover.accessibilityLabel = "Contract call hidden"; view.addSubview(cover); privacyCover = cover } }
   private func interrupt() { dispatchPrecondition(condition: .onQueue(.main)); installPrivacyCover(); locked { securityPolicy.invalidate() }; coordinator.lock(); finish(.interrupted(identity: request.operationId)) }
-  private func finish(_ result: IOSContractCallTerminal) { dispatchPrecondition(condition: .onQueue(.main)); let deliver = locked { guard !terminalDelivered else { return false }; terminalDelivered = true; securityPolicy.invalidate(); return true }; guard deliver else { return }; coordinator.lock(); clear(); DispatchQueue.main.async { [self] in observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll(); screen?.clearRequestUI(); if let navigation { navigation.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { self.terminal(result) } } else { terminal(result) } } }
+  private func finish(_ result: IOSContractCallTerminal, lockCoordinator: Bool = true) { dispatchPrecondition(condition: .onQueue(.main)); let deliver = locked { guard !terminalDelivered else { return false }; terminalDelivered = true; securityPolicy.invalidate(); return true }; guard deliver else { return }; if lockCoordinator { coordinator.lock() }; clear(); DispatchQueue.main.async { [self] in observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll(); screen?.clearRequestUI(); if let navigation { navigation.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { self.terminal(result) } } else { terminal(result) } } }
   private func initialBoundary(_ candidate: IOSContractCallRequest, generation: UInt64) -> Bool { locked { !terminalDelivered && securityPolicy.admitsInitial(generation) } && admissionValidation(candidate) && IOSContractCallRequestParser.currentTimeMs < candidate.evidenceExpiresAtMs }
   private func postAuthenticationBoundary(_ candidate: IOSContractCallRequest) -> Bool { let mainSecure: Bool; if Thread.isMainThread { mainSecure = postAuthenticationIsCurrentOnMain() } else { mainSecure = DispatchQueue.main.sync { postAuthenticationIsCurrentOnMain() } }; return mainSecure && admissionValidation(candidate) && IOSContractCallRequestParser.currentTimeMs < candidate.evidenceExpiresAtMs }
   private func beginAuthentication(from generation: UInt64) { guard locked({ securityPolicy.beginAuthentication(from: generation) }) else { coordinator.lock(); return } }
@@ -751,8 +969,8 @@ final class IOSContractCallFlowController: NSObject, @unchecked Sendable {
 private final class IOSContractCallViewController: UIViewController {
   private weak var flow: IOSContractCallFlowController?; private let scroll = UIScrollView(); private let stack = UIStackView(); private var approveButton: UIButton?
   private var detailAcknowledged = false; private var warningAcknowledged = [Bool](); private var warningButtons = [UIButton](); private var detailButton: UIButton?; private var timer: Timer?
-  private var detailAcknowledgement = IOSContractCallReviewPresentation.standard.detailAcknowledgement
-  private var approvalLabel = IOSContractCallReviewPresentation.standard.approvalLabel
+  private var detailAcknowledgement = IOSContractCallReviewPresentation.generic.detailAcknowledgement
+  private var approvalLabel = IOSContractCallReviewPresentation.generic.approvalLabel
   init(flow: IOSContractCallFlowController) { self.flow = flow; super.init(nibName: nil, bundle: nil) }; required init?(coder: NSCoder) { nil }
   override func viewDidLoad() { super.viewDidLoad(); view.backgroundColor = UIColor(red: 7.0/255.0, green: 9.0/255.0, blue: 7.0/255.0, alpha: 1); scroll.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(scroll); stack.axis = .vertical; stack.spacing = 14; stack.translatesAutoresizingMaskIntoConstraints = false; stack.isLayoutMarginsRelativeArrangement = true; stack.layoutMargins = UIEdgeInsets(top: 24, left: 20, bottom: 24, right: 20); scroll.addSubview(stack); NSLayoutConstraint.activate([scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor), scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor), stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor), stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor), stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)]) }
   func render(request: IOSContractCallRequest, review: IOSContractCallReview,
@@ -760,13 +978,41 @@ private final class IOSContractCallViewController: UIViewController {
     detailAcknowledgement = presentation.detailAcknowledgement; approvalLabel = presentation.approvalLabel
     title = presentation.title; let firstHeading = heading(presentation.title, .title1); field("From", request.signer.address, mono: true); field("Contract", request.targetAddress, mono: true)
     if let summary = presentation.summary { field("Built-in Earn step", summary) }
+    if review.additionalFee != nil {
+      field("Network", "\(presentation.networkName ?? request.chain.name) · \(request.chain.id)")
+    }
     heading("Rust-verified transaction bytes", .headline)
-    field("Native value · Rust-derived", review.value); field("Maximum fee · Rust-derived", review.maximumFee); field("Maximum cost · Rust-derived", review.maximumCost)
+    field("Native value · Rust-derived", review.value)
+    if let additionalFee = review.additionalFee, let networkCost = review.maximumNetworkCost {
+      field("Maximum execution gas fee · Rust-derived", review.maximumFee)
+      field("Additional L1 data fee", additionalFee)
+      field("Maximum network cost (execution + L1 data fee)", networkCost)
+      field("Maximum transaction total", review.maximumCost)
+      field("Balance after maximum", review.balanceAfter)
+    } else {
+      field("Maximum fee · Rust-derived", review.maximumFee)
+      field("Maximum cost · Rust-derived", review.maximumCost)
+    }
+    if let fee = review.feeEdit {
+      heading("Fees edited", .headline)
+      field("Original max base fee per gas", "\(fee.originalMaxBaseFeePerGas) wei", mono: true)
+      field("New max base fee per gas", "\(fee.newMaxBaseFeePerGas) wei", mono: true)
+      field("Original max priority fee per gas", "\(fee.originalMaxPriorityFeePerGas) wei", mono: true)
+      field("New max priority fee per gas", "\(fee.newMaxPriorityFeePerGas) wei", mono: true)
+      field("Original max fee per gas", "\(fee.originalMaxFeePerGas) wei", mono: true)
+      field("New max fee per gas", "\(fee.newMaxFeePerGas) wei", mono: true)
+      field("Original maximum network fee", fee.originalMaximumNetworkFee, mono: true)
+      field("New maximum network fee", fee.newMaximumNetworkFee, mono: true)
+      field("Original maximum total", fee.originalMaximumTotal, mono: true)
+      field("New maximum total", fee.newMaximumTotal, mono: true)
+    }
     heading("Call data", .headline); label(request.calldataHex, mono: true); field("Effect", "This calls contract code with the exact data shown. Wren cannot verify what the contract will do.")
-    field("Transaction details (Rust-verified)", "Network \(request.chain.name) · \(request.chain.id)\nNonce \(request.nonce.decimal)\nGas limit \(request.gasLimit.decimal)\nMax priority fee \(request.maxPriorityFeePerGas.decimal)\nMax fee per gas \(request.maxFeePerGas.decimal)\nCalldata hash \(review.calldataHash)", mono: true)
+    field("Transaction details (Rust-verified)", "Network \(request.chain.name) · \(request.chain.id)\nNonce \(request.nonce.decimal)\nGas limit \(request.gasLimit.decimal)\nMax priority fee \(request.maxPriorityFeePerGas.decimal) wei\nMax fee per gas \(request.maxFeePerGas.decimal) wei\nCalldata hash \(review.calldataHash)", mono: true)
     heading("Network observations from the app (unverified)", .headline)
-    field("Advisory balance after", "\(review.balanceAfter)\nComputed from unverified configured-RPC balances.")
-    field("Network fee observations (unverified)", "Gas estimate \(request.gasEstimated)\nNext base fee per gas \(request.nextBaseFeePerGas)\nSelected priority fee \(request.maxPriorityFeePerGas.decimal)\nSelected max fee \(request.maxFeePerGas.decimal)\nThe app and network service supplied these inputs; Rust verifies the resulting transaction bytes, not these observations.", mono: true)
+    if review.additionalFee == nil {
+      field("Advisory balance after", "\(review.balanceAfter)\nComputed from unverified configured-RPC balances.")
+    }
+    field("Network fee observations (unverified)", "Gas estimate \(request.gasEstimated)\nNext base fee per gas \(request.nextBaseFeePerGas) wei\nSelected priority fee \(request.maxPriorityFeePerGas.decimal) wei\nSelected max fee \(request.maxFeePerGas.decimal) wei\nThe app and network service supplied these inputs; Rust verifies the resulting transaction bytes, not these observations.", mono: true)
     field("Advisory configured-RPC target code / hash", "Configured-RPC code (\(request.targetCode.count) bytes)\n0x\(request.targetCode.map { String(format: "%02x", $0) }.joined())\nHash \(review.targetCodeHash)", mono: true)
     field("Advisory simulation", "Unverified configured-RPC simulation succeeded at block \(request.simulationBlockNumber), using \(request.simulationGasUsed) gas; execution is not guaranteed.")
     let detail = button("☐ \(presentation.detailAcknowledgement)", filled: false); detail.tag = -1; detail.accessibilityLabel = presentation.detailAcknowledgement; detail.accessibilityValue = "Not checked"; detail.addTarget(self, action: #selector(toggle(_:)), for: .touchUpInside); stack.addArrangedSubview(detail); detailButton = detail
@@ -783,7 +1029,7 @@ private final class IOSContractCallViewController: UIViewController {
   var approvalRequirementsSatisfied: Bool { IOSContractCallApprovalRequirements(detailAcknowledged: detailAcknowledged, warningAcknowledgements: warningAcknowledged, requiredWarningCount: warningButtons.count).satisfied }
   func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Review all details and acknowledge every warning before signing.") }
   func setWorking(_ value: Bool) { approveButton?.isEnabled = !value && approvalRequirementsSatisfied; detailButton?.isEnabled = !value; warningButtons.forEach { $0.isEnabled = !value } }
-  func clearRequestUI() { timer?.invalidate(); timer = nil; detailAcknowledged = false; detailButton = nil; detailAcknowledgement = IOSContractCallReviewPresentation.standard.detailAcknowledgement; approvalLabel = IOSContractCallReviewPresentation.standard.approvalLabel; warningAcknowledged.removeAll(); warningButtons.removeAll(); stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
+  func clearRequestUI() { timer?.invalidate(); timer = nil; detailAcknowledged = false; detailButton = nil; detailAcknowledgement = IOSContractCallReviewPresentation.generic.detailAcknowledgement; approvalLabel = IOSContractCallReviewPresentation.generic.approvalLabel; warningAcknowledged.removeAll(); warningButtons.removeAll(); stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
   @discardableResult private func heading(_ text: String, _ style: UIFont.TextStyle) -> UILabel { let view = label(text); view.font = UIFontMetrics(forTextStyle: style).scaledFont(for: UIFont(name: "Recursive-SansLinearStatic", size: UIFont.preferredFont(forTextStyle: style).pointSize) ?? .preferredFont(forTextStyle: style)); view.accessibilityTraits = .header; return view }
   private func field(_ name: String, _ value: String, mono: Bool = false) { heading(name, .caption1); label(value, mono: mono) }
   @discardableResult private func label(_ text: String, mono: Bool = false) -> UILabel { let view = UILabel(); view.text = text; view.numberOfLines = 0; view.lineBreakMode = .byCharWrapping; view.textColor = UIColor(red: 242.0/255.0, green: 244.0/255.0, blue: 239.0/255.0, alpha: 1); view.adjustsFontForContentSizeCategory = true; let fallback = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular); let base = mono ? (UIFont(name: "FiraCode-Regular", size: 14) ?? fallback) : (UIFont(name: "Recursive-SansLinearStatic", size: 16) ?? .preferredFont(forTextStyle: .body)); view.font = UIFontMetrics(forTextStyle: mono ? .callout : .body).scaledFont(for: base); stack.addArrangedSubview(view); return view }

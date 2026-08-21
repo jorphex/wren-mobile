@@ -33,7 +33,7 @@ class AndroidContractCallBoundaryPolicyTest {
       "AndroidContractCallSigningFlowController(",
     )
     assertTrue(source("AndroidBuildCapabilities.kt").contains("const val DISTRIBUTION_CONTRACT_CALL_SIGNING_ENABLED = false"))
-    assertTrue(bridge.contains("secretFlow != null || seedChildDerivation != null || signingFlow != null"))
+    assertTrue(bridge.contains("secureOperationBusy()"))
     assertTrue(module.contains("\"canSignContractCall\" to AndroidBuildCapabilities.contractCallSigningEnabled"))
     assertTrue(module.contains("\"canStoreSecrets\" to AndroidBuildCapabilities.secretFlowsEnabled"))
   }

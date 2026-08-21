@@ -44,8 +44,9 @@ enum IOSEarnWorkflowRequestParser {
       ["approval-reset", "approval-exact", "action"].contains(stepProfile),
       exactSafeInteger(workflow["policyVersion"]) == 1,
       let nested = value["contractCall"] as? [String: Any],
-      var contractCall = IOSContractCallRequestParser.parse(nested, nowMs: nowMs),
-      contractCall.chain.id == "eip155:1", contractCall.chain.name == "Mainnet", !contractCall.chain.testnet,
+      var contractCall = IOSContractCallRequestParser.parseFixedEarn(nested, nowMs: nowMs),
+      ["eip155:1", "eip155:8453", "eip155:747474"].contains(contractCall.chain.id),
+      !contractCall.chain.testnet,
       authority["accountId"] as? String == contractCall.signer.id,
       authority["accountAddress"] as? String == contractCall.signer.address,
       authority["chainId"] as? String == contractCall.chain.id,
@@ -97,6 +98,7 @@ struct IOSEarnWorkflowDescriptor: Sendable {
   let decimals: Int
   let amount: IOSUInt256
   let action: String
+  let chainName: String
   let targetRole: String
 
   var summary: String {
@@ -104,14 +106,20 @@ struct IOSEarnWorkflowDescriptor: Sendable {
       return "\(vaultName) · Cancel cooldown\nNo token amount moves in this call."
     }
     let rendered = IOSNativeTransferReviewPolicy.format(amount, decimals: decimals, symbol: symbol)
-    return "\(vaultName) · \(actionLabel)\nExact amount: \(rendered)\nRaw base units: \(amount.decimal)"
+    return "\(vaultName) · \(actionLabel) · \(chainName)\nExact amount: \(rendered)\nRaw base units: \(amount.decimal)"
   }
 }
 
-/// Fixed mainnet catalog and ABI fence for Earn. The outer request can name a
-/// policy step, but it cannot select a target, selector, receiver, spender,
-/// loss tolerance, display symbol, or decimal scale.
+/// Fixed eight-vault catalog and ABI fence for Earn. The outer request can
+/// name a policy step, but it cannot select a chain, target, selector,
+/// receiver, spender, loss tolerance, display symbol, or decimal scale.
 enum IOSEarnWorkflowCatalog {
+  typealias ExpectedCall = (
+    target: String, data: Data, name: String, variantName: String,
+    symbol: String, decimals: Int, chainId: String, chainName: String,
+    targetRole: String
+  )
+
   private static let yvUsd = "0x696d02Db93291651ED510704c9b286841d506987"
   private static let yvUsdAsset = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
   private static let yvUsdLocked = "0xAaaFEa48472f77563961Cdb53291DEDfB46F9040"
@@ -124,6 +132,14 @@ enum IOSEarnWorkflowCatalog {
   private static let yBoldAsset = "0x6440f144b7e50D6a8439336510312d2F54beB01D"
   private static let yBoldStaked = "0x23346B04a7f55b8760E5860AA5A77383D63491cD"
   private static let yBoldZap = "0xE7099092533A3FB693Bb123cD96B8e53b4d83C58"
+  private static let baseUsdcH = "0xc3BD0A2193c8F027B82ddE3611D18589ef3f62a9"
+  private static let baseUsdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+  private static let katanaVbUsdc = "0x80c34BD3A3569E126e7055831036aa7b212cB159"
+  private static let katanaVbUsdcAsset = "0x203A662b0BD271A6ed5a60EdFbd04bFce608FD36"
+  private static let katanaVbEth = "0xE007CA01894c863d7898045ed5A3B4Abf0b18f37"
+  private static let katanaVbEthAsset = "0xEE7D8BCFb72bC1880D0Cf19822eB0A2e6577aB62"
+  private static let katanaVbUsdt = "0x9A6bd7B6Fd5C4F87eb66356441502fc7dCdd185B"
+  private static let katanaVbUsdtAsset = "0x2DCa96907fde857dd3D816880A0df407eeB2D2F2"
 
   static func validate(request: [String: Any], profile: String,
                        contractCall: IOSContractCallRequest) -> IOSEarnWorkflowDescriptor? {
@@ -133,21 +149,16 @@ enum IOSEarnWorkflowCatalog {
       let stage = request["stage"] as? String,
       let amountText = request["amountBaseUnits"] as? String,
       let amount = IOSUInt256(decimal: amountText, maximumDigits: 78),
-      contractCall.value == .zero
-    else { return nil }
-
-    guard let expected = expectedCall(vaultId: vaultId, variantId: variantId, action: action,
-      stage: stage, amount: amount, owner: contractCall.signer.addressBytes, profile: profile),
+      (action == "cancel-cooldown") == (amount == .zero),
+      contractCall.value == .zero,
+      let expected = expectedCall(vaultId: vaultId, variantId: variantId, action: action,
+        stage: stage, amount: amount, owner: contractCall.signer.addressBytes, profile: profile),
+      contractCall.chain.id == expected.chainId,
+      contractCall.chain.name == (expected.chainId == "eip155:1" ? "Mainnet" : expected.chainName),
       let target = address(expected.target), contractCall.target == target,
       contractCall.calldata == expected.data
     else { return nil }
-    let variantName: String
-    switch (vaultId, variantId) {
-    case ("ethereum-yvusd", "locked"): variantName = "Locked yvUSD"
-    case ("ethereum-yvusd", "unlocked"): variantName = "yvUSD"
-    case ("ethereum-ybold", _): variantName = "Staked yBOLD"
-    default: variantName = expected.name
-    }
+
     let actionLabel: String
     if profile == "approval-reset" { actionLabel = "Reset allowance" }
     else if profile == "approval-exact" { actionLabel = "Approve exact allowance" }
@@ -161,90 +172,143 @@ enum IOSEarnWorkflowCatalog {
       default: return nil
       }
     }
-    let targetRole: String
-    if [yvUsd, usds, weth, yBold].contains(expected.target) { targetRole = "vault" }
-    else if [yvUsdLocked, yBoldStaked].contains(expected.target) { targetRole = "companion" }
-    else if [yvUsdAsset, usdsAsset, wethAsset, yBoldAsset].contains(expected.target) { targetRole = "asset-token" }
-    else { targetRole = "periphery" }
-    return IOSEarnWorkflowDescriptor(vaultName: expected.name, variantName: variantName,
+    return IOSEarnWorkflowDescriptor(
+      vaultName: expected.name, variantName: expected.variantName,
       actionLabel: actionLabel, symbol: expected.symbol, decimals: expected.decimals,
-      amount: amount, action: action, targetRole: targetRole)
+      amount: amount, action: action, chainName: expected.chainName,
+      targetRole: expected.targetRole
+    )
   }
 
   static func expectedCall(vaultId: String, variantId: String, action: String, stage: String,
-                           amount: IOSUInt256, owner: Data, profile: String) -> (target: String, data: Data, name: String, symbol: String, decimals: Int)? {
-    let expected: (target: String, data: Data, name: String, symbol: String, decimals: Int)?
+                           amount: IOSUInt256, owner: Data, profile: String) -> ExpectedCall? {
+    guard (action == "cancel-cooldown") == (amount == .zero) else { return nil }
     switch vaultId {
     case "ethereum-yvusds-1":
-      expected = direct(vault: usds, asset: usdsAsset, name: "USDS-1 yVault", symbol: "USDS", decimals: 18,
-        variant: variantId, action: action, stage: stage, amount: amount, owner: owner, profile: profile)
+      return direct(vault: usds, asset: usdsAsset, name: "USDS-1 yVault", symbol: "USDS", shareSymbol: "yvUSDS-1", decimals: 18,
+        chainId: "eip155:1", chainName: "Ethereum", variant: variantId, action: action,
+        stage: stage, amount: amount, owner: owner, profile: profile)
     case "ethereum-yvweth-1":
-      expected = direct(vault: weth, asset: wethAsset, name: "WETH-1 yVault", symbol: "WETH", decimals: 18,
-        variant: variantId, action: action, stage: stage, amount: amount, owner: owner, profile: profile)
+      return direct(vault: weth, asset: wethAsset, name: "WETH-1 yVault", symbol: "WETH", shareSymbol: "yvWETH-1", decimals: 18,
+        chainId: "eip155:1", chainName: "Ethereum", variant: variantId, action: action,
+        stage: stage, amount: amount, owner: owner, profile: profile)
+    case "base-yvusdc-h":
+      return direct(vault: baseUsdcH, asset: baseUsdc, name: "USDC Horizon yVault", symbol: "USDC", shareSymbol: "yvUSDC-H", decimals: 6,
+        chainId: "eip155:8453", chainName: "Base", variant: variantId, action: action,
+        stage: stage, amount: amount, owner: owner, profile: profile)
+    case "katana-yvvbusdc":
+      return direct(vault: katanaVbUsdc, asset: katanaVbUsdcAsset, name: "vbUSDC yVault", symbol: "vbUSDC", shareSymbol: "yvvbUSDC", decimals: 6,
+        chainId: "eip155:747474", chainName: "Katana", variant: variantId, action: action,
+        stage: stage, amount: amount, owner: owner, profile: profile)
+    case "katana-yvvbeth":
+      return direct(vault: katanaVbEth, asset: katanaVbEthAsset, name: "vbETH yVault", symbol: "vbETH", shareSymbol: "yvvbETH", decimals: 18,
+        chainId: "eip155:747474", chainName: "Katana", variant: variantId, action: action,
+        stage: stage, amount: amount, owner: owner, profile: profile)
+    case "katana-yvvbusdt":
+      return direct(vault: katanaVbUsdt, asset: katanaVbUsdtAsset, name: "vbUSDT yVault", symbol: "vbUSDT", shareSymbol: "yvvbUSDT", decimals: 6,
+        chainId: "eip155:747474", chainName: "Katana", variant: variantId, action: action,
+        stage: stage, amount: amount, owner: owner, profile: profile)
     case "ethereum-yvusd":
-      expected = yvUsdStep(variant: variantId, action: action, stage: stage, amount: amount, owner: owner, profile: profile)
+      return yvUsdStep(variant: variantId, action: action, stage: stage, amount: amount,
+        owner: owner, profile: profile)
     case "ethereum-ybold":
-      expected = yBoldStep(variant: variantId, action: action, stage: stage, amount: amount, owner: owner, profile: profile)
-    default: expected = nil
-    }
-    return expected
-  }
-
-  private static func direct(vault: String, asset: String, name: String, symbol: String, decimals: Int,
-                             variant: String, action: String, stage: String, amount: IOSUInt256,
-                             owner: Data, profile: String) -> (target: String, data: Data, name: String, symbol: String, decimals: Int)? {
-    guard variant == "direct", stage == "single", ["deposit", "withdraw"].contains(action) else { return nil }
-    guard profile == "action" || action == "deposit" else { return nil }
-    let call: Data
-    switch profile {
-    case "approval-reset": call = abi("approve(address,uint256)", [word(address(vault)!), word(.zero)])
-    case "approval-exact": call = abi("approve(address,uint256)", [word(address(vault)!), word(amount)])
-    case "action":
-      call = action == "deposit" ? abi("deposit(uint256,address)", [word(amount), word(owner)]) :
-        abi("withdraw(uint256,address,address)", [word(amount), word(owner), word(owner)])
+      return yBoldStep(variant: variantId, action: action, stage: stage, amount: amount,
+        owner: owner, profile: profile)
     default: return nil
     }
-    let target = profile == "action" ? vault : asset
-    return (target, call, name, symbol, decimals)
   }
 
-  private static func yvUsdStep(variant: String, action: String, stage: String, amount: IOSUInt256,
-                                owner: Data, profile: String) -> (target: String, data: Data, name: String, symbol: String, decimals: Int)? {
-    let base: (target: String, data: Data, approvalToken: String?, spender: String?, symbol: String, decimals: Int)?
-    if variant == "unlocked", stage == "single", ["deposit", "withdraw"].contains(action) {
-      base = (yvUsd, action == "deposit" ? abi("deposit(uint256,address)", [word(amount), word(owner)]) : abi("withdraw(uint256,address,address)", [word(amount), word(owner), word(owner)]), action == "deposit" ? yvUsdAsset : nil, action == "deposit" ? yvUsd : nil, "USDC", 6)
+  private static func direct(
+    vault: String, asset: String, name: String, symbol: String, shareSymbol: String, decimals: Int,
+    chainId: String, chainName: String, variant: String, action: String, stage: String,
+    amount: IOSUInt256, owner: Data, profile: String
+  ) -> ExpectedCall? {
+    guard variant == "direct" else { return nil }
+    let call: Data
+    let target: String
+    let role: String
+    if profile == "approval-reset" || profile == "approval-exact" {
+      guard action == "deposit", stage == "single", let spender = address(vault) else { return nil }
+      call = abi("approve(address,uint256)", [word(spender), word(profile == "approval-reset" ? .zero : amount)])
+      target = asset; role = "asset-token"
+    } else if profile == "action", action == "deposit", stage == "single" {
+      call = abi("deposit(uint256,address)", [word(amount), word(owner)])
+      target = vault; role = "vault"
+    } else if profile == "action", action == "withdraw", stage == "single" {
+      call = abi("withdraw(uint256,address,address)", [word(amount), word(owner), word(owner)])
+      target = vault; role = "vault"
+    } else if profile == "action", action == "withdraw", stage == "redeem" {
+      call = abi("redeem(uint256,address,address)", [word(amount), word(owner), word(owner)])
+      target = vault; role = "vault"
+    } else { return nil }
+    let reviewSymbol = action == "withdraw" && stage == "redeem" ? shareSymbol : symbol
+    return (target, call, name, name, reviewSymbol, decimals, chainId, chainName, role)
+  }
+
+  private static func yvUsdStep(
+    variant: String, action: String, stage: String, amount: IOSUInt256,
+    owner: Data, profile: String
+  ) -> ExpectedCall? {
+    let base: (target: String, data: Data, approvalToken: String?, spender: String?, symbol: String, role: String)?
+    if variant == "unlocked", action == "deposit", stage == "single" {
+      base = (yvUsd, abi("deposit(uint256,address)", [word(amount), word(owner)]), yvUsdAsset, yvUsd, "USDC", "vault")
+    } else if variant == "unlocked", action == "withdraw", stage == "single" {
+      base = (yvUsd, abi("withdraw(uint256,address,address)", [word(amount), word(owner), word(owner)]), nil, nil, "USDC", "vault")
+    } else if variant == "unlocked", action == "withdraw", stage == "redeem" {
+      base = (yvUsd, abi("redeem(uint256,address,address)", [word(amount), word(owner), word(owner)]), nil, nil, "yvUSD", "vault")
     } else if variant == "locked", stage == "single", action == "deposit" {
-      base = (yvUsdZap, abi("zapIn(uint256,address)", [word(amount), word(owner)]), yvUsdAsset, yvUsdZap, "USDC", 6)
+      base = (yvUsdZap, abi("zapIn(uint256,address)", [word(amount), word(owner)]), yvUsdAsset, yvUsdZap, "USDC", "periphery")
     } else if variant == "locked", stage == "single", action == "start-cooldown" {
-      base = (yvUsdLocked, abi("startCooldown(uint256)", [word(amount)]), nil, nil, "Locked yvUSD", 6)
-    } else if variant == "locked", stage == "single", action == "cancel-cooldown", amount == .zero {
-      base = (yvUsdLocked, abi("cancelCooldown()", []), nil, nil, "Locked yvUSD", 6)
+      base = (yvUsdLocked, abi("startCooldown(uint256)", [word(amount)]), nil, nil, "Locked yvUSD", "companion")
+    } else if variant == "locked", stage == "single", action == "cancel-cooldown" {
+      base = (yvUsdLocked, abi("cancelCooldown()", []), nil, nil, "Locked yvUSD", "companion")
     } else if variant == "locked", stage == "locked-unlock", action == "withdraw" {
-      base = (yvUsdLocked, abi("withdraw(uint256,address,address)", [word(amount), word(owner), word(owner)]), nil, nil, "yvUSD", 6)
+      base = (yvUsdLocked, abi("withdraw(uint256,address,address)", [word(amount), word(owner), word(owner)]), nil, nil, "yvUSD", "companion")
+    } else if variant == "locked", stage == "locked-unlock-redeem", action == "withdraw" {
+      base = (yvUsdLocked, abi("redeem(uint256,address,address)", [word(amount), word(owner), word(owner)]), nil, nil, "Locked yvUSD", "companion")
     } else { base = nil }
     guard let base else { return nil }
-    if profile == "action" { return (base.target, base.data, "yvUSD", base.symbol, base.decimals) }
-    guard let token = base.approvalToken, let spender = base.spender else { return nil }
+    let variantName = variant == "locked" ? "Locked yvUSD" : "yvUSD"
+    if profile == "action" {
+      return (base.target, base.data, "yvUSD", variantName, base.symbol, 6,
+        "eip155:1", "Ethereum", base.role)
+    }
+    guard let token = base.approvalToken, let spender = base.spender,
+      profile == "approval-reset" || profile == "approval-exact",
+      let spenderBytes = address(spender)
+    else { return nil }
     let approvalAmount = profile == "approval-reset" ? IOSUInt256.zero : amount
-    guard profile == "approval-reset" || profile == "approval-exact" else { return nil }
-    return (token, abi("approve(address,uint256)", [word(address(spender)!), word(approvalAmount)]), "yvUSD", base.symbol, base.decimals)
+    return (token, abi("approve(address,uint256)", [word(spenderBytes), word(approvalAmount)]),
+      "yvUSD", variantName, base.symbol, 6, "eip155:1", "Ethereum", "asset-token")
   }
 
-  private static func yBoldStep(variant: String, action: String, stage: String, amount: IOSUInt256,
-                                owner: Data, profile: String) -> (target: String, data: Data, name: String, symbol: String, decimals: Int)? {
+  private static func yBoldStep(
+    variant: String, action: String, stage: String, amount: IOSUInt256,
+    owner: Data, profile: String
+  ) -> ExpectedCall? {
     guard stage == "single" else { return nil }
-    let base: (target: String, data: Data, token: String, spender: String, symbol: String)?
+    let base: (target: String, data: Data, token: String, spender: String, symbol: String, role: String)?
     if variant == "direct", action == "stake" {
-      base = (yBoldStaked, abi("deposit(uint256,address)", [word(amount), word(owner)]), yBold, yBoldStaked, "yBOLD")
+      base = (yBoldStaked, abi("deposit(uint256,address)", [word(amount), word(owner)]), yBold, yBoldStaked, "yBOLD", "companion")
     } else if variant == "staked", action == "deposit" {
-      base = (yBoldZap, abi("zapIn(uint256,address)", [word(amount), word(owner)]), yBoldAsset, yBoldZap, "BOLD")
+      base = (yBoldZap, abi("zapIn(uint256,address)", [word(amount), word(owner)]), yBoldAsset, yBoldZap, "BOLD", "periphery")
     } else if variant == "staked", action == "withdraw" {
-      base = (yBoldZap, abi("zapOut(uint256,address,uint256)", [word(amount), word(owner), word(.zero)]), yBoldStaked, yBoldZap, "ysyBOLD")
+      base = (yBoldZap, abi("zapOut(uint256,address,uint256)", [word(amount), word(owner), word(.zero)]), yBoldStaked, yBoldZap, "ysyBOLD", "periphery")
     } else { base = nil }
     guard let base else { return nil }
-    if profile == "action" { return (base.target, base.data, "Staked yBOLD", base.symbol, 18) }
-    guard profile == "approval-reset" || profile == "approval-exact" else { return nil }
-    return (base.token, abi("approve(address,uint256)", [word(address(base.spender)!), word(profile == "approval-reset" ? .zero : amount)]), "Staked yBOLD", base.symbol, 18)
+    if profile == "action" {
+      return (base.target, base.data, "Staked yBOLD", "Staked yBOLD", base.symbol, 18,
+        "eip155:1", "Ethereum", base.role)
+    }
+    guard profile == "approval-reset" || profile == "approval-exact",
+      let spender = address(base.spender)
+    else { return nil }
+    let approvalRole = base.token == yBold ? "vault" :
+      (base.token == yBoldStaked ? "companion" : "asset-token")
+    return (base.token, abi("approve(address,uint256)", [
+      word(spender), word(profile == "approval-reset" ? .zero : amount),
+    ]), "Staked yBOLD", "Staked yBOLD",
+      base.symbol, 18, "eip155:1", "Ethereum", approvalRole)
   }
 
   private static func abi(_ signature: String, _ words: [Data]) -> Data {
@@ -283,13 +347,24 @@ enum IOSEarnWorkflowReviewPresentation {
     case "approval-exact": action = "Set exact token approval"
     default: action = "Complete Earn step"
     }
-    var warnings = [
-      "Each Earn step is independent. Completing this step does not authorize any later step; partial completion can remain onchain.",
-      "Built-in Earn catalog only. This review is not a requester endorsement and does not show yield, APY, TVL, or a risk tier.",
-    ]
+    var warnings = [String]()
     if request.stepProfile == "approval-reset" {
-      warnings.insert("This resets an existing token approval to zero. A later exact approval needs a fresh onchain observation and separate review.", at: 0)
+      warnings.append("This resets an existing token approval to zero. A later exact approval needs a fresh onchain observation and separate review.")
+    } else if request.stepProfile == "approval-exact" {
+      warnings.append("This approval is limited to the exact amount shown. It is not a standing or unlimited approval.")
     }
+    warnings.append("This is a smart-contract interaction. Wren cannot guarantee execution or the contract outcome.")
+    warnings.append("Each Earn step is independent. Completing this step does not authorize any later step; partial completion can remain onchain.")
+    warnings.append("Built-in Earn catalog only. This review is not a requester endorsement and does not show yield, APY, TVL, or a risk tier.")
+    switch request.contractCall.additionalFee {
+    case .some(.opStackL1Fee(_, _, _)):
+      warnings.append("Base includes the exact additional L1 data fee shown. It is included in the maximum network cost and balance after maximum.")
+    case .some(.none):
+      warnings.append("This fixed Earn route has no separate L1 data fee; the additional fee is exactly zero.")
+    case .none:
+      break
+    }
+    warnings.append("Signing returns only this step's raw transaction. Wren does not submit it or authorize a later step from this review.")
     if request.stepProfile == "action" {
       warnings.append("A cooldown or withdrawal consequence may remain onchain after this independent step. Review the exact calldata and contract before continuing.")
     }
@@ -298,7 +373,8 @@ enum IOSEarnWorkflowReviewPresentation {
       approvalLabel: "Continue with Earn step",
       detailAcknowledgement: "I reviewed the exact Earn step, full contract, calldata, value, and fees",
       supplementalWarnings: warnings,
-      summary: request.descriptor.summary
+      summary: request.descriptor.summary,
+      networkName: request.descriptor.chainName
     )
   }
 }

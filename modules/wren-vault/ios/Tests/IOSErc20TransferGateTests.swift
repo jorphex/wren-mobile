@@ -13,7 +13,11 @@ final class IOSErc20TransferGateTests: XCTestCase {
       operationId: "txop:00000000000000000000000000000000", signerRecord: makeSigner(),
       chain: makeChain(), unsigned: Data([2]), admission: admission, signer: Data(repeating: 1, count: 20),
       chainId: IOSUInt256(limbs: [1, 0, 0, 0]), tokenContract: token, recipient: recipient,
-      amount: IOSUInt256(limbs: [7, 0, 0, 0]), tokenDecimals: 6, preflightReviewFingerprint: Data(repeating: 1, count: 32),
+      amount: IOSUInt256(limbs: [7, 0, 0, 0]), tokenDecimals: 6,
+      transactionNonce: .zero, transactionGasLimit: IOSUInt256(limbs: [6, 0, 0, 0]),
+      transactionMaxFeePerGas: IOSUInt256(limbs: [2, 0, 0, 0]),
+      transactionMaxPriorityFeePerGas: IOSUInt256(limbs: [1, 0, 0, 0]), transactionData: "0xa9059cbb",
+      preflightReviewFingerprint: Data(repeating: 1, count: 32),
       configFingerprint: "0x" + String(repeating: "1", count: 64),
       maximumNativeFee: IOSUInt256(limbs: [12, 0, 0, 0]), tokenBalanceAfter: .zero,
       nativeBalanceAfter: .zero, expiresAtMs: 2_000, provenance: .custom, warnings: [.customToken]
@@ -51,7 +55,7 @@ final class IOSErc20TransferGateTests: XCTestCase {
 
   private func makeRequest(expiresAtMs: Int64 = 2_000) -> IOSErc20TransferReviewRequest {
     var admission = Data(repeating: 1, count: 169); admission[136] = 6
-    return IOSErc20TransferReviewRequest(operationId: "txop:00000000000000000000000000000000", signerRecord: makeSigner(), chain: makeChain(), unsigned: Data([2]), admission: admission, signer: Data(repeating: 1, count: 20), chainId: IOSUInt256(limbs: [1, 0, 0, 0]), tokenContract: Data(repeating: 2, count: 20), recipient: Data(repeating: 3, count: 20), amount: IOSUInt256(limbs: [7, 0, 0, 0]), tokenDecimals: 6, preflightReviewFingerprint: Data(repeating: 1, count: 32), configFingerprint: "0x" + String(repeating: "1", count: 64), maximumNativeFee: IOSUInt256(limbs: [12, 0, 0, 0]), tokenBalanceAfter: .zero, nativeBalanceAfter: .zero, expiresAtMs: expiresAtMs, provenance: .custom, warnings: [.customToken])
+    return IOSErc20TransferReviewRequest(operationId: "txop:00000000000000000000000000000000", signerRecord: makeSigner(), chain: makeChain(), unsigned: Data([2]), admission: admission, signer: Data(repeating: 1, count: 20), chainId: IOSUInt256(limbs: [1, 0, 0, 0]), tokenContract: Data(repeating: 2, count: 20), recipient: Data(repeating: 3, count: 20), amount: IOSUInt256(limbs: [7, 0, 0, 0]), tokenDecimals: 6, transactionNonce: .zero, transactionGasLimit: IOSUInt256(limbs: [6, 0, 0, 0]), transactionMaxFeePerGas: IOSUInt256(limbs: [2, 0, 0, 0]), transactionMaxPriorityFeePerGas: IOSUInt256(limbs: [1, 0, 0, 0]), transactionData: "0xa9059cbb", preflightReviewFingerprint: Data(repeating: 1, count: 32), configFingerprint: "0x" + String(repeating: "1", count: 64), maximumNativeFee: IOSUInt256(limbs: [12, 0, 0, 0]), tokenBalanceAfter: .zero, nativeBalanceAfter: .zero, expiresAtMs: expiresAtMs, provenance: .custom, warnings: [.customToken])
   }
   private func makeFacts(_ request: IOSErc20TransferReviewRequest) -> IOSErc20TransferReviewFacts {
     IOSErc20TransferReviewFacts(tokenContract: request.tokenContract, recipient: request.recipient, amount: request.amount, tokenDecimals: request.tokenDecimals, maximumNativeFee: request.maximumNativeFee, tokenBalanceAfter: request.tokenBalanceAfter, nativeBalanceAfter: request.nativeBalanceAfter, expiresAtMs: request.expiresAtMs, provenance: request.provenance, warnings: request.warnings, digest: Data(repeating: 2, count: 32), commitment: Data(repeating: 1, count: 32))

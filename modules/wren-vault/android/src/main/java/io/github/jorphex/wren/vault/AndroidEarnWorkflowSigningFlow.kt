@@ -94,16 +94,24 @@ internal class AndroidEarnWorkflowSigningFlowController(
   fun createView(context: Context, owner: AndroidEarnWorkflowSigningFlowFragment): View {
     fragment = owner
     val call = request.contractCall
+    val maximumExecutionFee = call.gasLimit.multiply(call.maxFeePerGas)
+    val l1Fee = call.additionalFee?.l1Fee ?: java.math.BigInteger.ZERO
+    val maximumNetworkCost = maximumExecutionFee.add(l1Fee)
+    val maximumTotal = maximumNetworkCost.add(call.value)
+    val minimumBalance = call.anchoredBalance.min(call.pendingBalance)
+    fun nativeAmount(value: java.math.BigInteger) =
+      "${AndroidNativeTransferReviewPolicy.formatUnits(value, 18, call.chain.currencySymbol)} · $value wei"
     return AndroidWrenSigningUi.root(context) {
       addView(text(context, review.title, 28, true))
       fact(context, "${review.symbol} amount", review.amount, mono = true, strong = true)
       fact(context, "Position", review.variantName)
       fact(context, "Built-in Earn catalog", review.vaultName)
-      fact(context, "Network", "Ethereum · eip155:1")
+      fact(context, "Network", "${review.networkName} · ${call.chain.id}")
       fact(context, "From", call.signer.address, mono = true)
-      fact(context, "Maximum network fee (configured-RPC advisory)", call.gasLimit.multiply(call.maxFeePerGas).toString(), mono = true)
-      fact(context, "Maximum transaction total (configured-RPC advisory)", call.gasLimit.multiply(call.maxFeePerGas).add(call.value).toString(), mono = true)
-      fact(context, "Balance after maximum (configured-RPC advisory)", call.anchoredBalance.subtract(call.gasLimit.multiply(call.maxFeePerGas)).toString(), mono = true)
+      fact(context, "Additional L1 data fee", nativeAmount(l1Fee), mono = true)
+      fact(context, "Maximum network cost (execution + L1 data fee)", nativeAmount(maximumNetworkCost), mono = true)
+      fact(context, "Maximum transaction total", nativeAmount(maximumTotal), mono = true)
+      fact(context, "Balance after maximum", nativeAmount(minimumBalance.subtract(maximumTotal)), mono = true)
       addView(text(context, "Acknowledge before continuing", 18, true))
       review.warnings.forEachIndexed { index, warning -> addView(acknowledgment(context, index, warning)) }
       addView(text(context, "Technical details", 18, true))
@@ -121,6 +129,11 @@ internal class AndroidEarnWorkflowSigningFlowController(
   fun rejectByUser() = settle("rejected")
   fun dismissedUnexpectedly() { if (!settled.get()) settle("interrupted") }
   override fun interruptForLifecycle() = settle("interrupted")
+  fun cancelForApplication(operationId: String): Boolean {
+    if (operationId != request.contractCall.operationId) return false
+    settle("interrupted", lockVaultOnInterrupt = false)
+    return true
+  }
 
   private fun approve() {
     if (acknowledgments.any { !it.isChecked }) return updateApproval(true)
@@ -164,10 +177,10 @@ internal class AndroidEarnWorkflowSigningFlowController(
     val rawHex = hex(raw); raw.fill(0); clear(); close()
     promise.resolve(mapOf("workflowId" to request.workflowId, "stepIndex" to request.stepIndex, "contractCall" to mapOf("outcome" to "signed", "identity" to request.contractCall.operationId, "rawTransaction" to rawHex)))
   }
-  private fun settle(outcome: String) {
+  private fun settle(outcome: String, lockVaultOnInterrupt: Boolean = true) {
     if (!settled.compareAndSet(false, true)) return
     operation?.let(::cancel); operation = null
-    if (outcome == "interrupted") runCatching(coordinator::lock)
+    if (outcome == "interrupted" && lockVaultOnInterrupt) runCatching(coordinator::lock)
     if (outcome == "expired" && root != null) { root?.announceForAccessibility("This Earn review expired. It will close shortly."); delayedClose = Runnable { finish(outcome) }.also { handler.postDelayed(it, 2_000) }; return }
     finish(outcome)
   }

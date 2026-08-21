@@ -46,6 +46,7 @@ internal data class AndroidNativeTransferRequest(
   val simulationBlockNumber: BigInteger,
   val simulationGasUsed: BigInteger,
   val recipientCode: String,
+  val feeEdit: AndroidEip1559FeeEditProof?,
   val preflightFingerprint: String,
   val configFingerprint: String,
   val evidenceExpiresAtMs: Long,
@@ -62,6 +63,7 @@ internal data class AndroidNativeTransferRequest(
     signer.addressBytes.fill(0)
     recipientBytes.fill(0)
     unsignedTransaction.fill(0)
+    feeEdit?.clear()
   }
 }
 
@@ -88,7 +90,15 @@ internal object AndroidNativeTransferRequestParser {
     ) ?: return null else null
     val transaction = record(value["transaction"], TRANSACTION_KEYS) ?: return null
     val transactionFields = parseTransaction(transaction, chain, recipientAddress) ?: return null
-    val evidence = record(value["reviewEvidence"], EVIDENCE_KEYS) ?: return null
+    val evidenceRaw = value["reviewEvidence"] as? Map<*, *> ?: return null
+    if (evidenceRaw.keys.any { it !is String }) return null
+    @Suppress("UNCHECKED_CAST")
+    val evidenceCandidate = evidenceRaw as Map<String, Any?>
+    val hasFeeEdit = evidenceCandidate.containsKey("feeEdit")
+    val evidence = record(
+      evidenceCandidate,
+      if (hasFeeEdit) EVIDENCE_WITH_FEE_EDIT_KEYS else EVIDENCE_KEYS,
+    ) ?: return null
     val simulation = record(evidence["simulation"], SIMULATION_KEYS) ?: return null
     val availableBalance = decimal(evidence["availableBalance"], 78) ?: return null
     val block = decimal(simulation["blockNumber"], 20) ?: return null
@@ -108,6 +118,17 @@ internal object AndroidNativeTransferRequestParser {
     if (nowMs < 0 || createdAt < 0 || createdAt > nowMs ||
       expiresAt <= createdAt || expiresAt - createdAt > MAX_EVIDENCE_TTL_MILLIS
     ) return null
+    val feeEdit = if (hasFeeEdit) AndroidEip1559FeeEditParser.parse(
+      evidence["feeEdit"],
+      AndroidEip1559FeeEditExpectation(
+        "native-transfer-type2-v1", operationId, chain.id, configFingerprint,
+        signer.id, signer.address, transactionFields.nonce, recipientAddress,
+        transactionFields.value, "0x", transactionFields.gasLimit,
+        transactionFields.maxFeePerGas, transactionFields.maxPriorityFeePerGas,
+        transactionFields.hex, expiresAt,
+      ),
+      nowMs,
+    ) ?: return null else null
     return AndroidNativeTransferRequest(
       operationId,
       signer,
@@ -127,6 +148,7 @@ internal object AndroidNativeTransferRequestParser {
       block,
       gasUsed,
       code,
+      feeEdit,
       preflightFingerprint,
       configFingerprint,
       expiresAt,
@@ -324,6 +346,7 @@ internal object AndroidNativeTransferRequestParser {
   private val CONTACT_KEYS = setOf("contactId", "label", "address", "contactUpdatedAt", "trust")
   private val TRANSACTION_KEYS = setOf("type", "chainId", "nonce", "to", "value", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "data", "accessList", "unsignedSerialized")
   private val EVIDENCE_KEYS = setOf("availableBalance", "simulation", "recipientCode")
+  private val EVIDENCE_WITH_FEE_EDIT_KEYS = EVIDENCE_KEYS + "feeEdit"
   private val SIMULATION_KEYS = setOf("blockNumber", "gasUsed", "succeeded")
   private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
   private val VAULT_ID = Regex("[0-9a-f]{32}")
@@ -430,6 +453,36 @@ internal object AndroidNativeTransferAnalyzer {
   fun same(first: AndroidNativeTransferAnalysis, second: AndroidNativeTransferAnalysis): Boolean =
     first.wireBytes.contentEquals(second.wireBytes)
 
+  /** Re-runs core over the proof's source envelope and compares every non-fee field. */
+  fun validatesFeeEditSource(
+    request: AndroidNativeTransferRequest,
+    edited: AndroidNativeTransferAnalysis,
+  ): Boolean {
+    val proof = request.feeEdit ?: return true
+    val originalRequest = request.copy(
+      transactionChainId = BigInteger(proof.original.chainId.substringAfter(':')),
+      nonce = proof.original.nonce,
+      value = proof.original.value,
+      gasLimit = proof.original.gasLimit,
+      maxFeePerGas = proof.original.maxFeePerGas,
+      maxPriorityFeePerGas = proof.original.maxPriorityFeePerGas,
+      unsignedTransactionHex = proof.original.unsignedSerialized,
+      unsignedTransaction = proof.original.unsignedBytes,
+    )
+    return when (val original = analyze(originalRequest)) {
+      is AndroidNativeTransferAnalysisResult.Failed -> false
+      is AndroidNativeTransferAnalysisResult.Ready -> try {
+        original.analysis.chainId == edited.chainId && original.analysis.nonce == edited.nonce &&
+          original.analysis.gasLimit == edited.gasLimit && original.analysis.value == edited.value &&
+          original.analysis.destination.contentEquals(edited.destination) &&
+          original.analysis.maxFeePerGas == proof.original.maxFeePerGas &&
+          original.analysis.maxPriorityFeePerGas == proof.original.maxPriorityFeePerGas
+      } finally {
+        clear(original.analysis)
+      }
+    }
+  }
+
   fun clear(analysis: AndroidNativeTransferAnalysis) {
     analysis.wireBytes.fill(0)
     analysis.destination.fill(0)
@@ -454,7 +507,21 @@ internal data class AndroidNativeTransferReview(
   val maximumFee: String,
   val maximumTotal: String,
   val balanceAfter: String,
+  val feeEdit: AndroidEip1559FeeEditReview?,
   val warnings: List<String>,
+)
+
+internal data class AndroidEip1559FeeEditReview(
+  val originalMaxBaseFeePerGas: String,
+  val newMaxBaseFeePerGas: String,
+  val originalMaxPriorityFeePerGas: String,
+  val newMaxPriorityFeePerGas: String,
+  val originalMaxFeePerGas: String,
+  val newMaxFeePerGas: String,
+  val originalMaximumNetworkFee: String,
+  val newMaximumNetworkFee: String,
+  val originalMaximumTotal: String,
+  val newMaximumTotal: String,
 )
 
 internal object AndroidNativeTransferReviewPolicy {
@@ -469,6 +536,9 @@ internal object AndroidNativeTransferReviewPolicy {
       request.simulationGasUsed > analysis.gasLimit
     ) return null
     val warnings = buildList {
+      if (request.feeEdit != null) {
+        add("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
+      }
       if (request.signer.addressBytes.contentEquals(request.recipientBytes)) add("You are sending to this same account.")
       if (request.chain.testnet) add("This transfer is on a test network.")
       if (request.contact != null) add("The saved recipient label is local and not verified.")
@@ -481,6 +551,21 @@ internal object AndroidNativeTransferReviewPolicy {
       formatUnits(maximumFee, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(maximumTotal, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(request.availableBalance.subtract(maximumTotal), request.chain.currencyDecimals, request.chain.currencySymbol),
+      request.feeEdit?.let { proof ->
+        val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
+        AndroidEip1559FeeEditReview(
+          proof.original.maxFeePerGas.subtract(proof.original.maxPriorityFeePerGas).toString(),
+          proof.maxBaseFeePerGas.toString(),
+          proof.original.maxPriorityFeePerGas.toString(),
+          proof.edited.maxPriorityFeePerGas.toString(),
+          proof.original.maxFeePerGas.toString(),
+          proof.edited.maxFeePerGas.toString(),
+          formatUnits(originalNetworkFee, request.chain.currencyDecimals, request.chain.currencySymbol),
+          formatUnits(maximumFee, request.chain.currencyDecimals, request.chain.currencySymbol),
+          formatUnits(proof.original.value.add(originalNetworkFee), request.chain.currencyDecimals, request.chain.currencySymbol),
+          formatUnits(maximumTotal, request.chain.currencyDecimals, request.chain.currencySymbol),
+        )
+      },
       warnings,
     )
   }

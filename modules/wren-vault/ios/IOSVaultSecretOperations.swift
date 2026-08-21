@@ -24,12 +24,25 @@ enum IOSCoreRecoveryResult {
   case failed(IOSNativeCoreFailure)
 }
 
+enum IOSWeb3KeystoreFailure: Equatable {
+  case malformed
+  case resourceLimit
+  case unsupported
+  case authenticationFailed
+  case native(Int32)
+}
+
+enum IOSWeb3KeystoreImportResult {
+  case ready(plaintext: IOSNativeSecret, address: Data)
+  case failed(IOSWeb3KeystoreFailure)
+}
+
 /** A one-shot manually allocated native buffer that is wiped before deallocation. */
 final class IOSNativeSecret: @unchecked Sendable {
   private var storage: UnsafeMutableRawBufferPointer?
   private(set) var length: Int
 
-  fileprivate init(capacity: Int, length: Int) {
+  init(capacity: Int, length: Int) {
     precondition(capacity > 0 && length > 0 && length <= capacity)
     storage = UnsafeMutableRawBufferPointer.allocate(
       byteCount: capacity,
@@ -96,7 +109,7 @@ final class IOSNativeSecret: @unchecked Sendable {
     return copy
   }
 
-  fileprivate func withMutableStorage<T>(
+  func withMutableStorage<T>(
     _ operation: (UnsafeMutableRawBufferPointer) -> T
   ) -> T {
     guard let storage else { preconditionFailure("native secret is already closed") }
@@ -113,6 +126,46 @@ final class IOSNativeSecret: @unchecked Sendable {
 
 /** Exact-capacity native access to Rust secret operations for native-owned views only. */
 enum IOSVaultSecretOperations {
+  static func importWeb3Keystore(
+    keystore: IOSNativeSecret,
+    password: IOSNativeSecret
+  ) -> IOSWeb3KeystoreImportResult {
+    guard keystore.length <= maxWeb3KeystoreLength,
+      password.length <= maxWeb3KeystorePasswordLength
+    else {
+      keystore.close()
+      password.close()
+      return .failed(.resourceLimit)
+    }
+    let plaintext = IOSNativeSecret(capacity: plaintextLength, length: plaintextLength)
+    var address = Data(count: evmAddressLength)
+    let status = keystore.consume { keystoreBytes in
+      password.consume { passwordBytes in
+        plaintext.withMutableStorage { plaintextOutput in
+          address.withUnsafeMutableBytes { addressOutput in
+            wren_vault_import_web3_keystore_v3(
+              keystoreBytes.uint8BaseAddress,
+              keystoreBytes.count,
+              passwordBytes.uint8BaseAddress,
+              passwordBytes.count,
+              plaintextOutput.uint8BaseAddress,
+              plaintextOutput.count,
+              addressOutput.uint8BaseAddress,
+              addressOutput.count
+            )
+          }
+        }
+      }
+    }
+    guard status == coreOK else {
+      plaintext.close()
+      address.resetBytes(in: 0..<address.count)
+      address.removeAll(keepingCapacity: false)
+      return .failed(web3Failure(status))
+    }
+    return .ready(plaintext: plaintext, address: address)
+  }
+
   static func generatePrivateKey() -> IOSCoreNativeBytesResult {
     let privateKey = IOSNativeSecret(capacity: privateKeyLength, length: privateKeyLength)
     let status = privateKey.withMutableStorage { output in
@@ -360,6 +413,16 @@ enum IOSVaultSecretOperations {
     }
   }
 
+  private static func web3Failure(_ status: Int32) -> IOSWeb3KeystoreFailure {
+    switch status {
+    case 122: return .malformed
+    case 123: return .resourceLimit
+    case 124: return .unsupported
+    case 125: return .authenticationFailed
+    default: return .native(status)
+    }
+  }
+
   private static let coreOK: Int32 = 0
   private static let invalidArgument: Int32 = 1
   private static let plaintextLength = 64
@@ -369,6 +432,8 @@ enum IOSVaultSecretOperations {
   private static let evmSignatureLength = 65
   private static let maxPersonalSignMessageLength = 8_192
   private static let maxMnemonicLength = 256
+  private static let maxWeb3KeystoreLength = 65_536
+  private static let maxWeb3KeystorePasswordLength = 1_024
 }
 
 private extension UnsafeRawBufferPointer {

@@ -28,6 +28,8 @@ internal data class AndroidVaultAdmissionInventory(
   val preservedVaultIds: Set<String>,
   /** A preserved vault that may only run the authenticated deletion operation. */
   val deletingVaultIds: Set<String>,
+  /** Every live SQLite account address, including watch-only accounts. */
+  val occupiedAddresses: Set<String>,
   val selectedChainAuthority: AndroidSelectedChainAuthority,
 )
 
@@ -50,6 +52,7 @@ internal object AndroidVaultAdmissionPolicy {
     val selectedSigner = selectedSigner(value["selectedSigner"])
     val preservedVaultIds = canonicalVaultIds(value["preservedVaultIds"])
     val deletingVaultIds = canonicalVaultIds(value["deletingVaultIds"])
+    val occupiedAddresses = canonicalAddresses(value["occupiedAddresses"])
     val selectedChainAuthority = selectedChainAuthority(value["selectedChainAuthority"])
 
     val managedIds = managedVaults.keys.toCollection(LinkedHashSet())
@@ -67,6 +70,10 @@ internal object AndroidVaultAdmissionPolicy {
     }
     if (operationalSigners != expectedOperational) invalid()
     if (selectedSigner != null && selectedSigner !in operationalSigners) invalid()
+    if (managedVaults.values.any { managed ->
+        managed.admittedSigners.any { it.address !in occupiedAddresses }
+      }
+    ) invalid()
 
     return AndroidVaultAdmissionInventory(
       operationalVaultKinds = Collections.unmodifiableMap(activeKinds),
@@ -74,6 +81,7 @@ internal object AndroidVaultAdmissionPolicy {
       selectedSigner = selectedSigner,
       preservedVaultIds = Collections.unmodifiableSet(LinkedHashSet(preservedVaultIds)),
       deletingVaultIds = Collections.unmodifiableSet(LinkedHashSet(deletingVaultIds)),
+      occupiedAddresses = Collections.unmodifiableSet(LinkedHashSet(occupiedAddresses)),
       selectedChainAuthority = selectedChainAuthority,
     )
   }
@@ -169,6 +177,14 @@ internal object AndroidVaultAdmissionPolicy {
     return LinkedHashSet(ids)
   }
 
+  private fun canonicalAddresses(value: Any?): LinkedHashSet<String> {
+    val raw = value as? List<*> ?: invalid()
+    if (raw.size > MAX_OCCUPIED_ADDRESSES) invalid()
+    val addresses = raw.map { (it as? String)?.takeIf(ADDRESS::matches) ?: invalid() }
+    if (addresses != addresses.sorted() || addresses.size != addresses.toSet().size) invalid()
+    return LinkedHashSet(addresses)
+  }
+
   private fun isSupportedSeedChildPath(path: String?): Boolean {
     val suffix = path?.removePrefix(CANONICAL_SEED_PATH_PREFIX) ?: return false
     if (path == suffix || suffix.isEmpty() || suffix.length > 2 || suffix.any { it !in '0'..'9' }) return false
@@ -192,7 +208,7 @@ internal object AndroidVaultAdmissionPolicy {
 
   private val OUTER_KEYS = setOf(
     "managedVaults", "operationalSigners", "selectedSigner", "preservedVaultIds",
-    "deletingVaultIds", "selectedChainAuthority",
+    "deletingVaultIds", "occupiedAddresses", "selectedChainAuthority",
   )
   private val MANAGED_VAULT_KEYS = setOf("vaultId", "accountType", "deleting", "admittedSigners")
   private val CHAIN_AUTHORITY_KEYS = setOf("chainId", "configFingerprint")
@@ -205,4 +221,5 @@ internal object AndroidVaultAdmissionPolicy {
   private const val CANONICAL_SEED_PATH_PREFIX = "m/44'/60'/0'/0/"
   private const val MAX_DERIVATION_PATH_LENGTH = 128
   private const val MAX_DERIVATION_INDEX = 0x7fff_ffffL
+  private const val MAX_OCCUPIED_ADDRESSES = 4_096
 }

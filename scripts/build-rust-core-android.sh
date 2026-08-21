@@ -78,6 +78,7 @@ build_android_target() {
     Java_io_github_jorphex_wren_vault_WrenCoreNative_selfTest \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_wipeSecret \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_personalSignDigest \
+    Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeEip712V3 \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeEip712V4 \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeNativeTransfer \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_finalizeNativeTransfer \
@@ -98,6 +99,7 @@ build_android_target() {
     Java_io_github_jorphex_wren_vault_WrenCoreNative_exportPrivateKey \
     wren_core_wipe_secret_buffer \
     wren_personal_sign_digest \
+    wren_eip712_v3_analyze \
     wren_eip712_v4_analyze \
     wren_native_transfer_analyze \
     wren_native_transfer_finalize \

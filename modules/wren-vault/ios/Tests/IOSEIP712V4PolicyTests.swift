@@ -99,19 +99,21 @@ final class IOSEIP712V4PolicyTests: XCTestCase {
     let review = try XCTUnwrap(
       IOSEIP712V4Analyzer.strictReview(permitReview(), nowSeconds: now)
     )
-    guard case .recognized(let verdict) = review.permit else {
+    guard case .recognized(let verdict) = review.permit,
+      case .eip2612(let authority) = verdict.authority
+    else {
       return XCTFail("expected recognized permit")
     }
-    XCTAssertEqual(verdict.authority.owner, permitOwner)
-    XCTAssertEqual(verdict.authority.spender, permitSpender)
-    XCTAssertEqual(verdict.authority.value, "42")
-    XCTAssertEqual(verdict.authority.nonce, "7")
-    XCTAssertEqual(verdict.authority.deadline, String(now + 60))
-    XCTAssertEqual(verdict.authority.verifyingContract, permitContract)
-    XCTAssertEqual(verdict.authority.domainChainId, "1")
-    XCTAssertTrue(verdict.authority.grantsAuthority)
-    XCTAssertFalse(verdict.authority.maximumAmount)
-    XCTAssertEqual(verdict.authority.structuralRisks, [.tokenSpendAuthority])
+    XCTAssertEqual(authority.owner, permitOwner)
+    XCTAssertEqual(authority.spender, permitSpender)
+    XCTAssertEqual(authority.value, "42")
+    XCTAssertEqual(authority.nonce, "7")
+    XCTAssertEqual(authority.deadline, String(now + 60))
+    XCTAssertEqual(authority.verifyingContract, permitContract)
+    XCTAssertEqual(authority.domainChainId, "1")
+    XCTAssertTrue(authority.grantsAuthority)
+    XCTAssertFalse(authority.maximumAmount)
+    XCTAssertEqual(authority.structuralRisks, [.tokenSpendAuthority])
     XCTAssertEqual(verdict.risks, [.tokenSpendAuthority])
 
     for mutation in [
@@ -203,7 +205,10 @@ final class IOSEIP712V4PolicyTests: XCTestCase {
     else { return XCTFail("expected recognized permits") }
     XCTAssertFalse(equalVerdict.expired)
     XCTAssertTrue(afterVerdict.expired)
-    XCTAssertEqual(afterVerdict.authority.structuralRisks, [
+    guard case .eip2612(let afterAuthority) = afterVerdict.authority else {
+      return XCTFail("expected EIP-2612 authority")
+    }
+    XCTAssertEqual(afterAuthority.structuralRisks, [
       .tokenSpendAuthority, .maximumAmount, .zeroSpender,
     ])
     XCTAssertEqual(afterVerdict.risks, [
@@ -223,9 +228,86 @@ final class IOSEIP712V4PolicyTests: XCTestCase {
     XCTAssertNotEqual(atDeadline.permit, afterDeadline.permit)
   }
 
+  func testDaiAuthorityBindsHolderExpiryAndUnlimitedAllowance() throws {
+    let review = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(daiReview(), nowSeconds: now))
+    guard case .recognized(let verdict) = review.permit, case .dai(let authority) = verdict.authority else {
+      return XCTFail("expected DAI authority")
+    }
+    XCTAssertEqual(authority.holder, permitOwner)
+    XCTAssertEqual(authority.expiry, String(now + 60))
+    XCTAssertTrue(authority.allowed); XCTAssertTrue(authority.unlimitedAllowance)
+    XCTAssertEqual(authority.structuralRisks, [.tokenSpendAuthority, .unlimitedAllowance])
+    XCTAssertTrue(review.permit.admitsOwner(permitOwner)); XCTAssertFalse(review.permit.admitsOwner(zeroAddress))
+    let wrongHolder = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(daiReview(holder: zeroAddress), nowSeconds: now))
+    XCTAssertFalse(wrongHolder.permit.admitsOwner(permitOwner))
+    XCTAssertNil(IOSEIP712V4Analyzer.strictReview(daiReview(recognized: false), nowSeconds: now))
+  }
+
+  func testAllSixPermit2FormsBindPermissionsWitnessAndClock() throws {
+    let forms = [
+      ("PermitSingle", false, false), ("PermitBatch", true, false),
+      ("PermitTransferFrom", false, false), ("PermitBatchTransferFrom", true, false),
+      ("PermitWitnessTransferFrom", false, true), ("PermitBatchWitnessTransferFrom", true, true),
+    ]
+    for (primary, batch, witness) in forms {
+      let review = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(permit2Review(primary), nowSeconds: now))
+      guard case .recognized(let verdict) = review.permit, case .permit2(let authority) = verdict.authority else {
+        return XCTFail("expected Permit2 authority")
+      }
+      XCTAssertEqual(authority.primaryType, primary); XCTAssertEqual(authority.batch, batch); XCTAssertEqual(authority.witness, witness)
+      XCTAssertEqual(authority.permissions.count, batch ? 2 : 1)
+      XCTAssertEqual(authority.permissions.first?.token, token); XCTAssertEqual(authority.permissions.first?.amount, "42")
+      XCTAssertEqual(authority.witnessHash != nil, witness)
+      XCTAssertTrue(review.permit.admitsOwner(permitOwner))
+      let expired = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(permit2Review(primary), nowSeconds: now + 61))
+      guard case .recognized(let expiredVerdict) = expired.permit else { return XCTFail("expected Permit2 verdict") }
+      XCTAssertTrue(expiredVerdict.expired); XCTAssertTrue(expiredVerdict.risks.contains(.expired))
+    }
+    XCTAssertNil(IOSEIP712V4Analyzer.strictReview(permit2Review("PermitSingle", recognized: false), nowSeconds: now))
+  }
+
+  func testERC3009TransferReceiveAndCancelBindSignerAndWindows() throws {
+    for primary in ["TransferWithAuthorization", "ReceiveWithAuthorization"] {
+      let atStart = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(erc3009Review(primary), nowSeconds: now))
+      guard case .recognized(let verdict) = atStart.permit, case .erc3009Transfer(let authority) = verdict.authority else {
+        return XCTFail("expected ERC-3009 transfer authority")
+      }
+      XCTAssertEqual(authority.from, permitOwner); XCTAssertEqual(authority.to, otherOwner); XCTAssertEqual(authority.nonce, nonce32)
+      XCTAssertTrue(verdict.risks.contains(.notYetValid)); XCTAssertFalse(verdict.expired)
+      let active = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(erc3009Review(primary), nowSeconds: now + 1))
+      guard case .recognized(let activeVerdict) = active.permit else { return XCTFail("expected active ERC-3009") }
+      XCTAssertFalse(activeVerdict.risks.contains(.notYetValid)); XCTAssertFalse(activeVerdict.expired)
+      let expired = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(erc3009Review(primary), nowSeconds: now + 10))
+      guard case .recognized(let expiredVerdict) = expired.permit else { return XCTFail("expected expired ERC-3009") }
+      XCTAssertTrue(expiredVerdict.expired)
+      let wrongSigner = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(erc3009Review(primary, signer: zeroAddress), nowSeconds: now))
+      XCTAssertFalse(wrongSigner.permit.admitsOwner(permitOwner))
+    }
+    let cancel = try XCTUnwrap(IOSEIP712V4Analyzer.strictReview(erc3009Review("CancelAuthorization"), nowSeconds: now))
+    guard case .recognized(let verdict) = cancel.permit, case .erc3009Cancel(let authority) = verdict.authority else {
+      return XCTFail("expected ERC-3009 cancel authority")
+    }
+    XCTAssertEqual(authority.authorizer, permitOwner); XCTAssertEqual(authority.nonce, nonce32)
+    XCTAssertTrue(cancel.permit.admitsOwner(permitOwner)); XCTAssertFalse(cancel.permit.admitsOwner(zeroAddress))
+  }
+
+  func testAuthorityClockUsesOnlyMonotonicElapsedTime() {
+    var elapsed: TimeInterval = 10
+    let clock = IOSEIP712AuthorityClock(wallStart: now, monotonicStart: elapsed) { elapsed }
+    XCTAssertEqual(clock.nowSeconds(), now)
+    elapsed += 0.9; XCTAssertEqual(clock.nowSeconds(), now)
+    elapsed += 0.1; XCTAssertEqual(clock.nowSeconds(), now + 1)
+    elapsed = 0; XCTAssertEqual(clock.nowSeconds(), now)
+  }
+
   private var permitOwner: String { "0x1111111111111111111111111111111111111111" }
   private var permitSpender: String { "0x2222222222222222222222222222222222222222" }
   private var permitContract: String { "0xcccccccccccccccccccccccccccccccccccccccc" }
+  private var otherOwner: String { "0x3333333333333333333333333333333333333333" }
+  private var token: String { "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  private var permit2: String { "0x000000000022d473030f116ddee9f6b43ac78ba3" }
+  private var nonce32: String { "0x" + String(repeating: "11", count: 32) }
+  private var witnessHash: String { "0x" + String(repeating: "22", count: 32) }
   private var zeroAddress: String { "0x0000000000000000000000000000000000000000" }
   private var maximumUInt256: String {
     "115792089237316195423570985008687907853269984665640564039457584007913129639935"
@@ -249,6 +331,69 @@ final class IOSEIP712V4PolicyTests: XCTestCase {
       """
     return Data("""
       {"domain":{"chainId":"1","name":"Example","verifyingContract":"\(permitContract)","version":"1"},"message":{"deadline":"\(actualDeadline)","nonce":"7","owner":"\(permitOwner)","spender":"\(actualSpender)","value":"\(value)"},"permit":\(permit),"primaryType":"Permit","types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"Permit":[{"name":"owner","type":"address"},{"name":"spender","type":"address"},{"name":"value","type":"uint256"},{"name":"nonce","type":"uint256"},{"name":"deadline","type":"uint256"}]},"version":2}
+      """.utf8)
+  }
+
+  private func daiReview(holder: String? = nil, recognized: Bool = true) -> Data {
+    let actualHolder = holder ?? permitOwner
+    let expiry = String(now + 60)
+    let projection = recognized ? """
+      {"authority":{"allowed":true,"domainChainId":"1","expiry":"\(expiry)","grantsAuthority":true,"holder":"\(actualHolder)","kind":"dai-permit","nonce":"7","spender":"\(permitSpender)","structuralRisks":["token-spend-authority","unlimited-allowance"],"unboundedExpiry":false,"unlimitedAllowance":true,"verifyingContract":"\(permitContract)","version":1},"recognized":true}
+      """ : #"{"recognized":false}"#
+    return Data("""
+      {"domain":{"chainId":"1","name":"Dai Stablecoin","verifyingContract":"\(permitContract)","version":"1"},"message":{"allowed":true,"expiry":"\(expiry)","holder":"\(actualHolder)","nonce":"7","spender":"\(permitSpender)"},"permit":\(projection),"primaryType":"Permit","types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"Permit":[{"name":"holder","type":"address"},{"name":"spender","type":"address"},{"name":"nonce","type":"uint256"},{"name":"expiry","type":"uint256"},{"name":"allowed","type":"bool"}]},"version":2}
+      """.utf8)
+  }
+
+  private func permit2Review(_ primary: String, recognized: Bool = true) -> Data {
+    let allowance = primary == "PermitSingle" || primary == "PermitBatch"
+    let batch = primary.contains("Batch"), witness = primary.contains("Witness")
+    let permissionType = allowance ? "PermitDetails" : "TokenPermissions"
+    let permissionFields = allowance
+      ? #"[{"name":"token","type":"address"},{"name":"amount","type":"uint160"},{"name":"expiration","type":"uint48"},{"name":"nonce","type":"uint48"}]"#
+      : #"[{"name":"token","type":"address"},{"name":"amount","type":"uint256"}]"#
+    let deadline = String(now + 60)
+    let permission = allowance
+      ? #"{"amount":"42","expiration":"\#(deadline)","nonce":"7","token":"\#(token)"}"#
+      : #"{"amount":"42","token":"\#(token)"}"#
+    let sourcePermissions = batch ? "[\(permission),\(permission)]" : permission
+    let projected = batch ? "[\(permission),\(permission)]" : "[\(permission)]"
+    var fields = ["{\"name\":\"\(allowance ? "details" : "permitted")\",\"type\":\"\(permissionType)\(batch ? "[]" : "")\"}", "{\"name\":\"spender\",\"type\":\"address\"}"]
+    if !allowance { fields.append("{\"name\":\"nonce\",\"type\":\"uint256\"}") }
+    fields.append("{\"name\":\"\(allowance ? "sigDeadline" : "deadline")\",\"type\":\"uint256\"}")
+    if witness { fields.append("{\"name\":\"witness\",\"type\":\"ExampleWitness\"}") }
+    var message = ["\"\(allowance ? "details" : "permitted")\":\(sourcePermissions)", "\"spender\":\"\(permitSpender)\""]
+    if !allowance { message.append("\"nonce\":\"9\"") }
+    message.append("\"\(allowance ? "sigDeadline" : "deadline")\":\"\(deadline)\"")
+    if witness { message.append("\"witness\":{\"salt\":\"\(nonce32)\"}") }
+    let kind = allowance ? "permit2-allowance" : "permit2-transfer"
+    let risks = allowance ? #"["token-spend-authority"]"# : #"["token-transfer-authority"]"#
+    var authority = ["\"batch\":\(batch)", "\"canonicalContract\":true", "\"deadline\":\"\(deadline)\"", "\"domainChainId\":\"1\"", "\"grantsAuthority\":true", "\"kind\":\"\(kind)\"", "\"maximumAmount\":false"]
+    if !allowance { authority.append("\"nonce\":\"9\"") }
+    authority += ["\"permissions\":\(projected)", "\"primaryType\":\"\(primary)\"", "\"spender\":\"\(permitSpender)\"", "\"structuralRisks\":\(risks)", "\"verifyingContract\":\"\(permit2)\"", "\"version\":1", "\"witness\":\(witness)"]
+    if witness { authority.append("\"witnessHash\":\"\(witnessHash)\"") }
+    let projection = recognized ? "{\"authority\":{\(authority.joined(separator: ","))},\"recognized\":true}" : #"{"recognized":false}"#
+    let witnessType = witness ? ",\"ExampleWitness\":[{\"name\":\"salt\",\"type\":\"bytes32\"}]" : ""
+    return Data("""
+      {"domain":{"chainId":"1","name":"Permit2","verifyingContract":"\(permit2)"},"message":{\(message.joined(separator: ","))},"permit":\(projection),"primaryType":"\(primary)","types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"\(permissionType)":\(permissionFields),"\(primary)":[\(fields.joined(separator: ","))]\(witnessType)},"version":2}
+      """.utf8)
+  }
+
+  private func erc3009Review(_ primary: String, signer: String? = nil) -> Data {
+    let actualSigner = signer ?? permitOwner, cancel = primary == "CancelAuthorization"
+    let validBefore = String(now + 10)
+    let message = cancel
+      ? "{\"authorizer\":\"\(actualSigner)\",\"nonce\":\"\(nonce32)\"}"
+      : "{\"from\":\"\(actualSigner)\",\"nonce\":\"\(nonce32)\",\"to\":\"\(otherOwner)\",\"validAfter\":\"\(now)\",\"validBefore\":\"\(validBefore)\",\"value\":\"42\"}"
+    let fields = cancel
+      ? #"[{"name":"authorizer","type":"address"},{"name":"nonce","type":"bytes32"}]"#
+      : #"[{"name":"from","type":"address"},{"name":"to","type":"address"},{"name":"value","type":"uint256"},{"name":"validAfter","type":"uint256"},{"name":"validBefore","type":"uint256"},{"name":"nonce","type":"bytes32"}]"#
+    let kind = primary == "TransferWithAuthorization" ? "erc3009-transfer" : (primary == "ReceiveWithAuthorization" ? "erc3009-receive" : "erc3009-cancel")
+    let authority = cancel
+      ? "{\"authorizer\":\"\(actualSigner)\",\"domainChainId\":\"1\",\"grantsAuthority\":false,\"kind\":\"\(kind)\",\"maximumAmount\":false,\"nonce\":\"\(nonce32)\",\"primaryType\":\"\(primary)\",\"structuralRisks\":[],\"verifyingContract\":\"\(permitContract)\",\"version\":1}"
+      : "{\"domainChainId\":\"1\",\"from\":\"\(actualSigner)\",\"grantsAuthority\":true,\"kind\":\"\(kind)\",\"maximumAmount\":false,\"nonce\":\"\(nonce32)\",\"primaryType\":\"\(primary)\",\"structuralRisks\":[\"token-transfer-authority\"],\"to\":\"\(otherOwner)\",\"validAfter\":\"\(now)\",\"validBefore\":\"\(validBefore)\",\"value\":\"42\",\"verifyingContract\":\"\(permitContract)\",\"version\":1}"
+    return Data("""
+      {"domain":{"chainId":"1","name":"Token","verifyingContract":"\(permitContract)","version":"1"},"message":\(message),"permit":{"authority":\(authority),"recognized":true},"primaryType":"\(primary)","types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"\(primary)":\(fields)},"version":2}
       """.utf8)
   }
 

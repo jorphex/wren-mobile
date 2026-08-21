@@ -17,11 +17,13 @@ use sha3::{Digest, Keccak256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 mod contract_call;
+mod eip1559_replacement;
 mod eip712;
 mod eip7702_revocation;
 mod erc20_transfer;
 mod native_transfer;
 mod vault;
+mod web3_keystore;
 
 pub use contract_call::{
     CONTRACT_CALL_REVIEW_SCHEMA_VERSION, CONTRACT_CALL_RISK_DELEGATION,
@@ -42,6 +44,17 @@ pub use eip7702_revocation::{
     analyze_eip7702_revoke, eip7702_revoke_outer_digest, finalize_eip7702_revoke,
 };
 
+pub use eip1559_replacement::{
+    EIP1559_REPLACEMENT_CANDIDATE_MAX_COUNT, EIP1559_REPLACEMENT_PROFILE,
+    EIP1559_REPLACEMENT_REVIEW_SCHEMA_VERSION, Eip1559ReplacementAdmission,
+    Eip1559ReplacementAnalysis, Eip1559ReplacementError, Eip1559ReplacementKind,
+    FinalizedEip1559Replacement, MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH,
+    MAX_EIP1559_REPLACEMENT_DATA_LENGTH, MAX_EIP1559_REPLACEMENT_FEE_PER_GAS,
+    MAX_EIP1559_REPLACEMENT_GAS_LIMIT, MAX_EIP1559_REPLACEMENT_NONCE,
+    MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH, MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH, Type2Unsigned,
+    analyze_eip1559_replacement, finalize_eip1559_replacement,
+};
+
 pub use erc20_transfer::{
     ERC20_TRANSFER_REVIEW_SCHEMA_VERSION, Erc20TransferAdmission, Erc20TransferAnalysis,
     Erc20TransferError, FinalizedErc20Transfer, MAX_ERC20_TRANSFER_FEE_PER_GAS,
@@ -52,9 +65,10 @@ pub use erc20_transfer::{
 pub use eip712::{
     EIP712_V4_RISK_DOMAIN_CHAIN_MISMATCH, EIP712_V4_RISK_DOMAIN_CHAIN_MISSING,
     EIP712_V4_RISK_NON_PRINTING_CHARACTERS, EIP712_V4_RISK_VERIFYING_CONTRACT_MISSING,
-    EIP712_V4_RISK_VERIFYING_CONTRACT_ZERO, Eip712V4Analysis, Eip712V4Error,
-    MAX_EIP712_V4_CHAIN_ID_LENGTH, MAX_EIP712_V4_PAYLOAD_LENGTH, MAX_EIP712_V4_REVIEW_LENGTH,
-    analyze_eip712_v4,
+    EIP712_V4_RISK_VERIFYING_CONTRACT_ZERO, Eip712V3Analysis, Eip712V3Error, Eip712V4Analysis,
+    Eip712V4Error, MAX_EIP712_V3_CHAIN_ID_LENGTH, MAX_EIP712_V3_PAYLOAD_LENGTH,
+    MAX_EIP712_V3_REVIEW_LENGTH, MAX_EIP712_V4_CHAIN_ID_LENGTH, MAX_EIP712_V4_PAYLOAD_LENGTH,
+    MAX_EIP712_V4_REVIEW_LENGTH, analyze_eip712_v3, analyze_eip712_v4,
 };
 
 pub use native_transfer::{
@@ -67,6 +81,12 @@ pub use vault::{
     VAULT_AAD_LENGTH, VAULT_CIPHERTEXT_LENGTH, VAULT_ENVELOPE_LENGTH, VAULT_ID_LENGTH,
     VAULT_NONCE_LENGTH, VAULT_PLAINTEXT_LENGTH, VAULT_TAG_LENGTH, VaultEnvelope,
     VaultEnvelopeHeader, VaultId, VaultSecret, VaultSecretKind,
+};
+
+pub use web3_keystore::{
+    MAX_WEB3_KEYSTORE_LENGTH, MAX_WEB3_KEYSTORE_PASSWORD_LENGTH,
+    MAX_WEB3_KEYSTORE_PBKDF2_ITERATIONS, Web3KeystoreError, Web3KeystoreImport,
+    import_web3_keystore_v3,
 };
 
 /// Standard first Ethereum account used by Wren Mobile.

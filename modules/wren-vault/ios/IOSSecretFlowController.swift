@@ -2,6 +2,7 @@ import Foundation
 import LocalAuthentication
 import Security
 import UIKit
+import UniformTypeIdentifiers
 
 /// The only request grammar accepted by the native secret-flow boundary.  In
 /// particular, it has no phrase, private-key, ciphertext, or seed fields.
@@ -10,6 +11,7 @@ enum IOSSecretFlowRequest {
   case createPrivateKey
   case importMnemonic
   case importPrivateKey
+  case importKeystore
   case revealMnemonic(vaultId: String)
   case revealPrivateKey(vaultId: String)
   case recoverInterrupted(vaultId: String)
@@ -35,6 +37,9 @@ enum IOSSecretFlowRequest {
     case "importPrivateKey":
       guard record.keys.allSatisfy({ $0 == "kind" }) else { throw IOSSecretFlowRequestError.invalid }
       self = .importPrivateKey
+    case "importKeystore":
+      guard record.keys.allSatisfy({ $0 == "kind" }) else { throw IOSSecretFlowRequestError.invalid }
+      self = .importKeystore
     case "revealMnemonic", "revealPrivateKey", "recoverInterrupted", "verifySeedBackup", "deleteVault":
       guard record.keys.allSatisfy({ $0 == "kind" || $0 == "vaultId" }),
         let vaultId = record["vaultId"] as? String,
@@ -75,15 +80,21 @@ private enum IOSSeedBackupComparison {
   case authenticationFailed(IOSVaultOpenResult<IOSNativeSecret>)
 }
 
+private enum IOSKeystoreFileReadResult {
+  case ready(IOSNativeSecret)
+  case failed(resourceLimit: Bool)
+}
+
 /// UIKit owns every visual and mutable secret for this flow. UIKit text fields
 /// necessarily make framework-owned display copies; they are cleared as soon
 /// as the flow advances, backgrounds, or closes. This is best-effort memory
 /// hygiene, not a screenshot-prevention claim.
-final class IOSSecretFlowController: NSObject, @unchecked Sendable {
+final class IOSSecretFlowController: NSObject, UIDocumentPickerDelegate, @unchecked Sendable {
   private let coordinator: IOSVaultCoordinator
   private let backupMarkers: IOSVaultBackupMarkerStore?
   private let request: IOSSecretFlowRequest
   private let terminal: (IOSSecretFlowTerminal) -> Void
+  private let keystoreAdmission: (String) -> IOSKeystoreImportAdmissionState
   private let monitor = NSLock()
   private var terminalDelivered = false
   private var authenticationInFlight = false
@@ -96,16 +107,21 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
   private var backupVerificationFailures = 0
   private var deleteAuthorizationInFlight = false
   private var deleteAuthorizationContext: LAContext?
+  private var selectedKeystoreURL: URL?
+  private var documentPicker: UIDocumentPickerViewController?
+  private var keystoreDocumentPickerInFlight = false
 
   init(
     coordinator: IOSVaultCoordinator,
     backupMarkers: IOSVaultBackupMarkerStore?,
     request: IOSSecretFlowRequest,
+    keystoreAdmission: @escaping (String) -> IOSKeystoreImportAdmissionState,
     terminal: @escaping (IOSSecretFlowTerminal) -> Void
   ) {
     self.coordinator = coordinator
     self.backupMarkers = backupMarkers
     self.request = request
+    self.keystoreAdmission = keystoreAdmission
     self.terminal = terminal
   }
 
@@ -137,6 +153,14 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     setDeleteAuthorizationInFlight(false)
     screen?.invalidateRecoveryTimer()
     finish(.cancelled)
+  }
+
+  /// The system document provider may make the host app inactive while no
+  /// file or password bytes have entered Wren. The module uses this narrow
+  /// state only to preserve the public reconciliation token across that
+  /// provider transition; every later lifecycle transition interrupts.
+  var allowsSystemDocumentPickerTransition: Bool {
+    monitor.wrenWithLock { keystoreDocumentPickerInFlight }
   }
 
   /// Module lifecycle entry point; no secret data leaves the native flow.
@@ -181,6 +205,89 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
       beginCreate(plaintextResult: result, accountType: "private-key", derivationPath: Data())
     default:
       finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+    }
+  }
+
+  func chooseKeystoreDocument() {
+    guard case .importKeystore = request, documentPicker == nil, selectedKeystoreURL == nil else {
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+      return
+    }
+    let picker = UIDocumentPickerViewController(
+      forOpeningContentTypes: [.json, .data],
+      asCopy: false
+    )
+    picker.delegate = self
+    picker.allowsMultipleSelection = false
+    picker.modalPresentationStyle = .fullScreen
+    documentPicker = picker
+    monitor.wrenWithLock { keystoreDocumentPickerInFlight = true }
+    navigationController?.present(picker, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    documentPicker = nil
+    monitor.wrenWithLock { keystoreDocumentPickerInFlight = false }
+    finish(.cancelled)
+  }
+
+  func documentPicker(
+    _ controller: UIDocumentPickerViewController,
+    didPickDocumentsAt urls: [URL]
+  ) {
+    documentPicker = nil
+    monitor.wrenWithLock { keystoreDocumentPickerInFlight = false }
+    guard !isTerminal, urls.count == 1, let url = urls.first else {
+      finish(.rejected(code: "E_KEYSTORE_IMPORT_FILE"))
+      return
+    }
+    // The security-scoped URL stays native-only and is never persisted. Each
+    // password attempt opens and closes a fresh scope and descriptor.
+    selectedKeystoreURL = url
+    screen?.showKeystorePassword()
+  }
+
+  func submitKeystorePassword(_ password: inout [UInt8]) {
+    guard case .importKeystore = request, let url = selectedKeystoreURL else {
+      password.withUnsafeMutableBytes { Self.wipe($0) }
+      password.removeAll(keepingCapacity: false)
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+      return
+    }
+    guard !password.isEmpty, password.count <= Self.maxKeystorePasswordBytes else {
+      password.withUnsafeMutableBytes { Self.wipe($0) }
+      password.removeAll(keepingCapacity: false)
+      screen?.showInputError("Enter the keystore password (up to 1,024 bytes).")
+      return
+    }
+    let nativePassword = IOSNativeSecret(capacity: password.count, length: password.count)
+    nativePassword.withMutableStorage { destination in
+      password.withUnsafeBytes { source in
+        destination.copyMemory(from: source)
+      }
+    }
+    password.withUnsafeMutableBytes { Self.wipe($0) }
+    password.removeAll(keepingCapacity: false)
+    screen?.clearSecretInput()
+    screen?.setWorking(true)
+    DispatchQueue.global(qos: .userInitiated).async { [weak self, url, nativePassword] in
+      let importResult: IOSWeb3KeystoreImportResult
+      switch Self.readKeystoreDocument(url) {
+      case .failed(let resourceLimit):
+        nativePassword.close()
+        DispatchQueue.main.async { [weak self] in
+          self?.handleKeystoreFileFailure(resourceLimit: resourceLimit)
+        }
+        return
+      case .ready(let keystore):
+        importResult = IOSVaultSecretOperations.importWeb3Keystore(
+          keystore: keystore,
+          password: nativePassword
+        )
+      }
+      DispatchQueue.main.async { [weak self] in
+        self?.handleKeystoreImportResult(importResult)
+      }
     }
   }
 
@@ -450,6 +557,8 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
       screen?.showMnemonicImport()
     case .importPrivateKey:
       screen?.showPrivateKeyImport()
+    case .importKeystore:
+      screen?.showKeystoreImport()
     case .revealMnemonic, .revealPrivateKey:
       screen?.showRevealConfirmation(isMnemonic: isMnemonicReveal)
     case .recoverInterrupted:
@@ -511,6 +620,93 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
         address: Self.lowerHexAddress(address),
         derivationPath: derivationPath.isEmpty ? nil : Self.seedPathText
       ))
+    case .failed(let failure):
+      screen?.setWorking(false)
+      handleCoordinatorFailure(failure)
+    }
+  }
+
+  private func handleKeystoreFileFailure(resourceLimit: Bool) {
+    guard !isTerminal else { return }
+    screen?.setWorking(false)
+    if resourceLimit {
+      finish(.rejected(code: "E_KEYSTORE_IMPORT_RESOURCE_LIMIT"))
+    } else {
+      finish(.rejected(code: "E_KEYSTORE_IMPORT_FILE"))
+    }
+  }
+
+  private func handleKeystoreImportResult(_ result: IOSWeb3KeystoreImportResult) {
+    guard !isTerminal else {
+      if case .ready(let plaintext, var address) = result {
+        plaintext.close()
+        address.resetBytes(in: 0..<address.count)
+      }
+      return
+    }
+    switch result {
+    case .failed(.authenticationFailed):
+      screen?.setWorking(false)
+      screen?.showInputError("That password did not open this keystore. Try again.")
+    case .failed(.malformed):
+      finish(.rejected(code: "E_KEYSTORE_IMPORT_MALFORMED"))
+    case .failed(.resourceLimit):
+      finish(.rejected(code: "E_KEYSTORE_IMPORT_RESOURCE_LIMIT"))
+    case .failed(.unsupported):
+      finish(.rejected(code: "E_KEYSTORE_IMPORT_UNSUPPORTED"))
+    case .failed(.native):
+      finish(.rejected(code: "E_KEYSTORE_IMPORT_FAILED"))
+    case .ready(let plaintext, var addressBytes):
+      let address = Self.lowerHexAddress(addressBytes)
+      addressBytes.resetBytes(in: 0..<addressBytes.count)
+      addressBytes.removeAll(keepingCapacity: false)
+      switch keystoreAdmission(address) {
+      case .duplicate:
+        plaintext.close()
+        finish(.rejected(code: "E_KEYSTORE_IMPORT_DUPLICATE"))
+      case .stale:
+        plaintext.close()
+        finish(.rejected(code: "E_KEYSTORE_IMPORT_INTERRUPTED"))
+      case .available:
+        setAuthenticationInFlight(true)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+          guard let self else { plaintext.close(); return }
+          let createResult = self.coordinator.createImportedKeystore(
+            plaintext: plaintext,
+            authenticationReason: "Authorize keystore import",
+            finalValidation: { [weak self] in
+              self?.keystoreAdmission(address) == .available
+            }
+          )
+          self.setAuthenticationInFlight(false)
+          DispatchQueue.main.async { [weak self] in
+            self?.handleKeystoreCreateResult(createResult, address: address)
+          }
+        }
+      }
+    }
+  }
+
+  private func handleKeystoreCreateResult(_ result: IOSVaultCreateResult, address: String) {
+    guard !isTerminal else { return }
+    switch result {
+    case .stored(let vaultId):
+      finish(.created(
+        vaultId: vaultId,
+        accountType: "private-key",
+        address: address,
+        derivationPath: nil
+      ))
+    case .failed(.cancelled):
+      screen?.setWorking(false)
+      switch keystoreAdmission(address) {
+      case .duplicate:
+        finish(.rejected(code: "E_KEYSTORE_IMPORT_DUPLICATE"))
+      case .stale:
+        finish(.rejected(code: "E_KEYSTORE_IMPORT_INTERRUPTED"))
+      case .available:
+        screen?.showInputError("Authentication ended. Nothing changed. You can try again.")
+      }
     case .failed(let failure):
       screen?.setWorking(false)
       handleCoordinatorFailure(failure)
@@ -658,10 +854,13 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     let center = NotificationCenter.default
     observers = [
       center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-        guard let self, !self.isAuthenticationInFlight else { return }
+        guard let self, !self.isAuthenticationInFlight,
+          !self.allowsSystemDocumentPickerTransition
+        else { return }
         self.interruptForSecurity()
       },
       center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        guard self?.allowsSystemDocumentPickerTransition != true else { return }
         self?.interruptForSecurity()
       },
       center.addObserver(forName: UIScreen.capturedDidChangeNotification, object: UIScreen.main, queue: .main) { [weak self] _ in
@@ -712,6 +911,10 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     coordinator.lock()
     pendingGeneratedPrivateKey?.close()
     pendingGeneratedPrivateKey = nil
+    selectedKeystoreURL = nil
+    documentPicker?.delegate = nil
+    documentPicker = nil
+    monitor.wrenWithLock { keystoreDocumentPickerInFlight = false }
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.removeObservers()
@@ -772,6 +975,54 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
   deinit {
     removeObservers()
     pendingGeneratedPrivateKey?.close()
+    selectedKeystoreURL = nil
+    documentPicker?.delegate = nil
+  }
+
+  private static func readKeystoreDocument(_ url: URL) -> IOSKeystoreFileReadResult {
+    guard url.startAccessingSecurityScopedResource() else {
+      return .failed(resourceLimit: false)
+    }
+    defer { url.stopAccessingSecurityScopedResource() }
+    guard let stream = InputStream(url: url) else {
+      return .failed(resourceLimit: false)
+    }
+    var staging = [UInt8](repeating: 0, count: maxKeystoreFileBytes + 1)
+    defer { staging.withUnsafeMutableBytes { wipe($0) } }
+    stream.open()
+    defer { stream.close() }
+    var length = 0
+    while length < staging.count {
+      let read = staging.withUnsafeMutableBytes { bytes -> Int in
+        guard let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return -1 }
+        return stream.read(base.advanced(by: length), maxLength: bytes.count - length)
+      }
+      if read < 0 { return .failed(resourceLimit: false) }
+      if read == 0 { break }
+      length += read
+    }
+    guard length > 0 else { return .failed(resourceLimit: false) }
+    guard length <= maxKeystoreFileBytes else { return .failed(resourceLimit: true) }
+    let secret = IOSNativeSecret(capacity: length, length: length)
+    secret.withMutableStorage { destination in
+      staging.withUnsafeBytes { source in
+        destination.copyMemory(
+          from: UnsafeRawBufferPointer(start: source.baseAddress, count: length)
+        )
+      }
+    }
+    return .ready(secret)
+  }
+
+  private static func wipe(_ bytes: UnsafeMutableRawBufferPointer) {
+    guard let base = bytes.baseAddress else { return }
+    let status = wren_core_wipe_secret_buffer(
+      base.assumingMemoryBound(to: UInt8.self),
+      bytes.count
+    )
+    if status != 0 {
+      bytes.initializeMemory(as: UInt8.self, repeating: 0)
+    }
   }
 
   private static func decodeHexPrivateKey(_ text: String) -> [UInt8]? {
@@ -875,6 +1126,8 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
 
   private static let seedPathText = "m/44'/60'/0'/0/0"
   private static let seedPath = Data(seedPathText.utf8)
+  private static let maxKeystoreFileBytes = 65_536
+  private static let maxKeystorePasswordBytes = 1_024
 }
 
 private extension NSLock {
@@ -1203,6 +1456,36 @@ private final class IOSSecretFlowViewController: UIViewController {
     stack.addArrangedSubview(input)
     addPrimary("Import wallet", action: #selector(submitText))
     announce("Import private key")
+  }
+
+  func showKeystoreImport() {
+    title = "Import keystore"
+    reset()
+    addTitle("Import encrypted keystore")
+    addBody("Choose a Web3 Secret Storage V3 JSON file. The file and password stay inside this native security flow.")
+    addWarning("Only PBKDF2-HMAC-SHA256 with AES-128-CTR is supported. V1 and scrypt keystores are not supported.")
+    addPrimary("Choose keystore file", action: #selector(chooseKeystore))
+    announce("Import encrypted keystore")
+  }
+
+  func showKeystorePassword() {
+    title = "Unlock keystore"
+    reset()
+    addTitle("Unlock keystore")
+    addBody("Enter the password for the selected keystore. Wren reads the file only for this attempt and does not save the file or password.")
+    let input = IOSSecretTextField()
+    input.font = .preferredFont(forTextStyle: .body)
+    input.adjustsFontForContentSizeCategory = true
+    configureSecretTraits(input)
+    input.isSecureTextEntry = true
+    input.placeholder = "Keystore password"
+    input.accessibilityLabel = "Keystore password"
+    input.borderStyle = .none
+    input.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    secretTextField = input
+    stack.addArrangedSubview(input)
+    addPrimary("Import account", action: #selector(submitKeystorePassword))
+    announce("Unlock keystore")
   }
 
   func showRevealConfirmation(isMnemonic: Bool) {
@@ -1799,6 +2082,7 @@ private final class IOSSecretFlowViewController: UIViewController {
   @objc private func cancel() { flow?.cancelByUser() }
   @objc private func createSeed() { flow?.submitCreateSeed() }
   @objc private func createPrivateKey() { flow?.submitCreatePrivateKey() }
+  @objc private func chooseKeystore() { flow?.chooseKeystoreDocument() }
   @objc private func toggleGeneratedPrivateKey() {
     if generatedPrivateKeyVisible {
       hideGeneratedPrivateKey()
@@ -1809,6 +2093,15 @@ private final class IOSSecretFlowViewController: UIViewController {
   }
   @objc private func submitText() {
     flow?.submitInput(secretTextView?.text ?? secretTextField?.text ?? "")
+  }
+  @objc private func submitKeystorePassword() {
+    var password = Array((secretTextField?.text ?? "").utf8)
+    secretTextField?.text = ""
+    flow?.submitKeystorePassword(&password)
+    password.withUnsafeMutableBytes {
+      $0.initializeMemory(as: UInt8.self, repeating: 0)
+    }
+    password.removeAll(keepingCapacity: false)
   }
   @objc private func reveal() { flow?.confirmReveal() }
   @objc private func continueInterruptedSetup() { flow?.continueInterruptedSetup() }

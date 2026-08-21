@@ -74,11 +74,8 @@ class AndroidSeedChildDerivationPolicyTest {
     assertTrue(bridge.contains("vaultSnapshots.current() === snapshot"))
     assertEquals(2, bridge.split("vaultSnapshots.current() === snapshot").size - 1)
     assertTrue(bridge.contains("seedChildDerivationAdmission(vaultSnapshots.current())"))
-    val sharedBusyCheck = "secretFlow != null || seedChildDerivation != null || signingFlow != null"
-    assertTrue(bridge.contains(sharedBusyCheck))
-    // Earn joins the same exclusive secure-operation boundary.
-    assertEquals(8, module.windowed(sharedBusyCheck.length).count { it == sharedBusyCheck })
-    assertTrue(module.contains("secretFlow != null ||\n        seedChildDerivation != null ||\n        signingFlow != null"))
+    assertTrue(bridge.contains("secureOperationBusy()"))
+    assertTrue(module.contains("private fun secureOperationBusy(): Boolean"))
     assertTrue(source("AndroidBuildCapabilities.kt").contains("const val DISTRIBUTION_SECRET_FLOWS_ENABLED = false"))
     assertTrue(module.contains("\"canStoreSecrets\" to AndroidBuildCapabilities.secretFlowsEnabled"))
     assertTrue(module.contains("\"canDeriveSeedAccounts\" to AndroidBuildCapabilities.seedDerivationEnabled"))
@@ -100,7 +97,7 @@ class AndroidSeedChildDerivationPolicyTest {
 
   @Test fun `derivation is mutually exclusive with every native secret operation`() {
     val module = source("WrenVaultModule.kt")
-    val required = "seedChildDerivation != null"
+    val required = "secureOperationBusy()"
 
     for (function in listOf(
       "presentSecretFlowAsync",
@@ -108,6 +105,7 @@ class AndroidSeedChildDerivationPolicyTest {
       "presentSigningFlowAsync",
       "presentNativeTransferSigningFlowAsync",
       "presentContractCallSigningFlowAsync",
+      "presentEip1559ReplacementSigningFlowAsync",
     )) {
       val start = module.indexOf("AsyncFunction(\"$function\"")
       val next = module.indexOf("AsyncFunction(\"", start + 1).let { if (it < 0) module.length else it }

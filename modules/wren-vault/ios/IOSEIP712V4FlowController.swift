@@ -86,10 +86,15 @@ struct IOSEIP712V4Request {
   }
 }
 
-enum IOSEIP2612PermitRisk: String, CaseIterable, Hashable {
+enum IOSEIP712AuthorityRisk: String, CaseIterable, Hashable {
   case tokenSpendAuthority = "token-spend-authority"
+  case tokenTransferAuthority = "token-transfer-authority"
   case maximumAmount = "maximum-amount"
+  case unlimitedAllowance = "unlimited-allowance"
   case expired
+  case notYetValid
+  case invalidWindow
+  case noncanonicalPermit2Contract = "noncanonical-permit2-contract"
   case zeroSpender = "zero-spender"
 }
 
@@ -103,27 +108,153 @@ struct IOSEIP2612PermitAuthority: Equatable {
   let domainChainId: String
   let grantsAuthority: Bool
   let maximumAmount: Bool
-  let structuralRisks: [IOSEIP2612PermitRisk]
+  let structuralRisks: [IOSEIP712AuthorityRisk]
 }
 
-struct IOSEIP2612PermitVerdict: Equatable {
-  let authority: IOSEIP2612PermitAuthority
+struct IOSDaiPermitAuthority: Equatable {
+  let holder: String
+  let spender: String
+  let nonce: String
+  let expiry: String
+  let unboundedExpiry: Bool
+  let allowed: Bool
+  let verifyingContract: String
+  let domainChainId: String
+  let grantsAuthority: Bool
+  let unlimitedAllowance: Bool
+  let structuralRisks: [IOSEIP712AuthorityRisk]
+}
+
+struct IOSPermit2Permission: Equatable {
+  let token: String
+  let amount: String
+  let expiration: String?
+  let nonce: String?
+}
+
+struct IOSPermit2Authority: Equatable {
+  let kind: String
+  let primaryType: String
+  let verifyingContract: String
+  let domainChainId: String
+  let canonicalContract: Bool
+  let spender: String
+  let deadline: String
+  let permissions: [IOSPermit2Permission]
+  let batch: Bool
+  let witness: Bool
+  let grantsAuthority: Bool
+  let maximumAmount: Bool
+  let structuralRisks: [IOSEIP712AuthorityRisk]
+  let nonce: String?
+  let witnessHash: String?
+}
+
+struct IOSErc3009TransferAuthority: Equatable {
+  let kind: String
+  let primaryType: String
+  let from: String
+  let to: String
+  let value: String
+  let validAfter: String
+  let validBefore: String
+  let nonce: String
+  let verifyingContract: String
+  let domainChainId: String
+  let grantsAuthority: Bool
+  let maximumAmount: Bool
+  let structuralRisks: [IOSEIP712AuthorityRisk]
+}
+
+struct IOSErc3009CancelAuthority: Equatable {
+  let primaryType: String
+  let authorizer: String
+  let nonce: String
+  let verifyingContract: String
+  let domainChainId: String
+}
+
+enum IOSEIP712V4Authority: Equatable {
+  case eip2612(IOSEIP2612PermitAuthority)
+  case dai(IOSDaiPermitAuthority)
+  case permit2(IOSPermit2Authority)
+  case erc3009Transfer(IOSErc3009TransferAuthority)
+  case erc3009Cancel(IOSErc3009CancelAuthority)
+
+  func admitsSigner(_ address: String) -> Bool {
+    switch self {
+    case .eip2612(let authority): return authority.owner == address
+    case .dai(let authority): return authority.holder == address
+    case .permit2: return address.range(of: #"^0x[0-9a-f]{40}$"#, options: .regularExpression) != nil
+    case .erc3009Transfer(let authority): return authority.from == address
+    case .erc3009Cancel(let authority): return authority.authorizer == address
+    }
+  }
+}
+
+struct IOSEIP712AuthorityVerdict: Equatable {
+  let authority: IOSEIP712V4Authority
   let expired: Bool
-  let risks: [IOSEIP2612PermitRisk]
+  let risks: [IOSEIP712AuthorityRisk]
 }
 
 enum IOSEIP712V4PermitReview: Equatable {
   case unrecognized
-  case recognized(IOSEIP2612PermitVerdict)
+  case recognized(IOSEIP712AuthorityVerdict)
 
   var isRecognized: Bool {
     if case .recognized = self { return true }
     return false
   }
 
+  var isExpired: Bool {
+    guard case .recognized(let verdict) = self else { return false }
+    return verdict.expired
+  }
+
+  var expirationBoundary: Int64? {
+    guard case .recognized(let verdict) = self else { return nil }
+    func inclusive(_ value: String) -> Int64? {
+      guard let seconds = Int64(value), seconds < Int64.max else { return nil }
+      return seconds + 1
+    }
+    switch verdict.authority {
+    case .eip2612(let authority): return inclusive(authority.deadline)
+    case .dai(let authority): return authority.unboundedExpiry ? nil : inclusive(authority.expiry)
+    case .permit2(let authority):
+      let boundaries = [inclusive(authority.deadline)] + authority.permissions.map { permission in
+        permission.expiration.flatMap { inclusive($0) }
+      }
+      return boundaries.compactMap { $0 }.min()
+    case .erc3009Transfer(let authority): return Int64(authority.validBefore)
+    case .erc3009Cancel: return nil
+    }
+  }
+
   func admitsOwner(_ admittedAddress: String) -> Bool {
     guard case .recognized(let verdict) = self else { return true }
-    return verdict.authority.owner == admittedAddress
+    return verdict.authority.admitsSigner(admittedAddress)
+  }
+}
+
+/// Stable wall time advanced only by system uptime, so wall-clock edits cannot alter a review.
+final class IOSEIP712AuthorityClock: @unchecked Sendable {
+  private let wallStart: Int64
+  private let monotonicStart: TimeInterval
+  private let monotonicNow: () -> TimeInterval
+
+  init(
+    wallStart: Int64 = Int64(Date().timeIntervalSince1970.rounded(.down)),
+    monotonicStart: TimeInterval = ProcessInfo.processInfo.systemUptime,
+    monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+  ) {
+    self.wallStart = max(0, wallStart); self.monotonicStart = max(0, monotonicStart); self.monotonicNow = monotonicNow
+  }
+
+  func nowSeconds() -> Int64 {
+    let elapsed = max(0, monotonicNow() - monotonicStart)
+    let bounded = min(elapsed.rounded(.down), TimeInterval(Int64.max - wallStart))
+    return wallStart + Int64(bounded)
   }
 }
 
@@ -246,17 +377,34 @@ enum IOSEIP712V4Analyzer {
     return IOSEIP712V4StrictReview(object: object, permit: permit)
   }
 
-  private static let permitFields: [(String, String)] = [
+  private static let eip2612Fields: [(String, String)] = [
     ("owner", "address"), ("spender", "address"), ("value", "uint256"),
     ("nonce", "uint256"), ("deadline", "uint256"),
   ]
-  private static let permitDomainFields: [(String, String)] = [
+  private static let daiFields: [(String, String)] = [
+    ("holder", "address"), ("spender", "address"), ("nonce", "uint256"),
+    ("expiry", "uint256"), ("allowed", "bool"),
+  ]
+  private static let tokenDomainFields: [(String, String)] = [
     ("name", "string"), ("version", "string"), ("chainId", "uint256"),
     ("verifyingContract", "address"),
   ]
+  private static let permit2DomainFields: [(String, String)] = [
+    ("name", "string"), ("chainId", "uint256"), ("verifyingContract", "address"),
+  ]
   private static let maximumUInt256 =
     "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+  private static let maximumUInt160 =
+    "1461501637330902918203684832716283019655932542975"
+  private static let maximumUInt48 = "281474976710655"
+  private static let permit2Contract = "0x000000000022d473030f116ddee9f6b43ac78ba3"
   private static let zeroAddress = "0x0000000000000000000000000000000000000000"
+
+  private struct Permit2Shape {
+    let allowance: Bool
+    let batch: Bool
+    let witness: Bool
+  }
 
   private static func parsePermit(
     _ candidate: Any?, primary: String, types: [String: Any],
@@ -266,25 +414,46 @@ enum IOSEIP712V4Analyzer {
       let recognized = exactBoolean(permit["recognized"])
     else { return nil }
 
-    let recognizedSchema = primary == "Permit" &&
-      matchesFields(types["Permit"], permitFields) &&
-      matchesFields(types["EIP712Domain"], permitDomainFields)
+    let recognizedSchema = recognizedAuthorityShape(primary: primary, types: types, domain: domain)
     if !recognized {
       guard Set(permit.keys) == Set(["recognized"]), !recognizedSchema else { return nil }
       return .unrecognized
     }
 
-    let authorityKeys = Set([
-      "kind", "version", "owner", "spender", "value", "nonce", "deadline",
-      "verifyingContract", "domainChainId", "grantsAuthority", "maximumAmount",
-      "structuralRisks",
-    ])
     guard recognizedSchema,
-      Set(types.keys) == Set(["EIP712Domain", "Permit"]),
       Set(permit.keys) == Set(["recognized", "authority"]),
       let authority = permit["authority"] as? [String: Any],
-      Set(authority.keys) == authorityKeys,
-      authority["kind"] as? String == "eip2612-permit",
+      let parsed = parseAuthority(
+        authority, primary: primary, types: types, domain: domain, message: message
+      )
+    else { return nil }
+    return .recognized(evaluate(parsed, nowSeconds: nowSeconds))
+  }
+
+  private static func parseAuthority(
+    _ authority: [String: Any], primary: String, types: [String: Any],
+    domain: [String: Any], message: [String: Any]
+  ) -> IOSEIP712V4Authority? {
+    switch authority["kind"] as? String {
+    case "eip2612-permit": return parseEIP2612(authority, primary: primary, types: types, domain: domain, message: message)
+    case "dai-permit": return parseDai(authority, primary: primary, types: types, domain: domain, message: message)
+    case "permit2-allowance", "permit2-transfer": return parsePermit2(authority, primary: primary, types: types, domain: domain, message: message)
+    case "erc3009-transfer", "erc3009-receive", "erc3009-cancel": return parseERC3009(authority, primary: primary, types: types, domain: domain, message: message)
+    default: return nil
+    }
+  }
+
+  private static func parseEIP2612(
+    _ authority: [String: Any], primary: String, types: [String: Any],
+    domain: [String: Any], message: [String: Any]
+  ) -> IOSEIP712V4Authority? {
+    let authorityKeys = Set([
+      "kind", "version", "owner", "spender", "value", "nonce", "deadline",
+      "verifyingContract", "domainChainId", "grantsAuthority", "maximumAmount", "structuralRisks",
+    ])
+    guard primary == "Permit", Set(types.keys) == Set(["EIP712Domain", "Permit"]),
+      matchesFields(types["Permit"], eip2612Fields), standardTokenDomain(types),
+      Set(authority.keys) == authorityKeys, authority["kind"] as? String == "eip2612-permit",
       exactInteger(authority["version"]) == 1,
       Set(domain.keys) == Set(["name", "version", "chainId", "verifyingContract"]),
       domain["name"] is String, domain["version"] is String,
@@ -310,13 +479,13 @@ enum IOSEIP712V4Analyzer {
 
     let expectedGrantsAuthority = value != "0"
     let expectedMaximumAmount = value == maximumUInt256
-    var expectedStructuralRisks = [IOSEIP2612PermitRisk]()
+    var expectedStructuralRisks = [IOSEIP712AuthorityRisk]()
     if expectedGrantsAuthority { expectedStructuralRisks.append(.tokenSpendAuthority) }
     if expectedMaximumAmount { expectedStructuralRisks.append(.maximumAmount) }
     if spender == zeroAddress { expectedStructuralRisks.append(.zeroSpender) }
-    let structuralRisks = riskNames.compactMap { value -> IOSEIP2612PermitRisk? in
+    let structuralRisks = riskNames.compactMap { value -> IOSEIP712AuthorityRisk? in
       guard let name = value as? String else { return nil }
-      return IOSEIP2612PermitRisk(rawValue: name)
+      return IOSEIP712AuthorityRisk(rawValue: name)
     }
     guard structuralRisks.count == riskNames.count,
       structuralRisks == expectedStructuralRisks,
@@ -324,21 +493,251 @@ enum IOSEIP712V4Analyzer {
       maximumAmount == expectedMaximumAmount
     else { return nil }
 
-    let expired = compareDecimal(deadline, String(nowSeconds)) == .orderedAscending
-    var risks = [IOSEIP2612PermitRisk]()
-    if expectedGrantsAuthority { risks.append(.tokenSpendAuthority) }
-    if expectedMaximumAmount { risks.append(.maximumAmount) }
-    if expired { risks.append(.expired) }
-    if spender == zeroAddress { risks.append(.zeroSpender) }
-    return .recognized(IOSEIP2612PermitVerdict(
-      authority: IOSEIP2612PermitAuthority(
-        owner: owner, spender: spender, value: value, nonce: nonce,
-        deadline: deadline, verifyingContract: verifyingContract,
-        domainChainId: domainChainId, grantsAuthority: grantsAuthority,
-        maximumAmount: maximumAmount, structuralRisks: structuralRisks
-      ),
-      expired: expired, risks: risks
+    return .eip2612(IOSEIP2612PermitAuthority(
+      owner: owner, spender: spender, value: value, nonce: nonce,
+      deadline: deadline, verifyingContract: verifyingContract,
+      domainChainId: domainChainId, grantsAuthority: grantsAuthority,
+      maximumAmount: maximumAmount, structuralRisks: structuralRisks
     ))
+  }
+
+  private static func parseDai(
+    _ authority: [String: Any], primary: String, types: [String: Any],
+    domain: [String: Any], message: [String: Any]
+  ) -> IOSEIP712V4Authority? {
+    let keys = Set([
+      "kind", "version", "holder", "spender", "nonce", "expiry", "unboundedExpiry", "allowed",
+      "verifyingContract", "domainChainId", "grantsAuthority", "unlimitedAllowance", "structuralRisks",
+    ])
+    guard primary == "Permit", Set(types.keys) == Set(["EIP712Domain", "Permit"]),
+      matchesFields(types["Permit"], daiFields), standardTokenDomain(types),
+      Set(authority.keys) == keys, authority["kind"] as? String == "dai-permit", exactInteger(authority["version"]) == 1,
+      Set(domain.keys) == Set(["name", "version", "chainId", "verifyingContract"]),
+      domain["name"] is String, domain["version"] is String,
+      Set(message.keys) == Set(["holder", "spender", "nonce", "expiry", "allowed"]),
+      let holder = canonicalAddress(authority["holder"]), let spender = canonicalAddress(authority["spender"]),
+      let nonce = canonicalUInt256(authority["nonce"]), let expiry = canonicalUInt256(authority["expiry"]),
+      let verifyingContract = canonicalAddress(authority["verifyingContract"]),
+      let domainChainId = canonicalUInt256(authority["domainChainId"]),
+      let allowed = exactBoolean(authority["allowed"]), let unboundedExpiry = exactBoolean(authority["unboundedExpiry"]),
+      let grantsAuthority = exactBoolean(authority["grantsAuthority"]), let unlimitedAllowance = exactBoolean(authority["unlimitedAllowance"]),
+      holder == canonicalAddress(message["holder"]), spender == canonicalAddress(message["spender"]),
+      nonce == canonicalUInt256(message["nonce"]), expiry == canonicalUInt256(message["expiry"]),
+      allowed == exactBoolean(message["allowed"]), verifyingContract == canonicalAddress(domain["verifyingContract"]),
+      domainChainId == canonicalUInt256(domain["chainId"]), unboundedExpiry == (expiry == "0"),
+      grantsAuthority == allowed, unlimitedAllowance == allowed
+    else { return nil }
+    var expected = [IOSEIP712AuthorityRisk]()
+    if allowed { expected += [.tokenSpendAuthority, .unlimitedAllowance] }
+    if spender == zeroAddress { expected.append(.zeroSpender) }
+    guard structuralRisks(authority["structuralRisks"], expected: expected) != nil else { return nil }
+    return .dai(IOSDaiPermitAuthority(
+      holder: holder, spender: spender, nonce: nonce, expiry: expiry,
+      unboundedExpiry: unboundedExpiry, allowed: allowed, verifyingContract: verifyingContract,
+      domainChainId: domainChainId, grantsAuthority: grantsAuthority,
+      unlimitedAllowance: unlimitedAllowance, structuralRisks: expected
+    ))
+  }
+
+  private static func parsePermit2(
+    _ authority: [String: Any], primary: String, types: [String: Any],
+    domain: [String: Any], message: [String: Any]
+  ) -> IOSEIP712V4Authority? {
+    guard let shape = permit2Shape(primary: primary, types: types),
+      Set(domain.keys) == Set(["name", "chainId", "verifyingContract"]), domain["name"] as? String == "Permit2"
+    else { return nil }
+    let expectedKind = shape.allowance ? "permit2-allowance" : "permit2-transfer"
+    var keys: Set<String> = [
+      "kind", "version", "primaryType", "verifyingContract", "domainChainId", "canonicalContract",
+      "spender", "deadline", "permissions", "batch", "witness", "grantsAuthority", "maximumAmount", "structuralRisks",
+    ]
+    if !shape.allowance { keys.insert("nonce") }; if shape.witness { keys.insert("witnessHash") }
+    guard Set(authority.keys) == keys, authority["kind"] as? String == expectedKind,
+      authority["primaryType"] as? String == primary, exactInteger(authority["version"]) == 1,
+      let verifyingContract = canonicalAddress(authority["verifyingContract"]),
+      let domainChainId = canonicalUInt256(authority["domainChainId"]),
+      let spender = canonicalAddress(authority["spender"]), let deadline = canonicalUInt256(authority["deadline"]),
+      let canonicalContract = exactBoolean(authority["canonicalContract"]), let batch = exactBoolean(authority["batch"]),
+      let witness = exactBoolean(authority["witness"]), let grantsAuthority = exactBoolean(authority["grantsAuthority"]),
+      let maximumAmount = exactBoolean(authority["maximumAmount"]), let projected = authority["permissions"] as? [Any],
+      verifyingContract == canonicalAddress(domain["verifyingContract"]), domainChainId == canonicalUInt256(domain["chainId"]),
+      canonicalContract == (verifyingContract == permit2Contract), batch == shape.batch, witness == shape.witness,
+      spender == canonicalAddress(message["spender"]),
+      deadline == canonicalUInt256(message[shape.allowance ? "sigDeadline" : "deadline"])
+    else { return nil }
+    let messageNode = message[shape.allowance ? "details" : "permitted"]
+    let messagePermissions: [Any]
+    if shape.batch { guard let array = messageNode as? [Any] else { return nil }; messagePermissions = array }
+    else { guard let item = messageNode else { return nil }; messagePermissions = [item] }
+    guard projected.count > 0, projected.count <= 256, projected.count == messagePermissions.count else { return nil }
+    var permissions = [IOSPermit2Permission]()
+    for (projection, source) in zip(projected, messagePermissions) {
+      guard let permission = parsePermit2Permission(projection, source: source, allowance: shape.allowance) else { return nil }
+      permissions.append(permission)
+    }
+    let nonce = shape.allowance ? nil : canonicalUInt256(authority["nonce"])
+    if !shape.allowance && nonce != canonicalUInt256(message["nonce"]) { return nil }
+    let witnessHash = shape.witness ? canonicalBytes32(authority["witnessHash"]) : nil
+    if shape.witness && witnessHash == nil { return nil }
+    var messageKeys: Set<String> = shape.allowance ? ["details", "spender", "sigDeadline"] : ["permitted", "spender", "nonce", "deadline"]
+    if shape.witness { messageKeys.insert("witness") }
+    guard Set(message.keys) == messageKeys else { return nil }
+    let expectedGrants = permissions.contains { $0.amount != "0" }
+    let maximum = shape.allowance ? maximumUInt160 : maximumUInt256
+    let expectedMaximum = permissions.contains { $0.amount == maximum }
+    var expected = [IOSEIP712AuthorityRisk]()
+    if expectedGrants { expected.append(shape.allowance ? .tokenSpendAuthority : .tokenTransferAuthority) }
+    if expectedMaximum { expected.append(.maximumAmount) }
+    if !canonicalContract { expected.append(.noncanonicalPermit2Contract) }
+    if spender == zeroAddress { expected.append(.zeroSpender) }
+    guard grantsAuthority == expectedGrants, maximumAmount == expectedMaximum,
+      structuralRisks(authority["structuralRisks"], expected: expected) != nil
+    else { return nil }
+    return .permit2(IOSPermit2Authority(
+      kind: expectedKind, primaryType: primary, verifyingContract: verifyingContract,
+      domainChainId: domainChainId, canonicalContract: canonicalContract, spender: spender,
+      deadline: deadline, permissions: permissions, batch: batch, witness: witness,
+      grantsAuthority: grantsAuthority, maximumAmount: maximumAmount, structuralRisks: expected,
+      nonce: nonce, witnessHash: witnessHash
+    ))
+  }
+
+  private static func parsePermit2Permission(
+    _ projectionCandidate: Any, source sourceCandidate: Any, allowance: Bool
+  ) -> IOSPermit2Permission? {
+    guard let projection = projectionCandidate as? [String: Any], let source = sourceCandidate as? [String: Any] else { return nil }
+    let keys: Set<String> = allowance ? ["token", "amount", "expiration", "nonce"] : ["token", "amount"]
+    let maximum = allowance ? maximumUInt160 : maximumUInt256
+    guard Set(projection.keys) == keys, Set(source.keys) == keys,
+      let token = canonicalAddress(projection["token"]), let amount = canonicalUInt(projection["amount"], maximum: maximum),
+      token == canonicalAddress(source["token"]), amount == canonicalUInt(source["amount"], maximum: maximum)
+    else { return nil }
+    let expiration = allowance ? canonicalUInt(projection["expiration"], maximum: maximumUInt48) : nil
+    let nonce = allowance ? canonicalUInt(projection["nonce"], maximum: maximumUInt48) : nil
+    if allowance && (expiration == nil || nonce == nil || expiration != canonicalUInt(source["expiration"], maximum: maximumUInt48) || nonce != canonicalUInt(source["nonce"], maximum: maximumUInt48)) { return nil }
+    return IOSPermit2Permission(token: token, amount: amount, expiration: expiration, nonce: nonce)
+  }
+
+  private static func parseERC3009(
+    _ authority: [String: Any], primary: String, types: [String: Any],
+    domain: [String: Any], message: [String: Any]
+  ) -> IOSEIP712V4Authority? {
+    guard standardTokenDomain(types), Set(domain.keys) == Set(["name", "version", "chainId", "verifyingContract"]),
+      domain["name"] is String, domain["version"] is String, exactInteger(authority["version"]) == 1,
+      let verifyingContract = canonicalAddress(authority["verifyingContract"]),
+      let domainChainId = canonicalUInt256(authority["domainChainId"]),
+      verifyingContract == canonicalAddress(domain["verifyingContract"]), domainChainId == canonicalUInt256(domain["chainId"])
+    else { return nil }
+    if primary == "CancelAuthorization" {
+      let keys: Set<String> = ["kind", "version", "primaryType", "authorizer", "nonce", "verifyingContract", "domainChainId", "grantsAuthority", "maximumAmount", "structuralRisks"]
+      guard matchesFields(types[primary], [("authorizer", "address"), ("nonce", "bytes32")]), Set(authority.keys) == keys,
+        Set(message.keys) == Set(["authorizer", "nonce"]), authority["kind"] as? String == "erc3009-cancel",
+        authority["primaryType"] as? String == primary, exactBoolean(authority["grantsAuthority"]) == false,
+        exactBoolean(authority["maximumAmount"]) == false, structuralRisks(authority["structuralRisks"], expected: []) != nil,
+        let authorizer = canonicalAddress(authority["authorizer"]), let nonce = canonicalBytes32(authority["nonce"]),
+        authorizer == canonicalAddress(message["authorizer"]), nonce == canonicalBytes32(message["nonce"])
+      else { return nil }
+      return .erc3009Cancel(IOSErc3009CancelAuthority(primaryType: primary, authorizer: authorizer, nonce: nonce, verifyingContract: verifyingContract, domainChainId: domainChainId))
+    }
+    let expectedKind: String
+    if primary == "TransferWithAuthorization" { expectedKind = "erc3009-transfer" }
+    else if primary == "ReceiveWithAuthorization" { expectedKind = "erc3009-receive" }
+    else { return nil }
+    let fields = [("from", "address"), ("to", "address"), ("value", "uint256"), ("validAfter", "uint256"), ("validBefore", "uint256"), ("nonce", "bytes32")]
+    let keys: Set<String> = ["kind", "version", "primaryType", "from", "to", "value", "validAfter", "validBefore", "nonce", "verifyingContract", "domainChainId", "grantsAuthority", "maximumAmount", "structuralRisks"]
+    guard matchesFields(types[primary], fields), Set(authority.keys) == keys,
+      Set(message.keys) == Set(["from", "to", "value", "validAfter", "validBefore", "nonce"]),
+      authority["kind"] as? String == expectedKind, authority["primaryType"] as? String == primary,
+      let from = canonicalAddress(authority["from"]), let to = canonicalAddress(authority["to"]),
+      let value = canonicalUInt256(authority["value"]), let validAfter = canonicalUInt256(authority["validAfter"]),
+      let validBefore = canonicalUInt256(authority["validBefore"]), let nonce = canonicalBytes32(authority["nonce"]),
+      from == canonicalAddress(message["from"]), to == canonicalAddress(message["to"]),
+      value == canonicalUInt256(message["value"]), validAfter == canonicalUInt256(message["validAfter"]),
+      validBefore == canonicalUInt256(message["validBefore"]), nonce == canonicalBytes32(message["nonce"])
+    else { return nil }
+    let grants = value != "0"; let maximum = value == maximumUInt256
+    var expected = [IOSEIP712AuthorityRisk](); if grants { expected.append(.tokenTransferAuthority) }; if maximum { expected.append(.maximumAmount) }
+    guard exactBoolean(authority["grantsAuthority"]) == grants, exactBoolean(authority["maximumAmount"]) == maximum,
+      structuralRisks(authority["structuralRisks"], expected: expected) != nil
+    else { return nil }
+    return .erc3009Transfer(IOSErc3009TransferAuthority(
+      kind: expectedKind, primaryType: primary, from: from, to: to, value: value,
+      validAfter: validAfter, validBefore: validBefore, nonce: nonce,
+      verifyingContract: verifyingContract, domainChainId: domainChainId,
+      grantsAuthority: grants, maximumAmount: maximum, structuralRisks: expected
+    ))
+  }
+
+  private static func evaluate(_ authority: IOSEIP712V4Authority, nowSeconds: Int64) -> IOSEIP712AuthorityVerdict {
+    let now = String(nowSeconds)
+    let expired: Bool
+    let notYetValid: Bool
+    let structural: [IOSEIP712AuthorityRisk]
+    let invalidWindow: Bool
+    switch authority {
+    case .eip2612(let value): expired = compareDecimal(value.deadline, now) == .orderedAscending; notYetValid = false; invalidWindow = false; structural = value.structuralRisks
+    case .dai(let value): expired = !value.unboundedExpiry && compareDecimal(value.expiry, now) == .orderedAscending; notYetValid = false; invalidWindow = false; structural = value.structuralRisks
+    case .permit2(let value): expired = compareDecimal(value.deadline, now) == .orderedAscending || value.permissions.contains { permission in permission.expiration.map { compareDecimal($0, now) == .orderedAscending } ?? false }; notYetValid = false; invalidWindow = false; structural = value.structuralRisks
+    case .erc3009Transfer(let value): expired = compareDecimal(value.validBefore, now) != .orderedDescending; notYetValid = compareDecimal(value.validAfter, now) != .orderedAscending; invalidWindow = compareDecimal(value.validAfter, value.validBefore) != .orderedAscending; structural = value.structuralRisks
+    case .erc3009Cancel: expired = false; notYetValid = false; invalidWindow = false; structural = []
+    }
+    var set = Set(structural); if expired { set.insert(.expired) }; if notYetValid { set.insert(.notYetValid) }
+    if invalidWindow { set.insert(.invalidWindow) }
+    return IOSEIP712AuthorityVerdict(authority: authority, expired: expired, risks: IOSEIP712AuthorityRisk.allCases.filter(set.contains))
+  }
+
+  private static func recognizedAuthorityShape(primary: String, types: [String: Any], domain: [String: Any]) -> Bool {
+    if primary == "Permit" && standardTokenDomain(types) && (matchesFields(types["Permit"], eip2612Fields) || matchesFields(types["Permit"], daiFields)) { return true }
+    if permit2Shape(primary: primary, types: types) != nil && domain["name"] as? String == "Permit2" { return true }
+    if ["TransferWithAuthorization", "ReceiveWithAuthorization"].contains(primary) && standardTokenDomain(types) {
+      return matchesFields(types[primary], [("from", "address"), ("to", "address"), ("value", "uint256"), ("validAfter", "uint256"), ("validBefore", "uint256"), ("nonce", "bytes32")])
+    }
+    return primary == "CancelAuthorization" && standardTokenDomain(types) && matchesFields(types[primary], [("authorizer", "address"), ("nonce", "bytes32")])
+  }
+
+  private static func permit2Shape(primary: String, types: [String: Any]) -> Permit2Shape? {
+    let shape: Permit2Shape
+    switch primary {
+    case "PermitSingle": shape = Permit2Shape(allowance: true, batch: false, witness: false)
+    case "PermitBatch": shape = Permit2Shape(allowance: true, batch: true, witness: false)
+    case "PermitTransferFrom": shape = Permit2Shape(allowance: false, batch: false, witness: false)
+    case "PermitBatchTransferFrom": shape = Permit2Shape(allowance: false, batch: true, witness: false)
+    case "PermitWitnessTransferFrom": shape = Permit2Shape(allowance: false, batch: false, witness: true)
+    case "PermitBatchWitnessTransferFrom": shape = Permit2Shape(allowance: false, batch: true, witness: true)
+    default: return nil
+    }
+    guard matchesFields(types["EIP712Domain"], permit2DomainFields),
+      matchesFields(types[shape.allowance ? "PermitDetails" : "TokenPermissions"], shape.allowance
+        ? [("token", "address"), ("amount", "uint160"), ("expiration", "uint48"), ("nonce", "uint48")]
+        : [("token", "address"), ("amount", "uint256")]),
+      let fields = types[primary] as? [[String: Any]]
+    else { return nil }
+    let base: [(String, String)] = shape.allowance
+      ? [("details", shape.batch ? "PermitDetails[]" : "PermitDetails"), ("spender", "address"), ("sigDeadline", "uint256")]
+      : [("permitted", shape.batch ? "TokenPermissions[]" : "TokenPermissions"), ("spender", "address"), ("nonce", "uint256"), ("deadline", "uint256")]
+    guard fields.count == base.count + (shape.witness ? 1 : 0) else { return nil }
+    for (index, expected) in base.enumerated() {
+      guard Set(fields[index].keys) == Set(["name", "type"]), fields[index]["name"] as? String == expected.0, fields[index]["type"] as? String == expected.1 else { return nil }
+    }
+    if shape.witness {
+      let field = fields.last!
+      guard Set(field.keys) == Set(["name", "type"]), field["name"] as? String == "witness",
+        let witnessType = field["type"] as? String, witnessType != "TokenPermissions",
+        !witnessType.contains("["), types[witnessType] != nil
+      else { return nil }
+    }
+    return shape
+  }
+
+  private static func standardTokenDomain(_ types: [String: Any]) -> Bool { matchesFields(types["EIP712Domain"], tokenDomainFields) }
+
+  private static func structuralRisks(_ candidate: Any?, expected: [IOSEIP712AuthorityRisk]) -> [IOSEIP712AuthorityRisk]? {
+    guard let names = candidate as? [Any] else { return nil }
+    let parsed = names.compactMap { item -> IOSEIP712AuthorityRisk? in
+      guard let name = item as? String else { return nil }
+      return IOSEIP712AuthorityRisk(rawValue: name)
+    }
+    return parsed.count == names.count && parsed == expected ? parsed : nil
   }
 
   private static func matchesFields(
@@ -373,12 +772,23 @@ enum IOSEIP712V4Analyzer {
   }
 
   private static func canonicalUInt256(_ value: Any?) -> String? {
+    canonicalUInt(value, maximum: maximumUInt256)
+  }
+
+  private static func canonicalUInt(_ value: Any?, maximum: String) -> String? {
     guard let number = value as? String, !number.isEmpty, number.utf8.count <= 78,
       number.utf8.allSatisfy({ (48...57).contains($0) }),
       number == "0" || number.first != "0",
-      compareDecimal(number, maximumUInt256) != .orderedDescending
+      compareDecimal(number, maximum) != .orderedDescending
     else { return nil }
     return number
+  }
+
+  private static func canonicalBytes32(_ value: Any?) -> String? {
+    guard let bytes = value as? String, bytes.utf8.count == 66, bytes.hasPrefix("0x"),
+      bytes.dropFirst(2).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+    else { return nil }
+    return bytes
   }
 
   private static func compareDecimal(_ lhs: String, _ rhs: String) -> ComparisonResult {
@@ -569,6 +979,7 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
   private var navigationController: UINavigationController?
   private var screen: IOSEIP712V4ViewController?
   private var privacyCover: UIView?
+  private let authorityClock = IOSEIP712AuthorityClock()
 
   init(coordinator: IOSVaultCoordinator, request: IOSEIP712V4Request, analysis: IOSEIP712V4Analysis,
        admissionValidation: @escaping () -> Bool,
@@ -587,10 +998,11 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
     guard !isExpired else { finish(.expired(identity: identity)); return }
     guard admissionValidation() else { finish(.interrupted(identity: identity)); return }
     guard let fresh = IOSEIP712V4Analyzer.analyze(
-      typedData: typedData, chainId: chainId
+      typedData: typedData, chainId: chainId, nowSeconds: authorityClock.nowSeconds()
     ), fresh.permit.admitsOwner(address) else {
       finish(.failed(code: "E_SIGNING_FLOW_FAILED")); return
     }
+    guard !fresh.permit.isExpired else { finish(.expired(identity: identity)); return }
     var stale = analysis
     analysis = fresh
     stale.clearBuffers()
@@ -607,7 +1019,8 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
       screen.render(requesterLabel: self.requesterLabel, requesterURL: self.requesterURL,
                     address: self.address, chainId: self.chainId, review: self.analysis.reviewObject,
                     permit: self.analysis.permit, rawSource: rawSource,
-                    risks: self.analysis.riskFlags, expiresAt: self.expiresAt)
+                    risks: self.analysis.riskFlags,
+                    expiresAt: min(self.expiresAt, self.analysis.permit.expirationBoundary ?? self.expiresAt))
     }
   }
 
@@ -623,6 +1036,7 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
 
   func approve() {
     guard !isExpired else { finish(.expired(identity: identity)); return }
+    guard !authorityExpiredNow() else { finish(.expired(identity: identity)); return }
     guard admissionValidation() else { finish(.interrupted(identity: identity)); return }
     guard analysisStillMatchesExactBytes() else { screen?.announceAnalysisChanged(); return }
     guard screen?.approvalRequirementsSatisfied == true else { screen?.announceRequirements(); return }
@@ -631,7 +1045,7 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
     let result = coordinator.eip712V4Sign(
       vaultId: vaultId,
       authenticationReason: analysis.permit.isRecognized
-        ? "Authenticate to sign this token permit" : "Authenticate to sign this typed-data request",
+        ? "Authenticate to sign this recognized authorization" : "Authenticate to sign this typed-data request",
       path: path,
       digest: analysis.digest, expectedAddress: expectedAddress, expiresAt: expiresAt,
       finalValidation: { [weak self] in
@@ -665,12 +1079,22 @@ final class IOSEIP712V4FlowController: NSObject, @unchecked Sendable {
 
   private func analysisStillMatchesExactBytes() -> Bool {
     guard admissionValidation(), signingSecurityBoundaryIsCurrent(),
-      let fresh = IOSEIP712V4Analyzer.analyze(typedData: typedData, chainId: chainId)
+      let fresh = IOSEIP712V4Analyzer.analyze(
+        typedData: typedData, chainId: chainId, nowSeconds: authorityClock.nowSeconds()
+      )
     else { return false }
     var mutableFresh = fresh
     defer { mutableFresh.clearBuffers() }
-    return admissionValidation() && signingSecurityBoundaryIsCurrent() && fresh.permit.admitsOwner(address) &&
+    return admissionValidation() && signingSecurityBoundaryIsCurrent() && !fresh.permit.isExpired && fresh.permit.admitsOwner(address) &&
       fresh == analysis && fresh.digest == analysis.digest
+  }
+
+  private func authorityExpiredNow() -> Bool {
+    guard var fresh = IOSEIP712V4Analyzer.analyze(
+      typedData: typedData, chainId: chainId, nowSeconds: authorityClock.nowSeconds()
+    ) else { return false }
+    defer { fresh.clearBuffers() }
+    return fresh.permit.isExpired
   }
 
   private func signingSecurityBoundaryIsCurrent() -> Bool {
@@ -737,8 +1161,8 @@ struct IOSEIP712V4ApprovalRequirements {
   let requiresHidden: Bool
   let requiresPermitDetails: Bool
   let permitDetailsAcknowledged: Bool
-  let requiredPermitRisks: Set<IOSEIP2612PermitRisk>
-  let acknowledgedPermitRisks: Set<IOSEIP2612PermitRisk>
+  let requiredPermitRisks: Set<IOSEIP712AuthorityRisk>
+  let acknowledgedPermitRisks: Set<IOSEIP712AuthorityRisk>
 
   var satisfied: Bool {
     rawDisclosed && allBranchesExpanded && requesterAcknowledged &&
@@ -760,7 +1184,7 @@ private final class IOSEIP712V4ViewController: UIViewController {
   private var structuralCheck: UIButton?
   private var hiddenCheck: UIButton?
   private var permitDetailsCheck: UIButton?
-  private var permitRiskChecks = [IOSEIP2612PermitRisk: UIButton]()
+  private var permitRiskChecks = [IOSEIP712AuthorityRisk: UIButton]()
   private var expiryTimer: Timer?
   private var rawDisclosed = false
   private var requesterAcknowledged = false
@@ -770,8 +1194,8 @@ private final class IOSEIP712V4ViewController: UIViewController {
   private var requiresHidden = false
   private var requiresPermitDetails = false
   private var permitDetailsAcknowledged = false
-  private var requiredPermitRisks = Set<IOSEIP2612PermitRisk>()
-  private var acknowledgedPermitRisks = Set<IOSEIP2612PermitRisk>()
+  private var requiredPermitRisks = Set<IOSEIP712AuthorityRisk>()
+  private var acknowledgedPermitRisks = Set<IOSEIP712AuthorityRisk>()
   private var requiredBranches = Set<String>()
   private var expandedBranches = Set<String>()
   private var renderInput: RenderInput?
@@ -883,7 +1307,7 @@ private final class IOSEIP712V4ViewController: UIViewController {
     if requiresStructural { structuralCheck = addCheck("I reviewed every structural warning above.", checked: structuralAcknowledged, #selector(toggleStructural)) }
     if requiresHidden { hiddenCheck = addCheck("I understand hidden or non-printing characters were escaped above, and I inspected the raw data.", checked: hiddenAcknowledged, #selector(toggleHidden)) }
     if requiresPermitDetails {
-      permitDetailsCheck = addCheck("I reviewed the exact token permit details above.", checked: permitDetailsAcknowledged, #selector(togglePermitDetails))
+      permitDetailsCheck = addCheck("I reviewed every recognized authority detail above.", checked: permitDetailsAcknowledged, #selector(togglePermitDetails))
       if case .recognized(let verdict) = input.permit {
         for risk in verdict.risks {
           permitRiskChecks[risk] = addCheck(
@@ -895,26 +1319,59 @@ private final class IOSEIP712V4ViewController: UIViewController {
     let formatter = DateFormatter(); formatter.dateStyle = .medium; formatter.timeStyle = .medium
     addHeading("Review valid until \(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(input.expiresAt))))", .headline)
     _ = addButton("Reject", .tinted(), #selector(reject))
-    approveButton = addButton(input.permit.isRecognized ? "Sign permit" : "Sign typed data", .filled(), #selector(approve))
+    approveButton = addButton(input.permit.isRecognized ? "Sign authorization" : "Sign typed data", .filled(), #selector(approve))
     updateApproval(); scheduleExpiry(input.expiresAt)
     if announceScreen { UIAccessibility.post(notification: .screenChanged, argument: stack.arrangedSubviews.first) }
   }
 
-  private func addPermit(_ verdict: IOSEIP2612PermitVerdict) {
-    let authority = verdict.authority
-    addHeading("Token permit", .headline)
-    addValue("Claimed token contract: \(authority.verifyingContract)", mono: true)
-    addValue("Owner: \(authority.owner)", mono: true)
-    addValue("Spender: \(authority.spender)", mono: true)
-    addValue("Allowance (base units): \(authority.value)", mono: true)
-    addValue("Nonce: \(authority.nonce)", mono: true)
-    addValue("Exact deadline: \(authority.deadline)", mono: true)
-    if let utc = safeUTCDeadline(authority.deadline) { addValue("Deadline UTC: \(utc)") }
-    addValue("Domain chain: \(authority.domainChainId)", mono: true)
-    addValue(authority.grantsAuthority
-      ? "Effect: Allows the spender to transfer up to the stated base-unit allowance."
-      : "Effect: Sets the spender allowance to zero.")
+  private func addPermit(_ verdict: IOSEIP712AuthorityVerdict) {
+    addHeading("Recognized authorization structure", .headline)
+    addValue("Recognition explains the exact structure. It does not establish token, contract, or spender trust.")
+    addValue("Signing creates only a signature. Wren does not broadcast or execute this authorization.")
+    authorityRows(verdict.authority).forEach { row in addValue("\(row.0): \(row.1)", mono: row.0 != "Effect") }
     verdict.risks.forEach { addWarning(permitRiskWarning($0)) }
+  }
+
+  private func authorityRows(_ authority: IOSEIP712V4Authority) -> [(String, String)] {
+    switch authority {
+    case .eip2612(let value):
+      return [("Effect", value.grantsAuthority ? "Grants the exact token allowance shown." : "Sets the token allowance to zero."),
+              ("Contract", value.verifyingContract), ("Owner", value.owner), ("Spender", value.spender),
+              ("Amount (base units)", value.value), ("Deadline", value.deadline), ("Nonce", value.nonce),
+              ("Domain chain", value.domainChainId)]
+    case .dai(let value):
+      return [("Effect", value.allowed ? "Grants an unlimited token allowance." : "Revokes the token allowance."),
+              ("Contract", value.verifyingContract), ("Holder", value.holder), ("Spender", value.spender),
+              ("Allowed", String(value.allowed)), ("Expiry", value.unboundedExpiry ? "0 (no expiry)" : value.expiry),
+              ("Unbounded expiry", String(value.unboundedExpiry)), ("Nonce", value.nonce), ("Domain chain", value.domainChainId)]
+    case .permit2(let value):
+      var rows = [("Effect", value.grantsAuthority ? "Grants the exact Permit2 authority shown." : "Does not grant token authority."),
+                  ("Permit2 form", value.primaryType), ("Contract", value.verifyingContract),
+                  ("Canonical Permit2 contract", String(value.canonicalContract)), ("Domain chain", value.domainChainId),
+                  ("Spender", value.spender),
+                  ("Batch", String(value.batch)), ("Witness", value.witness ? "present (content hidden)" : "false")]
+      for (index, permission) in value.permissions.enumerated() {
+        let position = index + 1
+        rows.append(("Permission \(position) token", permission.token)); rows.append(("Permission \(position) amount (base units)", permission.amount))
+        if let expiration = permission.expiration { rows.append(("Permission \(position) expiration", expiration)) }
+        if let nonce = permission.nonce { rows.append(("Permission \(position) nonce", nonce)) }
+      }
+      rows.append(("Signature deadline", value.deadline))
+      if let nonce = value.nonce { rows.append(("Transfer nonce", nonce)) }
+      if let hash = value.witnessHash { rows.append(("Witness hash (only; witness content is hidden)", hash)) }
+      return rows
+    case .erc3009Transfer(let value):
+      return [("Effect", value.grantsAuthority ? "Authorizes the exact token transfer shown." : "Authorizes a zero-amount transfer."),
+              ("Authorization form", value.primaryType), ("Contract", value.verifyingContract),
+              ("Domain chain", value.domainChainId), ("From", value.from), ("To", value.to),
+              ("Amount (base units)", value.value), ("Valid after", value.validAfter),
+              ("Valid before", value.validBefore), ("Nonce", value.nonce)]
+    case .erc3009Cancel(let value):
+      return [("Effect", "Revokes the exact authorization nonce shown. It grants no spending or transfer authority."),
+              ("Authorization form", value.primaryType), ("Contract", value.verifyingContract),
+              ("Domain chain", value.domainChainId), ("Authorizer", value.authorizer),
+              ("Nonce", value.nonce)]
+    }
   }
 
   private func safeUTCDeadline(_ value: String) -> String? {
@@ -925,20 +1382,30 @@ private final class IOSEIP712V4ViewController: UIViewController {
     return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
   }
 
-  private func permitRiskWarning(_ risk: IOSEIP2612PermitRisk) -> String {
+  private func permitRiskWarning(_ risk: IOSEIP712AuthorityRisk) -> String {
     switch risk {
-    case .tokenSpendAuthority: return "Warning: This permit grants token-spend authority."
-    case .maximumAmount: return "Warning: The allowance is the maximum uint256 amount."
-    case .expired: return "Warning: The permit deadline has passed."
+    case .tokenSpendAuthority: return "Warning: This grants token-spend authority."
+    case .tokenTransferAuthority: return "Warning: This grants token-transfer authority."
+    case .maximumAmount: return "Warning: This authorizes the maximum token amount."
+    case .unlimitedAllowance: return "Warning: This grants an unlimited token allowance."
+    case .expired: return "Warning: An authorization deadline or validity window has passed."
+    case .notYetValid: return "Warning: This transfer authorization is not valid yet."
+    case .invalidWindow: return "Warning: This authorization has no usable validity window."
+    case .noncanonicalPermit2Contract: return "Warning: This is not the canonical Permit2 contract."
     case .zeroSpender: return "Warning: The spender is the zero address."
     }
   }
 
-  private func permitRiskAcknowledgement(_ risk: IOSEIP2612PermitRisk) -> String {
+  private func permitRiskAcknowledgement(_ risk: IOSEIP712AuthorityRisk) -> String {
     switch risk {
     case .tokenSpendAuthority: return "I understand this grants token-spend authority."
-    case .maximumAmount: return "I understand this uses the maximum allowance."
-    case .expired: return "I understand this permit is already expired."
+    case .tokenTransferAuthority: return "I understand this grants token-transfer authority."
+    case .maximumAmount: return "I understand this authorizes the maximum token amount."
+    case .unlimitedAllowance: return "I understand this grants an unlimited allowance."
+    case .expired: return "I understand an authorization time limit has passed."
+    case .notYetValid: return "I understand this transfer authorization is not valid yet."
+    case .invalidWindow: return "I understand this authorization has no usable validity window."
+    case .noncanonicalPermit2Contract: return "I understand this is not the canonical Permit2 contract."
     case .zeroSpender: return "I understand the spender is the zero address."
     }
   }
@@ -992,8 +1459,8 @@ private final class IOSEIP712V4ViewController: UIViewController {
   @objc private func toggleRequester() { requesterAcknowledged.toggle(); updateCheck(requesterCheck, text: "I understand the requester is unverified.", checked: requesterAcknowledged); updateApproval(); UIAccessibility.post(notification: .announcement, argument: requesterAcknowledged ? "Checked" : "Not checked") }
   @objc private func toggleStructural() { structuralAcknowledged.toggle(); updateCheck(structuralCheck, text: "I reviewed every structural warning above.", checked: structuralAcknowledged); updateApproval(); UIAccessibility.post(notification: .announcement, argument: structuralAcknowledged ? "Checked" : "Not checked") }
   @objc private func toggleHidden() { hiddenAcknowledged.toggle(); updateCheck(hiddenCheck, text: "I understand hidden or non-printing characters were escaped above, and I inspected the raw data.", checked: hiddenAcknowledged); updateApproval(); UIAccessibility.post(notification: .announcement, argument: hiddenAcknowledged ? "Checked" : "Not checked") }
-  @objc private func togglePermitDetails() { permitDetailsAcknowledged.toggle(); updateCheck(permitDetailsCheck, text: "I reviewed the exact token permit details above.", checked: permitDetailsAcknowledged); updateApproval(); UIAccessibility.post(notification: .announcement, argument: permitDetailsAcknowledged ? "Checked" : "Not checked") }
-  private func togglePermitRisk(_ risk: IOSEIP2612PermitRisk) { if acknowledgedPermitRisks.contains(risk) { acknowledgedPermitRisks.remove(risk) } else { acknowledgedPermitRisks.insert(risk) }; updateCheck(permitRiskChecks[risk], text: permitRiskAcknowledgement(risk), checked: acknowledgedPermitRisks.contains(risk)); updateApproval(); UIAccessibility.post(notification: .announcement, argument: acknowledgedPermitRisks.contains(risk) ? "Checked" : "Not checked") }
+  @objc private func togglePermitDetails() { permitDetailsAcknowledged.toggle(); updateCheck(permitDetailsCheck, text: "I reviewed every recognized authority detail above.", checked: permitDetailsAcknowledged); updateApproval(); UIAccessibility.post(notification: .announcement, argument: permitDetailsAcknowledged ? "Checked" : "Not checked") }
+  private func togglePermitRisk(_ risk: IOSEIP712AuthorityRisk) { if acknowledgedPermitRisks.contains(risk) { acknowledgedPermitRisks.remove(risk) } else { acknowledgedPermitRisks.insert(risk) }; updateCheck(permitRiskChecks[risk], text: permitRiskAcknowledgement(risk), checked: acknowledgedPermitRisks.contains(risk)); updateApproval(); UIAccessibility.post(notification: .announcement, argument: acknowledgedPermitRisks.contains(risk) ? "Checked" : "Not checked") }
   @objc private func reject() { flow?.rejectByUser() }
   @objc private func approve() { flow?.approve() }
 }

@@ -50,7 +50,11 @@ internal class AndroidEip712TerminalOnce {
 /** Schedules the first instant strictly after an EIP-2612 deadline, without overflowing. */
 internal object AndroidEip712PermitDeadlineSchedule {
   fun delayMillis(deadline: BigInteger, nowSeconds: BigInteger): Long? {
-    val delaySeconds = deadline.subtract(nowSeconds).add(BigInteger.ONE)
+    return delayUntilBoundaryMillis(deadline.add(BigInteger.ONE), nowSeconds)
+  }
+
+  fun delayUntilBoundaryMillis(boundary: BigInteger, nowSeconds: BigInteger): Long? {
+    val delaySeconds = boundary.subtract(nowSeconds)
     if (delaySeconds.signum() <= 0) return 0L
     if (delaySeconds > MAX_DELAY_SECONDS) return null
     return delaySeconds.toLong() * 1_000L
@@ -121,7 +125,7 @@ internal class AndroidEip712V4SigningFlowController(
     SystemClock::elapsedRealtime,
   )
   private val initialPermitVerdict = initialAnalysis.permit?.let {
-    AndroidEip2612PermitPolicy.evaluate(it, permitClock.nowSeconds())
+    AndroidEip712AuthorityPolicy.evaluate(it, permitClock.nowSeconds())
   }
 
   init {
@@ -151,7 +155,7 @@ internal class AndroidEip712V4SigningFlowController(
     fragment = owner
     return root(context) {
       addView(label(context, "Review typed data", 26))
-      section(context, "Requester not verified", request.requesterLabel)
+      section(context, "Unverified requester", request.requesterLabel)
       request.requesterUrl?.let { section(context, "Requester URL", it) }
       section(context, "Account", request.address, true)
       request.derivationPath?.let { section(context, "Derivation path", it, true) }
@@ -178,9 +182,9 @@ internal class AndroidEip712V4SigningFlowController(
       addView(label(context, "Confirm", 20))
       acknowledgement(context, "I understand Wren cannot verify the requester.")
       if (initialAnalysis.permit != null) {
-        acknowledgement(context, AndroidEip2612PermitPolicy.detailAcknowledgement())
+        acknowledgement(context, AndroidEip712AuthorityPolicy.detailAcknowledgement())
         initialPermitVerdict?.risks?.forEach { risk ->
-          acknowledgement(context, AndroidEip2612PermitPolicy.riskAcknowledgement(risk))
+          acknowledgement(context, AndroidEip712AuthorityPolicy.riskAcknowledgement(risk))
         }
       }
       riskAcknowledgements(context)
@@ -188,7 +192,7 @@ internal class AndroidEip712V4SigningFlowController(
       guidance = value(context, "Expand to review all data").also { addView(it) }
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true) { rejectByUser() })
-      approve = button(context, AndroidEip2612PermitPolicy.approvalLabel(initialAnalysis.permit)) { approve() }.also { addView(it) }
+      approve = button(context, AndroidEip712AuthorityPolicy.approvalLabel(initialAnalysis.permit)) { approve() }.also { addView(it) }
       updateApproval()
     }
   }
@@ -227,7 +231,7 @@ internal class AndroidEip712V4SigningFlowController(
     val authenticationReason = if (initialAnalysis.permit == null) {
       "Authenticate to approve this request"
     } else {
-      "Authenticate to sign this token permit"
+      "Authenticate to sign this recognized authorization"
     }
     val info = BiometricPrompt.PromptInfo.Builder().setTitle("Wren").setDescription(authenticationReason)
       .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
@@ -333,15 +337,17 @@ internal class AndroidEip712V4SigningFlowController(
     if (risk and 0x10 != 0) addView(value(context, "Hidden format characters"))
   }
 
-  private fun LinearLayout.permitReview(context: Context, permit: AndroidEip2612PermitAuthority) {
-    addView(label(context, "Token permit", 20))
-    AndroidEip2612PermitPolicy.reviewRows(permit).forEach { (heading, content) ->
+  private fun LinearLayout.permitReview(context: Context, permit: AndroidEip712V4Authority) {
+    addView(label(context, "Recognized authorization structure", 20))
+    addView(value(context, "Recognition explains the exact structure. It does not establish token, contract, or spender trust."))
+    addView(value(context, "Signing creates only a signature. Wren does not broadcast or execute this authorization."))
+    AndroidEip712AuthorityPolicy.reviewRows(permit).forEach { (heading, content) ->
       section(context, heading, content, heading != "Effect")
     }
-    addView(label(context, "Permit warnings", 18))
+    addView(label(context, "Authority warnings", 18))
     val warnings = initialPermitVerdict?.risks.orEmpty()
     if (warnings.isEmpty()) addView(value(context, "None"))
-    warnings.forEach { addView(value(context, AndroidEip2612PermitPolicy.warning(it))) }
+    warnings.forEach { addView(value(context, AndroidEip712AuthorityPolicy.warning(it))) }
   }
 
   private fun LinearLayout.tree(
@@ -495,8 +501,8 @@ internal class AndroidEip712V4SigningFlowController(
   /** Permit deadlines use the same monotonic-derived clock as the signing gates. */
   private fun schedulePermitExpiry() {
     val authority = initialAnalysis.permit ?: return
-    val deadline = runCatching { BigInteger(authority.deadline) }.getOrNull() ?: return
-    val delay = AndroidEip712PermitDeadlineSchedule.delayMillis(deadline, permitClock.nowSeconds())
+    val boundary = AndroidEip712AuthorityPolicy.expiryBoundary(authority) ?: return
+    val delay = AndroidEip712PermitDeadlineSchedule.delayUntilBoundaryMillis(boundary, permitClock.nowSeconds())
       ?: return
     if (delay == 0L) return settle("expired")
     val task = Runnable {
@@ -508,10 +514,10 @@ internal class AndroidEip712V4SigningFlowController(
   }
   private fun expired() = request.expiresAt <= System.currentTimeMillis() / 1000
   private fun permitExpired() = initialAnalysis.permit?.let {
-    AndroidEip2612PermitPolicy.evaluate(it, permitClock.nowSeconds()).expired
+    AndroidEip712AuthorityPolicy.evaluate(it, permitClock.nowSeconds()).expired
   } ?: false
   private fun permitVerdictStable(): Boolean = initialAnalysis.permit?.let {
-    AndroidEip2612PermitPolicy.evaluate(it, permitClock.nowSeconds()) == initialPermitVerdict
+    AndroidEip712AuthorityPolicy.evaluate(it, permitClock.nowSeconds()) == initialPermitVerdict
   } ?: true
   private fun securityActive(): Boolean =
     !terminal.isDelivered() && !captureDetected.get() && !expired() &&

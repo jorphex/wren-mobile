@@ -167,7 +167,7 @@ internal sealed interface AndroidEip712V4AnalysisResult {
 internal data class AndroidEip712V4Analysis(
   val reviewJson: ByteArray,
   val review: AndroidEip712Json.ObjectValue,
-  val permit: AndroidEip2612PermitAuthority?,
+  val permit: AndroidEip712V4Authority?,
   val analysisBytes: ByteArray,
   val digest: ByteArray,
   val risks: Int,
@@ -241,11 +241,23 @@ internal sealed interface AndroidEip712Json {
   data object NullValue : AndroidEip712Json
 }
 
-internal enum class AndroidEip2612PermitRisk(val wireName: String) {
+internal enum class AndroidEip712AuthorityRisk(val wireName: String?) {
   TOKEN_SPEND_AUTHORITY("token-spend-authority"),
+  TOKEN_TRANSFER_AUTHORITY("token-transfer-authority"),
   MAXIMUM_AMOUNT("maximum-amount"),
-  EXPIRED("expired"),
+  UNLIMITED_ALLOWANCE("unlimited-allowance"),
+  EXPIRED(null),
+  NOT_YET_VALID(null),
+  INVALID_WINDOW(null),
+  NONCANONICAL_PERMIT2_CONTRACT("noncanonical-permit2-contract"),
   ZERO_SPENDER("zero-spender"),
+}
+
+internal sealed interface AndroidEip712V4Authority {
+  val verifyingContract: String
+  val domainChainId: String
+  val structuralRisks: List<AndroidEip712AuthorityRisk>
+  fun admitsSigner(address: String): Boolean
 }
 
 internal data class AndroidEip2612PermitAuthority(
@@ -254,72 +266,214 @@ internal data class AndroidEip2612PermitAuthority(
   val value: String,
   val nonce: String,
   val deadline: String,
-  val verifyingContract: String,
-  val domainChainId: String,
+  override val verifyingContract: String,
+  override val domainChainId: String,
   val grantsAuthority: Boolean,
   val maximumAmount: Boolean,
-  val structuralRisks: List<AndroidEip2612PermitRisk>,
+  override val structuralRisks: List<AndroidEip712AuthorityRisk>,
+) : AndroidEip712V4Authority {
+  override fun admitsSigner(address: String): Boolean = owner == address
+}
+
+internal data class AndroidDaiPermitAuthority(
+  val holder: String,
+  val spender: String,
+  val nonce: String,
+  val expiry: String,
+  val unboundedExpiry: Boolean,
+  val allowed: Boolean,
+  override val verifyingContract: String,
+  override val domainChainId: String,
+  val grantsAuthority: Boolean,
+  val unlimitedAllowance: Boolean,
+  override val structuralRisks: List<AndroidEip712AuthorityRisk>,
+) : AndroidEip712V4Authority {
+  override fun admitsSigner(address: String): Boolean = holder == address
+}
+
+internal data class AndroidPermit2Permission(
+  val token: String,
+  val amount: String,
+  val expiration: String?,
+  val nonce: String?,
 )
 
-internal data class AndroidEip2612PermitVerdict(
+internal data class AndroidPermit2Authority(
+  val kind: String,
+  val primaryType: String,
+  override val verifyingContract: String,
+  override val domainChainId: String,
+  val canonicalContract: Boolean,
+  val spender: String,
+  val deadline: String,
+  val permissions: List<AndroidPermit2Permission>,
+  val batch: Boolean,
+  val witness: Boolean,
+  val grantsAuthority: Boolean,
+  val maximumAmount: Boolean,
+  override val structuralRisks: List<AndroidEip712AuthorityRisk>,
+  val nonce: String?,
+  val witnessHash: String?,
+) : AndroidEip712V4Authority {
+  // Permit2 has no owner field. The enclosing native admission binds the digest to the selected key.
+  override fun admitsSigner(address: String): Boolean = ADDRESS.matches(address)
+
+  private companion object { val ADDRESS = Regex("0x[0-9a-f]{40}") }
+}
+
+internal data class AndroidErc3009TransferAuthority(
+  val kind: String,
+  val primaryType: String,
+  val from: String,
+  val to: String,
+  val value: String,
+  val validAfter: String,
+  val validBefore: String,
+  val nonce: String,
+  override val verifyingContract: String,
+  override val domainChainId: String,
+  val grantsAuthority: Boolean,
+  val maximumAmount: Boolean,
+  override val structuralRisks: List<AndroidEip712AuthorityRisk>,
+) : AndroidEip712V4Authority {
+  override fun admitsSigner(address: String): Boolean = from == address
+}
+
+internal data class AndroidErc3009CancelAuthority(
+  val primaryType: String,
+  val authorizer: String,
+  val nonce: String,
+  override val verifyingContract: String,
+  override val domainChainId: String,
+  override val structuralRisks: List<AndroidEip712AuthorityRisk> = emptyList(),
+) : AndroidEip712V4Authority {
+  override fun admitsSigner(address: String): Boolean = authorizer == address
+}
+
+internal data class AndroidEip712AuthorityVerdict(
   val expired: Boolean,
-  val risks: List<AndroidEip2612PermitRisk>,
+  val risks: List<AndroidEip712AuthorityRisk>,
 )
 
 internal data class AndroidEip712ReviewDocument(
   val root: AndroidEip712Json.ObjectValue,
-  val permit: AndroidEip2612PermitAuthority?,
+  val permit: AndroidEip712V4Authority?,
 )
 
-/** Android owns the time verdict. Rust owns the static permit projection and its risk evidence. */
-internal object AndroidEip2612PermitPolicy {
-  fun evaluate(authority: AndroidEip2612PermitAuthority, nowSeconds: BigInteger): AndroidEip2612PermitVerdict {
+/** Android owns the clock verdict. Rust owns the exact static authority projection. */
+internal object AndroidEip712AuthorityPolicy {
+  fun evaluate(authority: AndroidEip712V4Authority, nowSeconds: BigInteger): AndroidEip712AuthorityVerdict {
     require(nowSeconds.signum() >= 0)
-    val expired = nowSeconds > BigInteger(authority.deadline)
-    val risks = buildList {
-      if (authority.grantsAuthority) add(AndroidEip2612PermitRisk.TOKEN_SPEND_AUTHORITY)
-      if (authority.maximumAmount) add(AndroidEip2612PermitRisk.MAXIMUM_AMOUNT)
-      if (expired) add(AndroidEip2612PermitRisk.EXPIRED)
-      if (authority.spender == ZERO_ADDRESS) add(AndroidEip2612PermitRisk.ZERO_SPENDER)
+    val expired = when (authority) {
+      is AndroidEip2612PermitAuthority -> nowSeconds > BigInteger(authority.deadline)
+      is AndroidDaiPermitAuthority -> !authority.unboundedExpiry && nowSeconds > BigInteger(authority.expiry)
+      is AndroidPermit2Authority -> nowSeconds > BigInteger(authority.deadline) ||
+        authority.permissions.any { permission ->
+          permission.expiration?.let { nowSeconds > BigInteger(it) } == true
+        }
+      is AndroidErc3009TransferAuthority -> nowSeconds >= BigInteger(authority.validBefore)
+      is AndroidErc3009CancelAuthority -> false
     }
-    return AndroidEip2612PermitVerdict(expired, risks)
+    val notYetValid = authority is AndroidErc3009TransferAuthority &&
+      nowSeconds <= BigInteger(authority.validAfter)
+    val invalidWindow = authority is AndroidErc3009TransferAuthority &&
+      BigInteger(authority.validAfter) >= BigInteger(authority.validBefore)
+    val riskSet = authority.structuralRisks.toMutableSet()
+    if (expired) riskSet += AndroidEip712AuthorityRisk.EXPIRED
+    if (notYetValid) riskSet += AndroidEip712AuthorityRisk.NOT_YET_VALID
+    if (invalidWindow) riskSet += AndroidEip712AuthorityRisk.INVALID_WINDOW
+    val ordered = AndroidEip712AuthorityRisk.entries.filter(riskSet::contains)
+    return AndroidEip712AuthorityVerdict(expired, ordered)
   }
 
-  fun approvalLabel(authority: AndroidEip2612PermitAuthority?): String =
-    if (authority == null) "Sign typed data" else "Sign permit"
-
-  fun detailAcknowledgement(): String = "I reviewed every token permit detail above."
-
-  fun reviewRows(authority: AndroidEip2612PermitAuthority): List<Pair<String, String>> = listOf(
-    "Contract" to authority.verifyingContract,
-    "Owner" to authority.owner,
-    "Spender" to authority.spender,
-    "Amount (base units)" to authority.value,
-    "Nonce" to authority.nonce,
-    "Deadline" to authority.deadline,
-    "Domain chain" to authority.domainChainId,
-    "Effect" to if (authority.grantsAuthority) {
-      "Allows the spender to spend up to the base-unit amount shown."
-    } else {
-      "Does not grant token spending authority."
-    },
-  )
-
-  fun riskAcknowledgement(risk: AndroidEip2612PermitRisk): String = when (risk) {
-    AndroidEip2612PermitRisk.TOKEN_SPEND_AUTHORITY -> "I understand this permit grants token spending authority."
-    AndroidEip2612PermitRisk.MAXIMUM_AMOUNT -> "I understand this permit authorizes the maximum possible amount."
-    AndroidEip2612PermitRisk.EXPIRED -> "I understand this permit deadline has passed."
-    AndroidEip2612PermitRisk.ZERO_SPENDER -> "I understand the spender is the all-zero address."
+  fun expiryBoundary(authority: AndroidEip712V4Authority): BigInteger? = when (authority) {
+    is AndroidEip2612PermitAuthority -> BigInteger(authority.deadline).add(BigInteger.ONE)
+    is AndroidDaiPermitAuthority -> if (authority.unboundedExpiry) null else BigInteger(authority.expiry).add(BigInteger.ONE)
+    is AndroidPermit2Authority -> buildList {
+      add(BigInteger(authority.deadline).add(BigInteger.ONE))
+      authority.permissions.mapNotNullTo(this) { permission ->
+        permission.expiration?.let { BigInteger(it).add(BigInteger.ONE) }
+      }
+    }.minOrNull()
+    is AndroidErc3009TransferAuthority -> BigInteger(authority.validBefore)
+    is AndroidErc3009CancelAuthority -> null
   }
 
-  fun warning(risk: AndroidEip2612PermitRisk): String = when (risk) {
-    AndroidEip2612PermitRisk.TOKEN_SPEND_AUTHORITY -> "Grants token spending authority"
-    AndroidEip2612PermitRisk.MAXIMUM_AMOUNT -> "This permit allows the maximum token amount."
-    AndroidEip2612PermitRisk.EXPIRED -> "Permit deadline has passed"
-    AndroidEip2612PermitRisk.ZERO_SPENDER -> "The spender is the zero address."
+  fun approvalLabel(authority: AndroidEip712V4Authority?): String =
+    if (authority == null) "Sign typed data" else "Sign authorization"
+
+  fun detailAcknowledgement(): String = "I reviewed every recognized authority detail above."
+
+  fun reviewRows(authority: AndroidEip712V4Authority): List<Pair<String, String>> = when (authority) {
+    is AndroidEip2612PermitAuthority -> listOf(
+      "Effect" to if (authority.grantsAuthority) "Grants the exact token allowance shown." else "Sets the token allowance to zero.",
+      "Contract" to authority.verifyingContract, "Owner" to authority.owner,
+      "Spender" to authority.spender, "Amount (base units)" to authority.value,
+      "Deadline" to authority.deadline, "Nonce" to authority.nonce, "Domain chain" to authority.domainChainId,
+    )
+    is AndroidDaiPermitAuthority -> listOf(
+      "Effect" to if (authority.allowed) "Grants an unlimited token allowance." else "Revokes the token allowance.",
+      "Contract" to authority.verifyingContract, "Holder" to authority.holder,
+      "Spender" to authority.spender, "Nonce" to authority.nonce,
+      "Expiry" to if (authority.unboundedExpiry) "0 (no expiry)" else authority.expiry,
+      "Unbounded expiry" to authority.unboundedExpiry.toString(),
+      "Allowed" to authority.allowed.toString(), "Domain chain" to authority.domainChainId,
+    )
+    is AndroidPermit2Authority -> buildList {
+      add("Effect" to if (authority.grantsAuthority) "Grants the exact Permit2 authority shown." else "Does not grant token authority.")
+      add("Permit2 form" to authority.primaryType); add("Contract" to authority.verifyingContract)
+      add("Canonical Permit2 contract" to authority.canonicalContract.toString()); add("Domain chain" to authority.domainChainId)
+      add("Spender" to authority.spender)
+      add("Batch" to authority.batch.toString())
+      add("Witness" to if (authority.witness) "present (content hidden)" else "false")
+      authority.permissions.forEachIndexed { index, permission ->
+        val position = index + 1
+        add("Permission $position token" to permission.token); add("Permission $position amount (base units)" to permission.amount)
+        permission.expiration?.let { add("Permission $position expiration" to it) }
+        permission.nonce?.let { add("Permission $position nonce" to it) }
+      }
+      add("Signature deadline" to authority.deadline)
+      authority.nonce?.let { add("Transfer nonce" to it) }
+      authority.witnessHash?.let { add("Witness hash (only; witness content is hidden)" to it) }
+    }
+    is AndroidErc3009TransferAuthority -> listOf(
+      "Effect" to if (authority.grantsAuthority) "Authorizes the exact token transfer shown." else "Authorizes a zero-amount transfer.",
+      "Authorization form" to authority.primaryType, "Contract" to authority.verifyingContract,
+      "Domain chain" to authority.domainChainId, "From" to authority.from, "To" to authority.to,
+      "Amount (base units)" to authority.value, "Valid after" to authority.validAfter,
+      "Valid before" to authority.validBefore, "Nonce" to authority.nonce,
+    )
+    is AndroidErc3009CancelAuthority -> listOf(
+      "Effect" to "Revokes the exact authorization nonce shown. It grants no spending or transfer authority.",
+      "Authorization form" to authority.primaryType, "Contract" to authority.verifyingContract,
+      "Domain chain" to authority.domainChainId, "Authorizer" to authority.authorizer,
+      "Nonce" to authority.nonce,
+    )
   }
 
-  private const val ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
+  fun riskAcknowledgement(risk: AndroidEip712AuthorityRisk): String = when (risk) {
+    AndroidEip712AuthorityRisk.TOKEN_SPEND_AUTHORITY -> "I understand this grants token spending authority."
+    AndroidEip712AuthorityRisk.TOKEN_TRANSFER_AUTHORITY -> "I understand this grants token transfer authority."
+    AndroidEip712AuthorityRisk.MAXIMUM_AMOUNT -> "I understand this authorizes the maximum possible amount."
+    AndroidEip712AuthorityRisk.UNLIMITED_ALLOWANCE -> "I understand this grants an unlimited allowance."
+    AndroidEip712AuthorityRisk.EXPIRED -> "I understand an authorization time limit has passed."
+    AndroidEip712AuthorityRisk.NOT_YET_VALID -> "I understand this transfer authorization is not valid yet."
+    AndroidEip712AuthorityRisk.INVALID_WINDOW -> "I understand this authorization has no usable validity window."
+    AndroidEip712AuthorityRisk.NONCANONICAL_PERMIT2_CONTRACT -> "I understand this is not the canonical Permit2 contract."
+    AndroidEip712AuthorityRisk.ZERO_SPENDER -> "I understand the spender is the all-zero address."
+  }
+
+  fun warning(risk: AndroidEip712AuthorityRisk): String = when (risk) {
+    AndroidEip712AuthorityRisk.TOKEN_SPEND_AUTHORITY -> "Grants token spending authority."
+    AndroidEip712AuthorityRisk.TOKEN_TRANSFER_AUTHORITY -> "Grants token transfer authority."
+    AndroidEip712AuthorityRisk.MAXIMUM_AMOUNT -> "Authorizes the maximum token amount."
+    AndroidEip712AuthorityRisk.UNLIMITED_ALLOWANCE -> "Grants an unlimited token allowance."
+    AndroidEip712AuthorityRisk.EXPIRED -> "An authorization deadline or validity window has passed."
+    AndroidEip712AuthorityRisk.NOT_YET_VALID -> "This transfer authorization is not valid yet."
+    AndroidEip712AuthorityRisk.INVALID_WINDOW -> "This authorization has no usable validity window."
+    AndroidEip712AuthorityRisk.NONCANONICAL_PERMIT2_CONTRACT -> "The verifying contract is not canonical Permit2."
+    AndroidEip712AuthorityRisk.ZERO_SPENDER -> "The spender is the zero address."
+  }
 }
 
 /** Stable wall time advanced by elapsed realtime so a wall-clock edit cannot change the review. */
@@ -384,7 +538,8 @@ internal object AndroidEip712ReviewSchema {
     } catch (_: Exception) { null }
   }
 
-  private data class ParsedPermit(val authority: AndroidEip2612PermitAuthority?)
+  private data class ParsedPermit(val authority: AndroidEip712V4Authority?)
+  private data class Permit2Shape(val allowance: Boolean, val batch: Boolean, val witness: Boolean)
 
   private fun parsePermit(
     candidate: AndroidEip712Json?,
@@ -396,21 +551,39 @@ internal object AndroidEip712ReviewSchema {
   ): ParsedPermit? {
     val permit = candidate as? AndroidEip712Json.ObjectValue ?: return null
     val recognized = (permit.get("recognized") as? AndroidEip712Json.BooleanValue)?.value ?: return null
-    val recognizedSchema = primary == "Permit" &&
-      matchesFields(types.get("Permit"), PERMIT_FIELDS) &&
-      matchesFields(types.get("EIP712Domain"), PERMIT_DOMAIN_FIELDS)
+    val recognizedSchema = recognizedAuthorityShape(primary, types, domain)
     if (!recognized) {
       if (permit.keys() != UNRECOGNIZED_PERMIT_KEYS || recognizedSchema) return null
       return ParsedPermit(null)
     }
 
     val authority = permit.get("authority") as? AndroidEip712Json.ObjectValue ?: return null
+    if (!recognizedSchema || permit.keys() != RECOGNIZED_PERMIT_KEYS) return null
+    val parsed = when ((authority.get("kind") as? AndroidEip712Json.StringValue)?.value) {
+      "eip2612-permit" -> parseEip2612(authority, primary, types, domain, message, admittedOwner)
+      "dai-permit" -> parseDai(authority, primary, types, domain, message, admittedOwner)
+      "permit2-allowance", "permit2-transfer" -> parsePermit2(authority, primary, types, domain, message)
+      "erc3009-transfer", "erc3009-receive", "erc3009-cancel" ->
+        parseErc3009(authority, primary, types, domain, message, admittedOwner)
+      else -> null
+    } ?: return null
+    return ParsedPermit(parsed)
+  }
+
+  private fun parseEip2612(
+    authority: AndroidEip712Json.ObjectValue,
+    primary: String,
+    types: AndroidEip712Json.ObjectValue,
+    domain: AndroidEip712Json.ObjectValue,
+    message: AndroidEip712Json.ObjectValue,
+    admittedOwner: String,
+  ): AndroidEip2612PermitAuthority? {
     if (
-      !recognizedSchema || permit.keys() != RECOGNIZED_PERMIT_KEYS || authority.keys() != AUTHORITY_KEYS ||
-      (authority.get("kind") as? AndroidEip712Json.StringValue)?.value != "eip2612-permit" ||
-      (authority.get("version") as? AndroidEip712Json.NumberValue)?.value != "1" ||
-      domain.keys() != PERMIT_DOMAIN_KEYS || message.keys() != PERMIT_MESSAGE_KEYS ||
-      domain.get("name") !is AndroidEip712Json.StringValue || domain.get("version") !is AndroidEip712Json.StringValue
+      primary != "Permit" || !matchesFields(types.get("Permit"), EIP2612_FIELDS) ||
+      !standardTokenDomain(types) || authority.keys() != EIP2612_AUTHORITY_KEYS ||
+      !versionOne(authority) || domain.keys() != TOKEN_DOMAIN_KEYS ||
+      message.keys() != EIP2612_MESSAGE_KEYS || domain.get("name") !is AndroidEip712Json.StringValue ||
+      domain.get("version") !is AndroidEip712Json.StringValue
     ) return null
 
     val owner = canonicalAddress(authority.get("owner")) ?: return null
@@ -430,23 +603,276 @@ internal object AndroidEip712ReviewSchema {
 
     val grantsAuthority = (authority.get("grantsAuthority") as? AndroidEip712Json.BooleanValue)?.value ?: return null
     val maximumAmount = (authority.get("maximumAmount") as? AndroidEip712Json.BooleanValue)?.value ?: return null
-    val riskArray = (authority.get("structuralRisks") as? AndroidEip712Json.ArrayValue)?.values ?: return null
     val expectedGrants = value != "0"
     val expectedMaximum = value == MAX_UINT256
     val expectedRisks = buildList {
-      if (expectedGrants) add(AndroidEip2612PermitRisk.TOKEN_SPEND_AUTHORITY)
-      if (expectedMaximum) add(AndroidEip2612PermitRisk.MAXIMUM_AMOUNT)
-      if (spender == ZERO_ADDRESS) add(AndroidEip2612PermitRisk.ZERO_SPENDER)
+      if (expectedGrants) add(AndroidEip712AuthorityRisk.TOKEN_SPEND_AUTHORITY)
+      if (expectedMaximum) add(AndroidEip712AuthorityRisk.MAXIMUM_AMOUNT)
+      if (spender == ZERO_ADDRESS) add(AndroidEip712AuthorityRisk.ZERO_SPENDER)
     }
-    val structuralRisks = riskArray.map { item ->
-      val wireName = (item as? AndroidEip712Json.StringValue)?.value ?: return null
-      AndroidEip2612PermitRisk.entries.firstOrNull { it.wireName == wireName } ?: return null
-    }
+    val structuralRisks = structuralRisks(authority.get("structuralRisks"), expectedRisks) ?: return null
     if (grantsAuthority != expectedGrants || maximumAmount != expectedMaximum || structuralRisks != expectedRisks) return null
-    return ParsedPermit(AndroidEip2612PermitAuthority(
+    return AndroidEip2612PermitAuthority(
       owner, spender, value, nonce, deadline, verifyingContract, domainChainId,
       grantsAuthority, maximumAmount, structuralRisks,
-    ))
+    )
+  }
+
+  private fun parseDai(
+    authority: AndroidEip712Json.ObjectValue,
+    primary: String,
+    types: AndroidEip712Json.ObjectValue,
+    domain: AndroidEip712Json.ObjectValue,
+    message: AndroidEip712Json.ObjectValue,
+    admittedOwner: String,
+  ): AndroidDaiPermitAuthority? {
+    if (
+      primary != "Permit" || !matchesFields(types.get("Permit"), DAI_FIELDS) ||
+      !standardTokenDomain(types) || authority.keys() != DAI_AUTHORITY_KEYS ||
+      !versionOne(authority) || domain.keys() != TOKEN_DOMAIN_KEYS ||
+      message.keys() != DAI_MESSAGE_KEYS || domain.get("name") !is AndroidEip712Json.StringValue ||
+      domain.get("version") !is AndroidEip712Json.StringValue
+    ) return null
+    val holder = canonicalAddress(authority.get("holder")) ?: return null
+    val spender = canonicalAddress(authority.get("spender")) ?: return null
+    val nonce = canonicalUInt256(authority.get("nonce")) ?: return null
+    val expiry = canonicalUInt256(authority.get("expiry")) ?: return null
+    val verifyingContract = canonicalAddress(authority.get("verifyingContract")) ?: return null
+    val domainChainId = canonicalUInt256(authority.get("domainChainId")) ?: return null
+    val allowed = boolean(authority.get("allowed")) ?: return null
+    val unboundedExpiry = boolean(authority.get("unboundedExpiry")) ?: return null
+    val grantsAuthority = boolean(authority.get("grantsAuthority")) ?: return null
+    val unlimitedAllowance = boolean(authority.get("unlimitedAllowance")) ?: return null
+    if (
+      holder != admittedOwner || holder != canonicalAddress(message.get("holder")) ||
+      spender != canonicalAddress(message.get("spender")) || nonce != canonicalUInt256(message.get("nonce")) ||
+      expiry != canonicalUInt256(message.get("expiry")) || allowed != boolean(message.get("allowed")) ||
+      verifyingContract != canonicalAddress(domain.get("verifyingContract")) ||
+      domainChainId != canonicalUInt256(domain.get("chainId")) || unboundedExpiry != (expiry == "0") ||
+      grantsAuthority != allowed || unlimitedAllowance != allowed
+    ) return null
+    val expectedRisks = buildList {
+      if (allowed) {
+        add(AndroidEip712AuthorityRisk.TOKEN_SPEND_AUTHORITY)
+        add(AndroidEip712AuthorityRisk.UNLIMITED_ALLOWANCE)
+      }
+      if (spender == ZERO_ADDRESS) add(AndroidEip712AuthorityRisk.ZERO_SPENDER)
+    }
+    val structural = structuralRisks(authority.get("structuralRisks"), expectedRisks) ?: return null
+    return AndroidDaiPermitAuthority(
+      holder, spender, nonce, expiry, unboundedExpiry, allowed, verifyingContract, domainChainId,
+      grantsAuthority, unlimitedAllowance, structural,
+    )
+  }
+
+  private fun parsePermit2(
+    authority: AndroidEip712Json.ObjectValue,
+    primary: String,
+    types: AndroidEip712Json.ObjectValue,
+    domain: AndroidEip712Json.ObjectValue,
+    message: AndroidEip712Json.ObjectValue,
+  ): AndroidPermit2Authority? {
+    val shape = permit2Shape(primary, types) ?: return null
+    if (domain.keys() != PERMIT2_DOMAIN_KEYS || (domain.get("name") as? AndroidEip712Json.StringValue)?.value != "Permit2") return null
+    val expectedKind = if (shape.allowance) "permit2-allowance" else "permit2-transfer"
+    val expectedKeys = PERMIT2_AUTHORITY_KEYS +
+      (if (shape.allowance) emptySet() else setOf("nonce")) +
+      (if (shape.witness) setOf("witnessHash") else emptySet())
+    if (
+      authority.keys() != expectedKeys || !versionOne(authority) ||
+      (authority.get("kind") as? AndroidEip712Json.StringValue)?.value != expectedKind ||
+      (authority.get("primaryType") as? AndroidEip712Json.StringValue)?.value != primary
+    ) return null
+    val verifyingContract = canonicalAddress(authority.get("verifyingContract")) ?: return null
+    val domainChainId = canonicalUInt256(authority.get("domainChainId")) ?: return null
+    val spender = canonicalAddress(authority.get("spender")) ?: return null
+    val deadline = canonicalUInt256(authority.get("deadline")) ?: return null
+    val canonicalContract = boolean(authority.get("canonicalContract")) ?: return null
+    val batch = boolean(authority.get("batch")) ?: return null
+    val witness = boolean(authority.get("witness")) ?: return null
+    val grantsAuthority = boolean(authority.get("grantsAuthority")) ?: return null
+    val maximumAmount = boolean(authority.get("maximumAmount")) ?: return null
+    if (
+      verifyingContract != canonicalAddress(domain.get("verifyingContract")) ||
+      domainChainId != canonicalUInt256(domain.get("chainId")) ||
+      canonicalContract != (verifyingContract == PERMIT2_CONTRACT) || batch != shape.batch || witness != shape.witness ||
+      spender != canonicalAddress(message.get("spender")) ||
+      deadline != canonicalUInt256(message.get(if (shape.allowance) "sigDeadline" else "deadline"))
+    ) return null
+    val projected = (authority.get("permissions") as? AndroidEip712Json.ArrayValue)?.values ?: return null
+    val messagePermissionsNode = message.get(if (shape.allowance) "details" else "permitted") ?: return null
+    val messagePermissions = if (shape.batch) {
+      (messagePermissionsNode as? AndroidEip712Json.ArrayValue)?.values ?: return null
+    } else listOf(messagePermissionsNode)
+    if (projected.size !in 1..256 || projected.size != messagePermissions.size) return null
+    val permissions = projected.zip(messagePermissions).map { (projection, source) ->
+      parsePermit2Permission(projection, source, shape.allowance) ?: return null
+    }
+    val nonce = if (shape.allowance) null else canonicalUInt256(authority.get("nonce")) ?: return null
+    if (!shape.allowance && nonce != canonicalUInt256(message.get("nonce"))) return null
+    val witnessHash = if (shape.witness) canonicalBytes32(authority.get("witnessHash")) ?: return null else null
+    val expectedMessageKeys = if (shape.allowance) PERMIT2_ALLOWANCE_MESSAGE_KEYS else
+      PERMIT2_TRANSFER_MESSAGE_KEYS + if (shape.witness) setOf("witness") else emptySet()
+    if (message.keys() != expectedMessageKeys) return null
+    val expectedGrants = permissions.any { it.amount != "0" }
+    val maximum = if (shape.allowance) MAX_UINT160 else MAX_UINT256
+    val expectedMaximum = permissions.any { it.amount == maximum }
+    val expectedRisks = buildList {
+      if (expectedGrants) add(if (shape.allowance) AndroidEip712AuthorityRisk.TOKEN_SPEND_AUTHORITY else AndroidEip712AuthorityRisk.TOKEN_TRANSFER_AUTHORITY)
+      if (expectedMaximum) add(AndroidEip712AuthorityRisk.MAXIMUM_AMOUNT)
+      if (!canonicalContract) add(AndroidEip712AuthorityRisk.NONCANONICAL_PERMIT2_CONTRACT)
+      if (spender == ZERO_ADDRESS) add(AndroidEip712AuthorityRisk.ZERO_SPENDER)
+    }
+    val structural = structuralRisks(authority.get("structuralRisks"), expectedRisks) ?: return null
+    if (grantsAuthority != expectedGrants || maximumAmount != expectedMaximum) return null
+    return AndroidPermit2Authority(
+      expectedKind, primary, verifyingContract, domainChainId, canonicalContract, spender, deadline,
+      permissions, batch, witness, grantsAuthority, maximumAmount, structural, nonce, witnessHash,
+    )
+  }
+
+  private fun parsePermit2Permission(
+    projectionCandidate: AndroidEip712Json,
+    sourceCandidate: AndroidEip712Json,
+    allowance: Boolean,
+  ): AndroidPermit2Permission? {
+    val projection = projectionCandidate as? AndroidEip712Json.ObjectValue ?: return null
+    val source = sourceCandidate as? AndroidEip712Json.ObjectValue ?: return null
+    val keys = if (allowance) PERMIT2_ALLOWANCE_PERMISSION_KEYS else PERMIT2_TRANSFER_PERMISSION_KEYS
+    if (projection.keys() != keys || source.keys() != keys) return null
+    val token = canonicalAddress(projection.get("token")) ?: return null
+    val amount = canonicalUInt(projection.get("amount"), if (allowance) UINT160_MAX else UINT256_MAX) ?: return null
+    if (token != canonicalAddress(source.get("token")) || amount != canonicalUInt(source.get("amount"), if (allowance) UINT160_MAX else UINT256_MAX)) return null
+    val expiration = if (allowance) canonicalUInt(projection.get("expiration"), UINT48_MAX) ?: return null else null
+    val nonce = if (allowance) canonicalUInt(projection.get("nonce"), UINT48_MAX) ?: return null else null
+    if (allowance && (expiration != canonicalUInt(source.get("expiration"), UINT48_MAX) || nonce != canonicalUInt(source.get("nonce"), UINT48_MAX))) return null
+    return AndroidPermit2Permission(token, amount, expiration, nonce)
+  }
+
+  private fun parseErc3009(
+    authority: AndroidEip712Json.ObjectValue,
+    primary: String,
+    types: AndroidEip712Json.ObjectValue,
+    domain: AndroidEip712Json.ObjectValue,
+    message: AndroidEip712Json.ObjectValue,
+    admittedOwner: String,
+  ): AndroidEip712V4Authority? {
+    if (!standardTokenDomain(types) || domain.keys() != TOKEN_DOMAIN_KEYS || domain.get("name") !is AndroidEip712Json.StringValue || domain.get("version") !is AndroidEip712Json.StringValue) return null
+    val verifyingContract = canonicalAddress(authority.get("verifyingContract")) ?: return null
+    val domainChainId = canonicalUInt256(authority.get("domainChainId")) ?: return null
+    if (verifyingContract != canonicalAddress(domain.get("verifyingContract")) || domainChainId != canonicalUInt256(domain.get("chainId")) || !versionOne(authority)) return null
+    if (primary == "CancelAuthorization") {
+      if (!matchesFields(types.get(primary), ERC3009_CANCEL_FIELDS) || authority.keys() != ERC3009_CANCEL_AUTHORITY_KEYS || message.keys() != ERC3009_CANCEL_MESSAGE_KEYS ||
+        (authority.get("kind") as? AndroidEip712Json.StringValue)?.value != "erc3009-cancel" ||
+        (authority.get("primaryType") as? AndroidEip712Json.StringValue)?.value != primary ||
+        boolean(authority.get("grantsAuthority")) != false || boolean(authority.get("maximumAmount")) != false ||
+        structuralRisks(authority.get("structuralRisks"), emptyList()) == null
+      ) return null
+      val authorizer = canonicalAddress(authority.get("authorizer")) ?: return null
+      val nonce = canonicalBytes32(authority.get("nonce")) ?: return null
+      if (authorizer != admittedOwner || authorizer != canonicalAddress(message.get("authorizer")) || nonce != canonicalBytes32(message.get("nonce"))) return null
+      return AndroidErc3009CancelAuthority(primary, authorizer, nonce, verifyingContract, domainChainId)
+    }
+    val expectedKind = when (primary) {
+      "TransferWithAuthorization" -> "erc3009-transfer"
+      "ReceiveWithAuthorization" -> "erc3009-receive"
+      else -> return null
+    }
+    if (!matchesFields(types.get(primary), ERC3009_TRANSFER_FIELDS) || authority.keys() != ERC3009_TRANSFER_AUTHORITY_KEYS || message.keys() != ERC3009_TRANSFER_MESSAGE_KEYS ||
+      (authority.get("kind") as? AndroidEip712Json.StringValue)?.value != expectedKind ||
+      (authority.get("primaryType") as? AndroidEip712Json.StringValue)?.value != primary
+    ) return null
+    val from = canonicalAddress(authority.get("from")) ?: return null
+    val to = canonicalAddress(authority.get("to")) ?: return null
+    val value = canonicalUInt256(authority.get("value")) ?: return null
+    val validAfter = canonicalUInt256(authority.get("validAfter")) ?: return null
+    val validBefore = canonicalUInt256(authority.get("validBefore")) ?: return null
+    val nonce = canonicalBytes32(authority.get("nonce")) ?: return null
+    if (
+      from != admittedOwner || from != canonicalAddress(message.get("from")) || to != canonicalAddress(message.get("to")) ||
+      value != canonicalUInt256(message.get("value")) || validAfter != canonicalUInt256(message.get("validAfter")) ||
+      validBefore != canonicalUInt256(message.get("validBefore")) || nonce != canonicalBytes32(message.get("nonce"))
+    ) return null
+    val expectedGrants = value != "0"; val expectedMaximum = value == MAX_UINT256
+    val expectedRisks = buildList {
+      if (expectedGrants) add(AndroidEip712AuthorityRisk.TOKEN_TRANSFER_AUTHORITY)
+      if (expectedMaximum) add(AndroidEip712AuthorityRisk.MAXIMUM_AMOUNT)
+    }
+    if (boolean(authority.get("grantsAuthority")) != expectedGrants || boolean(authority.get("maximumAmount")) != expectedMaximum ||
+      structuralRisks(authority.get("structuralRisks"), expectedRisks) == null
+    ) return null
+    return AndroidErc3009TransferAuthority(
+      expectedKind, primary, from, to, value, validAfter, validBefore, nonce,
+      verifyingContract, domainChainId, expectedGrants, expectedMaximum, expectedRisks,
+    )
+  }
+
+  private fun recognizedAuthorityShape(
+    primary: String,
+    types: AndroidEip712Json.ObjectValue,
+    domain: AndroidEip712Json.ObjectValue,
+  ): Boolean = when {
+    primary == "Permit" && standardTokenDomain(types) && (matchesFields(types.get("Permit"), EIP2612_FIELDS) || matchesFields(types.get("Permit"), DAI_FIELDS)) -> true
+    permit2Shape(primary, types) != null && (domain.get("name") as? AndroidEip712Json.StringValue)?.value == "Permit2" -> true
+    primary in setOf("TransferWithAuthorization", "ReceiveWithAuthorization") && standardTokenDomain(types) && matchesFields(types.get(primary), ERC3009_TRANSFER_FIELDS) -> true
+    primary == "CancelAuthorization" && standardTokenDomain(types) && matchesFields(types.get(primary), ERC3009_CANCEL_FIELDS) -> true
+    else -> false
+  }
+
+  private fun permit2Shape(primary: String, types: AndroidEip712Json.ObjectValue): Permit2Shape? {
+    val shape = when (primary) {
+      "PermitSingle" -> Permit2Shape(true, false, false)
+      "PermitBatch" -> Permit2Shape(true, true, false)
+      "PermitTransferFrom" -> Permit2Shape(false, false, false)
+      "PermitBatchTransferFrom" -> Permit2Shape(false, true, false)
+      "PermitWitnessTransferFrom" -> Permit2Shape(false, false, true)
+      "PermitBatchWitnessTransferFrom" -> Permit2Shape(false, true, true)
+      else -> return null
+    }
+    if (!standardPermit2Domain(types) || !matchesFields(types.get(if (shape.allowance) "PermitDetails" else "TokenPermissions"), if (shape.allowance) PERMIT2_DETAILS_FIELDS else PERMIT2_TOKEN_FIELDS)) return null
+    val base = if (shape.allowance) {
+      if (shape.batch) PERMIT2_ALLOWANCE_BATCH_FIELDS else PERMIT2_ALLOWANCE_SINGLE_FIELDS
+    } else if (shape.batch) PERMIT2_TRANSFER_BATCH_FIELDS else PERMIT2_TRANSFER_SINGLE_FIELDS
+    if (!shape.witness) return shape.takeIf { matchesFields(types.get(primary), base) }
+    val fields = (types.get(primary) as? AndroidEip712Json.ArrayValue)?.values ?: return null
+    if (fields.size != base.size + 1 || !matchesFieldPrefix(fields, base)) return null
+    val witness = fields.last() as? AndroidEip712Json.ObjectValue ?: return null
+    val witnessType = (witness.get("type") as? AndroidEip712Json.StringValue)?.value ?: return null
+    return shape.takeIf {
+      witness.keys() == FIELD_KEYS && (witness.get("name") as? AndroidEip712Json.StringValue)?.value == "witness" &&
+        witnessType != "TokenPermissions" && !witnessType.contains('[') && types.get(witnessType) != null
+    }
+  }
+
+  private fun matchesFieldPrefix(fields: List<AndroidEip712Json>, expected: List<Pair<String, String>>): Boolean =
+    fields.take(expected.size).size == expected.size && fields.take(expected.size).zip(expected).all { (field, pair) ->
+      val item = field as? AndroidEip712Json.ObjectValue
+      item?.keys() == FIELD_KEYS && (item.get("name") as? AndroidEip712Json.StringValue)?.value == pair.first &&
+        (item.get("type") as? AndroidEip712Json.StringValue)?.value == pair.second
+    }
+
+  private fun standardTokenDomain(types: AndroidEip712Json.ObjectValue): Boolean =
+    matchesFields(types.get("EIP712Domain"), TOKEN_DOMAIN_FIELDS)
+
+  private fun standardPermit2Domain(types: AndroidEip712Json.ObjectValue): Boolean =
+    matchesFields(types.get("EIP712Domain"), PERMIT2_DOMAIN_FIELDS)
+
+  private fun versionOne(authority: AndroidEip712Json.ObjectValue): Boolean =
+    (authority.get("version") as? AndroidEip712Json.NumberValue)?.value == "1"
+
+  private fun boolean(value: AndroidEip712Json?): Boolean? =
+    (value as? AndroidEip712Json.BooleanValue)?.value
+
+  private fun structuralRisks(
+    candidate: AndroidEip712Json?,
+    expected: List<AndroidEip712AuthorityRisk>,
+  ): List<AndroidEip712AuthorityRisk>? {
+    val values = (candidate as? AndroidEip712Json.ArrayValue)?.values ?: return null
+    val parsed = values.map { item ->
+      val wireName = (item as? AndroidEip712Json.StringValue)?.value ?: return null
+      AndroidEip712AuthorityRisk.entries.firstOrNull { it.wireName == wireName } ?: return null
+    }
+    return parsed.takeIf { it == expected }
   }
 
   private fun matchesFields(candidate: AndroidEip712Json?, expected: List<Pair<String, String>>): Boolean {
@@ -463,10 +889,17 @@ internal object AndroidEip712ReviewSchema {
     (value as? AndroidEip712Json.StringValue)?.value?.takeIf(ADDRESS::matches)
 
   private fun canonicalUInt256(value: AndroidEip712Json?): String? {
+    return canonicalUInt(value, UINT256_MAX)
+  }
+
+  private fun canonicalUInt(value: AndroidEip712Json?, maximum: BigInteger): String? {
     val number = (value as? AndroidEip712Json.StringValue)?.value ?: return null
     if (!UINT256.matches(number)) return null
-    return number.takeIf { BigInteger(it) <= UINT256_MAX }
+    return number.takeIf { BigInteger(it) <= maximum }
   }
+
+  private fun canonicalBytes32(value: AndroidEip712Json?): String? =
+    (value as? AndroidEip712Json.StringValue)?.value?.takeIf(BYTES32::matches)
 
   private fun validTypes(types: AndroidEip712Json.ObjectValue): Boolean = types.entries.all { (name, fields) ->
     name.isNotEmpty() && (fields as? AndroidEip712Json.ArrayValue)?.values?.all { field ->
@@ -486,24 +919,82 @@ internal object AndroidEip712ReviewSchema {
   private val FIELD_KEYS = setOf("name", "type")
   private val UNRECOGNIZED_PERMIT_KEYS = setOf("recognized")
   private val RECOGNIZED_PERMIT_KEYS = setOf("recognized", "authority")
-  private val AUTHORITY_KEYS = setOf(
+  private val EIP2612_AUTHORITY_KEYS = setOf(
     "kind", "version", "owner", "spender", "value", "nonce", "deadline", "verifyingContract",
     "domainChainId", "grantsAuthority", "maximumAmount", "structuralRisks",
   )
-  private val PERMIT_DOMAIN_KEYS = setOf("name", "version", "chainId", "verifyingContract")
-  private val PERMIT_MESSAGE_KEYS = setOf("owner", "spender", "value", "nonce", "deadline")
-  private val PERMIT_FIELDS = listOf(
+  private val DAI_AUTHORITY_KEYS = setOf(
+    "kind", "version", "holder", "spender", "nonce", "expiry", "unboundedExpiry", "allowed",
+    "verifyingContract", "domainChainId", "grantsAuthority", "unlimitedAllowance", "structuralRisks",
+  )
+  private val PERMIT2_AUTHORITY_KEYS = setOf(
+    "kind", "version", "primaryType", "verifyingContract", "domainChainId", "canonicalContract",
+    "spender", "deadline", "permissions", "batch", "witness", "grantsAuthority", "maximumAmount",
+    "structuralRisks",
+  )
+  private val ERC3009_TRANSFER_AUTHORITY_KEYS = setOf(
+    "kind", "version", "primaryType", "from", "to", "value", "validAfter", "validBefore", "nonce",
+    "verifyingContract", "domainChainId", "grantsAuthority", "maximumAmount", "structuralRisks",
+  )
+  private val ERC3009_CANCEL_AUTHORITY_KEYS = setOf(
+    "kind", "version", "primaryType", "authorizer", "nonce", "verifyingContract", "domainChainId",
+    "grantsAuthority", "maximumAmount", "structuralRisks",
+  )
+  private val TOKEN_DOMAIN_KEYS = setOf("name", "version", "chainId", "verifyingContract")
+  private val PERMIT2_DOMAIN_KEYS = setOf("name", "chainId", "verifyingContract")
+  private val EIP2612_MESSAGE_KEYS = setOf("owner", "spender", "value", "nonce", "deadline")
+  private val DAI_MESSAGE_KEYS = setOf("holder", "spender", "nonce", "expiry", "allowed")
+  private val PERMIT2_ALLOWANCE_MESSAGE_KEYS = setOf("details", "spender", "sigDeadline")
+  private val PERMIT2_TRANSFER_MESSAGE_KEYS = setOf("permitted", "spender", "nonce", "deadline")
+  private val PERMIT2_ALLOWANCE_PERMISSION_KEYS = setOf("token", "amount", "expiration", "nonce")
+  private val PERMIT2_TRANSFER_PERMISSION_KEYS = setOf("token", "amount")
+  private val ERC3009_TRANSFER_MESSAGE_KEYS = setOf("from", "to", "value", "validAfter", "validBefore", "nonce")
+  private val ERC3009_CANCEL_MESSAGE_KEYS = setOf("authorizer", "nonce")
+  private val EIP2612_FIELDS = listOf(
     "owner" to "address", "spender" to "address", "value" to "uint256",
     "nonce" to "uint256", "deadline" to "uint256",
   )
-  private val PERMIT_DOMAIN_FIELDS = listOf(
+  private val DAI_FIELDS = listOf(
+    "holder" to "address", "spender" to "address", "nonce" to "uint256",
+    "expiry" to "uint256", "allowed" to "bool",
+  )
+  private val TOKEN_DOMAIN_FIELDS = listOf(
     "name" to "string", "version" to "string", "chainId" to "uint256",
     "verifyingContract" to "address",
   )
+  private val PERMIT2_DOMAIN_FIELDS = listOf(
+    "name" to "string", "chainId" to "uint256", "verifyingContract" to "address",
+  )
+  private val PERMIT2_DETAILS_FIELDS = listOf(
+    "token" to "address", "amount" to "uint160", "expiration" to "uint48", "nonce" to "uint48",
+  )
+  private val PERMIT2_TOKEN_FIELDS = listOf("token" to "address", "amount" to "uint256")
+  private val PERMIT2_ALLOWANCE_SINGLE_FIELDS = listOf(
+    "details" to "PermitDetails", "spender" to "address", "sigDeadline" to "uint256",
+  )
+  private val PERMIT2_ALLOWANCE_BATCH_FIELDS = listOf(
+    "details" to "PermitDetails[]", "spender" to "address", "sigDeadline" to "uint256",
+  )
+  private val PERMIT2_TRANSFER_SINGLE_FIELDS = listOf(
+    "permitted" to "TokenPermissions", "spender" to "address", "nonce" to "uint256", "deadline" to "uint256",
+  )
+  private val PERMIT2_TRANSFER_BATCH_FIELDS = listOf(
+    "permitted" to "TokenPermissions[]", "spender" to "address", "nonce" to "uint256", "deadline" to "uint256",
+  )
+  private val ERC3009_TRANSFER_FIELDS = listOf(
+    "from" to "address", "to" to "address", "value" to "uint256", "validAfter" to "uint256",
+    "validBefore" to "uint256", "nonce" to "bytes32",
+  )
+  private val ERC3009_CANCEL_FIELDS = listOf("authorizer" to "address", "nonce" to "bytes32")
   private val ADDRESS = Regex("0x[0-9a-f]{40}")
+  private val BYTES32 = Regex("0x[0-9a-f]{64}")
   private val UINT256 = Regex("0|[1-9][0-9]{0,77}")
   private val UINT256_MAX = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+  private val UINT160_MAX = BigInteger.ONE.shiftLeft(160).subtract(BigInteger.ONE)
+  private val UINT48_MAX = BigInteger.ONE.shiftLeft(48).subtract(BigInteger.ONE)
   private val MAX_UINT256 = UINT256_MAX.toString()
+  private val MAX_UINT160 = UINT160_MAX.toString()
+  private const val PERMIT2_CONTRACT = "0x000000000022d473030f116ddee9f6b43ac78ba3"
   private const val ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
   private class Parser(private val source: String) {

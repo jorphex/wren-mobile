@@ -14,18 +14,24 @@ use std::{
 
 use wren_core::{
     CONTRACT_CALL_REVIEW_SCHEMA_VERSION, ContractCallError, CoreError, DEFAULT_EVM_DERIVATION_PATH,
-    ERC20_TRANSFER_REVIEW_SCHEMA_VERSION, Eip712V4Error, Erc20TransferAdmission,
-    Erc20TransferError, EvmAddress, MAX_CONTRACT_CALL_CODE_LENGTH, MAX_CONTRACT_CALL_DATA_LENGTH,
+    ERC20_TRANSFER_REVIEW_SCHEMA_VERSION, Eip712V4Error, Eip1559ReplacementAdmission,
+    Eip1559ReplacementError, Eip1559ReplacementKind, Erc20TransferAdmission, Erc20TransferError,
+    EvmAddress, MAX_CONTRACT_CALL_CODE_LENGTH, MAX_CONTRACT_CALL_DATA_LENGTH,
     MAX_CONTRACT_CALL_SIGNED_LENGTH, MAX_CONTRACT_CALL_UNSIGNED_LENGTH,
+    MAX_EIP712_V3_CHAIN_ID_LENGTH, MAX_EIP712_V3_PAYLOAD_LENGTH, MAX_EIP712_V3_REVIEW_LENGTH,
     MAX_EIP712_V4_CHAIN_ID_LENGTH, MAX_EIP712_V4_PAYLOAD_LENGTH, MAX_EIP712_V4_REVIEW_LENGTH,
-    MAX_EIP7702_REVOKE_SIGNED_LENGTH, MAX_EIP7702_REVOKE_UNSIGNED_LENGTH,
-    MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH, NativeTransferError, SecretMnemonic, SecretPrivateKey,
-    VAULT_AAD_LENGTH, VAULT_CIPHERTEXT_LENGTH, VAULT_ENVELOPE_LENGTH, VAULT_ID_LENGTH,
-    VAULT_NONCE_LENGTH, VAULT_PLAINTEXT_LENGTH, VAULT_TAG_LENGTH, VaultEnvelope,
-    VaultEnvelopeHeader, VaultId, VaultSecret, analyze_contract_call, analyze_eip712_v4,
+    MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH, MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH,
+    MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH, MAX_EIP7702_REVOKE_SIGNED_LENGTH,
+    MAX_EIP7702_REVOKE_UNSIGNED_LENGTH, MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH,
+    MAX_WEB3_KEYSTORE_LENGTH, MAX_WEB3_KEYSTORE_PASSWORD_LENGTH, NativeTransferError,
+    SecretMnemonic, SecretPrivateKey, VAULT_AAD_LENGTH, VAULT_CIPHERTEXT_LENGTH,
+    VAULT_ENVELOPE_LENGTH, VAULT_ID_LENGTH, VAULT_NONCE_LENGTH, VAULT_PLAINTEXT_LENGTH,
+    VAULT_TAG_LENGTH, VaultEnvelope, VaultEnvelopeHeader, VaultId, VaultSecret, Web3KeystoreError,
+    analyze_contract_call, analyze_eip712_v3, analyze_eip712_v4, analyze_eip1559_replacement,
     analyze_eip7702_revoke, analyze_erc20_transfer, analyze_native_transfer,
-    eip7702_revoke_outer_digest, finalize_contract_call, finalize_eip7702_revoke,
-    finalize_erc20_transfer, finalize_native_transfer, personal_sign_digest, recover_evm_address,
+    eip7702_revoke_outer_digest, finalize_contract_call, finalize_eip1559_replacement,
+    finalize_eip7702_revoke, finalize_erc20_transfer, finalize_native_transfer,
+    import_web3_keystore_v3, personal_sign_digest, recover_evm_address,
 };
 
 #[cfg(target_os = "android")]
@@ -42,6 +48,9 @@ pub const ABI_VERSION: u32 = 1;
 const EVM_ADDRESS_LENGTH: usize = 20;
 const EVM_DIGEST_LENGTH: usize = 32;
 const EVM_SIGNATURE_LENGTH: usize = 65;
+const EIP712_V3_ANALYSIS_LENGTH: usize = 132;
+const EIP712_V3_REVIEW_SCHEMA_VERSION: u8 = 1;
+const EIP712_V3_ENCODING_VERSION: u8 = 3;
 const EIP712_V4_ANALYSIS_LENGTH: usize = 100;
 const EIP712_V4_REVIEW_SCHEMA_VERSION: u8 = 2;
 const NATIVE_TRANSFER_ANALYSIS_LENGTH: usize = 248;
@@ -50,6 +59,8 @@ const CONTRACT_CALL_ANALYSIS_LENGTH: usize = 1_116;
 const ERC20_TRANSFER_ANALYSIS_LENGTH: usize = 344;
 const ERC20_TRANSFER_ADMISSION_LENGTH: usize = 169;
 const EIP7702_REVOKE_ANALYSIS_LENGTH: usize = wren_core::EIP7702_REVOKE_ANALYSIS_LENGTH;
+const EIP1559_REPLACEMENT_ANALYSIS_LENGTH: usize = 616;
+const EIP1559_REPLACEMENT_ADMISSION_LENGTH: usize = 116;
 const PRIVATE_KEY_LENGTH: usize = 32;
 const MAX_DERIVATION_PATH_LENGTH: usize = 128;
 const MAX_MNEMONIC_PHRASE_LENGTH: usize = 256;
@@ -161,7 +172,86 @@ pub enum WrenCoreStatus {
     Eip7702RevokeTemplateMismatch = 91,
     Eip7702RevokeInvalidSignature = 92,
     Eip7702RevokeSignedTooLong = 93,
+    Eip1559ReplacementInputTooLong = 94,
+    Eip1559ReplacementInvalidType = 95,
+    Eip1559ReplacementInvalidRlp = 96,
+    Eip1559ReplacementTrailingBytes = 97,
+    Eip1559ReplacementInvalidFieldCount = 98,
+    Eip1559ReplacementInvalidChainId = 99,
+    Eip1559ReplacementInvalidNonce = 100,
+    Eip1559ReplacementInvalidPriorityFee = 101,
+    Eip1559ReplacementInvalidMaxFee = 102,
+    Eip1559ReplacementInvalidGasLimit = 103,
+    Eip1559ReplacementInvalidDestination = 104,
+    Eip1559ReplacementInvalidValue = 105,
+    Eip1559ReplacementDataTooLong = 106,
+    Eip1559ReplacementNonEmptyAccessList = 107,
+    Eip1559ReplacementInvalidParentSignature = 108,
+    Eip1559ReplacementInvalidAdmission = 109,
+    Eip1559ReplacementParentSignerMismatch = 110,
+    Eip1559ReplacementParentChainMismatch = 111,
+    Eip1559ReplacementChainMismatch = 112,
+    Eip1559ReplacementNonceMismatch = 113,
+    Eip1559ReplacementInvalidKind = 114,
+    Eip1559ReplacementSpeedUpMismatch = 115,
+    Eip1559ReplacementCancelMismatch = 116,
+    Eip1559ReplacementInvalidCandidates = 117,
+    Eip1559ReplacementParentMissingFromCandidates = 118,
+    Eip1559ReplacementCandidateFeeFloor = 119,
+    Eip1559ReplacementReviewMismatch = 120,
+    Eip1559ReplacementInvalidSignature = 121,
+    Web3KeystoreMalformed = 122,
+    Web3KeystoreResourceLimit = 123,
+    Web3KeystoreUnsupported = 124,
+    Web3KeystoreAuthenticationFailed = 125,
     Panic = 255,
+}
+
+impl From<Web3KeystoreError> for WrenCoreStatus {
+    fn from(error: Web3KeystoreError) -> Self {
+        match error {
+            Web3KeystoreError::Malformed => Self::Web3KeystoreMalformed,
+            Web3KeystoreError::ResourceLimit => Self::Web3KeystoreResourceLimit,
+            Web3KeystoreError::Unsupported => Self::Web3KeystoreUnsupported,
+            Web3KeystoreError::AuthenticationFailed => Self::Web3KeystoreAuthenticationFailed,
+        }
+    }
+}
+
+impl From<Eip1559ReplacementError> for WrenCoreStatus {
+    fn from(error: Eip1559ReplacementError) -> Self {
+        use Eip1559ReplacementError as E;
+        match error {
+            E::InputTooLong => Self::Eip1559ReplacementInputTooLong,
+            E::InvalidTransactionType => Self::Eip1559ReplacementInvalidType,
+            E::InvalidRlp => Self::Eip1559ReplacementInvalidRlp,
+            E::TrailingBytes => Self::Eip1559ReplacementTrailingBytes,
+            E::InvalidFieldCount => Self::Eip1559ReplacementInvalidFieldCount,
+            E::InvalidChainId => Self::Eip1559ReplacementInvalidChainId,
+            E::InvalidNonce => Self::Eip1559ReplacementInvalidNonce,
+            E::InvalidMaxPriorityFeePerGas => Self::Eip1559ReplacementInvalidPriorityFee,
+            E::InvalidMaxFeePerGas => Self::Eip1559ReplacementInvalidMaxFee,
+            E::InvalidGasLimit => Self::Eip1559ReplacementInvalidGasLimit,
+            E::InvalidDestination => Self::Eip1559ReplacementInvalidDestination,
+            E::InvalidValue => Self::Eip1559ReplacementInvalidValue,
+            E::DataTooLong => Self::Eip1559ReplacementDataTooLong,
+            E::NonEmptyAccessList => Self::Eip1559ReplacementNonEmptyAccessList,
+            E::InvalidParentSignature => Self::Eip1559ReplacementInvalidParentSignature,
+            E::InvalidAdmission => Self::Eip1559ReplacementInvalidAdmission,
+            E::ParentSignerMismatch => Self::Eip1559ReplacementParentSignerMismatch,
+            E::ParentChainMismatch => Self::Eip1559ReplacementParentChainMismatch,
+            E::ReplacementChainMismatch => Self::Eip1559ReplacementChainMismatch,
+            E::ReplacementNonceMismatch => Self::Eip1559ReplacementNonceMismatch,
+            E::InvalidKind => Self::Eip1559ReplacementInvalidKind,
+            E::SpeedUpMismatch => Self::Eip1559ReplacementSpeedUpMismatch,
+            E::CancelMismatch => Self::Eip1559ReplacementCancelMismatch,
+            E::InvalidCandidates => Self::Eip1559ReplacementInvalidCandidates,
+            E::ParentMissingFromCandidates => Self::Eip1559ReplacementParentMissingFromCandidates,
+            E::CandidateFeeFloor => Self::Eip1559ReplacementCandidateFeeFloor,
+            E::ReviewMismatch => Self::Eip1559ReplacementReviewMismatch,
+            E::InvalidSignature => Self::Eip1559ReplacementInvalidSignature,
+        }
+    }
 }
 
 impl From<wren_core::Eip7702RevokeError> for WrenCoreStatus {
@@ -563,6 +653,110 @@ pub unsafe extern "C" fn wren_personal_sign_digest(
     })
 }
 
+/// Strictly analyze exact UTF-8 `eth_signTypedData_v3` JSON into native review evidence.
+///
+/// The typed data and active CAIP-2 chain identifier are public, immutable caller-owned bytes.
+/// `review_out` receives a versioned display-safe JSON prefix and remains zero-padded to its full
+/// capacity. `analysis_out` is exactly 132 bytes: domain separator [0,32), message hash [32,64),
+/// digest [64,96), exact input-byte Keccak commitment [96,128), review schema version one at 128,
+/// EIP-712 encoding version three at 129, generic risk flags at 130, and a reserved zero byte at
+/// 131. Both outputs and `review_written` are reset on every failure after their ranges, alignment,
+/// and published capacities are validated.
+///
+/// # Safety
+///
+/// Every range must remain valid for the call. Mutable outputs, scalar storage, and both immutable
+/// inputs must be pairwise non-overlapping; `review_written` must be aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wren_eip712_v3_analyze(
+    typed_data_json: *const u8,
+    typed_data_json_length: usize,
+    active_chain_id: *const u8,
+    active_chain_id_length: usize,
+    review_out: *mut u8,
+    review_out_capacity: usize,
+    review_written: *mut usize,
+    analysis_out: *mut u8,
+    analysis_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let review_range = BufferRange::new(review_out.cast_const(), review_out_capacity)?;
+        let analysis_range =
+            validate_exact_mutable(analysis_out, analysis_out_length, EIP712_V3_ANALYSIS_LENGTH)?;
+        if review_out_capacity == 0
+            || review_out_capacity > MAX_EIP712_V3_REVIEW_LENGTH
+            || review_written.is_null()
+            || !review_written.is_aligned()
+        {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let written_range =
+            BufferRange::new(review_written.cast::<u8>().cast_const(), size_of::<usize>())?;
+
+        // SAFETY: Every writable range is valid at this point.
+        let mut review_guard = unsafe { zero_output(review_out, review_out_capacity) };
+        // SAFETY: The exact analysis output range was validated above.
+        let mut analysis_guard = unsafe { zero_output(analysis_out, analysis_out_length) };
+        // SAFETY: `review_written` is valid, aligned, and writable.
+        unsafe { review_written.write(0) };
+        let mut written_guard = ZeroSizeOnDrop::new(review_written);
+
+        if typed_data_json_length > MAX_EIP712_V3_PAYLOAD_LENGTH
+            || active_chain_id_length > MAX_EIP712_V3_CHAIN_ID_LENGTH
+        {
+            return Err(if typed_data_json_length > MAX_EIP712_V3_PAYLOAD_LENGTH {
+                WrenCoreStatus::Eip712PayloadTooLarge
+            } else {
+                WrenCoreStatus::Eip712InvalidChain
+            });
+        }
+        let typed_data_range = BufferRange::new(typed_data_json, typed_data_json_length)?;
+        let chain_range = BufferRange::new(active_chain_id, active_chain_id_length)?;
+        if !ranges_are_pairwise_disjoint(&[
+            typed_data_range,
+            chain_range,
+            review_range,
+            written_range,
+            analysis_range,
+        ]) {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+
+        // SAFETY: All ranges are bounded, valid, and pairwise disjoint before references form.
+        let typed_data = unsafe { input_bytes(typed_data_json, typed_data_json_length) };
+        // SAFETY: All ranges are bounded, valid, and pairwise disjoint before references form.
+        let chain_bytes = unsafe { input_bytes(active_chain_id, active_chain_id_length) };
+        let chain = str::from_utf8(chain_bytes).map_err(|_| WrenCoreStatus::Eip712InvalidChain)?;
+        let analysis = analyze_eip712_v3(typed_data, chain).map_err(WrenCoreStatus::from)?;
+        let review = analysis.review_json.as_bytes();
+        if review.len() > MAX_EIP712_V3_REVIEW_LENGTH {
+            return Err(WrenCoreStatus::Eip712InvalidTypedData);
+        }
+        if review.len() > review_out_capacity {
+            return Err(WrenCoreStatus::BufferTooSmall);
+        }
+
+        // SAFETY: The zeroed review output is valid, unique, and disjoint from all other ranges.
+        (unsafe { output_bytes(review_out, review_out_capacity) })[..review.len()]
+            .copy_from_slice(review);
+        // SAFETY: The exact zeroed analysis output is valid, unique, and disjoint.
+        let output = unsafe { output_bytes(analysis_out, analysis_out_length) };
+        output[..32].copy_from_slice(&analysis.domain_separator);
+        output[32..64].copy_from_slice(&analysis.message_hash);
+        output[64..96].copy_from_slice(&analysis.digest);
+        output[96..128].copy_from_slice(&analysis.input_commitment);
+        output[128] = EIP712_V3_REVIEW_SCHEMA_VERSION;
+        output[129] = EIP712_V3_ENCODING_VERSION;
+        output[130] = analysis.risk_flags;
+        // SAFETY: The aligned scalar output remains valid and disjoint.
+        unsafe { review_written.write(review.len()) };
+        review_guard.disarm();
+        analysis_guard.disarm();
+        written_guard.disarm();
+        Ok(())
+    })
+}
+
 /// Strictly analyze exact UTF-8 `eth_signTypedData_v4` JSON into native review evidence.
 ///
 /// The typed data and active CAIP-2 chain identifier are public, immutable caller-owned bytes.
@@ -659,6 +853,271 @@ pub unsafe extern "C" fn wren_eip712_v4_analyze(
         unsafe { review_written.write(review.len()) };
         review_guard.disarm();
         analysis_guard.disarm();
+        written_guard.disarm();
+        Ok(())
+    })
+}
+
+/// Analyze one dedicated EIP-1559 replacement pair.
+///
+/// `admission` is exactly 116 bytes: selected signer [0,20), selected chain [20,52), selected
+/// configuration fingerprint [52,84), and intent fingerprint [84,116). Candidates are the
+/// canonical count/u16-length framed unsigned envelopes accepted by the core. `analysis_out` is
+/// exactly 616 bytes: parent hash [0,32), parent unsigned digest [32,64), replacement digest
+/// [64,96), review commitment [96,128), candidate commitment [128,160), parent signer [160,180),
+/// chain [180,212), nonce [212,244), old fee/gas/to/value/data facts [244,428), new facts
+/// [428,612), kind at 612, candidate count at 613, schema at 614, and one zero reserved byte.
+/// Every input and output must be pairwise disjoint; output is zeroed on failure.
+///
+/// # Safety
+///
+/// Each non-empty range must remain valid for the call. `analysis_out` must be uniquely writable.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn wren_eip1559_replacement_analyze(
+    signed_parent: *const u8,
+    signed_parent_length: usize,
+    replacement_unsigned: *const u8,
+    replacement_unsigned_length: usize,
+    admission: *const u8,
+    admission_length: usize,
+    kind: u8,
+    candidates: *const u8,
+    candidates_length: usize,
+    analysis_out: *mut u8,
+    analysis_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let output_range = validate_exact_mutable(
+            analysis_out,
+            analysis_out_length,
+            EIP1559_REPLACEMENT_ANALYSIS_LENGTH,
+        )?;
+        // SAFETY: The validated fixed output is writable for this call.
+        let mut output_guard = unsafe { zero_output(analysis_out, analysis_out_length) };
+        validate_eip1559_replacement_input_lengths(
+            signed_parent_length,
+            replacement_unsigned_length,
+            candidates_length,
+        )?;
+        let parent_range = BufferRange::new(signed_parent, signed_parent_length)?;
+        let replacement_range =
+            BufferRange::new(replacement_unsigned, replacement_unsigned_length)?;
+        let admission_range = validate_exact(
+            admission,
+            admission_length,
+            EIP1559_REPLACEMENT_ADMISSION_LENGTH,
+        )?;
+        let candidates_range = BufferRange::new(candidates, candidates_length)?;
+        if !ranges_are_pairwise_disjoint(&[
+            parent_range,
+            replacement_range,
+            admission_range,
+            candidates_range,
+            output_range,
+        ]) {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let kind = Eip1559ReplacementKind::from_code(kind).map_err(WrenCoreStatus::from)?;
+        // SAFETY: All bounded inputs were validated and are disjoint from output.
+        let parent = unsafe { input_bytes(signed_parent, signed_parent_length) };
+        // SAFETY: All bounded inputs were validated and are disjoint from output.
+        let replacement = unsafe { input_bytes(replacement_unsigned, replacement_unsigned_length) };
+        // SAFETY: The admission has its exact published length and is disjoint.
+        let admission_bytes = unsafe { input_bytes(admission, admission_length) };
+        // SAFETY: Candidate framing is caller-owned immutable bounded input.
+        let candidates = unsafe { input_bytes(candidates, candidates_length) };
+        let admission = eip1559_replacement_admission(admission_bytes)?;
+        let analysis =
+            analyze_eip1559_replacement(parent, replacement, &admission, kind, candidates)
+                .map_err(WrenCoreStatus::from)?;
+        // SAFETY: Output was validated exact and is disjoint from each input.
+        let output = unsafe { output_bytes(analysis_out, analysis_out_length) };
+        output[0..32].copy_from_slice(analysis.parent_transaction_hash());
+        output[32..64].copy_from_slice(analysis.parent_unsigned_digest());
+        output[64..96].copy_from_slice(analysis.replacement_digest());
+        output[96..128].copy_from_slice(analysis.review_commitment());
+        output[128..160].copy_from_slice(analysis.candidate_commitment());
+        output[160..180].copy_from_slice(analysis.parent_signer().as_bytes());
+        output[180..212].copy_from_slice(analysis.parent().chain_id());
+        output[212..244].copy_from_slice(analysis.parent().nonce());
+        write_eip1559_replacement_transaction_facts(&mut output[244..428], analysis.parent());
+        write_eip1559_replacement_transaction_facts(&mut output[428..612], analysis.replacement());
+        output[612] = analysis.kind().code();
+        output[613] = analysis.candidate_count();
+        output[614] = wren_core::EIP1559_REPLACEMENT_REVIEW_SCHEMA_VERSION;
+        output_guard.disarm();
+        Ok(())
+    })
+}
+
+fn write_eip1559_replacement_transaction_facts(
+    output: &mut [u8],
+    transaction: &wren_core::Type2Unsigned,
+) {
+    debug_assert_eq!(output.len(), 184);
+    output[0..32].copy_from_slice(transaction.max_priority_fee_per_gas());
+    output[32..64].copy_from_slice(transaction.max_fee_per_gas());
+    output[64..96].copy_from_slice(transaction.gas_limit());
+    output[96..116].copy_from_slice(transaction.destination().as_bytes());
+    output[116..148].copy_from_slice(transaction.value());
+    output[148..180].copy_from_slice(transaction.calldata_hash());
+    let length = u32::try_from(transaction.calldata().len()).unwrap_or(u32::MAX);
+    output[180..184].copy_from_slice(&length.to_be_bytes());
+}
+
+/// Re-run one complete replacement analysis and attach a canonical low-S signature.
+///
+/// The caller must supply exactly the 32-byte review commitment previously returned by
+/// `wren_eip1559_replacement_analyze`. The raw replacement is a zero-padded prefix and its exact
+/// length is stored in `raw_transaction_written`; every output is zero on later failure.
+///
+/// # Safety
+///
+/// All input/output ranges and the aligned scalar must be valid and pairwise disjoint.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
+pub unsafe extern "C" fn wren_eip1559_replacement_finalize(
+    signed_parent: *const u8,
+    signed_parent_length: usize,
+    replacement_unsigned: *const u8,
+    replacement_unsigned_length: usize,
+    admission: *const u8,
+    admission_length: usize,
+    kind: u8,
+    candidates: *const u8,
+    candidates_length: usize,
+    reviewed_commitment: *const u8,
+    reviewed_commitment_length: usize,
+    signature: *const u8,
+    signature_length: usize,
+    raw_transaction_out: *mut u8,
+    raw_transaction_out_capacity: usize,
+    raw_transaction_written: *mut usize,
+    transaction_hash_out: *mut u8,
+    transaction_hash_out_length: usize,
+    recovered_signer_out: *mut u8,
+    recovered_signer_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let raw_range = BufferRange::new(
+            raw_transaction_out.cast_const(),
+            raw_transaction_out_capacity,
+        )?;
+        let hash_range = validate_exact_mutable(
+            transaction_hash_out,
+            transaction_hash_out_length,
+            EVM_DIGEST_LENGTH,
+        )?;
+        let signer_range = validate_exact_mutable(
+            recovered_signer_out,
+            recovered_signer_out_length,
+            EVM_ADDRESS_LENGTH,
+        )?;
+        if raw_transaction_out_capacity == 0
+            || raw_transaction_out_capacity > MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH
+            || raw_transaction_written.is_null()
+            || !raw_transaction_written.is_aligned()
+        {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let written_range = BufferRange::new(
+            raw_transaction_written.cast::<u8>().cast_const(),
+            size_of::<usize>(),
+        )?;
+        // SAFETY: Every writable range is valid at this point.
+        let mut raw_guard =
+            unsafe { zero_output(raw_transaction_out, raw_transaction_out_capacity) };
+        // SAFETY: The exact hash output was validated above.
+        let mut hash_guard =
+            unsafe { zero_output(transaction_hash_out, transaction_hash_out_length) };
+        // SAFETY: The exact signer output was validated above.
+        let mut signer_guard =
+            unsafe { zero_output(recovered_signer_out, recovered_signer_out_length) };
+        // SAFETY: The scalar is validated aligned and writable above.
+        unsafe { raw_transaction_written.write(0) };
+        let mut written_guard = ZeroSizeOnDrop::new(raw_transaction_written);
+        validate_eip1559_replacement_input_lengths(
+            signed_parent_length,
+            replacement_unsigned_length,
+            candidates_length,
+        )?;
+        let parent_range = BufferRange::new(signed_parent, signed_parent_length)?;
+        let replacement_range =
+            BufferRange::new(replacement_unsigned, replacement_unsigned_length)?;
+        let admission_range = validate_exact(
+            admission,
+            admission_length,
+            EIP1559_REPLACEMENT_ADMISSION_LENGTH,
+        )?;
+        let candidates_range = BufferRange::new(candidates, candidates_length)?;
+        let commitment_range = validate_exact(
+            reviewed_commitment,
+            reviewed_commitment_length,
+            EVM_DIGEST_LENGTH,
+        )?;
+        let signature_range = validate_exact(signature, signature_length, EVM_SIGNATURE_LENGTH)?;
+        if !ranges_are_pairwise_disjoint(&[
+            parent_range,
+            replacement_range,
+            admission_range,
+            candidates_range,
+            commitment_range,
+            signature_range,
+            raw_range,
+            written_range,
+            hash_range,
+            signer_range,
+        ]) {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let kind = Eip1559ReplacementKind::from_code(kind).map_err(WrenCoreStatus::from)?;
+        // SAFETY: All immutable input ranges have been validated and are disjoint.
+        let parent = unsafe { input_bytes(signed_parent, signed_parent_length) };
+        // SAFETY: All immutable input ranges have been validated and are disjoint.
+        let replacement = unsafe { input_bytes(replacement_unsigned, replacement_unsigned_length) };
+        // SAFETY: Fixed admission bytes are valid and disjoint.
+        let admission_bytes = unsafe { input_bytes(admission, admission_length) };
+        // SAFETY: Candidate frame is valid and disjoint.
+        let candidates = unsafe { input_bytes(candidates, candidates_length) };
+        // SAFETY: Exact commitment is valid and disjoint.
+        let reviewed_commitment =
+            unsafe { input_bytes(reviewed_commitment, reviewed_commitment_length) };
+        let reviewed_commitment: &[u8; EVM_DIGEST_LENGTH] = reviewed_commitment
+            .try_into()
+            .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+        // SAFETY: Exact signature is valid and disjoint.
+        let signature = unsafe { input_bytes(signature, signature_length) };
+        let admission = eip1559_replacement_admission(admission_bytes)?;
+        let finalized = finalize_eip1559_replacement(
+            parent,
+            replacement,
+            &admission,
+            kind,
+            candidates,
+            reviewed_commitment,
+            signature,
+        )
+        .map_err(WrenCoreStatus::from)?;
+        if finalized.raw_transaction().len() > raw_transaction_out_capacity {
+            return Err(WrenCoreStatus::BufferTooSmall);
+        }
+        // SAFETY: Outputs remain valid, zeroed, and pairwise disjoint.
+        (unsafe { output_bytes(raw_transaction_out, raw_transaction_out_capacity) })
+            [..finalized.raw_transaction().len()]
+            .copy_from_slice(finalized.raw_transaction());
+        // SAFETY: Exact output ranges remain valid and disjoint.
+        unsafe { output_bytes(transaction_hash_out, transaction_hash_out_length) }
+            .copy_from_slice(finalized.transaction_hash());
+        // SAFETY: Exact output ranges remain valid and disjoint.
+        unsafe { output_bytes(recovered_signer_out, recovered_signer_out_length) }
+            .copy_from_slice(finalized.recovered_signer().as_bytes());
+        // SAFETY: The aligned scalar remains valid and disjoint.
+        unsafe { raw_transaction_written.write(finalized.raw_transaction().len()) };
+        raw_guard.disarm();
+        hash_guard.disarm();
+        signer_guard.disarm();
         written_guard.disarm();
         Ok(())
     })
@@ -1146,6 +1605,43 @@ fn erc20_admission(bytes: &[u8]) -> Result<Erc20TransferAdmission, WrenCoreStatu
         token_decimals,
         preflight_review_fingerprint,
     })
+}
+
+fn eip1559_replacement_admission(
+    bytes: &[u8],
+) -> Result<Eip1559ReplacementAdmission, WrenCoreStatus> {
+    let selected_signer = bytes[0..20]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    let selected_chain_id = bytes[20..52]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    let config_fingerprint = bytes[52..84]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    let intent_fingerprint = bytes[84..116]
+        .try_into()
+        .map_err(|_| WrenCoreStatus::InvalidArgument)?;
+    Ok(Eip1559ReplacementAdmission {
+        selected_signer: EvmAddress::from_bytes(selected_signer),
+        selected_chain_id,
+        config_fingerprint,
+        intent_fingerprint,
+    })
+}
+
+fn validate_eip1559_replacement_input_lengths(
+    signed_parent_length: usize,
+    replacement_unsigned_length: usize,
+    candidates_length: usize,
+) -> Result<(), WrenCoreStatus> {
+    if signed_parent_length > MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH
+        || replacement_unsigned_length > MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH
+        || candidates_length > MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH
+    {
+        return Err(WrenCoreStatus::Eip1559ReplacementInputTooLong);
+    }
+    Ok(())
 }
 
 /// Strictly analyze exact ERC-20 transfer bytes with an exact fixed native admission tuple.
@@ -1845,6 +2341,73 @@ pub unsafe extern "C" fn wren_vault_generate_private_key(
     })
 }
 
+/// Authenticate and import a strict Web3 Secret Storage V3 file.
+///
+/// Both the exact UTF-8 keystore JSON and password buffers are volatile-cleared on every return
+/// path after their respective pointer ranges have been validated. On success, `plaintext_out`
+/// receives the canonical fixed-size private-key vault plaintext and `address_out` receives the
+/// derived EVM address. Both correctly sized outputs are all zero on failure.
+///
+/// # Safety
+///
+/// Every range must remain valid and writable for the call. Both input buffers are mutable because
+/// they are cleared. All four ranges must be pairwise non-overlapping.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wren_vault_import_web3_keystore_v3(
+    keystore_json: *mut u8,
+    keystore_json_length: usize,
+    password: *mut u8,
+    password_length: usize,
+    plaintext_out: *mut u8,
+    plaintext_out_length: usize,
+    address_out: *mut u8,
+    address_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        let keystore_range = BufferRange::new(keystore_json.cast_const(), keystore_json_length)?;
+        let _keystore_guard = WipeOnDrop::new(keystore_json, keystore_json_length);
+        let password_range = BufferRange::new(password.cast_const(), password_length)?;
+        let _password_guard = WipeOnDrop::new(password, password_length);
+        let plaintext_range =
+            validate_exact_mutable(plaintext_out, plaintext_out_length, VAULT_PLAINTEXT_LENGTH)?;
+        // SAFETY: The exact plaintext output range was validated immediately above.
+        let mut plaintext_guard = unsafe { zero_output(plaintext_out, plaintext_out_length) };
+        let address_range =
+            validate_exact_mutable(address_out, address_out_length, EVM_ADDRESS_LENGTH)?;
+        // SAFETY: The exact public-address output range was validated immediately above.
+        let mut address_guard = unsafe { zero_output(address_out, address_out_length) };
+        if !ranges_are_pairwise_disjoint(&[
+            keystore_range,
+            password_range,
+            plaintext_range,
+            address_range,
+        ]) {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        if keystore_json_length > MAX_WEB3_KEYSTORE_LENGTH
+            || password_length > MAX_WEB3_KEYSTORE_PASSWORD_LENGTH
+        {
+            return Err(WrenCoreStatus::Web3KeystoreResourceLimit);
+        }
+        // SAFETY: Both bounded mutable inputs are valid and remain disjoint from every output.
+        let keystore = unsafe { input_bytes(keystore_json.cast_const(), keystore_json_length) };
+        // SAFETY: Both bounded mutable inputs are valid and remain disjoint from every output.
+        let password = unsafe { input_bytes(password.cast_const(), password_length) };
+        let imported = import_web3_keystore_v3(keystore, password).map_err(WrenCoreStatus::from)?;
+        let (secret, address) = imported.into_parts();
+        // SAFETY: The exact plaintext output is uniquely writable and disjoint from both inputs.
+        encode_secret(&secret, unsafe {
+            output_bytes(plaintext_out, plaintext_out_length)
+        })?;
+        // SAFETY: The exact address output is uniquely writable and disjoint from both inputs.
+        unsafe { output_bytes(address_out, address_out_length) }
+            .copy_from_slice(address.as_bytes());
+        plaintext_guard.disarm();
+        address_guard.disarm();
+        Ok(())
+    })
+}
+
 /// Parse a UTF-8 BIP-39 phrase into a fixed-size vault plaintext.
 ///
 /// `phrase` is cleared on every return path after pointer validation. Failed output is all zero;
@@ -2265,6 +2828,80 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_personal
     )
 }
 
+/// Direct-buffer JNI adapter for [`wren_eip712_v3_analyze`].
+///
+/// The input lengths select logical prefixes of the public direct buffers. The high 32 bits of
+/// the result are the stable status and the low 32 bits are the review JSON byte length. Invalid
+/// logical lengths still route through the C ABI so valid outputs are cleared before failure.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeEip712V3<'local>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    typed_data_json: JByteBuffer<'local>,
+    typed_data_json_length: i32,
+    active_chain_id: JByteBuffer<'local>,
+    active_chain_id_length: i32,
+    review_out: JByteBuffer<'local>,
+    analysis_out: JByteBuffer<'local>,
+) -> i64 {
+    resolve_jni_status_and_length(
+        &environment
+            .with_env(|environment| -> Result<i64, JniError> {
+                let (review_pointer, review_capacity) =
+                    direct_buffer_parts(environment, &review_out)?;
+                let (analysis_pointer, analysis_length) =
+                    direct_buffer_parts(environment, &analysis_out)?;
+                let typed_data =
+                    direct_buffer_prefix(environment, &typed_data_json, typed_data_json_length);
+                let chain =
+                    direct_buffer_prefix(environment, &active_chain_id, active_chain_id_length);
+                let mut review_written = 0usize;
+                let status = match (typed_data, chain) {
+                    (
+                        Ok((typed_data_pointer, typed_data_length)),
+                        Ok((chain_pointer, chain_length)),
+                    ) => {
+                        // SAFETY: JNI keeps all direct buffers alive. The C ABI validates logical
+                        // bounds and pairwise non-overlap before forming references.
+                        unsafe {
+                            wren_eip712_v3_analyze(
+                                typed_data_pointer.cast_const(),
+                                typed_data_length,
+                                chain_pointer.cast_const(),
+                                chain_length,
+                                review_pointer,
+                                review_capacity,
+                                &raw mut review_written,
+                                analysis_pointer,
+                                analysis_length,
+                            )
+                        }
+                    }
+                    _ => {
+                        // SAFETY: Valid direct outputs are routed through the ABI with an invalid
+                        // non-empty null input, which clears them and leaves written at zero.
+                        unsafe {
+                            wren_eip712_v3_analyze(
+                                ptr::null(),
+                                1,
+                                ptr::null(),
+                                1,
+                                review_pointer,
+                                review_capacity,
+                                &raw mut review_written,
+                                analysis_pointer,
+                                analysis_length,
+                            )
+                        }
+                    }
+                };
+                Ok(pack_jni_status_and_length(status, review_written))
+            })
+            .into_outcome(),
+    )
+}
+
 /// Direct-buffer JNI adapter for [`wren_eip712_v4_analyze`].
 ///
 /// The input lengths select logical prefixes of the public direct buffers. The high 32 bits of
@@ -2334,6 +2971,194 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeE
                     }
                 };
                 Ok(pack_jni_status_and_length(status, review_written))
+            })
+            .into_outcome(),
+    )
+}
+
+/// Direct-buffer JNI adapter for the dedicated replacement analyzer.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeEip1559Replacement<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    signed_parent: JByteBuffer<'local>,
+    signed_parent_length: i32,
+    replacement_unsigned: JByteBuffer<'local>,
+    replacement_unsigned_length: i32,
+    admission: JByteBuffer<'local>,
+    kind: i32,
+    candidates: JByteBuffer<'local>,
+    candidates_length: i32,
+    analysis_out: JByteBuffer<'local>,
+) -> i32 {
+    resolve_jni_status(
+        &environment
+            .with_env(|environment| -> Result<i32, JniError> {
+                let (output_pointer, output_length) =
+                    direct_buffer_parts(environment, &analysis_out)?;
+                let parent =
+                    direct_buffer_prefix(environment, &signed_parent, signed_parent_length);
+                let replacement = direct_buffer_prefix(
+                    environment,
+                    &replacement_unsigned,
+                    replacement_unsigned_length,
+                );
+                let admission = direct_buffer_parts(environment, &admission);
+                let candidates = direct_buffer_prefix(environment, &candidates, candidates_length);
+                let kind = u8::try_from(kind).unwrap_or(u8::MAX);
+                Ok(match (parent, replacement, admission, candidates) {
+                    (
+                        Ok((parent, parent_length)),
+                        Ok((replacement, replacement_length)),
+                        Ok((admission, admission_length)),
+                        Ok((candidates, candidates_length)),
+                    ) => unsafe {
+                        wren_eip1559_replacement_analyze(
+                            parent.cast_const(),
+                            parent_length,
+                            replacement.cast_const(),
+                            replacement_length,
+                            admission.cast_const(),
+                            admission_length,
+                            kind,
+                            candidates.cast_const(),
+                            candidates_length,
+                            output_pointer,
+                            output_length,
+                        )
+                    },
+                    _ => unsafe {
+                        wren_eip1559_replacement_analyze(
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            kind,
+                            ptr::null(),
+                            1,
+                            output_pointer,
+                            output_length,
+                        )
+                    },
+                })
+            })
+            .into_outcome(),
+    )
+}
+
+/// Direct-buffer JNI adapter for dedicated replacement finalization.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalizeEip1559Replacement<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    signed_parent: JByteBuffer<'local>,
+    signed_parent_length: i32,
+    replacement_unsigned: JByteBuffer<'local>,
+    replacement_unsigned_length: i32,
+    admission: JByteBuffer<'local>,
+    kind: i32,
+    candidates: JByteBuffer<'local>,
+    candidates_length: i32,
+    reviewed_commitment: JByteBuffer<'local>,
+    signature: JByteBuffer<'local>,
+    raw_transaction_out: JByteBuffer<'local>,
+    transaction_hash_out: JByteBuffer<'local>,
+    recovered_signer_out: JByteBuffer<'local>,
+) -> i64 {
+    resolve_jni_status_and_length(
+        &environment
+            .with_env(|environment| -> Result<i64, JniError> {
+                let raw = direct_buffer_parts(environment, &raw_transaction_out)?;
+                let hash = direct_buffer_parts(environment, &transaction_hash_out)?;
+                let signer = direct_buffer_parts(environment, &recovered_signer_out)?;
+                let parent =
+                    direct_buffer_prefix(environment, &signed_parent, signed_parent_length);
+                let replacement = direct_buffer_prefix(
+                    environment,
+                    &replacement_unsigned,
+                    replacement_unsigned_length,
+                );
+                let admission = direct_buffer_parts(environment, &admission);
+                let candidates = direct_buffer_prefix(environment, &candidates, candidates_length);
+                let commitment = direct_buffer_parts(environment, &reviewed_commitment);
+                let signature = direct_buffer_parts(environment, &signature);
+                let kind = u8::try_from(kind).unwrap_or(u8::MAX);
+                let mut written = 0usize;
+                let status = match (
+                    parent,
+                    replacement,
+                    admission,
+                    candidates,
+                    commitment,
+                    signature,
+                ) {
+                    (
+                        Ok((parent, parent_length)),
+                        Ok((replacement, replacement_length)),
+                        Ok((admission, admission_length)),
+                        Ok((candidates, candidates_length)),
+                        Ok((commitment, commitment_length)),
+                        Ok((signature, signature_length)),
+                    ) => unsafe {
+                        wren_eip1559_replacement_finalize(
+                            parent.cast_const(),
+                            parent_length,
+                            replacement.cast_const(),
+                            replacement_length,
+                            admission.cast_const(),
+                            admission_length,
+                            kind,
+                            candidates.cast_const(),
+                            candidates_length,
+                            commitment.cast_const(),
+                            commitment_length,
+                            signature.cast_const(),
+                            signature_length,
+                            raw.0,
+                            raw.1,
+                            &raw mut written,
+                            hash.0,
+                            hash.1,
+                            signer.0,
+                            signer.1,
+                        )
+                    },
+                    _ => unsafe {
+                        wren_eip1559_replacement_finalize(
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            kind,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            ptr::null(),
+                            1,
+                            raw.0,
+                            raw.1,
+                            &raw mut written,
+                            hash.0,
+                            hash.1,
+                            signer.0,
+                            signer.1,
+                        )
+                    },
+                };
+                Ok(pack_jni_status_and_length(status, written))
             })
             .into_outcome(),
     )
@@ -3384,6 +4209,51 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_generate
     )
 }
 
+/// Direct-buffer JNI adapter for [`wren_vault_import_web3_keystore_v3`].
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_importWeb3KeystoreV3<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    keystore_json: JByteBuffer<'local>,
+    password: JByteBuffer<'local>,
+    plaintext_out: JByteBuffer<'local>,
+    address_out: JByteBuffer<'local>,
+) -> i32 {
+    resolve_jni_status(
+        &environment
+            .with_env(|environment| -> Result<i32, JniError> {
+                let (keystore_pointer, keystore_length) =
+                    direct_buffer_parts(environment, &keystore_json)?;
+                let _keystore_guard = WipeOnDrop::new(keystore_pointer, keystore_length);
+                let (password_pointer, password_length) =
+                    direct_buffer_parts(environment, &password)?;
+                let _password_guard = WipeOnDrop::new(password_pointer, password_length);
+                let (plaintext_pointer, plaintext_length) =
+                    direct_buffer_parts(environment, &plaintext_out)?;
+                let (address_pointer, address_length) =
+                    direct_buffer_parts(environment, &address_out)?;
+                // SAFETY: JNI keeps every direct buffer alive. The C ABI revalidates capacities,
+                // rejects overlap, clears both inputs, and zeroes both outputs on failure.
+                Ok(unsafe {
+                    wren_vault_import_web3_keystore_v3(
+                        keystore_pointer,
+                        keystore_length,
+                        password_pointer,
+                        password_length,
+                        plaintext_pointer,
+                        plaintext_length,
+                        address_pointer,
+                        address_length,
+                    )
+                })
+            })
+            .into_outcome(),
+    )
+}
+
 /// Direct-buffer JNI adapter for [`wren_vault_encode_mnemonic`].
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -3611,7 +4481,9 @@ mod tests {
         0x41, 0x41,
     ];
     const EIP712_MAIL: &[u8] = br#"{"types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"Person":[{"name":"name","type":"string"},{"name":"wallet","type":"address"}],"Mail":[{"name":"from","type":"Person"},{"name":"to","type":"Person"},{"name":"contents","type":"string"}]},"primaryType":"Mail","domain":{"name":"Ether Mail","version":"1","chainId":1,"verifyingContract":"0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC"},"message":{"from":{"name":"Cow","wallet":"0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826"},"to":{"name":"Bob","wallet":"0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"},"contents":"Hello, Bob!"}}"#;
+    const EIP712_V3_MISSING_NESTED: &[u8] = br#"{"types":{"EIP712Domain":[{"name":"chainId","type":"uint256"}],"Inner":[{"name":"label","type":"string"},{"name":"count","type":"uint256"}],"Outer":[{"name":"inner","type":"Inner"},{"name":"note","type":"string"},{"name":"flag","type":"bool"}]},"primaryType":"Outer","domain":{"chainId":1},"message":{"inner":{"label":"hello"},"flag":true}}"#;
     const EIP712_CHAIN: &[u8] = b"eip155:1";
+    const WEB3_KEYSTORE_OFFICIAL: &[u8] = br#"{"crypto":{"cipher":"aes-128-ctr","cipherparams":{"iv":"6087dab2f9fdbbfaddc31a909735c1e6"},"ciphertext":"5318b4d5bcd28de64ee5559e671353e16f075ecae9f99c7a79a38af5f869aa46","kdf":"pbkdf2","kdfparams":{"c":262144,"dklen":32,"prf":"hmac-sha256","salt":"ae3cd4e7013836a3df6bd7241b12db061dbe2c6785853cce422d148a624ce0bd"},"mac":"517ead924a9d0dc3124507e3393d175ce3ff7c1e96529c6c555ce9e51205e9b2"},"id":"3198bc9c-6672-5ab3-d995-4942343ae5b6","version":3}"#;
 
     fn hex_bytes(value: &str) -> Vec<u8> {
         assert!(value.len().is_multiple_of(2));
@@ -3745,6 +4617,19 @@ mod tests {
             (NativeTransferError::NonEmptyData, 35),
             (NativeTransferError::NonEmptyAccessList, 36),
             (NativeTransferError::InvalidSignature, 12),
+        ];
+        for (error, expected_code) in cases {
+            assert_eq!(WrenCoreStatus::from(error) as i32, expected_code);
+        }
+    }
+
+    #[test]
+    fn web3_keystore_rejections_have_stable_additive_status_codes() {
+        let cases = [
+            (Web3KeystoreError::Malformed, 122),
+            (Web3KeystoreError::ResourceLimit, 123),
+            (Web3KeystoreError::Unsupported, 124),
+            (Web3KeystoreError::AuthenticationFailed, 125),
         ];
         for (error, expected_code) in cases {
             assert_eq!(WrenCoreStatus::from(error) as i32, expected_code);
@@ -3914,6 +4799,82 @@ mod tests {
             WrenCoreStatus::InvalidArgument as i32
         );
         assert!(overlapping[1..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn eip712_v3_analysis_publishes_exact_input_bound_desktop_vector() {
+        let expected_domain =
+            hex_bytes("2d9145f2f941cb14d4c738374c6ebde69c75a737e93da5905ee040bab57e46a8");
+        let expected_message =
+            hex_bytes("70990d70c37776a6977a9b8e79790940b16d185a3f6a9e88c92e9d52f5cac376");
+        let expected_digest =
+            hex_bytes("27102216d371e13f80d628eb4d0c630b875e5cf6e149f0dc31cae65370f0bbae");
+        let expected_input =
+            hex_bytes("4ecc7cb7314b9c54f57924548ddcc4a39d6557e4898fc517f8fd0e29727bb600");
+        let mut review = [0xaa; 4096];
+        let mut written = usize::MAX;
+        let mut analysis = [0xaa; EIP712_V3_ANALYSIS_LENGTH];
+
+        // SAFETY: The test owns all valid, pairwise-disjoint inputs and outputs.
+        assert_eq!(
+            unsafe {
+                wren_eip712_v3_analyze(
+                    EIP712_V3_MISSING_NESTED.as_ptr(),
+                    EIP712_V3_MISSING_NESTED.len(),
+                    EIP712_CHAIN.as_ptr(),
+                    EIP712_CHAIN.len(),
+                    review.as_mut_ptr(),
+                    review.len(),
+                    &raw mut written,
+                    analysis.as_mut_ptr(),
+                    analysis.len(),
+                )
+            },
+            WrenCoreStatus::Ok as i32
+        );
+        assert!((1..review.len()).contains(&written));
+        assert_eq!(&analysis[..32], expected_domain);
+        assert_eq!(&analysis[32..64], expected_message);
+        assert_eq!(&analysis[64..96], expected_digest);
+        assert_eq!(&analysis[96..128], expected_input);
+        assert_eq!(analysis[128], EIP712_V3_REVIEW_SCHEMA_VERSION);
+        assert_eq!(analysis[129], EIP712_V3_ENCODING_VERSION);
+        assert_eq!(analysis[130], 1 << 2);
+        assert_eq!(analysis[131], 0);
+        assert!(review[written..].iter().all(|byte| *byte == 0));
+        let review = str::from_utf8(&review[..written]).unwrap();
+        assert!(review.contains(r#""encoding":"V3""#));
+        assert!(review.contains(r#""omittedFields":["message.inner.count","message.note"]"#));
+        assert!(review.ends_with(r#""version":1}"#));
+    }
+
+    #[test]
+    fn eip712_v3_analysis_rejects_duplicate_json_and_zeros_valid_outputs() {
+        let duplicate = br#"{"types":{},"types":{}}"#;
+        let mut review = [0xaa; 64];
+        let mut written = usize::MAX;
+        let mut analysis = [0xaa; EIP712_V3_ANALYSIS_LENGTH];
+
+        // SAFETY: The test owns all valid, pairwise-disjoint inputs and outputs.
+        assert_eq!(
+            unsafe {
+                wren_eip712_v3_analyze(
+                    duplicate.as_ptr(),
+                    duplicate.len(),
+                    EIP712_CHAIN.as_ptr(),
+                    EIP712_CHAIN.len(),
+                    review.as_mut_ptr(),
+                    review.len(),
+                    &raw mut written,
+                    analysis.as_mut_ptr(),
+                    analysis.len(),
+                )
+            },
+            WrenCoreStatus::Eip712DuplicateJsonKey as i32
+        );
+        assert_eq!(written, 0);
+        assert!(review.iter().all(|byte| *byte == 0));
+        assert!(analysis.iter().all(|byte| *byte == 0));
     }
 
     #[test]
@@ -4372,6 +5333,114 @@ mod tests {
         assert!(raw[raw_written..].iter().all(|byte| *byte == 0));
         assert_eq!(hash.as_slice(), expected_hash);
         assert_eq!(signer, TEST_PRIVATE_KEY_ADDRESS);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn replacement_pair_abi_derives_commitment_and_finalizes_only_that_review() {
+        let parent_unsigned = hex_bytes(
+            "02f001078459682f008506fc23ac008252089411111111111111111111111111111111111111118801b69b4ba574920080c0",
+        );
+        let parent_signed = hex_bytes(
+            "02f87301078459682f008506fc23ac008252089411111111111111111111111111111111111111118801b69b4ba574920080c080a0b80911fd313de07a6f7cf6685987bbeb6030e41a9d27f127957b02b286914d15a04d082d0b35b3d1a2cfa014aab075e55ec614b7c74088973c1b0daf92279cff3f",
+        );
+        let replacement = hex_bytes(
+            "02f0010784625900808507aef40a008252089411111111111111111111111111111111111111118801b69b4ba574920080c0",
+        );
+        let mut candidates = Vec::with_capacity(1 + 2 + parent_unsigned.len());
+        candidates.push(1);
+        candidates.extend_from_slice(&u16::try_from(parent_unsigned.len()).unwrap().to_be_bytes());
+        candidates.extend_from_slice(&parent_unsigned);
+        let mut admission = [0_u8; EIP1559_REPLACEMENT_ADMISSION_LENGTH];
+        admission[0..20].copy_from_slice(&TEST_PRIVATE_KEY_ADDRESS);
+        admission[51] = 1;
+        admission[52..84].fill(0x11);
+        admission[84..116].fill(0x22);
+        let mut analysis = [0xaa; EIP1559_REPLACEMENT_ANALYSIS_LENGTH];
+        // SAFETY: Test-owned immutable inputs and fixed mutable output are valid and disjoint.
+        assert_eq!(
+            unsafe {
+                wren_eip1559_replacement_analyze(
+                    parent_signed.as_ptr(),
+                    parent_signed.len(),
+                    replacement.as_ptr(),
+                    replacement.len(),
+                    admission.as_ptr(),
+                    admission.len(),
+                    Eip1559ReplacementKind::SpeedUp.code(),
+                    candidates.as_ptr(),
+                    candidates.len(),
+                    analysis.as_mut_ptr(),
+                    analysis.len(),
+                )
+            },
+            WrenCoreStatus::Ok as i32,
+        );
+        assert_eq!(analysis[612], Eip1559ReplacementKind::SpeedUp.code());
+        assert_eq!(analysis[613], 1);
+        assert_eq!(analysis[614], 1);
+        assert_eq!(analysis[615], 0);
+        let key = SecretPrivateKey::parse(&TEST_PRIVATE_KEY).unwrap();
+        let signature = key.sign_evm_digest(&analysis[64..96]).unwrap();
+        let mut raw = [0xaa; MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH];
+        let mut raw_written = usize::MAX;
+        let mut hash = [0xaa; EVM_DIGEST_LENGTH];
+        let mut signer = [0xaa; EVM_ADDRESS_LENGTH];
+        // SAFETY: Every exact test-owned ABI range is valid, writable where required, and disjoint.
+        assert_eq!(
+            unsafe {
+                wren_eip1559_replacement_finalize(
+                    parent_signed.as_ptr(),
+                    parent_signed.len(),
+                    replacement.as_ptr(),
+                    replacement.len(),
+                    admission.as_ptr(),
+                    admission.len(),
+                    Eip1559ReplacementKind::SpeedUp.code(),
+                    candidates.as_ptr(),
+                    candidates.len(),
+                    analysis[96..128].as_ptr(),
+                    32,
+                    signature.as_bytes().as_ptr(),
+                    signature.as_bytes().len(),
+                    raw.as_mut_ptr(),
+                    raw.len(),
+                    &raw mut raw_written,
+                    hash.as_mut_ptr(),
+                    hash.len(),
+                    signer.as_mut_ptr(),
+                    signer.len(),
+                )
+            },
+            WrenCoreStatus::Ok as i32,
+        );
+        assert!((1..raw.len()).contains(&raw_written));
+        assert_eq!(raw[0], 2);
+        assert!(raw[raw_written..].iter().all(|byte| *byte == 0));
+        assert_eq!(signer, TEST_PRIVATE_KEY_ADDRESS);
+        assert!(hash.iter().any(|byte| *byte != 0));
+
+        let mut rejected = [0xaa; EIP1559_REPLACEMENT_ANALYSIS_LENGTH];
+        // SAFETY: The output is valid and disjoint. An invalid kind must zero it before return.
+        assert_eq!(
+            unsafe {
+                wren_eip1559_replacement_analyze(
+                    parent_signed.as_ptr(),
+                    parent_signed.len(),
+                    replacement.as_ptr(),
+                    replacement.len(),
+                    admission.as_ptr(),
+                    admission.len(),
+                    9,
+                    candidates.as_ptr(),
+                    candidates.len(),
+                    rejected.as_mut_ptr(),
+                    rejected.len(),
+                )
+            },
+            WrenCoreStatus::Eip1559ReplacementInvalidKind as i32,
+        );
+        assert!(rejected.iter().all(|byte| *byte == 0));
     }
 
     #[test]
@@ -4854,6 +5923,129 @@ mod tests {
         );
         assert!(plaintext.iter().all(|byte| *byte == 0));
         assert_eq!(recovered, TEST_PRIVATE_KEY);
+    }
+
+    #[test]
+    fn web3_keystore_import_returns_canonical_plaintext_and_clears_both_inputs() {
+        let mut keystore = WEB3_KEYSTORE_OFFICIAL.to_vec();
+        let mut password = b"testpassword".to_vec();
+        let mut plaintext = [0xaa; VAULT_PLAINTEXT_LENGTH];
+        let mut address = [0xaa; EVM_ADDRESS_LENGTH];
+        // SAFETY: The test owns four valid, writable, pairwise-disjoint buffers.
+        assert_eq!(
+            unsafe {
+                wren_vault_import_web3_keystore_v3(
+                    keystore.as_mut_ptr(),
+                    keystore.len(),
+                    password.as_mut_ptr(),
+                    password.len(),
+                    plaintext.as_mut_ptr(),
+                    plaintext.len(),
+                    address.as_mut_ptr(),
+                    address.len(),
+                )
+            },
+            WrenCoreStatus::Ok as i32
+        );
+        assert!(keystore.iter().all(|byte| *byte == 0));
+        assert!(password.iter().all(|byte| *byte == 0));
+        assert_eq!(
+            address,
+            hex_bytes("008aeeda4d805471df9b2a5b0f38a0c3bcba786b").as_slice()
+        );
+        let secret = VaultSecret::decode_after_decryption(&plaintext).unwrap();
+        assert_eq!(secret.kind(), wren_core::VaultSecretKind::PrivateKey);
+        assert_eq!(
+            secret
+                .expose_private_key_for_native_recovery()
+                .unwrap()
+                .as_ref(),
+            hex_bytes("7a28b5ba57c53603b0b07b56bba752f7784bf506fa95edc395f5cf6c7514fe9d")
+                .as_slice()
+        );
+    }
+
+    #[test]
+    fn web3_keystore_failures_clear_inputs_and_all_valid_outputs() {
+        let cases = [
+            (
+                WEB3_KEYSTORE_OFFICIAL.to_vec(),
+                b"wrong-password".to_vec(),
+                WrenCoreStatus::Web3KeystoreAuthenticationFailed,
+            ),
+            (
+                WEB3_KEYSTORE_OFFICIAL
+                    .windows(b"pbkdf2".len())
+                    .position(|window| window == b"pbkdf2")
+                    .map(|position| {
+                        let mut unsupported = WEB3_KEYSTORE_OFFICIAL.to_vec();
+                        unsupported.splice(position..position + 6, b"scrypt".iter().copied());
+                        unsupported
+                    })
+                    .unwrap(),
+                b"testpassword".to_vec(),
+                WrenCoreStatus::Web3KeystoreUnsupported,
+            ),
+            (
+                b"{}".to_vec(),
+                b"testpassword".to_vec(),
+                WrenCoreStatus::Web3KeystoreMalformed,
+            ),
+            (
+                vec![b' '; MAX_WEB3_KEYSTORE_LENGTH + 1],
+                b"testpassword".to_vec(),
+                WrenCoreStatus::Web3KeystoreResourceLimit,
+            ),
+        ];
+
+        for (mut keystore, mut password, expected) in cases {
+            let mut plaintext = [0xaa; VAULT_PLAINTEXT_LENGTH];
+            let mut address = [0xaa; EVM_ADDRESS_LENGTH];
+            // SAFETY: Each iteration owns four valid, writable, pairwise-disjoint buffers.
+            let status = unsafe {
+                wren_vault_import_web3_keystore_v3(
+                    keystore.as_mut_ptr(),
+                    keystore.len(),
+                    password.as_mut_ptr(),
+                    password.len(),
+                    plaintext.as_mut_ptr(),
+                    plaintext.len(),
+                    address.as_mut_ptr(),
+                    address.len(),
+                )
+            };
+            assert_eq!(status, expected as i32);
+            assert!(keystore.iter().all(|byte| *byte == 0));
+            assert!(password.iter().all(|byte| *byte == 0));
+            assert!(plaintext.iter().all(|byte| *byte == 0));
+            assert!(address.iter().all(|byte| *byte == 0));
+        }
+    }
+
+    #[test]
+    fn web3_keystore_rejects_overlap_and_still_wipes_inputs_and_outputs() {
+        let mut shared = WEB3_KEYSTORE_OFFICIAL.to_vec();
+        let mut password = b"testpassword".to_vec();
+        let mut address = [0xaa; EVM_ADDRESS_LENGTH];
+        let shared_pointer = shared.as_mut_ptr();
+        // SAFETY: Every range is allocated and writable, but the keystore deliberately overlaps
+        // the plaintext output. The ABI must reject it before forming aliased Rust references.
+        let status = unsafe {
+            wren_vault_import_web3_keystore_v3(
+                shared_pointer,
+                shared.len(),
+                password.as_mut_ptr(),
+                password.len(),
+                shared_pointer,
+                VAULT_PLAINTEXT_LENGTH,
+                address.as_mut_ptr(),
+                address.len(),
+            )
+        };
+        assert_eq!(status, WrenCoreStatus::InvalidArgument as i32);
+        assert!(shared.iter().all(|byte| *byte == 0));
+        assert!(password.iter().all(|byte| *byte == 0));
+        assert!(address.iter().all(|byte| *byte == 0));
     }
 
     #[test]

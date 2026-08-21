@@ -86,7 +86,7 @@ enum IOSVaultPersonalSignOperationResult {
 }
 
 enum IOSVaultNativeTransferOperationResult {
-  case signed(Data)
+  case signed(raw: Data, hash: Data)
   case expired
   case reviewRequired
   case accountMismatch
@@ -111,6 +111,17 @@ enum IOSVaultContractCallOperationResult {
 
 enum IOSVaultEip7702RevocationOperationResult {
   case signed(raw: Data, hash: Data, signer: Data, authorization: Data)
+  case expired
+  case reviewRequired
+  case accountMismatch
+  case failed(IOSNativeCoreFailure)
+}
+
+/// Dedicated same-nonce type-2 replacement evidence. It deliberately has no
+/// submit/broadcast field or coordinator authority beyond signing the exact
+/// Rust-derived replacement digest.
+enum IOSVaultEip1559ReplacementOperationResult {
+  case signed(raw: Data, hash: Data, signer: Data)
   case expired
   case reviewRequired
   case accountMismatch
@@ -208,10 +219,27 @@ final class IOSVaultCoordinator: @unchecked Sendable {
     }
   }
 
+  /** Imported plaintext is committed only if the exact reconciliation epoch remains current after auth. */
+  func createImportedKeystore(
+    plaintext: IOSNativeSecret,
+    authenticationReason: String,
+    finalValidation: @escaping () -> Bool
+  ) -> IOSVaultCreateResult {
+    plaintext.consume { secret in
+      create(
+        policy: .userPresence,
+        plaintext: secret,
+        authenticationReason: authenticationReason,
+        finalValidation: finalValidation
+      )
+    }
+  }
+
   private func create(
     policy: IOSVaultAccessPolicy,
     plaintext: UnsafeMutableRawBufferPointer,
-    authenticationReason: String
+    authenticationReason: String,
+    finalValidation: (() -> Bool)? = nil
   ) -> IOSVaultCreateResult {
     guard let token = beginCreating() else {
       wipe(plaintext)
@@ -242,6 +270,9 @@ final class IOSVaultCoordinator: @unchecked Sendable {
       case .failed(let failure):
         return cleanup(vaultId: vaultId, original: .crypto(failure))
       case .encrypted(let envelope):
+        guard finalValidation?() != false else {
+          return cleanup(vaultId: vaultId, original: .cancelled)
+        }
         guard enterPersistence(token: token) else {
           return cleanup(vaultId: vaultId, original: .cancelled)
         }
@@ -401,6 +432,35 @@ final class IOSVaultCoordinator: @unchecked Sendable {
     )
   }
 
+  /// Dedicated legacy V3 digest path. Its validation closure reruns only the V3 analyzer.
+  func eip712V3Sign(
+    vaultId: String,
+    authenticationReason: String,
+    path: Data,
+    digest: Data,
+    expectedAddress: Data,
+    expiresAt: Int64,
+    finalValidation: @escaping () -> Bool
+  ) -> IOSVaultOpenResult<IOSVaultPersonalSignOperationResult> {
+    open(
+      vaultId: vaultId,
+      authenticationReason: authenticationReason,
+      operation: { plaintext in
+        self.eip712V3Sign(
+          plaintext: plaintext,
+          path: path,
+          digest: digest,
+          expectedAddress: expectedAddress,
+          expiresAt: expiresAt,
+          finalValidation: finalValidation
+        )
+      },
+      discard: { result in
+        if case .signed(let signature) = result { signature.close() }
+      }
+    )
+  }
+
   /// Re-derives the exact signer, reruns Rust analysis over the retained
   /// unsigned envelope, signs only the Rust digest, and lets Rust attach and
   /// recover the signature inside one freshly authenticated plaintext scope.
@@ -442,11 +502,13 @@ final class IOSVaultCoordinator: @unchecked Sendable {
         )
       },
       discard: { result in
-        if case .signed(var raw) = result {
+        if case .signed(var raw, var hash) = result {
           // Public transaction evidence in value-semantic Data: best-effort
           // overwrite only, not a deterministic wipe guarantee.
           raw.resetBytes(in: 0..<raw.count)
           raw.removeAll(keepingCapacity: false)
+          hash.resetBytes(in: 0..<hash.count)
+          hash.removeAll(keepingCapacity: false)
         }
       }
     )
@@ -569,6 +631,46 @@ final class IOSVaultCoordinator: @unchecked Sendable {
     )
   }
 
+  /// Re-runs the dedicated parent/replacement analyzer in the fresh
+  /// authenticated plaintext scope, signs only its replacement digest, then
+  /// lets the same core pair finalizer enforce the native review commitment.
+  /// This method does not broadcast or return any submission authority.
+  func eip1559ReplacementSign(
+    vaultId: String,
+    authenticationReason: String,
+    path: Data,
+    request: IOSEip1559ReplacementRequest,
+    reviewedAnalysis: IOSEip1559ReplacementAnalysis,
+    preOpenValidation: @escaping () -> Bool,
+    willAuthenticate: @escaping () -> Void,
+    didAuthenticate: @escaping () -> Void,
+    finalValidation: @escaping () -> Bool
+  ) -> IOSVaultOpenResult<IOSVaultEip1559ReplacementOperationResult> {
+    open(
+      vaultId: vaultId,
+      authenticationReason: authenticationReason,
+      preOpenResult: {
+        guard IOSEip1559ReplacementRequestParser.currentTimeMs < request.evidenceExpiresAtMs,
+          preOpenValidation() else { return .reviewRequired }
+        return nil
+      },
+      willAuthenticate: willAuthenticate,
+      didAuthenticate: didAuthenticate,
+      operation: { plaintext in
+        self.eip1559ReplacementSign(
+          plaintext: plaintext, path: path, request: request,
+          reviewedAnalysis: reviewedAnalysis, finalValidation: finalValidation
+        )
+      },
+      discard: { result in
+        if case .signed(var raw, var hash, var signer) = result {
+          raw.resetBytes(in: 0..<raw.count); hash.resetBytes(in: 0..<hash.count)
+          signer.resetBytes(in: 0..<signer.count)
+        }
+      }
+    )
+  }
+
   private func eip7702RevocationSign(
     plaintext: UnsafeMutableRawBufferPointer,
     path: Data,
@@ -616,6 +718,62 @@ final class IOSVaultCoordinator: @unchecked Sendable {
       finalized.authorization == request.signerBytes else { return .accountMismatch }
     return .signed(raw: finalized.raw, hash: finalized.hash,
       signer: finalized.signer, authorization: finalized.authorization)
+  }
+
+  private func eip1559ReplacementSign(
+    plaintext: UnsafeMutableRawBufferPointer,
+    path: Data,
+    request: IOSEip1559ReplacementRequest,
+    reviewedAnalysis: IOSEip1559ReplacementAnalysis,
+    finalValidation: () -> Bool
+  ) -> IOSVaultEip1559ReplacementOperationResult {
+    guard IOSEip1559ReplacementRequestParser.currentTimeMs < request.evidenceExpiresAtMs else { return .expired }
+    var derivedAddress: Data
+    switch deriveFromDuplicate(plaintext: plaintext, path: path) {
+    case .failed(let failure): return .failed(failure)
+    case .ready(let address): derivedAddress = address
+    }
+    defer { derivedAddress.resetBytes(in: 0..<derivedAddress.count) }
+    guard derivedAddress == request.admission.signer else { return .accountMismatch }
+
+    guard let fresh = IOSEip1559ReplacementCoreBridge.analyze(request),
+      fresh == reviewedAnalysis,
+      fresh.parentSigner == request.admission.signer,
+      fresh.chainId == request.admission.chainId,
+      IOSEip1559ReplacementRequestParser.currentTimeMs < request.evidenceExpiresAtMs,
+      finalValidation()
+    else { return .reviewRequired }
+    var rerun = fresh
+    defer { rerun.clearBuffers() }
+
+    let signature: IOSNativeSecret
+    switch path.withUnsafeBytes({ pathBytes in
+      rerun.replacementDigest.withUnsafeBytes { digestBytes in
+        IOSVaultSecretOperations.signEvmDigestNative(
+          plaintext: plaintext, path: pathBytes, digest: digestBytes
+        )
+      }
+    }) {
+    case .failed(let failure): return .failed(failure)
+    case .ready(let value): signature = value
+    }
+    defer { signature.close() }
+
+    guard IOSEip1559ReplacementRequestParser.currentTimeMs < request.evidenceExpiresAtMs,
+      finalValidation(),
+      var finalized = IOSEip1559ReplacementCoreBridge.finalize(
+        request: request, analysis: rerun, signature: signature
+      )
+    else { return .reviewRequired }
+    defer { finalized.clearBuffers() }
+    guard finalized.signer == request.admission.signer, finalized.signer == derivedAddress,
+      IOSEip1559ReplacementRequestParser.currentTimeMs < request.evidenceExpiresAtMs,
+      finalValidation()
+    else { return .accountMismatch }
+    let raw = finalized.raw; let hash = finalized.hash; let signer = finalized.signer
+    finalized.raw.removeAll(keepingCapacity: false); finalized.hash.removeAll(keepingCapacity: false)
+    finalized.signer.removeAll(keepingCapacity: false)
+    return .signed(raw: raw, hash: hash, signer: signer)
   }
 
   func exportMnemonic(
@@ -838,6 +996,18 @@ final class IOSVaultCoordinator: @unchecked Sendable {
       case .persisting, .deleting, .reconciling, .idle:
         return nil
       }
+    }
+    token?.invalidateAuthentication()
+  }
+
+  /// Narrow cancellation used only after an exact replacement-flow identity
+  /// match. Unlike `lock`, it cannot cancel a create operation or any later
+  /// vault activity; it only invalidates the currently authenticated opening.
+  func cancelCurrentOpening() {
+    let token: IOSVaultOperationToken? = withLock {
+      guard case .opening(let current) = state else { return nil }
+      current.markCancelled()
+      return current
     }
     token?.invalidateAuthentication()
   }
@@ -1131,6 +1301,68 @@ final class IOSVaultCoordinator: @unchecked Sendable {
     return .signed(signature)
   }
 
+  private func eip712V3Sign(
+    plaintext: UnsafeMutableRawBufferPointer,
+    path: Data,
+    digest: Data,
+    expectedAddress: Data,
+    expiresAt: Int64,
+    finalValidation: () -> Bool
+  ) -> IOSVaultPersonalSignOperationResult {
+    guard Self.nowSeconds < expiresAt, digest.count == 32 else { return .expired }
+
+    var derivedAddress: Data
+    switch deriveFromDuplicate(plaintext: plaintext, path: path) {
+    case .failed(let failure): return .failed(failure)
+    case .ready(let address): derivedAddress = address
+    }
+    defer { derivedAddress.resetBytes(in: 0..<derivedAddress.count) }
+    guard derivedAddress == expectedAddress else { return .accountMismatch }
+
+    // This is intentionally inside the authenticated decrypted-plaintext
+    // scope. It re-runs Rust over the exact retained bytes, not a JS digest.
+    guard Self.nowSeconds < expiresAt else { return .expired }
+    guard finalValidation() else { return .reviewRequired }
+    // The native analyzer may take measurable time for a bounded 32 KiB
+    // payload. Do not let expiry cross during its final exact-byte rerun.
+    guard Self.nowSeconds < expiresAt else { return .expired }
+    // A lifecycle/capture notification can be deferred while authentication is
+    // active. Recheck the controller-owned security boundary adjacent to the
+    // consuming primitive, not only before analysis.
+    guard finalValidation() else { return .reviewRequired }
+    guard Self.nowSeconds < expiresAt else { return .expired }
+
+    let signature: IOSNativeSecret
+    switch path.withUnsafeBytes({ pathBytes in
+      digest.withUnsafeBytes { digestBytes in
+        IOSVaultSecretOperations.signEvmDigestNative(
+          plaintext: plaintext, path: pathBytes, digest: digestBytes
+        )
+      }
+    }) {
+    case .failed(let failure): return .failed(failure)
+    case .ready(let value): signature = value
+    }
+
+    var recoveredAddress: Data
+    switch digest.withUnsafeBytes({ digestBytes in
+      signature.withUnsafeBytes { signatureBytes in
+        IOSVaultSecretOperations.recoverEvmAddress(digest: digestBytes, signature: signatureBytes)
+      }
+    }) {
+    case .failed(let failure):
+      signature.close()
+      return .failed(failure)
+    case .ready(let value): recoveredAddress = value
+    }
+    defer { recoveredAddress.resetBytes(in: 0..<recoveredAddress.count) }
+    guard recoveredAddress == expectedAddress else {
+      signature.close()
+      return .accountMismatch
+    }
+    return .signed(signature)
+  }
+
   private func nativeTransferSign(
     plaintext: UnsafeMutableRawBufferPointer,
     path: Data,
@@ -1188,8 +1420,10 @@ final class IOSVaultCoordinator: @unchecked Sendable {
     guard finalValidation() else { return .reviewRequired }
 
     let raw = finalized.rawTransaction
+    let hash = finalized.transactionHash
     finalized.rawTransaction.removeAll(keepingCapacity: false)
-    return .signed(raw)
+    finalized.transactionHash.removeAll(keepingCapacity: false)
+    return .signed(raw: raw, hash: hash)
   }
 
   private func erc20TransferSign(

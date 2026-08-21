@@ -160,6 +160,12 @@ final class IOSAdmittedVaultSnapshotTests: XCTestCase {
     managed[0]["admittedSigners"] = []
     mismatchedManagedSigner["managedVaults"] = managed
     XCTAssertNil(IOSAdmittedVaultSnapshot.parse(mismatchedManagedSigner))
+    var omittedOccupiedSigner = snapshot([signer])
+    omittedOccupiedSigner["occupiedAddresses"] = []
+    XCTAssertNil(IOSAdmittedVaultSnapshot.parse(omittedOccupiedSigner))
+    var noncanonicalOccupied = snapshot([signer])
+    noncanonicalOccupied["occupiedAddresses"] = [address(suffix: "22"), address(suffix: "11")]
+    XCTAssertNil(IOSAdmittedVaultSnapshot.parse(noncanonicalOccupied))
     XCTAssertNil(IOSAdmittedVaultSnapshot.parse(snapshot([
       seedRecord(addressSuffix: "11", path: "m/44'/60'/0'/0/100"),
     ])))
@@ -205,6 +211,19 @@ final class IOSAdmittedVaultSnapshotTests: XCTestCase {
     )
   }
 
+  func testImportKeystoreRequestIsPublicOnlyAndExact() throws {
+    let parsed = try IOSSecretFlowRequest(record: ["kind": "importKeystore"])
+    guard case .importKeystore = parsed else {
+      return XCTFail("expected keystore import request")
+    }
+    XCTAssertThrowsError(
+      try IOSSecretFlowRequest(record: ["kind": "importKeystore", "url": "file:///secret"])
+    )
+    XCTAssertThrowsError(
+      try IOSSecretFlowRequest(record: ["kind": "importKeystore", "password": "secret"])
+    )
+  }
+
   private func snapshot(
     _ records: [[String: Any]],
     preserved: [String]? = nil,
@@ -226,6 +245,7 @@ final class IOSAdmittedVaultSnapshotTests: XCTestCase {
       "selectedSigner": selectedValue,
       "preservedVaultIds": preserved ?? Array(Set(records.compactMap { $0["vaultId"] as? String })).sorted(),
       "deletingVaultIds": deleting,
+      "occupiedAddresses": Array(Set(records.compactMap { $0["address"] as? String })).sorted(),
       "selectedChainAuthority": [
         "chainId": "eip155:1",
         "configFingerprint": "0x" + String(repeating: "1", count: 64),
