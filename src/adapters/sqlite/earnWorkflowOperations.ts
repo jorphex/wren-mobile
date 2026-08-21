@@ -2,9 +2,10 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { Transaction as EthersTransaction } from "ethers";
 
 import {
-  EARN_WORKFLOW_CHAIN_ID,
   EARN_WORKFLOW_POLICY_VERSION,
   deriveEarnWorkflowStep,
+  isEarnWorkflowChainId,
+  type EarnWorkflowChainId,
   type EarnWorkflowProfile,
   type EarnWorkflowRequest,
 } from "../../domain/earnWorkflow";
@@ -42,6 +43,7 @@ export interface EarnWorkflowRecord {
   readonly workflowId: `earnwf:${string}`;
   readonly accountId: string;
   readonly accountAddress: string;
+  readonly chainId: EarnWorkflowChainId;
   readonly request: Readonly<EarnWorkflowRequest>;
   readonly configFingerprint: `0x${string}`;
   readonly state: EarnWorkflowDurableState;
@@ -93,6 +95,7 @@ interface WorkflowRow {
   readonly workflow_id: unknown;
   readonly account_id: unknown;
   readonly account_address: unknown;
+  readonly chain_id: unknown;
   readonly vault_id: unknown;
   readonly variant_id: unknown;
   readonly action: unknown;
@@ -190,6 +193,7 @@ function recordFrom(row: WorkflowRow): EarnWorkflowRecord {
     row.account_id.length < 1 ||
     typeof row.account_address !== "string" ||
     !/^0x[0-9a-fA-F]{40}$/.test(row.account_address) ||
+    !isEarnWorkflowChainId(row.chain_id) ||
     !["active", "completed", "failed", "cancelled", "uncertain"].includes(
       String(row.state),
     )
@@ -199,7 +203,8 @@ function recordFrom(row: WorkflowRow): EarnWorkflowRecord {
   // Persisted input must still resolve through the fixed catalog; SQLite text
   // fields are not a second authority for a target/calldata.
   try {
-    deriveEarnWorkflowStep(request, row.account_address, "action");
+    const step = deriveEarnWorkflowStep(request, row.account_address, "action");
+    if (step.chainId !== row.chain_id) invalid("workflow chain");
   } catch {
     invalid("workflow policy");
   }
@@ -210,6 +215,7 @@ function recordFrom(row: WorkflowRow): EarnWorkflowRecord {
     workflowId: workflowId(row.workflow_id),
     accountId: row.account_id,
     accountAddress: row.account_address,
+    chainId: row.chain_id,
     request,
     configFingerprint: fingerprint(row.config_fingerprint, "configuration"),
     state: row.state as EarnWorkflowDurableState,
@@ -327,7 +333,7 @@ function stepFrom(row: StepRow): EarnWorkflowStepRecord {
 
 async function workflows(database: SQLiteDatabase) {
   const rows = await database.getAllAsync<WorkflowRow>(
-    `SELECT workflow_id, account_id, account_address, vault_id, variant_id, action, stage,
+    `SELECT workflow_id, account_id, account_address, chain_id, vault_id, variant_id, action, stage,
             amount_base_units, config_fingerprint, state, created_at, updated_at
      FROM earn_workflows ORDER BY created_at ASC, workflow_id ASC LIMIT ${MAX_WORKFLOWS + 1}`,
   );
@@ -512,11 +518,12 @@ export async function admitEarnWorkflowInTransaction(
     invalid("workflow capacity");
   await database.runAsync(
     `INSERT INTO earn_workflows (workflow_id, account_id, account_address, chain_id, vault_id, variant_id, action, stage, amount_base_units, policy_version, config_fingerprint, state, created_at, updated_at)
-       VALUES ($workflowId, $accountId, $accountAddress, 'eip155:1', $vaultId, $variantId, $action, $stage, $amount, ${EARN_WORKFLOW_POLICY_VERSION}, $configFingerprint, 'active', $createdAt, $createdAt)`,
+       VALUES ($workflowId, $accountId, $accountAddress, $chainId, $vaultId, $variantId, $action, $stage, $amount, ${EARN_WORKFLOW_POLICY_VERSION}, $configFingerprint, 'active', $createdAt, $createdAt)`,
     {
       $workflowId: id,
       $accountId: input.accountId,
       $accountAddress: input.accountAddress,
+      $chainId: step.chainId,
       $vaultId: step.vaultId,
       $variantId: step.variantId,
       $action: step.action,
@@ -619,7 +626,7 @@ export async function attachEarnWorkflowStepInTransaction(
   if (
     outbox.profile !== EARN_WORKFLOW_TRANSACTION_PROFILE ||
     outbox.state !== "reviewing" ||
-    outbox.chainId !== EARN_WORKFLOW_CHAIN_ID ||
+    outbox.chainId !== workflow.chainId ||
     outbox.signerAddress !== workflow.accountAddress ||
     outbox.configFingerprint !== workflow.configFingerprint ||
     outbox.preflightFingerprint !== preflight
@@ -638,6 +645,7 @@ export async function attachEarnWorkflowStepInTransaction(
     invalid("fixed step");
   }
   if (
+    fixedStep.chainId !== workflow.chainId ||
     parsedTransaction.to !== fixedStep.target ||
     parsedTransaction.value !== 0n ||
     parsedTransaction.data !== fixedStep.data
@@ -1063,11 +1071,16 @@ export async function listEarnWorkflowReconciliationCandidates(
     Readonly<{
       readonly transactionHash: `0x${string}`;
       readonly configFingerprint: `0x${string}`;
+      readonly chainId: EarnWorkflowChainId;
     }>)[] = await (async () => {
     const rows = await database.getAllAsync<
-      StepRow & { readonly hash: unknown; readonly config_fingerprint: unknown }
+      StepRow & {
+        readonly hash: unknown;
+        readonly config_fingerprint: unknown;
+        readonly chain_id: unknown;
+      }
     >(
-      `SELECT step.workflow_id, step.step_index, step.profile, step.preflight_fingerprint, step.anchor_number, step.anchor_hash, step.operation_id, step.state, step.receipt_status, step.receipt_block_number, step.receipt_block_hash, step.created_at, step.updated_at, operation.hash, workflow.config_fingerprint
+      `SELECT step.workflow_id, step.step_index, step.profile, step.preflight_fingerprint, step.anchor_number, step.anchor_hash, step.operation_id, step.state, step.receipt_status, step.receipt_block_number, step.receipt_block_hash, step.created_at, step.updated_at, operation.hash, workflow.config_fingerprint, workflow.chain_id
        FROM earn_workflow_steps AS step JOIN transaction_operations AS operation ON operation.operation_id = step.operation_id
        JOIN earn_workflows AS workflow ON workflow.workflow_id = step.workflow_id
        WHERE step.state IN ('submitted', 'uncertain') AND operation.hash IS NOT NULL ORDER BY step.workflow_id ASC, step.step_index ASC LIMIT ${MAX_WORKFLOWS}`,
@@ -1081,6 +1094,10 @@ export async function listEarnWorkflowReconciliationCandidates(
             row.config_fingerprint,
             "recovery configuration",
           ),
+          chainId: (() => {
+            if (!isEarnWorkflowChainId(row.chain_id)) invalid("recovery chain");
+            return row.chain_id;
+          })(),
         }),
       ),
     );

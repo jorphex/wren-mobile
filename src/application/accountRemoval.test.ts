@@ -199,6 +199,9 @@ function fixture(
             },
       preservedVaultIds: exists ? [vaultId] : [],
       deletingVaultIds: pending ? [vaultId] : [],
+      occupiedAddresses: accounts
+        .map((account) => account.address.toLowerCase())
+        .sort(),
       selectedChainAuthority: {
         chainId: "eip155:1" as const,
         configFingerprint: `0x${"12".repeat(32)}` as const,

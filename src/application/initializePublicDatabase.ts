@@ -1,7 +1,8 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
-import { recoverRestoredTransactionOperations } from "../adapters/sqlite/transactionOperations";
+import { recoverRestoredTransactionReplacementAttempts } from "../adapters/sqlite/transactionReplacement";
+import { recoverEarnWorkflowStartupState } from "./earnWorkflowRecovery";
 
 type Clock = () => number;
 
@@ -15,5 +16,6 @@ export async function initializePublicDatabase(
   now: Clock = Date.now,
 ): Promise<void> {
   await migratePublicDatabase(database);
-  await recoverRestoredTransactionOperations(database, now);
+  await recoverEarnWorkflowStartupState({ database, nowMs: now });
+  await recoverRestoredTransactionReplacementAttempts(database, now);
 }

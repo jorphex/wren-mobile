@@ -158,3 +158,47 @@ test("Earn approval descriptor follows the exact token whose allowance changes",
     { label: "Reset allowance", symbol: "ysyBOLD", role: "companion" },
   );
 });
+
+test("Earn redeem descriptors label share parameters without changing asset withdrawals", () => {
+  const directRedeem = createEarnWorkflowReviewDescriptor(
+    {
+      vaultId: "base-yvusdc-h",
+      variantId: "direct",
+      action: "withdraw",
+      stage: "redeem",
+      amountBaseUnits: "7",
+    },
+    "action",
+    OWNER,
+  );
+  assert.deepEqual(
+    { symbol: directRedeem.symbol, decimals: directRedeem.decimals },
+    { symbol: "yvUSDC-H", decimals: 6 },
+  );
+
+  const lockedRedeem = createEarnWorkflowReviewDescriptor(
+    {
+      vaultId: "ethereum-yvusd",
+      variantId: "locked",
+      action: "withdraw",
+      stage: "locked-unlock-redeem",
+      amountBaseUnits: "7",
+    },
+    "action",
+    OWNER,
+  );
+  assert.equal(lockedRedeem.symbol, "Locked yvUSD");
+
+  const assetWithdrawal = createEarnWorkflowReviewDescriptor(
+    {
+      vaultId: "base-yvusdc-h",
+      variantId: "direct",
+      action: "withdraw",
+      stage: "single",
+      amountBaseUnits: "7",
+    },
+    "action",
+    OWNER,
+  );
+  assert.equal(assetWithdrawal.symbol, "USDC");
+});

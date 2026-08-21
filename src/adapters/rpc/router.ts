@@ -57,6 +57,7 @@ export type RpcFailureCode =
   | "malformed"
   | "wrong-chain"
   | "unavailable"
+  | "method-unsupported"
   | "remote-error";
 
 /** Deliberately coarse: URL and remote error text never cross this boundary. */
@@ -740,7 +741,11 @@ export class RpcRouter implements RpcPort {
         if ("error" in decoded) {
           // A valid JSON-RPC application error proves the endpoint is usable.
           this.markHealthy(state, startedAt);
-          throw new RpcAdapterError("remote-error");
+          throw new RpcAdapterError(
+            decoded.error.code === -32601
+              ? "method-unsupported"
+              : "remote-error",
+          );
         }
         this.markHealthy(state, startedAt);
         return decoded.result;
@@ -748,7 +753,10 @@ export class RpcRouter implements RpcPort {
         if (generation !== this.cancellationGeneration) {
           throw new RpcAdapterError("unavailable");
         }
-        if (error instanceof RpcAdapterError && error.code === "remote-error")
+        if (
+          error instanceof RpcAdapterError &&
+          (error.code === "remote-error" || error.code === "method-unsupported")
+        )
           throw error;
         this.markFailure(state, startedAt);
       }
@@ -800,7 +808,9 @@ export class RpcRouter implements RpcPort {
       this.assertReadSessionOpen(state);
       if ("error" in decoded) {
         this.markHealthy(state.endpoint, startedAt);
-        throw new RpcAdapterError("remote-error");
+        throw new RpcAdapterError(
+          decoded.error.code === -32601 ? "method-unsupported" : "remote-error",
+        );
       }
       this.markHealthy(state.endpoint, startedAt);
       return decoded.result;
@@ -812,6 +822,7 @@ export class RpcRouter implements RpcPort {
           : new RpcAdapterError("unavailable");
       if (
         failure.code !== "remote-error" &&
+        failure.code !== "method-unsupported" &&
         failure.code !== "configuration" &&
         failure.code !== "unavailable"
       ) {

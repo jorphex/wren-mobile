@@ -17,6 +17,10 @@ import type {
 } from "../ports/vault";
 import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
 import { notifyAccountRegistryChanged } from "./accountRegistryEvents";
+import {
+  withAccountMutationGate,
+  type AccountMutationLease,
+} from "./accountMutationGate";
 
 export type SecretAccountAdmissionResult =
   | { readonly outcome: "admitted"; readonly account: SecretAccount }
@@ -31,37 +35,47 @@ type Reconciler =
 export async function admitNativeCreatedAccount(
   database: SQLiteDatabase,
   result: NativeSecretFlowResult,
+  lease?: AccountMutationLease,
 ): Promise<SecretAccountAdmissionResult> {
-  if (result.outcome === "cancelled") {
-    return Object.freeze({ outcome: "cancelled" });
-  }
-  if (result.outcome !== "created") {
-    throw new Error("Native vault did not create an account");
-  }
+  return withAccountMutationGate(async () => {
+    if (result.outcome === "cancelled") {
+      return Object.freeze({ outcome: "cancelled" });
+    }
+    if (result.outcome !== "created") {
+      throw new Error("Native vault did not create an account");
+    }
 
-  const account = createSecretAccount({
-    type: result.accountType,
-    address: result.address,
-    vaultId: result.vaultId,
-    derivationPath: result.derivationPath,
-  });
-  await admitSecretAccount(database, account);
-  return Object.freeze({ outcome: "admitted", account });
+    const account = createSecretAccount({
+      type: result.accountType,
+      address: result.address,
+      vaultId: result.vaultId,
+      derivationPath: result.derivationPath,
+    });
+    await admitSecretAccount(database, account);
+    return Object.freeze({ outcome: "admitted", account });
+  }, lease);
 }
 
 export async function admitNativeCreatedAccountAndRefresh(
   database: SQLiteDatabase,
   result: NativeSecretFlowResult,
   coordinator: Reconciler,
+  lease?: AccountMutationLease,
 ): Promise<SecretAccountAdmissionResult> {
-  const admission = await admitNativeCreatedAccount(database, result);
-  if (admission.outcome !== "admitted") return admission;
-  try {
-    await refreshNativeAdmissions(database, coordinator);
-    return admission;
-  } finally {
-    notifyAccountRegistryChanged();
-  }
+  return withAccountMutationGate(async (activeLease) => {
+    const admission = await admitNativeCreatedAccount(
+      database,
+      result,
+      activeLease,
+    );
+    if (admission.outcome !== "admitted") return admission;
+    try {
+      await refreshNativeAdmissions(database, coordinator);
+      return admission;
+    } finally {
+      notifyAccountRegistryChanged();
+    }
+  }, lease);
 }
 
 export async function verifyNativeSeedBackupAndRefresh(
@@ -69,20 +83,23 @@ export async function verifyNativeSeedBackupAndRefresh(
   vaultId: string,
   verify: (vaultId: string) => Promise<NativeSecretFlowResult>,
   coordinator: Reconciler,
+  lease?: AccountMutationLease,
 ): Promise<{ readonly outcome: "verified" | "cancelled" }> {
-  const result = await verify(vaultId);
-  if (result.outcome === "cancelled") {
-    return Object.freeze({ outcome: "cancelled" });
-  }
-  if (result.outcome !== "completed") {
-    throw new Error("Native vault did not verify a seed backup");
-  }
+  return withAccountMutationGate(async () => {
+    const result = await verify(vaultId);
+    if (result.outcome === "cancelled") {
+      return Object.freeze({ outcome: "cancelled" });
+    }
+    if (result.outcome !== "completed") {
+      throw new Error("Native vault did not verify a seed backup");
+    }
 
-  const reconciliation = await refreshNativeAdmissions(database, coordinator);
-  if (reconciliation.pendingBackupVaultIds.includes(vaultId)) {
-    throw new Error("Native seed backup verification was not durable");
-  }
-  return Object.freeze({ outcome: "verified" });
+    const reconciliation = await refreshNativeAdmissions(database, coordinator);
+    if (reconciliation.pendingBackupVaultIds.includes(vaultId)) {
+      throw new Error("Native seed backup verification was not durable");
+    }
+    return Object.freeze({ outcome: "verified" });
+  }, lease);
 }
 
 async function refreshNativeAdmissions(
@@ -144,6 +161,18 @@ export async function readPersistedVaultReconciliationSnapshot(
             }
           : null,
       selectedChainAuthority,
+      [
+        ...accountRegistry.accounts.map((account) =>
+          account.address.toLowerCase(),
+        ),
+        ...managedVaultSnapshots.flatMap((snapshot) =>
+          snapshot.accounts.map((account) => account.address.toLowerCase()),
+        ),
+      ]
+        .sort()
+        .filter(
+          (address, index, addresses) => address !== addresses[index - 1],
+        ),
     );
     if (!sameVaultAdmissions(candidate.operationalSigners, admittedSigners)) {
       throw new Error("Persisted operational signer inventory mismatch");

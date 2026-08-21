@@ -44,6 +44,8 @@ export interface WalletCallExecutionRequest {
   readonly params: unknown;
   /** WalletConnect request expiry in Unix seconds. */
   readonly expiresAt: number;
+  /** Called after per-call preflight and immediately before native signing. */
+  readonly recheckImmediatelyBeforeNative?: () => Promise<void>;
 }
 
 /** A fresh snapshot of the exact active WalletConnect authority. */

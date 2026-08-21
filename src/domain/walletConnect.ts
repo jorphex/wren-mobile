@@ -14,6 +14,7 @@ export type WatchOnlyMilestoneMethod =
   (typeof WATCH_ONLY_MILESTONE_METHODS)[number];
 
 export const PERSONAL_SIGN_METHOD = "personal_sign" as const;
+export const EIP712_V3_METHOD = "eth_signTypedData_v3" as const;
 export const EIP712_V4_METHOD = "eth_signTypedData_v4" as const;
 /**
  * This is intentionally distinct from wallet_sendCalls. A dapp receives a
@@ -39,6 +40,7 @@ export type WalletCallSessionMethod =
 export type SupportedSessionMethod =
   | WatchOnlyMilestoneMethod
   | typeof PERSONAL_SIGN_METHOD
+  | typeof EIP712_V3_METHOD
   | typeof EIP712_V4_METHOD
   | typeof ETH_SEND_TRANSACTION_METHOD
   | typeof WALLET_SWITCH_ETHEREUM_CHAIN_METHOD
@@ -157,12 +159,14 @@ export function supportedSessionMethods(
   canWalletCalls = false,
   canSendTransaction = false,
   canManageChains = false,
+  canEip712V3 = false,
 ): readonly SupportedSessionMethod[] {
   return Object.freeze([
     ...WATCH_ONLY_MILESTONE_METHODS,
     ...(canPersonalSign && account.type !== "watch"
       ? [PERSONAL_SIGN_METHOD]
       : []),
+    ...(canEip712V3 && account.type !== "watch" ? [EIP712_V3_METHOD] : []),
     ...(canEip712V4 && account.type !== "watch" ? [EIP712_V4_METHOD] : []),
     ...(canSendTransaction && account.type !== "watch"
       ? [ETH_SEND_TRANSACTION_METHOD]

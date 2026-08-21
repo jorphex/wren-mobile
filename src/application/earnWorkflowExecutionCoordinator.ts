@@ -18,6 +18,7 @@ import type {
   EarnWorkflowRequest,
 } from "../domain/earnWorkflow";
 import type { RpcPort } from "../ports/rpc";
+import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import type { EarnWorkflowSigningFlowPort } from "../ports/vault";
 import {
   buildAdmittedEarnWorkflowSigningRequest,
@@ -138,6 +139,7 @@ export async function executeAdmittedEarnWorkflowStep(
     stepIndex: number;
     request: EarnWorkflowRequest;
     profile: EarnWorkflowProfile;
+    metadata?: EarnCatalogMetadataEvidence;
     /** Receipt-proof correlation for the separately quoted locked-exit leg. */
     lockedExitParentWorkflowId?: string;
   }>,
@@ -175,7 +177,7 @@ export async function executeAdmittedEarnWorkflowStep(
       review: {
         operationId,
         profile: EARN_WORKFLOW_TRANSACTION_PROFILE,
-        chainId: "eip155:1",
+        chainId: built.signingRequest.workflow.authority.chainId,
         configFingerprint: built.contractCall.configFingerprint,
         preflightFingerprint: built.contractCall.preflightFingerprint,
         signerId: built.contractCall.signer.id,

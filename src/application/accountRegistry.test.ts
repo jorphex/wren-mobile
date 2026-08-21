@@ -19,6 +19,10 @@ const reconciliation = Object.freeze({
   deletingVaultIds: Object.freeze([]),
   operationalSigners: Object.freeze([]),
   preservedVaultIds: Object.freeze([]),
+  occupiedAddresses: Object.freeze([
+    first.address.toLowerCase(),
+    second.address.toLowerCase(),
+  ]),
   selectedSigner: null,
   selectedChainAuthority: Object.freeze({
     chainId: "eip155:1" as const,

@@ -15,10 +15,17 @@ import {
 } from "ethers";
 
 import { migratePublicDatabase } from "./migrations";
+import { createEip1559ReplacementIntent } from "../../domain/eip1559Envelope";
+import {
+  admitTransactionReplacementLineage,
+  beginTransactionReplacementAttempt,
+  interruptTransactionReplacementAttempt,
+} from "./transactionReplacement";
 import {
   beginTransactionReview,
   beginTransactionSubmission,
   beginTransactionSubmissionInTransaction,
+  consumeTransactionReviewForFeeEdit,
   interruptTransactionReview,
   listTransactionOperations,
   markTransactionSubmissionUncertain,
@@ -171,6 +178,26 @@ function reviewInput(index: number, createdAt = index + 1) {
   };
 }
 
+function erc20ReviewInput(index: number, createdAt = index + 1) {
+  const transfer = Transaction.from({
+    type: 2,
+    chainId: 1,
+    nonce: index,
+    to: recipient,
+    value: 0n,
+    gasLimit: 50_000n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    data: `0xa9059cbb${recipient.slice(2).toLowerCase().padStart(64, "0")}${"1".padStart(64, "0")}`,
+    accessList: [],
+  }).unsignedSerialized;
+  return {
+    ...reviewInput(index, createdAt),
+    profile: "erc20-transfer-type2-v1" as const,
+    unsignedTransaction: transfer,
+  };
+}
+
 async function setup() {
   const database = new DatabaseSync(":memory:");
   const adapter = sqliteAdapter(database);
@@ -178,7 +205,147 @@ async function setup() {
   return { database, adapter };
 }
 
+function fillReviewingOperations(
+  database: DatabaseSync,
+  input: Readonly<{ readonly from: number; readonly through: number }>,
+): void {
+  database
+    .prepare(
+      `INSERT INTO transaction_operations (
+         operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+         signer_id, signer_address, unsigned_transaction, state,
+         raw_transaction, hash, created_at, updated_at
+       ) WITH RECURSIVE sequence(value) AS (
+         VALUES ($from) UNION ALL SELECT value + 1 FROM sequence WHERE value < $through
+       ) SELECT 'txop:' || printf('%032x', value), 'native-transfer-type2-v1',
+                'eip155:1', $configFingerprint, $preflightFingerprint, $signerId,
+                $signerAddress, $unsignedTransaction, 'reviewing', NULL, NULL,
+                value + 10, value + 10 FROM sequence`,
+    )
+    .run({
+      $from: input.from,
+      $through: input.through,
+      $configFingerprint: configFingerprint,
+      $preflightFingerprint: preflightFingerprint,
+      $signerId: signerId,
+      $signerAddress: signerAddress,
+      $unsignedTransaction: unsignedTransaction,
+    });
+}
+
+async function submittedSource(
+  adapter: SQLiteDatabase,
+  input: Readonly<{
+    readonly index: number;
+    readonly createdAt: number;
+    readonly nonce?: number;
+  }>,
+) {
+  const unsigned =
+    input.nonce === undefined
+      ? unsignedTransaction
+      : unsignedWith({ nonce: input.nonce });
+  const payload =
+    input.nonce === undefined
+      ? { rawTransaction, hash }
+      : signUnsigned(unsigned);
+  const reviewing = await beginTransactionReview(adapter, {
+    ...reviewInput(input.index, input.createdAt),
+    unsignedTransaction: unsigned,
+  });
+  const signed = await recordSignedTransaction(adapter, {
+    operationId: reviewing.operationId,
+    expectedUpdatedAt: reviewing.updatedAt,
+    rawTransaction: payload.rawTransaction,
+    hash: payload.hash,
+    updatedAt: reviewing.updatedAt + 1,
+  });
+  const submitting = await beginTransactionSubmission(adapter, {
+    operationId: signed.operationId,
+    expectedState: "signed",
+    expectedUpdatedAt: signed.updatedAt,
+    updatedAt: signed.updatedAt + 1,
+  });
+  return markTransactionSubmitted(adapter, {
+    operationId: submitting.operationId,
+    expectedUpdatedAt: submitting.updatedAt,
+    updatedAt: submitting.updatedAt + 1,
+  });
+}
+
 describe("SQLite transaction operation outbox", () => {
+  test("atomically retires an unchanged fee-edit source and admits its successor", async () => {
+    const { adapter } = await setup();
+    const source = await beginTransactionReview(adapter, reviewInput(1, 10));
+    const successor = reviewInput(2, 12);
+    const consumed = await consumeTransactionReviewForFeeEdit(adapter, {
+      source,
+      sourceUpdatedAt: 11,
+      successor,
+    });
+    assert.equal(consumed.source.state, "interrupted");
+    assert.equal(consumed.source.updatedAt, 11);
+    assert.equal(consumed.successor.state, "reviewing");
+    assert.equal(consumed.successor.operationId, successor.operationId);
+
+    const stale = await beginTransactionReview(adapter, reviewInput(3, 20));
+    await assert.rejects(() =>
+      consumeTransactionReviewForFeeEdit(adapter, {
+        source: { ...stale, updatedAt: stale.updatedAt + 1 },
+        sourceUpdatedAt: stale.updatedAt + 2,
+        successor: reviewInput(4, 23),
+      }),
+    );
+    assert.equal(
+      (await readTransactionOperation(adapter, stale.operationId))?.state,
+      "reviewing",
+    );
+
+    const rollback = await beginTransactionReview(adapter, reviewInput(5, 30));
+    await assert.rejects(() =>
+      consumeTransactionReviewForFeeEdit(adapter, {
+        source: rollback,
+        sourceUpdatedAt: 31,
+        successor: { ...reviewInput(6, 32), updatedAt: 0 },
+      }),
+    );
+    assert.equal(
+      (await readTransactionOperation(adapter, rollback.operationId))?.state,
+      "reviewing",
+    );
+
+    const contractSource = await beginTransactionReview(adapter, {
+      ...reviewInput(7, 40),
+      profile: "single-contract-call-type2-v1",
+    });
+    const contractSuccessor = await consumeTransactionReviewForFeeEdit(
+      adapter,
+      {
+        source: contractSource,
+        sourceUpdatedAt: 41,
+        successor: {
+          ...reviewInput(8, 42),
+          profile: "single-contract-call-type2-v1",
+        },
+      },
+    );
+    assert.equal(
+      contractSuccessor.successor.profile,
+      "single-contract-call-type2-v1",
+    );
+
+    const erc20Source = await beginTransactionReview(
+      adapter,
+      erc20ReviewInput(9, 50),
+    );
+    const erc20Successor = await consumeTransactionReviewForFeeEdit(adapter, {
+      source: erc20Source,
+      sourceUpdatedAt: 51,
+      successor: erc20ReviewInput(10, 52),
+    });
+    assert.equal(erc20Successor.successor.profile, "erc20-transfer-type2-v1");
+  });
+
   test("reads a validated operation inside a caller-owned transaction", async () => {
     const { database, adapter } = await setup();
     const expected = await beginTransactionReview(adapter, reviewInput(31));
@@ -282,6 +449,52 @@ describe("SQLite transaction operation outbox", () => {
     assert.equal(signed.profile, "single-contract-call-type2-v1");
     assert.equal(Transaction.from(signed.rawTransaction!).data, "0x1234");
     assert.equal(Transaction.from(signed.rawTransaction!).value, 0n);
+    database.close();
+  });
+
+  test("admits Base and Katana only for the fixed Earn outbox profile", async () => {
+    const { database, adapter } = await setup();
+    const contractUnsigned = unsignedWith({
+      chainId: 8453,
+      value: 0n,
+      data: "0x1234",
+    });
+    const baseEarn = await beginTransactionReview(adapter, {
+      ...reviewInput(290, 100),
+      profile: "earn-workflow-contract-call-type2-v1",
+      chainId: "eip155:8453",
+      unsignedTransaction: contractUnsigned,
+    });
+    assert.equal(baseEarn.chainId, "eip155:8453");
+
+    const katanaEarn = await beginTransactionReview(adapter, {
+      ...reviewInput(291, 101),
+      profile: "earn-workflow-contract-call-type2-v1",
+      chainId: "eip155:747474",
+      unsignedTransaction: unsignedWith({
+        chainId: 747474,
+        value: 0n,
+        data: "0x1234",
+      }),
+    });
+    assert.equal(katanaEarn.chainId, "eip155:747474");
+
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(292, 102),
+        profile: "single-contract-call-type2-v1",
+        chainId: "eip155:8453",
+        unsignedTransaction: contractUnsigned,
+      }),
+    );
+    await assert.rejects(() =>
+      beginTransactionReview(adapter, {
+        ...reviewInput(293, 103),
+        profile: "native-transfer-type2-v1",
+        chainId: "eip155:747474",
+        unsignedTransaction: unsignedWith({ chainId: 747474 }),
+      }),
+    );
     database.close();
   });
 
@@ -1110,4 +1323,206 @@ describe("SQLite transaction operation outbox", () => {
     );
     database.close();
   });
+
+  test("shared retention skips an immutable Sweep-associated terminal outbox row", async () => {
+    const { database, adapter } = await setup();
+    const sweep = await beginTransactionReview(adapter, reviewInput(30, 1));
+    await interruptTransactionReview(adapter, {
+      operationId: sweep.operationId,
+      expectedUpdatedAt: 1,
+      updatedAt: 2,
+    });
+    const ordinary = await beginTransactionReview(adapter, reviewInput(31, 2));
+    await interruptTransactionReview(adapter, {
+      operationId: ordinary.operationId,
+      expectedUpdatedAt: 2,
+      updatedAt: 3,
+    });
+    const sweepId = `sweep:${"d".repeat(32)}`;
+    database
+      .prepare(
+        `INSERT INTO sweep_operations VALUES (
+          ?, ?, 'eip155:1', ?, 1, ?, 'retention-evidence', ?, 1, 2, 10_000
+        )`,
+      )
+      .run(
+        sweepId,
+        signerAddress,
+        signerAddress,
+        `0x${"d".repeat(64)}`,
+        configFingerprint,
+      );
+    database
+      .prepare(
+        `INSERT INTO sweep_operation_calls VALUES (?, 0, ?, ?, NULL, NULL, NULL, NULL, 1, 2)`,
+      )
+      .run(sweepId, `0x${"e".repeat(64)}`, sweep.operationId);
+    fillReviewingOperations(database, { from: 100, through: 997 });
+    assert.equal((await listTransactionOperations(adapter)).length, 900);
+
+    await beginTransactionReview(adapter, reviewInput(50_000, 2_000));
+
+    const retained = await listTransactionOperations(adapter);
+    assert.equal(retained.length, 900);
+    assert.equal(
+      retained.some((operation) => operation.operationId === sweep.operationId),
+      true,
+    );
+    assert.equal(
+      retained.some(
+        (operation) => operation.operationId === ordinary.operationId,
+      ),
+      false,
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT transaction_operation_id FROM sweep_operation_calls WHERE sweep_id = ?",
+        )
+        .get(sweepId)?.transaction_operation_id,
+      sweep.operationId,
+    );
+    database.close();
+  });
+
+  for (const kind of ["zero-attempt", "terminal-attempt"] as const) {
+    test(`retention releases a ${kind} replacement lineage before pruning its source`, async () => {
+      const { database, adapter } = await setup();
+      const source = await submittedSource(adapter, {
+        index: kind === "zero-attempt" ? 40 : 41,
+        createdAt: 1,
+      });
+      const lineage = await admitTransactionReplacementLineage(adapter, {
+        originalOperationId: source.operationId,
+        createdAt: 10,
+      });
+      const newerSource = await submittedSource(adapter, {
+        index: kind === "zero-attempt" ? 42 : 43,
+        createdAt: 20,
+        nonce: 8,
+      });
+      const newerLineage = await admitTransactionReplacementLineage(adapter, {
+        originalOperationId: newerSource.operationId,
+        createdAt: 30,
+      });
+      const activeSource = await submittedSource(adapter, {
+        index: kind === "zero-attempt" ? 44 : 45,
+        createdAt: 40,
+        nonce: 9,
+      });
+      const activeLineage = await admitTransactionReplacementLineage(adapter, {
+        originalOperationId: activeSource.operationId,
+        createdAt: 50,
+      });
+      const activeIntent = createEip1559ReplacementIntent({
+        kind: "speed-up",
+        originalHash: activeLineage.originalHash as never,
+        original: activeLineage.original,
+        signer: activeLineage.signerAddress,
+        configFingerprint: activeLineage.configFingerprint as never,
+        observedAtMs: 50,
+        expiresAtMs: 1_000,
+        originalReceipt: null,
+        latestNonce: 9n,
+        replacementLifecycle: "available",
+        liveSameNonce: [activeLineage.original],
+        market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
+      });
+      const activeAttempt = await beginTransactionReplacementAttempt(adapter, {
+        attemptId: `txra:${"e".repeat(32)}`,
+        lineageId: activeLineage.lineageId,
+        intent: activeIntent,
+        candidateUnsignedTransactions: [
+          activeLineage.original.unsignedSerialized,
+        ],
+        createdAt: 51,
+        updatedAt: 51,
+      });
+      if (kind === "terminal-attempt") {
+        const intent = createEip1559ReplacementIntent({
+          kind: "speed-up",
+          originalHash: lineage.originalHash as never,
+          original: lineage.original,
+          signer: lineage.signerAddress,
+          configFingerprint: lineage.configFingerprint as never,
+          observedAtMs: 10,
+          expiresAtMs: 1_000,
+          originalReceipt: null,
+          latestNonce: 7n,
+          replacementLifecycle: "available",
+          liveSameNonce: [lineage.original],
+          market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
+        });
+        const attempt = await beginTransactionReplacementAttempt(adapter, {
+          attemptId: `txra:${"f".repeat(32)}`,
+          lineageId: lineage.lineageId,
+          intent,
+          candidateUnsignedTransactions: [lineage.original.unsignedSerialized],
+          createdAt: 11,
+          updatedAt: 11,
+        });
+        await interruptTransactionReplacementAttempt(adapter, {
+          attemptId: attempt.attemptId,
+          expectedUpdatedAt: attempt.updatedAt,
+          updatedAt: 12,
+        });
+      }
+      fillReviewingOperations(database, { from: 100, through: 996 });
+      assert.equal((await listTransactionOperations(adapter)).length, 900);
+
+      await beginTransactionReview(adapter, reviewInput(50_000, 2_000));
+
+      assert.equal(
+        (await listTransactionOperations(adapter)).some(
+          (operation) => operation.operationId === source.operationId,
+        ),
+        false,
+      );
+      assert.equal(
+        database
+          .prepare(
+            "SELECT count(*) AS count FROM transaction_replacement_lineages WHERE lineage_id = ?",
+          )
+          .get(lineage.lineageId)?.count,
+        0,
+      );
+      assert.equal(
+        database
+          .prepare(
+            "SELECT count(*) AS count FROM transaction_replacement_attempts WHERE lineage_id = ?",
+          )
+          .get(lineage.lineageId)?.count,
+        0,
+      );
+      assert.equal(
+        (await listTransactionOperations(adapter)).some(
+          (operation) => operation.operationId === newerSource.operationId,
+        ),
+        true,
+      );
+      assert.equal(
+        database
+          .prepare(
+            "SELECT count(*) AS count FROM transaction_replacement_lineages WHERE lineage_id = ?",
+          )
+          .get(newerLineage.lineageId)?.count,
+        1,
+      );
+      assert.equal(
+        (await listTransactionOperations(adapter)).some(
+          (operation) => operation.operationId === activeSource.operationId,
+        ),
+        true,
+      );
+      assert.equal(
+        database
+          .prepare(
+            "SELECT state FROM transaction_replacement_attempts WHERE attempt_id = ?",
+          )
+          .get(activeAttempt.attemptId)?.state,
+        "reviewing",
+      );
+      database.close();
+    });
+  }
 });

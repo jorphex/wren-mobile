@@ -1,6 +1,14 @@
 import WrenVaultModule from "../../../modules/wren-vault";
+import type {
+  WrenVaultContractCallSigningRequest,
+  WrenVaultEip1559FeeEditPreparation,
+  WrenVaultErc20TransferSigningRequest,
+  WrenVaultNativeTransferSigningRequest,
+} from "../../../modules/wren-vault";
 
 import type { SecretAccount } from "../../domain/account";
+import type { TransactionReplacementNativeReviewPort } from "../../application/transactionReplacement";
+import type { SweepRuntimeNativeReviewPort } from "../../application/sweepRuntime.native";
 import {
   type ContractCallSigningRequest,
   verifyContractCallSigningResult,
@@ -17,8 +25,13 @@ import {
   type EarnWorkflowSigningRequest,
   verifyEarnWorkflowNativeResult,
 } from "../../domain/earnWorkflowSigning";
-import type { Eip712Review } from "../../domain/eip712";
+import {
+  MAX_EIP712_IDENTITY_LENGTH,
+  type Eip712Review,
+} from "../../domain/eip712";
+import type { Eip712V3CompatibilityReview } from "../../domain/eip712V3Compatibility";
 import type { PersonalSignReview } from "../../domain/personalSign";
+import type { Eip1559FeeEditPreparation } from "../../domain/eip1559FeeEdit";
 import {
   assertWalletCallSessionId,
   verifyWalletCallBundleReviewResult,
@@ -56,11 +69,80 @@ import {
 } from "./secretFlow";
 import {
   decodeEip712V4SignResult,
+  decodeEip712V3SignResult,
   decodePersonalSignResult,
   normalizeEip712V4SignRequest,
+  normalizeEip712V3SignRequest,
   normalizePersonalSignRequest,
 } from "./signingFlow";
 import { validateFoundationStatus } from "./status";
+import {
+  assertSweepCallSigningResult,
+  normalizeSweepCallSigningRequest,
+} from "./sweep";
+
+let activeSweepOperationId: `txop:${string}` | null = null;
+const EIP712_REQUEST_IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
+
+function nativeFeeEdit(
+  value: Eip1559FeeEditPreparation,
+): WrenVaultEip1559FeeEditPreparation {
+  const transaction = (input: Eip1559FeeEditPreparation["original"]) => ({
+    ...input,
+    nonce: input.nonce.toString(),
+    value: input.value.toString(),
+    gasLimit: input.gasLimit.toString(),
+    maxFeePerGas: input.maxFeePerGas.toString(),
+    maxPriorityFeePerGas: input.maxPriorityFeePerGas.toString(),
+  });
+  return {
+    ...value,
+    original: transaction(value.original),
+    edited: transaction(value.edited),
+    fees: {
+      ...value.fees,
+      maxBaseFeePerGas: value.fees.maxBaseFeePerGas.toString(),
+      maxPriorityFeePerGas: value.fees.maxPriorityFeePerGas.toString(),
+      maxFeePerGas: value.fees.maxFeePerGas.toString(),
+    },
+  };
+}
+
+function nativeTransferRequest(
+  request: NativeTransferSigningRequest,
+): WrenVaultNativeTransferSigningRequest {
+  const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
+  return {
+    ...request,
+    reviewEvidence: feeEdit
+      ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
+      : reviewEvidence,
+  };
+}
+
+function nativeContractCallRequest(
+  request: ContractCallSigningRequest,
+): WrenVaultContractCallSigningRequest {
+  const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
+  return {
+    ...request,
+    reviewEvidence: feeEdit
+      ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
+      : reviewEvidence,
+  };
+}
+
+function nativeErc20TransferRequest(
+  request: Erc20TransferSigningRequest,
+): WrenVaultErc20TransferSigningRequest {
+  const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
+  return {
+    ...request,
+    reviewEvidence: feeEdit
+      ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
+      : reviewEvidence,
+  };
+}
 
 export const nativeVault: VaultPort &
   NativeSecretFlowPort &
@@ -71,6 +153,8 @@ export const nativeVault: VaultPort &
   Erc20TransferSigningFlowPort &
   Eip7702RevocationSigningFlowPort &
   EarnWorkflowSigningFlowPort &
+  TransactionReplacementNativeReviewPort &
+  SweepRuntimeNativeReviewPort &
   WalletCallNativeFlowPort = Object.freeze({
   async getStatus() {
     return validateFoundationStatus(await WrenVaultModule.getStatusAsync());
@@ -117,6 +201,12 @@ export const nativeVault: VaultPort &
       await WrenVaultModule.presentSecretFlowAsync({
         kind: "importPrivateKey",
       }),
+    );
+  },
+  async importKeystore() {
+    return decodeCreatedSecretFlowResult(
+      "private-key",
+      await WrenVaultModule.presentSecretFlowAsync({ kind: "importKeystore" }),
     );
   },
   async recoverInterrupted(vaultId: string) {
@@ -199,23 +289,69 @@ export const nativeVault: VaultPort &
       await WrenVaultModule.presentSigningFlowAsync(request),
     );
   },
+  async eip712V3(account: SecretAccount, review: Eip712V3CompatibilityReview) {
+    const request = normalizeEip712V3SignRequest(
+      account,
+      review,
+      Math.floor(Date.now() / 1_000),
+    );
+    return decodeEip712V3SignResult(
+      request,
+      await WrenVaultModule.presentEip712V3SigningFlowAsync(request),
+    );
+  },
+  async cancelEip712V3(identity: string) {
+    if (
+      typeof identity !== "string" ||
+      identity.length === 0 ||
+      identity.length > MAX_EIP712_IDENTITY_LENGTH ||
+      !EIP712_REQUEST_IDENTITY.test(identity)
+    ) {
+      throw new Error("Invalid EIP-712 V3 identity");
+    }
+    await WrenVaultModule.cancelEip712V3SigningFlowAsync(identity);
+  },
   async nativeTransfer(request: NativeTransferSigningRequest) {
     return verifyNativeTransferSigningResult(
       request,
-      await WrenVaultModule.presentNativeTransferSigningFlowAsync(request),
+      await WrenVaultModule.presentNativeTransferSigningFlowAsync(
+        nativeTransferRequest(request),
+      ),
     );
+  },
+  async cancelNativeTransfer(operationId: string) {
+    if (!/^txop:[0-9a-f]{32}$/u.test(operationId)) {
+      throw new Error("Invalid native-transfer operation id");
+    }
+    await WrenVaultModule.cancelNativeTransferSigningFlowAsync(operationId);
   },
   async contractCall(request: ContractCallSigningRequest) {
     return verifyContractCallSigningResult(
       request,
-      await WrenVaultModule.presentContractCallSigningFlowAsync(request),
+      await WrenVaultModule.presentContractCallSigningFlowAsync(
+        nativeContractCallRequest(request),
+      ),
     );
+  },
+  async cancelContractCall(operationId: string) {
+    if (!/^txop:[0-9a-f]{32}$/u.test(operationId)) {
+      throw new Error("Invalid contract-call operation id");
+    }
+    await WrenVaultModule.cancelContractCallSigningFlowAsync(operationId);
   },
   async erc20Transfer(request: Erc20TransferSigningRequest) {
     return verifyErc20TransferSigningResult(
       request,
-      await WrenVaultModule.presentErc20TransferSigningFlowAsync(request),
+      await WrenVaultModule.presentErc20TransferSigningFlowAsync(
+        nativeErc20TransferRequest(request),
+      ),
     );
+  },
+  async cancelErc20Transfer(operationId: string) {
+    if (!/^txop:[0-9a-f]{32}$/u.test(operationId)) {
+      throw new Error("Invalid ERC-20 operation id");
+    }
+    await WrenVaultModule.cancelErc20TransferSigningFlowAsync(operationId);
   },
   async eip7702Revocation(request: Eip7702RevocationSigningRequest) {
     return verifyEip7702RevocationSigningResult(
@@ -223,10 +359,121 @@ export const nativeVault: VaultPort &
       await WrenVaultModule.presentEip7702RevocationSigningFlowAsync(request),
     );
   },
+  async reviewReplacement(
+    input: Parameters<
+      TransactionReplacementNativeReviewPort["reviewReplacement"]
+    >[0],
+  ) {
+    // Keep this a dedicated bridge mapping. Android recomputes every cryptographic and
+    // relationship fact from the raw type-2 bytes; this adapter never forwards a generic digest
+    // or a caller-selected review commitment.
+    return WrenVaultModule.presentEip1559ReplacementSigningFlowAsync({
+      kind: "eip1559Replacement",
+      phase: "eip1559-replacement-signing-request",
+      profile: "eip1559-replacement-type2-v1",
+      confirmable: false,
+      operationId: input.attemptId,
+      replacementKind: input.replacementKind,
+      signer: input.signer,
+      chain: {
+        id: input.chain.id as `eip155:${string}`,
+        name: input.chain.name,
+        testnet: input.chain.testnet,
+      },
+      parent: {
+        signedSerialized: input.originalRawTransaction as `0x02${string}`,
+        hash: input.originalHash as `0x${string}`,
+      },
+      replacement: {
+        unsignedSerialized:
+          input.replacementUnsignedTransaction as `0x02${string}`,
+      },
+      candidates: input.candidateUnsignedTransactions.map((candidate) => ({
+        unsignedSerialized: candidate.unsignedSerialized as `0x02${string}`,
+      })),
+      configFingerprint: input.configFingerprint as `0x${string}`,
+      intentFingerprint: input.intentFingerprint as `0x${string}`,
+      observedAtMs: input.observedAtMs,
+      evidenceExpiresAtMs: input.evidenceExpiresAtMs,
+    });
+  },
+  async cancelReplacement(attemptId: string): Promise<void> {
+    if (!/^txra:[0-9a-f]{32}$/.test(attemptId)) {
+      throw new Error("Invalid replacement operation id");
+    }
+    // This is a narrow native-review interruption, not a vault lock. Native
+    // compares the ID against its single active replacement controller.
+    await WrenVaultModule.cancelEip1559ReplacementSigningFlowAsync(attemptId);
+  },
+  async getSweepCapability() {
+    const status = validateFoundationStatus(
+      await WrenVaultModule.getStatusAsync(),
+    );
+    if (
+      status.qualificationBuild !== true ||
+      status.canSignSweepCall !== true
+    ) {
+      throw new Error("Native Sweep review is unavailable");
+    }
+    return Object.freeze({
+      qualificationBuild: true as const,
+      canReviewSweep: true as const,
+    });
+  },
+  async reviewAndSign(
+    input: Parameters<SweepRuntimeNativeReviewPort["reviewAndSign"]>[0],
+  ) {
+    if (activeSweepOperationId !== null) {
+      throw new Error("A native Sweep review is already active");
+    }
+    const request = normalizeSweepCallSigningRequest(input);
+    activeSweepOperationId = request.operationId;
+    try {
+      return assertSweepCallSigningResult(
+        await WrenVaultModule.presentSweepCallSigningFlowAsync(request),
+      );
+    } finally {
+      if (activeSweepOperationId === request.operationId) {
+        activeSweepOperationId = null;
+      }
+    }
+  },
+  cancelSweepReview(
+    operationId: Parameters<
+      SweepRuntimeNativeReviewPort["cancelSweepReview"]
+    >[0],
+  ) {
+    // Runtime-wide cancellation intentionally has no broader native authority.
+    // A prepared operation id is required to target the single active review.
+    if (operationId === null || operationId !== activeSweepOperationId) return;
+    void WrenVaultModule.cancelSweepCallSigningFlowAsync(operationId).catch(
+      () => undefined,
+    );
+  },
+  clearSweepContinuation(continuationSessionId: string) {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+        continuationSessionId,
+      )
+    ) {
+      return;
+    }
+    // Registry-only, idempotent cleanup for a process-local Sweep session.
+    // It cannot lock the vault or affect another native review.
+    void WrenVaultModule.clearSweepContinuationAsync(
+      continuationSessionId,
+    ).catch(() => undefined);
+  },
   async earnWorkflow(request: EarnWorkflowSigningRequest) {
     const raw = await WrenVaultModule.earnWorkflow(request);
     verifyEarnWorkflowNativeResult(request, raw);
     return raw;
+  },
+  async cancelEarnWorkflow(operationId: string) {
+    if (!/^txop:[0-9a-f]{32}$/u.test(operationId)) {
+      throw new Error("Invalid Earn operation id");
+    }
+    await WrenVaultModule.cancelEarnWorkflowSigningFlowAsync(operationId);
   },
   async reviewWalletCallBundle(request: WalletCallBundleReviewRequest) {
     return verifyWalletCallBundleReviewResult(

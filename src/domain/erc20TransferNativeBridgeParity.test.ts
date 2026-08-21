@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type {
   WrenVaultErc20TransferSigningRequest,
   WrenVaultErc20TransferSigningResult,
+  WrenVaultEip1559FeeEditPreparation,
 } from "../../modules/wren-vault/src/WrenVault.types";
 import type {
   Erc20TransferSigningAuthorization,
@@ -22,14 +23,23 @@ type Equal<Left, Right> =
     : false;
 type Assert<Condition extends true> = Condition;
 
+type ExpectedWireRequest = Omit<
+  Erc20TransferSigningRequest,
+  "reviewEvidence"
+> & {
+  readonly reviewEvidence: Omit<
+    Erc20TransferSigningRequest["reviewEvidence"],
+    "feeEdit"
+  > & { readonly feeEdit?: WrenVaultEip1559FeeEditPreparation };
+};
 type RequestParity = Assert<
-  Equal<WrenVaultErc20TransferSigningRequest, Erc20TransferSigningRequest>
+  Equal<WrenVaultErc20TransferSigningRequest, ExpectedWireRequest>
 >;
 type ResultParity = Assert<
   Equal<WrenVaultErc20TransferSigningResult, Erc20TransferSigningAuthorization>
 >;
 
-test("native ERC-20 bridge types remain identical to the execution verifier contract", () => {
+test("native ERC-20 bridge preserves the verifier contract with bigint-free fee proof", () => {
   const requestParity: RequestParity = true;
   const resultParity: ResultParity = true;
   assert.equal(requestParity, true);

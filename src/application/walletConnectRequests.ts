@@ -1,11 +1,17 @@
 import type { Account, SecretAccount } from "../domain/account";
+import { keccak256 } from "ethers";
 import { createEip712Review, type Eip712Review } from "../domain/eip712";
+import {
+  createEip712V3CompatibilityReview,
+  type Eip712V3CompatibilityReview,
+} from "../domain/eip712V3Compatibility";
 import {
   createPersonalSignReview,
   type PersonalSignReview,
 } from "../domain/personalSign";
 import {
   admitSessionRequest,
+  EIP712_V3_METHOD,
   EIP712_V4_METHOD,
   PERSONAL_SIGN_METHOD,
   type IncomingSessionRequest,
@@ -13,6 +19,7 @@ import {
   type SupportedSessionMethod,
 } from "../domain/walletConnect";
 import type {
+  NativeEip712V3SignResult,
   NativeEip712V4SignResult,
   NativePersonalSignResult,
   NativeSigningResult,
@@ -38,6 +45,10 @@ export interface WalletConnectRequestDependencies {
     account: SecretAccount,
     review: Eip712Review,
   ) => Promise<NativeEip712V4SignResult>;
+  readonly eip712V3?: (
+    account: SecretAccount,
+    review: Eip712V3CompatibilityReview,
+  ) => Promise<NativeEip712V3SignResult>;
 }
 
 export type WalletConnectRequestResolution =
@@ -71,17 +82,38 @@ export async function resolveWalletConnectRequest(
   try {
     const initial = admitLiveRequest(request, dependencies);
     if (initial.admitted.method !== PERSONAL_SIGN_METHOD) {
-      if (initial.admitted.method === EIP712_V4_METHOD) {
+      if (
+        initial.admitted.method === EIP712_V3_METHOD ||
+        initial.admitted.method === EIP712_V4_METHOD
+      ) {
         if (initial.runtime.account.type === "watch") return UNAUTHORIZED;
-
+        const reviewInput = {
+          identity: initial.admitted.identity,
+          chainId: initial.admitted.chainId,
+          selectedAddress: initial.admitted.account,
+          params: initial.admitted.params,
+          requester: initial.runtime.requester,
+          expiresAt: initial.admitted.expiresAt,
+        } as const;
+        if (initial.admitted.method === EIP712_V3_METHOD) {
+          const signer = dependencies.eip712V3;
+          if (!signer) return UNAUTHORIZED;
+          const review = createEip712V3CompatibilityReview(
+            reviewInput,
+            dependencies.nowSeconds(),
+          );
+          return await resolveSigningRequest(
+            request,
+            dependencies,
+            initial.runtime.account,
+            review,
+            signer,
+            validEip712V3Result,
+          );
+        }
         const review = createEip712Review(
           {
-            identity: initial.admitted.identity,
-            chainId: initial.admitted.chainId,
-            selectedAddress: initial.admitted.account,
-            params: initial.admitted.params,
-            requester: initial.runtime.requester,
-            expiresAt: initial.admitted.expiresAt,
+            ...reviewInput,
           },
           dependencies.nowSeconds(),
         );
@@ -130,15 +162,14 @@ export async function resolveWalletConnectRequest(
 
 async function resolveSigningRequest<
   Review extends { readonly identity: string },
+  Result extends NativeSigningResult,
 >(
   request: IncomingSessionRequest,
   dependencies: WalletConnectRequestDependencies,
   expectedSigner: SecretAccount,
   review: Review,
-  sign: (
-    account: SecretAccount,
-    review: Review,
-  ) => Promise<NativeSigningResult>,
+  sign: (account: SecretAccount, review: Review) => Promise<Result>,
+  validateSignedResult?: (result: Result, review: Review) => boolean,
 ): Promise<WalletConnectRequestResolution> {
   const beforeReview = admitLiveRequest(request, dependencies);
   if (
@@ -159,8 +190,24 @@ async function resolveSigningRequest<
     return UNAUTHORIZED;
   }
   if (result.outcome !== "signed") return REJECTED;
+  if (validateSignedResult && !validateSignedResult(result, review)) {
+    return UNAUTHORIZED;
+  }
 
   return Object.freeze({ outcome: "result", value: result.signature });
+}
+
+function validEip712V3Result(
+  result: NativeEip712V3SignResult,
+  review: Eip712V3CompatibilityReview,
+) {
+  return (
+    result.outcome === "signed" &&
+    /^0x[0-9a-f]{130}$/u.test(result.signature) &&
+    /^0x[0-9a-f]{64}$/u.test(result.digest) &&
+    result.inputCommitment === keccak256(review.typedDataHex) &&
+    result.signer === review.address
+  );
 }
 
 function admitLiveRequest(

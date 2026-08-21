@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { keccak256 } from "ethers";
 
 import { createSecretAccount } from "../../domain/account";
 import {
@@ -8,6 +9,7 @@ import {
   type WalletConnectTransactionHandler,
   type WalletConnectWalletCallHandler,
 } from "./client";
+import type { WalletConnectSafeGuardrailRuntime } from "../../application/walletConnectSafeGuardrailRuntime";
 import {
   WalletConnectRequestJournal,
   type AsyncStringKeyValueStore,
@@ -20,6 +22,18 @@ const account = createSecretAccount({
   address: "0x000000000000000000000000000000000000dEaD",
   vaultId: "0123456789abcdef0123456789abcdef",
   derivationPath: "m/44'/60'/0'/0/0",
+});
+const eip712V3Payload = JSON.stringify({
+  types: {
+    EIP712Domain: [
+      { name: "name", type: "string" },
+      { name: "chainId", type: "uint256" },
+    ],
+    Message: [{ name: "contents", type: "string" }],
+  },
+  primaryType: "Message",
+  domain: { name: "V3 transport sentinel", chainId: 1 },
+  message: { contents: "never persist this raw payload" },
 });
 
 type Handler = (event: never) => void;
@@ -39,6 +53,10 @@ class MemoryStore implements AsyncStringKeyValueStore {
 
   async removeItem(key: string) {
     this.values.delete(key);
+  }
+
+  serializedValues() {
+    return [...this.values.values()].join("\n");
   }
 }
 
@@ -144,14 +162,22 @@ function createTransport(
   journal = new WalletConnectRequestJournal({ storage: new MemoryStore() }),
   revocations = new WalletConnectRevocationStore(new MemoryStore()),
   revokedTopics: readonly string[] = [],
+  qualificationBuild = false,
 ) {
   const Constructor = WalletConnectTransport as unknown as new (
     client: FakeWalletKitClient,
     journal: WalletConnectRequestJournal,
     revocations: WalletConnectRevocationStore,
     revokedTopics: readonly string[],
+    qualificationBuild: boolean,
   ) => WalletConnectTransport;
-  return new Constructor(client, journal, revocations, revokedTopics);
+  return new Constructor(
+    client,
+    journal,
+    revocations,
+    revokedTopics,
+    qualificationBuild,
+  );
 }
 
 function personalSignEvent(id = 7) {
@@ -184,6 +210,21 @@ function eip712V4Event(payload: string, id = 70) {
   };
 }
 
+function eip712V3Event(payload: string, id = 69) {
+  return {
+    topic,
+    id,
+    params: {
+      chainId: "eip155:1",
+      request: {
+        method: "eth_signTypedData_v3",
+        params: [account.address, payload],
+        expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+      },
+    },
+  };
+}
+
 function walletCallEvent(method: string, id = 71, params: unknown = []) {
   return {
     topic,
@@ -197,6 +238,145 @@ function walletCallEvent(method: string, id = 71, params: unknown = []) {
       },
     },
   };
+}
+
+function watchAssetEvent(id = 72) {
+  return {
+    topic,
+    id,
+    params: {
+      chainId: "eip155:1",
+      request: {
+        method: "wallet_watchAsset",
+        params: {
+          type: "ERC20",
+          options: {
+            address: "0x0000000000000000000000000000000000000002",
+          },
+        },
+        expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+      },
+    },
+  };
+}
+
+function safetyRuntime(
+  events: string[],
+  options: {
+    readonly failDelete?: boolean;
+    readonly warnGuardrail?: boolean;
+    readonly driftGuardrail?: boolean;
+    readonly preNativeDrift?: boolean;
+    readonly blockNativeGuardrail?: boolean;
+    readonly requireAllUnverifiable?: boolean;
+  } = {},
+): WalletConnectSafeGuardrailRuntime {
+  const fingerprint = `0x${"2".repeat(64)}`;
+  const guardrail = (
+    phase: string,
+    input: {
+      readonly acknowledgedFingerprint?: unknown;
+      readonly intent?: unknown;
+    },
+  ) => {
+    events.push(`guardrail:${phase}`);
+    if (options.requireAllUnverifiable) {
+      assert.deepEqual(input.intent, {
+        targets: [],
+        nativeValue: "0",
+        tokenAmounts: [],
+        spenders: [],
+        unverifiable: ["targets", "native-value", "token-amounts", "spenders"],
+      });
+    }
+    if (options.blockNativeGuardrail && phase === "native") {
+      throw new Error("policy changed during preflight");
+    }
+    const expectedFingerprint =
+      options.driftGuardrail && phase !== "request"
+        ? `0x${"4".repeat(64)}`
+        : options.preNativeDrift && phase === "native"
+          ? `0x${"5".repeat(64)}`
+          : fingerprint;
+    if (
+      (options.warnGuardrail ||
+        options.driftGuardrail ||
+        options.preNativeDrift) &&
+      input.acknowledgedFingerprint !== expectedFingerprint
+    ) {
+      return {
+        state: "warning-required" as const,
+        phase,
+        review: { fingerprint: expectedFingerprint },
+      };
+    }
+    return { state: "admitted" as const };
+  };
+  return {
+    advertisedSafeMethods: [
+      "wallet_addEthereumChain",
+      "wallet_watchAsset",
+      "wallet_getAssets",
+      "wallet_getPermissions",
+      "wallet_requestPermissions",
+    ],
+    async resolveSafeMethod(context: { readonly expiresAt: number }) {
+      return {
+        state: "review-required" as const,
+        review: {
+          reviewId: "wc-safe-review:0123456789abcdef0123456789abcdef",
+          fingerprint: `0x${"1".repeat(64)}`,
+          expiresAt: context.expiresAt,
+          kind: "watch-asset" as const,
+          request: {
+            method: "wallet_watchAsset" as const,
+            type: "ERC20" as const,
+            address: "0x0000000000000000000000000000000000000002",
+          },
+          persistence: "user-approval-required" as const,
+        },
+      };
+    },
+    async approveSafeMethod() {
+      events.push("approve");
+      return true;
+    },
+    async rejectSafeMethod() {
+      events.push("reject");
+      return true;
+    },
+    presentSafeMethodReview() {
+      events.push("present");
+    },
+    checkGuardrail: async (
+      input: Parameters<WalletConnectSafeGuardrailRuntime["checkGuardrail"]>[0],
+    ) => guardrail("request", input),
+    recheckGuardrailAfterQueuedChange: async (
+      input: Parameters<
+        WalletConnectSafeGuardrailRuntime["recheckGuardrailAfterQueuedChange"]
+      >[0],
+    ) => guardrail("queued", input),
+    recheckGuardrailImmediatelyBeforeNative: async (
+      input: Parameters<
+        WalletConnectSafeGuardrailRuntime["recheckGuardrailImmediatelyBeforeNative"]
+      >[0],
+    ) => guardrail("native", input),
+    presentGuardrailWarning: () => {
+      events.push("guardrail:present");
+    },
+    async cancelForTopics() {
+      events.push("cancel");
+      return { sessionScopes: [], safeCancelled: 0, guardrailCancelled: 0 };
+    },
+    async deleteForTopics() {
+      events.push("delete");
+      if (options.failDelete) throw new Error("delete failed");
+      return [];
+    },
+    async cancelAll() {
+      return { safeCancelled: 0 };
+    },
+  } as unknown as WalletConnectSafeGuardrailRuntime;
 }
 
 const walletCallMethods = [
@@ -230,6 +410,32 @@ function signingHandler(): WalletConnectSigningHandler {
       outcome: "rejected",
       identity: review.identity,
     }),
+    cancel: async () => undefined,
+  };
+}
+
+function eip712V3SigningHandler(
+  options: {
+    readonly sign?: WalletConnectSigningHandler["eip712V3"];
+    readonly cancel?: (identity: string) => Promise<void>;
+  } = {},
+): WalletConnectSigningHandler {
+  return {
+    personalSign: async (_account, review) => ({
+      outcome: "rejected",
+      identity: review.identity,
+    }),
+    eip712V3:
+      options.sign ??
+      (async (_account, review) => ({
+        outcome: "signed" as const,
+        identity: review.identity,
+        inputCommitment: keccak256(review.typedDataHex) as `0x${string}`,
+        digest: `0x${"34".repeat(32)}` as const,
+        signature: `0x${"12".repeat(65)}` as const,
+        signer: review.address,
+      })),
+    cancelEip712V3: options.cancel ?? (async () => undefined),
     cancel: async () => undefined,
   };
 }
@@ -708,6 +914,219 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(response.result, `0x${"a".repeat(64)}`);
   });
 
+  test("rechecks a warning acknowledgement at request, queued, and pre-native boundaries", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transport = createTransport(client);
+    const events: string[] = [];
+    const warnings: { reviewId: string; fingerprint: string }[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "guardrail-warning") {
+        warnings.push({
+          reviewId: event.reviewId,
+          fingerprint: event.fingerprint,
+        });
+      }
+    });
+    let calls = 0;
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: () => true,
+      async executeSendTransaction(request) {
+        await request.recheckImmediatelyBeforeNative?.();
+        calls += 1;
+        return {
+          outcome: "submitted" as const,
+          transactionHash: `0x${"b".repeat(64)}`,
+        };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      transactions,
+      undefined,
+      undefined,
+      safetyRuntime(events, { warnGuardrail: true }),
+    );
+    client.emit("session_request", {
+      topic,
+      id: 76,
+      params: {
+        chainId: "eip155:1",
+        request: {
+          method: "eth_sendTransaction",
+          params: [{ to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB" }],
+          expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+        },
+      },
+    });
+    await waitFor(() => warnings.length === 1);
+    const warning = warnings[0];
+    assert.ok(warning);
+    assert.equal(
+      transport.approveGuardrailWarning(
+        warning.reviewId,
+        `0x${"3".repeat(64)}`,
+      ),
+      false,
+    );
+    assert.equal(
+      transport.approveGuardrailWarning(warning.reviewId, warning.fingerprint),
+      true,
+    );
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(calls, 1);
+    assert.deepEqual(events, [
+      "guardrail:request",
+      "guardrail:present",
+      "guardrail:request",
+      "guardrail:queued",
+      "guardrail:native",
+    ]);
+  });
+
+  test("requires a fresh warning acknowledgement when queued guardrail evidence drifts", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transport = createTransport(client);
+    const events: string[] = [];
+    const warnings: { reviewId: string; fingerprint: string }[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "guardrail-warning") {
+        warnings.push({
+          reviewId: event.reviewId,
+          fingerprint: event.fingerprint,
+        });
+      }
+    });
+    let nativeCalls = 0;
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: () => true,
+      async executeSendTransaction(request) {
+        await request.recheckImmediatelyBeforeNative?.();
+        nativeCalls += 1;
+        return {
+          outcome: "submitted" as const,
+          transactionHash: `0x${"e".repeat(64)}`,
+        };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      transactions,
+      undefined,
+      undefined,
+      safetyRuntime(events, { driftGuardrail: true }),
+    );
+    client.emit("session_request", {
+      topic,
+      id: 77,
+      params: {
+        chainId: "eip155:1",
+        request: {
+          method: "eth_sendTransaction",
+          params: [{ to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB" }],
+          expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+        },
+      },
+    });
+    await waitFor(() => warnings.length === 1);
+    const requestWarning = warnings[0];
+    assert.ok(requestWarning);
+    assert.equal(
+      transport.approveGuardrailWarning(
+        requestWarning.reviewId,
+        requestWarning.fingerprint,
+      ),
+      true,
+    );
+    await waitFor(() => warnings.length === 2);
+    assert.equal(nativeCalls, 0);
+    const queuedWarning = warnings[1];
+    assert.ok(queuedWarning);
+    assert.notEqual(queuedWarning.fingerprint, requestWarning.fingerprint);
+    assert.equal(
+      transport.approveGuardrailWarning(
+        queuedWarning.reviewId,
+        queuedWarning.fingerprint,
+      ),
+      true,
+    );
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(nativeCalls, 1);
+    assert.deepEqual(events, [
+      "guardrail:request",
+      "guardrail:present",
+      "guardrail:request",
+      "guardrail:queued",
+      "guardrail:present",
+      "guardrail:queued",
+      "guardrail:native",
+    ]);
+  });
+
+  test("a guardrail change during preflight fences the native signer with 4100", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transport = createTransport(client);
+    const events: string[] = [];
+    let nativeCalls = 0;
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: () => true,
+      async executeSendTransaction(request) {
+        events.push("preflight");
+        await request.recheckImmediatelyBeforeNative?.();
+        nativeCalls += 1;
+        return {
+          outcome: "submitted" as const,
+          transactionHash: `0x${"d".repeat(64)}`,
+        };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      transactions,
+      undefined,
+      undefined,
+      safetyRuntime(events, { blockNativeGuardrail: true }),
+    );
+    client.emit("session_request", {
+      topic,
+      id: 78,
+      params: {
+        chainId: "eip155:1",
+        request: {
+          method: "eth_sendTransaction",
+          params: [{ to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB" }],
+          expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+        },
+      },
+    });
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(nativeCalls, 0);
+    assert.deepEqual(events, [
+      "guardrail:request",
+      "guardrail:queued",
+      "preflight",
+      "guardrail:native",
+    ]);
+    const response = client.responses[0]?.response as {
+      error?: { readonly code?: unknown };
+    };
+    assert.equal(response.error?.code, 4100);
+  });
+
   test("keeps a mixed-chain session and rejects wallet calls on ineligible chains", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.methods.push(...walletCallMethods);
@@ -1003,6 +1422,40 @@ describe("WalletConnect transport settlement", () => {
     await waitFor(() => rejectedClient.responses.length === 2);
     assert.equal(
       await rejectedStorage.getItem("wren.walletconnect.request-journal.v1"),
+      null,
+    );
+
+    const v3Storage = new MemoryStore();
+    const v3Client = new FakeWalletKitClient();
+    v3Client.session.namespaces.eip155.methods.push("eth_signTypedData_v3");
+    const v3 = createTransport(
+      v3Client,
+      new WalletConnectRequestJournal({ storage: v3Storage }),
+      undefined,
+      [],
+      true,
+    );
+    let v3Calls = 0;
+    v3.setAccount(
+      account,
+      eip712V3SigningHandler({
+        sign: async (_selected, review) => {
+          v3Calls += 1;
+          return { outcome: "rejected", identity: review.identity };
+        },
+      }),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime([]),
+    );
+    v3Client.emit("session_request", eip712V3Event("😀".repeat(8_193), 96));
+    await waitFor(() => v3Client.responses.length === 1);
+    assert.equal(v3Calls, 0);
+    assert.equal(
+      await v3Storage.getItem("wren.walletconnect.request-journal.v1"),
       null,
     );
   });
@@ -1570,6 +2023,340 @@ describe("WalletConnect transport settlement", () => {
     assert.deepEqual(client.disconnects, [topic]);
   });
 
+  test("advertises and settles V3 only in a qualification build with complete native handlers", async () => {
+    const ordinaryClient = new FakeWalletKitClient();
+    ordinaryClient.session.namespaces.eip155.methods.push(
+      "eth_signTypedData_v3",
+    );
+    const ordinary = createTransport(ordinaryClient);
+    ordinary.setAccount(
+      account,
+      eip712V3SigningHandler(),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime([]),
+    );
+    await waitFor(() => ordinaryClient.disconnects.length === 1);
+    assert.equal(ordinary.sessionCount(), 0);
+
+    const incompleteClient = new FakeWalletKitClient();
+    incompleteClient.session.namespaces.eip155.methods.push(
+      "eth_signTypedData_v3",
+    );
+    const incomplete = createTransport(
+      incompleteClient,
+      undefined,
+      undefined,
+      [],
+      true,
+    );
+    const incompleteHandler = eip712V3SigningHandler();
+    delete incompleteHandler.cancelEip712V3;
+    incomplete.setAccount(
+      account,
+      incompleteHandler,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime([]),
+    );
+    await waitFor(() => incompleteClient.disconnects.length === 1);
+    assert.equal(incomplete.sessionCount(), 0);
+
+    const noPolicyClient = new FakeWalletKitClient();
+    noPolicyClient.session.namespaces.eip155.methods.push(
+      "eth_signTypedData_v3",
+    );
+    const noPolicy = createTransport(
+      noPolicyClient,
+      undefined,
+      undefined,
+      [],
+      true,
+    );
+    noPolicy.setAccount(account, eip712V3SigningHandler());
+    await waitFor(() => noPolicyClient.disconnects.length === 1);
+    assert.equal(noPolicy.sessionCount(), 0);
+
+    const storage = new MemoryStore();
+    const qualifiedClient = new FakeWalletKitClient();
+    qualifiedClient.session.namespaces.eip155.methods.push(
+      "eth_signTypedData_v3",
+    );
+    let signCalls = 0;
+    const qualified = createTransport(
+      qualifiedClient,
+      new WalletConnectRequestJournal({ storage }),
+      undefined,
+      [],
+      true,
+    );
+    qualified.setAccount(
+      account,
+      eip712V3SigningHandler({
+        sign: async (_selected, review) => {
+          signCalls += 1;
+          assert.equal(
+            review.typedDataHex,
+            `0x${Buffer.from(eip712V3Payload, "utf8").toString("hex")}`,
+          );
+          assert.deepEqual(review.requester, {
+            label: "Example",
+            url: "https://example.com/",
+            verified: false,
+          });
+          return {
+            outcome: "signed",
+            identity: review.identity,
+            inputCommitment: keccak256(review.typedDataHex) as `0x${string}`,
+            digest: `0x${"34".repeat(32)}`,
+            signature: `0x${"12".repeat(65)}`,
+            signer: review.address,
+          };
+        },
+      }),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime([]),
+    );
+    assert.equal(qualified.sessionCount(), 1);
+    qualifiedClient.emit("session_request", eip712V3Event(eip712V3Payload));
+    await waitFor(() => qualifiedClient.responses.length === 1);
+    const response = qualifiedClient.responses[0]?.response as {
+      result?: unknown;
+    };
+    assert.equal(response.result, `0x${"12".repeat(65)}`);
+    assert.equal(signCalls, 1);
+    assert.doesNotMatch(storage.serializedValues(), /V3 transport sentinel/u);
+    assert.doesNotMatch(
+      storage.serializedValues(),
+      /never persist this raw payload|https:\/\/example\.com|Example/u,
+    );
+  });
+
+  test("runs V3 through all-dependent guardrails and blocks a restrictive pre-native policy", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_signTypedData_v3");
+    const transport = createTransport(client, undefined, undefined, [], true);
+    const events: string[] = [];
+    let nativeCalls = 0;
+    transport.setAccount(
+      account,
+      eip712V3SigningHandler({
+        sign: async (_selected, review) => {
+          nativeCalls += 1;
+          return {
+            outcome: "rejected",
+            identity: review.identity,
+          };
+        },
+      }),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime(events, {
+        blockNativeGuardrail: true,
+        requireAllUnverifiable: true,
+      }),
+    );
+    client.emit("session_request", eip712V3Event(eip712V3Payload, 101));
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(nativeCalls, 0);
+    assert.deepEqual(events, [
+      "guardrail:request",
+      "guardrail:queued",
+      "guardrail:native",
+    ]);
+    const response = client.responses[0]?.response as {
+      error?: { readonly code?: unknown };
+    };
+    assert.equal(response.error?.code, 4100);
+  });
+
+  test("requires a fresh V3 acknowledgement when policy changes immediately before native", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_signTypedData_v3");
+    const transport = createTransport(client, undefined, undefined, [], true);
+    const events: string[] = [];
+    const warnings: { reviewId: string; fingerprint: string }[] = [];
+    let nativeCalls = 0;
+    transport.subscribe((event) => {
+      if (event.type === "guardrail-warning") {
+        warnings.push({
+          reviewId: event.reviewId,
+          fingerprint: event.fingerprint,
+        });
+      }
+    });
+    transport.setAccount(
+      account,
+      eip712V3SigningHandler({
+        sign: async (_selected, review) => {
+          nativeCalls += 1;
+          return { outcome: "rejected", identity: review.identity };
+        },
+      }),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime(events, {
+        preNativeDrift: true,
+        requireAllUnverifiable: true,
+      }),
+    );
+    client.emit("session_request", eip712V3Event(eip712V3Payload, 102));
+    await waitFor(() => warnings.length === 1);
+    const requestWarning = warnings[0];
+    assert.ok(requestWarning);
+    assert.equal(
+      transport.approveGuardrailWarning(
+        requestWarning.reviewId,
+        requestWarning.fingerprint,
+      ),
+      true,
+    );
+    await waitFor(() => warnings.length === 2);
+    assert.equal(nativeCalls, 0);
+    const preNativeWarning = warnings[1];
+    assert.ok(preNativeWarning);
+    assert.notEqual(preNativeWarning.fingerprint, requestWarning.fingerprint);
+    assert.equal(
+      transport.approveGuardrailWarning(
+        preNativeWarning.reviewId,
+        preNativeWarning.fingerprint,
+      ),
+      true,
+    );
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(nativeCalls, 1);
+    assert.deepEqual(events, [
+      "guardrail:request",
+      "guardrail:present",
+      "guardrail:request",
+      "guardrail:queued",
+      "guardrail:native",
+      "guardrail:present",
+      "guardrail:native",
+    ]);
+  });
+
+  test("cancels the exact V3 identity on background and fences late native results", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_signTypedData_v3");
+    const transport = createTransport(client, undefined, undefined, [], true);
+    const cancelled: string[] = [];
+    let finish: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let entered: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    transport.setAccount(
+      account,
+      eip712V3SigningHandler({
+        sign: async (_selected, review) => {
+          entered?.();
+          await pending;
+          return {
+            outcome: "signed",
+            identity: review.identity,
+            inputCommitment: keccak256(review.typedDataHex) as `0x${string}`,
+            digest: `0x${"34".repeat(32)}`,
+            signature: `0x${"12".repeat(65)}`,
+            signer: review.address,
+          };
+        },
+        cancel: async (identity) => {
+          cancelled.push(identity);
+        },
+      }),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime([]),
+    );
+    client.emit("session_request", eip712V3Event(eip712V3Payload, 103));
+    await started;
+    transport.cancelActiveSigningReview();
+    await waitFor(() => cancelled.length === 1);
+    assert.deepEqual(cancelled, [`${topic}:103`]);
+    finish?.();
+    await waitFor(() => client.responses.length === 1);
+    const response = client.responses[0]?.response as {
+      error?: { readonly code?: unknown };
+      result?: unknown;
+    };
+    assert.equal(response.error?.code, 4100);
+    assert.equal(response.result, undefined);
+  });
+
+  test("withdrawal cancels the exact V3 identity and drops its late result", async () => {
+    const client = new FakeWalletKitClient();
+    client.holdDisconnects = true;
+    client.session.namespaces.eip155.methods.push("eth_signTypedData_v3");
+    const transport = createTransport(client, undefined, undefined, [], true);
+    const cancelled: string[] = [];
+    let finish: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let entered: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    transport.setAccount(
+      account,
+      eip712V3SigningHandler({
+        sign: async (_selected, review) => {
+          entered?.();
+          await pending;
+          return {
+            outcome: "signed",
+            identity: review.identity,
+            inputCommitment: keccak256(review.typedDataHex) as `0x${string}`,
+            digest: `0x${"34".repeat(32)}`,
+            signature: `0x${"12".repeat(65)}`,
+            signer: review.address,
+          };
+        },
+        cancel: async (identity) => {
+          cancelled.push(identity);
+        },
+      }),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime([]),
+    );
+    client.emit("session_request", eip712V3Event(eip712V3Payload, 104));
+    await started;
+    await transport.withdrawAllSessionsForCurrentAccount(account.id);
+    await waitFor(() => cancelled.length === 1);
+    assert.deepEqual(cancelled, [`${topic}:104`]);
+    finish?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.responses.length, 0);
+    client.releaseDisconnects();
+  });
+
   test("cancels the matching native review on the SDK expiry event", async () => {
     const client = new FakeWalletKitClient();
     const transport = createTransport(client);
@@ -1604,5 +2391,125 @@ describe("WalletConnect transport settlement", () => {
     };
     assert.equal(response.error?.code, 4100);
     assert.equal(response.result, undefined);
+  });
+
+  test("keeps safe methods unadvertised unless one complete runtime proves the exact full set", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "wallet_watchAsset",
+    ];
+    const transport = createTransport(client);
+    const partial = safetyRuntime([]) as unknown as {
+      advertisedSafeMethods: readonly string[];
+    };
+    partial.advertisedSafeMethods = ["wallet_watchAsset"];
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      partial as unknown as WalletConnectSafeGuardrailRuntime,
+    );
+    await waitFor(() => client.disconnects.length === 1);
+    assert.equal(transport.sessionCount(), 0);
+  });
+
+  test("journals safe review context and settles only after explicit matching approval", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "wallet_watchAsset",
+    ];
+    const events: string[] = [];
+    const transport = createTransport(client);
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime(events),
+    );
+    client.emit("session_request", watchAssetEvent());
+    await waitFor(() => transport.pendingSafeMethodReviews().length === 1);
+    assert.deepEqual(events, ["present"]);
+    assert.equal(client.responses.length, 0);
+
+    assert.equal(
+      await transport.approveSafeMethodReview(
+        "wc-safe-review:0123456789abcdef0123456789abcdef",
+        `0x${"1".repeat(64)}`,
+      ),
+      true,
+    );
+    await waitFor(() => client.responses.length === 1);
+    const response = client.responses[0]?.response as { result?: unknown };
+    assert.equal(response.result, true);
+    assert.deepEqual(events, ["present", "approve"]);
+  });
+
+  test("a paired-scope deletion failure remains locally denied and never starts remote disconnect", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+    ];
+    const events: string[] = [];
+    const transport = createTransport(client);
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime(events, { failDelete: true }),
+    );
+    await assert.rejects(() => transport.disconnectSession(topic));
+    assert.deepEqual(events, ["cancel", "delete"]);
+    assert.equal(transport.sessionCount(), 0);
+    assert.deepEqual(client.disconnects, []);
+  });
+
+  test("retains the first fenced runtime through a concurrent account-runtime change", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const firstEvents: string[] = [];
+    const secondEvents: string[] = [];
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime(firstEvents),
+    );
+    // This schedules withdrawal with the first runtime. A second explicit
+    // disconnect races before its durable cleanup starts and must not replace
+    // that original scope-deletion authority.
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime(secondEvents),
+    );
+    await transport.disconnectSession(topic);
+    assert.deepEqual(firstEvents, ["cancel", "delete"]);
+    assert.deepEqual(secondEvents, []);
   });
 });

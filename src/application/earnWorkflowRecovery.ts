@@ -9,12 +9,39 @@ import {
   settleEarnWorkflowStep,
 } from "../adapters/sqlite/earnWorkflowOperations";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
+import type { EarnWorkflowChainId } from "../domain/earnWorkflow";
 import { recoverRestoredTransactionOperations } from "../adapters/sqlite/transactionOperations";
+import type { EvmChainConfig } from "../domain/chain";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
 
 const HASH = /^0x[0-9a-f]{64}$/;
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
 const METHODS = ["eth_getTransactionReceipt", "eth_getBlockByNumber"] as const;
+
+interface EarnWorkflowLocalRecoveryInput {
+  readonly database: SQLiteDatabase;
+  readonly nowMs: () => number;
+  readonly signal?: AbortSignal;
+}
+
+interface EarnWorkflowReceiptRecoveryInput extends EarnWorkflowLocalRecoveryInput {
+  readonly rpc: RpcPort;
+  readonly timeoutMs?: number;
+}
+
+function recoveryTime(nowMs: () => number): number {
+  const now = nowMs();
+  if (!Number.isSafeInteger(now) || now <= 0)
+    throw new Error("Invalid Earn recovery clock");
+  return now;
+}
+
+function recoveryTimeout(timeoutMs: number | undefined): number {
+  const value = timeoutMs ?? 30_000;
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 30_000)
+    throw new Error("Invalid Earn recovery timeout");
+  return value;
+}
 
 function close(session: RpcReadSession | undefined) {
   try {
@@ -26,29 +53,76 @@ function close(session: RpcReadSession | undefined) {
 
 function configuredFingerprint(
   registry: Awaited<ReturnType<typeof readEvmChainRegistry>>,
+  chainId: EarnWorkflowChainId,
 ): `0x${string}` | null {
-  const mainnet = registry.chains.find((chain) => chain.id === "eip155:1");
-  if (!mainnet || !mainnet.enabled) return null;
+  const chain = registry.chains.find((candidate) => candidate.id === chainId);
+  if (!chain || !chain.enabled) return null;
   return computeRpcConfigFingerprint({
-    chainId: mainnet.id,
-    endpoints: mainnet.rpcEndpoints,
+    chainId: chain.id,
+    endpoints: chain.rpcEndpoints,
   }) as `0x${string}`;
 }
 
-/** Restart-only reconciliation. It never prepares, signs, retries, or sends. */
-export async function recoverEarnWorkflowOperations(input: {
-  readonly database: SQLiteDatabase;
-  readonly rpc: RpcPort;
-  readonly nowMs: () => number;
-  readonly signal?: AbortSignal;
-  readonly timeoutMs?: number;
-}): Promise<number> {
-  const now = input.nowMs();
-  if (!Number.isSafeInteger(now) || now <= 0)
-    throw new Error("Invalid Earn recovery clock");
-  const timeoutMs = input.timeoutMs ?? 30_000;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 30_000)
-    throw new Error("Invalid Earn recovery timeout");
+/**
+ * Establishes the process-restart invariant before product consumers mount.
+ * Generic outbox recovery must run first so Earn associations can mirror its
+ * interrupted/uncertain result. This is the only startup owner of that generic
+ * recovery pass; it never opens an RPC session or resumes wallet authority.
+ * A false result is reserved for compatibility callers that provide a signal.
+ */
+export async function recoverEarnWorkflowStartupState(
+  input: EarnWorkflowLocalRecoveryInput,
+): Promise<boolean> {
+  if (input.signal?.aborted) return false;
+  const nowMs = () => recoveryTime(input.nowMs);
+  await recoverRestoredTransactionOperations(input.database, nowMs);
+  if (input.signal?.aborted) return false;
+  for (const step of await listEarnWorkflowPendingSteps(input.database)) {
+    if (input.signal?.aborted) return false;
+    if (step.state === "signed") {
+      await cancelSignedEarnWorkflowStepOnRestart(
+        input.database,
+        step.workflowId,
+        step.stepIndex,
+        nowMs(),
+      );
+    } else {
+      const reconciledStep = await reconcileEarnWorkflowOutboxState(
+        input.database,
+        step.workflowId,
+        step.stepIndex,
+        nowMs(),
+      );
+      if (reconciledStep.state === "signed") {
+        await cancelSignedEarnWorkflowStepOnRestart(
+          input.database,
+          step.workflowId,
+          step.stepIndex,
+          nowMs(),
+        );
+      }
+    }
+  }
+  return input.signal?.aborted !== true;
+}
+
+/** Compatibility name for explicit restart recovery callers. */
+export async function recoverEarnWorkflowLocalState(
+  input: EarnWorkflowLocalRecoveryInput,
+): Promise<boolean> {
+  return recoverEarnWorkflowStartupState(input);
+}
+
+/**
+ * Receipt-only reconciliation for an exact configured chain. Reviewing,
+ * signed, and submitting rows are outside this function's authority, so a
+ * foreground work signal cannot interrupt a live in-process operation.
+ */
+export async function recoverEarnWorkflowReceipts(
+  input: EarnWorkflowReceiptRecoveryInput,
+): Promise<number> {
+  recoveryTime(input.nowMs);
+  const timeoutMs = recoveryTimeout(input.timeoutMs);
   if (input.signal?.aborted) return 0;
   const deadline = new AbortController();
   const abortRpc = () => {
@@ -63,49 +137,18 @@ export async function recoverEarnWorkflowOperations(input: {
   const timer = setTimeout(abortRpc, timeoutMs);
   let reconciled = 0;
   try {
-    await recoverRestoredTransactionOperations(input.database, input.nowMs);
-    for (const step of await listEarnWorkflowPendingSteps(input.database)) {
-      if (deadline.signal.aborted) return reconciled;
-      try {
-        if (step.state === "signed") {
-          await cancelSignedEarnWorkflowStepOnRestart(
-            input.database,
-            step.workflowId,
-            step.stepIndex,
-            input.nowMs(),
-          );
-        } else {
-          const reconciledStep = await reconcileEarnWorkflowOutboxState(
-            input.database,
-            step.workflowId,
-            step.stepIndex,
-            input.nowMs(),
-          );
-          if (reconciledStep.state === "signed") {
-            await cancelSignedEarnWorkflowStepOnRestart(
-              input.database,
-              step.workflowId,
-              step.stepIndex,
-              input.nowMs(),
-            );
-          }
-        }
-      } catch (error) {
-        if (step.state === "signed") throw error;
-        /* stale row */
-      }
-    }
     for (const candidate of await listEarnWorkflowReconciliationCandidates(
       input.database,
     )) {
       if (deadline.signal.aborted) break;
       const before = configuredFingerprint(
         await readEvmChainRegistry(input.database),
+        candidate.chainId,
       );
       if (
         !before ||
         before !== candidate.configFingerprint ||
-        input.rpc.getChainId() !== "eip155:1" ||
+        input.rpc.getChainId() !== candidate.chainId ||
         input.rpc.getConfigFingerprint() !== before
       )
         continue;
@@ -150,6 +193,7 @@ export async function recoverEarnWorkflowOperations(input: {
         const finalNow = input.nowMs();
         const after = configuredFingerprint(
           await readEvmChainRegistry(input.database),
+          candidate.chainId,
         );
         if (
           !Number.isSafeInteger(finalNow) ||
@@ -179,4 +223,66 @@ export async function recoverEarnWorkflowOperations(input: {
     clearTimeout(timer);
     input.signal?.removeEventListener("abort", abortRpc);
   }
+}
+
+/**
+ * Compatibility composition for callers that explicitly request a complete
+ * restart pass. Mounted UI monitors must use the receipt-only foreground API.
+ */
+export async function recoverEarnWorkflowOperations(
+  input: EarnWorkflowReceiptRecoveryInput,
+): Promise<number> {
+  recoveryTimeout(input.timeoutMs);
+  const completed = await recoverEarnWorkflowStartupState(input);
+  if (!completed || input.signal?.aborted) return 0;
+  return recoverEarnWorkflowReceipts(input);
+}
+
+interface EarnWorkflowForegroundReceiptInput extends EarnWorkflowLocalRecoveryInput {
+  readonly createRpc: (chain: EvmChainConfig) => RpcPort;
+}
+
+/**
+ * One strictly receipt-only foreground pass using the enabled configuration
+ * belonging to each distinct persisted workflow chain. Reviewing, signed, and
+ * submitting rows are not reconciliation candidates and cannot be mutated.
+ */
+export async function recoverEarnWorkflowForegroundReceipts(
+  input: EarnWorkflowForegroundReceiptInput,
+): Promise<number> {
+  const candidates = await listEarnWorkflowReconciliationCandidates(
+    input.database,
+  );
+  if (input.signal?.aborted) return 0;
+  const registry = await readEvmChainRegistry(input.database);
+  const chainIds = [
+    ...new Set(candidates.map((candidate) => candidate.chainId)),
+  ];
+  let reconciled = 0;
+  for (const chainId of chainIds) {
+    if (input.signal?.aborted) return reconciled;
+    const chain = registry.chains.find(
+      (candidate) => candidate.id === chainId && candidate.enabled,
+    );
+    if (!chain) continue;
+    const rpc = input.createRpc(chain);
+    try {
+      reconciled += await recoverEarnWorkflowReceipts({
+        database: input.database,
+        rpc,
+        nowMs: input.nowMs,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    } finally {
+      rpc.cancelPending();
+    }
+  }
+  return reconciled;
+}
+
+/** Compatibility name; foreground authority remains strictly receipt-only. */
+export async function recoverEarnWorkflowForegroundPass(
+  input: EarnWorkflowForegroundReceiptInput,
+): Promise<number> {
+  return recoverEarnWorkflowForegroundReceipts(input);
 }

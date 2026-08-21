@@ -5,6 +5,10 @@ import test from "node:test";
 const hook = readFileSync("src/application/useWalletConnect.ts", "utf8");
 const control = readFileSync("app/(tabs)/control.tsx", "utf8");
 const home = readFileSync("app/(tabs)/index.tsx", "utf8");
+const provider = readFileSync(
+  "src/components/walletConnect/WalletConnectProvider.tsx",
+  "utf8",
+);
 
 test("WalletConnect presents coarse errors for the exact failed action", () => {
   for (const message of [
@@ -38,4 +42,29 @@ test("Home sanitizes proposal identity and scopes consent to later reviews", () 
     home,
     /Wren will still ask before every signature or transaction\./u,
   );
+});
+
+test("the coordinator composes the primitive-derived V3 capability without a visual shortcut", () => {
+  assert.match(
+    provider,
+    /const canSignEip712V3 =\s*qualifiedVault && vaultStatus\.canSignEip712V3 === true/u,
+  );
+  assert.match(hook, /qualificationBuild !== true/u);
+  assert.match(hook, /nativeVault\.cancelEip712V3\(identity\)/u);
+  assert.doesNotMatch(hook, /createWalletConnectSafeGuardrailRuntime/u);
+  assert.match(hook, /transport keeps legacy V3 unadvertised/u);
+});
+
+test("Home presents the provider-owned existing-chain switch grant", () => {
+  assert.match(
+    provider,
+    /const canManageWalletChains =\s+qualificationBuild &&\s+\(canSignNativeTransfer \|\| canSignContractCall\);/u,
+  );
+  assert.match(provider, /canManageWalletChains,/u);
+  assert.match(
+    provider,
+    /supportedSessionMethods\([\s\S]*canManageWalletChains,/u,
+  );
+  assert.match(home, /supportedMethods: walletConnectSupportedMethods/u);
+  assert.doesNotMatch(home, /supportedSessionMethods\(/u);
 });

@@ -25,6 +25,14 @@ const workflowRuntime = readFileSync(
   "src/application/earnWorkflowRuntime.native.ts",
   "utf8",
 );
+const workflowRecovery = readFileSync(
+  "src/application/earnWorkflowRecovery.ts",
+  "utf8",
+);
+const databaseInitialization = readFileSync(
+  "src/application/initializePublicDatabase.ts",
+  "utf8",
+);
 
 test("Earn routes are normally navigable and catalog identities stay local", () => {
   assert.match(overview, /pathname: "\/earn\/\[id\]"/u);
@@ -128,6 +136,13 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
   assert.match(workflowActions, /actionGate\.release\(\)/u);
   assert.match(workflowActions, /EarnAmountInputError/u);
   assert.match(workflowActions, /"Start exit"/u);
+  assert.doesNotMatch(workflowActions, /vault\.chainId !== "eip155:1"/u);
+  assert.match(
+    workflowActions,
+    /On-chain checks use your configured \{vault\.chainName\} RPC\./u,
+  );
+  assert.match(detail, /Built-in \{vault\.chainName\} vault rules apply/u);
+  assert.doesNotMatch(detail, /View only · no approvals/u);
   assert.doesNotMatch(workflowActions, /error\.message\.length/u);
   assert.doesNotMatch(
     sources,
@@ -141,11 +156,70 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
     sources,
     /setChainEnabled|saveEvmChainConfig|setSelectedEvmChain/u,
   );
-  assert.match(recoveryMonitor, /recoverEarnWorkflowOperations/u);
-  assert.match(recoveryMonitor, /candidate\.id === "eip155:1"/u);
+  assert.match(recoveryMonitor, /recoverEarnWorkflowForegroundReceipts/u);
+  assert.doesNotMatch(recoveryMonitor, /localCleanupCompleted/u);
+  assert.doesNotMatch(
+    recoveryMonitor,
+    /recoverEarnWorkflowStartupState|recoverEarnWorkflowLocalState|recoverRestoredTransactionOperations/u,
+  );
+  assert.match(recoveryMonitor, /createRpc: \(chain\)/u);
+  assert.doesNotMatch(recoveryMonitor, /candidate\.id === "eip155:1"/u);
   assert.match(recoveryMonitor, /subscribeToEarnWorkflowChanges\(wake\)/u);
   assert.match(recoveryMonitor, /MAX_FOCUSED_POLLS/u);
   assert.doesNotMatch(recoveryMonitor, /attempted/u);
   assert.doesNotMatch(recoveryMonitor, /\)\.selected;/u);
+  const foregroundPass = workflowRecovery.slice(
+    workflowRecovery.indexOf(
+      "export async function recoverEarnWorkflowForegroundReceipts",
+    ),
+    workflowRecovery.indexOf(
+      "/** Compatibility name; foreground authority remains strictly receipt-only. */",
+    ),
+  );
+  assert.doesNotMatch(
+    foregroundPass,
+    /recoverEarnWorkflowStartupState|recoverEarnWorkflowLocalState|recoverRestoredTransactionOperations|listEarnWorkflowPendingSteps|cancelSignedEarnWorkflowStepOnRestart|reconcileEarnWorkflowOutboxState/u,
+  );
+  assert.match(
+    databaseInitialization,
+    /recoverEarnWorkflowStartupState\(\{ database, nowMs: now \}\)/u,
+  );
+  assert.doesNotMatch(
+    databaseInitialization,
+    /recoverRestoredTransactionOperations/u,
+  );
+  assert.ok(
+    databaseInitialization.indexOf("migratePublicDatabase(database)") <
+      databaseInitialization.indexOf(
+        "recoverEarnWorkflowStartupState({ database, nowMs: now })",
+      ),
+  );
+  assert.ok(
+    databaseInitialization.indexOf(
+      "recoverEarnWorkflowStartupState({ database, nowMs: now })",
+    ) <
+      databaseInitialization.indexOf(
+        "recoverRestoredTransactionReplacementAttempts(database, now)",
+      ),
+  );
+  const startupPass = workflowRecovery.slice(
+    workflowRecovery.indexOf(
+      "export async function recoverEarnWorkflowStartupState",
+    ),
+    workflowRecovery.indexOf(
+      "/** Compatibility name for explicit restart recovery callers. */",
+    ),
+  );
+  assert.equal(
+    startupPass.match(/recoverRestoredTransactionOperations/gu)?.length,
+    1,
+  );
+  assert.ok(
+    startupPass.indexOf("recoverRestoredTransactionOperations") <
+      startupPass.indexOf("listEarnWorkflowPendingSteps"),
+  );
+  assert.match(foregroundPass, /candidate\.id === chainId/u);
+  assert.match(foregroundPass, /candidate\.chainId/u);
+  assert.doesNotMatch(foregroundPass, /registry\.selected/u);
   assert.match(workflowRuntime, /notifyEarnWorkflowChanged\(\)/u);
 });

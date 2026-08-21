@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const home = readFileSync("app/(tabs)/index.tsx", "utf8");
+const provider = readFileSync(
+  "src/components/walletConnect/WalletConnectProvider.tsx",
+  "utf8",
+);
 const hook = readFileSync("src/application/useWalletConnect.ts", "utf8");
 const domain = readFileSync("src/domain/walletConnect.ts", "utf8");
 const client = readFileSync("src/adapters/walletConnect/client.ts", "utf8");
@@ -12,9 +16,9 @@ const runtime = readFileSync(
 );
 
 test("keeps WalletConnect handler authority stable across ordinary rerenders", () => {
-  assert.match(home, /const walletConnectQualification = useMemo\(/u);
-  assert.match(home, /\[\n\s*canExecuteWalletCalls,/u);
-  assert.doesNotMatch(home, /\[database, vault\]/u);
+  assert.match(provider, /const qualification = useMemo\(/u);
+  assert.doesNotMatch(provider, /\[database, vault\]/u);
+  assert.doesNotMatch(home, /useWalletConnect\(/u);
   assert.match(hook, /const signingHandler = useMemo\(/u);
   assert.match(hook, /createNativeSigningHandler\(\{\n\s*qualificationBuild,/u);
   assert.doesNotMatch(hook, /createNativeSigningHandler\(qualification\)/u);

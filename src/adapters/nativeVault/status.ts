@@ -2,13 +2,18 @@ import type { VaultStatus } from "../../ports/vault";
 
 const EXACT_CAPABILITY_NAMES = [
   "canStoreSecrets",
+  "canImportKeystore",
   "canDeriveSeedAccounts",
   "canSignPersonalMessage",
+  "canSignEip712V3",
   "canSignEip712V4",
   "canSignNativeTransfer",
+  "canEditEip1559Fees",
   "canSignContractCall",
   "canTransferErc20",
   "canRevokeEip7702",
+  "canSignEip1559Replacement",
+  "canSignSweepCall",
   "canExecuteWalletCalls",
   "canExecuteEarnWorkflow",
 ] as const;
@@ -36,7 +41,7 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     !STATUS_KEYS.every((name) =>
       Object.prototype.hasOwnProperty.call(status, name),
     ) ||
-    status.schemaVersion !== 3 ||
+    status.schemaVersion !== 8 ||
     status.implementation !== "foundation-core-canary" ||
     status.coreAbiVersion !== 1 ||
     status.coreSelfTestPassed !== true ||
@@ -53,7 +58,7 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
   }
 
   return Object.freeze({
-    schemaVersion: 3,
+    schemaVersion: 8,
     implementation: "foundation-core-canary",
     coreAbiVersion: 1,
     coreSelfTestPassed: true,
@@ -61,13 +66,18 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     walletCount: 0,
     qualificationBuild: status.qualificationBuild as boolean,
     canStoreSecrets: status.canStoreSecrets as boolean,
+    canImportKeystore: status.canImportKeystore as boolean,
     canDeriveSeedAccounts: status.canDeriveSeedAccounts as boolean,
     canSignPersonalMessage: status.canSignPersonalMessage as boolean,
+    canSignEip712V3: status.canSignEip712V3 as boolean,
     canSignEip712V4: status.canSignEip712V4 as boolean,
     canSignNativeTransfer: status.canSignNativeTransfer as boolean,
+    canEditEip1559Fees: status.canEditEip1559Fees as boolean,
     canSignContractCall: status.canSignContractCall as boolean,
     canTransferErc20: status.canTransferErc20 as boolean,
     canRevokeEip7702: status.canRevokeEip7702 as boolean,
+    canSignEip1559Replacement: status.canSignEip1559Replacement as boolean,
+    canSignSweepCall: status.canSignSweepCall as boolean,
     canExecuteWalletCalls: status.canExecuteWalletCalls as boolean,
     canExecuteEarnWorkflow: status.canExecuteEarnWorkflow as boolean,
   });

@@ -16,6 +16,7 @@ import {
 import { nativeVault } from "../adapters/nativeVault/vault";
 import type { Account, SecretAccount } from "../domain/account";
 import type { Eip712Review } from "../domain/eip712";
+import type { Eip712V3CompatibilityReview } from "../domain/eip712V3Compatibility";
 import type { PersonalSignReview } from "../domain/personalSign";
 import { createWalletConnectOperationFence } from "./walletConnectOperationFence";
 import {
@@ -55,6 +56,7 @@ export interface WalletConnectQualificationOptions {
   readonly database: SQLiteDatabase;
   readonly qualificationBuild: boolean;
   readonly canSignPersonalMessage: boolean;
+  readonly canSignEip712V3: boolean;
   readonly canSignEip712V4: boolean;
   readonly canSignNativeTransfer: boolean;
   readonly canSignContractCall: boolean;
@@ -71,13 +73,17 @@ function configuredProjectId() {
 function createNativeSigningHandler(
   qualification: Pick<
     WalletConnectQualificationOptions,
-    "qualificationBuild" | "canSignPersonalMessage" | "canSignEip712V4"
+    | "qualificationBuild"
+    | "canSignPersonalMessage"
+    | "canSignEip712V3"
+    | "canSignEip712V4"
   >,
 ): WalletConnectSigningHandler | undefined {
   if (qualification?.qualificationBuild !== true) return;
   const personalSign = qualification.canSignPersonalMessage === true;
+  const eip712V3 = qualification.canSignEip712V3 === true;
   const eip712V4 = qualification.canSignEip712V4 === true;
-  if (!personalSign && !eip712V4) return;
+  if (!personalSign && !eip712V3 && !eip712V4) return;
   return Object.freeze({
     ...(personalSign && {
       personalSign: (account: SecretAccount, review: PersonalSignReview) =>
@@ -86,6 +92,12 @@ function createNativeSigningHandler(
     ...(eip712V4 && {
       eip712V4: (account: SecretAccount, review: Eip712Review) =>
         nativeVault.eip712V4(account, review),
+    }),
+    ...(eip712V3 && {
+      eip712V3: (account: SecretAccount, review: Eip712V3CompatibilityReview) =>
+        nativeVault.eip712V3(account, review),
+      cancelEip712V3: (identity: string) =>
+        nativeVault.cancelEip712V3(identity),
     }),
     cancel: () => nativeVault.lock(),
   }) as WalletConnectSigningHandler;
@@ -101,6 +113,7 @@ export function useWalletConnect(
   const [restartRevision, setRestartRevision] = useState(0);
   const qualificationBuild = qualification?.qualificationBuild === true;
   const canSignPersonalMessage = qualification?.canSignPersonalMessage === true;
+  const canSignEip712V3 = qualification?.canSignEip712V3 === true;
   const canSignEip712V4 = qualification?.canSignEip712V4 === true;
   const canSignNativeTransfer = qualification?.canSignNativeTransfer === true;
   const canSignContractCall = qualification?.canSignContractCall === true;
@@ -112,9 +125,15 @@ export function useWalletConnect(
       createNativeSigningHandler({
         qualificationBuild,
         canSignPersonalMessage,
+        canSignEip712V3,
         canSignEip712V4,
       }),
-    [qualificationBuild, canSignPersonalMessage, canSignEip712V4],
+    [
+      qualificationBuild,
+      canSignPersonalMessage,
+      canSignEip712V3,
+      canSignEip712V4,
+    ],
   );
   const transport = useRef<WalletConnectTransport | undefined>(undefined);
   const configuredOnce = useRef(false);
@@ -237,7 +256,7 @@ export function useWalletConnect(
                 (proposal) => proposal.id !== event.id,
               ),
             }));
-          } else {
+          } else if (event.type === "sessions-changed") {
             setState((current) => ({
               ...current,
               status: "ready",
@@ -351,6 +370,9 @@ export function useWalletConnect(
       }
       return;
     }
+    // Phase 1 intentionally supplies no safety runtime: without the real
+    // guardrail warning presenter, transport keeps legacy V3 unadvertised even
+    // when this native handler exists. Phase 2 must compose that final port.
     transport.current?.setAccount(
       account,
       account?.type !== "watch" ? signingHandler : undefined,
@@ -370,6 +392,7 @@ export function useWalletConnect(
     presentChainSwitch,
     qualificationBuild,
     canSignPersonalMessage,
+    canSignEip712V3,
     canSignEip712V4,
     canSignNativeTransfer,
     canSignContractCall,
@@ -402,11 +425,13 @@ export function useWalletConnect(
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") return;
       interruptPresentation();
+      transport.current?.cancelActiveSigningReview();
       void walletCallHandler.current?.cancel().catch(() => undefined);
     });
     return () => {
       subscription.remove();
       interruptPresentation();
+      transport.current?.cancelActiveSigningReview();
       void walletCallHandler.current?.cancel().catch(() => undefined);
     };
   }, []);

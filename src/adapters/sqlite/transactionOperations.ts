@@ -24,6 +24,17 @@ export const EIP7702_REVOCATION_TRANSACTION_PROFILE =
   "eip7702-self-revocation-type4-v1" as const;
 /** New reviews trim the oldest safe terminal rows toward this bounded total. */
 export const TRANSACTION_OPERATION_RETENTION_TARGET = 900;
+/** RESTRICT-bound Earn steps are bounded to 128 workflows × 3 calls. */
+const MAX_PROTECTED_EARN_OPERATION_IDS = 384;
+/** Sweep has at most 128 parents and four immutable outbox associations each. */
+const MAX_PROTECTED_SWEEP_OPERATION_IDS = 512;
+/** One replacement lineage protects the exact original txop, at most 64 total. */
+const MAX_PROTECTED_REPLACEMENT_OPERATION_IDS = 64;
+/** All independently bounded associations must fit below the outbox capacity. */
+const MAX_PROTECTED_TRANSACTION_OPERATION_IDS =
+  MAX_PROTECTED_EARN_OPERATION_IDS +
+  MAX_PROTECTED_SWEEP_OPERATION_IDS +
+  MAX_PROTECTED_REPLACEMENT_OPERATION_IDS;
 
 export type TransactionOperationProfile =
   | typeof NATIVE_TRANSFER_TRANSACTION_PROFILE
@@ -118,7 +129,18 @@ const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
 const MAX_CONTRACT_CALL_DATA_BYTES = 768;
 const ERC20_TRANSFER_DATA =
   /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}$/;
-const SUPPORTED_EXECUTION_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
+/** Ordinary transferable/call profiles stay deliberately Ethereum-only. */
+const GENERIC_EXECUTION_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
+/**
+ * The fixed-catalog Earn profile has its own admission rail.  This must not
+ * become a general expansion of contract-call, transfer, or revocation
+ * authority on Base or Katana.
+ */
+const EARN_WORKFLOW_EXECUTION_CHAINS = new Set([
+  "eip155:1",
+  "eip155:8453",
+  "eip155:747474",
+]);
 const SIGNED_STATES = new Set<TransactionOperationState>([
   "signed",
   "submitting",
@@ -263,7 +285,11 @@ function canonicalizeUnsignedTransaction(
   ) {
     invalid("unsigned transaction authority");
   }
-  if (!SUPPORTED_EXECUTION_CHAINS.has(chainId)) {
+  const admittedChains =
+    profile === EARN_WORKFLOW_TRANSACTION_PROFILE
+      ? EARN_WORKFLOW_EXECUTION_CHAINS
+      : GENERIC_EXECUTION_CHAINS;
+  if (!admittedChains.has(chainId)) {
     invalid("unsupported transaction chain");
   }
   if (
@@ -614,20 +640,19 @@ function compareRetentionAge(
   );
 }
 
-/**
- * Earn workflow steps deliberately hold a RESTRICT FK to the exact immutable
- * outbox operation. Shared retention is used by every profile, so it must not
- * select one of those parents for deletion; the workflow repository owns its
- * safe terminal-association cleanup. The schema bounds this set to 128×3.
- */
-async function protectedEarnOperationIds(
+async function boundedProtectedOperationIds(
   database: SQLiteDatabase,
+  input: Readonly<{
+    readonly query: string;
+    readonly maximum: number;
+    readonly label: string;
+  }>,
 ): Promise<ReadonlySet<string>> {
   const rows = await database.getAllAsync<{ readonly operation_id: unknown }>(
-    "SELECT operation_id FROM earn_workflow_steps LIMIT 385",
+    input.query,
   );
-  if (rows.length > 384) {
-    throw new Error("Earn workflow association capacity is corrupt");
+  if (rows.length > input.maximum) {
+    throw new Error(`${input.label} association capacity is corrupt`);
   }
   const ids = new Set<string>();
   for (const row of rows) {
@@ -635,11 +660,67 @@ async function protectedEarnOperationIds(
       typeof row.operation_id !== "string" ||
       !OPERATION_ID.test(row.operation_id)
     ) {
-      throw new Error("Earn workflow operation association is corrupt");
+      throw new Error(`${input.label} operation association is corrupt`);
     }
     ids.add(row.operation_id);
   }
   return ids;
+}
+
+/**
+ * These parent references all use ON DELETE RESTRICT. Shared outbox retention
+ * therefore excludes them before it selects terminal rows; their dedicated
+ * repositories own the explicit, semantically safe association cleanup.
+ */
+async function protectedTransactionOperationIds(
+  database: SQLiteDatabase,
+): Promise<ReadonlySet<string>> {
+  const earn = await boundedProtectedOperationIds(database, {
+    query: `SELECT operation_id FROM earn_workflow_steps
+              LIMIT ${MAX_PROTECTED_EARN_OPERATION_IDS + 1}`,
+    maximum: MAX_PROTECTED_EARN_OPERATION_IDS,
+    label: "Earn workflow",
+  });
+  const sweep = await boundedProtectedOperationIds(database, {
+    query: `SELECT transaction_operation_id AS operation_id
+              FROM sweep_operation_calls
+             LIMIT ${MAX_PROTECTED_SWEEP_OPERATION_IDS + 1}`,
+    maximum: MAX_PROTECTED_SWEEP_OPERATION_IDS,
+    label: "Sweep",
+  });
+  const replacement = await boundedProtectedOperationIds(database, {
+    query: `SELECT original_operation_id AS operation_id
+              FROM transaction_replacement_lineages
+             LIMIT ${MAX_PROTECTED_REPLACEMENT_OPERATION_IDS + 1}`,
+    maximum: MAX_PROTECTED_REPLACEMENT_OPERATION_IDS,
+    label: "Transaction replacement",
+  });
+  const protectedIds = new Set<string>([...earn, ...sweep, ...replacement]);
+  if (protectedIds.size > MAX_PROTECTED_TRANSACTION_OPERATION_IDS) {
+    throw new Error("Transaction operation association capacity is corrupt");
+  }
+  return protectedIds;
+}
+
+/**
+ * Replacement owns its terminal lineage cleanup, but transaction-operation
+ * retention owns the moment that an otherwise-safe source parent may be
+ * deleted. A dynamic import avoids a static repository cycle: replacement
+ * already depends on this outbox for source-row validation.
+ */
+async function releaseTerminalReplacementLineagesForOutboxRetention(
+  database: SQLiteDatabase,
+  maximumRemovals: number,
+): Promise<void> {
+  if (!Number.isSafeInteger(maximumRemovals) || maximumRemovals < 1) {
+    throw new Error("Invalid transaction operation retention release count");
+  }
+  const { pruneTerminalTransactionReplacementLineagesInTransaction } =
+    await import("./transactionReplacement");
+  await pruneTerminalTransactionReplacementLineagesInTransaction(
+    database,
+    Math.min(maximumRemovals, MAX_PROTECTED_REPLACEMENT_OPERATION_IDS),
+  );
 }
 
 async function pruneForNewReview(
@@ -652,7 +733,18 @@ async function pruneForNewReview(
   }
   const requested =
     operations.length - TRANSACTION_OPERATION_RETENTION_TARGET + 1;
-  const protectedIds = await protectedEarnOperationIds(database);
+  // Release at most the exact number of old sources needed for this review.
+  // Replacement history is independently meaningful and must not be swept
+  // wholesale merely because the common outbox is at its retention target.
+  await releaseTerminalReplacementLineagesForOutboxRetention(
+    database,
+    requested,
+  );
+  operations = await listInTransaction(database);
+  if (operations.length < TRANSACTION_OPERATION_RETENTION_TARGET) {
+    return operations;
+  }
+  const protectedIds = await protectedTransactionOperationIds(database);
   const prunable = operations
     .filter(
       (operation) =>
@@ -764,6 +856,62 @@ export async function beginTransactionReview(
     persisted = await beginTransactionReviewInTransaction(transaction, input);
   });
   if (!persisted) throw new Error("Transaction review was not persisted");
+  return persisted;
+}
+
+/**
+ * Atomically retires one unchanged reviewing source and records its distinct
+ * fee-edited successor.  The source carries no signed payload, so this is the
+ * only permitted source mutation: a truthful terminal interruption marker.
+ * If successor admission fails, the enclosing SQLite transaction rolls the
+ * source transition back as well.
+ */
+export async function consumeTransactionReviewForFeeEdit(
+  database: SQLiteDatabase,
+  input: Readonly<{
+    readonly source: TransactionOperation;
+    readonly sourceUpdatedAt: number;
+    readonly successor: BeginTransactionReviewInput;
+  }>,
+): Promise<
+  Readonly<{
+    source: TransactionOperation;
+    successor: TransactionOperation;
+  }>
+> {
+  const expectedSource = revalidateTransactionOperation(input.source);
+  if (expectedSource.state !== "reviewing") {
+    throw new Error("Fee-edit source is not reviewing");
+  }
+  let persisted:
+    | Readonly<{
+        source: TransactionOperation;
+        successor: TransactionOperation;
+      }>
+    | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    const current = await readTransactionOperationInTransaction(
+      transaction,
+      expectedSource.operationId,
+    );
+    if (!current || !operationEquals(current, expectedSource)) {
+      throw new Error("Fee-edit source changed since it was reviewed");
+    }
+    const source = await transitionInTransaction(
+      transaction,
+      expectedSource.operationId,
+      "reviewing",
+      "interrupted",
+      expectedSource.updatedAt,
+      input.sourceUpdatedAt,
+    );
+    const successor = await beginTransactionReviewInTransaction(
+      transaction,
+      input.successor,
+    );
+    persisted = Object.freeze({ source, successor });
+  });
+  if (!persisted) throw new Error("Fee-edit successor was not persisted");
   return persisted;
 }
 

@@ -55,6 +55,7 @@ function harness(options: { selected: boolean; failRemoval?: boolean }) {
         selectedSigner: null,
         preservedVaultIds: [],
         deletingVaultIds: [],
+        occupiedAddresses: [account.address.toLowerCase()],
         selectedChainAuthority: {
           chainId: "eip155:1",
           configFingerprint: `0x${"00".repeat(32)}`,

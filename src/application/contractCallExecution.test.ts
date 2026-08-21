@@ -8,8 +8,14 @@ import { keccak256, Transaction, Wallet } from "ethers";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
-import { readTransactionOperation } from "../adapters/sqlite/transactionOperations";
+import {
+  beginTransactionReview,
+  interruptTransactionReview,
+  readTransactionOperation,
+} from "../adapters/sqlite/transactionOperations";
 import { createSecretAccount } from "../domain/account";
+import { createContractCallSigningRequest } from "../domain/contractCallExecution";
+import { prepareEip1559FeeEdit } from "../domain/eip1559FeeEdit";
 import type {
   ContractCallSigningAuthorization,
   ContractCallSigningRequest,
@@ -19,7 +25,9 @@ import type { ContractCallSigningFlowPort } from "../ports/vault";
 import {
   ContractCallExecutionAuthorityError,
   executeContractCall,
+  executeAdmittedContractCallFeeEdit,
 } from "./contractCallExecution";
+import { buildContractCallPreflight } from "./contractCallPreflight";
 
 const NOW = 2_000_000_000_000;
 const SIGNER = new Wallet(
@@ -267,6 +275,54 @@ function port(
   return { contractCall: implementation };
 }
 
+async function reviewedFeeEditPreparation(database: SQLiteDatabase) {
+  const preflight = await buildContractCallPreflight(
+    database,
+    new FakeRpc(new FakeReadSession(successfulReplies())),
+    authority(),
+    params(),
+    { nowMs: () => NOW },
+  );
+  const operationId = `txop:${"cd".repeat(16)}`;
+  const request = createContractCallSigningRequest(preflight, operationId, NOW);
+  const source = await beginTransactionReview(database, {
+    operationId,
+    profile: "single-contract-call-type2-v1",
+    chainId: request.chain.id,
+    configFingerprint: request.configFingerprint,
+    preflightFingerprint: request.preflightFingerprint,
+    signerId: request.signer.id,
+    signerAddress: request.signer.address,
+    unsignedTransaction: request.transaction.unsignedSerialized,
+    createdAt: NOW,
+    updatedAt: NOW,
+  });
+  return Object.freeze({
+    source,
+    preparation: prepareEip1559FeeEdit({
+      source: {
+        operationId: source.operationId,
+        profile: source.profile,
+        chainId: source.chainId,
+        configFingerprint: source.configFingerprint,
+        preflightFingerprint: source.preflightFingerprint,
+        signerId: source.signerId,
+        signerAddress: source.signerAddress,
+        unsignedTransaction: source.unsignedTransaction,
+        state: "reviewing",
+        createdAt: source.createdAt,
+        updatedAt: source.updatedAt,
+      },
+      fees: {
+        maxFeePerGas: preflight.fee.maxFeePerGas + 1n,
+        maxPriorityFeePerGas: preflight.fee.maxPriorityFeePerGas,
+      },
+      observedAtMs: NOW,
+      expiresAtMs: NOW + 60_000,
+    }),
+  });
+}
+
 describe("contract call execution orchestration", () => {
   test("persists the exact contract-call review before native and signed bytes before return", async () => {
     const { database } = await fixture();
@@ -303,6 +359,48 @@ describe("contract call execution orchestration", () => {
     assert.equal(operation?.state, "signed");
     assert.equal(operation?.rawTransaction, result.rawTransaction);
     assert.equal(operation?.updatedAt, NOW + 1);
+    database.sqlite.close();
+  });
+
+  test("fences authority after durable preflight and before native signing", async () => {
+    const { database } = await fixture();
+    let nativeCalls = 0;
+    const fence = new Error("WalletConnect authority changed during preflight");
+    await assert.rejects(
+      executeContractCall(
+        database.adapter,
+        new FakeRpc(new FakeReadSession(successfulReplies())),
+        port(async () => {
+          nativeCalls += 1;
+          throw new Error("native signer must stay fenced");
+        }),
+        authority(),
+        params(),
+        {
+          randomBytes: randomBytes(),
+          nowMs: () => NOW,
+          beforeNativeSigning: async () => {
+            const review = await readTransactionOperation(
+              database.adapter,
+              `txop:${"ab".repeat(16)}`,
+            );
+            assert.equal(review?.state, "reviewing");
+            throw fence;
+          },
+        },
+      ),
+      (error: unknown) => error === fence,
+    );
+    assert.equal(nativeCalls, 0);
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"ab".repeat(16)}`,
+        )
+      )?.state,
+      "interrupted",
+    );
     database.sqlite.close();
   });
 
@@ -428,6 +526,230 @@ describe("contract call execution orchestration", () => {
     );
     assert.equal(operation?.state, "reviewing");
     assert.equal(operation?.rawTransaction, null);
+    database.sqlite.close();
+  });
+
+  test("consumes one reviewing source atomically and binds its immutable fee pair", async () => {
+    const { database } = await fixture();
+    const { source, preparation } = await reviewedFeeEditPreparation(
+      database.adapter,
+    );
+    let nativeCalls = 0;
+    const result = await executeAdmittedContractCallFeeEdit(
+      database.adapter,
+      new FakeRpc(new FakeReadSession(successfulReplies())),
+      port(async (request) => {
+        nativeCalls += 1;
+        assert.equal(
+          request.reviewEvidence.feeEdit?.fingerprint,
+          preparation.fingerprint,
+        );
+        assert.equal(
+          request.transaction.maxFeePerGas,
+          preparation.fees.maxFeePerGas.toString(),
+        );
+        assert.equal(
+          request.transaction.maxPriorityFeePerGas,
+          preparation.fees.maxPriorityFeePerGas.toString(),
+        );
+        return signedResult(request);
+      }),
+      authority(),
+      params(),
+      preparation,
+      { randomBytes: randomBytes(0xbc), nowMs: () => NOW },
+    );
+    assert.equal(result.outcome, "signed");
+    assert.equal(nativeCalls, 1);
+    assert.equal(
+      (await readTransactionOperation(database.adapter, source.operationId))
+        ?.state,
+      "interrupted",
+    );
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"bc".repeat(16)}`,
+        )
+      )?.state,
+      "signed",
+    );
+    database.sqlite.close();
+  });
+
+  test("rejects expired or revised fee-edit sources before opening fresh RPC", async () => {
+    const expired = await fixture();
+    const expiredSource = await reviewedFeeEditPreparation(
+      expired.database.adapter,
+    );
+    const expiredRpc = new FakeRpc(new FakeReadSession([]));
+    await assert.rejects(
+      executeAdmittedContractCallFeeEdit(
+        expired.database.adapter,
+        expiredRpc,
+        port(async () => {
+          throw new Error("native must not run");
+        }),
+        authority(),
+        params(),
+        expiredSource.preparation,
+        { randomBytes: randomBytes(0xbc), nowMs: () => NOW + 60_000 },
+      ),
+      (error: unknown) =>
+        error instanceof ContractCallExecutionAuthorityError &&
+        error.code === "fee-edit-invalid",
+    );
+    assert.equal(expiredRpc.openCalls, 0);
+    expired.database.sqlite.close();
+
+    const revised = await fixture();
+    const revisedSource = await reviewedFeeEditPreparation(
+      revised.database.adapter,
+    );
+    await interruptTransactionReview(revised.database.adapter, {
+      operationId: revisedSource.source.operationId,
+      expectedUpdatedAt: revisedSource.source.updatedAt,
+      updatedAt: revisedSource.source.updatedAt + 1,
+    });
+    const revisedRpc = new FakeRpc(new FakeReadSession([]));
+    await assert.rejects(() =>
+      executeAdmittedContractCallFeeEdit(
+        revised.database.adapter,
+        revisedRpc,
+        port(async () => {
+          throw new Error("native must not run");
+        }),
+        authority(),
+        params(),
+        revisedSource.preparation,
+        { randomBytes: randomBytes(0xbc), nowMs: () => NOW },
+      ),
+    );
+    assert.equal(revisedRpc.openCalls, 0);
+    revised.database.sqlite.close();
+  });
+
+  test("uses the ordinary pre-native lifecycle fence for an edited successor", async () => {
+    const { database } = await fixture();
+    const { source, preparation } = await reviewedFeeEditPreparation(
+      database.adapter,
+    );
+    const fence = new Error("authority cancelled");
+    let nativeCalls = 0;
+    await assert.rejects(
+      executeAdmittedContractCallFeeEdit(
+        database.adapter,
+        new FakeRpc(new FakeReadSession(successfulReplies())),
+        port(async () => {
+          nativeCalls += 1;
+          throw new Error("native must not run");
+        }),
+        authority(),
+        params(),
+        preparation,
+        {
+          randomBytes: randomBytes(0xbc),
+          nowMs: () => NOW,
+          beforeNativeSigning: async () => {
+            throw fence;
+          },
+        },
+      ),
+      (error: unknown) => error === fence,
+    );
+    assert.equal(nativeCalls, 0);
+    assert.equal(
+      (await readTransactionOperation(database.adapter, source.operationId))
+        ?.state,
+      "interrupted",
+    );
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"bc".repeat(16)}`,
+        )
+      )?.state,
+      "interrupted",
+    );
+    database.sqlite.close();
+  });
+
+  test("an admitted fee edit cancels only its contract-call operation and discards a late result", async () => {
+    const { database } = await fixture();
+    const { source, preparation } = await reviewedFeeEditPreparation(
+      database.adapter,
+    );
+    const controller = new AbortController();
+    let started: (() => void) | undefined;
+    const nativeStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let resolveLate:
+      ((value: ContractCallSigningAuthorization) => void) | undefined;
+    const late = new Promise<ContractCallSigningAuthorization>((resolve) => {
+      resolveLate = resolve;
+    });
+    let capturedRequest: ContractCallSigningRequest | undefined;
+    const cancelled: string[] = [];
+    const execution = executeAdmittedContractCallFeeEdit(
+      database.adapter,
+      new FakeRpc(new FakeReadSession(successfulReplies())),
+      {
+        contractCall: async (request) => {
+          capturedRequest = request;
+          started?.();
+          return late;
+        },
+        cancelContractCall: async (operationId) => {
+          cancelled.push(operationId);
+        },
+      },
+      authority(),
+      params(),
+      preparation,
+      {
+        randomBytes: randomBytes(0xfa),
+        nowMs: () => NOW,
+        signal: controller.signal,
+      },
+    );
+    await nativeStarted;
+    controller.abort();
+    await assert.rejects(
+      execution,
+      (error: unknown) =>
+        error instanceof ContractCallExecutionAuthorityError &&
+        error.code === "unavailable",
+    );
+    assert.deepEqual(cancelled, [`txop:${"fa".repeat(16)}`]);
+    assert.equal(
+      (await readTransactionOperation(database.adapter, source.operationId))
+        ?.state,
+      "interrupted",
+    );
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"fa".repeat(16)}`,
+        )
+      )?.state,
+      "interrupted",
+    );
+    assert.ok(capturedRequest);
+    resolveLate?.(signedResult(capturedRequest));
+    await Promise.resolve();
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"fa".repeat(16)}`,
+        )
+      )?.state,
+      "interrupted",
+    );
     database.sqlite.close();
   });
 

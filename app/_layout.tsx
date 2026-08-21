@@ -22,6 +22,7 @@ import { WrenStateView } from "../src/components/WrenStateView";
 import { TransactionNotificationMonitor } from "../src/components/TransactionNotificationMonitor";
 import { AppPrivacyCover } from "../src/components/privacy/AppPrivacyCover";
 import { EarnWorkflowRecoveryMonitor } from "../src/components/earn/EarnWorkflowRecoveryMonitor";
+import { WalletConnectProvider } from "../src/components/walletConnect/WalletConnectProvider";
 import {
   useWrenReducedMotion,
   wrenColors,
@@ -29,6 +30,7 @@ import {
   wrenSpace,
   wrenTextStyles,
 } from "../src/design/wren";
+import { SweepRecoveryMonitor } from "../src/components/sweep/SweepRecoveryMonitor";
 
 // SDK 57 requires this at module scope so the native splash cannot disappear
 // before the local, fail-closed bootstrap decision is usable.
@@ -113,7 +115,10 @@ export default function RootLayout() {
           databaseName="wren-public.db"
           onInit={initializeBootstrap}
         >
-          <BootstrapGate onDecision={markBootstrapSettled} />
+          <BootstrapGate
+            qualificationBuild={qualificationBuild}
+            onDecision={markBootstrapSettled}
+          />
         </SQLiteProvider>
         {!bootstrapSettled && (watchdogExpired || splashReleased) ? (
           <BootstrapPending />
@@ -156,7 +161,13 @@ function BootstrapPending() {
   );
 }
 
-function BootstrapGate({ onDecision }: Readonly<{ onDecision: () => void }>) {
+function BootstrapGate({
+  qualificationBuild,
+  onDecision,
+}: Readonly<{
+  qualificationBuild: boolean;
+  onDecision: () => void;
+}>) {
   const database = useSQLiteContext();
   const [state, setState] = useState<
     | Readonly<{ phase: "loading" }>
@@ -210,39 +221,55 @@ function BootstrapGate({ onDecision }: Readonly<{ onDecision: () => void }>) {
     );
   }
 
-  return <ProductStack returning={state.returning} />;
+  return (
+    <ProductStack
+      qualificationBuild={qualificationBuild}
+      returning={state.returning}
+    />
+  );
 }
 
-function ProductStack({ returning }: Readonly<{ returning: boolean }>) {
+function ProductStack({
+  qualificationBuild,
+  returning,
+}: Readonly<{ qualificationBuild: boolean; returning: boolean }>) {
   const database = useSQLiteContext();
   const reduceMotion = useWrenReducedMotion();
+  const productStack = (
+    <Stack
+      screenOptions={{
+        animation: reduceMotion ? "none" : "default",
+        contentStyle: { backgroundColor: wrenColors.walletCanvas },
+        headerShown: false,
+      }}
+    >
+      <Stack.Protected guard={returning}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="activity" />
+        <Stack.Screen name="accounts" />
+        <Stack.Screen name="assets" />
+        <Stack.Screen name="contacts" />
+        <Stack.Screen name="earn" />
+        <Stack.Screen name="networks" />
+        <Stack.Screen name="send" />
+        <Stack.Screen name="settings" />
+        <Stack.Screen name="vaults" />
+      </Stack.Protected>
+      <Stack.Protected guard={!returning}>
+        <Stack.Screen name="onboarding" />
+      </Stack.Protected>
+    </Stack>
+  );
   return (
     <AppPrivacyCover database={database}>
       {returning ? <TransactionNotificationMonitor /> : null}
       {returning ? <EarnWorkflowRecoveryMonitor /> : null}
-      <Stack
-        screenOptions={{
-          animation: reduceMotion ? "none" : "default",
-          contentStyle: { backgroundColor: wrenColors.walletCanvas },
-          headerShown: false,
-        }}
-      >
-        <Stack.Protected guard={returning}>
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="activity" />
-          <Stack.Screen name="accounts" />
-          <Stack.Screen name="assets" />
-          <Stack.Screen name="contacts" />
-          <Stack.Screen name="earn" />
-          <Stack.Screen name="networks" />
-          <Stack.Screen name="send" />
-          <Stack.Screen name="settings" />
-          <Stack.Screen name="vaults" />
-        </Stack.Protected>
-        <Stack.Protected guard={!returning}>
-          <Stack.Screen name="onboarding" />
-        </Stack.Protected>
-      </Stack>
+      {returning && qualificationBuild ? <SweepRecoveryMonitor /> : null}
+      {returning ? (
+        <WalletConnectProvider>{productStack}</WalletConnectProvider>
+      ) : (
+        productStack
+      )}
     </AppPrivacyCover>
   );
 }

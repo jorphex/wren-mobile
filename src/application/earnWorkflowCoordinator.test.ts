@@ -8,11 +8,32 @@ import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { createSecretAccount } from "../domain/account";
+import { EARN_CATALOG } from "../domain/earn";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
+import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import { buildAdmittedEarnWorkflowPreflight } from "./earnWorkflowCoordinator";
 
 const OWNER = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
 const HASH = `0x${"ab".repeat(32)}` as const;
+
+function metadata(): EarnCatalogMetadataEvidence {
+  return {
+    phase: "untrusted-earn-catalog-metadata",
+    trust: "third-party-unverified",
+    source: "yearn-kong",
+    catalogVersion: 2,
+    fetchedAtMs: 1_000,
+    products: EARN_CATALOG.map((vault) => ({
+      vaultId: vault.id,
+      chainId: vault.chainId,
+      address: vault.address,
+      eligibility: "eligible" as const,
+      reason: "eligible" as const,
+      observation: null,
+      variants: [],
+    })),
+  };
+}
 
 function adapter(sqlite: DatabaseSync) {
   const value = {
@@ -53,11 +74,26 @@ function adapter(sqlite: DatabaseSync) {
 class Session implements RpcReadSession {
   readonly calls: string[] = [];
   closed = false;
-  async request(method: string): Promise<unknown> {
+  constructor(
+    private readonly rpcChainId = "0x1",
+    private readonly assetDecimals = 18,
+  ) {}
+  async request(
+    method: string,
+    params: readonly unknown[] = [],
+  ): Promise<unknown> {
     this.calls.push(method);
     if (method === "eth_getBlockByNumber")
       return { number: "0x10", hash: HASH };
-    if (method === "eth_chainId") return "0x1";
+    if (method === "eth_chainId") return this.rpcChainId;
+    if (method === "eth_getCode") return "0x6000";
+    if (
+      method === "eth_call" &&
+      (params[0] as { readonly data?: unknown } | undefined)?.data ===
+        "0x313ce567"
+    ) {
+      return `0x${this.assetDecimals.toString(16).padStart(64, "0")}`;
+    }
     return `0x${"0".repeat(63)}7`;
   }
   close() {
@@ -69,9 +105,10 @@ class Rpc implements RpcPort {
   constructor(
     private readonly fingerprint: string,
     readonly session: Session,
+    private readonly chainId = "eip155:1",
   ) {}
   getChainId() {
-    return "eip155:1";
+    return this.chainId;
   }
   getConfigFingerprint() {
     return this.fingerprint;
@@ -91,6 +128,7 @@ class Rpc implements RpcPort {
       "eth_getBlockByNumber",
       "eth_call",
       "eth_chainId",
+      "eth_getCode",
     ]);
     return this.session;
   }
@@ -132,6 +170,8 @@ test("coordinator obtains fresh configured-RPC evidence and closes its pinned se
     },
     "action",
     () => 1_000,
+    undefined,
+    { metadata: metadata() },
   );
   assert.equal(preflight.confirmable, false);
   assert.equal(preflight.anchor.hash, HASH);
@@ -141,4 +181,108 @@ test("coordinator obtains fresh configured-RPC evidence and closes its pinned se
   );
   assert.equal(rpc.session.closed, true);
   sqlite.close();
+});
+
+test("new capital needs fresh matching Kong eligibility but an exit does not", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = adapter(sqlite);
+  await migratePublicDatabase(database as never);
+  await admitSecretAccount(
+    database as never,
+    createSecretAccount({
+      type: "seed",
+      address: OWNER,
+      vaultId: "2".repeat(32),
+      derivationPath: "m/44'/60'/0'/0/0",
+    }),
+  );
+  const chain = (await readEvmChainRegistry(database as never)).selected;
+  const rpc = new Rpc(
+    computeRpcConfigFingerprint({
+      chainId: chain.id,
+      endpoints: chain.rpcEndpoints,
+    }),
+    new Session(),
+  );
+  await assert.rejects(
+    buildAdmittedEarnWorkflowPreflight(
+      database as never,
+      rpc,
+      {
+        vaultId: "ethereum-yvusds-1",
+        variantId: "direct",
+        action: "deposit",
+        stage: "single",
+        amountBaseUnits: "7",
+      },
+      "action",
+      () => 1_000,
+    ),
+    /metadata-unavailable/u,
+  );
+  await assert.doesNotReject(
+    buildAdmittedEarnWorkflowPreflight(
+      database as never,
+      rpc,
+      {
+        vaultId: "ethereum-yvusds-1",
+        variantId: "direct",
+        action: "withdraw",
+        stage: "redeem",
+        amountBaseUnits: "7",
+      },
+      "action",
+      () => 1_000,
+    ),
+  );
+  sqlite.close();
+});
+
+test("coordinator preserves the fixed Base and Katana authority and asset routes", async () => {
+  for (const [chainId, rpcChainId, vaultId, decimals] of [
+    ["eip155:8453", "0x2105", "base-yvusdc-h", 6],
+    ["eip155:747474", "0xb67f2", "katana-yvvbeth", 18],
+  ] as const) {
+    const sqlite = new DatabaseSync(":memory:");
+    const database = adapter(sqlite);
+    await migratePublicDatabase(database as never);
+    await admitSecretAccount(
+      database as never,
+      createSecretAccount({
+        type: "seed",
+        address: OWNER,
+        vaultId: (decimals === 6 ? "3" : "4").repeat(32),
+        derivationPath: "m/44'/60'/0'/0/0",
+      }),
+    );
+    sqlite.exec(
+      `UPDATE chains SET enabled = 1 WHERE id = '${chainId}'; UPDATE wallet_settings SET selected_chain_id = '${chainId}' WHERE singleton = 1;`,
+    );
+    const chain = (await readEvmChainRegistry(database as never)).selected;
+    const rpc = new Rpc(
+      computeRpcConfigFingerprint({
+        chainId: chain.id,
+        endpoints: chain.rpcEndpoints,
+      }),
+      new Session(rpcChainId, decimals),
+      chain.id,
+    );
+    const preflight = await buildAdmittedEarnWorkflowPreflight(
+      database as never,
+      rpc,
+      {
+        vaultId,
+        variantId: "direct",
+        action: "withdraw",
+        stage: "redeem",
+        amountBaseUnits: "7",
+      },
+      "action",
+      () => 1_000,
+    );
+    assert.equal(preflight.chainId, chainId);
+    assert.equal(preflight.step.chainId, chainId);
+    assert.equal(rpc.session.closed, true);
+    sqlite.close();
+  }
 });

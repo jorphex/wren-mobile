@@ -3,6 +3,10 @@ import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 import { createSecretAccount, type SecretAccount } from "./account";
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
 import { createContact, type ContactId } from "./contact";
+import {
+  revalidateEip1559FeeEditPreparation,
+  type Eip1559FeeEditPreparation,
+} from "./eip1559FeeEdit";
 
 const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_UINT64 = (1n << 64n) - 1n;
@@ -82,6 +86,8 @@ export interface NativeTransferPreflightInput {
   readonly configFingerprint: string;
   /** This first slice supports only chains where native execution fee is complete. */
   readonly additionalFeeSemantics: "none";
+  readonly feePolicy?: "user-override";
+  readonly feeEdit?: Eip1559FeeEditPreparation;
   readonly anchoredBlock: Readonly<{
     number: unknown;
     hash: unknown;
@@ -209,6 +215,7 @@ export interface NativeTransferPreflight {
   readonly evidence: Readonly<{
     configFingerprint: string;
     additionalFeeSemantics: "none";
+    feeEdit?: Eip1559FeeEditPreparation;
     block: Readonly<{ number: bigint; hash: string; gasLimit: bigint }>;
     balances: Readonly<{ anchored: bigint; pending: bigint }>;
     nonces: Readonly<{ anchored: bigint; pending: bigint }>;
@@ -263,6 +270,7 @@ type CanonicalDraft = Pick<
 
 type CanonicalPreparation = {
   readonly source: NativeTransferPreflightInput;
+  readonly feeEdit: Eip1559FeeEditPreparation | null;
   readonly draft: CanonicalDraft;
   readonly block: {
     readonly number: bigint;
@@ -605,7 +613,10 @@ function bigintUint256(
   return value;
 }
 
-function canonicalFee(value: unknown): NativeTransferPreflight["fee"] {
+function canonicalFee(
+  value: unknown,
+  feeEdit: Eip1559FeeEditPreparation | null,
+): NativeTransferPreflight["fee"] {
   const record = exactRecord(
     value,
     value &&
@@ -630,7 +641,7 @@ function canonicalFee(value: unknown): NativeTransferPreflight["fee"] {
       maxPriorityFeePerGas > MAX_FEE_PER_GAS
     )
       fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
-    const maxBaseFeePerGas =
+    const automaticMaxBaseFeePerGas =
       (multiply(
         nextBaseFeePerGas,
         81n,
@@ -638,18 +649,29 @@ function canonicalFee(value: unknown): NativeTransferPreflight["fee"] {
       ) +
         63n) /
       64n;
-    const maxFeePerGas = add(
-      maxBaseFeePerGas,
-      maxPriorityFeePerGas,
+    const receivedMaxFeePerGas = quantity(
+      record.maxFeePerGas,
       NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid,
     );
+    if (receivedMaxFeePerGas < maxPriorityFeePerGas)
+      fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+    const maxBaseFeePerGas = feeEdit
+      ? receivedMaxFeePerGas - maxPriorityFeePerGas
+      : automaticMaxBaseFeePerGas;
+    const maxFeePerGas = feeEdit
+      ? receivedMaxFeePerGas
+      : add(
+          automaticMaxBaseFeePerGas,
+          maxPriorityFeePerGas,
+          NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid,
+        );
     if (maxFeePerGas > MAX_FEE_PER_GAS)
       fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
     if (
-      quantity(
-        record.maxFeePerGas,
-        NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid,
-      ) !== maxFeePerGas
+      (!feeEdit && receivedMaxFeePerGas !== maxFeePerGas) ||
+      (feeEdit &&
+        (feeEdit.fees.maxFeePerGas !== receivedMaxFeePerGas ||
+          feeEdit.fees.maxPriorityFeePerGas !== maxPriorityFeePerGas))
     )
       fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
     return Object.freeze({
@@ -669,6 +691,34 @@ function canonicalFee(value: unknown): NativeTransferPreflight["fee"] {
   if (gasPrice === 0n || gasPrice > MAX_FEE_PER_GAS)
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
   return Object.freeze({ kind: "legacy", gasPrice });
+}
+
+function canonicalFeeEdit(
+  policy: unknown,
+  candidate: unknown,
+  draft: CanonicalDraft,
+  configFingerprint: string,
+): Eip1559FeeEditPreparation | null {
+  if (policy === undefined && candidate === undefined) return null;
+  if (policy !== "user-override" || candidate === undefined) {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
+  let preparation: Eip1559FeeEditPreparation;
+  try {
+    preparation = revalidateEip1559FeeEditPreparation(candidate);
+  } catch {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
+  if (
+    preparation.source.profile !== "native-transfer-type2-v1" ||
+    preparation.source.chainId !== draft.chain.id ||
+    preparation.source.configFingerprint !== configFingerprint ||
+    preparation.source.signerId !== draft.signer.id ||
+    preparation.source.signerAddress !== draft.signer.address
+  ) {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
+  return preparation;
 }
 
 /**
@@ -822,6 +872,22 @@ function serializeUnsigned(transaction: UnsignedTransactionBase): string {
 }
 
 function canonicalPreparation(input: unknown): CanonicalPreparation {
+  let hasFeePolicy = false;
+  let hasFeeEdit = false;
+  try {
+    hasFeePolicy =
+      input !== null &&
+      typeof input === "object" &&
+      !Array.isArray(input) &&
+      Object.hasOwn(input, "feePolicy");
+    hasFeeEdit =
+      input !== null &&
+      typeof input === "object" &&
+      !Array.isArray(input) &&
+      Object.hasOwn(input, "feeEdit");
+  } catch {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape);
+  }
   const record = exactRecord(
     input,
     [
@@ -831,6 +897,8 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
       "amount",
       "configFingerprint",
       "additionalFeeSemantics",
+      ...(hasFeePolicy ? ["feePolicy"] : []),
+      ...(hasFeeEdit ? ["feeEdit"] : []),
       "anchoredBlock",
       "balances",
       "nonces",
@@ -849,6 +917,12 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
   );
   if (record.additionalFeeSemantics !== "none")
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
+  const feeEdit = canonicalFeeEdit(
+    hasFeePolicy ? record.feePolicy : undefined,
+    hasFeeEdit ? record.feeEdit : undefined,
+    draft,
+    configFingerprint,
+  );
   if (
     !Number.isSafeInteger(record.observedAtMs) ||
     !Number.isSafeInteger(record.expiresAtMs) ||
@@ -946,7 +1020,7 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
   const limit = padded > cap ? cap : padded;
   if (limit === 0n) fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.GasInvalid);
   const gas = Object.freeze({ estimated, limit });
-  const fee = canonicalFee(record.fee);
+  const fee = canonicalFee(record.fee, feeEdit);
   if (draft.amount.baseUnits === 0n)
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.ZeroValue);
   const maximumFee = multiply(
@@ -989,6 +1063,19 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
     ...transactionBase,
     serialized: serializeUnsigned(transactionBase),
   }) as NativeUnsignedTransaction;
+  if (
+    feeEdit &&
+    (unsignedTransaction.type !== "eip1559" ||
+      feeEdit.edited.chainId !== draft.chain.id ||
+      feeEdit.edited.nonce !== nonces.pending ||
+      feeEdit.edited.to !== draft.recipient.address ||
+      feeEdit.edited.value !== draft.amount.baseUnits ||
+      feeEdit.edited.data !== "0x" ||
+      feeEdit.edited.gasLimit !== gas.limit ||
+      feeEdit.edited.unsignedSerialized !== unsignedTransaction.serialized)
+  ) {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
   const source = freezeDeep({
     signer: draft.signer,
     chain: draft.chain,
@@ -1002,6 +1089,7 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
     },
     configFingerprint,
     additionalFeeSemantics: "none" as const,
+    ...(feeEdit ? { feePolicy: "user-override" as const, feeEdit } : {}),
     anchoredBlock: {
       number: `0x${block.number.toString(16)}`,
       hash: block.hash,
@@ -1034,6 +1122,7 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
   }) as NativeTransferPreflightInput;
   return {
     source,
+    feeEdit,
     draft,
     block,
     balances,
@@ -1106,6 +1195,9 @@ function fingerprint(
         prepared.maximumFee.toString(),
         prepared.maximumCost.toString(),
         prepared.unsignedTransaction.serialized,
+        ...(prepared.feeEdit
+          ? ["fee-policy", "user-override", prepared.feeEdit.fingerprint]
+          : []),
         prepared.source.observedAtMs,
         prepared.source.expiresAtMs,
         simulation
@@ -1301,6 +1393,7 @@ export function createNativeTransferPreflight(
     evidence: {
       configFingerprint: prepared.source.configFingerprint,
       additionalFeeSemantics: "none" as const,
+      ...(prepared.feeEdit ? { feeEdit: prepared.feeEdit } : {}),
       block: prepared.block,
       balances: prepared.balances,
       nonces: prepared.nonces,
@@ -1526,11 +1619,22 @@ export function revalidateNativeTransferPreflight(
     },
   });
 
+  let hasFeeEdit = false;
+  try {
+    hasFeeEdit =
+      record.evidence !== null &&
+      typeof record.evidence === "object" &&
+      !Array.isArray(record.evidence) &&
+      Object.hasOwn(record.evidence, "feeEdit");
+  } catch {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape);
+  }
   const evidenceRecord = exactRecord(
     record.evidence,
     [
       "configFingerprint",
       "additionalFeeSemantics",
+      ...(hasFeeEdit ? ["feeEdit"] : []),
       "block",
       "balances",
       "nonces",
@@ -1549,6 +1653,12 @@ export function revalidateNativeTransferPreflight(
   if (evidenceRecord.additionalFeeSemantics !== "none") {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
   }
+  const feeEdit = canonicalFeeEdit(
+    hasFeeEdit ? "user-override" : undefined,
+    hasFeeEdit ? evidenceRecord.feeEdit : undefined,
+    draft,
+    configFingerprint,
+  );
   if (
     !Number.isSafeInteger(evidenceRecord.observedAtMs) ||
     !Number.isSafeInteger(evidenceRecord.evaluatedAtMs) ||
@@ -1723,12 +1833,15 @@ export function revalidateNativeTransferPreflight(
       feeRecord.maxFeePerGas,
       NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid,
     );
-    const canonical = canonicalFee({
-      kind: "eip1559",
-      nextBaseFeePerGas: `0x${nextBaseFeePerGas.toString(16)}`,
-      maxPriorityFeePerGas: `0x${maxPriorityFeePerGas.toString(16)}`,
-      maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
-    });
+    const canonical = canonicalFee(
+      {
+        kind: "eip1559",
+        nextBaseFeePerGas: `0x${nextBaseFeePerGas.toString(16)}`,
+        maxPriorityFeePerGas: `0x${maxPriorityFeePerGas.toString(16)}`,
+        maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
+      },
+      feeEdit,
+    );
     if (
       canonical.kind !== "eip1559" ||
       feeRecord.maxBaseFeePerGas !== canonical.maxBaseFeePerGas
@@ -1741,10 +1854,13 @@ export function revalidateNativeTransferPreflight(
       feeRecord.gasPrice,
       NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid,
     );
-    fee = canonicalFee({
-      kind: "legacy",
-      gasPrice: `0x${gasPrice.toString(16)}`,
-    });
+    fee = canonicalFee(
+      {
+        kind: "legacy",
+        gasPrice: `0x${gasPrice.toString(16)}`,
+      },
+      feeEdit,
+    );
   } else {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
   }
@@ -1845,6 +1961,19 @@ export function revalidateNativeTransferPreflight(
   ) {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.SerializationInvalid);
   }
+  if (
+    feeEdit &&
+    (unsignedTransaction.type !== "eip1559" ||
+      feeEdit.edited.chainId !== draft.chain.id ||
+      feeEdit.edited.nonce !== nonces.pending ||
+      feeEdit.edited.to !== draft.recipient.address ||
+      feeEdit.edited.value !== draft.amount.baseUnits ||
+      feeEdit.edited.data !== "0x" ||
+      feeEdit.edited.gasLimit !== gas.limit ||
+      feeEdit.edited.unsignedSerialized !== unsignedTransaction.serialized)
+  ) {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.SerializationInvalid);
+  }
 
   const simulationRecord = exactRecord(
     evidenceRecord.simulation,
@@ -1929,6 +2058,7 @@ export function revalidateNativeTransferPreflight(
     },
     configFingerprint,
     additionalFeeSemantics: "none" as const,
+    ...(feeEdit ? { feePolicy: "user-override" as const, feeEdit } : {}),
     anchoredBlock: {
       number: `0x${block.number.toString(16)}`,
       hash: block.hash,
@@ -1961,6 +2091,7 @@ export function revalidateNativeTransferPreflight(
   }) as NativeTransferPreflightInput;
   const prepared: CanonicalPreparation = {
     source,
+    feeEdit,
     draft,
     block,
     balances,
@@ -1991,6 +2122,7 @@ export function revalidateNativeTransferPreflight(
     evidence: {
       configFingerprint,
       additionalFeeSemantics: "none" as const,
+      ...(feeEdit ? { feeEdit } : {}),
       block,
       balances,
       nonces,

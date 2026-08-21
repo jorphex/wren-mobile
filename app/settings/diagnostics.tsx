@@ -49,6 +49,7 @@ export default function DiagnosticsScreen() {
             canDeriveSeedAccounts: vaultStatus?.canDeriveSeedAccounts ?? null,
             canSignEip712V4: vaultStatus?.canSignEip712V4 ?? null,
             canSignNativeTransfer: vaultStatus?.canSignNativeTransfer ?? null,
+            canEditEip1559Fees: vaultStatus?.canEditEip1559Fees ?? null,
             canSignContractCall: vaultStatus?.canSignContractCall ?? null,
             canSignPersonalMessage: vaultStatus?.canSignPersonalMessage ?? null,
             canStoreSecrets: vaultStatus?.canStoreSecrets ?? null,

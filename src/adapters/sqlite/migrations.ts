@@ -1,4 +1,4 @@
-import type { SQLiteDatabase } from "expo-sqlite";
+import type { SQLiteBindParams, SQLiteDatabase } from "expo-sqlite";
 
 import { createWatchOnlyAccount } from "../../domain/account";
 import { canonicalizeAccountLabel } from "../../domain/accountProfile";
@@ -38,6 +38,28 @@ import {
   MAX_RECENT_RECIPIENTS,
 } from "../../domain/recentRecipients";
 import { revalidateAppPrivacyCoverPreference } from "../../domain/appPrivacyCover";
+import {
+  CREATE_SESSION_GUARDRAILS_SCHEMA,
+  SESSION_GUARDRAIL_SCHEMA_COLUMNS,
+  listSessionGuardrailsInTransaction,
+} from "./sessionGuardrails";
+import {
+  CREATE_WALLETCONNECT_SAFE_PERMISSIONS_EXPIRY_INDEX_SCHEMA,
+  CREATE_WALLETCONNECT_SAFE_PERMISSIONS_TABLE_SCHEMA,
+  MAX_WALLETCONNECT_SAFE_PERMISSION_GRANTS,
+  WALLETCONNECT_SAFE_PERMISSION_SCHEMA_COLUMNS,
+  decodeWalletConnectSafePermissionRow,
+} from "./walletConnectSafePermissions";
+import {
+  CREATE_SWEEP_OPERATION_SCHEMA,
+  validateSweepOperationsInTransaction,
+} from "./sweepOperations";
+import {
+  MAX_TRANSACTION_REPLACEMENT_ATTEMPTS_PER_LINEAGE,
+  MAX_TRANSACTION_REPLACEMENT_LINEAGES,
+  TRANSACTION_REPLACEMENT_SCHEMA_SQL,
+  validateTransactionReplacementPersistenceInTransaction,
+} from "./transactionReplacement";
 
 // v24 adds the bounded, receipt-only handoff between the two independently
 // quoted legs of a locked yvUSD exit. It contains no quote, amount, calldata,
@@ -46,7 +68,14 @@ import { revalidateAppPrivacyCoverPreference } from "../../domain/appPrivacyCove
 // retain no topic, request id, peer metadata, request body, signature, or
 // response. Incoming rows are bounded configured-RPC ERC-20 observations,
 // never a claim of comprehensive account history.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 25;
+// v26 adds bounded local evidence for scoped dapp guardrails, reviewed
+// WalletConnect-safe permissions, sequential Sweep recovery, and separately
+// persisted EIP-1559 replacement attempts. None of these tables contains a
+// WalletConnect topic, secret, signing authority, or auto-broadcast intent.
+// v27 widens only the fixed-policy Earn workflow catalog to Ethereum, Base,
+// and Katana. Existing workflow/outbox/receipt relations are rebuilt and
+// copied as one transaction; no quote or signing authority is introduced.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 27;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -119,6 +148,9 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
     if (currentVersion < 25) {
       await removeEmptyFutureActivityDiscoveryArtifacts(transaction);
+    }
+    if (currentVersion < 26) {
+      await rejectPreexistingPhaseOnePersistence(transaction);
     }
     if (currentVersion < 20) {
       await removeEmptyFutureWalletCallArtifacts(transaction);
@@ -246,6 +278,8 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     if (currentVersion < 22) {
       await transaction.execAsync(CREATE_EARN_WORKFLOW_OPERATION_SCHEMA);
+    } else if (currentVersion < 27) {
+      await migrateEarnWorkflowOperationsToV27(transaction);
     }
     await validateEarnWorkflowOperationPersistence(transaction);
 
@@ -258,6 +292,11 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       await transaction.execAsync(CREATE_ACTIVITY_DISCOVERY_SCHEMA);
     }
     await validateActivityDiscoveryPersistence(transaction);
+
+    if (currentVersion < 26) {
+      await transaction.execAsync(CREATE_PHASE_ONE_PERSISTENCE_SCHEMA);
+    }
+    await validatePhaseOnePersistence(transaction);
 
     if (currentVersion < 8) {
       await rejectPreexistingCustomErc20Definitions(transaction);
@@ -1055,7 +1094,7 @@ const CREATE_WALLET_CALL_OPERATION_SCHEMA = `
  * signed bytes stay in transaction_operations; this relation prevents an
  * outbox row from being repurposed as a different workflow step.
  */
-const CREATE_EARN_WORKFLOW_OPERATION_SCHEMA = `
+const CREATE_EARN_WORKFLOW_OPERATION_SCHEMA_V26 = `
   CREATE TABLE earn_workflows (
     workflow_id TEXT PRIMARY KEY NOT NULL CHECK (
       length(workflow_id) = 39 AND substr(workflow_id, 1, 7) = 'earnwf:' AND
@@ -1121,6 +1160,16 @@ const CREATE_EARN_WORKFLOW_OPERATION_SCHEMA = `
   CREATE INDEX earn_workflow_steps_recovery
     ON earn_workflow_steps(state, workflow_id, step_index);
 `;
+
+/** v27 makes the catalog's already-pinned chain/stage identities durable. */
+const CREATE_EARN_WORKFLOW_OPERATION_SCHEMA =
+  CREATE_EARN_WORKFLOW_OPERATION_SCHEMA_V26.replace(
+    "chain_id TEXT NOT NULL CHECK (chain_id = 'eip155:1'),",
+    "chain_id TEXT NOT NULL CHECK (chain_id IN ('eip155:1', 'eip155:8453', 'eip155:747474')),",
+  ).replace(
+    "stage TEXT NOT NULL CHECK (stage IN ('single', 'locked-unlock')),",
+    "stage TEXT NOT NULL CHECK (stage IN ('single', 'redeem', 'locked-unlock', 'locked-unlock-redeem')),",
+  );
 
 /**
  * Correlates the two independently admitted legs of a locked yvUSD exit.
@@ -2283,19 +2332,21 @@ async function migrateTransactionOperationsToV22(
   }
 }
 
-function earnWorkflowTableSchema(name: string): string {
-  const start = CREATE_EARN_WORKFLOW_OPERATION_SCHEMA.indexOf(
-    `CREATE TABLE ${name}`,
-  );
-  const end = CREATE_EARN_WORKFLOW_OPERATION_SCHEMA.indexOf(";", start);
+function earnWorkflowTableSchema(
+  name: string,
+  schema: string = CREATE_EARN_WORKFLOW_OPERATION_SCHEMA,
+): string {
+  const start = schema.indexOf(`CREATE TABLE ${name}`);
+  const end = schema.indexOf(";", start);
   if (start < 0 || end < 0)
     throw new Error("Earn workflow schema definition is corrupt");
-  return CREATE_EARN_WORKFLOW_OPERATION_SCHEMA.slice(start, end + 1);
+  return schema.slice(start, end + 1);
 }
 
 /** The dormant workflow tables are strict durable associations, not a cache. */
-async function validateEarnWorkflowOperationPersistence(
+async function validateEarnWorkflowOperationPersistenceAgainst(
   database: SQLiteDatabase,
+  schema: string,
 ): Promise<void> {
   const expected = new Map<string, readonly string[]>([
     [
@@ -2348,7 +2399,7 @@ async function validateEarnWorkflowOperationPersistence(
     }
     if (
       (await tableSql(database, name)) !==
-      normalizeOwnedTableSql(earnWorkflowTableSchema(name))
+      normalizeOwnedTableSql(earnWorkflowTableSchema(name, schema))
     ) {
       throw new Error(
         "Earn workflow persistence constraints are missing or corrupt",
@@ -2360,6 +2411,148 @@ async function validateEarnWorkflowOperationPersistence(
   }>("SELECT count(*) AS count FROM pragma_foreign_key_check");
   if ((foreignKeyProblems?.count ?? 1) !== 0) {
     throw new Error("Earn workflow persistence foreign-key integrity failed");
+  }
+}
+
+async function validateEarnWorkflowOperationPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  await validateEarnWorkflowOperationPersistenceAgainst(
+    database,
+    CREATE_EARN_WORKFLOW_OPERATION_SCHEMA,
+  );
+}
+
+/**
+ * Rebuilds the only mutable-check Earn parent while preserving every durable
+ * workflow, step, and receipt-only locked-exit relation.  Child tables are
+ * intentionally recreated before their parent is dropped: SQLite retargets
+ * foreign keys during a parent rename, which is unsafe for this relation.
+ */
+async function migrateEarnWorkflowOperationsToV27(
+  database: SQLiteDatabase,
+): Promise<void> {
+  try {
+    await validateEarnWorkflowOperationPersistenceAgainst(
+      database,
+      CREATE_EARN_WORKFLOW_OPERATION_SCHEMA_V26,
+    );
+  } catch (v26Error) {
+    // Historical-fixture and interrupted-development databases can already
+    // carry the exact current empty/valid relation while their user_version
+    // still predates it. Never downgrade/rebuild that known strict superset.
+    try {
+      await validateEarnWorkflowOperationPersistence(database);
+      return;
+    } catch {
+      throw v26Error;
+    }
+  }
+  const handoffTable = await database.getFirstAsync<{ readonly name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'earn_locked_exit_handoffs'",
+  );
+  if (handoffTable) await validateEarnLockedExitHandoffPersistence(database);
+
+  const extraObjects = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: "index" | "trigger";
+  }>(
+    "SELECT name, type FROM sqlite_master WHERE type IN ('index', 'trigger') AND sql IS NOT NULL AND tbl_name IN ('earn_workflows', 'earn_workflow_steps', 'earn_locked_exit_handoffs') ORDER BY type ASC, name ASC",
+  );
+  const expectedIndexes = new Set([
+    "earn_workflow_steps_recovery",
+    ...(handoffTable ? ["earn_locked_exit_handoffs_account"] : []),
+  ]);
+  if (
+    extraObjects.some(
+      (object) => object.type !== "index" || !expectedIndexes.has(object.name),
+    )
+  ) {
+    throw new Error(
+      "Earn workflow migration cannot discard unknown schema objects",
+    );
+  }
+
+  type StoredRow = Record<string, string | number | null>;
+  const workflowRows = await database.getAllAsync<StoredRow>(
+    "SELECT workflow_id, account_id, account_address, chain_id, vault_id, variant_id, action, stage, amount_base_units, policy_version, config_fingerprint, state, created_at, updated_at FROM earn_workflows ORDER BY created_at ASC, workflow_id ASC",
+  );
+  const stepRows = await database.getAllAsync<StoredRow>(
+    "SELECT workflow_id, step_index, profile, preflight_fingerprint, anchor_number, anchor_hash, operation_id, state, receipt_status, receipt_block_number, receipt_block_hash, created_at, updated_at FROM earn_workflow_steps ORDER BY workflow_id ASC, step_index ASC",
+  );
+  const handoffRows = handoffTable
+    ? await database.getAllAsync<StoredRow>(
+        "SELECT parent_workflow_id, parent_operation_id, account_id, account_address, vault_id, receipt_transaction_hash, receipt_block_number, receipt_block_hash, child_workflow_id, created_at, updated_at FROM earn_locked_exit_handoffs ORDER BY parent_workflow_id ASC",
+      )
+    : [];
+
+  if (handoffTable)
+    await database.execAsync("DROP TABLE earn_locked_exit_handoffs;");
+  await database.execAsync(
+    "DROP TABLE earn_workflow_steps; DROP TABLE earn_workflows;\n" +
+      CREATE_EARN_WORKFLOW_OPERATION_SCHEMA,
+  );
+  for (const row of workflowRows) {
+    await database.runAsync(
+      "INSERT INTO earn_workflows (workflow_id, account_id, account_address, chain_id, vault_id, variant_id, action, stage, amount_base_units, policy_version, config_fingerprint, state, created_at, updated_at) VALUES ($workflowId, $accountId, $accountAddress, $chainId, $vaultId, $variantId, $action, $stage, $amount, $policyVersion, $configFingerprint, $state, $createdAt, $updatedAt)",
+      {
+        $workflowId: row.workflow_id,
+        $accountId: row.account_id,
+        $accountAddress: row.account_address,
+        $chainId: row.chain_id,
+        $vaultId: row.vault_id,
+        $variantId: row.variant_id,
+        $action: row.action,
+        $stage: row.stage,
+        $amount: row.amount_base_units,
+        $policyVersion: row.policy_version,
+        $configFingerprint: row.config_fingerprint,
+        $state: row.state,
+        $createdAt: row.created_at,
+        $updatedAt: row.updated_at,
+      } as SQLiteBindParams,
+    );
+  }
+  for (const row of stepRows) {
+    await database.runAsync(
+      "INSERT INTO earn_workflow_steps (workflow_id, step_index, profile, preflight_fingerprint, anchor_number, anchor_hash, operation_id, state, receipt_status, receipt_block_number, receipt_block_hash, created_at, updated_at) VALUES ($workflowId, $stepIndex, $profile, $preflightFingerprint, $anchorNumber, $anchorHash, $operationId, $state, $receiptStatus, $receiptBlockNumber, $receiptBlockHash, $createdAt, $updatedAt)",
+      {
+        $workflowId: row.workflow_id,
+        $stepIndex: row.step_index,
+        $profile: row.profile,
+        $preflightFingerprint: row.preflight_fingerprint,
+        $anchorNumber: row.anchor_number,
+        $anchorHash: row.anchor_hash,
+        $operationId: row.operation_id,
+        $state: row.state,
+        $receiptStatus: row.receipt_status,
+        $receiptBlockNumber: row.receipt_block_number,
+        $receiptBlockHash: row.receipt_block_hash,
+        $createdAt: row.created_at,
+        $updatedAt: row.updated_at,
+      } as SQLiteBindParams,
+    );
+  }
+  if (handoffTable) {
+    await database.execAsync(CREATE_EARN_LOCKED_EXIT_HANDOFF_SCHEMA);
+    for (const row of handoffRows) {
+      await database.runAsync(
+        "INSERT INTO earn_locked_exit_handoffs (parent_workflow_id, parent_operation_id, account_id, account_address, vault_id, receipt_transaction_hash, receipt_block_number, receipt_block_hash, child_workflow_id, created_at, updated_at) VALUES ($parentWorkflowId, $parentOperationId, $accountId, $accountAddress, $vaultId, $receiptTransactionHash, $receiptBlockNumber, $receiptBlockHash, $childWorkflowId, $createdAt, $updatedAt)",
+        {
+          $parentWorkflowId: row.parent_workflow_id,
+          $parentOperationId: row.parent_operation_id,
+          $accountId: row.account_id,
+          $accountAddress: row.account_address,
+          $vaultId: row.vault_id,
+          $receiptTransactionHash: row.receipt_transaction_hash,
+          $receiptBlockNumber: row.receipt_block_number,
+          $receiptBlockHash: row.receipt_block_hash,
+          $childWorkflowId: row.child_workflow_id,
+          $createdAt: row.created_at,
+          $updatedAt: row.updated_at,
+        } as SQLiteBindParams,
+      );
+    }
   }
 }
 
@@ -2631,6 +2824,464 @@ async function removeEmptyFutureActivityDiscoveryArtifacts(
      DROP TABLE IF EXISTS incoming_erc20_activity;`,
   );
   void names;
+}
+
+const CREATE_PHASE_ONE_PERSISTENCE_SCHEMA = [
+  CREATE_SESSION_GUARDRAILS_SCHEMA,
+  CREATE_WALLETCONNECT_SAFE_PERMISSIONS_TABLE_SCHEMA,
+  CREATE_WALLETCONNECT_SAFE_PERMISSIONS_EXPIRY_INDEX_SCHEMA,
+  CREATE_SWEEP_OPERATION_SCHEMA,
+  TRANSACTION_REPLACEMENT_SCHEMA_SQL,
+].join("\n");
+
+type OwnedColumn = readonly [
+  name: string,
+  type: "TEXT" | "INTEGER",
+  notnull: 0 | 1,
+  pk: number,
+];
+
+type OwnedForeignKey = Readonly<{
+  readonly table: string;
+  readonly from: string;
+  readonly to: string;
+  readonly onDelete: "CASCADE" | "RESTRICT" | "SET NULL" | "NO ACTION";
+}>;
+
+const SESSION_GUARDRAIL_COLUMNS: readonly OwnedColumn[] = [
+  ["session_scope", "TEXT", 1, 1],
+  ["account", "TEXT", 1, 2],
+  ["chain_id", "TEXT", 1, 3],
+  ["policy_version", "INTEGER", 1, 0],
+  ["mode", "TEXT", 1, 0],
+  ["targets_json", "TEXT", 0, 0],
+  ["spenders_json", "TEXT", 0, 0],
+  ["native_value_ceiling", "TEXT", 0, 0],
+  ["token_ceilings_json", "TEXT", 0, 0],
+  ["expires_at", "INTEGER", 0, 0],
+  ["created_at", "INTEGER", 1, 0],
+  ["updated_at", "INTEGER", 1, 0],
+  ["revision", "INTEGER", 1, 0],
+];
+
+const WALLETCONNECT_SAFE_PERMISSION_COLUMNS: readonly OwnedColumn[] = [
+  ["session_scope", "TEXT", 1, 1],
+  ["account", "TEXT", 1, 2],
+  ["grant_version", "INTEGER", 1, 0],
+  ["chains_json", "TEXT", 1, 0],
+  ["methods_json", "TEXT", 1, 0],
+  ["expires_at", "INTEGER", 1, 0],
+  ["granted_at", "INTEGER", 1, 0],
+];
+
+const SWEEP_OPERATION_COLUMNS: readonly OwnedColumn[] = [
+  ["sweep_id", "TEXT", 1, 1],
+  ["account", "TEXT", 1, 0],
+  ["chain_id", "TEXT", 1, 0],
+  ["recipient", "TEXT", 1, 0],
+  ["call_count", "INTEGER", 1, 0],
+  ["evidence_fingerprint", "TEXT", 1, 0],
+  ["evidence_json", "TEXT", 1, 0],
+  ["config_fingerprint", "TEXT", 1, 0],
+  ["created_at", "INTEGER", 1, 0],
+  ["updated_at", "INTEGER", 1, 0],
+  ["expires_at", "INTEGER", 1, 0],
+];
+
+const SWEEP_OPERATION_CALL_COLUMNS: readonly OwnedColumn[] = [
+  ["sweep_id", "TEXT", 1, 1],
+  ["call_index", "INTEGER", 1, 2],
+  ["call_fingerprint", "TEXT", 1, 0],
+  ["transaction_operation_id", "TEXT", 1, 0],
+  ["receipt_transaction_hash", "TEXT", 0, 0],
+  ["receipt_status", "TEXT", 0, 0],
+  ["receipt_block_number", "TEXT", 0, 0],
+  ["receipt_block_hash", "TEXT", 0, 0],
+  ["created_at", "INTEGER", 1, 0],
+  ["updated_at", "INTEGER", 1, 0],
+];
+
+const TRANSACTION_REPLACEMENT_LINEAGE_COLUMNS: readonly OwnedColumn[] = [
+  ["lineage_id", "TEXT", 1, 1],
+  ["original_operation_id", "TEXT", 1, 0],
+  ["original_hash", "TEXT", 1, 0],
+  ["chain_id", "TEXT", 1, 0],
+  ["signer_address", "TEXT", 1, 0],
+  ["signer_account_id", "TEXT", 1, 0],
+  ["config_fingerprint", "TEXT", 1, 0],
+  ["original_unsigned_transaction", "TEXT", 1, 0],
+  ["original_raw_transaction", "TEXT", 1, 0],
+  ["original_envelope_fingerprint", "TEXT", 1, 0],
+  ["created_at", "INTEGER", 1, 0],
+];
+
+const TRANSACTION_REPLACEMENT_ATTEMPT_COLUMNS: readonly OwnedColumn[] = [
+  ["attempt_id", "TEXT", 1, 1],
+  ["lineage_id", "TEXT", 1, 0],
+  ["replacement_kind", "TEXT", 1, 0],
+  ["state", "TEXT", 1, 0],
+  ["config_fingerprint", "TEXT", 1, 0],
+  ["preflight_fingerprint", "TEXT", 1, 0],
+  ["observed_at", "INTEGER", 1, 0],
+  ["expires_at", "INTEGER", 1, 0],
+  ["candidate_fingerprints_json", "TEXT", 1, 0],
+  ["candidate_unsigned_transactions_json", "TEXT", 1, 0],
+  ["market_max_base_fee_per_gas", "TEXT", 1, 0],
+  ["market_max_priority_fee_per_gas", "TEXT", 1, 0],
+  ["replacement_unsigned_transaction", "TEXT", 1, 0],
+  ["replacement_envelope_fingerprint", "TEXT", 1, 0],
+  ["raw_transaction", "TEXT", 0, 0],
+  ["hash", "TEXT", 0, 0],
+  ["submission_started_at", "INTEGER", 0, 0],
+  ["submission_uncertain_at", "INTEGER", 0, 0],
+  ["submission_retry_count", "INTEGER", 1, 0],
+  ["submitted_at", "INTEGER", 0, 0],
+  ["receipt_transaction_hash", "TEXT", 0, 0],
+  ["receipt_block_hash", "TEXT", 0, 0],
+  ["receipt_block_number", "TEXT", 0, 0],
+  ["receipt_status", "INTEGER", 0, 0],
+  ["created_at", "INTEGER", 1, 0],
+  ["updated_at", "INTEGER", 1, 0],
+];
+
+function phaseOneObjectSql(
+  schema: string,
+  name: string,
+  type: "table" | "index",
+): string {
+  const markers =
+    type === "table"
+      ? [`CREATE TABLE ${name}`]
+      : [`CREATE INDEX ${name}`, `CREATE UNIQUE INDEX ${name}`];
+  const start =
+    markers
+      .map((marker) => schema.indexOf(marker))
+      .find((candidate) => candidate >= 0) ?? -1;
+  const end = schema.indexOf(";", start);
+  if (start < 0 || end < 0) {
+    throw new Error("Phase-1 persistence schema definition is corrupt");
+  }
+  return schema.slice(start, end + 1);
+}
+
+async function validateExactOwnedColumns(
+  database: SQLiteDatabase,
+  table: string,
+  expected: readonly OwnedColumn[],
+): Promise<void> {
+  const actual = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+       FROM pragma_table_info('${table}') ORDER BY cid ASC`,
+  );
+  if (
+    actual.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], index) => {
+      const column = actual[index];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    })
+  ) {
+    throw new Error("Phase-1 persistence columns are missing or corrupt");
+  }
+}
+
+async function validateExactOwnedForeignKeys(
+  database: SQLiteDatabase,
+  table: string,
+  expected: readonly OwnedForeignKey[],
+): Promise<void> {
+  const actual = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+       FROM pragma_foreign_key_list('${table}')
+       ORDER BY "table" ASC, "from" ASC, "to" ASC, on_delete ASC`,
+  );
+  const normalizedExpected = [...expected].sort(
+    (left, right) =>
+      left.table.localeCompare(right.table) ||
+      left.from.localeCompare(right.from) ||
+      left.to.localeCompare(right.to) ||
+      left.onDelete.localeCompare(right.onDelete),
+  );
+  if (
+    actual.length !== normalizedExpected.length ||
+    normalizedExpected.some((foreignKey, index) => {
+      const candidate = actual[index];
+      return (
+        candidate?.table !== foreignKey.table ||
+        candidate.from !== foreignKey.from ||
+        candidate.to !== foreignKey.to ||
+        candidate.on_delete.toUpperCase() !== foreignKey.onDelete
+      );
+    })
+  ) {
+    throw new Error("Phase-1 persistence foreign keys are missing or corrupt");
+  }
+}
+
+async function validateExactPhaseOneTable(
+  database: SQLiteDatabase,
+  input: Readonly<{
+    readonly name: string;
+    readonly schema: string;
+    readonly columns: readonly OwnedColumn[];
+    readonly foreignKeys: readonly OwnedForeignKey[];
+  }>,
+): Promise<void> {
+  await validateExactOwnedColumns(database, input.name, input.columns);
+  if (
+    (await tableSql(database, input.name)) !==
+    normalizeOwnedTableSql(phaseOneObjectSql(input.schema, input.name, "table"))
+  ) {
+    throw new Error("Phase-1 persistence constraints are missing or corrupt");
+  }
+  await validateExactOwnedForeignKeys(database, input.name, input.foreignKeys);
+}
+
+async function validateExactPhaseOneIndexes(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const actual = await database.getAllAsync<{
+    readonly name: string;
+    readonly tbl_name: string;
+    readonly sql: string | null;
+  }>(
+    `SELECT name, tbl_name, sql FROM sqlite_master
+      WHERE type = 'index' AND tbl_name IN (
+        'session_guardrails', 'walletconnect_session_permissions',
+        'sweep_operations', 'sweep_operation_calls',
+        'transaction_replacement_lineages', 'transaction_replacement_attempts'
+      ) AND sql IS NOT NULL
+      ORDER BY name ASC`,
+  );
+  const expected = [
+    {
+      name: "sweep_operation_calls_recovery",
+      table: "sweep_operation_calls",
+      sql: phaseOneObjectSql(
+        CREATE_SWEEP_OPERATION_SCHEMA,
+        "sweep_operation_calls_recovery",
+        "index",
+      ),
+    },
+    {
+      name: "transaction_replacement_attempts_one_active_lineage",
+      table: "transaction_replacement_attempts",
+      sql: phaseOneObjectSql(
+        TRANSACTION_REPLACEMENT_SCHEMA_SQL,
+        "transaction_replacement_attempts_one_active_lineage",
+        "index",
+      ),
+    },
+    {
+      name: "transaction_replacement_attempts_recovery",
+      table: "transaction_replacement_attempts",
+      sql: phaseOneObjectSql(
+        TRANSACTION_REPLACEMENT_SCHEMA_SQL,
+        "transaction_replacement_attempts_recovery",
+        "index",
+      ),
+    },
+    {
+      name: "walletconnect_session_permissions_expires_at",
+      table: "walletconnect_session_permissions",
+      sql: CREATE_WALLETCONNECT_SAFE_PERMISSIONS_EXPIRY_INDEX_SCHEMA,
+    },
+  ].sort((left, right) => left.name.localeCompare(right.name));
+  if (
+    actual.length !== expected.length ||
+    expected.some((index, position) => {
+      const candidate = actual[position];
+      return (
+        candidate?.name !== index.name ||
+        candidate.tbl_name !== index.table ||
+        candidate.sql === null ||
+        normalizeOwnedTableSql(candidate.sql) !==
+          normalizeOwnedTableSql(index.sql)
+      );
+    })
+  ) {
+    throw new Error("Phase-1 persistence indexes are missing or corrupt");
+  }
+}
+
+async function assertNoPhaseOnePersistenceTriggers(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const trigger = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name IN (
+       'session_guardrails', 'walletconnect_session_permissions',
+       'sweep_operations', 'sweep_operation_calls',
+       'transaction_replacement_lineages', 'transaction_replacement_attempts'
+     ) LIMIT 1`,
+  );
+  if (trigger) {
+    throw new Error("Phase-1 persistence triggers are not permitted");
+  }
+}
+
+async function validateWalletConnectSafePermissionPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const rows = await database.getAllAsync<unknown>(
+    `SELECT session_scope, account, grant_version, chains_json, methods_json,
+            expires_at, granted_at
+       FROM walletconnect_session_permissions
+      ORDER BY session_scope ASC, account ASC
+      LIMIT ${MAX_WALLETCONNECT_SAFE_PERMISSION_GRANTS + 1}`,
+  );
+  if (rows.length > MAX_WALLETCONNECT_SAFE_PERMISSION_GRANTS) {
+    throw new Error("WalletConnect safe permission capacity is corrupt");
+  }
+  const principals = new Set<string>();
+  for (const row of rows) {
+    const stored = decodeWalletConnectSafePermissionRow(row);
+    const principal = `${stored.grant.sessionScope}:${stored.grant.account}`;
+    if (principals.has(principal)) {
+      throw new Error("WalletConnect safe permission identity is corrupt");
+    }
+    principals.add(principal);
+  }
+}
+
+async function validatePhaseOnePersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  if (
+    SESSION_GUARDRAIL_SCHEMA_COLUMNS.length !==
+      SESSION_GUARDRAIL_COLUMNS.length ||
+    SESSION_GUARDRAIL_SCHEMA_COLUMNS.some(
+      (name, index) => name !== SESSION_GUARDRAIL_COLUMNS[index]?.[0],
+    ) ||
+    WALLETCONNECT_SAFE_PERMISSION_SCHEMA_COLUMNS.length !==
+      WALLETCONNECT_SAFE_PERMISSION_COLUMNS.length ||
+    WALLETCONNECT_SAFE_PERMISSION_SCHEMA_COLUMNS.some(
+      (name, index) =>
+        name !== WALLETCONNECT_SAFE_PERMISSION_COLUMNS[index]?.[0],
+    )
+  ) {
+    throw new Error("Phase-1 persistence validator contract is corrupt");
+  }
+  await validateExactPhaseOneTable(database, {
+    name: "session_guardrails",
+    schema: CREATE_SESSION_GUARDRAILS_SCHEMA,
+    columns: SESSION_GUARDRAIL_COLUMNS,
+    foreignKeys: [],
+  });
+  await validateExactPhaseOneTable(database, {
+    name: "walletconnect_session_permissions",
+    schema: CREATE_WALLETCONNECT_SAFE_PERMISSIONS_TABLE_SCHEMA,
+    columns: WALLETCONNECT_SAFE_PERMISSION_COLUMNS,
+    foreignKeys: [],
+  });
+  await validateExactPhaseOneTable(database, {
+    name: "sweep_operations",
+    schema: CREATE_SWEEP_OPERATION_SCHEMA,
+    columns: SWEEP_OPERATION_COLUMNS,
+    foreignKeys: [],
+  });
+  await validateExactPhaseOneTable(database, {
+    name: "sweep_operation_calls",
+    schema: CREATE_SWEEP_OPERATION_SCHEMA,
+    columns: SWEEP_OPERATION_CALL_COLUMNS,
+    foreignKeys: [
+      {
+        table: "sweep_operations",
+        from: "sweep_id",
+        to: "sweep_id",
+        onDelete: "RESTRICT",
+      },
+      {
+        table: "transaction_operations",
+        from: "transaction_operation_id",
+        to: "operation_id",
+        onDelete: "RESTRICT",
+      },
+    ],
+  });
+  if (
+    MAX_TRANSACTION_REPLACEMENT_LINEAGES !== 64 ||
+    MAX_TRANSACTION_REPLACEMENT_ATTEMPTS_PER_LINEAGE !== 4
+  ) {
+    throw new Error("Phase-1 transaction replacement capacity is corrupt");
+  }
+  await validateExactPhaseOneTable(database, {
+    name: "transaction_replacement_lineages",
+    schema: TRANSACTION_REPLACEMENT_SCHEMA_SQL,
+    columns: TRANSACTION_REPLACEMENT_LINEAGE_COLUMNS,
+    foreignKeys: [
+      {
+        table: "transaction_operations",
+        from: "original_operation_id",
+        to: "operation_id",
+        onDelete: "RESTRICT",
+      },
+    ],
+  });
+  await validateExactPhaseOneTable(database, {
+    name: "transaction_replacement_attempts",
+    schema: TRANSACTION_REPLACEMENT_SCHEMA_SQL,
+    columns: TRANSACTION_REPLACEMENT_ATTEMPT_COLUMNS,
+    foreignKeys: [
+      {
+        table: "transaction_replacement_lineages",
+        from: "lineage_id",
+        to: "lineage_id",
+        onDelete: "RESTRICT",
+      },
+    ],
+  });
+  await validateExactPhaseOneIndexes(database);
+  await assertNoPhaseOnePersistenceTriggers(database);
+  await listSessionGuardrailsInTransaction(database);
+  await validateWalletConnectSafePermissionPersistence(database);
+  await validateSweepOperationsInTransaction(database);
+  await validateTransactionReplacementPersistenceInTransaction(database);
+  const foreignKeyProblems = await database.getFirstAsync<{
+    readonly count: number;
+  }>("SELECT count(*) AS count FROM pragma_foreign_key_check");
+  if ((foreignKeyProblems?.count ?? 1) !== 0) {
+    throw new Error("Phase-1 persistence foreign-key integrity failed");
+  }
+}
+
+/** v25 and older databases must not carry claimed or substitute v26 state. */
+async function rejectPreexistingPhaseOnePersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const object = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_master WHERE
+       (type IN ('table', 'index') AND name IN (
+         'session_guardrails', 'walletconnect_session_permissions',
+         'walletconnect_session_permissions_expires_at', 'sweep_operations',
+         'sweep_operation_calls', 'sweep_operation_calls_recovery',
+         'transaction_replacement_lineages', 'transaction_replacement_attempts',
+         'transaction_replacement_attempts_one_active_lineage',
+         'transaction_replacement_attempts_recovery'
+       )) OR
+       (type = 'trigger' AND tbl_name IN (
+         'session_guardrails', 'walletconnect_session_permissions',
+         'sweep_operations', 'sweep_operation_calls',
+         'transaction_replacement_lineages', 'transaction_replacement_attempts'
+       ))
+     LIMIT 1`,
+  );
+  if (object) {
+    throw new Error("Pre-v26 public database contains Phase-1 persistence");
+  }
 }
 
 /**

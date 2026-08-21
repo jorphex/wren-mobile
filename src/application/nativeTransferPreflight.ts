@@ -7,6 +7,10 @@ import { readAccountRegistry } from "../adapters/sqlite/accountRegistry";
 import type { SecretAccount } from "../domain/account";
 import { formatBaseUnits } from "../domain/balance";
 import type { EvmChainConfig } from "../domain/chain";
+import {
+  revalidateEip1559FeeEditPreparation,
+  type Eip1559FeeEditPreparation,
+} from "../domain/eip1559FeeEdit";
 import { parseNativeSendAmount } from "../domain/send";
 import {
   createNativeTransferPreflight,
@@ -310,13 +314,23 @@ async function read(
  * only a signer identity, contact revision/address, and amount—not a display
  * draft—so no stale display data can become confirmation authority.
  */
-export async function buildNativeTransferPreflight(
+async function buildNativeTransferPreflightForFeePolicy(
   database: SQLiteDatabase,
   rpc: RpcPort,
   input: NativeTransferPreflightRequest,
   nowMs: () => number = Date.now,
+  feeEditCandidate?: unknown,
 ): Promise<NativeTransferPreflight> {
   const request = exactRequest(input);
+  let feeEdit: Eip1559FeeEditPreparation | undefined;
+  if (feeEditCandidate !== undefined) {
+    try {
+      feeEdit = revalidateEip1559FeeEditPreparation(feeEditCandidate);
+      if (nowMs() >= feeEdit.expiresAtMs) throw new Error("expired");
+    } catch {
+      throw new NativeTransferPreflightAuthorityError("invalid-request");
+    }
+  }
   const signerId = request.signerId as string;
   const initialSigner = await readSigner(database, signerId);
   const initialChain = (await readEvmChainRegistry(database)).selected;
@@ -390,6 +404,13 @@ export async function buildNativeTransferPreflight(
       anchoredBlock.number,
       anchoredBlock.baseFeePerGas,
     );
+    const executionFee = feeEdit
+      ? {
+          ...fee,
+          maxFeePerGas: `0x${feeEdit.fees.maxFeePerGas.toString(16)}`,
+          maxPriorityFeePerGas: `0x${feeEdit.fees.maxPriorityFeePerGas.toString(16)}`,
+        }
+      : fee;
     const transaction = Object.freeze({
       from: initialSigner.address,
       to: initialRecipient.address,
@@ -397,8 +418,8 @@ export async function buildNativeTransferPreflight(
       nonce: canonicalQuantity(anchoredNonce),
       input: "0x",
       type: "0x2",
-      maxFeePerGas: fee.maxFeePerGas,
-      maxPriorityFeePerGas: fee.maxPriorityFeePerGas,
+      maxFeePerGas: executionFee.maxFeePerGas,
+      maxPriorityFeePerGas: executionFee.maxPriorityFeePerGas,
       accessList: [],
     });
     const gasEstimate = await read(session, "eth_estimateGas", [
@@ -415,6 +436,13 @@ export async function buildNativeTransferPreflight(
       initialRecipient,
     );
     const observedAtMs = nowMs();
+    const expiresAtMs = Math.min(
+      observedAtMs + PREFLIGHT_LIFETIME_MS,
+      feeEdit?.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
+    );
+    if (expiresAtMs <= observedAtMs) {
+      throw new NativeTransferPreflightAuthorityError("invalid-request");
+    }
     const prepared = prepareNativeTransferPreflight({
       signer: {
         id: preparationAuthority.signer.id,
@@ -450,9 +478,10 @@ export async function buildNativeTransferPreflight(
       nonces: { anchored: anchoredNonce, pending: pendingNonce },
       code: { sender: senderCode, recipient: recipientCode },
       gasEstimate,
-      fee,
+      fee: executionFee,
+      ...(feeEdit ? { feePolicy: "user-override" as const, feeEdit } : {}),
       observedAtMs,
-      expiresAtMs: observedAtMs + PREFLIGHT_LIFETIME_MS,
+      expiresAtMs,
     });
     if (prepared.unsignedTransaction.type !== "eip1559") {
       throw new Error("Legacy fee policy is unavailable in this preflight");
@@ -491,6 +520,9 @@ export async function buildNativeTransferPreflight(
       initialChain,
       initialRecipient,
     );
+    if (feeEdit && nowMs() >= feeEdit.expiresAtMs) {
+      throw new NativeTransferPreflightAuthorityError("invalid-request");
+    }
     return createNativeTransferPreflight({
       prepared,
       simulation,
@@ -499,4 +531,31 @@ export async function buildNativeTransferPreflight(
   } finally {
     session?.close();
   }
+}
+
+/** Fresh automatic-fee native-transfer evidence. */
+export function buildNativeTransferPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  input: NativeTransferPreflightRequest,
+  nowMs: () => number = Date.now,
+): Promise<NativeTransferPreflight> {
+  return buildNativeTransferPreflightForFeePolicy(database, rpc, input, nowMs);
+}
+
+/** Fresh native-transfer evidence for one immutable user-reviewed fee pair. */
+export function buildNativeTransferFeeEditPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  input: NativeTransferPreflightRequest,
+  feeEditCandidate: unknown,
+  nowMs: () => number = Date.now,
+): Promise<NativeTransferPreflight> {
+  return buildNativeTransferPreflightForFeePolicy(
+    database,
+    rpc,
+    input,
+    nowMs,
+    feeEditCandidate,
+  );
 }

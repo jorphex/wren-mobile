@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
+import WrenVaultModule from "../../modules/wren-vault";
 import {
   getWalletConnectTransport,
   type WalletConnectTransport,
@@ -25,6 +26,7 @@ export function createProductionAccountRemovalAuthority(
   database: SQLiteDatabase,
 ): AccountRemovalAuthority {
   const projectId = configuredProjectId();
+  const qualificationBuild = WrenVaultModule.qualificationBuild === true;
   return createAccountRemovalAuthority({
     projectId,
     readRegistry: () => readAccountRegistry(database),
@@ -38,6 +40,7 @@ export function createProductionAccountRemovalAuthority(
     getTransport: (candidateProjectId: string) =>
       getWalletConnectTransport(
         candidateProjectId,
+        qualificationBuild,
       ) as Promise<WalletConnectTransport>,
   });
 }

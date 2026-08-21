@@ -7,6 +7,10 @@ import {
   revalidateNativeTransferPreflight,
   type NativeTransferPreflight,
 } from "./nativeTransferPreflight";
+import {
+  revalidateEip1559FeeEditPreparation,
+  type Eip1559FeeEditPreparation,
+} from "./eip1559FeeEdit";
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -104,6 +108,8 @@ export interface NativeTransferSigningRequest {
       readonly succeeded: true;
     }>;
     readonly recipientCode: "no-code" | "contract" | "eip-7702-delegation";
+    /** Exact immutable user-fee preparation; omitted from automatic requests. */
+    readonly feeEdit?: Eip1559FeeEditPreparation;
   }>;
   readonly preflightFingerprint: string;
   readonly configFingerprint: string;
@@ -226,6 +232,49 @@ function decimal(value: unknown): string {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight);
   }
   return value.toString();
+}
+
+function canonicalFeeEdit(
+  candidate: unknown,
+  expected: Readonly<{
+    chainId: string;
+    signerId: string;
+    signerAddress: string;
+    configFingerprint: string;
+    nonce: bigint;
+    to: string;
+    value: bigint;
+    gasLimit: bigint;
+    maxFeePerGas: bigint;
+    maxPriorityFeePerGas: bigint;
+    unsignedSerialized: string;
+  }>,
+): Eip1559FeeEditPreparation {
+  let preparation: Eip1559FeeEditPreparation;
+  try {
+    preparation = revalidateEip1559FeeEditPreparation(candidate);
+  } catch {
+    fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
+  }
+  if (
+    preparation.source.profile !== "native-transfer-type2-v1" ||
+    preparation.source.chainId !== expected.chainId ||
+    preparation.source.configFingerprint !== expected.configFingerprint ||
+    preparation.source.signerId !== expected.signerId ||
+    preparation.source.signerAddress !== expected.signerAddress ||
+    preparation.edited.chainId !== expected.chainId ||
+    preparation.edited.nonce !== expected.nonce ||
+    preparation.edited.to !== expected.to ||
+    preparation.edited.value !== expected.value ||
+    preparation.edited.data !== "0x" ||
+    preparation.edited.gasLimit !== expected.gasLimit ||
+    preparation.edited.maxFeePerGas !== expected.maxFeePerGas ||
+    preparation.edited.maxPriorityFeePerGas !== expected.maxPriorityFeePerGas ||
+    preparation.edited.unsignedSerialized !== expected.unsignedSerialized
+  ) {
+    fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
+  }
+  return preparation;
 }
 
 function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
@@ -437,11 +486,22 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.UnsupportedTransaction);
   }
 
+  let hasFeeEdit = false;
+  try {
+    hasFeeEdit =
+      root.evidence !== null &&
+      typeof root.evidence === "object" &&
+      !Array.isArray(root.evidence) &&
+      Object.hasOwn(root.evidence, "feeEdit");
+  } catch {
+    fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight);
+  }
   const evidence = exactRecord(
     root.evidence,
     [
       "configFingerprint",
       "additionalFeeSemantics",
+      ...(hasFeeEdit ? ["feeEdit"] : []),
       "block",
       "balances",
       "nonces",
@@ -462,6 +522,22 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
   ) {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight);
   }
+
+  const feeEdit = hasFeeEdit
+    ? canonicalFeeEdit(evidence.feeEdit, {
+        chainId,
+        signerId: validatedSigner.id,
+        signerAddress: validatedSigner.address,
+        configFingerprint: evidence.configFingerprint as string,
+        nonce: unsigned.nonce as bigint,
+        to: recipientAddress,
+        value: unsigned.value as bigint,
+        gasLimit: unsigned.gasLimit as bigint,
+        maxFeePerGas: unsigned.maxFeePerGas as bigint,
+        maxPriorityFeePerGas: unsigned.maxPriorityFeePerGas as bigint,
+        unsignedSerialized: unsigned.serialized as string,
+      })
+    : undefined;
 
   const numericChainId = BigInt(chainId.slice("eip155:".length));
   let decoded: Transaction;
@@ -555,6 +631,7 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
         succeeded: true as const,
       },
       recipientCode: validatedPreflight.evidence.code.recipient.classification,
+      ...(feeEdit ? { feeEdit } : {}),
     },
     preflightFingerprint: root.fingerprint,
     configFingerprint: evidence.configFingerprint,
@@ -823,9 +900,24 @@ function canonicalRequest(
   ) {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
   }
+  let hasFeeEdit = false;
+  try {
+    hasFeeEdit =
+      root.reviewEvidence !== null &&
+      typeof root.reviewEvidence === "object" &&
+      !Array.isArray(root.reviewEvidence) &&
+      Object.hasOwn(root.reviewEvidence, "feeEdit");
+  } catch {
+    fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
+  }
   const reviewEvidence = exactRecord(
     root.reviewEvidence,
-    ["availableBalance", "simulation", "recipientCode"],
+    [
+      "availableBalance",
+      "simulation",
+      "recipientCode",
+      ...(hasFeeEdit ? ["feeEdit"] : []),
+    ],
     NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest,
   );
   const reviewSimulation = exactRecord(
@@ -864,6 +956,21 @@ function canonicalRequest(
   ) {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
   }
+  const feeEdit = hasFeeEdit
+    ? canonicalFeeEdit(reviewEvidence.feeEdit, {
+        chainId,
+        signerId: account.id,
+        signerAddress: account.address,
+        configFingerprint: root.configFingerprint as string,
+        nonce: BigInt(decoded.nonce),
+        to: recipientAddress,
+        value: decoded.value,
+        gasLimit: decoded.gasLimit,
+        maxFeePerGas: decodedMaxFeePerGas!,
+        maxPriorityFeePerGas: decodedMaxPriorityFeePerGas!,
+        unsignedSerialized: transaction.unsignedSerialized as string,
+      })
+    : undefined;
   return freezeDeep({
     kind: "nativeTransfer" as const,
     phase: "native-transfer-signing-request" as const,
@@ -910,6 +1017,7 @@ function canonicalRequest(
       },
       recipientCode: reviewEvidence.recipientCode as
         "no-code" | "contract" | "eip-7702-delegation",
+      ...(feeEdit ? { feeEdit } : {}),
     },
     preflightFingerprint: root.preflightFingerprint as string,
     configFingerprint: root.configFingerprint as string,

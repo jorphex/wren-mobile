@@ -6,6 +6,7 @@ import {
   validateErc20TransferPreflight,
   type Erc20TransferPreflight,
 } from "./erc20TransferPreflight";
+import type { Eip1559FeeEditPreparation } from "./eip1559FeeEdit";
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -70,6 +71,8 @@ export interface Erc20TransferSigningRequest {
     readonly warnings: readonly (
       "testnet" | "unverified-recipient" | "custom-token"
     )[];
+    /** Exact user-fee preparation, omitted from automatic-fee requests. */
+    readonly feeEdit?: Eip1559FeeEditPreparation;
   }>;
   readonly configFingerprint: `0x${string}`;
   /** Native ABI name: exact preflight evidence commitment. */
@@ -119,16 +122,47 @@ export function createErc20TransferSigningRequest(
   }
   if (
     !OPERATION_ID.test(operationId) ||
-    time(createdAtMs, "invalid-operation") > preflight.rail.evidence.expiresAtMs
+    time(createdAtMs, "invalid-operation") >=
+      preflight.rail.evidence.expiresAtMs
   )
     fail("invalid-operation");
   const transaction = preflight.rail.unsignedTransaction;
+  const chain = preflight.rail.chain;
   if (
     transaction.value !== 0n ||
     transaction.to.toLowerCase() !==
-      preflight.token.contractAddress.toLowerCase()
+      preflight.token.contractAddress.toLowerCase() ||
+    (chain.id !== "eip155:1" && chain.id !== "eip155:11155111")
   )
     fail("invalid-preflight");
+  const requestChain =
+    chain.id === "eip155:1" &&
+    chain.name === "Mainnet" &&
+    chain.testnet === false &&
+    chain.currency.symbol === "ETH"
+      ? Object.freeze({
+          id: "eip155:1" as const,
+          name: "Mainnet" as const,
+          testnet: false as const,
+          currency: Object.freeze({
+            symbol: "ETH" as const,
+            decimals: 18 as const,
+          }),
+        })
+      : chain.id === "eip155:11155111" &&
+          chain.name === "Sepolia" &&
+          chain.testnet === true &&
+          chain.currency.symbol === "sepETH"
+        ? Object.freeze({
+            id: "eip155:11155111" as const,
+            name: "Sepolia" as const,
+            testnet: true as const,
+            currency: Object.freeze({
+              symbol: "sepETH" as const,
+              decimals: 18 as const,
+            }),
+          })
+        : fail("invalid-preflight");
   return Object.freeze({
     kind: "erc20Transfer",
     phase: "erc20-transfer-signing-request",
@@ -137,10 +171,7 @@ export function createErc20TransferSigningRequest(
     operationId: operationId as `txop:${string}`,
     signer: Object.freeze({ ...preflight.rail.signer }),
     chain: Object.freeze({
-      id: preflight.rail.chain.id,
-      name: preflight.rail.chain.name,
-      testnet: preflight.rail.chain.testnet,
-      currency: Object.freeze({ ...preflight.rail.chain.currency }),
+      ...requestChain,
     }),
     token: Object.freeze({
       contractAddress: getAddress(preflight.token.contractAddress),
@@ -175,6 +206,9 @@ export function createErc20TransferSigningRequest(
           ? (["custom-token"] as const)
           : []),
       ]),
+      ...(preflight.rail.evidence.feeEdit
+        ? { feeEdit: preflight.rail.evidence.feeEdit }
+        : {}),
     }),
     configFingerprint: preflight.rail.evidence
       .configFingerprint as `0x${string}`,

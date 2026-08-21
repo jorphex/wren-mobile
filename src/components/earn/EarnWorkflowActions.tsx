@@ -426,7 +426,7 @@ export function EarnWorkflowActions({
       </EarnSection>
     );
   }
-  if (vault.chainId !== "eip155:1" || !snapshot) return null;
+  if (!snapshot) return null;
 
   const childExit =
     currentAction === "withdraw" && lockedExitHandoff !== undefined;
@@ -573,7 +573,7 @@ export function EarnWorkflowActions({
         </Text>
       ) : null}
       <Text style={styles.rpc}>
-        On-chain checks use your configured Ethereum RPC.
+        On-chain checks use your configured {vault.chainName} RPC.
       </Text>
     </EarnSection>
   );

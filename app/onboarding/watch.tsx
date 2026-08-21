@@ -3,8 +3,7 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text } from "react-native";
 
-import { saveWatchOnlyAccount } from "../../src/adapters/sqlite/watchOnlyAccounts";
-import { notifyAccountRegistryChanged } from "../../src/application/accountRegistry";
+import { admitWatchOnlyAccount } from "../../src/application/watchAccountAdmission";
 import { OnboardingSettlement } from "../../src/application/onboardingSettlement";
 import { completeProductOnboarding } from "../../src/application/productOnboarding";
 import {
@@ -118,8 +117,7 @@ export default function OnboardingWatchScreen() {
         label.trim() || resolved.ens?.name || "Watch account",
       );
       const outcome = await onboardingSettlement.begin(async () => {
-        await saveWatchOnlyAccount(database, resolved.account, canonicalLabel);
-        notifyAccountRegistryChanged();
+        await admitWatchOnlyAccount(database, resolved.account, canonicalLabel);
         return true;
       });
       if (outcome === "pending-completion") {

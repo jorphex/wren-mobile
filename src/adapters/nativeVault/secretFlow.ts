@@ -270,6 +270,7 @@ export function normalizeVaultReconciliationSnapshot(
   assertExactKeys(snapshot, [
     "deletingVaultIds",
     "managedVaults",
+    "occupiedAddresses",
     "operationalSigners",
     "preservedVaultIds",
     "selectedChainAuthority",
@@ -286,6 +287,9 @@ export function normalizeVaultReconciliationSnapshot(
   }
   if (!Array.isArray(snapshot.deletingVaultIds)) {
     throw new Error("Invalid deleting vault inventory");
+  }
+  if (!Array.isArray(snapshot.occupiedAddresses)) {
+    throw new Error("Invalid occupied address inventory");
   }
 
   const managedVaults = normalizeManagedVaultInventories(
@@ -308,6 +312,9 @@ export function normalizeVaultReconciliationSnapshot(
     snapshot.deletingVaultIds,
     "deleting",
   );
+  const occupiedAddresses = normalizeOccupiedAddresses(
+    snapshot.occupiedAddresses,
+  );
   const selectedChainAuthority = normalizeSelectedChainAuthority(
     snapshot.selectedChainAuthority,
   );
@@ -323,11 +330,21 @@ export function normalizeVaultReconciliationSnapshot(
   const managedVaultIdSet = new Set(
     managedVaults.map((vault) => vault.vaultId),
   );
+  const occupiedAddressSet = new Set(occupiedAddresses);
 
   if (!sameVaultAdmissions(operationalSigners, expectedOperationalSigners)) {
     throw new Error(
       "Operational signer inventory does not match managed vaults",
     );
+  }
+  if (
+    managedVaults.some((vault) =>
+      vault.admittedSigners.some(
+        (signer) => !occupiedAddressSet.has(signer.address),
+      ),
+    )
+  ) {
+    throw new Error("Managed signer is missing from occupied addresses");
   }
 
   if (
@@ -369,6 +386,7 @@ export function normalizeVaultReconciliationSnapshot(
     selectedSigner,
     preservedVaultIds,
     deletingVaultIds,
+    occupiedAddresses,
     selectedChainAuthority,
   });
 }
@@ -382,6 +400,7 @@ export function buildVaultReconciliationSnapshot(
   managedVaults: readonly VaultManagedInventory[],
   selectedSigner: VaultAdmission | null,
   selectedChainAuthority: VaultSelectedChainAuthority,
+  occupiedAddresses: readonly string[],
 ): VaultReconciliationSnapshot {
   const normalizedManagedVaults =
     normalizeManagedVaultInventories(managedVaults);
@@ -402,8 +421,31 @@ export function buildVaultReconciliationSnapshot(
     selectedSigner,
     preservedVaultIds,
     deletingVaultIds,
+    occupiedAddresses,
     selectedChainAuthority,
   });
+}
+
+function normalizeOccupiedAddresses(
+  candidate: readonly unknown[],
+): readonly string[] {
+  if (candidate.length > 4_096) {
+    throw new Error("Occupied address inventory exceeds capacity");
+  }
+  const addresses = candidate.map((address) => {
+    if (typeof address !== "string" || !/^0x[0-9a-f]{40}$/.test(address)) {
+      throw new Error("Invalid occupied address");
+    }
+    return address;
+  });
+  if (
+    addresses.some(
+      (address, index) => index > 0 && address <= addresses[index - 1]!,
+    )
+  ) {
+    throw new Error("Occupied addresses are not canonical");
+  }
+  return Object.freeze(addresses);
 }
 
 function isCanonicalEvmAddress(candidate: unknown): candidate is string {

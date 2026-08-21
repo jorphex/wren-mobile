@@ -50,6 +50,8 @@ export type ProductionTransactionResult<Terminal> =
 export interface ProductionTransactionOptions {
   readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
+  /** Called after fresh preflight and immediately before native signer invocation. */
+  readonly beforeNativeSigning?: () => Promise<void>;
 }
 
 /** Distribution remains incapable of starting a native-transfer execution. */
@@ -195,6 +197,9 @@ export async function executeAndSubmitNativeTransfer(
       executeNativeTransfer(database, rpc, nativeVault, input, {
         randomBytes: getRandomBytesAsync,
         ...(options.nowMs ? { nowMs: options.nowMs } : {}),
+        ...(options.beforeNativeSigning && {
+          beforeNativeSigning: options.beforeNativeSigning,
+        }),
       }),
     );
     if (result.outcome !== "signed") return result;
@@ -223,6 +228,9 @@ export async function executeAndSubmitContractCall(
   const executionOptions: ContractCallExecutionOptions = {
     randomBytes: getRandomBytesAsync,
     ...(options.nowMs ? { nowMs: options.nowMs } : {}),
+    ...(options.beforeNativeSigning && {
+      beforeNativeSigning: options.beforeNativeSigning,
+    }),
   };
   try {
     const result = await runWithCancellation(rpc, options.signal, () =>
@@ -266,6 +274,10 @@ export async function executeAndSubmitErc20Transfer(
         randomBytes: getRandomBytesAsync,
         qualificationBuild: status.qualificationBuild,
         ...(options.nowMs ? { nowMs: options.nowMs } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.beforeNativeSigning && {
+          beforeNativeSigning: options.beforeNativeSigning,
+        }),
       }),
     );
     if (result.outcome !== "signed") return result;

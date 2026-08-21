@@ -5,9 +5,16 @@ import {
   classifyEvmCode,
   type EvmCodeClassification,
 } from "./nativeTransferPreflight";
+import {
+  revalidateEip1559FeeEditPreparation,
+  type Eip1559FeeEditPreparation,
+} from "./eip1559FeeEdit";
 
 export const CONTRACT_CALL_PREFLIGHT_PROFILE =
   "single-contract-call-type2-v1" as const;
+/** Exact OP Stack oracle used only by the admitted fixed-Earn Base rail. */
+export const BASE_GAS_PRICE_ORACLE =
+  "0x420000000000000000000000000000000000000F" as const;
 export const MAX_CONTRACT_CALL_DATA_BYTES = 768;
 export const MAX_CONTRACT_CALL_UNSIGNED_BYTES = 1_024;
 export const MAX_CONTRACT_CALL_PREFLIGHT_TTL_MS = 60_000;
@@ -27,6 +34,17 @@ const HASH = /^0x[0-9a-f]{64}$/;
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
 const DATA = /^0x(?:[0-9a-f]{2})*$/;
 const IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+
+export type ContractCallPreflightChainId =
+  "eip155:1" | "eip155:11155111" | "eip155:8453" | "eip155:747474";
+export type ContractCallAdditionalFeeEvidence =
+  | Readonly<{ kind: "none"; l1Fee: bigint }>
+  | Readonly<{
+      kind: "op-stack-l1-fee";
+      l1Fee: bigint;
+      oracle: typeof BASE_GAS_PRICE_ORACLE;
+      unsignedTransaction: `0x02${string}`;
+    }>;
 
 export const CONTRACT_CALL_PREFLIGHT_VALIDATION = Object.freeze({
   InvalidShape: "invalid-shape",
@@ -68,7 +86,7 @@ export interface ContractCallPreflightInput {
     fingerprint: string;
     expiresAtMs: number;
     account: string;
-    chainId: "eip155:1" | "eip155:11155111";
+    chainId: ContractCallPreflightChainId;
     call: Readonly<{ to: string; value: bigint; data: `0x${string}` }>;
   }>;
   readonly signer: Readonly<{
@@ -79,14 +97,25 @@ export interface ContractCallPreflightInput {
     derivationPath: string | null;
   }>;
   readonly chain: Readonly<{
-    id: "eip155:1" | "eip155:11155111";
-    name: "Mainnet" | "Sepolia";
+    id: ContractCallPreflightChainId;
+    name: "Mainnet" | "Sepolia" | "Base" | "Katana";
     testnet: boolean;
     currency: Readonly<{ symbol: "ETH" | "sepETH"; decimals: 18 }>;
   }>;
   readonly call: Readonly<{ to: string; value: bigint; data: `0x${string}` }>;
   readonly configFingerprint: string;
-  readonly additionalFeeSemantics: "none";
+  readonly additionalFeeSemantics: "none" | "op-stack-l1-fee";
+  /** Omitted for automatic fee policy so its legacy evidence stays exact. */
+  readonly feePolicy?: "user-override";
+  /** Immutable user-fee preparation, consumed only by its matching profile. */
+  readonly feeEdit?: Eip1559FeeEditPreparation;
+  /** Present only for the separate, fixed-Earn rail. */
+  readonly additionalFee?: Readonly<{
+    kind: "none" | "op-stack-l1-fee";
+    l1Fee: unknown;
+    oracle?: unknown;
+    unsignedTransaction?: unknown;
+  }>;
   readonly anchoredBlock: Readonly<{
     number: unknown;
     hash: unknown;
@@ -164,7 +193,7 @@ export interface ContractCallPreflight {
     fingerprint: string;
     expiresAtMs: number;
     account: string;
-    chainId: "eip155:1" | "eip155:11155111";
+    chainId: ContractCallPreflightChainId;
     call: Readonly<{ to: string; value: bigint; data: `0x${string}` }>;
   }>;
   readonly signer: ContractCallPreflightInput["signer"];
@@ -172,7 +201,11 @@ export interface ContractCallPreflight {
   readonly call: ContractCallPreflightInput["call"];
   readonly evidence: Readonly<{
     configFingerprint: string;
-    additionalFeeSemantics: "none";
+    additionalFeeSemantics: "none" | "op-stack-l1-fee";
+    /** Omitted for ordinary generic contract calls. */
+    additionalFee?: ContractCallAdditionalFeeEvidence;
+    /** Present only when a user-selected fee pair was independently re-reviewed. */
+    feeEdit?: Eip1559FeeEditPreparation;
     block: Readonly<{ number: bigint; hash: string; gasLimit: bigint }>;
     balances: Readonly<{ anchored: bigint; pending: bigint }>;
     nonces: Readonly<{ anchored: bigint; pending: bigint }>;
@@ -215,6 +248,8 @@ export interface ContractCallPreflight {
 type ExactRecord = Record<string, unknown>;
 type Canonical = {
   source: ContractCallPreflightInput;
+  additionalFee: ContractCallAdditionalFeeEvidence | null;
+  feeEdit: Eip1559FeeEditPreparation | null;
   intent: ContractCallPreflight["intent"];
   signer: ContractCallPreflight["signer"];
   chain: ContractCallPreflight["chain"];
@@ -408,8 +443,6 @@ function canonicalChain(value: unknown): ContractCallPreflight["chain"] {
     ["symbol", "decimals"],
     CONTRACT_CALL_PREFLIGHT_VALIDATION.UnsupportedChain,
   );
-  if (record.id !== "eip155:1" && record.id !== "eip155:11155111")
-    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.UnsupportedChain);
   if (
     record.id === "eip155:1" &&
     record.name === "Mainnet" &&
@@ -436,10 +469,39 @@ function canonicalChain(value: unknown): ContractCallPreflight["chain"] {
       testnet: true,
       currency: { symbol: "sepETH", decimals: 18 },
     });
+  if (
+    record.id === "eip155:8453" &&
+    record.name === "Base" &&
+    record.testnet === false &&
+    currency.symbol === "ETH" &&
+    currency.decimals === 18
+  )
+    return deepFreeze({
+      id: "eip155:8453",
+      name: "Base",
+      testnet: false,
+      currency: { symbol: "ETH", decimals: 18 },
+    });
+  if (
+    record.id === "eip155:747474" &&
+    record.name === "Katana" &&
+    record.testnet === false &&
+    currency.symbol === "ETH" &&
+    currency.decimals === 18
+  )
+    return deepFreeze({
+      id: "eip155:747474",
+      name: "Katana",
+      testnet: false,
+      currency: { symbol: "ETH", decimals: 18 },
+    });
   fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.ChainMismatch);
 }
 
-function canonicalFee(value: unknown): ContractCallPreflight["fee"] {
+function canonicalFee(
+  value: unknown,
+  feeEdit: Eip1559FeeEditPreparation | null,
+): ContractCallPreflight["fee"] {
   const record = exactRecord(
     value,
     ["kind", "nextBaseFeePerGas", "maxPriorityFeePerGas", "maxFeePerGas"],
@@ -461,10 +523,11 @@ function canonicalFee(value: unknown): ContractCallPreflight["fee"] {
   );
   if (
     nextBaseFeePerGas > MAX_FEE_PER_GAS ||
-    maxPriorityFeePerGas > MAX_FEE_PER_GAS
+    maxPriorityFeePerGas > MAX_FEE_PER_GAS ||
+    receivedMaxFee < maxPriorityFeePerGas
   )
     fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid);
-  const maxBaseFeePerGas =
+  const automaticMaxBaseFeePerGas =
     (checkedMultiply(
       nextBaseFeePerGas,
       81n,
@@ -472,12 +535,23 @@ function canonicalFee(value: unknown): ContractCallPreflight["fee"] {
     ) +
       63n) /
     64n;
-  const maxFeePerGas = checkedAdd(
-    maxBaseFeePerGas,
-    maxPriorityFeePerGas,
-    CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid,
-  );
-  if (maxFeePerGas > MAX_FEE_PER_GAS || receivedMaxFee !== maxFeePerGas)
+  const maxBaseFeePerGas = feeEdit
+    ? receivedMaxFee - maxPriorityFeePerGas
+    : automaticMaxBaseFeePerGas;
+  const maxFeePerGas = feeEdit
+    ? receivedMaxFee
+    : checkedAdd(
+        automaticMaxBaseFeePerGas,
+        maxPriorityFeePerGas,
+        CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid,
+      );
+  if (
+    maxFeePerGas > MAX_FEE_PER_GAS ||
+    (!feeEdit && receivedMaxFee !== maxFeePerGas) ||
+    (feeEdit &&
+      (feeEdit.fees.maxFeePerGas !== receivedMaxFee ||
+        feeEdit.fees.maxPriorityFeePerGas !== maxPriorityFeePerGas))
+  )
     fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid);
   return Object.freeze({
     kind: "eip1559",
@@ -486,6 +560,103 @@ function canonicalFee(value: unknown): ContractCallPreflight["fee"] {
     maxPriorityFeePerGas,
     maxFeePerGas,
   });
+}
+
+function canonicalAdditionalFee(
+  candidate: unknown,
+  semantics: unknown,
+  chain: ContractCallPreflight["chain"],
+): ContractCallAdditionalFeeEvidence | null {
+  if (candidate === undefined) {
+    if (
+      (semantics !== undefined && semantics !== "none") ||
+      chain.id === "eip155:8453"
+    )
+      fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
+    return null;
+  }
+  if (semantics !== "none" && semantics !== "op-stack-l1-fee") {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
+  }
+  const candidateKind =
+    candidate && typeof candidate === "object"
+      ? Object.getOwnPropertyDescriptor(candidate, "kind")?.value
+      : undefined;
+  const kind = exactRecord(
+    candidate,
+    candidateKind === "none"
+      ? ["kind", "l1Fee"]
+      : ["kind", "l1Fee", "oracle", "unsignedTransaction"],
+    CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+  );
+  if (kind.kind === "none") {
+    if (
+      semantics !== "none" ||
+      chain.id === "eip155:8453" ||
+      quantity(
+        kind.l1Fee,
+        CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+      ) !== 0n
+    ) {
+      fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
+    }
+    return Object.freeze({ kind: "none", l1Fee: 0n });
+  }
+  if (
+    kind.kind !== "op-stack-l1-fee" ||
+    semantics !== "op-stack-l1-fee" ||
+    chain.id !== "eip155:8453" ||
+    kind.oracle !== BASE_GAS_PRICE_ORACLE
+  ) {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
+  }
+  const unsignedTransaction = data(
+    kind.unsignedTransaction,
+    MAX_CONTRACT_CALL_UNSIGNED_BYTES,
+    CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+  );
+  if (!unsignedTransaction.startsWith("0x02")) {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
+  }
+  return Object.freeze({
+    kind: "op-stack-l1-fee",
+    l1Fee: quantity(
+      kind.l1Fee,
+      CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+    ),
+    oracle: BASE_GAS_PRICE_ORACLE,
+    unsignedTransaction: unsignedTransaction as `0x02${string}`,
+  });
+}
+
+function canonicalFeeEdit(
+  policy: unknown,
+  candidate: unknown,
+  signer: ContractCallPreflight["signer"],
+  chain: ContractCallPreflight["chain"],
+  configFingerprint: string,
+): Eip1559FeeEditPreparation | null {
+  if (candidate === undefined && policy === undefined) return null;
+  if (policy !== "user-override" || candidate === undefined) {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
+  let preparation: Eip1559FeeEditPreparation;
+  try {
+    preparation = revalidateEip1559FeeEditPreparation(candidate);
+  } catch {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
+  if (
+    (preparation.source.profile !== CONTRACT_CALL_PREFLIGHT_PROFILE &&
+      preparation.source.profile !== "erc20-transfer-type2-v1") ||
+    preparation.source.chainId !== chain.id ||
+    preparation.source.configFingerprint !== configFingerprint ||
+    preparation.source.signerId !== signer.id ||
+    preparation.source.signerAddress !== signer.address
+  ) {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
+  return preparation;
 }
 
 function serialize(
@@ -518,6 +689,34 @@ function serialize(
 }
 
 function canonicalPreparation(input: unknown): Canonical {
+  let hasAdditionalFee = false;
+  let hasAdditionalFeeSemantics = false;
+  let hasFeePolicy = false;
+  let hasFeeEdit = false;
+  try {
+    hasAdditionalFee =
+      input !== null &&
+      typeof input === "object" &&
+      !Array.isArray(input) &&
+      Object.hasOwn(input, "additionalFee");
+    hasAdditionalFeeSemantics =
+      input !== null &&
+      typeof input === "object" &&
+      !Array.isArray(input) &&
+      Object.hasOwn(input, "additionalFeeSemantics");
+    hasFeePolicy =
+      input !== null &&
+      typeof input === "object" &&
+      !Array.isArray(input) &&
+      Object.hasOwn(input, "feePolicy");
+    hasFeeEdit =
+      input !== null &&
+      typeof input === "object" &&
+      !Array.isArray(input) &&
+      Object.hasOwn(input, "feeEdit");
+  } catch {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.InvalidShape);
+  }
   const root = exactRecord(
     input,
     [
@@ -526,7 +725,10 @@ function canonicalPreparation(input: unknown): Canonical {
       "chain",
       "call",
       "configFingerprint",
-      "additionalFeeSemantics",
+      ...(hasAdditionalFeeSemantics ? ["additionalFeeSemantics"] : []),
+      ...(hasAdditionalFee ? ["additionalFee"] : []),
+      ...(hasFeePolicy ? ["feePolicy"] : []),
+      ...(hasFeeEdit ? ["feeEdit"] : []),
       "anchoredBlock",
       "balances",
       "nonces",
@@ -604,6 +806,15 @@ function canonicalPreparation(input: unknown): Canonical {
   }
 
   const chain = canonicalChain(root.chain);
+  // Base and Katana are admitted only when the dedicated fixed-Earn rail
+  // carries its explicit fee policy. Keeping this before intent projection
+  // preserves the generic contract-call boundary's historical rejection.
+  if (
+    (chain.id === "eip155:8453" || chain.id === "eip155:747474") &&
+    !hasAdditionalFee
+  ) {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.UnsupportedChain);
+  }
   const callRecord = exactRecord(
     root.call,
     ["to", "value", "data"],
@@ -666,8 +877,22 @@ function canonicalPreparation(input: unknown): Canonical {
     root.configFingerprint,
     CONTRACT_CALL_PREFLIGHT_VALIDATION.ConfigFingerprintInvalid,
   );
-  if (root.additionalFeeSemantics !== "none")
-    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
+  const additionalFeeSemantics =
+    root.additionalFeeSemantics === undefined
+      ? "none"
+      : root.additionalFeeSemantics;
+  const additionalFee = canonicalAdditionalFee(
+    hasAdditionalFee ? root.additionalFee : undefined,
+    additionalFeeSemantics,
+    chain,
+  );
+  const feeEdit = canonicalFeeEdit(
+    hasFeePolicy ? root.feePolicy : undefined,
+    hasFeeEdit ? root.feeEdit : undefined,
+    signer,
+    chain,
+    configFingerprint,
+  );
 
   const blockRecord = exactRecord(
     root.anchoredBlock,
@@ -763,15 +988,19 @@ function canonicalPreparation(input: unknown): Canonical {
   if (estimated === 0n || estimated > cap || limit === 0n)
     fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.GasInvalid);
   const gas = Object.freeze({ estimated, limit });
-  const fee = canonicalFee(root.fee);
+  const fee = canonicalFee(root.fee, feeEdit);
   const maximumFee = checkedMultiply(
     limit,
     fee.maxFeePerGas,
     CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid,
   );
   const maximumCost = checkedAdd(
-    call.value,
-    maximumFee,
+    checkedAdd(
+      call.value,
+      maximumFee,
+      CONTRACT_CALL_PREFLIGHT_VALIDATION.InsufficientBalance,
+    ),
+    additionalFee?.l1Fee ?? 0n,
     CONTRACT_CALL_PREFLIGHT_VALIDATION.InsufficientBalance,
   );
   const minimumBalance =
@@ -794,6 +1023,24 @@ function canonicalPreparation(input: unknown): Canonical {
     ...base,
     serialized: serialize(base),
   });
+  if (
+    feeEdit &&
+    (feeEdit.edited.chainId !== chain.id ||
+      feeEdit.edited.nonce !== nonces.pending ||
+      feeEdit.edited.to !== call.to ||
+      feeEdit.edited.value !== call.value ||
+      feeEdit.edited.data !== call.data ||
+      feeEdit.edited.gasLimit !== limit ||
+      feeEdit.edited.unsignedSerialized !== unsignedTransaction.serialized)
+  ) {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
+  if (
+    additionalFee?.kind === "op-stack-l1-fee" &&
+    additionalFee.unsignedTransaction !== unsignedTransaction.serialized
+  ) {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
+  }
 
   if (
     !Number.isSafeInteger(root.observedAtMs) ||
@@ -812,7 +1059,22 @@ function canonicalPreparation(input: unknown): Canonical {
     chain,
     call,
     configFingerprint,
-    additionalFeeSemantics: "none" as const,
+    ...(feeEdit ? { feePolicy: "user-override" as const, feeEdit } : {}),
+    additionalFeeSemantics: additionalFeeSemantics as
+      "none" | "op-stack-l1-fee",
+    ...(additionalFee
+      ? {
+          additionalFee:
+            additionalFee.kind === "none"
+              ? { kind: "none" as const, l1Fee: "0x0" }
+              : {
+                  kind: "op-stack-l1-fee" as const,
+                  l1Fee: `0x${additionalFee.l1Fee.toString(16)}`,
+                  oracle: additionalFee.oracle,
+                  unsignedTransaction: additionalFee.unsignedTransaction,
+                },
+        }
+      : {}),
     anchoredBlock: {
       number: `0x${block.number.toString(16)}`,
       hash: block.hash,
@@ -839,6 +1101,8 @@ function canonicalPreparation(input: unknown): Canonical {
   }) as ContractCallPreflightInput;
   return {
     source,
+    additionalFee,
+    feeEdit,
     intent,
     signer,
     chain,
@@ -926,6 +1190,20 @@ function preparationFingerprint(value: Canonical): `0x${string}` {
     value.maximumFee.toString(),
     value.maximumCost.toString(),
     value.unsignedTransaction.serialized,
+    ...(value.additionalFee
+      ? value.additionalFee.kind === "none"
+        ? ["additional-fee", "none", "0"]
+        : [
+            "additional-fee",
+            "op-stack-l1-fee",
+            value.additionalFee.l1Fee.toString(),
+            value.additionalFee.oracle,
+            value.additionalFee.unsignedTransaction,
+          ]
+      : []),
+    ...(value.feeEdit
+      ? ["fee-policy", "user-override", value.feeEdit.fingerprint]
+      : []),
     value.source.observedAtMs.toString(),
     value.source.expiresAtMs.toString(),
   ]);
@@ -1139,7 +1417,9 @@ function buildFinal(
     call: value.call,
     evidence: {
       configFingerprint: value.source.configFingerprint,
-      additionalFeeSemantics: "none" as const,
+      additionalFeeSemantics: value.source.additionalFeeSemantics,
+      ...(value.additionalFee ? { additionalFee: value.additionalFee } : {}),
+      ...(value.feeEdit ? { feeEdit: value.feeEdit } : {}),
       block: value.block,
       balances: value.balances,
       nonces: value.nonces,
@@ -1231,6 +1511,41 @@ function exactRisks(input: unknown): readonly ContractCallPreflightRisk[] {
   }
 }
 
+function additionalFeeSourceFromEvidence(candidate: unknown): unknown {
+  let kind: unknown;
+  try {
+    kind =
+      candidate && typeof candidate === "object"
+        ? Object.getOwnPropertyDescriptor(candidate, "kind")?.value
+        : undefined;
+  } catch {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.InvalidShape);
+  }
+  const record = exactRecord(
+    candidate,
+    kind === "none"
+      ? ["kind", "l1Fee"]
+      : ["kind", "l1Fee", "oracle", "unsignedTransaction"],
+    CONTRACT_CALL_PREFLIGHT_VALIDATION.InvalidShape,
+  );
+  if (record.kind === "none" && record.l1Fee === 0n) {
+    return { kind: "none", l1Fee: "0x0" };
+  }
+  if (
+    record.kind === "op-stack-l1-fee" &&
+    typeof record.l1Fee === "bigint" &&
+    record.l1Fee >= 0n
+  ) {
+    return {
+      kind: "op-stack-l1-fee",
+      l1Fee: `0x${record.l1Fee.toString(16)}`,
+      oracle: record.oracle,
+      unsignedTransaction: record.unsignedTransaction,
+    };
+  }
+  fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.InvalidShape);
+}
+
 /**
  * Strictly snapshot, recompute, and newly own final evidence. This is only a
  * structural/corruption boundary: it does not check current time, signer
@@ -1268,11 +1583,29 @@ export function revalidateContractCallPreflight(
     root.confirmable !== false
   )
     fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.InvalidShape);
+  let hasAdditionalFee = false;
+  let hasFeeEdit = false;
+  try {
+    hasAdditionalFee =
+      root.evidence !== null &&
+      typeof root.evidence === "object" &&
+      !Array.isArray(root.evidence) &&
+      Object.hasOwn(root.evidence, "additionalFee");
+    hasFeeEdit =
+      root.evidence !== null &&
+      typeof root.evidence === "object" &&
+      !Array.isArray(root.evidence) &&
+      Object.hasOwn(root.evidence, "feeEdit");
+  } catch {
+    fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.InvalidShape);
+  }
   const evidence = exactRecord(
     root.evidence,
     [
       "configFingerprint",
       "additionalFeeSemantics",
+      ...(hasAdditionalFee ? ["additionalFee"] : []),
+      ...(hasFeeEdit ? ["feeEdit"] : []),
       "block",
       "balances",
       "nonces",
@@ -1379,6 +1712,16 @@ export function revalidateContractCallPreflight(
     call: { ...call },
     configFingerprint: evidence.configFingerprint,
     additionalFeeSemantics: evidence.additionalFeeSemantics,
+    ...(hasAdditionalFee
+      ? {
+          additionalFee: additionalFeeSourceFromEvidence(
+            evidence.additionalFee,
+          ),
+        }
+      : {}),
+    ...(hasFeeEdit
+      ? { feePolicy: "user-override" as const, feeEdit: evidence.feeEdit }
+      : {}),
     anchoredBlock: {
       number: `0x${finalUint64(block.number, CONTRACT_CALL_PREFLIGHT_VALIDATION.BlockInvalid).toString(16)}`,
       hash: block.hash,

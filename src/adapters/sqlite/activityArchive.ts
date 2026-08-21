@@ -126,7 +126,7 @@ export interface ClearableActivityOperation {
 
 export interface ClearCompletedActivityHistoryResult {
   readonly cleared: number;
-  /** Rows owned by a WalletConnect bundle or Earn workflow remain available. */
+  /** Rows owned by a durable multi-operation/replacement workflow remain available. */
   readonly skipped: number;
 }
 
@@ -181,7 +181,11 @@ export async function clearCompletedActivityHistory(
           (SELECT count(*) FROM wallet_call_bundle_operations
             WHERE operation_id = $operationId) +
           (SELECT count(*) FROM earn_workflow_steps
-            WHERE operation_id = $operationId)
+            WHERE operation_id = $operationId) +
+          (SELECT count(*) FROM sweep_operation_calls
+            WHERE transaction_operation_id = $operationId) +
+          (SELECT count(*) FROM transaction_replacement_lineages
+            WHERE original_operation_id = $operationId)
         ) AS count`,
         { $operationId: candidate.operationId },
       );

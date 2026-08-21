@@ -9,9 +9,14 @@ import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { insertContact } from "../adapters/sqlite/contacts";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
-import { readTransactionOperation } from "../adapters/sqlite/transactionOperations";
+import {
+  beginTransactionReview,
+  readTransactionOperation,
+} from "../adapters/sqlite/transactionOperations";
 import { createSecretAccount } from "../domain/account";
 import { createContact } from "../domain/contact";
+import { createNativeTransferSigningRequest } from "../domain/nativeTransferExecution";
+import { prepareEip1559FeeEdit } from "../domain/eip1559FeeEdit";
 import type {
   NativeTransferSigningAuthorization,
   NativeTransferSigningRequest,
@@ -21,8 +26,10 @@ import type { NativeTransferSigningFlowPort } from "../ports/vault";
 import { resolveSendRecipient } from "./sendRecipient";
 import {
   executeNativeTransfer,
+  executeAdmittedNativeTransferFeeEdit,
   NativeTransferExecutionAuthorityError,
 } from "./nativeTransferExecution";
+import { buildNativeTransferPreflight } from "./nativeTransferPreflight";
 
 const NOW = 2_000_000_000_000;
 const ANCHOR_HASH = `0x${"a".repeat(64)}`;
@@ -263,6 +270,66 @@ function port(
   return { nativeTransfer: implementation };
 }
 
+async function reviewedFeeEditPreparation(
+  database: SQLiteDatabase,
+  input: Awaited<ReturnType<typeof fixture>>["input"],
+) {
+  const preflight = await buildNativeTransferPreflight(
+    database,
+    new FakeRpc(new FakeReadSession(successfulReplies())),
+    input,
+    () => NOW,
+  );
+  const operationId = `txop:${"cd".repeat(16)}`;
+  const request = createNativeTransferSigningRequest(
+    preflight,
+    operationId,
+    NOW,
+  );
+  const source = await beginTransactionReview(database, {
+    operationId,
+    profile: "native-transfer-type2-v1",
+    chainId: request.chain.id,
+    configFingerprint: request.configFingerprint,
+    preflightFingerprint: request.preflightFingerprint,
+    signerId: request.signer.id,
+    signerAddress: request.signer.address,
+    unsignedTransaction: request.transaction.unsignedSerialized,
+    createdAt: NOW,
+    updatedAt: NOW,
+  });
+  return Object.freeze({
+    source,
+    preparation: prepareEip1559FeeEdit({
+      source: {
+        operationId: source.operationId,
+        profile: "native-transfer-type2-v1",
+        chainId: source.chainId,
+        configFingerprint: source.configFingerprint,
+        preflightFingerprint: source.preflightFingerprint,
+        signerId: source.signerId,
+        signerAddress: source.signerAddress,
+        unsignedTransaction: source.unsignedTransaction,
+        state: "reviewing",
+        createdAt: source.createdAt,
+        updatedAt: source.updatedAt,
+      },
+      fees: {
+        maxFeePerGas:
+          preflight.fee.kind === "eip1559"
+            ? preflight.fee.maxFeePerGas + 1n
+            : 0n,
+        maxPriorityFeePerGas:
+          preflight.fee.kind === "eip1559"
+            ? preflight.fee.maxPriorityFeePerGas
+            : 0n,
+      },
+      observedAtMs: NOW,
+      expiresAtMs: NOW + 60_000,
+    }),
+  });
+}
+
 describe("native transfer execution orchestration", () => {
   test("persists review before one native call and signed bytes before return", async () => {
     const { database, input } = await fixture();
@@ -298,6 +365,204 @@ describe("native transfer execution orchestration", () => {
     assert.equal(journal?.state, "signed");
     assert.equal(journal?.rawTransaction, result.rawTransaction);
     assert.equal(journal?.updatedAt, NOW + 1);
+    database.sqlite.close();
+  });
+
+  test("atomically consumes an edited source without re-admitting its successor", async () => {
+    const { database, input } = await fixture();
+    const { source, preparation } = await reviewedFeeEditPreparation(
+      database.adapter,
+      input,
+    );
+    let nativeCalls = 0;
+    const result = await executeAdmittedNativeTransferFeeEdit(
+      database.adapter,
+      new FakeRpc(new FakeReadSession(successfulReplies())),
+      port(async (request) => {
+        nativeCalls += 1;
+        assert.equal(
+          request.reviewEvidence.feeEdit?.fingerprint,
+          preparation.fingerprint,
+        );
+        assert.equal(
+          request.transaction.maxFeePerGas,
+          preparation.fees.maxFeePerGas.toString(),
+        );
+        return signedResult(request);
+      }),
+      input,
+      preparation,
+      { randomBytes: randomBytes(0xbc), nowMs: () => NOW },
+    );
+    assert.equal(result.outcome, "signed");
+    assert.equal(nativeCalls, 1);
+    assert.equal(
+      (await readTransactionOperation(database.adapter, source.operationId))
+        ?.state,
+      "interrupted",
+    );
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"bc".repeat(16)}`,
+        )
+      )?.state,
+      "signed",
+    );
+    database.sqlite.close();
+  });
+
+  test("interrupts an edited native successor on native failure while source stays retired", async () => {
+    const { database, input } = await fixture();
+    const { source, preparation } = await reviewedFeeEditPreparation(
+      database.adapter,
+      input,
+    );
+    const failure = new Error("native review cancelled");
+    await assert.rejects(
+      executeAdmittedNativeTransferFeeEdit(
+        database.adapter,
+        new FakeRpc(new FakeReadSession(successfulReplies())),
+        port(async () => Promise.reject(failure)),
+        input,
+        preparation,
+        { randomBytes: randomBytes(0xbc), nowMs: () => NOW },
+      ),
+      (error: unknown) => error === failure,
+    );
+    assert.equal(
+      (await readTransactionOperation(database.adapter, source.operationId))
+        ?.state,
+      "interrupted",
+    );
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"bc".repeat(16)}`,
+        )
+      )?.state,
+      "interrupted",
+    );
+    database.sqlite.close();
+  });
+
+  test("an admitted fee edit cancels only its native operation and discards a late result", async () => {
+    const { database, input } = await fixture();
+    const { source, preparation } = await reviewedFeeEditPreparation(
+      database.adapter,
+      input,
+    );
+    const controller = new AbortController();
+    let started: (() => void) | undefined;
+    const nativeStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let resolveLate:
+      ((value: NativeTransferSigningAuthorization) => void) | undefined;
+    const late = new Promise<NativeTransferSigningAuthorization>((resolve) => {
+      resolveLate = resolve;
+    });
+    let capturedRequest: NativeTransferSigningRequest | undefined;
+    const cancelled: string[] = [];
+    const execution = executeAdmittedNativeTransferFeeEdit(
+      database.adapter,
+      new FakeRpc(new FakeReadSession(successfulReplies())),
+      {
+        nativeTransfer: async (request) => {
+          capturedRequest = request;
+          started?.();
+          return late;
+        },
+        cancelNativeTransfer: async (operationId) => {
+          cancelled.push(operationId);
+        },
+      },
+      input,
+      preparation,
+      {
+        randomBytes: randomBytes(0xfa),
+        nowMs: () => NOW,
+        signal: controller.signal,
+      },
+    );
+    await nativeStarted;
+    controller.abort();
+    await assert.rejects(
+      execution,
+      (error: unknown) =>
+        error instanceof NativeTransferExecutionAuthorityError &&
+        error.code === "unavailable",
+    );
+    assert.deepEqual(cancelled, [`txop:${"fa".repeat(16)}`]);
+    assert.equal(
+      (await readTransactionOperation(database.adapter, source.operationId))
+        ?.state,
+      "interrupted",
+    );
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"fa".repeat(16)}`,
+        )
+      )?.state,
+      "interrupted",
+    );
+    assert.ok(capturedRequest);
+    resolveLate?.(signedResult(capturedRequest));
+    await Promise.resolve();
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"fa".repeat(16)}`,
+        )
+      )?.state,
+      "interrupted",
+    );
+    database.sqlite.close();
+  });
+
+  test("fences authority after durable preflight and before native signing", async () => {
+    const { database, input } = await fixture();
+    let nativeCalls = 0;
+    const fence = new Error("WalletConnect authority changed during preflight");
+    await assert.rejects(
+      executeNativeTransfer(
+        database.adapter,
+        new FakeRpc(new FakeReadSession(successfulReplies())),
+        port(async () => {
+          nativeCalls += 1;
+          throw new Error("native signer must stay fenced");
+        }),
+        input,
+        {
+          randomBytes: randomBytes(),
+          nowMs: () => NOW,
+          beforeNativeSigning: async () => {
+            const review = await readTransactionOperation(
+              database.adapter,
+              `txop:${"ab".repeat(16)}`,
+            );
+            assert.equal(review?.state, "reviewing");
+            throw fence;
+          },
+        },
+      ),
+      (error: unknown) => error === fence,
+    );
+    assert.equal(nativeCalls, 0);
+    assert.equal(
+      (
+        await readTransactionOperation(
+          database.adapter,
+          `txop:${"ab".repeat(16)}`,
+        )
+      )?.state,
+      "interrupted",
+    );
     database.sqlite.close();
   });
 

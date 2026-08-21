@@ -7,6 +7,7 @@ export interface DiagnosticsCapabilities {
   readonly canSignPersonalMessage: boolean | null;
   readonly canSignEip712V4: boolean | null;
   readonly canSignNativeTransfer: boolean | null;
+  readonly canEditEip1559Fees: boolean | null;
   readonly canSignContractCall: boolean | null;
   readonly canTransferErc20: boolean | null;
   readonly canRevokeEip7702: boolean | null;
@@ -77,6 +78,7 @@ export function buildSanitizedDiagnosticsBundle(
     `personalSigning=${capability(capabilities.canSignPersonalMessage)}`,
     `eip712Signing=${capability(capabilities.canSignEip712V4)}`,
     `nativeTransfers=${capability(capabilities.canSignNativeTransfer)}`,
+    `eip1559FeeEditing=${capability(capabilities.canEditEip1559Fees)}`,
     `contractCalls=${capability(capabilities.canSignContractCall)}`,
     `erc20Transfers=${capability(capabilities.canTransferErc20)}`,
     `eip7702Revocation=${capability(capabilities.canRevokeEip7702)}`,

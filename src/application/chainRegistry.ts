@@ -210,11 +210,15 @@ async function mutateAndNotify<Result>(
     }
     throw error;
   } finally {
-    if (committed) notifyListeners();
+    if (committed) notifyChainRegistryChanged();
   }
 }
 
-function notifyListeners(): void {
+/**
+ * Publishes a database change that another application-owned coordinator has
+ * already committed. Persistence adapters must not import this module.
+ */
+export function notifyChainRegistryChanged(): void {
   for (const listener of listeners) {
     try {
       listener();

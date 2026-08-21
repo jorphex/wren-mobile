@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { getBytes, Wallet } from "ethers";
+import { getBytes, keccak256, Wallet } from "ethers";
 
 import { createSecretAccount } from "../../domain/account";
 import { createEip712Review } from "../../domain/eip712";
+import { createEip712V3CompatibilityReview } from "../../domain/eip712V3Compatibility";
 import { createPersonalSignReview } from "../../domain/personalSign";
 import {
   decodeEip712V4SignResult,
+  decodeEip712V3SignResult,
   decodePersonalSignResult,
   normalizeEip712V4SignRequest,
+  normalizeEip712V3SignRequest,
   normalizePersonalSignRequest,
 } from "./signingFlow";
 
@@ -363,6 +366,171 @@ describe("native EIP-712 V4 boundary", () => {
     for (const outcome of ["rejected", "expired", "interrupted"] as const) {
       assert.deepEqual(
         decodeEip712V4SignResult(request, typedReview.digest, {
+          outcome,
+          identity: request.identity,
+        }),
+        { outcome, identity: request.identity },
+      );
+    }
+  });
+});
+
+describe("native EIP-712 V3 boundary", () => {
+  const wallet = new Wallet(`0x${"05".repeat(32)}`);
+  const signerAccount = createSecretAccount({
+    type: "private-key",
+    vaultId,
+    address: wallet.address,
+    derivationPath: null,
+  });
+  const source = JSON.stringify({
+    types: {
+      EIP712Domain: [
+        { name: "chainId", type: "uint256" },
+        { name: "verifyingContract", type: "address" },
+      ],
+      Mail: [{ name: "contents", type: "string" }],
+    },
+    primaryType: "Mail",
+    domain: { chainId: 1, verifyingContract: `0x${"33".repeat(20)}` },
+    message: { contents: "hello" },
+  });
+  const compatibilityReview = createEip712V3CompatibilityReview(
+    {
+      identity: `${"c".repeat(64)}:3`,
+      chainId: "eip155:1",
+      selectedAddress: wallet.address,
+      params: [wallet.address, source],
+      requester: { label: "Legacy app", url: "https://example.com" },
+      expiresAt: now + 60,
+    },
+    now,
+  );
+
+  test("projects only exact public source bytes and their commitment", () => {
+    const request = normalizeEip712V3SignRequest(
+      signerAccount,
+      compatibilityReview,
+      now,
+    );
+    assert.deepEqual(request, {
+      kind: "eip712V3",
+      identity: compatibilityReview.identity,
+      vaultId,
+      accountType: "private-key",
+      address: wallet.address.toLowerCase(),
+      derivationPath: null,
+      chainId: "eip155:1",
+      expiresAt: now + 60,
+      requesterLabel: "Legacy app",
+      requesterUrl: "https://example.com/",
+      typedDataHex: compatibilityReview.typedDataHex,
+      sourceCommitment: keccak256(compatibilityReview.typedDataHex),
+    });
+    assert.equal(Object.isFrozen(request), true);
+    assert.equal("digest" in request, false);
+    assert.equal("review" in request, false);
+  });
+
+  test("rejects stale, mismatched, forged-length, and oversized source", () => {
+    assert.throws(() =>
+      normalizeEip712V3SignRequest(
+        signerAccount,
+        compatibilityReview,
+        now + 60,
+      ),
+    );
+    assert.throws(() =>
+      normalizeEip712V3SignRequest(
+        { ...signerAccount, address: address },
+        compatibilityReview,
+        now,
+      ),
+    );
+    assert.throws(() =>
+      normalizeEip712V3SignRequest(
+        signerAccount,
+        {
+          ...compatibilityReview,
+          byteLength: compatibilityReview.byteLength + 1,
+        },
+        now,
+      ),
+    );
+    assert.throws(() =>
+      normalizeEip712V3SignRequest(
+        signerAccount,
+        {
+          ...compatibilityReview,
+          typedDataHex: `0x${"61".repeat(32 * 1024 + 1)}`,
+          byteLength: 32 * 1024 + 1,
+        },
+        now,
+      ),
+    );
+  });
+
+  test("verifies exact signed evidence, source commitment, and recovered signer", () => {
+    const request = normalizeEip712V3SignRequest(
+      signerAccount,
+      compatibilityReview,
+      now,
+    );
+    const digest = `0x${"44".repeat(32)}`;
+    const signature = wallet.signingKey.sign(digest).serialized;
+    assert.deepEqual(
+      decodeEip712V3SignResult(request, {
+        outcome: "signed",
+        identity: request.identity,
+        inputCommitment: request.sourceCommitment,
+        digest,
+        signature,
+        signer: request.address,
+      }),
+      {
+        outcome: "signed",
+        identity: request.identity,
+        inputCommitment: request.sourceCommitment,
+        digest,
+        signature,
+        signer: request.address,
+      },
+    );
+    assert.throws(() =>
+      decodeEip712V3SignResult(request, {
+        outcome: "signed",
+        identity: request.identity,
+        inputCommitment: `0x${"55".repeat(32)}`,
+        digest,
+        signature,
+        signer: request.address,
+      }),
+    );
+    assert.throws(() =>
+      decodeEip712V3SignResult(request, {
+        outcome: "signed",
+        identity: request.identity,
+        inputCommitment: request.sourceCommitment,
+        digest,
+        signature: new Wallet(`0x${"06".repeat(32)}`).signingKey.sign(digest)
+          .serialized,
+        signer: request.address,
+      }),
+    );
+    assert.throws(() =>
+      decodeEip712V3SignResult(request, {
+        outcome: "signed",
+        identity: request.identity,
+        inputCommitment: request.sourceCommitment,
+        digest,
+        signature,
+        signer: request.address,
+        broadcastable: true,
+      }),
+    );
+    for (const outcome of ["rejected", "expired", "interrupted"] as const) {
+      assert.deepEqual(
+        decodeEip712V3SignResult(request, {
           outcome,
           identity: request.identity,
         }),

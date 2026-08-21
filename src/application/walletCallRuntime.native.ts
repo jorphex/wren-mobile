@@ -435,7 +435,13 @@ export function createProductionWalletConnectTransactionHandler(
                       registry.selected.nativeCurrency.decimals,
                     ),
                   },
-                  { signal: controller.signal },
+                  {
+                    signal: controller.signal,
+                    ...(request.recheckImmediatelyBeforeNative && {
+                      beforeNativeSigning:
+                        request.recheckImmediatelyBeforeNative,
+                    }),
+                  },
                 )
               : undefined
             : status.canSignContractCall === true
@@ -463,7 +469,13 @@ export function createProductionWalletConnectTransactionHandler(
                       },
                     ],
                   },
-                  { signal: controller.signal },
+                  {
+                    signal: controller.signal,
+                    ...(request.recheckImmediatelyBeforeNative && {
+                      beforeNativeSigning:
+                        request.recheckImmediatelyBeforeNative,
+                    }),
+                  },
                 )
               : undefined;
         const hash = transactionHash(result);

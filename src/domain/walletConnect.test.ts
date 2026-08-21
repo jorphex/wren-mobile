@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 import {
   admitSessionRequest,
   createSessionGrant,
+  EIP712_V3_METHOD,
   EIP712_V4_METHOD,
   PERSONAL_SIGN_METHOD,
   SessionAdmissionError,
@@ -52,7 +53,7 @@ function expectFailure(
 }
 
 describe("WalletConnect request admission", () => {
-  test("keeps personal and EIP-712 v4 capabilities independently enabled", () => {
+  test("keeps personal and EIP-712 V3/V4 capabilities independently enabled", () => {
     const signer = createSecretAccount({
       type: "seed",
       address: watchAccount.address,
@@ -80,6 +81,19 @@ describe("WalletConnect request admission", () => {
       PERSONAL_SIGN_METHOD,
       EIP712_V4_METHOD,
     ]);
+    assert.deepEqual(
+      supportedSessionMethods(signer, false, false, false, false, false, true),
+      ["eth_accounts", "eth_requestAccounts", EIP712_V3_METHOD],
+    );
+    assert.deepEqual(
+      supportedSessionMethods(signer, false, true, false, false, false, true),
+      [
+        "eth_accounts",
+        "eth_requestAccounts",
+        EIP712_V3_METHOD,
+        EIP712_V4_METHOD,
+      ],
+    );
     assert.deepEqual(supportedSessionMethods(watchAccount, true, true), [
       "eth_accounts",
       "eth_requestAccounts",
@@ -94,6 +108,7 @@ describe("WalletConnect request admission", () => {
       "wallet_switchEthereumChain",
       "wallet_addEthereumChain",
       "eth_sign",
+      EIP712_V3_METHOD,
     ]) {
       assert.equal(advertised.includes(method as never), false, method);
     }
@@ -111,6 +126,52 @@ describe("WalletConnect request admission", () => {
     assert.deepEqual(
       supportedSessionMethods(signer, false, false, false, false, true),
       ["eth_accounts", "eth_requestAccounts", "wallet_switchEthereumChain"],
+    );
+  });
+
+  test("admits EIP-712 V3 only with its exact selected capability", () => {
+    const signer = createSecretAccount({
+      type: "seed",
+      address: watchAccount.address,
+      vaultId: "0123456789abcdef0123456789abcdef",
+      derivationPath: "m/44'/60'/0'/0/0",
+    });
+    const v3Grant = createSessionGrant(topic, now + 3_600, {
+      "eip155:1": {
+        accounts: [...grant.accounts],
+        methods: [EIP712_V3_METHOD],
+      },
+    });
+    const v3Request = {
+      ...request,
+      method: EIP712_V3_METHOD,
+      params: [signer.address, "{}"],
+    };
+    const methods = supportedSessionMethods(
+      signer,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    );
+    assert.equal(
+      admitSessionRequest(v3Grant, v3Request, now, {
+        account: signer,
+        supportedMethods: methods,
+      }).method,
+      EIP712_V3_METHOD,
+    );
+    assert.throws(
+      () =>
+        admitSessionRequest(v3Grant, v3Request, now, {
+          account: signer,
+          supportedMethods: supportedSessionMethods(signer, false),
+        }),
+      (error) =>
+        error instanceof SessionAdmissionError &&
+        error.code === "method-unsupported",
     );
   });
 

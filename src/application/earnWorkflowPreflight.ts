@@ -1,10 +1,12 @@
 import { getAddress } from "ethers";
 
 import {
-  EARN_WORKFLOW_CHAIN_ID,
   EARN_WORKFLOW_POLICY_VERSION,
+  earnWorkflowObservedAsset,
   EarnWorkflowPolicyError,
   deriveEarnWorkflowStep,
+  isEarnWorkflowChainId,
+  type EarnWorkflowChainId,
   type EarnWorkflowProfile,
   type EarnWorkflowRequest,
   type EarnWorkflowStep,
@@ -29,14 +31,14 @@ export interface EarnWorkflowFreshEvidence {
   readonly authority: Readonly<{
     readonly accountId: string;
     readonly accountAddress: string;
-    readonly chainId: "eip155:1";
+    readonly chainId: EarnWorkflowChainId;
     readonly rpcConfigFingerprint: `0x${string}`;
   }>;
   /** A separate final reread, exact-equal to the producing authority. */
   readonly finalAuthority: Readonly<{
     readonly accountId: string;
     readonly accountAddress: string;
-    readonly chainId: "eip155:1";
+    readonly chainId: EarnWorkflowChainId;
     readonly rpcConfigFingerprint: `0x${string}`;
   }>;
   readonly anchor: Readonly<{
@@ -50,7 +52,15 @@ export interface EarnWorkflowFreshEvidence {
     readonly owner: string;
     readonly valueBaseUnits: string;
   }> | null;
+  /** Fixed-policy ERC-20 identity observed at the same canonical block. */
+  readonly asset: Readonly<{
+    readonly token: string;
+    readonly decimals: number;
+    readonly codeHash: `0x${string}`;
+  }>;
   readonly position: Readonly<{
+    /** Exact token consumed by a deposit/stake step, when that route has one. */
+    readonly assetBalanceBaseUnits: string;
     readonly variantSharesBaseUnits: string;
     readonly cooldownSharesBaseUnits: string;
     readonly cooldownStatus:
@@ -74,7 +84,7 @@ export interface EarnWorkflowPreflight {
   readonly kind: "earn-workflow-preflight";
   readonly confirmable: false;
   readonly policyVersion: typeof EARN_WORKFLOW_POLICY_VERSION;
-  readonly chainId: typeof EARN_WORKFLOW_CHAIN_ID;
+  readonly chainId: EarnWorkflowChainId;
   readonly profile: EarnWorkflowProfile;
   readonly request: Readonly<EarnWorkflowRequest>;
   readonly step: Readonly<EarnWorkflowStep>;
@@ -175,7 +185,7 @@ function authority(value: unknown) {
     typeof record.accountId !== "string" ||
     record.accountId.length < 1 ||
     record.accountId.length > 256 ||
-    record.chainId !== EARN_WORKFLOW_CHAIN_ID ||
+    !isEarnWorkflowChainId(record.chainId) ||
     typeof record.rpcConfigFingerprint !== "string" ||
     !HASH.test(record.rpcConfigFingerprint)
   ) {
@@ -184,7 +194,7 @@ function authority(value: unknown) {
   return Object.freeze({
     accountId: record.accountId,
     accountAddress: address(record.accountAddress),
-    chainId: EARN_WORKFLOW_CHAIN_ID,
+    chainId: record.chainId,
     rpcConfigFingerprint: record.rpcConfigFingerprint as `0x${string}`,
   });
 }
@@ -198,6 +208,7 @@ function evidence(value: unknown): EarnWorkflowFreshEvidence {
     "finalAuthority",
     "anchor",
     "allowance",
+    "asset",
     "position",
     "capacity",
     "simulation",
@@ -234,7 +245,9 @@ function evidence(value: unknown): EarnWorkflowFreshEvidence {
           "owner",
           "valueBaseUnits",
         ]);
+  const asset = exactRecord(root.asset, ["token", "decimals", "codeHash"]);
   const position = exactRecord(root.position, [
+    "assetBalanceBaseUnits",
     "variantSharesBaseUnits",
     "cooldownSharesBaseUnits",
     "cooldownStatus",
@@ -261,7 +274,13 @@ function evidence(value: unknown): EarnWorkflowFreshEvidence {
     !/^0x(?:[0-9a-f]{2})*$/u.test(simulation.data) ||
     simulation.succeeded !== true ||
     typeof simulation.blockHash !== "string" ||
-    !HASH.test(simulation.blockHash)
+    !HASH.test(simulation.blockHash) ||
+    typeof asset.decimals !== "number" ||
+    !Number.isSafeInteger(asset.decimals) ||
+    asset.decimals < 0 ||
+    asset.decimals > 255 ||
+    typeof asset.codeHash !== "string" ||
+    !HASH.test(asset.codeHash)
   ) {
     fail("invalid-request");
   }
@@ -284,7 +303,13 @@ function evidence(value: unknown): EarnWorkflowFreshEvidence {
             owner: address(allowance.owner),
             valueBaseUnits: amount(allowance.valueBaseUnits).toString(),
           }),
+    asset: Object.freeze({
+      token: address(asset.token),
+      decimals: asset.decimals,
+      codeHash: asset.codeHash as `0x${string}`,
+    }),
     position: Object.freeze({
+      assetBalanceBaseUnits: amount(position.assetBalanceBaseUnits).toString(),
       variantSharesBaseUnits: amount(
         position.variantSharesBaseUnits,
       ).toString(),
@@ -315,25 +340,39 @@ function actionConditions(
 ): void {
   if (step.profile !== "action") return;
   const shares = BigInt(current.position.variantSharesBaseUnits);
+  const assetBalance = BigInt(current.position.assetBalanceBaseUnits);
   const cooldownShares = BigInt(current.position.cooldownSharesBaseUnits);
   const maxDeposit = BigInt(current.capacity.maxDepositBaseUnits);
   const maxWithdraw = BigInt(current.capacity.maxWithdrawBaseUnits);
   const amount = step.amountBaseUnits;
-  if (step.action === "deposit" && maxDeposit < amount)
-    fail("evidence-mismatch");
+  if (step.action === "deposit") {
+    if (maxDeposit < amount || assetBalance < amount) fail("evidence-mismatch");
+  }
   if (step.action === "stake" && (shares < amount || maxDeposit < amount)) {
     fail("evidence-mismatch");
   }
   if (step.action === "withdraw") {
-    if (step.stage === "locked-unlock") {
+    if (
+      step.stage === "locked-unlock" ||
+      step.stage === "locked-unlock-redeem"
+    ) {
       if (
-        maxWithdraw < amount ||
+        (step.stage === "locked-unlock-redeem"
+          ? BigInt(current.capacity.maxRedeemBaseUnits) < amount
+          : maxWithdraw < amount) ||
         current.position.cooldownStatus !== "withdrawal-window"
       ) {
         fail("evidence-mismatch");
       }
     } else if (step.variantId === "staked") {
       if (shares < amount) fail("evidence-mismatch");
+    } else if (step.stage === "redeem") {
+      if (
+        shares < amount ||
+        BigInt(current.capacity.maxRedeemBaseUnits) < amount
+      ) {
+        fail("evidence-mismatch");
+      }
     } else if (maxWithdraw < amount) {
       fail("evidence-mismatch");
     }
@@ -343,6 +382,13 @@ function actionConditions(
     (shares < amount ||
       current.position.cooldownSharesBaseUnits !== "0" ||
       current.position.cooldownStatus !== "none")
+  ) {
+    fail("evidence-mismatch");
+  }
+  const observedAsset = earnWorkflowObservedAsset(step);
+  if (
+    current.asset.token !== observedAsset.address ||
+    current.asset.decimals !== observedAsset.decimals
   ) {
     fail("evidence-mismatch");
   }
@@ -386,6 +432,8 @@ export function createEarnWorkflowPreflight(
     throw error;
   }
   if (
+    current.authority.chainId !== step.chainId ||
+    current.finalAuthority.chainId !== step.chainId ||
     (current.allowance !== null &&
       current.allowance.owner !== current.authority.accountAddress) ||
     current.simulation.from !== current.authority.accountAddress ||
@@ -419,7 +467,7 @@ export function createEarnWorkflowPreflight(
     kind: "earn-workflow-preflight" as const,
     confirmable: false as const,
     policyVersion: EARN_WORKFLOW_POLICY_VERSION,
-    chainId: EARN_WORKFLOW_CHAIN_ID,
+    chainId: step.chainId,
     profile,
     request: Object.freeze({
       vaultId: step.vaultId,

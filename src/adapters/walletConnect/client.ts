@@ -19,6 +19,7 @@ import {
   MAX_EIP712_PAYLOAD_BYTES,
   type Eip712Review,
 } from "../../domain/eip712";
+import type { Eip712V3CompatibilityReview } from "../../domain/eip712V3Compatibility";
 import {
   MAX_PERSONAL_SIGN_MESSAGE_BYTES,
   type PersonalSignReview,
@@ -27,6 +28,7 @@ import {
   admitSessionRequest,
   createSessionGrant,
   ETH_SEND_TRANSACTION_METHOD,
+  EIP712_V3_METHOD,
   EIP712_V4_METHOD,
   PERSONAL_SIGN_METHOD,
   supportedSessionMethods,
@@ -34,8 +36,12 @@ import {
   WALLET_SEND_CALLS_METHOD,
   WALLET_SWITCH_ETHEREUM_CHAIN_METHOD,
   type IncomingSessionRequest,
-  type SupportedSessionMethod,
 } from "../../domain/walletConnect";
+import {
+  WALLETCONNECT_SAFE_METHODS,
+  parseWalletConnectSafeMethod,
+  type WalletConnectSafeMethod,
+} from "../../domain/walletConnectSafeMethods";
 import {
   resolveWalletConnectRequest,
   type WalletConnectRequestResolution,
@@ -50,6 +56,7 @@ import {
 } from "../../application/walletCallWalletConnect";
 import type { WalletCallExecutionRuntime } from "../../application/walletCallExecution";
 import type {
+  NativeEip712V3SignResult,
   NativeEip712V4SignResult,
   NativePersonalSignResult,
 } from "../../ports/vault";
@@ -60,6 +67,17 @@ import {
 } from "./requestJournal";
 import { WalletConnectRevocationStore } from "./revocationStore";
 import type { WalletConnectActivityRecorder } from "../sqlite/activityEvents";
+import type { WalletConnectSafeGuardrailRuntime } from "../../application/walletConnectSafeGuardrailRuntime";
+import {
+  createWalletConnectEip712GuardrailIntent,
+  createWalletConnectTransactionGuardrailIntent,
+  createWalletConnectWalletCallGuardrailIntent,
+} from "../../application/walletConnectSafeGuardrailRuntime";
+import type { DappGuardrailIntent } from "../../domain/dappGuardrail";
+import type {
+  WalletConnectSafeInteractiveReview,
+  WalletConnectSafeRequestContext,
+} from "../../application/walletConnectSafeMethods";
 
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
 const SUPPORTED_EVENTS = Object.freeze(["accountsChanged", "chainChanged"]);
@@ -77,6 +95,7 @@ const MAX_SESSION_ACCOUNT_LENGTH = 160;
 const EVM_ADDRESS_PARAM = /^0x[0-9a-fA-F]{40}$/;
 const MAX_DEFERRED_REQUESTS = 256;
 const SETTLEMENT_RETRY_DELAY_MS = 2_000;
+const MAX_SAFE_JOURNAL_BYTES = 64 * 1_024;
 
 type Client = Awaited<ReturnType<typeof WalletKit.init>>;
 type QualifiedChainResolution = Readonly<{
@@ -84,6 +103,12 @@ type QualifiedChainResolution = Readonly<{
   readonly code: 4902 | -32602;
   readonly message: string;
 }>;
+
+class WalletConnectGuardrailReviewCancelled extends Error {
+  constructor() {
+    super("WalletConnect guardrail review was cancelled");
+  }
+}
 
 export interface WalletConnectProposalView {
   readonly id: number;
@@ -124,6 +149,12 @@ export interface WalletConnectSigningHandler {
     account: SecretAccount,
     review: Eip712Review,
   ): Promise<NativeEip712V4SignResult>;
+  eip712V3?(
+    account: SecretAccount,
+    review: Eip712V3CompatibilityReview,
+  ): Promise<NativeEip712V3SignResult>;
+  /** Idempotently cancels only the matching active legacy V3 native review. */
+  cancelEip712V3?(identity: string): Promise<void>;
   cancel(): Promise<void>;
 }
 
@@ -141,6 +172,8 @@ export interface WalletConnectTransactionHandler {
     readonly account: SecretAccount;
     readonly params: unknown;
     readonly expiresAt: number;
+    /** Runs after preflight and immediately before the native signer is invoked. */
+    readonly recheckImmediatelyBeforeNative?: () => Promise<void>;
   }): Promise<
     | Readonly<{
         readonly outcome: "submitted";
@@ -203,6 +236,25 @@ export type WalletConnectTransportEvent =
       readonly type: "sessions-changed";
       readonly count: number;
       readonly sessions: readonly WalletConnectSessionView[];
+    }
+  | {
+      readonly type: "safe-method-review";
+      /** Review evidence excludes raw topic and peer metadata. */
+      readonly review: WalletConnectSafeInteractiveReview;
+    }
+  | {
+      readonly type: "safe-method-review-closed";
+      readonly reviewId: string;
+    }
+  | {
+      readonly type: "guardrail-warning";
+      readonly reviewId: string;
+      readonly fingerprint: string;
+      readonly phase: "request-time" | "queued-change" | "immediate-pre-native";
+    }
+  | {
+      readonly type: "guardrail-warning-closed";
+      readonly reviewId: string;
     };
 
 type TransportListener = (event: WalletConnectTransportEvent) => void;
@@ -256,11 +308,13 @@ function normalizeSupportedChains(chains: readonly string[]) {
 function supportedNamespaces(
   account: Account,
   canPersonalSign: boolean,
+  canEip712V3: boolean,
   canEip712V4: boolean,
   canWalletCalls: boolean,
   canSendTransaction: boolean,
   canManageChains: boolean,
   supportedChains: readonly string[],
+  safeMethods: readonly WalletConnectSafeMethod[] = [],
 ) {
   return {
     eip155: {
@@ -273,7 +327,9 @@ function supportedNamespaces(
           canWalletCalls,
           canSendTransaction,
           canManageChains,
+          canEip712V3,
         ),
+        ...safeMethods,
       ],
       events: [...SUPPORTED_EVENTS],
       accounts: supportedChains.map((chain) => `${chain}:${account.address}`),
@@ -285,11 +341,13 @@ function canApproveProposal(
   proposal: WalletKitTypes.SessionProposal["params"],
   account: Account,
   canPersonalSign: boolean,
+  canEip712V3: boolean,
   canEip712V4: boolean,
   canWalletCalls: boolean,
   canSendTransaction: boolean,
   canManageChains: boolean,
   supportedChains: readonly string[],
+  safeMethods: readonly WalletConnectSafeMethod[] = [],
 ) {
   try {
     buildApprovedNamespaces({
@@ -297,11 +355,13 @@ function canApproveProposal(
       supportedNamespaces: supportedNamespaces(
         account,
         canPersonalSign,
+        canEip712V3,
         canEip712V4,
         canWalletCalls,
         canSendTransaction,
         canManageChains,
         supportedChains,
+        safeMethods,
       ),
     });
     return true;
@@ -314,11 +374,13 @@ function inspectProposal(
   event: WalletKitTypes.SessionProposal,
   account?: Account,
   canPersonalSign = false,
+  canEip712V3 = false,
   canEip712V4 = false,
   canWalletCalls = false,
   canSendTransaction = false,
   canManageChains = false,
   supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
+  safeMethods: readonly WalletConnectSafeMethod[] = [],
 ): WalletConnectProposalView {
   const proposal = event.params;
   const required = valuesFromNamespaces(proposal.requiredNamespaces);
@@ -356,11 +418,13 @@ function inspectProposal(
           proposal,
           account,
           canPersonalSign,
+          canEip712V3,
           canEip712V4,
           canWalletCalls,
           canSendTransaction,
           canManageChains,
           supportedChains,
+          safeMethods,
         )
       : false,
   });
@@ -413,6 +477,34 @@ export class WalletConnectTransport {
   private transactionHandler: WalletConnectTransactionHandler | undefined;
   private chainHandler: WalletConnectChainHandler | undefined;
   private activityRecorder: WalletConnectActivityRecorder | undefined;
+  /** Undefined is the intentional false gate: safe methods stay unadvertised. */
+  private safetyRuntime: WalletConnectSafeGuardrailRuntime | undefined;
+  private readonly safeReviews = new Map<
+    string,
+    {
+      readonly identity: WalletConnectRequestIdentity;
+      readonly context: WalletConnectSafeRequestContext;
+      readonly review: WalletConnectSafeInteractiveReview;
+      settling: boolean;
+    }
+  >();
+  private readonly safetyCancellation = new Map<string, Promise<void>>();
+  private readonly safetyRevocations = new Map<
+    string,
+    WalletConnectSafeGuardrailRuntime
+  >();
+  private readonly guardrailReviews = new Map<
+    string,
+    {
+      readonly identity: string;
+      readonly fingerprint: string;
+      readonly timer: ReturnType<typeof setTimeout>;
+      resolve: (fingerprint: string) => void;
+      reject: () => void;
+    }
+  >();
+  /** One exact review fingerprint, retained only for this in-flight request. */
+  private readonly guardrailAcknowledgements = new Map<string, string>();
   private signingQueue: Promise<void> = Promise.resolve();
   private restoredRequestsQueued = false;
   private readonly deferredRequests = new Map<
@@ -432,6 +524,7 @@ export class WalletConnectTransport {
         readonly topic: string;
         readonly cancel: () => Promise<void>;
         readonly timer: ReturnType<typeof setTimeout>;
+        readonly exactCancellation: boolean;
         cancelled: boolean;
       }
     | undefined;
@@ -441,6 +534,7 @@ export class WalletConnectTransport {
     private readonly requestJournal: WalletConnectRequestJournal,
     private readonly revocationStore: WalletConnectRevocationStore,
     revokedTopics: readonly string[],
+    private readonly qualificationBuild = false,
   ) {
     this.revokedTopics = new Set(revokedTopics);
     client.on("session_proposal", (event) => {
@@ -451,11 +545,13 @@ export class WalletConnectTransport {
           event,
           this.account,
           this.canPersonalSign(),
+          this.canEip712V3(),
           this.canEip712V4(),
           this.canWalletCalls(),
           this.canSendTransaction(),
           this.canManageChains(),
           this.supportedChains,
+          this.advertisedSafeMethods(),
         ),
       });
     });
@@ -464,8 +560,11 @@ export class WalletConnectTransport {
       this.emit({ type: "proposal-closed", id });
     });
     client.on("session_delete", ({ topic }) => {
-      this.cancelActiveSigning(topic);
-      void this.requestJournal.clearTopic(topic);
+      if (!TOPIC.test(topic)) return;
+      this.fenceTopics([topic]);
+      void this.serializeWithdrawal(() =>
+        this.prepareTopicRevocations([topic]),
+      ).catch(() => undefined);
       if (!this.client.getActiveSessions()[topic]) {
         void this.revocationStore.confirmRemoved(topic).then((confirmed) => {
           if (!confirmed) return;
@@ -533,6 +632,7 @@ export class WalletConnectTransport {
       requestJournal,
       revocationStore,
       revokedTopics,
+      qualificationBuild,
     );
   }
 
@@ -544,6 +644,7 @@ export class WalletConnectTransport {
     transactionHandler?: WalletConnectTransactionHandler,
     chainHandler?: WalletConnectChainHandler,
     activityRecorder?: WalletConnectActivityRecorder,
+    safetyRuntime?: WalletConnectSafeGuardrailRuntime,
   ) {
     const nextSupportedChains = normalizeSupportedChains(supportedChains);
     const signerChanged = !sameSigningAccount(this.account, account);
@@ -555,19 +656,23 @@ export class WalletConnectTransport {
       account?.type !== "watch" ? transactionHandler : undefined;
     const nextChainHandler =
       account?.type !== "watch" ? chainHandler : undefined;
+    const previousSafetyRuntime = this.safetyRuntime;
+    const nextSafetyRuntime = account ? safetyRuntime : undefined;
     const handlerChanged = this.signingHandler !== nextSigningHandler;
     const walletCallHandlerChanged =
       this.walletCallHandler !== nextWalletCallHandler;
     const transactionHandlerChanged =
       this.transactionHandler !== nextTransactionHandler;
     const chainHandlerChanged = this.chainHandler !== nextChainHandler;
+    const safetyRuntimeChanged = this.safetyRuntime !== nextSafetyRuntime;
     const shouldRevokeSessions =
       this.accountConfigured &&
       (signerChanged ||
         handlerChanged ||
         walletCallHandlerChanged ||
         transactionHandlerChanged ||
-        chainHandlerChanged);
+        chainHandlerChanged ||
+        safetyRuntimeChanged);
     this.accountConfigured = true;
     this.account = account;
     this.supportedChains = nextSupportedChains;
@@ -576,12 +681,14 @@ export class WalletConnectTransport {
     this.transactionHandler = nextTransactionHandler;
     this.chainHandler = nextChainHandler;
     this.activityRecorder = activityRecorder;
+    this.safetyRuntime = nextSafetyRuntime;
     if (
       signerChanged ||
       handlerChanged ||
       walletCallHandlerChanged ||
       transactionHandlerChanged ||
       chainHandlerChanged ||
+      safetyRuntimeChanged ||
       !this.signingHandler
     ) {
       this.cancelActiveSigning();
@@ -598,16 +705,21 @@ export class WalletConnectTransport {
                 session,
                 account,
                 this.canPersonalSign(),
+                this.canEip712V3(),
                 this.canEip712V4(),
                 this.canWalletCalls(),
                 this.canSendTransaction(),
                 this.canManageChains(),
                 this.supportedChains,
+                this.advertisedSafeMethods(),
               ),
           )
           .map(([topic]) => topic);
     if (topicsToRevoke.length > 0) {
-      void this.disconnectTopics(topicsToRevoke);
+      void this.disconnectTopics(
+        topicsToRevoke,
+        safetyRuntimeChanged ? previousSafetyRuntime : this.safetyRuntime,
+      );
     }
     if (!this.restoredRequestsQueued) {
       this.restoredRequestsQueued = true;
@@ -658,11 +770,13 @@ export class WalletConnectTransport {
           },
           account,
           this.canPersonalSign(),
+          this.canEip712V3(),
           this.canEip712V4(),
           this.canWalletCalls(),
           this.canSendTransaction(),
           this.canManageChains(),
           this.supportedChains,
+          this.advertisedSafeMethods(),
         ),
       });
     }
@@ -694,11 +808,13 @@ export class WalletConnectTransport {
       supportedNamespaces: supportedNamespaces(
         account,
         this.canPersonalSign(),
+        this.canEip712V3(),
         this.canEip712V4(),
         this.canWalletCalls(),
         this.canSendTransaction(),
         this.canManageChains(),
         this.supportedChains,
+        this.advertisedSafeMethods(),
       ),
     });
     await this.client.approveSession({ id, namespaces });
@@ -734,6 +850,71 @@ export class WalletConnectTransport {
     if (!result || result.status === "rejected") {
       throw new Error("WalletConnect session could not disconnect");
     }
+  }
+
+  /**
+   * Narrow live-authority port for `createWalletConnectSafeMethodsService`.
+   * Composition closes over this method; it never exposes a provider or raw
+   * RPC capability, and re-evaluates topic/account/chain/method on every use.
+   */
+  reAdmitSafeMethod(
+    context: WalletConnectSafeRequestContext,
+    options: { readonly signal: AbortSignal },
+  ) {
+    if (options.signal.aborted) return Promise.resolve(undefined);
+    const account = this.account;
+    const session = this.client.getActiveSessions()[context.topic];
+    const current = Math.floor(Date.now() / 1_000);
+    if (
+      !account ||
+      !session ||
+      this.revokedTopics.has(context.topic) ||
+      !this.advertisedSafeMethods().includes(context.method) ||
+      !Number.isSafeInteger(session.expiry) ||
+      session.expiry <= current ||
+      !Number.isSafeInteger(context.expiresAt) ||
+      context.expiresAt <= current ||
+      context.expiresAt > session.expiry
+    ) {
+      return Promise.resolve(undefined);
+    }
+    let grant;
+    try {
+      grant = createSessionGrant(
+        session.topic,
+        session.expiry,
+        session.namespaces,
+      );
+    } catch {
+      return Promise.resolve(undefined);
+    }
+    const chain = canonicalSessionChain(context.chainId);
+    if (
+      !chain ||
+      !grant.chains.includes(chain) ||
+      !grant.methods.includes(context.method) ||
+      !grant.chainApprovals.some(
+        (approval) =>
+          approval.chainId === chain &&
+          approval.methods.includes(context.method) &&
+          approval.accounts.some(
+            (approved) =>
+              approved.toLowerCase() ===
+              `${chain}:${account.address}`.toLowerCase(),
+          ),
+      ) ||
+      options.signal.aborted
+    ) {
+      return Promise.resolve(undefined);
+    }
+    return Promise.resolve(
+      Object.freeze({
+        account: account.address,
+        chains: Object.freeze([...grant.chains]),
+        methods: Object.freeze([...grant.methods]),
+        sessionExpiresAt: grant.expiresAt,
+      }),
+    );
   }
 
   /**
@@ -815,6 +996,218 @@ export class WalletConnectTransport {
     this.emit({ type: "sessions-changed", count: sessions.length, sessions });
   }
 
+  private advertisedSafeMethods(): readonly WalletConnectSafeMethod[] {
+    // Construction is all-or-nothing in the application runtime. Keeping this
+    // false without it prevents both proposal advertisement and request use.
+    const candidate = this.safetyRuntime?.advertisedSafeMethods;
+    if (
+      !candidate ||
+      candidate.length !== WALLETCONNECT_SAFE_METHODS.length ||
+      new Set(candidate).size !== candidate.length ||
+      !WALLETCONNECT_SAFE_METHODS.every((method) => candidate.includes(method))
+    ) {
+      return Object.freeze([]);
+    }
+    return candidate;
+  }
+
+  /** External UI must call the explicit approval method with this exact id/fingerprint. */
+  pendingSafeMethodReviews(): readonly WalletConnectSafeInteractiveReview[] {
+    return Object.freeze(
+      [...this.safeReviews.values()]
+        .filter((pending) => !pending.settling)
+        .map((pending) => pending.review),
+    );
+  }
+
+  async approveSafeMethodReview(
+    reviewId: string,
+    fingerprint: string,
+  ): Promise<boolean> {
+    const pending = this.safeReviews.get(reviewId);
+    const runtime = this.safetyRuntime;
+    if (!pending || pending.settling || !runtime) return false;
+    pending.settling = true;
+    try {
+      const value = await runtime.approveSafeMethod({ reviewId, fingerprint });
+      if (
+        this.revokedTopics.has(pending.identity.topic) ||
+        !this.client.getActiveSessions()[pending.identity.topic]
+      ) {
+        return false;
+      }
+      const response = formatJsonRpcResult(pending.identity.id, value);
+      const recorded = await this.requestJournal.recordTerminal(
+        pending.identity,
+        response,
+      );
+      if (recorded.state === "recorded" || recorded.state === "terminal") {
+        await this.settleJournalEntry(pending.identity);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      if (
+        this.revokedTopics.has(pending.identity.topic) ||
+        !this.client.getActiveSessions()[pending.identity.topic]
+      ) {
+        return false;
+      }
+      const code =
+        error !== null &&
+        typeof error === "object" &&
+        (error as { readonly jsonRpcCode?: unknown }).jsonRpcCode === 4100
+          ? 4100
+          : -32603;
+      const recorded = await this.requestJournal.recordTerminal(
+        pending.identity,
+        formatJsonRpcError(pending.identity.id, {
+          code,
+          message: "Safe WalletConnect review could not be completed.",
+        }),
+      );
+      if (recorded.state === "recorded" || recorded.state === "terminal") {
+        await this.settleJournalEntry(pending.identity);
+      }
+      return false;
+    } finally {
+      if (this.safeReviews.get(reviewId) === pending) {
+        this.safeReviews.delete(reviewId);
+        this.emit({ type: "safe-method-review-closed", reviewId });
+      }
+    }
+  }
+
+  async rejectSafeMethodReview(reviewId: string): Promise<boolean> {
+    const pending = this.safeReviews.get(reviewId);
+    const runtime = this.safetyRuntime;
+    if (!pending || pending.settling || !runtime) return false;
+    pending.settling = true;
+    try {
+      await runtime.rejectSafeMethod(reviewId);
+      if (
+        this.revokedTopics.has(pending.identity.topic) ||
+        !this.client.getActiveSessions()[pending.identity.topic]
+      ) {
+        return false;
+      }
+      const recorded = await this.requestJournal.recordTerminal(
+        pending.identity,
+        formatJsonRpcError(pending.identity.id, {
+          code: 4001,
+          message: "User rejected the request.",
+        }),
+      );
+      if (recorded.state === "recorded" || recorded.state === "terminal") {
+        await this.settleJournalEntry(pending.identity);
+        return true;
+      }
+      return false;
+    } finally {
+      if (this.safeReviews.get(reviewId) === pending) {
+        this.safeReviews.delete(reviewId);
+        this.emit({ type: "safe-method-review-closed", reviewId });
+      }
+    }
+  }
+
+  /** Acknowledgement is one-use evidence; admission rechecks its exact fingerprint. */
+  approveGuardrailWarning(reviewId: string, fingerprint: string): boolean {
+    const pending = this.guardrailReviews.get(reviewId);
+    if (!pending || pending.fingerprint !== fingerprint) return false;
+    clearTimeout(pending.timer);
+    this.guardrailReviews.delete(reviewId);
+    this.guardrailAcknowledgements.set(pending.identity, fingerprint);
+    pending.resolve(fingerprint);
+    this.emit({ type: "guardrail-warning-closed", reviewId });
+    return true;
+  }
+
+  rejectGuardrailWarning(reviewId: string): boolean {
+    const pending = this.guardrailReviews.get(reviewId);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    this.guardrailReviews.delete(reviewId);
+    pending.reject();
+    this.emit({ type: "guardrail-warning-closed", reviewId });
+    return true;
+  }
+
+  private async admitGuardrail(
+    phase: "request-time" | "queued-change" | "immediate-pre-native",
+    identity: string,
+    scope: {
+      readonly topic: string;
+      readonly account: string;
+      readonly chainId: string;
+    },
+    intent: DappGuardrailIntent,
+    expiresAt: number,
+  ) {
+    const runtime = this.safetyRuntime;
+    if (!runtime) return;
+    let acknowledgement = this.guardrailAcknowledgements.get(identity);
+    for (;;) {
+      const input = Object.freeze({
+        scope: Object.freeze({ ...scope }),
+        intent,
+        ...(acknowledgement !== undefined && {
+          acknowledgedFingerprint: acknowledgement,
+        }),
+      });
+      const admission =
+        phase === "request-time"
+          ? await runtime.checkGuardrail(input)
+          : phase === "queued-change"
+            ? await runtime.recheckGuardrailAfterQueuedChange(input)
+            : await runtime.recheckGuardrailImmediatelyBeforeNative(input);
+      if (admission.state === "admitted") return;
+      const reviewId = `wc-guardrail-review:${keccak256(
+        toUtf8Bytes(`${identity}:${phase}:${admission.review.fingerprint}`),
+      ).slice(2)}`;
+      acknowledgement = await new Promise<string>((resolve, reject) => {
+        const delay = Math.max(0, expiresAt * 1_000 - Date.now());
+        const timer = setTimeout(() => {
+          this.guardrailReviews.delete(reviewId);
+          this.emit({ type: "guardrail-warning-closed", reviewId });
+          reject(new WalletConnectGuardrailReviewCancelled());
+        }, delay);
+        this.guardrailReviews.set(reviewId, {
+          identity,
+          fingerprint: admission.review.fingerprint,
+          timer,
+          resolve,
+          reject: () => reject(new WalletConnectGuardrailReviewCancelled()),
+        });
+        Promise.resolve(
+          runtime.presentGuardrailWarning({ phase, review: admission }),
+        ).then(
+          () => {
+            if (!this.guardrailReviews.has(reviewId)) return;
+            this.emit({
+              type: "guardrail-warning",
+              reviewId,
+              fingerprint: admission.review.fingerprint,
+              phase,
+            });
+          },
+          () => {
+            const current = this.guardrailReviews.get(reviewId);
+            if (current) {
+              clearTimeout(current.timer);
+              this.guardrailReviews.delete(reviewId);
+              this.emit({ type: "guardrail-warning-closed", reviewId });
+              current.reject();
+            }
+          },
+        );
+      });
+      this.guardrailAcknowledgements.set(identity, acknowledgement);
+      // The loop immediately re-reads live session/policy state in this same
+      // phase. A changed policy/intent produces fresh evidence and a new ack.
+    }
+  }
+
   private enqueueRequest(event: WalletKitTypes.SessionRequest) {
     if (!this.accountConfigured) {
       const target = requestResponseTarget(event);
@@ -831,6 +1224,7 @@ export class WalletConnectTransport {
     const method = readRequestMethod(event);
     if (
       method === PERSONAL_SIGN_METHOD ||
+      method === EIP712_V3_METHOD ||
       method === EIP712_V4_METHOD ||
       method === WALLET_SEND_CALLS_METHOD ||
       method === ETH_SEND_TRANSACTION_METHOD
@@ -864,14 +1258,21 @@ export class WalletConnectTransport {
       return;
     }
     const walletCallSnapshot = walletCallSnapshotResult?.snapshot;
-    const legacySnapshot = isWalletCall
-      ? undefined
-      : requestJournalSnapshot(event, now);
+    const safeSnapshot =
+      this.safetyRuntime && isWalletConnectSafeMethod(method)
+        ? safeRequestJournalSnapshot(event, now)
+        : undefined;
+    const legacySnapshot =
+      isWalletCall || safeSnapshot
+        ? undefined
+        : requestJournalSnapshot(event, now);
     const snapshot = walletCallSnapshot
       ? Object.freeze({ kind: "wallet-call" as const, ...walletCallSnapshot })
-      : legacySnapshot
-        ? Object.freeze({ kind: "legacy" as const, ...legacySnapshot })
-        : undefined;
+      : safeSnapshot
+        ? Object.freeze({ kind: "safe" as const, ...safeSnapshot })
+        : legacySnapshot
+          ? Object.freeze({ kind: "legacy" as const, ...legacySnapshot })
+          : undefined;
     if (!snapshot) {
       await this.respond(
         responseTarget.topic,
@@ -882,7 +1283,7 @@ export class WalletConnectTransport {
       );
       return;
     }
-    const { identity, request } = snapshot;
+    const { identity } = snapshot;
     const activeIdentity = `${identity.topic}:${identity.id}`;
     if (this.activeRequests.has(activeIdentity)) return;
     this.activeRequests.add(activeIdentity);
@@ -907,6 +1308,17 @@ export class WalletConnectTransport {
         return;
       }
       if (claim.state === "indeterminate") {
+        if (
+          snapshot.kind === "safe" &&
+          [...this.safeReviews.values()].some(
+            (pending) =>
+              pending.identity.topic === identity.topic &&
+              pending.identity.id === identity.id &&
+              pending.identity.fingerprint === identity.fingerprint,
+          )
+        ) {
+          return;
+        }
         const recorded = await this.requestJournal.recordTerminal(
           identity,
           unauthorizedResponse(
@@ -923,28 +1335,75 @@ export class WalletConnectTransport {
       let resolution:
         | WalletConnectRequestResolution
         | WalletCallTransportResolution
-        | QualifiedChainResolution;
+        | QualifiedChainResolution
+        | Readonly<{ readonly outcome: "result"; readonly value: unknown }>
+        | undefined;
       if (snapshot.kind === "wallet-call") {
         resolution = await this.resolveWalletCallRequest(
           identity,
-          request as WalletCallTransportRequest,
+          snapshot.request as WalletCallTransportRequest,
         );
+      } else if (snapshot.kind === "safe") {
+        const runtime = this.safetyRuntime;
+        if (!runtime) {
+          resolution = qualifiedUnauthorized();
+        } else {
+          const safeResolution = await runtime.resolveSafeMethod(
+            snapshot.context,
+            snapshot.params,
+          );
+          if (safeResolution.state === "review-required") {
+            const pending = {
+              identity,
+              context: snapshot.context,
+              review: safeResolution.review,
+              settling: false,
+            };
+            this.safeReviews.set(safeResolution.review.reviewId, pending);
+            try {
+              await runtime.presentSafeMethodReview({
+                context: snapshot.context,
+                review: safeResolution.review,
+              });
+              this.emit({
+                type: "safe-method-review",
+                review: safeResolution.review,
+              });
+              return;
+            } catch {
+              await runtime.rejectSafeMethod(safeResolution.review.reviewId);
+              this.safeReviews.delete(safeResolution.review.reviewId);
+              this.emit({
+                type: "safe-method-review-closed",
+                reviewId: safeResolution.review.reviewId,
+              });
+              resolution = qualifiedUnauthorized();
+            }
+          } else {
+            resolution = Object.freeze({
+              outcome: "result" as const,
+              value: safeResolution.value,
+            });
+          }
+        }
       } else {
         resolution =
           (await this.resolveQualifiedWalletRequest(
-            request as IncomingSessionRequest,
+            snapshot.request as IncomingSessionRequest,
           )) ??
           (await resolveWalletConnectRequest(
-            request as IncomingSessionRequest,
+            snapshot.request as IncomingSessionRequest,
             {
               nowSeconds: () => Math.floor(Date.now() / 1_000),
               readRuntime: (topic) => this.readRequestRuntime(topic),
               personalSign: (account, review) =>
                 this.runPersonalSign(account, review),
+              eip712V3: (account, review) => this.runEip712V3(account, review),
               eip712V4: (account, review) => this.runEip712V4(account, review),
             },
           ));
       }
+      if (!resolution) return;
       const response =
         resolution.outcome === "result"
           ? formatJsonRpcResult(identity.id, resolution.value)
@@ -957,15 +1416,21 @@ export class WalletConnectTransport {
         response,
       );
       if (recorded.state === "recorded") {
-        this.recordActivity(
-          request as IncomingSessionRequest,
-          resolution,
-          this.account,
-        );
+        if (snapshot.kind !== "safe") {
+          this.recordActivity(
+            snapshot.request as IncomingSessionRequest,
+            resolution as
+              | WalletConnectRequestResolution
+              | WalletCallTransportResolution
+              | QualifiedChainResolution,
+            this.account,
+          );
+        }
         await this.settleJournalEntry(identity);
       } else if (recorded.state === "terminal") {
         await this.settleJournalEntry(identity);
       }
+      this.guardrailAcknowledgements.delete(activeIdentity);
     } finally {
       this.activeRequests.delete(activeIdentity);
     }
@@ -1003,7 +1468,8 @@ export class WalletConnectTransport {
         ? "accounts"
         : request.method === PERSONAL_SIGN_METHOD
           ? "personal-sign"
-          : request.method === EIP712_V4_METHOD
+          : request.method === EIP712_V3_METHOD ||
+              request.method === EIP712_V4_METHOD
             ? "eip712"
             : request.method === ETH_SEND_TRANSACTION_METHOD
               ? "send-transaction"
@@ -1034,6 +1500,16 @@ export class WalletConnectTransport {
     return (
       this.account?.type !== "watch" &&
       this.signingHandler?.eip712V4 !== undefined
+    );
+  }
+
+  private canEip712V3() {
+    return (
+      this.qualificationBuild &&
+      this.account?.type !== "watch" &&
+      this.signingHandler?.eip712V3 !== undefined &&
+      this.signingHandler.cancelEip712V3 !== undefined &&
+      this.safetyRuntime !== undefined
     );
   }
 
@@ -1155,21 +1631,25 @@ export class WalletConnectTransport {
     request: WalletCallTransportRequest,
   ) {
     const handler = this.walletCallHandler;
-    if (
-      !handler ||
-      !this.canWalletCalls() ||
-      !this.readWalletCallRuntime(identity.topic)
-    ) {
+    const authority = this.readWalletCallRuntime(identity.topic);
+    if (!handler || !this.canWalletCalls() || !authority) {
       return Object.freeze({
         outcome: "error" as const,
         code: 4100 as const,
         message: "Wallet-call authority is unavailable.",
       });
     }
+    let recheckImmediatelyBeforeNative: (() => Promise<void>) | undefined;
     const dependencies: WalletCallTransportDependencies = {
       executeSendCalls: (execution) =>
-        handler.executeSendCalls(execution, (topic) =>
-          this.readWalletCallRuntime(topic),
+        handler.executeSendCalls(
+          Object.freeze({
+            ...execution,
+            ...(recheckImmediatelyBeforeNative !== undefined && {
+              recheckImmediatelyBeforeNative,
+            }),
+          }),
+          (topic) => this.readWalletCallRuntime(topic),
         ),
       readStatus: (scope, id) => handler.readStatus(scope, id),
       showStatus: (status) => handler.showStatus(status),
@@ -1177,12 +1657,76 @@ export class WalletConnectTransport {
     const operation = () =>
       resolveWalletCallTransportRequest(request, dependencies);
     if (request.kind !== "send") return operation();
-    return this.runSigningReview(
-      `${identity.topic}:${identity.id}`,
-      identity.expiresAt,
-      handler,
-      operation,
-    );
+    const guardrailScope = Object.freeze({
+      topic: identity.topic,
+      account: authority.account.address,
+      chainId: request.intent.chainId,
+    });
+    let guardrailIntent: DappGuardrailIntent;
+    try {
+      guardrailIntent = createWalletConnectWalletCallGuardrailIntent({
+        calls: request.intent.calls.map((call) => ({
+          to: call.to,
+          value: call.value,
+          data: call.data,
+        })),
+      });
+      await this.admitGuardrail(
+        "request-time",
+        `${identity.topic}:${identity.id}`,
+        guardrailScope,
+        guardrailIntent,
+        identity.expiresAt,
+      );
+    } catch {
+      return qualifiedUnauthorized();
+    }
+    let guardrailFailed = false;
+    try {
+      const resolution = await this.runSigningReview(
+        `${identity.topic}:${identity.id}`,
+        identity.expiresAt,
+        handler,
+        async () => {
+          try {
+            await this.admitGuardrail(
+              "queued-change",
+              `${identity.topic}:${identity.id}`,
+              guardrailScope,
+              guardrailIntent,
+              identity.expiresAt,
+            );
+          } catch {
+            guardrailFailed = true;
+            throw new Error("Wallet-call guardrail admission changed");
+          }
+          recheckImmediatelyBeforeNative = async () => {
+            try {
+              await this.admitGuardrail(
+                "immediate-pre-native",
+                `${identity.topic}:${identity.id}`,
+                guardrailScope,
+                guardrailIntent,
+                identity.expiresAt,
+              );
+            } catch {
+              guardrailFailed = true;
+              throw new Error("Wallet-call guardrail admission changed");
+            }
+          };
+          return operation();
+        },
+      );
+      return guardrailFailed ? qualifiedUnauthorized() : resolution;
+    } catch {
+      return guardrailFailed
+        ? qualifiedUnauthorized()
+        : Object.freeze({
+            outcome: "error" as const,
+            code: -32603 as const,
+            message: "Wallet-call review could not be completed.",
+          });
+    }
   }
 
   private readRequestRuntime(
@@ -1206,6 +1750,7 @@ export class WalletConnectTransport {
         this.canWalletCalls(),
         this.canSendTransaction(),
         this.canManageChains(),
+        this.canEip712V3(),
       ),
       requester: Object.freeze({
         label: typeof metadata.name === "string" ? metadata.name : "",
@@ -1257,19 +1802,74 @@ export class WalletConnectTransport {
       if (!handler || !handler.supportsChain(admitted.chainId)) {
         return qualifiedUnauthorized();
       }
+      const guardrailScope = Object.freeze({
+        topic: admitted.topic,
+        account: secretAccount.address,
+        chainId: admitted.chainId,
+      });
+      let guardrailIntent: DappGuardrailIntent;
+      try {
+        if (!Array.isArray(admitted.params) || admitted.params.length !== 1) {
+          return qualifiedUnauthorized();
+        }
+        guardrailIntent = createWalletConnectTransactionGuardrailIntent(
+          admitted.params[0] as {
+            readonly to?: string;
+            readonly value?: string;
+            readonly data?: string;
+          },
+        );
+        await this.admitGuardrail(
+          "request-time",
+          admitted.identity,
+          guardrailScope,
+          guardrailIntent,
+          admitted.expiresAt,
+        );
+      } catch {
+        return qualifiedUnauthorized();
+      }
+      let guardrailFailed = false;
       const result = await this.runSigningReview(
         admitted.identity,
         admitted.expiresAt,
         handler,
-        () =>
-          handler.executeSendTransaction({
+        async () => {
+          try {
+            await this.admitGuardrail(
+              "queued-change",
+              admitted.identity,
+              guardrailScope,
+              guardrailIntent,
+              admitted.expiresAt,
+            );
+          } catch {
+            guardrailFailed = true;
+            throw new Error("WalletConnect guardrail admission changed");
+          }
+          return handler.executeSendTransaction({
             topic: admitted.topic,
             id: admitted.id,
             chainId: admitted.chainId,
             account: secretAccount,
             params: admitted.params,
             expiresAt: admitted.expiresAt,
-          }),
+            recheckImmediatelyBeforeNative: async () => {
+              try {
+                await this.admitGuardrail(
+                  "immediate-pre-native",
+                  admitted.identity,
+                  guardrailScope,
+                  guardrailIntent,
+                  admitted.expiresAt,
+                );
+              } catch {
+                guardrailFailed = true;
+                throw new Error("WalletConnect guardrail admission changed");
+              }
+            },
+          });
+        },
       ).catch(() => Object.freeze({ outcome: "failed" as const }));
       // Re-read and re-admit after native review/submission so an account,
       // session, or capability withdrawal cannot settle a transaction response.
@@ -1290,6 +1890,7 @@ export class WalletConnectTransport {
       } catch {
         return qualifiedUnauthorized();
       }
+      if (guardrailFailed) return qualifiedUnauthorized();
       if (result.outcome === "unavailable") return qualifiedUnauthorized();
       if (result.outcome === "uncertain" || result.outcome === "failed") {
         return qualifiedIndeterminate();
@@ -1347,19 +1948,143 @@ export class WalletConnectTransport {
     if (!handler?.eip712V4 || !sameSigningAccount(this.account, account)) {
       throw new Error("EIP-712 signing capability is unavailable");
     }
-
+    const separator = review.identity.lastIndexOf(":");
+    const topic = review.identity.slice(0, separator);
+    if (!TOPIC.test(topic)) {
+      throw new Error("EIP-712 WalletConnect identity is unavailable");
+    }
+    const guardrailScope = Object.freeze({
+      topic,
+      account: account.address,
+      chainId: review.chainId,
+    });
+    let guardrailIntent: DappGuardrailIntent;
+    try {
+      guardrailIntent = createWalletConnectEip712GuardrailIntent(
+        review,
+        Math.floor(Date.now() / 1_000),
+      );
+      await this.admitGuardrail(
+        "request-time",
+        review.identity,
+        guardrailScope,
+        guardrailIntent,
+        review.expiresAt,
+      );
+    } catch {
+      throw new Error("EIP-712 guardrail admission is unavailable");
+    }
     return this.runSigningReview(
       review.identity,
       review.expiresAt,
       handler,
-      () => handler.eip712V4!(account, review),
+      async () => {
+        try {
+          await this.admitGuardrail(
+            "queued-change",
+            review.identity,
+            guardrailScope,
+            guardrailIntent,
+            review.expiresAt,
+          );
+          await this.admitGuardrail(
+            "immediate-pre-native",
+            review.identity,
+            guardrailScope,
+            guardrailIntent,
+            review.expiresAt,
+          );
+        } catch {
+          throw new Error("EIP-712 guardrail admission changed");
+        }
+        return handler.eip712V4!(account, review);
+      },
+    );
+  }
+
+  private async runEip712V3(
+    account: SecretAccount,
+    review: Eip712V3CompatibilityReview,
+  ) {
+    const handler = this.signingHandler;
+    const sign = handler?.eip712V3;
+    const cancel = handler?.cancelEip712V3;
+    if (
+      !this.canEip712V3() ||
+      !handler ||
+      !sign ||
+      !cancel ||
+      !sameSigningAccount(this.account, account)
+    ) {
+      throw new Error("EIP-712 V3 signing capability is unavailable");
+    }
+    const separator = review.identity.lastIndexOf(":");
+    const topic = review.identity.slice(0, separator);
+    if (!TOPIC.test(topic)) {
+      throw new Error("EIP-712 V3 WalletConnect identity is unavailable");
+    }
+    const guardrailScope = Object.freeze({
+      topic,
+      account: account.address,
+      chainId: review.chainId,
+    });
+    const guardrailIntent: DappGuardrailIntent = Object.freeze({
+      targets: Object.freeze([]),
+      nativeValue: "0",
+      tokenAmounts: Object.freeze([]),
+      spenders: Object.freeze([]),
+      unverifiable: Object.freeze([
+        "targets",
+        "native-value",
+        "token-amounts",
+        "spenders",
+      ] as const),
+    });
+    try {
+      await this.admitGuardrail(
+        "request-time",
+        review.identity,
+        guardrailScope,
+        guardrailIntent,
+        review.expiresAt,
+      );
+    } catch {
+      throw new Error("EIP-712 V3 guardrail admission is unavailable");
+    }
+    return this.runSigningReview(
+      review.identity,
+      review.expiresAt,
+      { cancel: () => cancel(review.identity), exactCancellation: true },
+      async () => {
+        try {
+          await this.admitGuardrail(
+            "queued-change",
+            review.identity,
+            guardrailScope,
+            guardrailIntent,
+            review.expiresAt,
+          );
+          await this.admitGuardrail(
+            "immediate-pre-native",
+            review.identity,
+            guardrailScope,
+            guardrailIntent,
+            review.expiresAt,
+          );
+        } catch {
+          throw new Error("EIP-712 V3 guardrail admission changed");
+        }
+        return sign(account, review);
+      },
     );
   }
 
   private async runSigningReview<Result>(
     identity: string,
     expiresAt: number,
-    handler: Pick<WalletConnectSigningHandler, "cancel">,
+    handler: Pick<WalletConnectSigningHandler, "cancel"> & {
+      readonly exactCancellation?: boolean;
+    },
     operation: () => Promise<Result>,
   ): Promise<Result> {
     const delay = Math.max(0, expiresAt * 1_000 - Date.now());
@@ -1370,6 +2095,7 @@ export class WalletConnectTransport {
       topic: identity.slice(0, separator),
       cancel: () => handler.cancel(),
       timer: setTimeout(() => this.cancelActiveSigning(), delay),
+      exactCancellation: handler.exactCancellation === true,
       cancelled: false,
     };
     this.activeSigning = active;
@@ -1398,6 +2124,11 @@ export class WalletConnectTransport {
       return;
     active.cancelled = true;
     void active.cancel().catch(() => undefined);
+  }
+
+  /** Background interruption is narrow: only V3 exposes an exact cancel port. */
+  cancelActiveSigningReview() {
+    if (this.activeSigning?.exactCancellation) this.cancelActiveSigning();
   }
 
   private async settleJournalEntry(identity: WalletConnectRequestIdentity) {
@@ -1469,10 +2200,51 @@ export class WalletConnectTransport {
     return Object.freeze(topics);
   }
 
-  private fenceTopics(topics: readonly string[]) {
+  private fenceTopics(
+    topics: readonly string[],
+    runtime: WalletConnectSafeGuardrailRuntime | undefined = this.safetyRuntime,
+  ) {
     const denied = new Set(topics);
     topics.forEach((topic) => this.revokedTopics.add(topic));
     this.cancelActiveSigning();
+    // Retain the first runtime that fenced a topic. A concurrent account
+    // change must not replace its scope deletion port after cancellation has
+    // begun, or an old runtime's persisted policy could be left behind.
+    const newlyFencedSafetyTopics = topics.filter(
+      (topic) => !this.safetyCancellation.has(topic),
+    );
+    if (runtime && newlyFencedSafetyTopics.length > 0) {
+      const cancelled = runtime.cancelForTopics(newlyFencedSafetyTopics).then(
+        () => undefined,
+        (error) => Promise.reject(error),
+      );
+      for (const topic of newlyFencedSafetyTopics) {
+        this.safetyCancellation.set(topic, cancelled);
+        this.safetyRevocations.set(topic, runtime);
+      }
+      void cancelled.catch(() => undefined);
+      for (const [reviewId, pending] of this.safeReviews) {
+        if (denied.has(pending.identity.topic)) {
+          this.safeReviews.delete(reviewId);
+          this.emit({ type: "safe-method-review-closed", reviewId });
+        }
+      }
+    }
+    for (const [reviewId, pending] of this.guardrailReviews) {
+      const separator = pending.identity.lastIndexOf(":");
+      if (denied.has(pending.identity.slice(0, separator))) {
+        clearTimeout(pending.timer);
+        this.guardrailReviews.delete(reviewId);
+        pending.reject();
+        this.emit({ type: "guardrail-warning-closed", reviewId });
+      }
+    }
+    for (const identity of this.guardrailAcknowledgements.keys()) {
+      const separator = identity.lastIndexOf(":");
+      if (denied.has(identity.slice(0, separator))) {
+        this.guardrailAcknowledgements.delete(identity);
+      }
+    }
     for (const identity of this.deferredRequests.keys()) {
       if (denied.has(identity.slice(0, identity.lastIndexOf(":")))) {
         this.deferredRequests.delete(identity);
@@ -1492,6 +2264,27 @@ export class WalletConnectTransport {
 
   /** Complete every local durable step before making any remote SDK call. */
   private async prepareTopicRevocations(topics: readonly string[]) {
+    const cancellation = topics.map((topic) =>
+      this.safetyCancellation.get(topic),
+    );
+    await Promise.all(cancellation);
+    const runtimes = new Set(
+      topics
+        .map((topic) => this.safetyRevocations.get(topic))
+        .filter(
+          (runtime): runtime is WalletConnectSafeGuardrailRuntime =>
+            runtime !== undefined,
+        ),
+    );
+    if (runtimes.size > 1) {
+      throw new Error("WalletConnect safety revocation state is unavailable");
+    }
+    const runtime = runtimes.size === 1 ? [...runtimes][0] : undefined;
+    if (runtime && topics.length > 0) {
+      // The runtime port is required to use one exclusive transaction for both
+      // the safe-permission and guardrail scope tables.
+      await runtime.deleteForTopics(topics);
+    }
     for (const topic of topics) {
       if (!(await this.revocationStore.revoke(topic))) {
         throw new Error("WalletConnect revocation could not be persisted");
@@ -1502,6 +2295,10 @@ export class WalletConnectTransport {
       if (cleared.state !== "cleared") {
         throw new Error("WalletConnect request state could not be cleared");
       }
+    }
+    for (const topic of topics) {
+      this.safetyCancellation.delete(topic);
+      this.safetyRevocations.delete(topic);
     }
   }
 
@@ -1543,7 +2340,10 @@ export class WalletConnectTransport {
     return tracked;
   }
 
-  private async disconnectTopics(topics: readonly string[]) {
+  private async disconnectTopics(
+    topics: readonly string[],
+    runtime: WalletConnectSafeGuardrailRuntime | undefined = this.safetyRuntime,
+  ) {
     const uniqueTopics = Object.freeze([...new Set(topics)].sort());
     if (uniqueTopics.some((topic) => !TOPIC.test(topic))) {
       return [
@@ -1553,7 +2353,7 @@ export class WalletConnectTransport {
         },
       ];
     }
-    this.fenceTopics(uniqueTopics);
+    this.fenceTopics(uniqueTopics, runtime);
     try {
       await this.serializeWithdrawal(() =>
         this.prepareTopicRevocations(uniqueTopics),
@@ -1768,7 +2568,7 @@ function requestJournalSnapshot(
       : MAX_PERSONAL_SIGN_MESSAGE_BYTES;
     if (message.length > maximumCharacters) return;
     normalizedParams = Object.freeze([params[0], params[1]]);
-  } else if (method === EIP712_V4_METHOD) {
+  } else if (method === EIP712_V3_METHOD || method === EIP712_V4_METHOD) {
     if (
       !Array.isArray(params) ||
       params.length !== 2 ||
@@ -1832,6 +2632,103 @@ function requestJournalSnapshot(
     expiresAt: typeof rawExpiry === "number" ? rawExpiry : 0,
   });
   return Object.freeze({ identity, request: incomingRequest });
+}
+
+function isWalletConnectSafeMethod(
+  method: unknown,
+): method is WalletConnectSafeMethod {
+  return (
+    typeof method === "string" &&
+    WALLETCONNECT_SAFE_METHODS.some((candidate) => candidate === method)
+  );
+}
+
+function safeRequestJournalSnapshot(
+  event: WalletKitTypes.SessionRequest,
+  nowSeconds: number,
+):
+  | Readonly<{
+      readonly identity: WalletConnectRequestIdentity;
+      readonly context: WalletConnectSafeRequestContext;
+      readonly params: unknown;
+    }>
+  | undefined {
+  const envelope = event as unknown as {
+    readonly topic?: unknown;
+    readonly id?: unknown;
+    readonly params?: unknown;
+  };
+  if (!isRecord(envelope.params) || !isRecord(envelope.params.request)) return;
+  const chainId = envelope.params.chainId;
+  const request = envelope.params.request;
+  const canonicalChainId = canonicalSessionChain(chainId);
+  if (
+    typeof envelope.topic !== "string" ||
+    !TOPIC.test(envelope.topic) ||
+    typeof envelope.id !== "number" ||
+    !Number.isSafeInteger(envelope.id) ||
+    envelope.id < 0 ||
+    !canonicalChainId ||
+    !isWalletConnectSafeMethod(request.method)
+  ) {
+    return;
+  }
+  const rawExpiry = request.expiryTimestamp;
+  if (
+    rawExpiry !== undefined &&
+    (typeof rawExpiry !== "number" || !Number.isSafeInteger(rawExpiry))
+  ) {
+    return;
+  }
+  const expiresAt =
+    typeof rawExpiry === "number" && rawExpiry > nowSeconds
+      ? Math.min(rawExpiry, nowSeconds + 15 * 60)
+      : nowSeconds + 5 * 60;
+  let serialized: string;
+  try {
+    // Parsing before copying rejects accessors/prototypes/unknown shape. The
+    // JSON clone then prevents a mutable relay object from drifting after its
+    // request fingerprint is journaled.
+    parseWalletConnectSafeMethod(request.method, request.params);
+    serialized = JSON.stringify(request.params);
+    if (serialized.length > MAX_SAFE_JOURNAL_BYTES) return;
+  } catch {
+    return;
+  }
+  let params: unknown;
+  try {
+    params = JSON.parse(serialized);
+  } catch {
+    return;
+  }
+  let source: string;
+  try {
+    source = JSON.stringify([
+      canonicalChainId,
+      request.method,
+      params,
+      rawExpiry ?? null,
+    ]);
+  } catch {
+    return;
+  }
+  const identity = Object.freeze({
+    topic: envelope.topic,
+    id: envelope.id,
+    fingerprint: keccak256(toUtf8Bytes(source)),
+    expiresAt,
+  });
+  return Object.freeze({
+    identity,
+    context: Object.freeze({
+      topic: identity.topic,
+      requestId: identity.id,
+      chainId: canonicalChainId,
+      method: request.method,
+      expiresAt: typeof rawExpiry === "number" ? rawExpiry : 0,
+    }),
+    params,
+  });
 }
 
 function captureQualifiedMethodParams(
@@ -1994,11 +2891,13 @@ function sessionMatchesCapabilities(
   session: ReturnType<Client["getActiveSessions"]>[string],
   account: Account,
   canPersonalSign: boolean,
+  canEip712V3: boolean,
   canEip712V4: boolean,
   canWalletCalls: boolean,
   canSendTransaction: boolean,
   canManageChains: boolean,
   supportedChains: readonly string[],
+  safeMethods: readonly WalletConnectSafeMethod[] = [],
 ) {
   if (
     !Number.isSafeInteger(session.expiry) ||
@@ -2006,16 +2905,18 @@ function sessionMatchesCapabilities(
   ) {
     return false;
   }
-  const allowedMethods = new Set(
-    supportedSessionMethods(
+  const allowedMethods = new Set<string>([
+    ...supportedSessionMethods(
       account,
       canPersonalSign,
       canEip712V4,
       canWalletCalls,
       canSendTransaction,
       canManageChains,
+      canEip712V3,
     ),
-  );
+    ...safeMethods,
+  ]);
   const expectedAddress = account.address.toLowerCase();
   let accountCount = 0;
 
@@ -2028,7 +2929,7 @@ function sessionMatchesCapabilities(
     if (
       approval.chains?.some((chain) => !supportedChains.includes(chain)) ||
       approval.methods.some(
-        (method) => !allowedMethods.has(method as SupportedSessionMethod),
+        (method) => typeof method !== "string" || !allowedMethods.has(method),
       ) ||
       approval.events.some((event) => !SUPPORTED_EVENTS.includes(event))
     ) {

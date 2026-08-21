@@ -671,6 +671,43 @@ test("rejects oversized request values before transport", async () => {
   assert.equal(transport.calls.length, 0);
 });
 
+test("classifies only exact JSON-RPC -32601 as method unsupported", async () => {
+  for (const [remoteCode, expected] of [
+    [-32601, "method-unsupported"],
+    [-32602, "remote-error"],
+    [3, "remote-error"],
+  ] as const) {
+    const transport: RpcTransport = {
+      async fetch(_url, init) {
+        const request = JSON.parse(String(init.body)) as {
+          readonly id: string | number;
+          readonly method: string;
+        };
+        if (request.method === "eth_chainId") {
+          return ok(request.id, "0x1");
+        }
+        return response({
+          jsonrpc: "2.0",
+          id: request.id,
+          error: { code: remoteCode, message: "redacted by adapter" },
+        });
+      },
+    };
+    const rpc = router(transport, [endpointA]);
+    await assert.rejects(
+      () => rpc.request("eth_simulateV1", []),
+      (error: unknown) =>
+        error instanceof RpcAdapterError && error.code === expected,
+    );
+    const session = await rpc.openReadSession(["eth_simulateV1"]);
+    await assert.rejects(
+      () => session.request("eth_simulateV1", []),
+      (error: unknown) =>
+        error instanceof RpcAdapterError && error.code === expected,
+    );
+  }
+});
+
 test("rejects signing and broadcast methods before transport", async () => {
   const protectedMethods = [
     "eth_sendRawTransaction",

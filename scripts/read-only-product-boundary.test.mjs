@@ -169,7 +169,8 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(addAccount, /Watch address remains available/u);
   assert.match(addAccount, /Secure storage status could not be checked/u);
   assert.match(addAccount, /onPress=\{vault\.refresh\}/u);
-  assert.match(addWatch, /saveWatchOnlyAccount/u);
+  assert.match(addWatch, /admitWatchOnlyAccount/u);
+  assert.doesNotMatch(addWatch, /saveWatchOnlyAccount/u);
   assert.match(addWatch, /label="Add Watch account"/u);
   assert.match(addWatch, /Track an EVM address without signing/u);
   assert.match(wallet, /navigateOnce\("\/accounts"\)/u);
@@ -261,6 +262,9 @@ test("empty Contacts keeps one emphasized add action", async () => {
 test("Home keeps WalletConnect pairing, review, and session management distinct", async () => {
   const wallet = await source("app/(tabs)/index.tsx");
   const walletConnect = await source("src/application/useWalletConnect.ts");
+  const walletConnectProvider = await source(
+    "src/components/walletConnect/WalletConnectProvider.tsx",
+  );
 
   assert.match(wallet, /activeSheet === "connections" \? \(/u);
   assert.match(wallet, /activeSheet === "walletconnect" \? \(/u);
@@ -281,7 +285,8 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   assert.match(wallet, /walletConnect\.state\.sessionViews\.map/u);
   assert.match(wallet, /confirmDisconnectSession/u);
   assert.match(wallet, /This ends the WalletConnect session for/u);
-  assert.match(wallet, /supportedSessionMethods/u);
+  assert.match(wallet, /supportedMethods: walletConnectSupportedMethods/u);
+  assert.match(walletConnectProvider, /supportedSessionMethods/u);
   assert.match(wallet, /<WrenSheet/u);
   assert.match(wallet, /proposal\.verification === "UNKNOWN"/u);
   assert.match(

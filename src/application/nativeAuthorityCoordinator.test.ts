@@ -17,6 +17,7 @@ const snapshot = (deleting = false): VaultReconciliationSnapshot => ({
   selectedSigner: null,
   preservedVaultIds: ["0123456789abcdef0123456789abcdef"],
   deletingVaultIds: deleting ? ["0123456789abcdef0123456789abcdef"] : [],
+  occupiedAddresses: [],
   selectedChainAuthority: {
     chainId: "eip155:1",
     configFingerprint: `0x${"12".repeat(32)}`,
@@ -32,7 +33,7 @@ function deferred<T>() {
 }
 
 const status: VaultStatus = {
-  schemaVersion: 3,
+  schemaVersion: 8,
   implementation: "foundation-core-canary",
   coreAbiVersion: 1,
   coreSelfTestPassed: true,
@@ -40,13 +41,18 @@ const status: VaultStatus = {
   walletCount: 0,
   qualificationBuild: false,
   canStoreSecrets: false,
+  canImportKeystore: false,
   canDeriveSeedAccounts: false,
   canSignPersonalMessage: false,
+  canSignEip712V3: false,
   canSignEip712V4: false,
   canSignNativeTransfer: false,
+  canEditEip1559Fees: false,
   canSignContractCall: false,
   canTransferErc20: false,
   canRevokeEip7702: false,
+  canSignEip1559Replacement: false,
+  canSignSweepCall: false,
   canExecuteWalletCalls: false,
   canExecuteEarnWorkflow: false,
 };

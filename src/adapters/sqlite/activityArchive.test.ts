@@ -234,6 +234,76 @@ describe("SQLite Activity archives", () => {
     raw.close();
   });
 
+  test("skips Sweep and replacement-owned history without rolling back unrelated clears", async () => {
+    const { raw, database } = await setup();
+    const sweepOperationId = `txop:${"6".repeat(32)}` as const;
+    const replacementOperationId = `txop:${"7".repeat(32)}` as const;
+    const ordinaryId = `txop:${"8".repeat(32)}` as const;
+    const sweepOperation = await readyOperation(
+      database,
+      sweepOperationId,
+      "submitted",
+    );
+    const replacementOperation = await readyOperation(
+      database,
+      replacementOperationId,
+      "submitted",
+    );
+    const ordinary = await readyOperation(database, ordinaryId, "interrupted");
+    const signed = Transaction.from(unsigned);
+    signed.signature = signer.signingKey.sign(signed.unsignedHash);
+    raw.exec(`INSERT INTO sweep_operations (
+      sweep_id, account, chain_id, recipient, call_count, evidence_fingerprint,
+      evidence_json, config_fingerprint, created_at, updated_at, expires_at
+    ) VALUES (
+      'sweep:${"9".repeat(32)}', '${signer.address}', 'eip155:1',
+      '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045', 1, '0x${"a".repeat(64)}',
+      '{}', '0x${"b".repeat(64)}', 1, 1, 2
+    );
+    INSERT INTO sweep_operation_calls (
+      sweep_id, call_index, call_fingerprint, transaction_operation_id,
+      created_at, updated_at
+    ) VALUES (
+      'sweep:${"9".repeat(32)}', 0, '0x${"c".repeat(64)}',
+      '${sweepOperationId}', 1, 1
+    );
+    INSERT INTO transaction_replacement_lineages (
+      lineage_id, original_operation_id, original_hash, chain_id, signer_address,
+      signer_account_id, config_fingerprint, original_unsigned_transaction,
+      original_raw_transaction, original_envelope_fingerprint, created_at
+    ) VALUES (
+      'txrl:${"d".repeat(64)}', '${replacementOperationId}',
+      '${keccak256(signed.serialized)}', 'eip155:1', '${signer.address}',
+      'local:${"3".repeat(32)}:${signer.address.toLowerCase()}',
+      '0x${"e".repeat(64)}', '${unsigned}', '${signed.serialized}',
+      '0x${"f".repeat(64)}', 1
+    );`);
+
+    assert.deepEqual(
+      await clearCompletedActivityHistory(database, [
+        {
+          operationId: sweepOperationId,
+          expectedUpdatedAt: sweepOperation.updatedAt,
+        },
+        {
+          operationId: replacementOperationId,
+          expectedUpdatedAt: replacementOperation.updatedAt,
+        },
+        { operationId: ordinaryId, expectedUpdatedAt: ordinary.updatedAt },
+      ]),
+      { cleared: 1, skipped: 2 },
+    );
+    assert.equal(
+      raw
+        .prepare(
+          "SELECT count(*) AS count FROM transaction_operations WHERE operation_id IN (?, ?)",
+        )
+        .get(sweepOperationId, replacementOperationId)?.count,
+      2,
+    );
+    raw.close();
+  });
+
   test("skips a stale candidate while clearing other completed local history", async () => {
     const { raw, database } = await setup();
     const staleId = `txop:${"f".repeat(32)}` as const;

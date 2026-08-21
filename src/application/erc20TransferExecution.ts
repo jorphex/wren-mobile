@@ -6,10 +6,12 @@ import { listCustomErc20DefinitionsInTransaction } from "../adapters/sqlite/cust
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
   beginTransactionReview,
+  consumeTransactionReviewForFeeEdit,
   ERC20_TRANSFER_TRANSACTION_PROFILE,
   interruptTransactionReview,
   readTransactionOperation,
   recordSignedTransaction,
+  type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import {
   encodeErc20TransferCalldata,
@@ -23,9 +25,16 @@ import {
   type Erc20TransferSigningAuthorization,
   type Erc20TransferSigningRequest,
 } from "../domain/erc20TransferExecution";
+import {
+  revalidateEip1559FeeEditPreparation,
+  type Eip1559FeeEditPreparation,
+} from "../domain/eip1559FeeEdit";
 import { findReviewedTokenCatalogEntry } from "../domain/reviewedTokenCatalog";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
-import { buildContractCallPreflight } from "./contractCallPreflight";
+import {
+  buildContractCallFeeEditPreflight,
+  buildContractCallPreflight,
+} from "./contractCallPreflight";
 
 export const ERC20_TRANSFER_EXECUTION_ENABLED: boolean = false;
 
@@ -52,12 +61,27 @@ export interface Erc20TransferExecutionInput {
 
 export interface Erc20TransferNativePort {
   erc20Transfer(request: Erc20TransferSigningRequest): Promise<unknown>;
+  /** Exact operation-scoped native interruption; never a vault-wide lock. */
+  cancelErc20Transfer?(operationId: string): Promise<void>;
 }
 
 export interface Erc20TransferExecutionOptions {
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
   readonly nowMs?: () => number;
+  /** Caller cancellation must fence native review and any late completion. */
+  readonly signal?: AbortSignal;
+  /** Bounded whole-flow lifetime; it never extends caller cancellation. */
+  readonly timeoutMs?: number;
+  /** Rechecks live authority immediately before native signer invocation. */
+  readonly beforeNativeSigning?: () => Promise<void>;
 }
+
+interface Erc20TransferFeeEditPreflightOptions {
+  readonly nowMs?: () => number;
+  readonly signal?: AbortSignal;
+}
+
+const EXECUTION_TIMEOUT_MS = 30_000;
 
 function balanceCall(account: string): `0x${string}` {
   return `0x70a08231${account.slice(2).toLowerCase().padStart(64, "0")}`;
@@ -74,11 +98,13 @@ async function selectedToken(
   database: SQLiteDatabase,
   rpc: RpcPort,
   input: Erc20TransferExecutionInput,
+  signal?: AbortSignal,
 ): Promise<{
   readonly signerAddress: string;
   readonly chainId: "eip155:1" | "eip155:11155111";
   readonly token: PersistedErc20TokenIdentity;
 }> {
+  assertExecutionActive(signal);
   let result:
     | {
         readonly signerAddress: string;
@@ -87,9 +113,11 @@ async function selectedToken(
       }
     | undefined;
   await database.withExclusiveTransactionAsync(async (transaction) => {
+    assertExecutionActive(signal);
     const account = (await readAccountRegistryInTransaction(transaction))
       .selected;
     const chains = await readEvmChainRegistryInTransaction(transaction);
+    assertExecutionActive(signal);
     if (
       !account ||
       account.type === "watch" ||
@@ -109,6 +137,7 @@ async function selectedToken(
       throw new Erc20TransferExecutionError("authority-changed");
     }
     const customs = await listCustomErc20DefinitionsInTransaction(transaction);
+    assertExecutionActive(signal);
     const custom = customs.find(
       (entry) =>
         entry.observation.definition.chainId === chains.selected.id &&
@@ -151,6 +180,7 @@ async function selectedToken(
       }),
     });
   });
+  assertExecutionActive(signal);
   if (!result) throw new Erc20TransferExecutionError("authority-changed");
   return result;
 }
@@ -160,9 +190,11 @@ async function tokenBalances(
   token: PersistedErc20TokenIdentity,
   account: string,
   anchor: Readonly<{ number: bigint; hash: string }>,
+  signal?: AbortSignal,
 ): Promise<Readonly<{ anchored: bigint; pending: bigint; after: bigint }>> {
   let session: RpcReadSession | undefined;
   try {
+    assertExecutionActive(signal);
     session = await rpc.openReadSession(["eth_call", "eth_getBlockByNumber"]);
     const call = Object.freeze({
       to: token.contractAddress,
@@ -176,10 +208,12 @@ async function tokenBalances(
       session.request("eth_call", [call, selector]),
       session.request("eth_call", [call, "pending"]),
     ]);
+    assertExecutionActive(signal);
     const current = await session.request("eth_getBlockByNumber", [
       `0x${anchor.number.toString(16)}`,
       false,
     ]);
+    assertExecutionActive(signal);
     if (
       !current ||
       typeof current !== "object" ||
@@ -193,6 +227,7 @@ async function tokenBalances(
       after: 0n,
     });
   } catch (error) {
+    assertExecutionActive(signal);
     if (error instanceof Erc20TransferExecutionError) throw error;
     throw new Erc20TransferExecutionError("rpc-failed");
   } finally {
@@ -223,11 +258,14 @@ export async function buildProductionErc20TransferPreflight(
 }
 
 /** Testable post-admission builder; production reaches it only through false gate. */
-export async function buildAdmittedErc20TransferPreflight(
+async function buildAdmittedErc20TransferPreflightForFeePolicy(
   database: SQLiteDatabase,
   rpc: RpcPort,
   input: Erc20TransferExecutionInput,
+  feeEditCandidate?: unknown,
+  options: Erc20TransferFeeEditPreflightOptions = {},
 ): Promise<Erc20TransferPreflight> {
+  assertExecutionActive(options.signal);
   if (
     !input ||
     typeof input !== "object" ||
@@ -236,17 +274,17 @@ export async function buildAdmittedErc20TransferPreflight(
   ) {
     throw new Erc20TransferExecutionError("invalid-request");
   }
-  const initial = await selectedToken(database, rpc, input);
+  const initial = await selectedToken(database, rpc, input, options.signal);
   const data = encodeErc20TransferCalldata({
     recipient: input.recipient,
     amount: input.amountBaseUnits,
   });
-  const now = Date.now();
+  const evaluatedAt = now(options.nowMs ?? Date.now);
   const authority = Object.freeze({
     requestIdentity: "erc20-transfer",
     approvedChainId: initial.chainId,
     approvedAccount: initial.signerAddress,
-    expiresAt: Math.floor(now / 1000) + 60,
+    expiresAt: Math.floor(evaluatedAt / 1000) + 60,
   });
   const params = Object.freeze([
     Object.freeze({
@@ -263,18 +301,30 @@ export async function buildAdmittedErc20TransferPreflight(
       ]),
     }),
   ]);
-  const rail = await buildContractCallPreflight(
-    database,
-    rpc,
-    authority,
-    params,
-    { nowMs: () => now },
-  );
+  const rail =
+    feeEditCandidate === undefined
+      ? await buildContractCallPreflight(database, rpc, authority, params, {
+          nowMs: () => evaluatedAt,
+          ...(options.signal ? { signal: options.signal } : {}),
+        })
+      : await buildContractCallFeeEditPreflight(
+          database,
+          rpc,
+          authority,
+          params,
+          feeEditCandidate,
+          {
+            nowMs: () => evaluatedAt,
+            ...(options.signal ? { signal: options.signal } : {}),
+          },
+        );
+  assertExecutionActive(options.signal);
   const balances = await tokenBalances(
     rpc,
     initial.token,
     initial.signerAddress,
     rail.evidence.block,
+    options.signal,
   );
   if (
     balances.anchored < input.amountBaseUnits ||
@@ -282,7 +332,7 @@ export async function buildAdmittedErc20TransferPreflight(
   ) {
     throw new Erc20TransferExecutionError("rpc-failed");
   }
-  const final = await selectedToken(database, rpc, input);
+  const final = await selectedToken(database, rpc, input, options.signal);
   if (
     final.signerAddress !== initial.signerAddress ||
     JSON.stringify(final.token) !== JSON.stringify(initial.token)
@@ -298,6 +348,32 @@ export async function buildAdmittedErc20TransferPreflight(
     },
     rail,
   });
+}
+
+/** Testable automatic-fee builder; production reaches it only through its gate. */
+export function buildAdmittedErc20TransferPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  input: Erc20TransferExecutionInput,
+): Promise<Erc20TransferPreflight> {
+  return buildAdmittedErc20TransferPreflightForFeePolicy(database, rpc, input);
+}
+
+/** Fresh ERC-20 evidence for one already-reviewed, immutable user fee pair. */
+export function buildAdmittedErc20TransferFeeEditPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  input: Erc20TransferExecutionInput,
+  feeEditCandidate: unknown,
+  options: Erc20TransferFeeEditPreflightOptions = {},
+): Promise<Erc20TransferPreflight> {
+  return buildAdmittedErc20TransferPreflightForFeePolicy(
+    database,
+    rpc,
+    input,
+    feeEditCandidate,
+    options,
+  );
 }
 
 /** Independent JS admission; it must stay literal false until native is ready. */
@@ -326,6 +402,58 @@ function now(nowMs: () => number): number {
   return value;
 }
 
+function matchesFeeEditSource(
+  preparation: Eip1559FeeEditPreparation,
+  source: Awaited<ReturnType<typeof readTransactionOperation>>,
+): source is NonNullable<Awaited<ReturnType<typeof readTransactionOperation>>> {
+  return (
+    source !== null &&
+    source.state === "reviewing" &&
+    source.operationId === preparation.source.operationId &&
+    source.profile === preparation.source.profile &&
+    source.chainId === preparation.source.chainId &&
+    source.configFingerprint === preparation.source.configFingerprint &&
+    source.preflightFingerprint === preparation.source.preflightFingerprint &&
+    source.signerId === preparation.source.signerId &&
+    source.signerAddress === preparation.source.signerAddress &&
+    source.unsignedTransaction === preparation.source.unsignedTransaction &&
+    source.createdAt === preparation.source.createdAt &&
+    source.updatedAt === preparation.source.updatedAt
+  );
+}
+
+async function currentFeeEdit(
+  database: SQLiteDatabase,
+  candidate: unknown,
+  nowMs: () => number,
+): Promise<
+  Readonly<{
+    preparation: Eip1559FeeEditPreparation;
+    source: NonNullable<Awaited<ReturnType<typeof readTransactionOperation>>>;
+  }>
+> {
+  let preparation: Eip1559FeeEditPreparation;
+  try {
+    preparation = revalidateEip1559FeeEditPreparation(candidate);
+    if (
+      preparation.source.profile !== "erc20-transfer-type2-v1" ||
+      nowMs() >= preparation.expiresAtMs
+    ) {
+      throw new Error("fee edit");
+    }
+  } catch {
+    throw new Erc20TransferExecutionError("invalid-request");
+  }
+  const source = await readTransactionOperation(
+    database,
+    preparation.source.operationId,
+  );
+  if (!matchesFeeEditSource(preparation, source)) {
+    throw new Erc20TransferExecutionError("authority-changed");
+  }
+  return Object.freeze({ preparation, source });
+}
+
 async function operationId(
   randomBytes: Erc20TransferExecutionOptions["randomBytes"],
 ): Promise<`txop:${string}`> {
@@ -340,57 +468,206 @@ async function operationId(
   return `txop:${[...value].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/**
- * Full dormant execution path, independently injectable for tests. Production
- * callers must use `executeProductionErc20Transfer`, whose literal-false gate
- * rejects before this builder, the durable outbox, or native signing.
- */
-export async function executeAdmittedErc20Transfer(
-  database: SQLiteDatabase,
-  rpc: RpcPort,
-  native: Erc20TransferNativePort,
-  input: Erc20TransferExecutionInput,
-  options: Erc20TransferExecutionOptions,
-): Promise<Erc20TransferSigningAuthorization> {
-  const clock = options.nowMs ?? Date.now;
-  const preflight = await buildAdmittedErc20TransferPreflight(
-    database,
-    rpc,
-    input,
-  );
-  const createdAt = now(clock);
-  const id = await operationId(options.randomBytes);
-  if (await readTransactionOperation(database, id))
-    throw new Erc20TransferExecutionError("authority-changed");
-  const request = createErc20TransferSigningRequest(preflight, id, createdAt);
-  const reviewing = await beginTransactionReview(database, {
-    operationId: id,
-    profile: ERC20_TRANSFER_TRANSACTION_PROFILE,
-    chainId: request.chain.id,
-    configFingerprint: request.configFingerprint,
-    preflightFingerprint: request.preflightReviewFingerprint,
-    signerId: request.signer.id,
-    signerAddress: request.signer.address,
-    unsignedTransaction: request.transaction.unsignedSerialized,
-    createdAt,
-    updatedAt: createdAt,
-  });
-  const updatedAt = Math.max(now(clock), reviewing.updatedAt + 1);
-  let result: Erc20TransferSigningAuthorization;
+function assertExecutionActive(signal: AbortSignal | undefined): void {
   try {
+    if (signal?.aborted) throw new Erc20TransferExecutionError("unavailable");
+  } catch (error) {
+    if (error instanceof Erc20TransferExecutionError) throw error;
+    throw new Erc20TransferExecutionError("invalid-request");
+  }
+}
+
+function executionLifecycle(
+  options: Erc20TransferExecutionOptions,
+): Readonly<{ signal: AbortSignal; dispose: () => void }> {
+  const timeoutMs = options.timeoutMs ?? EXECUTION_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs <= 0 ||
+    timeoutMs > EXECUTION_TIMEOUT_MS
+  ) {
+    throw new Erc20TransferExecutionError("invalid-request");
+  }
+  try {
+    const deadline = new AbortController();
+    const relayAbort = () => deadline.abort();
+    options.signal?.addEventListener("abort", relayAbort, { once: true });
+    if (options.signal?.aborted) deadline.abort();
+    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    return Object.freeze({
+      signal: deadline.signal,
+      dispose: () => {
+        clearTimeout(timer);
+        options.signal?.removeEventListener("abort", relayAbort);
+      },
+    });
+  } catch {
+    throw new Erc20TransferExecutionError("invalid-request");
+  }
+}
+
+function bindRpcCancellation(rpc: RpcPort, signal: AbortSignal): () => void {
+  const cancel = () => {
+    try {
+      rpc.cancelPending();
+    } catch {
+      // Cancellation is a fence even if a transport cannot be interrupted.
+    }
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) cancel();
+  return () => signal.removeEventListener("abort", cancel);
+}
+
+async function awaitNativeResult<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  assertExecutionActive(signal);
+  let rejectAbort: ((reason: unknown) => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject;
+  });
+  const onAbort = () =>
+    rejectAbort?.(new Erc20TransferExecutionError("unavailable"));
+  signal.addEventListener("abort", onAbort, { once: true });
+  // The native promise can settle after cancellation; observing it prevents an
+  // ignored rejection while the raced result remains non-authoritative.
+  void work.catch(() => undefined);
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function bindNativeCancellation(
+  native: Erc20TransferNativePort,
+  operationId: string,
+  signal: AbortSignal,
+): () => void {
+  const cancel = () => {
+    try {
+      void native.cancelErc20Transfer?.(operationId).catch(() => undefined);
+    } catch {
+      // The caller-owned abort fence remains authoritative.
+    }
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) cancel();
+  return () => signal.removeEventListener("abort", cancel);
+}
+
+function terminalUpdatedAt(nowMs: () => number, previous: number): number {
+  try {
+    return Math.max(now(nowMs), previous + 1);
+  } catch {
+    return previous + 1;
+  }
+}
+
+function matchesReview(
+  review: TransactionOperation,
+  request: Erc20TransferSigningRequest,
+  createdAt: number,
+): boolean {
+  return (
+    review.state === "reviewing" &&
+    review.profile === ERC20_TRANSFER_TRANSACTION_PROFILE &&
+    review.operationId === request.operationId &&
+    review.chainId === request.chain.id &&
+    review.configFingerprint === request.configFingerprint &&
+    review.preflightFingerprint === request.preflightReviewFingerprint &&
+    review.signerId === request.signer.id &&
+    review.signerAddress === request.signer.address &&
+    review.unsignedTransaction === request.transaction.unsignedSerialized &&
+    review.createdAt === createdAt &&
+    review.updatedAt === createdAt
+  );
+}
+
+async function executeClaimedErc20Transfer(
+  database: SQLiteDatabase,
+  native: Erc20TransferNativePort,
+  preflight: Erc20TransferPreflight,
+  id: `txop:${string}`,
+  options: Readonly<{
+    readonly nowMs: () => number;
+    readonly signal: AbortSignal;
+    readonly beforeNativeSigning?: () => Promise<void>;
+  }>,
+  createdAt = now(options.nowMs),
+  admittedReview?: TransactionOperation,
+): Promise<Erc20TransferSigningAuthorization> {
+  let request: Erc20TransferSigningRequest;
+  try {
+    request = createErc20TransferSigningRequest(preflight, id, createdAt);
+  } catch (error) {
+    if (admittedReview) {
+      await interruptTransactionReview(database, {
+        operationId: id,
+        expectedUpdatedAt: admittedReview.updatedAt,
+        updatedAt: terminalUpdatedAt(options.nowMs, admittedReview.updatedAt),
+      });
+    }
+    throw error;
+  }
+  const reviewing =
+    admittedReview ??
+    (await beginTransactionReview(database, {
+      operationId: id,
+      profile: ERC20_TRANSFER_TRANSACTION_PROFILE,
+      chainId: request.chain.id,
+      configFingerprint: request.configFingerprint,
+      preflightFingerprint: request.preflightReviewFingerprint,
+      signerId: request.signer.id,
+      signerAddress: request.signer.address,
+      unsignedTransaction: request.transaction.unsignedSerialized,
+      createdAt,
+      updatedAt: createdAt,
+    }));
+  if (!matchesReview(reviewing, request, createdAt)) {
+    await interruptTransactionReview(database, {
+      operationId: id,
+      expectedUpdatedAt: reviewing.updatedAt,
+      updatedAt: terminalUpdatedAt(options.nowMs, reviewing.updatedAt),
+    });
+    throw new Erc20TransferExecutionError("authority-changed");
+  }
+
+  let result: Erc20TransferSigningAuthorization;
+  const unbindNativeCancellation = bindNativeCancellation(
+    native,
+    id,
+    options.signal,
+  );
+  try {
+    assertExecutionActive(options.signal);
+    await options.beforeNativeSigning?.();
+    assertExecutionActive(options.signal);
+    const nativeResult = await awaitNativeResult(
+      native.erc20Transfer(request),
+      options.signal,
+    );
+    assertExecutionActive(options.signal);
     result = verifyErc20TransferSigningResult(
       request,
-      await native.erc20Transfer(request),
-      clock,
+      nativeResult,
+      options.nowMs,
     );
+    assertExecutionActive(options.signal);
   } catch (error) {
     await interruptTransactionReview(database, {
       operationId: id,
       expectedUpdatedAt: reviewing.updatedAt,
-      updatedAt,
+      updatedAt: terminalUpdatedAt(options.nowMs, reviewing.updatedAt),
     });
     throw error;
+  } finally {
+    unbindNativeCancellation();
   }
+
+  const updatedAt = terminalUpdatedAt(options.nowMs, reviewing.updatedAt);
   if (result.outcome !== "signed") {
     await interruptTransactionReview(database, {
       operationId: id,
@@ -407,4 +684,135 @@ export async function executeAdmittedErc20Transfer(
     updatedAt,
   });
   return result;
+}
+
+/**
+ * Full dormant execution path, independently injectable for tests. Production
+ * callers must use `executeProductionErc20Transfer`, whose literal-false gate
+ * rejects before this builder, the durable outbox, or native signing.
+ */
+export async function executeAdmittedErc20Transfer(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  native: Erc20TransferNativePort,
+  input: Erc20TransferExecutionInput,
+  options: Erc20TransferExecutionOptions,
+): Promise<Erc20TransferSigningAuthorization> {
+  const clock = options.nowMs ?? Date.now;
+  const lifecycle = executionLifecycle(options);
+  const unbindRpcCancellation = bindRpcCancellation(rpc, lifecycle.signal);
+  try {
+    assertExecutionActive(lifecycle.signal);
+    const preflight = await buildAdmittedErc20TransferPreflight(
+      database,
+      rpc,
+      input,
+    );
+    assertExecutionActive(lifecycle.signal);
+    const createdAt = now(clock);
+    const id = await operationId(options.randomBytes);
+    assertExecutionActive(lifecycle.signal);
+    if (await readTransactionOperation(database, id))
+      throw new Erc20TransferExecutionError("authority-changed");
+    return await executeClaimedErc20Transfer(
+      database,
+      native,
+      preflight,
+      id,
+      {
+        nowMs: clock,
+        signal: lifecycle.signal,
+        ...(options.beforeNativeSigning
+          ? { beforeNativeSigning: options.beforeNativeSigning }
+          : {}),
+      },
+      createdAt,
+    );
+  } finally {
+    unbindRpcCancellation();
+    lifecycle.dispose();
+  }
+}
+
+/**
+ * Admitted-only fee-edit seam. It atomically retires one source review before
+ * admitting its distinct successor, then applies the same caller cancellation,
+ * bounded deadline, and just-in-time authority fence as the ordinary rail.
+ */
+export async function executeAdmittedErc20TransferFeeEdit(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  native: Erc20TransferNativePort,
+  input: Erc20TransferExecutionInput,
+  feeEditCandidate: unknown,
+  options: Erc20TransferExecutionOptions,
+): Promise<Erc20TransferSigningAuthorization> {
+  const clock = options.nowMs ?? Date.now;
+  const lifecycle = executionLifecycle(options);
+  const unbindRpcCancellation = bindRpcCancellation(rpc, lifecycle.signal);
+  try {
+    assertExecutionActive(lifecycle.signal);
+    const source = await currentFeeEdit(database, feeEditCandidate, clock);
+    assertExecutionActive(lifecycle.signal);
+    const preflight = await buildAdmittedErc20TransferFeeEditPreflight(
+      database,
+      rpc,
+      input,
+      source.preparation,
+      { nowMs: clock, signal: lifecycle.signal },
+    );
+    if (
+      preflight.rail.evidence.feeEdit?.fingerprint !==
+        source.preparation.fingerprint ||
+      now(clock) >= source.preparation.expiresAtMs
+    ) {
+      throw new Erc20TransferExecutionError("authority-changed");
+    }
+    const createdAt = now(clock);
+    const id = await operationId(options.randomBytes);
+    assertExecutionActive(lifecycle.signal);
+    if (await readTransactionOperation(database, id))
+      throw new Erc20TransferExecutionError("authority-changed");
+    const request = createErc20TransferSigningRequest(preflight, id, createdAt);
+    let reviewing: TransactionOperation;
+    try {
+      const consumed = await consumeTransactionReviewForFeeEdit(database, {
+        source: source.source,
+        sourceUpdatedAt: Math.max(now(clock), source.source.updatedAt + 1),
+        successor: {
+          operationId: id,
+          profile: ERC20_TRANSFER_TRANSACTION_PROFILE,
+          chainId: request.chain.id,
+          configFingerprint: request.configFingerprint,
+          preflightFingerprint: request.preflightReviewFingerprint,
+          signerId: request.signer.id,
+          signerAddress: request.signer.address,
+          unsignedTransaction: request.transaction.unsignedSerialized,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      });
+      reviewing = consumed.successor;
+    } catch {
+      throw new Erc20TransferExecutionError("authority-changed");
+    }
+    return await executeClaimedErc20Transfer(
+      database,
+      native,
+      preflight,
+      id,
+      {
+        nowMs: clock,
+        signal: lifecycle.signal,
+        ...(options.beforeNativeSigning
+          ? { beforeNativeSigning: options.beforeNativeSigning }
+          : {}),
+      },
+      createdAt,
+      reviewing,
+    );
+  } finally {
+    unbindRpcCancellation();
+    lifecycle.dispose();
+  }
 }

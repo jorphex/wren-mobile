@@ -21,6 +21,7 @@ import type {
   VaultStatus,
 } from "../ports/vault";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
+import { withAccountMutationGate } from "./accountMutationGate";
 
 /**
  * Release gate: this must remain a literal false until authenticated native
@@ -88,38 +89,44 @@ export async function deriveAdmittedSeedAccount(
   runtime: AdmittedSeedAccountDerivationRuntime,
   command: DeriveSeedAccountCommand,
 ): Promise<DeriveSeedAccountResult> {
-  const before = await runtime.readActiveSeedVault(command.vaultId);
-  const derivation = selectSeedAccountDerivation(before, command.accountNumber);
-  const result = decodeSeedAccountDerivationResult(
-    { vaultId: before.vault.vaultId, index: derivation.index },
-    await runtime.native.deriveSeedAccount({
-      vaultId: before.vault.vaultId,
-      index: derivation.index,
-    }),
-  );
-  if (result.outcome === "cancelled") {
-    return Object.freeze({ outcome: "cancelled" });
-  }
-  const account = createSecretAccount({
-    type: "seed",
-    vaultId: before.vault.vaultId,
-    address: result.address,
-    derivationPath: derivation.derivationPath,
-  });
-
-  // The runtime's admission re-reads the exact non-deleting seed vault and
-  // child set inside one exclusive transaction before it inserts this child.
-  await runtime.admitDerivedSeedAccount(account);
-  try {
+  return withAccountMutationGate(async () => {
     await runtime.reconcile();
-  } finally {
-    runtime.notifyAccountRegistryChanged();
-  }
-  return Object.freeze({
-    outcome: "derived",
-    account,
-    accountNumber: derivation.accountNumber,
-    derivationPath: derivation.derivationPath,
+    const before = await runtime.readActiveSeedVault(command.vaultId);
+    const derivation = selectSeedAccountDerivation(
+      before,
+      command.accountNumber,
+    );
+    const result = decodeSeedAccountDerivationResult(
+      { vaultId: before.vault.vaultId, index: derivation.index },
+      await runtime.native.deriveSeedAccount({
+        vaultId: before.vault.vaultId,
+        index: derivation.index,
+      }),
+    );
+    if (result.outcome === "cancelled") {
+      return Object.freeze({ outcome: "cancelled" });
+    }
+    const account = createSecretAccount({
+      type: "seed",
+      vaultId: before.vault.vaultId,
+      address: result.address,
+      derivationPath: derivation.derivationPath,
+    });
+
+    // The runtime's admission re-reads the exact non-deleting seed vault and
+    // child set inside one exclusive transaction before it inserts this child.
+    await runtime.admitDerivedSeedAccount(account);
+    try {
+      await runtime.reconcile();
+    } finally {
+      runtime.notifyAccountRegistryChanged();
+    }
+    return Object.freeze({
+      outcome: "derived",
+      account,
+      accountNumber: derivation.accountNumber,
+      derivationPath: derivation.derivationPath,
+    });
   });
 }
 

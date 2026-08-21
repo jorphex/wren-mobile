@@ -20,7 +20,8 @@ describe("onboarding route parameters", () => {
     assert.match(start, /router\.replace\("\/onboarding"\)/u);
     assert.match(start, /navigateOnce\("\/onboarding\/watch"\)/u);
     assert.doesNotMatch(start, /entryTarget/u);
-    assert.match(watch, /saveWatchOnlyAccount/u);
+    assert.match(watch, /admitWatchOnlyAccount/u);
+    assert.doesNotMatch(watch, /saveWatchOnlyAccount/u);
     assert.match(watch, /completeProductOnboarding/u);
   });
 });

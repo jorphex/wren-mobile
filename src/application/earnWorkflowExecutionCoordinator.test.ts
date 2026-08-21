@@ -15,8 +15,15 @@ import {
 } from "../adapters/sqlite/transactionOperations";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { createSecretAccount } from "../domain/account";
+import { EARN_CATALOG } from "../domain/earn";
 import type { EarnWorkflowSigningRequest } from "../domain/earnWorkflowSigning";
-import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
+import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
+import type {
+  RpcEndpoint,
+  RpcEndpointHealth,
+  RpcPort,
+  RpcReadSession,
+} from "../ports/rpc";
 import { buildAdmittedEarnWorkflowSigningRequest } from "./earnWorkflowExecution";
 import { executeAdmittedEarnWorkflowStep } from "./earnWorkflowExecutionCoordinator";
 
@@ -39,6 +46,25 @@ const REQUEST = Object.freeze({
   amountBaseUnits: "7",
 });
 const WORKFLOW_ID = `earnwf:${"1".repeat(32)}` as const;
+
+function metadata(): EarnCatalogMetadataEvidence {
+  return {
+    phase: "untrusted-earn-catalog-metadata",
+    trust: "third-party-unverified",
+    source: "yearn-kong",
+    catalogVersion: 2,
+    fetchedAtMs: NOW,
+    products: EARN_CATALOG.map((vault) => ({
+      vaultId: vault.id,
+      chainId: vault.chainId,
+      address: vault.address,
+      eligibility: "eligible" as const,
+      reason: "eligible" as const,
+      observation: null,
+      variants: [],
+    })),
+  };
+}
 
 function adapter(sqlite: DatabaseSync): SQLiteDatabase {
   const value = {
@@ -98,16 +124,20 @@ class Session implements RpcReadSession {
 
 class Rpc implements RpcPort {
   #sessions: Session[];
-  constructor(sessions: Session[]) {
+  constructor(
+    sessions: Session[],
+    private readonly chainId = "eip155:1",
+    private readonly endpoints: readonly RpcEndpoint[] = [ENDPOINT],
+  ) {
     this.#sessions = sessions;
   }
   getChainId() {
-    return "eip155:1";
+    return this.chainId;
   }
   getConfigFingerprint() {
     return computeRpcConfigFingerprint({
-      chainId: "eip155:1",
-      endpoints: [ENDPOINT],
+      chainId: this.chainId,
+      endpoints: this.endpoints,
     });
   }
   probe(): Promise<readonly RpcEndpointHealth[]> {
@@ -148,7 +178,7 @@ function feeHistory() {
   };
 }
 
-function contractReplies(): readonly unknown[] {
+function contractReplies(chainId = "0x1"): readonly unknown[] {
   return [
     block(),
     "0x1bc16d674ec80000",
@@ -161,6 +191,7 @@ function contractReplies(): readonly unknown[] {
     feeHistory(),
     "0xc350",
     block(),
+    ...(chainId === "0x2105" ? [word(123n), block()] : []),
     [
       {
         number: "0x21",
@@ -172,7 +203,7 @@ function contractReplies(): readonly unknown[] {
       },
     ],
     block(),
-    "0x1",
+    chainId,
   ];
 }
 
@@ -180,9 +211,12 @@ function word(value: bigint) {
   return `0x${value.toString(16).padStart(64, "0")}`;
 }
 
-function earnReplies(): readonly unknown[] {
+function earnReplies(chainId = "0x1", assetDecimals = 18n): readonly unknown[] {
   return [
     block(),
+    word(7n),
+    "0x6000",
+    word(assetDecimals),
     word(7n),
     word(0n),
     word(7n),
@@ -190,7 +224,7 @@ function earnReplies(): readonly unknown[] {
     word(7n),
     "0x",
     block(),
-    "0x1",
+    chainId,
   ];
 }
 
@@ -219,6 +253,7 @@ async function fixture() {
       operationId,
       request: REQUEST,
       profile: "action",
+      metadata: metadata(),
     },
     () => NOW,
   );
@@ -281,6 +316,7 @@ test("Earn native terminal outcomes durably interrupt the exact admitted review 
             clock = NOW + 100;
             return terminal(request, outcome);
           },
+          async cancelEarnWorkflow() {},
         },
         submit: async () => {
           throw new Error("terminal native result must not submit");
@@ -327,6 +363,7 @@ test("Earn signs once, persists bytes before exactly one submit, and refuses a m
             contractCall: signed(request),
           };
         },
+        async cancelEarnWorkflow() {},
       },
       async submit(id) {
         submits += 1;
@@ -383,6 +420,7 @@ test("Earn refuses an untruthful submit result and leaves only the durable outbo
               contractCall: signed(request),
             };
           },
+          async cancelEarnWorkflow() {},
         },
         async submit(id) {
           const operation = await readTransactionOperation(database, id);
@@ -441,6 +479,7 @@ test("Earn cancellation and the total deadline interrupt admission once and disc
               resolveNative = () => resolve(terminal(request, "rejected"));
             });
           },
+          async cancelEarnWorkflow() {},
         },
         submit: async () => {
           submits += 1;
@@ -502,6 +541,7 @@ test("Earn submit cancellation leaves the exact signed hash durable as submissio
             contractCall: signed(request),
           };
         },
+        async cancelEarnWorkflow() {},
       },
       async submit(operationId, signal) {
         const operation = await readTransactionOperation(database, operationId);
@@ -535,6 +575,66 @@ test("Earn submit cancellation leaves the exact signed hash durable as submissio
   assert.equal(
     sqlite.prepare("SELECT state FROM earn_workflow_steps").get()?.state,
     "uncertain",
+  );
+  sqlite.close();
+});
+
+test("Base preflight preserves selected configured-RPC authority and exact fixed calldata", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = adapter(sqlite);
+  await migratePublicDatabase(database);
+  await admitSecretAccount(
+    database,
+    createSecretAccount({
+      type: "seed",
+      address: SIGNER.address,
+      vaultId: "3".repeat(32),
+      derivationPath: "m/44'/60'/0'/0/0",
+    }),
+  );
+  sqlite.exec(
+    "UPDATE chains SET enabled = 1 WHERE id = 'eip155:8453'; UPDATE wallet_settings SET selected_chain_id = 'eip155:8453' WHERE singleton = 1;",
+  );
+  const base = sqlite
+    .prepare(
+      "SELECT id, name, native_currency_name, native_currency_symbol, native_currency_decimals, explorer_url, source, enabled, testnet FROM chains WHERE id = 'eip155:8453'",
+    )
+    .get() as { readonly id: string };
+  assert.equal(base.id, "eip155:8453");
+  const { readEvmChainRegistry } = await import("../adapters/sqlite/chains");
+  const chain = (await readEvmChainRegistry(database)).selected;
+  const rpc = new Rpc(
+    [
+      new Session(contractReplies("0x2105")),
+      new Session(earnReplies("0x2105", 6n)),
+    ],
+    chain.id,
+    chain.rpcEndpoints,
+  );
+  const built = await buildAdmittedEarnWorkflowSigningRequest(
+    database,
+    rpc,
+    {
+      workflowId: `earnwf:${"4".repeat(32)}`,
+      stepIndex: 0,
+      operationId: `txop:${"cd".repeat(16)}`,
+      request: {
+        vaultId: "base-yvusdc-h",
+        variantId: "direct",
+        action: "deposit",
+        stage: "single",
+        amountBaseUnits: "7",
+      },
+      profile: "action",
+      metadata: metadata(),
+    },
+    () => NOW,
+  );
+  assert.equal(built.earnPreflight.chainId, "eip155:8453");
+  assert.equal(built.signingRequest.workflow.authority.chainId, "eip155:8453");
+  assert.equal(
+    built.earnPreflight.step.approval?.token,
+    "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
   );
   sqlite.close();
 });

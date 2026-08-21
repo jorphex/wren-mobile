@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { createSecretAccount } from "../domain/account";
@@ -7,6 +8,11 @@ import {
   createAccountRemovalAuthority,
   type AccountRemovalAuthorityRuntime,
 } from "./accountRemovalAuthority";
+
+const productionRuntime = readFileSync(
+  "src/application/accountRemovalRuntime.native.ts",
+  "utf8",
+);
 
 const account = createSecretAccount({
   type: "seed",
@@ -56,6 +62,21 @@ function fixture(options: { readonly selected?: typeof account | null } = {}) {
 }
 
 describe("production account-removal WalletConnect authority", () => {
+  test("uses the native build identity for the cached transport", () => {
+    assert.match(
+      productionRuntime,
+      /const qualificationBuild = WrenVaultModule\.qualificationBuild === true;/u,
+    );
+    assert.match(
+      productionRuntime,
+      /getWalletConnectTransport\(\s*candidateProjectId,\s*qualificationBuild,?\s*\)/u,
+    );
+    assert.doesNotMatch(
+      productionRuntime,
+      /getWalletConnectTransport\(\s*candidateProjectId\s*\)/u,
+    );
+  });
+
   test("withdraws the exact selected account and returns coordinator proof", async () => {
     const { authority, calls } = fixture();
     assert.equal(await authority.readSelectedAccountId(), account.id);

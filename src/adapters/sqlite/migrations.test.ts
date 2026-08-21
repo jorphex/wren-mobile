@@ -207,6 +207,7 @@ function downgradeTransactionOperationsToV8(database: DatabaseSync): void {
 }
 
 function dropV23LocalQolFixture(database: DatabaseSync): void {
+  dropV26PhaseOnePersistenceFixture(database);
   database.exec(`
     DROP TABLE activity_archives;
     DROP TABLE recent_recipients;
@@ -216,13 +217,27 @@ function dropV23LocalQolFixture(database: DatabaseSync): void {
 }
 
 function dropV24EarnLockedExitHandoffFixture(database: DatabaseSync): void {
+  dropV26PhaseOnePersistenceFixture(database);
   database.exec("DROP TABLE earn_locked_exit_handoffs;");
 }
 
 function dropV25ActivityDiscoveryFixture(database: DatabaseSync): void {
+  dropV26PhaseOnePersistenceFixture(database);
   database.exec(`DROP TABLE incoming_erc20_activity;
     DROP TABLE incoming_erc20_activity_cursors;
     DROP TABLE wallet_connect_request_events;`);
+}
+
+/** Builds a genuine historical fixture after first creating the current DB. */
+function dropV26PhaseOnePersistenceFixture(database: DatabaseSync): void {
+  database.exec(`
+    DROP TABLE IF EXISTS transaction_replacement_attempts;
+    DROP TABLE IF EXISTS transaction_replacement_lineages;
+    DROP TABLE IF EXISTS sweep_operation_calls;
+    DROP TABLE IF EXISTS sweep_operations;
+    DROP TABLE IF EXISTS walletconnect_session_permissions;
+    DROP TABLE IF EXISTS session_guardrails;
+  `);
 }
 
 describe("public database migrations", () => {
@@ -268,11 +283,244 @@ describe("public database migrations", () => {
     database.close();
   });
 
+  test("upgrades populated v25 persistence to strict empty Phase-1 tables", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const operationId = `txop:${"f".repeat(32)}`;
+    const transactionHash = keccak256(migrationRaw);
+    database
+      .prepare(
+        `INSERT INTO transaction_operations VALUES (
+          ?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?,
+          'submitted', ?, ?, 1, 2
+        )`,
+      )
+      .run(
+        operationId,
+        `0x${"1".repeat(64)}`,
+        `0x${"2".repeat(64)}`,
+        `local:${"a".repeat(32)}:${migrationSigner.address.toLowerCase()}`,
+        migrationSigner.address,
+        migrationUnsigned,
+        migrationRaw,
+        transactionHash,
+      );
+    dropV26PhaseOnePersistenceFixture(database);
+    database.exec("PRAGMA user_version = 25;");
+
+    await migratePublicDatabase(adapter);
+
+    assert.equal(
+      database.prepare("PRAGMA user_version").get()?.user_version,
+      PUBLIC_DATABASE_SCHEMA_VERSION,
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT hash FROM transaction_operations WHERE operation_id = ?",
+        )
+        .get(operationId)?.hash,
+      transactionHash,
+    );
+    for (const table of [
+      "session_guardrails",
+      "walletconnect_session_permissions",
+      "sweep_operations",
+      "sweep_operation_calls",
+      "transaction_replacement_lineages",
+      "transaction_replacement_attempts",
+    ]) {
+      assert.equal(
+        database.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count,
+        0,
+      );
+    }
+    database.close();
+  });
+
+  test("rebuilds populated v26 Earn rows, outbox links, and receipt handoffs for v27", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const workflowId = `earnwf:${"e".repeat(32)}`;
+    const operationId = `txop:${"d".repeat(32)}`;
+    const transactionHash = keccak256(migrationRaw);
+    const schema = (name: string) =>
+      String(
+        database
+          .prepare(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+          )
+          .get(name)?.sql,
+      );
+    const index = (name: string) =>
+      String(
+        database
+          .prepare(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+          )
+          .get(name)?.sql,
+      );
+    const v27WorkflowSql = schema("earn_workflows");
+    const stepsSql = schema("earn_workflow_steps");
+    const stepsIndexSql = index("earn_workflow_steps_recovery");
+    const handoffSql = schema("earn_locked_exit_handoffs");
+    const handoffIndexSql = index("earn_locked_exit_handoffs_account");
+    const v26WorkflowSql = v27WorkflowSql
+      .replace(
+        "chain_id TEXT NOT NULL CHECK (chain_id IN ('eip155:1', 'eip155:8453', 'eip155:747474'))",
+        "chain_id TEXT NOT NULL CHECK (chain_id = 'eip155:1')",
+      )
+      .replace(
+        "stage TEXT NOT NULL CHECK (stage IN ('single', 'redeem', 'locked-unlock', 'locked-unlock-redeem'))",
+        "stage TEXT NOT NULL CHECK (stage IN ('single', 'locked-unlock'))",
+      );
+    database.exec(`
+      DROP TABLE earn_locked_exit_handoffs;
+      DROP TABLE earn_workflow_steps;
+      DROP TABLE earn_workflows;
+      ${v26WorkflowSql};
+      ${stepsSql};
+      ${stepsIndexSql};
+      ${handoffSql};
+      ${handoffIndexSql};
+    `);
+    database
+      .prepare(
+        `INSERT INTO transaction_operations VALUES (
+          ?, 'earn-workflow-contract-call-type2-v1', 'eip155:1', ?, ?, ?, ?, ?,
+          'submitted', ?, ?, 1, 2
+        )`,
+      )
+      .run(
+        operationId,
+        `0x${"1".repeat(64)}`,
+        `0x${"2".repeat(64)}`,
+        `local:${"a".repeat(32)}:${migrationSigner.address.toLowerCase()}`,
+        migrationSigner.address,
+        migrationUnsigned,
+        migrationRaw,
+        transactionHash,
+      );
+    database
+      .prepare(
+        `INSERT INTO earn_workflows VALUES (?, ?, ?, 'eip155:1', 'ethereum-yvusd',
+          'unlocked', 'withdraw', 'single', '1', 1, ?, 'active', 1, 2)`,
+      )
+      .run(
+        workflowId,
+        `local:${"a".repeat(32)}:${migrationSigner.address.toLowerCase()}`,
+        migrationSigner.address,
+        `0x${"3".repeat(64)}`,
+      );
+    database
+      .prepare(
+        `INSERT INTO earn_workflow_steps VALUES (?, 0, 'action', ?, '0x1', ?, ?,
+          'submitted', NULL, NULL, NULL, 1, 2)`,
+      )
+      .run(
+        workflowId,
+        `0x${"4".repeat(64)}`,
+        `0x${"5".repeat(64)}`,
+        operationId,
+      );
+    database
+      .prepare(
+        `INSERT INTO earn_locked_exit_handoffs VALUES (?, ?, ?, ?, 'ethereum-yvusd',
+          ?, '0x1', ?, NULL, 1, 2)`,
+      )
+      .run(
+        workflowId,
+        operationId,
+        `local:${"a".repeat(32)}:${migrationSigner.address.toLowerCase()}`,
+        migrationSigner.address,
+        transactionHash,
+        `0x${"6".repeat(64)}`,
+      );
+    database.exec("PRAGMA user_version = 26;");
+
+    await migratePublicDatabase(adapter);
+
+    assert.equal(
+      database.prepare("PRAGMA user_version").get()?.user_version,
+      PUBLIC_DATABASE_SCHEMA_VERSION,
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT chain_id || ':' || stage AS identity FROM earn_workflows",
+        )
+        .get()?.identity,
+      "eip155:1:single",
+    );
+    assert.equal(
+      database.prepare("SELECT operation_id FROM earn_workflow_steps").get()
+        ?.operation_id,
+      operationId,
+    );
+    assert.equal(
+      database
+        .prepare("SELECT parent_operation_id FROM earn_locked_exit_handoffs")
+        .get()?.parent_operation_id,
+      operationId,
+    );
+    assert.equal(database.prepare("PRAGMA foreign_key_check").all().length, 0);
+    const widened = schema("earn_workflows");
+    assert.match(widened, /eip155:8453/u);
+    assert.match(widened, /locked-unlock-redeem/u);
+    database.close();
+  });
+
+  test("rejects pre-existing or corrupt Phase-1 persistence without mutating grants", async () => {
+    const historical = new DatabaseSync(":memory:");
+    const historicalAdapter = sqliteAdapter(historical);
+    await migratePublicDatabase(historicalAdapter);
+    dropV26PhaseOnePersistenceFixture(historical);
+    historical.exec(`
+      CREATE TABLE session_guardrails (substitute TEXT) STRICT;
+      PRAGMA user_version = 25;
+    `);
+    await assert.rejects(() => migratePublicDatabase(historicalAdapter));
+    assert.equal(
+      historical.prepare("PRAGMA user_version").get()?.user_version,
+      25,
+    );
+    historical.close();
+
+    const current = new DatabaseSync(":memory:");
+    const currentAdapter = sqliteAdapter(current);
+    await migratePublicDatabase(currentAdapter);
+    current.exec(`
+      INSERT INTO walletconnect_session_permissions VALUES (
+        'wc-session-v1:${"a".repeat(64)}',
+        '0x0000000000000000000000000000000000000001',
+        1, '["eip155:1"]', '["eth_accounts"]', 1, 0
+      );
+    `);
+    await migratePublicDatabase(currentAdapter);
+    assert.equal(
+      current
+        .prepare(
+          "SELECT count(*) AS count FROM walletconnect_session_permissions",
+        )
+        .get()?.count,
+      1,
+    );
+    current.exec(`
+      CREATE TRIGGER phase_one_spoof AFTER INSERT ON session_guardrails
+      BEGIN SELECT 1; END;
+    `);
+    await assert.rejects(() => migratePublicDatabase(currentAdapter));
+    current.close();
+  });
+
   test("upgrades every profile-aware v9 through v13 fixture to v19", async () => {
     for (const version of [9, 10, 11, 12, 13]) {
       const database = new DatabaseSync(":memory:");
       const adapter = sqliteAdapter(database);
       await migratePublicDatabase(adapter);
+      dropV26PhaseOnePersistenceFixture(database);
       if (version < 10) database.exec("DROP TABLE account_settings");
       if (version < 11) database.exec("DROP TABLE account_profiles");
       if (version < 12) {
@@ -321,7 +569,7 @@ describe("public database migrations", () => {
     await assert.rejects(() => migratePublicDatabase(adapter));
   });
 
-  test("creates v19 public persistence", async () => {
+  test("creates current public persistence", async () => {
     const database = new DatabaseSync(":memory:");
     await migratePublicDatabase(sqliteAdapter(database));
 
@@ -524,6 +772,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     database.exec(`
       DROP TABLE wallet_call_receipt_log_topics;
       DROP TABLE wallet_call_receipt_logs;
@@ -571,6 +820,7 @@ describe("public database migrations", () => {
     const terminal = new DatabaseSync(":memory:");
     const terminalAdapter = sqliteAdapter(terminal);
     await migratePublicDatabase(terminalAdapter);
+    dropV26PhaseOnePersistenceFixture(terminal);
     terminal.exec(`
       INSERT INTO wallet_call_bundles VALUES (
         '${"a".repeat(64)}', '${migrationSigner.address}', 'eip155:1',
@@ -899,6 +1149,7 @@ describe("public database migrations", () => {
     const upgrade = new DatabaseSync(":memory:");
     const upgradeAdapter = sqliteAdapter(upgrade);
     await migratePublicDatabase(upgradeAdapter);
+    dropV26PhaseOnePersistenceFixture(upgrade);
     upgrade.exec(`
       DROP TABLE hidden_balance_assets;
       DROP TABLE balance_privacy_settings;
@@ -1029,6 +1280,7 @@ describe("public database migrations", () => {
       const database = new DatabaseSync(":memory:");
       const adapter = sqliteAdapter(database);
       await migratePublicDatabase(adapter);
+      dropV26PhaseOnePersistenceFixture(database);
       const account = createWatchOnlyAccount(
         "0x0000000000000000000000000000000000000008",
       );
@@ -1068,6 +1320,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       "DROP TABLE asset_price_observations; DROP TABLE asset_balance_observations; DROP TABLE account_profiles; DROP TABLE account_settings; DROP TABLE custom_erc20_definitions; DROP TABLE transaction_operations; DROP TABLE contacts; ALTER TABLE vaults DROP COLUMN deletion_requested_at; PRAGMA user_version = 4;",
     );
@@ -1090,6 +1343,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     database.exec(`
       INSERT INTO contacts (
         id, label, address, note, created_at, updated_at,
@@ -1119,6 +1373,7 @@ describe("public database migrations", () => {
       null,
     );
 
+    dropV26PhaseOnePersistenceFixture(database);
     database.exec(`
       UPDATE contacts SET checked_outside_wren_at = 1;
       PRAGMA user_version = 17;
@@ -1135,6 +1390,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       `DROP TABLE asset_price_observations;
        DROP TABLE asset_balance_observations;
@@ -1166,6 +1422,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       "DROP TABLE asset_price_observations; DROP TABLE asset_balance_observations; DROP TABLE account_profiles; DROP TABLE account_settings; DROP TABLE custom_erc20_definitions; DROP TABLE transaction_operations; PRAGMA user_version = 6;",
     );
@@ -1194,6 +1451,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     downgradeTransactionOperationsToV8(database);
     database.exec(
       "DROP TABLE custom_erc20_definitions; PRAGMA user_version = 7;",
@@ -1222,6 +1480,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     database
       .prepare(
         `INSERT INTO transaction_operations (
@@ -1273,6 +1532,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       "DROP TABLE asset_price_observations; DROP TABLE asset_balance_observations; DROP TABLE account_profiles; DROP TABLE account_settings",
     );
@@ -1338,6 +1598,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       "DROP TABLE asset_price_observations; DROP TABLE asset_balance_observations; DROP TABLE account_profiles; DROP TABLE account_settings",
     );

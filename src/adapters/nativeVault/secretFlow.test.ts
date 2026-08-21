@@ -332,6 +332,7 @@ describe("native secret flow result validation", () => {
         derivationPath: "m/44'/60'/0'/0/0",
       },
       SELECTED_CHAIN_AUTHORITY,
+      [firstAddress, secondAddress],
     );
 
     assert.deepEqual(snapshot, {
@@ -391,12 +392,14 @@ describe("native secret flow result validation", () => {
       },
       preservedVaultIds: [first, second, "03".repeat(16)],
       deletingVaultIds: ["03".repeat(16)],
+      occupiedAddresses: [firstAddress, secondAddress],
       selectedChainAuthority: SELECTED_CHAIN_AUTHORITY,
     });
     assert.equal(Object.isFrozen(snapshot), true);
     assert.equal(Object.isFrozen(snapshot.operationalSigners), true);
     assert.equal(Object.isFrozen(snapshot.preservedVaultIds), true);
     assert.equal(Object.isFrozen(snapshot.deletingVaultIds), true);
+    assert.equal(Object.isFrozen(snapshot.occupiedAddresses), true);
   });
 
   test("preserves one vault id for multiple operational seed signers", () => {
@@ -424,6 +427,7 @@ describe("native secret flow result validation", () => {
       ],
       second,
       SELECTED_CHAIN_AUTHORITY,
+      [first.address, second.address],
     );
 
     assert.deepEqual(snapshot.preservedVaultIds, [vaultId]);
@@ -443,6 +447,7 @@ describe("native secret flow result validation", () => {
       ],
       null,
       SELECTED_CHAIN_AUTHORITY,
+      [],
     );
     assert.deepEqual(snapshot.operationalSigners, []);
     assert.deepEqual(snapshot.preservedVaultIds, [vaultId]);
@@ -478,6 +483,7 @@ describe("native secret flow result validation", () => {
       selectedSigner: signer,
       preservedVaultIds: [signerVaultId, deletingVaultId],
       deletingVaultIds: [deletingVaultId],
+      occupiedAddresses: [signer.address],
       selectedChainAuthority: SELECTED_CHAIN_AUTHORITY,
     };
 
@@ -515,6 +521,24 @@ describe("native secret flow result validation", () => {
         deletingVaultIds: valid.deletingVaultIds,
         selectedChainAuthority: valid.selectedChainAuthority,
       } as never),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        occupiedAddresses: [],
+      }),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        occupiedAddresses: [`0x${"22".repeat(20)}`, signer.address],
+      }),
+    );
+    assert.throws(() =>
+      normalizeVaultReconciliationSnapshot({
+        ...valid,
+        occupiedAddresses: [signer.address.toUpperCase()],
+      }),
     );
     assert.throws(() =>
       normalizeVaultReconciliationSnapshot({

@@ -43,7 +43,8 @@ export function subscribeToAppPrivacyCoverPreference(
   return () => listeners.delete(listener);
 }
 
-function notifyChanged() {
+/** For one larger caller-owned transaction that has already committed. */
+export function notifyAppPrivacyCoverPreferenceChanged(): void {
   for (const listener of listeners) {
     try {
       listener();
@@ -88,6 +89,6 @@ export async function setAppPrivacyCoverPreference(
     changed = true;
   });
   if (!persisted) return fail();
-  if (changed) notifyChanged();
+  if (changed) notifyAppPrivacyCoverPreferenceChanged();
   return persisted;
 }

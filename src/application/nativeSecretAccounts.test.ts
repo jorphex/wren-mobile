@@ -312,6 +312,7 @@ describe("native secret account admission", () => {
       preservedVaultIds: [vaultId],
       deletingVaultIds: [],
       selectedChainAuthority: SELECTED_CHAIN_AUTHORITY,
+      occupiedAddresses: [address],
     });
   });
 

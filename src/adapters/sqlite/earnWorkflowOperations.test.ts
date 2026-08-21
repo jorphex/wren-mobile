@@ -162,6 +162,24 @@ test("a failed fixed-step association rolls back workflow and outbox admission",
   sqlite.close();
 });
 
+test("persistence rejects cross-chain drift even if a corrupt row bypasses SQLite checks", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = adapter(sqlite);
+  await migratePublicDatabase(database);
+  await admitEarnWorkflowReviewAndStep(database, input());
+  // v26 accepts only mainnet and the approved v27 widens the SQL CHECK. This
+  // corruption seam proves the TypeScript reader still binds a row's chain to
+  // the immutable request-derived catalog route instead of trusting the row.
+  sqlite.exec(
+    "PRAGMA ignore_check_constraints = ON; UPDATE earn_workflows SET chain_id = 'eip155:8453'; PRAGMA ignore_check_constraints = OFF;",
+  );
+  await assert.rejects(
+    admitEarnWorkflowReviewAndStep(database, input()),
+    /workflow policy/u,
+  );
+  sqlite.close();
+});
+
 test("restart reconciliation cancels an interrupted native-review workflow without replaying it", async () => {
   const sqlite = new DatabaseSync(":memory:");
   const database = adapter(sqlite);

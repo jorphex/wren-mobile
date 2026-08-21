@@ -363,9 +363,8 @@ export default function EarnVaultDetailScreen() {
         </EarnSection>
 
         <Text style={styles.boundary}>
-          {vault.chainId === "eip155:1"
-            ? "Built-in vault rules apply. Every transaction opens a separate secure review."
-            : "View only · no approvals, transactions, signing, or broadcasting."}
+          Built-in {vault.chainName} vault rules apply. Every transaction opens
+          a separate secure review.
         </Text>
       </View>
     </WrenScreen>

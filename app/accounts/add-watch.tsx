@@ -3,8 +3,7 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text } from "react-native";
 
-import { saveWatchOnlyAccount } from "../../src/adapters/sqlite/watchOnlyAccounts";
-import { notifyAccountRegistryChanged } from "../../src/application/accountRegistry";
+import { admitWatchOnlyAccount } from "../../src/application/watchAccountAdmission";
 import {
   reResolveEnsObservation,
   resolveEnsName,
@@ -96,14 +95,13 @@ export default function AddWatchAccountScreen() {
         );
         return;
       }
-      await saveWatchOnlyAccount(
+      await admitWatchOnlyAccount(
         database,
         resolved.account,
         canonicalizeAccountLabel(
           label.trim() || resolved.ens?.name || "Watch account",
         ),
       );
-      notifyAccountRegistryChanged();
       router.replace("/accounts");
     } catch {
       setError(

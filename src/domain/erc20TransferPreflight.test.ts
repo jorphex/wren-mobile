@@ -132,6 +132,15 @@ describe("ERC-20 transfer calldata", () => {
       `txop:${"c".repeat(32)}`,
       1_700_000_000_002,
     );
+    assert.throws(
+      () =>
+        createErc20TransferSigningRequest(
+          review,
+          `txop:${"d".repeat(32)}`,
+          review.rail.evidence.expiresAtMs,
+        ),
+      /invalid-operation/u,
+    );
     assert.deepEqual(request.chain, {
       id: "eip155:1",
       name: "Mainnet",

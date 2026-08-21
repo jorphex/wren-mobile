@@ -8,6 +8,7 @@ import { Transaction, Wallet, keccak256 } from "ethers";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
   readEvmChainRegistry,
+  setEvmChainEnabled,
   setSelectedEvmChain,
 } from "../adapters/sqlite/chains";
 import {
@@ -21,15 +22,39 @@ import {
   markTransactionSubmitted,
   recordSignedTransaction,
 } from "../adapters/sqlite/transactionOperations";
-import { deriveEarnWorkflowStep } from "../domain/earnWorkflow";
+import {
+  deriveEarnWorkflowStep,
+  type EarnWorkflowChainId,
+  type EarnWorkflowRequest,
+} from "../domain/earnWorkflow";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
-import { recoverEarnWorkflowOperations } from "./earnWorkflowRecovery";
+import {
+  recoverEarnWorkflowForegroundReceipts,
+  recoverEarnWorkflowLocalState,
+  recoverEarnWorkflowOperations,
+  recoverEarnWorkflowReceipts,
+  recoverEarnWorkflowStartupState,
+} from "./earnWorkflowRecovery";
 
 const SIGNER = new Wallet(
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
 );
 const REQUEST = Object.freeze({
   vaultId: "ethereum-yvusds-1",
+  variantId: "direct" as const,
+  action: "deposit" as const,
+  stage: "single" as const,
+  amountBaseUnits: "7",
+});
+const BASE_REQUEST = Object.freeze({
+  vaultId: "base-yvusdc-h",
+  variantId: "direct" as const,
+  action: "deposit" as const,
+  stage: "single" as const,
+  amountBaseUnits: "7",
+});
+const KATANA_REQUEST = Object.freeze({
+  vaultId: "katana-yvvbusdc",
   variantId: "direct" as const,
   action: "deposit" as const,
   stage: "single" as const,
@@ -99,9 +124,10 @@ class Rpc implements RpcPort {
   constructor(
     private readonly config: string,
     private readonly session: RpcReadSession,
+    private readonly chainId: EarnWorkflowChainId = "eip155:1",
   ) {}
   getChainId() {
-    return "eip155:1";
+    return this.chainId;
   }
   getConfigFingerprint() {
     return this.config;
@@ -128,11 +154,14 @@ class Rpc implements RpcPort {
   }
 }
 
-function unsigned(profile: "action" | "approval-reset" = "action") {
-  const step = deriveEarnWorkflowStep(REQUEST, SIGNER.address, profile);
+function unsigned(
+  profile: "action" | "approval-reset" = "action",
+  request: EarnWorkflowRequest = REQUEST,
+) {
+  const step = deriveEarnWorkflowStep(request, SIGNER.address, profile);
   return Transaction.from({
     type: 2,
-    chainId: 1,
+    chainId: BigInt(step.chainId.slice("eip155:".length)),
     nonce: 1,
     to: step.target,
     data: step.data,
@@ -147,25 +176,27 @@ function admittedInput(
   id = `earnwf:${"1".repeat(32)}`,
   operationId = `txop:${"2".repeat(32)}`,
   config = FINGERPRINT,
+  request: EarnWorkflowRequest = REQUEST,
 ) {
+  const fixedStep = deriveEarnWorkflowStep(request, SIGNER.address, "action");
   return {
     workflow: {
       workflowId: id,
       accountId: `local:${"a".repeat(32)}:${SIGNER.address.toLowerCase()}`,
       accountAddress: SIGNER.address,
-      request: REQUEST,
+      request,
       configFingerprint: config,
       createdAt: 10,
     },
     review: {
       operationId,
       profile: EARN_WORKFLOW_TRANSACTION_PROFILE,
-      chainId: "eip155:1",
+      chainId: fixedStep.chainId,
       configFingerprint: config,
       preflightFingerprint: FINGERPRINT,
       signerId: `local:${"a".repeat(32)}:${SIGNER.address.toLowerCase()}`,
       signerAddress: SIGNER.address,
-      unsignedTransaction: unsigned(),
+      unsignedTransaction: unsigned("action", request),
       createdAt: 10,
       updatedAt: 10,
     },
@@ -221,6 +252,118 @@ async function submit(
   );
   return { admitted, hash: keccak256(transaction.serialized) };
 }
+
+test("local startup cleanup interrupts a reviewing-only Earn workflow without RPC authority", async () => {
+  const { sqlite, database } = await fixture();
+  await admitEarnWorkflowReviewAndStep(database, admittedInput());
+  assert.equal(
+    await recoverEarnWorkflowLocalState({ database, nowMs: () => 20 }),
+    true,
+  );
+  assert.deepEqual(
+    {
+      ...sqlite
+        .prepare(
+          "SELECT operation.state AS operation_state, step.state AS step_state, workflow.state AS workflow_state FROM transaction_operations AS operation JOIN earn_workflow_steps AS step ON step.operation_id = operation.operation_id JOIN earn_workflows AS workflow ON workflow.workflow_id = step.workflow_id",
+        )
+        .get(),
+    },
+    {
+      operation_state: "interrupted",
+      step_state: "interrupted",
+      workflow_state: "cancelled",
+    },
+  );
+  sqlite.close();
+});
+
+test("local startup cleanup removes a signed-only Earn payload without opening an RPC seam", async () => {
+  const { sqlite, database } = await fixture();
+  const input = admittedInput();
+  const admitted = await admitEarnWorkflowReviewAndStep(database, input);
+  const signedTransaction = Transaction.from(input.review.unsignedTransaction);
+  signedTransaction.signature = SIGNER.signingKey.sign(
+    signedTransaction.unsignedHash,
+  );
+  await recordSignedTransaction(database, {
+    operationId: admitted.review.operationId,
+    expectedUpdatedAt: admitted.review.updatedAt,
+    rawTransaction: signedTransaction.serialized,
+    hash: keccak256(signedTransaction.serialized),
+    updatedAt: 11,
+  });
+
+  assert.equal(
+    await recoverEarnWorkflowLocalState({ database, nowMs: () => 20 }),
+    true,
+  );
+  assert.equal(
+    sqlite.prepare("SELECT count(*) AS count FROM transaction_operations").get()
+      ?.count,
+    0,
+  );
+  assert.equal(
+    sqlite.prepare("SELECT count(*) AS count FROM earn_workflow_steps").get()
+      ?.count,
+    0,
+  );
+  assert.equal(
+    sqlite.prepare("SELECT state FROM earn_workflows").get()?.state,
+    "cancelled",
+  );
+  sqlite.close();
+});
+
+test("receipt-only recovery cannot mutate reviewing or signed Earn rows", async () => {
+  const { sqlite, database } = await fixture();
+  const reviewing = admittedInput();
+  const signed = admittedInput(
+    `earnwf:${"3".repeat(32)}`,
+    `txop:${"4".repeat(32)}`,
+  );
+  await admitEarnWorkflowReviewAndStep(database, reviewing);
+  const signedAdmission = await admitEarnWorkflowReviewAndStep(
+    database,
+    signed,
+  );
+  const signedTransaction = Transaction.from(signed.review.unsignedTransaction);
+  signedTransaction.signature = SIGNER.signingKey.sign(
+    signedTransaction.unsignedHash,
+  );
+  await recordSignedTransaction(database, {
+    operationId: signedAdmission.review.operationId,
+    expectedUpdatedAt: signedAdmission.review.updatedAt,
+    rawTransaction: signedTransaction.serialized,
+    hash: keccak256(signedTransaction.serialized),
+    updatedAt: 11,
+  });
+  await reconcileEarnWorkflowOutboxState(
+    database,
+    signed.workflow.workflowId,
+    0,
+    12,
+  );
+  const rpc = new Rpc(FINGERPRINT, new Session([]));
+
+  assert.equal(
+    await recoverEarnWorkflowReceipts({ database, rpc, nowMs: () => 20 }),
+    0,
+  );
+  assert.deepEqual(
+    sqlite
+      .prepare(
+        "SELECT workflow_id, state FROM earn_workflow_steps ORDER BY workflow_id",
+      )
+      .all()
+      .map((row) => ({ ...row })),
+    [
+      { workflow_id: reviewing.workflow.workflowId, state: "reviewing" },
+      { workflow_id: signed.workflow.workflowId, state: "signed" },
+    ],
+  );
+  assert.equal(rpc.opens, 0);
+  sqlite.close();
+});
 
 test("Earn restart removes signed-only Earn bytes and maps only process-local states without replay", async () => {
   const { sqlite, database } = await fixture();
@@ -384,6 +527,260 @@ test("Earn receipt recovery uses enabled Mainnet configuration even when Home se
   assert.equal(
     sqlite.prepare("SELECT state FROM earn_workflow_steps").get()?.state,
     "confirmed",
+  );
+  sqlite.close();
+});
+
+test("foreground receipt recovery reconciles each distinct persisted Mainnet, Base, and Katana chain", async () => {
+  const { sqlite, database } = await fixture();
+  for (const chainId of [
+    "eip155:8453",
+    "eip155:747474",
+    "eip155:11155111",
+  ] as const) {
+    await setEvmChainEnabled(database, chainId, true);
+  }
+  await setSelectedEvmChain(database, "eip155:11155111");
+  const registry = await readEvmChainRegistry(database);
+  const recoveryChains = ["eip155:1", "eip155:8453", "eip155:747474"] as const;
+  const configs = new Map<EarnWorkflowChainId, `0x${string}`>();
+  for (const chainId of recoveryChains) {
+    const chain = registry.chains.find((candidate) => candidate.id === chainId);
+    assert.ok(chain?.enabled);
+    configs.set(
+      chainId,
+      computeRpcConfigFingerprint({
+        chainId: chain.id,
+        endpoints: chain.rpcEndpoints,
+      }) as `0x${string}`,
+    );
+  }
+
+  const mainnetConfig = configs.get("eip155:1");
+  const baseConfig = configs.get("eip155:8453");
+  const katanaConfig = configs.get("eip155:747474");
+  assert.ok(mainnetConfig && baseConfig && katanaConfig);
+  const inputs = [
+    admittedInput(
+      `earnwf:${"1".repeat(32)}`,
+      `txop:${"2".repeat(32)}`,
+      mainnetConfig,
+      REQUEST,
+    ),
+    admittedInput(
+      `earnwf:${"3".repeat(32)}`,
+      `txop:${"4".repeat(32)}`,
+      baseConfig,
+      BASE_REQUEST,
+    ),
+    admittedInput(
+      `earnwf:${"5".repeat(32)}`,
+      `txop:${"6".repeat(32)}`,
+      katanaConfig,
+      KATANA_REQUEST,
+    ),
+  ];
+  const submitted: Awaited<ReturnType<typeof submit>>[] = [];
+  for (const input of inputs) submitted.push(await submit(database, input));
+  const sessions = new Map<EarnWorkflowChainId, Session>();
+  for (const [index, chainId] of recoveryChains.entries()) {
+    const receipt = {
+      transactionHash: submitted[index]?.hash,
+      status: "0x1",
+      blockNumber: `0x${(32 + index).toString(16)}`,
+      blockHash: BLOCK_HASH,
+    };
+    sessions.set(
+      chainId,
+      new Session([receipt, { hash: BLOCK_HASH }, receipt]),
+    );
+  }
+  const created: Rpc[] = [];
+  const createdChainIds: EarnWorkflowChainId[] = [];
+  const controller = new AbortController();
+
+  assert.equal(
+    await recoverEarnWorkflowForegroundReceipts({
+      database,
+      nowMs: () => 20,
+      signal: controller.signal,
+      createRpc(chain) {
+        const chainId = chain.id as EarnWorkflowChainId;
+        const config = configs.get(chainId);
+        const session = sessions.get(chainId);
+        assert.ok(config && session);
+        assert.notEqual(chain.id, registry.selected.id);
+        const rpc = new Rpc(config, session, chainId);
+        created.push(rpc);
+        createdChainIds.push(chainId);
+        return rpc;
+      },
+    }),
+    3,
+  );
+
+  assert.deepEqual(createdChainIds, [...recoveryChains]);
+  assert.deepEqual(
+    sqlite
+      .prepare(
+        "SELECT workflow.chain_id, step.state FROM earn_workflows AS workflow JOIN earn_workflow_steps AS step ON step.workflow_id = workflow.workflow_id ORDER BY workflow.workflow_id",
+      )
+      .all()
+      .map((row) => ({ ...row })),
+    recoveryChains.map((chainId) => ({
+      chain_id: chainId,
+      state: "confirmed",
+    })),
+  );
+  assert.deepEqual(
+    created.map((rpc) => rpc.cancels),
+    [1, 1, 1],
+  );
+  for (const session of sessions.values()) {
+    assert.deepEqual(session.calls, [
+      "eth_getTransactionReceipt",
+      "eth_getBlockByNumber",
+      "eth_getTransactionReceipt",
+    ]);
+    assert.equal(session.closed, true);
+  }
+
+  const unexpectedRpcs: string[] = [];
+  assert.equal(
+    await recoverEarnWorkflowForegroundReceipts({
+      database,
+      nowMs: () => {
+        throw new Error("terminal workflows must not read the clock");
+      },
+      signal: controller.signal,
+      createRpc(chain) {
+        unexpectedRpcs.push(chain.id);
+        throw new Error("terminal workflows must not open another RPC");
+      },
+    }),
+    0,
+  );
+  assert.deepEqual(unexpectedRpcs, []);
+  sqlite.close();
+});
+
+test("a delayed foreground receipt pass cannot recover live rows created after startup", async () => {
+  const { sqlite, database } = await fixture();
+  await recoverEarnWorkflowStartupState({
+    database,
+    nowMs: () => {
+      throw new Error("empty startup must not read the clock");
+    },
+  });
+
+  const reviewing = admittedInput(
+    `earnwf:${"1".repeat(32)}`,
+    `txop:${"2".repeat(32)}`,
+  );
+  const signed = admittedInput(
+    `earnwf:${"3".repeat(32)}`,
+    `txop:${"4".repeat(32)}`,
+  );
+  const submitting = admittedInput(
+    `earnwf:${"5".repeat(32)}`,
+    `txop:${"6".repeat(32)}`,
+  );
+  await admitEarnWorkflowReviewAndStep(database, reviewing);
+
+  const signedAdmission = await admitEarnWorkflowReviewAndStep(
+    database,
+    signed,
+  );
+  const signedPayload = Transaction.from(signed.review.unsignedTransaction);
+  signedPayload.signature = SIGNER.signingKey.sign(signedPayload.unsignedHash);
+  await recordSignedTransaction(database, {
+    operationId: signedAdmission.review.operationId,
+    expectedUpdatedAt: signedAdmission.review.updatedAt,
+    rawTransaction: signedPayload.serialized,
+    hash: keccak256(signedPayload.serialized),
+    updatedAt: 11,
+  });
+  await reconcileEarnWorkflowOutboxState(
+    database,
+    signed.workflow.workflowId,
+    0,
+    12,
+  );
+
+  const submittingAdmission = await admitEarnWorkflowReviewAndStep(
+    database,
+    submitting,
+  );
+  const submittingPayload = Transaction.from(
+    submitting.review.unsignedTransaction,
+  );
+  submittingPayload.signature = SIGNER.signingKey.sign(
+    submittingPayload.unsignedHash,
+  );
+  const submittingSigned = await recordSignedTransaction(database, {
+    operationId: submittingAdmission.review.operationId,
+    expectedUpdatedAt: submittingAdmission.review.updatedAt,
+    rawTransaction: submittingPayload.serialized,
+    hash: keccak256(submittingPayload.serialized),
+    updatedAt: 11,
+  });
+  await beginTransactionSubmission(database, {
+    operationId: submittingSigned.operationId,
+    expectedState: "signed",
+    expectedUpdatedAt: submittingSigned.updatedAt,
+    updatedAt: 12,
+  });
+  await reconcileEarnWorkflowOutboxState(
+    database,
+    submitting.workflow.workflowId,
+    0,
+    13,
+  );
+
+  const before = sqlite
+    .prepare(
+      "SELECT operation.operation_id, operation.state AS operation_state, step.state AS step_state FROM transaction_operations AS operation JOIN earn_workflow_steps AS step ON step.operation_id = operation.operation_id ORDER BY operation.operation_id",
+    )
+    .all()
+    .map((row) => ({ ...row }));
+  assert.deepEqual(before, [
+    {
+      operation_id: reviewing.review.operationId,
+      operation_state: "reviewing",
+      step_state: "reviewing",
+    },
+    {
+      operation_id: signed.review.operationId,
+      operation_state: "signed",
+      step_state: "signed",
+    },
+    {
+      operation_id: submitting.review.operationId,
+      operation_state: "submitting",
+      step_state: "submitting",
+    },
+  ]);
+
+  assert.equal(
+    await recoverEarnWorkflowForegroundReceipts({
+      database,
+      nowMs: () => {
+        throw new Error("live rows are outside receipt authority");
+      },
+      createRpc() {
+        throw new Error("live rows must not open RPC");
+      },
+    }),
+    0,
+  );
+  assert.deepEqual(
+    sqlite
+      .prepare(
+        "SELECT operation.operation_id, operation.state AS operation_state, step.state AS step_state FROM transaction_operations AS operation JOIN earn_workflow_steps AS step ON step.operation_id = operation.operation_id ORDER BY operation.operation_id",
+      )
+      .all()
+      .map((row) => ({ ...row })),
+    before,
   );
   sqlite.close();
 });

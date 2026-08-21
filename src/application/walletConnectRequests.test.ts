@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { Wallet } from "ethers";
+import { keccak256, Wallet } from "ethers";
 
 import {
   createSecretAccount,
@@ -10,6 +10,7 @@ import {
 } from "../domain/account";
 import {
   createSessionGrant,
+  EIP712_V3_METHOD,
   EIP712_V4_METHOD,
   supportedSessionMethods,
   type IncomingSessionRequest,
@@ -264,6 +265,125 @@ describe("WalletConnect request resolution", () => {
     assert.deepEqual(resolution, { outcome: "result", value: signature });
     assert.equal(eip712Calls, 1);
     assert.equal(personalCalls, 0);
+  });
+
+  test("preserves exact V3 bytes and validates native evidence before settlement", async () => {
+    const signature = `0x${"12".repeat(65)}` as `0x${string}`;
+    const v3Request: IncomingSessionRequest = {
+      ...request,
+      id: 9,
+      method: EIP712_V3_METHOD,
+      params: [signer.address, typedDataPayload],
+    };
+    const methods = supportedSessionMethods(
+      signer,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    );
+    let v3Calls = 0;
+    let v4Calls = 0;
+    const resolution = await resolveWalletConnectRequest(v3Request, {
+      nowSeconds: () => now,
+      readRuntime: () => runtime(signer, methods),
+      personalSign: async () => {
+        throw new Error("must not run");
+      },
+      eip712V4: async () => {
+        v4Calls += 1;
+        throw new Error("must not run");
+      },
+      eip712V3: async (account, review) => {
+        v3Calls += 1;
+        assert.equal(account.id, signer.id);
+        assert.equal(review.identity, `${topic}:9`);
+        assert.equal(review.version, "V3");
+        assert.equal(review.signable, false);
+        assert.equal(
+          review.typedDataHex,
+          `0x${Buffer.from(typedDataPayload, "utf8").toString("hex")}`,
+        );
+        return {
+          outcome: "signed",
+          identity: review.identity,
+          inputCommitment: keccak256(review.typedDataHex) as `0x${string}`,
+          digest: `0x${"34".repeat(32)}`,
+          signature,
+          signer: review.address,
+        };
+      },
+    });
+
+    assert.deepEqual(resolution, { outcome: "result", value: signature });
+    assert.equal(v3Calls, 1);
+    assert.equal(v4Calls, 0);
+  });
+
+  test("rejects malformed V3 params and mismatched native evidence", async () => {
+    const methods = supportedSessionMethods(
+      signer,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    );
+    const v3Request: IncomingSessionRequest = {
+      ...request,
+      method: EIP712_V3_METHOD,
+      params: [signer.address, typedDataPayload],
+    };
+    for (const params of [
+      [signer.address],
+      [typedDataPayload, signer.address],
+      [signer.address, { typedDataPayload }],
+      ["0x0000000000000000000000000000000000000001", typedDataPayload],
+    ]) {
+      let calls = 0;
+      const resolution = await resolveWalletConnectRequest(
+        { ...v3Request, params },
+        {
+          nowSeconds: () => now,
+          readRuntime: () => runtime(signer, methods),
+          personalSign: async () => {
+            throw new Error("must not run");
+          },
+          eip712V4: unexpectedEip712V4,
+          eip712V3: async () => {
+            calls += 1;
+            throw new Error("must not run");
+          },
+        },
+      );
+      assert.equal(resolution.outcome, "error");
+      assert.equal(calls, 0);
+    }
+
+    const mismatched = await resolveWalletConnectRequest(v3Request, {
+      nowSeconds: () => now,
+      readRuntime: () => runtime(signer, methods),
+      personalSign: async () => {
+        throw new Error("must not run");
+      },
+      eip712V4: unexpectedEip712V4,
+      eip712V3: async (_account, review) => ({
+        outcome: "signed",
+        identity: review.identity,
+        inputCommitment: `0x${"00".repeat(32)}`,
+        digest: `0x${"34".repeat(32)}`,
+        signature: `0x${"12".repeat(65)}`,
+        signer: review.address,
+      }),
+    });
+    assert.deepEqual(mismatched, {
+      outcome: "error",
+      code: 4100,
+      message: "Request is not authorized by this Wren session.",
+    });
   });
 
   test("rejects malformed, reversed, object, and wrong-address v4 params", async () => {

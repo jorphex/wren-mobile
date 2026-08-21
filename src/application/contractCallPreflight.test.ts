@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
+import { Interface } from "ethers";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { createSecretAccount } from "../domain/account";
+import { BASE_GAS_PRICE_ORACLE } from "../domain/contractCallPreflight";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import {
   buildContractCallPreflight,
+  buildFixedEarnContractCallPreflight,
   ContractCallPreflightAuthorityError,
 } from "./contractCallPreflight";
 
@@ -224,6 +228,27 @@ function successfulReplies(): readonly unknown[] {
   ];
 }
 
+function word(value: bigint): `0x${string}` {
+  return `0x${value.toString(16).padStart(64, "0")}`;
+}
+
+function baseReplies(
+  oracleResult: unknown = word(0x123n),
+  oracleAnchor: unknown = block(),
+): readonly unknown[] {
+  const replies = [...successfulReplies()];
+  replies.splice(11, 0, oracleResult, oracleAnchor);
+  replies[replies.length - 1] = "0x2105";
+  return replies;
+}
+
+async function selectBase(sqlite: DatabaseSync, database: SQLiteDatabase) {
+  sqlite.exec(
+    "UPDATE chains SET enabled = 1 WHERE id = 'eip155:8453'; UPDATE wallet_settings SET selected_chain_id = 'eip155:8453' WHERE singleton = 1;",
+  );
+  return (await readEvmChainRegistry(database)).selected;
+}
+
 function assertCode(error: unknown, code: string): boolean {
   assert.ok(error instanceof ContractCallPreflightAuthorityError);
   assert.equal(error.code, code);
@@ -349,6 +374,167 @@ describe("contract call preflight application composition", () => {
     assert.deepEqual(session.calls[12]?.params, ["0x20", false]);
     assert.deepEqual(session.calls[13]?.params, []);
     sqlite.close();
+  });
+
+  test("binds Base L1 fee funding to one configured-RPC anchor and exact type-2 bytes", async () => {
+    const { sqlite, database } = await fixture();
+    const base = await selectBase(sqlite, database as never);
+    const session = new FakeReadSession(baseReplies());
+    const rpc = new FakeRpc(
+      session,
+      base.id,
+      computeRpcConfigFingerprint({
+        chainId: base.id,
+        endpoints: base.rpcEndpoints,
+      }),
+    );
+    const preflight = await buildFixedEarnContractCallPreflight(
+      database as never,
+      rpc,
+      {
+        ...authority(),
+        requestIdentity: `earn:earnwf:${"1".repeat(32)}:0`,
+        approvedChainId: "eip155:8453",
+      },
+      params({ chainId: "0x2105" }),
+      { nowMs: () => 1_000 },
+    );
+
+    assert.equal(preflight.chain.id, "eip155:8453");
+    assert.deepEqual(preflight.evidence.additionalFee, {
+      kind: "op-stack-l1-fee",
+      l1Fee: 0x123n,
+      oracle: BASE_GAS_PRICE_ORACLE,
+      unsignedTransaction: preflight.unsignedTransaction.serialized,
+    });
+    assert.equal(
+      preflight.maximumCost,
+      preflight.call.value + preflight.maximumFee + 0x123n,
+    );
+    assert.deepEqual(rpc.allowedMethods, [
+      "eth_getBlockByNumber",
+      "eth_getBalance",
+      "eth_getTransactionCount",
+      "eth_getCode",
+      "eth_feeHistory",
+      "eth_estimateGas",
+      "eth_simulateV1",
+      "eth_chainId",
+      "eth_call",
+    ]);
+    const l1Call = session.calls[11];
+    assert.equal(l1Call?.method, "eth_call");
+    const l1Params = l1Call?.params as readonly [
+      Readonly<{ to: string; data: string }>,
+      Readonly<{ blockHash: string; requireCanonical: boolean }>,
+    ];
+    assert.equal(l1Params[0].to, BASE_GAS_PRICE_ORACLE);
+    assert.deepEqual(l1Params[1], {
+      blockHash: ANCHOR_HASH,
+      requireCanonical: true,
+    });
+    const oracle = new Interface([
+      "function getL1Fee(bytes transaction) view returns (uint256)",
+    ]);
+    assert.equal(
+      oracle.decodeFunctionData("getL1Fee", l1Params[0].data)[0],
+      preflight.unsignedTransaction.serialized,
+    );
+    assert.equal(session.calls[12]?.method, "eth_getBlockByNumber");
+    sqlite.close();
+  });
+
+  test("rejects generic Base and never substitutes malformed or drifting L1 fee evidence", async () => {
+    for (const [oracleResult, oracleAnchor, code] of [
+      ["0x1", block(), "rpc-failed"],
+      [word(1n), block(`0x${"c".repeat(64)}`), "anchor-changed"],
+    ] as const) {
+      const { sqlite, database } = await fixture();
+      const base = await selectBase(sqlite, database as never);
+      const rpc = new FakeRpc(
+        new FakeReadSession(baseReplies(oracleResult, oracleAnchor)),
+        base.id,
+        computeRpcConfigFingerprint({
+          chainId: base.id,
+          endpoints: base.rpcEndpoints,
+        }),
+      );
+      await assert.rejects(
+        buildFixedEarnContractCallPreflight(
+          database as never,
+          rpc,
+          {
+            ...authority(),
+            requestIdentity: `earn:earnwf:${"1".repeat(32)}:0`,
+            approvedChainId: "eip155:8453",
+          },
+          params({ chainId: "0x2105" }),
+          { nowMs: () => 1_000 },
+        ),
+        (error) => assertCode(error, code),
+      );
+      sqlite.close();
+    }
+
+    const { sqlite, database } = await fixture();
+    const base = await selectBase(sqlite, database as never);
+    const session = new FakeReadSession(successfulReplies());
+    await assert.rejects(
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(
+          session,
+          base.id,
+          computeRpcConfigFingerprint({
+            chainId: base.id,
+            endpoints: base.rpcEndpoints,
+          }),
+        ),
+        {
+          ...authority(),
+          requestIdentity: `earn:earnwf:${"1".repeat(32)}:0`,
+          approvedChainId: "eip155:8453",
+        },
+        params({ chainId: "0x2105" }),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "unsupported-fee-semantics"),
+    );
+    assert.equal(session.calls.length, 0);
+    sqlite.close();
+
+    const drifted = await fixture();
+    const driftBase = await selectBase(
+      drifted.sqlite,
+      drifted.database as never,
+    );
+    let driftRpc: FakeRpc | undefined;
+    const driftSession = new FakeReadSession(baseReplies(), (_call, index) => {
+      if (index === 11) driftRpc?.setConfigFingerprint(ANCHOR_HASH);
+    });
+    driftRpc = new FakeRpc(
+      driftSession,
+      driftBase.id,
+      computeRpcConfigFingerprint({
+        chainId: driftBase.id,
+        endpoints: driftBase.rpcEndpoints,
+      }),
+    );
+    await assert.rejects(
+      buildFixedEarnContractCallPreflight(
+        drifted.database as never,
+        driftRpc,
+        {
+          ...authority(),
+          requestIdentity: `earn:earnwf:${"1".repeat(32)}:0`,
+          approvedChainId: "eip155:8453",
+        },
+        params({ chainId: "0x2105" }),
+        { nowMs: () => 1_000 },
+      ),
+      (error) => assertCode(error, "network-changed"),
+    );
+    drifted.sqlite.close();
   });
 
   test("rejects capabilities, multiple calls, and non-admitted signers before RPC", async () => {

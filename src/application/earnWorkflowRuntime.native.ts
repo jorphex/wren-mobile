@@ -1,5 +1,6 @@
 import { getRandomBytesAsync } from "expo-crypto";
 import type { SQLiteDatabase } from "expo-sqlite";
+import { AppState } from "react-native";
 
 import { nativeVault } from "../adapters/nativeVault/vault";
 import { createRawTransactionSubmissionAdapter } from "../adapters/rpc/rawTransactionSubmission";
@@ -8,9 +9,11 @@ import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { readAccountRegistry } from "../adapters/sqlite/accountRegistry";
 import { readTransactionOperation } from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig } from "../domain/chain";
-import type {
-  EarnWorkflowProfile,
-  EarnWorkflowRequest,
+import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
+import {
+  isEarnWorkflowChainId,
+  type EarnWorkflowProfile,
+  type EarnWorkflowRequest,
 } from "../domain/earnWorkflow";
 import { deriveEarnWorkflowStep } from "../domain/earnWorkflow";
 import {
@@ -50,6 +53,7 @@ export async function executeQualificationEarnWorkflowStep(
     readonly stepIndex: number;
     readonly request: EarnWorkflowRequest;
     readonly profile: EarnWorkflowProfile | "auto";
+    readonly metadata?: EarnCatalogMetadataEvidence;
     readonly lockedExitParentWorkflowId?: string;
   }>,
   options: Readonly<{
@@ -57,36 +61,62 @@ export async function executeQualificationEarnWorkflowStep(
     readonly nowMs?: () => number;
   }> = {},
 ): Promise<EarnWorkflowExecutionResult> {
-  const status = await nativeVault.getStatus();
-  if (
-    status.qualificationBuild !== true ||
-    status.canExecuteEarnWorkflow !== true
-  ) {
-    throw new EarnWorkflowExecutionError("unavailable");
-  }
-  const chain = (await readEvmChainRegistry(database)).selected;
-  if (chain.id !== "eip155:1" || !chain.enabled)
-    throw new EarnWorkflowExecutionError("unavailable");
-  const rpc = new RpcRouter({
-    chainId: chain.id,
-    endpoints: chain.rpcEndpoints,
+  const lifecycle = new AbortController();
+  const abortLifecycle = () => lifecycle.abort();
+  options.signal?.addEventListener("abort", abortLifecycle, { once: true });
+  const appStateSubscription = AppState.addEventListener("change", (state) => {
+    if (state !== "active") abortLifecycle();
   });
-  const cancel = () => {
-    try {
-      rpc.cancelPending();
-    } catch {
-      // Cancellation only withdraws in-flight work; it cannot alter durable state.
-    }
-  };
-  options.signal?.addEventListener("abort", cancel, { once: true });
+  let cancelRuntimeWork: (() => void) | undefined;
+  if (options.signal?.aborted || AppState.currentState !== "active") {
+    abortLifecycle();
+  }
   try {
+    if (lifecycle.signal.aborted)
+      throw new EarnWorkflowExecutionError("unavailable");
+    const status = await nativeVault.getStatus();
+    if (
+      status.qualificationBuild !== true ||
+      status.canExecuteEarnWorkflow !== true
+    ) {
+      throw new EarnWorkflowExecutionError("unavailable");
+    }
+    const chain = (await readEvmChainRegistry(database)).selected;
+    if (!isEarnWorkflowChainId(chain.id) || !chain.enabled)
+      throw new EarnWorkflowExecutionError("unavailable");
+    const account = (await readAccountRegistry(database)).selected;
+    if (!account || account.type === "watch")
+      throw new EarnWorkflowExecutionError("unavailable");
+    const action = deriveEarnWorkflowStep(
+      input.request,
+      account.address,
+      "action",
+    );
+    if (action.chainId !== chain.id)
+      throw new EarnWorkflowExecutionError("unavailable");
+    const rpc = new RpcRouter({
+      chainId: chain.id,
+      endpoints: chain.rpcEndpoints,
+    });
+    let activeNativeOperationId: `txop:${string}` | null = null;
+    let cancellationRequestedFor: `txop:${string}` | null = null;
+    const cancel = () => {
+      try {
+        rpc.cancelPending();
+      } catch {
+        // Cancellation only withdraws in-flight work; it cannot alter durable state.
+      }
+      const operationId = activeNativeOperationId;
+      if (operationId === null || cancellationRequestedFor === operationId)
+        return;
+      cancellationRequestedFor = operationId;
+      void nativeVault.cancelEarnWorkflow(operationId).catch(() => undefined);
+    };
+    cancelRuntimeWork = cancel;
+    lifecycle.signal.addEventListener("abort", cancel, { once: true });
+    if (lifecycle.signal.aborted) cancel();
     let profile: EarnWorkflowProfile;
     if (input.profile === "auto") {
-      const action = deriveEarnWorkflowStep(
-        input.request,
-        (await readAccountRegistry(database)).selected?.address ?? "",
-        "action",
-      );
       if (!action.approval) {
         profile = "action";
       } else {
@@ -96,6 +126,12 @@ export async function executeQualificationEarnWorkflowStep(
             rpc,
             input.request,
             "approval-reset",
+            options.nowMs,
+            undefined,
+            {
+              signal: lifecycle.signal,
+              ...(input.metadata ? { metadata: input.metadata } : {}),
+            },
           );
           profile = "approval-reset";
         } catch (error) {
@@ -116,8 +152,25 @@ export async function executeQualificationEarnWorkflowStep(
       { ...input, profile },
       {
         randomBytes: getRandomBytesAsync,
-        signingFlow: nativeVault,
-        ...(options.signal ? { signal: options.signal } : {}),
+        signingFlow: {
+          async earnWorkflow(request) {
+            const operationId = request.contractCall.operationId;
+            if (activeNativeOperationId !== null)
+              throw new EarnWorkflowExecutionError("unavailable");
+            activeNativeOperationId = operationId;
+            try {
+              return await nativeVault.earnWorkflow(request);
+            } finally {
+              if (activeNativeOperationId === operationId) {
+                activeNativeOperationId = null;
+              }
+            }
+          },
+          cancelEarnWorkflow(operationId) {
+            return nativeVault.cancelEarnWorkflow(operationId);
+          },
+        },
+        signal: lifecycle.signal,
         ...(options.nowMs ? { nowMs: options.nowMs } : {}),
         cancelNativeReview: cancel,
         async submit(operationId, signal) {
@@ -153,7 +206,11 @@ export async function executeQualificationEarnWorkflowStep(
     }
     return result;
   } finally {
-    options.signal?.removeEventListener("abort", cancel);
-    cancel();
+    appStateSubscription.remove();
+    options.signal?.removeEventListener("abort", abortLifecycle);
+    if (cancelRuntimeWork) {
+      lifecycle.signal.removeEventListener("abort", cancelRuntimeWork);
+      cancelRuntimeWork();
+    }
   }
 }

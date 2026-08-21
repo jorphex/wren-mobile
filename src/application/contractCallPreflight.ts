@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { Interface, Transaction } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
@@ -6,6 +7,7 @@ import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegi
 import type { SecretAccount } from "../domain/account";
 import type { EvmChainConfig } from "../domain/chain";
 import {
+  BASE_GAS_PRICE_ORACLE,
   CONTRACT_CALL_PREFLIGHT_VALIDATION,
   ContractCallPreflightError,
   createContractCallPreflight,
@@ -13,6 +15,10 @@ import {
   type ContractCallPreflight,
   type ContractCallSimulationProof,
 } from "../domain/contractCallPreflight";
+import {
+  revalidateEip1559FeeEditPreparation,
+  type Eip1559FeeEditPreparation,
+} from "../domain/eip1559FeeEdit";
 import {
   deriveEip1559FeeInput,
   parseCanonicalEthereumQuantity,
@@ -33,6 +39,21 @@ const PREFLIGHT_RPC_METHODS = Object.freeze([
   "eth_estimateGas",
   "eth_simulateV1",
   "eth_chainId",
+]);
+const FIXED_EARN_PREFLIGHT_RPC_METHODS = Object.freeze([
+  ...PREFLIGHT_RPC_METHODS,
+  "eth_call",
+]);
+const FIXED_EARN_CHAIN_IDS = new Set([
+  "eip155:1",
+  "eip155:8453",
+  "eip155:747474",
+]);
+const MAX_CONTRACT_CALL_GAS_LIMIT = 12_500_000n;
+const BASE_L1_FEE_RESULT = /^0x[0-9a-f]{64}$/;
+const FIXED_EARN_REQUEST_IDENTITY = /^earn:earnwf:[0-9a-f]{32}:[0-9]+$/;
+const BASE_L1_FEE_ORACLE_INTERFACE = new Interface([
+  "function getL1Fee(bytes transaction) view returns (uint256)",
 ]);
 const OPTIONS_KEYS = new Set(["signal", "nowMs"]);
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -397,8 +418,12 @@ function configFingerprint(chain: EvmChainConfig): string {
   });
 }
 
-function assertSupportedChain(chain: EvmChainConfig): void {
-  if (chain.id !== "eip155:1" && chain.id !== "eip155:11155111") {
+function assertSupportedChain(chain: EvmChainConfig, fixedEarn = false): void {
+  if (
+    chain.id !== "eip155:1" &&
+    chain.id !== "eip155:11155111" &&
+    (!fixedEarn || !FIXED_EARN_CHAIN_IDS.has(chain.id))
+  ) {
     fail("unsupported-fee-semantics");
   }
 }
@@ -423,6 +448,7 @@ async function readAuthority(
   intent: WalletCallIntent,
   expected: AuthoritySnapshot | undefined,
   signal: AbortSignal | undefined,
+  fixedEarn = false,
 ): Promise<AuthoritySnapshot> {
   let snapshot: AuthoritySnapshot | undefined;
   await database.withExclusiveTransactionAsync(async (transaction) => {
@@ -441,7 +467,7 @@ async function readAuthority(
   });
   assertNotCancelled(signal);
   if (!snapshot) fail("invalid-request");
-  assertSupportedChain(snapshot.chain);
+  assertSupportedChain(snapshot.chain, fixedEarn);
   assertRpcProvenance(rpc, snapshot.chain);
   if (expected) {
     if (!sameSigner(expected.signer, snapshot.signer))
@@ -507,17 +533,125 @@ function finalize(input: unknown): ContractCallPreflight {
   }
 }
 
+type FixedEarnAdditionalFee =
+  | Readonly<{
+      semantics: "none";
+      evidence: Readonly<{ kind: "none"; l1Fee: "0x0" }>;
+    }>
+  | Readonly<{
+      semantics: "op-stack-l1-fee";
+      evidence: Readonly<{
+        kind: "op-stack-l1-fee";
+        l1Fee: `0x${string}`;
+        oracle: typeof BASE_GAS_PRICE_ORACLE;
+        unsignedTransaction: `0x02${string}`;
+      }>;
+    }>;
+
+function exactFixedEarnUnsignedTransaction(
+  authority: AuthoritySnapshot,
+  intent: WalletCallIntent,
+  anchor: AnchoredBlock,
+  anchoredNonce: string,
+  gasEstimate: string,
+  fee: ReturnType<typeof deriveEip1559FeeInput>,
+): `0x02${string}` {
+  const call = intent.calls[0];
+  if (!call) fail("rpc-failed");
+  const estimated = BigInt(gasEstimate);
+  const cap =
+    BigInt(anchor.gasLimit) < MAX_CONTRACT_CALL_GAS_LIMIT
+      ? BigInt(anchor.gasLimit)
+      : MAX_CONTRACT_CALL_GAS_LIMIT;
+  const multiplied = (estimated * 3n + 1n) / 2n;
+  const gasLimit = multiplied > cap ? cap : multiplied;
+  try {
+    const unsigned = Transaction.from({
+      type: 2,
+      chainId: BigInt(authority.chain.id.slice("eip155:".length)),
+      nonce: Number(BigInt(anchoredNonce)),
+      to: call.to,
+      value: BigInt(call.value),
+      gasLimit,
+      maxFeePerGas: BigInt(fee.maxFeePerGas),
+      maxPriorityFeePerGas: BigInt(fee.maxPriorityFeePerGas),
+      data: call.data,
+      accessList: [],
+    }).unsignedSerialized;
+    if (!/^0x02[0-9a-f]+$/.test(unsigned)) throw new Error("unsigned");
+    return unsigned as `0x02${string}`;
+  } catch {
+    fail("rpc-failed");
+  }
+}
+
+async function fixedEarnAdditionalFee(
+  session: RpcReadSession,
+  authority: AuthoritySnapshot,
+  intent: WalletCallIntent,
+  anchor: AnchoredBlock,
+  anchoredNonce: string,
+  gasEstimate: string,
+  fee: ReturnType<typeof deriveEip1559FeeInput>,
+  signal: AbortSignal | undefined,
+): Promise<FixedEarnAdditionalFee> {
+  if (authority.chain.id !== "eip155:8453") {
+    return Object.freeze({
+      semantics: "none" as const,
+      evidence: Object.freeze({ kind: "none" as const, l1Fee: "0x0" as const }),
+    });
+  }
+  const unsignedTransaction = exactFixedEarnUnsignedTransaction(
+    authority,
+    intent,
+    anchor,
+    anchoredNonce,
+    gasEstimate,
+    fee,
+  );
+  const data = BASE_L1_FEE_ORACLE_INTERFACE.encodeFunctionData("getL1Fee", [
+    unsignedTransaction,
+  ]);
+  const result = await request(
+    session,
+    "eth_call",
+    [
+      Object.freeze({ to: BASE_GAS_PRICE_ORACLE, data }),
+      Object.freeze({
+        blockHash: anchor.hash,
+        requireCanonical: true as const,
+      }),
+    ],
+    signal,
+  );
+  if (typeof result !== "string" || !BASE_L1_FEE_RESULT.test(result)) {
+    fail("rpc-failed");
+  }
+  await requireAnchor(session, anchor, signal);
+  return Object.freeze({
+    semantics: "op-stack-l1-fee" as const,
+    evidence: Object.freeze({
+      kind: "op-stack-l1-fee" as const,
+      l1Fee: `0x${BigInt(result).toString(16)}` as `0x${string}`,
+      oracle: BASE_GAS_PRICE_ORACLE,
+      unsignedTransaction,
+    }),
+  });
+}
+
 /**
  * Builds one short-lived, nonconfirmable contract-call preflight. It owns no
  * native signing, persistence, submission, WalletConnect transport, or UI
  * authority and remains deliberately uninstantiated by production code.
  */
-export async function buildContractCallPreflight(
+async function buildContractCallPreflightForRail(
   database: SQLiteDatabase,
   rpc: RpcPort,
   authorityCandidate: unknown,
   paramsCandidate: unknown,
   optionsCandidate: ContractCallPreflightOptions = {},
+  fixedEarn = false,
+  feeEditCandidate?: unknown,
 ): Promise<ContractCallPreflight> {
   const options = captureOptions(optionsCandidate);
   const signal = options.signal;
@@ -537,6 +671,9 @@ export async function buildContractCallPreflight(
     ) {
       fail("invalid-request");
     }
+    if (fixedEarn && !FIXED_EARN_REQUEST_IDENTITY.test(intent.identity)) {
+      fail("invalid-request");
+    }
   } catch (error) {
     if (isIssuedError(error)) throw error;
     if (error instanceof WalletCallIntentError && error.code === "expired") {
@@ -553,6 +690,15 @@ export async function buildContractCallPreflight(
   assertNotCancelled(signal);
   const intentExpiresAtMs = intent.expiresAt * 1_000;
   if (initialNowMs >= intentExpiresAtMs) fail("expired");
+  let feeEdit: Eip1559FeeEditPreparation | undefined;
+  if (feeEditCandidate !== undefined) {
+    try {
+      feeEdit = revalidateEip1559FeeEditPreparation(feeEditCandidate);
+    } catch {
+      fail("invalid-request");
+    }
+    if (initialNowMs >= feeEdit.expiresAtMs) fail("expired");
+  }
 
   let session: RpcReadSession | undefined;
   let acquiringSession = false;
@@ -573,10 +719,13 @@ export async function buildContractCallPreflight(
       intent,
       undefined,
       signal,
+      fixedEarn,
     );
     acquiringSession = true;
     try {
-      session = await rpc.openReadSession(PREFLIGHT_RPC_METHODS);
+      session = await rpc.openReadSession(
+        fixedEarn ? FIXED_EARN_PREFLIGHT_RPC_METHODS : PREFLIGHT_RPC_METHODS,
+      );
     } finally {
       acquiringSession = false;
     }
@@ -651,6 +800,13 @@ export async function buildContractCallPreflight(
       anchor.number,
       anchor.baseFeePerGas,
     );
+    const executionFee = feeEdit
+      ? {
+          ...fee,
+          maxFeePerGas: `0x${feeEdit.fees.maxFeePerGas.toString(16)}`,
+          maxPriorityFeePerGas: `0x${feeEdit.fees.maxPriorityFeePerGas.toString(16)}`,
+        }
+      : fee;
     const transaction = Object.freeze({
       from: initialAuthority.signer.address,
       to: intent.calls[0].to,
@@ -658,8 +814,8 @@ export async function buildContractCallPreflight(
       nonce: anchoredNonce,
       input: intent.calls[0].data,
       type: "0x2",
-      maxFeePerGas: fee.maxFeePerGas,
-      maxPriorityFeePerGas: fee.maxPriorityFeePerGas,
+      maxFeePerGas: executionFee.maxFeePerGas,
+      maxPriorityFeePerGas: executionFee.maxPriorityFeePerGas,
       accessList: Object.freeze([]),
     });
     const gasEstimate = canonicalQuantity(
@@ -678,6 +834,7 @@ export async function buildContractCallPreflight(
       intent,
       initialAuthority,
       signal,
+      fixedEarn,
     );
     const observedAtMs = readLiveTime(
       options.nowMs,
@@ -688,7 +845,21 @@ export async function buildContractCallPreflight(
     const expiresAtMs = Math.min(
       intentExpiresAtMs,
       observedAtMs + PREFLIGHT_LIFETIME_MS,
+      feeEdit?.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
     );
+    if (expiresAtMs <= observedAtMs) fail("expired");
+    const additionalFee = fixedEarn
+      ? await fixedEarnAdditionalFee(
+          session,
+          preparationAuthority,
+          intent,
+          anchor,
+          anchoredNonce,
+          gasEstimate,
+          executionFee,
+          signal,
+        )
+      : null;
     const prepared = prepare({
       intent: {
         identity: intent.identity,
@@ -724,7 +895,8 @@ export async function buildContractCallPreflight(
         data: intent.calls[0].data,
       },
       configFingerprint: configFingerprint(preparationAuthority.chain),
-      additionalFeeSemantics: "none",
+      additionalFeeSemantics: additionalFee?.semantics ?? "none",
+      ...(additionalFee ? { additionalFee: additionalFee.evidence } : {}),
       anchoredBlock: {
         number: anchor.number,
         hash: anchor.hash,
@@ -734,7 +906,8 @@ export async function buildContractCallPreflight(
       nonces: { anchored: anchoredNonce, pending: pendingNonce },
       code: { sender: senderCode, target: targetCode },
       gasEstimate,
-      fee,
+      fee: executionFee,
+      ...(feeEdit ? { feePolicy: "user-override" as const, feeEdit } : {}),
       observedAtMs,
       expiresAtMs,
     });
@@ -762,10 +935,17 @@ export async function buildContractCallPreflight(
     const evaluatedAtMs = readLiveTime(
       options.nowMs,
       observedAtMs,
-      intentExpiresAtMs,
+      expiresAtMs,
     );
     assertNotCancelled(signal);
-    await readAuthority(database, rpc, intent, initialAuthority, signal);
+    await readAuthority(
+      database,
+      rpc,
+      intent,
+      initialAuthority,
+      signal,
+      fixedEarn,
+    );
     const result = finalize({
       prepared,
       simulation,
@@ -783,6 +963,68 @@ export async function buildContractCallPreflight(
     }
     safeClose(session);
   }
+}
+
+/** Generic contract calls remain Mainnet/Sepolia-only. */
+export function buildContractCallPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  authorityCandidate: unknown,
+  paramsCandidate: unknown,
+  optionsCandidate: ContractCallPreflightOptions = {},
+): Promise<ContractCallPreflight> {
+  return buildContractCallPreflightForRail(
+    database,
+    rpc,
+    authorityCandidate,
+    paramsCandidate,
+    optionsCandidate,
+  );
+}
+
+/**
+ * Rebuilds a generic contract call with one already-prepared user fee pair.
+ * The source-row revision fence belongs to the execution boundary; this
+ * builder owns only fresh configured-RPC evidence and the exact new review.
+ */
+export function buildContractCallFeeEditPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  authorityCandidate: unknown,
+  paramsCandidate: unknown,
+  feeEditCandidate: unknown,
+  optionsCandidate: ContractCallPreflightOptions = {},
+): Promise<ContractCallPreflight> {
+  return buildContractCallPreflightForRail(
+    database,
+    rpc,
+    authorityCandidate,
+    paramsCandidate,
+    optionsCandidate,
+    false,
+    feeEditCandidate,
+  );
+}
+
+/**
+ * Fixed Earn calls are admitted on the exact catalog route only. This is not
+ * exported through a dapp-capable generic execution path.
+ */
+export function buildFixedEarnContractCallPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  authorityCandidate: unknown,
+  paramsCandidate: unknown,
+  optionsCandidate: ContractCallPreflightOptions = {},
+): Promise<ContractCallPreflight> {
+  return buildContractCallPreflightForRail(
+    database,
+    rpc,
+    authorityCandidate,
+    paramsCandidate,
+    optionsCandidate,
+    true,
+  );
 }
 
 async function requireAnchor(

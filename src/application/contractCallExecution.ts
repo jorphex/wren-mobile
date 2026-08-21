@@ -2,10 +2,12 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import {
   beginTransactionReview,
+  consumeTransactionReviewForFeeEdit,
   CONTRACT_CALL_TRANSACTION_PROFILE,
   interruptTransactionReview,
   readTransactionOperation,
   recordSignedTransaction,
+  type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import {
   createContractCallSigningRequest,
@@ -13,9 +15,16 @@ import {
   type ContractCallSigningAuthorization,
   type ContractCallSigningRequest,
 } from "../domain/contractCallExecution";
+import {
+  revalidateEip1559FeeEditPreparation,
+  type Eip1559FeeEditPreparation,
+} from "../domain/eip1559FeeEdit";
 import type { RpcPort } from "../ports/rpc";
 import type { ContractCallSigningFlowPort } from "../ports/vault";
-import { buildContractCallPreflight } from "./contractCallPreflight";
+import {
+  buildContractCallFeeEditPreflight,
+  buildContractCallPreflight,
+} from "./contractCallPreflight";
 
 const OPERATION_RANDOM_BYTES = 16;
 const SIGNED_RESULT_KEYS = Object.freeze([
@@ -33,13 +42,16 @@ const SIGNED_RESULT_KEYS = Object.freeze([
 ]);
 const TERMINAL_RESULT_KEYS = Object.freeze(["outcome", "identity"]);
 const activeOperationIds = new Set<string>();
+const EXECUTION_TIMEOUT_MS = 30_000;
 
 export type ContractCallExecutionAuthorityErrorCode =
   | "secure-random-unavailable"
   | "invalid-clock"
   | "invalid-native-result"
   | "operation-collision"
-  | "invalid-options";
+  | "invalid-options"
+  | "fee-edit-invalid"
+  | "unavailable";
 
 export class ContractCallExecutionAuthorityError extends Error {
   constructor(readonly code: ContractCallExecutionAuthorityErrorCode) {
@@ -52,11 +64,18 @@ export interface ContractCallExecutionOptions {
   /** Must return bytes from a platform cryptographically secure generator. */
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
   readonly nowMs?: () => number;
+  /** A transport-owned live-authority fence immediately before native signing. */
+  readonly beforeNativeSigning?: () => Promise<void>;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
 }
 
 interface CanonicalOptions {
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
   readonly nowMs: () => number;
+  readonly beforeNativeSigning?: () => Promise<void>;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs: number;
 }
 
 function captureOptions(candidate: unknown): CanonicalOptions {
@@ -73,10 +92,15 @@ function captureOptions(candidate: unknown): CanonicalOptions {
     if (
       (prototype !== Object.prototype && prototype !== null) ||
       keys.length < 1 ||
-      keys.length > 2 ||
+      keys.length > 5 ||
       keys.some(
         (key) =>
-          typeof key !== "string" || (key !== "randomBytes" && key !== "nowMs"),
+          typeof key !== "string" ||
+          (key !== "randomBytes" &&
+            key !== "nowMs" &&
+            key !== "beforeNativeSigning" &&
+            key !== "signal" &&
+            key !== "timeoutMs"),
       )
     ) {
       throw new Error("invalid options");
@@ -86,6 +110,18 @@ function captureOptions(candidate: unknown): CanonicalOptions {
       "randomBytes",
     );
     const nowDescriptor = Object.getOwnPropertyDescriptor(candidate, "nowMs");
+    const beforeNativeSigningDescriptor = Object.getOwnPropertyDescriptor(
+      candidate,
+      "beforeNativeSigning",
+    );
+    const signalDescriptor = Object.getOwnPropertyDescriptor(
+      candidate,
+      "signal",
+    );
+    const timeoutDescriptor = Object.getOwnPropertyDescriptor(
+      candidate,
+      "timeoutMs",
+    );
     if (
       !randomDescriptor?.enumerable ||
       !("value" in randomDescriptor) ||
@@ -93,16 +129,97 @@ function captureOptions(candidate: unknown): CanonicalOptions {
       (nowDescriptor !== undefined &&
         (!nowDescriptor.enumerable ||
           !("value" in nowDescriptor) ||
-          typeof nowDescriptor.value !== "function"))
+          typeof nowDescriptor.value !== "function")) ||
+      (beforeNativeSigningDescriptor !== undefined &&
+        (!beforeNativeSigningDescriptor.enumerable ||
+          !("value" in beforeNativeSigningDescriptor) ||
+          typeof beforeNativeSigningDescriptor.value !== "function")) ||
+      (signalDescriptor !== undefined &&
+        (!signalDescriptor.enumerable ||
+          !("value" in signalDescriptor) ||
+          !(signalDescriptor.value instanceof AbortSignal))) ||
+      (timeoutDescriptor !== undefined &&
+        (!timeoutDescriptor.enumerable ||
+          !("value" in timeoutDescriptor) ||
+          !Number.isSafeInteger(timeoutDescriptor.value) ||
+          (timeoutDescriptor.value as number) <= 0 ||
+          (timeoutDescriptor.value as number) > EXECUTION_TIMEOUT_MS))
     ) {
       throw new Error("invalid options");
     }
     return Object.freeze({
       randomBytes: randomDescriptor.value as CanonicalOptions["randomBytes"],
       nowMs: (nowDescriptor?.value ?? Date.now) as () => number,
+      ...(beforeNativeSigningDescriptor !== undefined && {
+        beforeNativeSigning:
+          beforeNativeSigningDescriptor.value as () => Promise<void>,
+      }),
+      ...(signalDescriptor !== undefined && {
+        signal: signalDescriptor.value as AbortSignal,
+      }),
+      timeoutMs:
+        timeoutDescriptor !== undefined
+          ? (timeoutDescriptor.value as number)
+          : EXECUTION_TIMEOUT_MS,
     });
   } catch {
     throw new ContractCallExecutionAuthorityError("invalid-options");
+  }
+}
+
+function assertExecutionActive(signal: AbortSignal): void {
+  if (signal.aborted)
+    throw new ContractCallExecutionAuthorityError("unavailable");
+}
+
+function executionLifecycle(options: CanonicalOptions): Readonly<{
+  signal: AbortSignal;
+  dispose: () => void;
+}> {
+  const deadline = new AbortController();
+  const relay = () => deadline.abort();
+  options.signal?.addEventListener("abort", relay, { once: true });
+  if (options.signal?.aborted) deadline.abort();
+  const timer = setTimeout(() => deadline.abort(), options.timeoutMs);
+  return Object.freeze({
+    signal: deadline.signal,
+    dispose: () => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", relay);
+    },
+  });
+}
+
+function bindRpcCancellation(rpc: RpcPort, signal: AbortSignal): () => void {
+  const cancel = () => {
+    try {
+      rpc.cancelPending();
+    } catch {
+      /* The abort fence remains authoritative. */
+    }
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) cancel();
+  return () => signal.removeEventListener("abort", cancel);
+}
+
+async function awaitNativeResult<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  assertExecutionActive(signal);
+  let rejectAbort: ((reason: unknown) => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject;
+  });
+  const cancel = () =>
+    rejectAbort?.(new ContractCallExecutionAuthorityError("unavailable"));
+  signal.addEventListener("abort", cancel, { once: true });
+  void work.catch(() => undefined);
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
   }
 }
 
@@ -273,6 +390,56 @@ async function interruptAndRethrow(
   throw error;
 }
 
+function sameFeeEditSource(
+  preparation: Eip1559FeeEditPreparation,
+  source: Awaited<ReturnType<typeof readTransactionOperation>>,
+): source is NonNullable<Awaited<ReturnType<typeof readTransactionOperation>>> {
+  return (
+    source !== null &&
+    source.state === "reviewing" &&
+    source.operationId === preparation.source.operationId &&
+    source.profile === preparation.source.profile &&
+    source.chainId === preparation.source.chainId &&
+    source.configFingerprint === preparation.source.configFingerprint &&
+    source.preflightFingerprint === preparation.source.preflightFingerprint &&
+    source.signerId === preparation.source.signerId &&
+    source.signerAddress === preparation.source.signerAddress &&
+    source.unsignedTransaction === preparation.source.unsignedTransaction &&
+    source.createdAt === preparation.source.createdAt &&
+    source.updatedAt === preparation.source.updatedAt
+  );
+}
+
+async function currentFeeEditSource(
+  database: SQLiteDatabase,
+  candidate: unknown,
+  nowMs: () => number,
+): Promise<
+  Readonly<{
+    preparation: Eip1559FeeEditPreparation;
+    source: NonNullable<Awaited<ReturnType<typeof readTransactionOperation>>>;
+  }>
+> {
+  let preparation: Eip1559FeeEditPreparation;
+  try {
+    preparation = revalidateEip1559FeeEditPreparation(candidate);
+    if (nowMs() >= preparation.expiresAtMs) throw new Error("expired");
+  } catch {
+    throw new ContractCallExecutionAuthorityError("fee-edit-invalid");
+  }
+  const source = await readTransactionOperation(
+    database,
+    preparation.source.operationId,
+  );
+  if (
+    preparation.source.profile !== CONTRACT_CALL_TRANSACTION_PROFILE ||
+    !sameFeeEditSource(preparation, source)
+  ) {
+    throw new ContractCallExecutionAuthorityError("fee-edit-invalid");
+  }
+  return Object.freeze({ preparation, source });
+}
+
 /**
  * Rebuilds, reviews, and durably records one single contract call without
  * granting submission authority. The native and WalletConnect gates remain
@@ -287,21 +454,119 @@ export async function executeContractCall(
   optionsCandidate: ContractCallExecutionOptions,
 ): Promise<ContractCallSigningAuthorization> {
   const options = captureOptions(optionsCandidate);
-  const preflight = await buildContractCallPreflight(
-    database,
-    rpc,
-    authorityCandidate,
-    paramsCandidate,
-    { nowMs: options.nowMs },
-  );
-  const operationId = await createOperationId(options.randomBytes);
-  if (activeOperationIds.has(operationId)) {
-    throw new ContractCallExecutionAuthorityError("operation-collision");
-  }
-  activeOperationIds.add(operationId);
+  const lifecycle = executionLifecycle(options);
+  const unbindRpc = bindRpcCancellation(rpc, lifecycle.signal);
+  let operationId: `txop:${string}` | null = null;
   try {
-    if (await readTransactionOperation(database, operationId)) {
+    assertExecutionActive(lifecycle.signal);
+    const preflight = await buildContractCallPreflight(
+      database,
+      rpc,
+      authorityCandidate,
+      paramsCandidate,
+      { nowMs: options.nowMs },
+    );
+    assertExecutionActive(lifecycle.signal);
+    operationId = await createOperationId(options.randomBytes);
+    if (
+      activeOperationIds.has(operationId) ||
+      (await readTransactionOperation(database, operationId))
+    ) {
       throw new ContractCallExecutionAuthorityError("operation-collision");
+    }
+    activeOperationIds.add(operationId);
+    return await executeClaimedContractCall(
+      database,
+      signingFlow,
+      preflight,
+      operationId,
+      options.nowMs,
+      options.beforeNativeSigning,
+      undefined,
+      lifecycle.signal,
+    );
+  } finally {
+    if (operationId !== null) activeOperationIds.delete(operationId);
+    unbindRpc();
+    lifecycle.dispose();
+  }
+}
+
+/**
+ * Admitted-only fee-edit seam. It atomically retires one reviewing source and
+ * records a distinct review that must pass the same bounded AbortSignal/deadline,
+ * fresh configured-RPC authority, nonce, code, simulation, and funding checks.
+ */
+export async function executeAdmittedContractCallFeeEdit(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  signingFlow: ContractCallSigningFlowPort,
+  authorityCandidate: unknown,
+  paramsCandidate: unknown,
+  feeEditCandidate: unknown,
+  optionsCandidate: ContractCallExecutionOptions,
+): Promise<ContractCallSigningAuthorization> {
+  const options = captureOptions(optionsCandidate);
+  const lifecycle = executionLifecycle(options);
+  const unbindRpc = bindRpcCancellation(rpc, lifecycle.signal);
+  let operationId: `txop:${string}` | null = null;
+  try {
+    assertExecutionActive(lifecycle.signal);
+    const source = await currentFeeEditSource(
+      database,
+      feeEditCandidate,
+      options.nowMs,
+    );
+    const preflight = await buildContractCallFeeEditPreflight(
+      database,
+      rpc,
+      authorityCandidate,
+      paramsCandidate,
+      source.preparation,
+      { nowMs: options.nowMs },
+    );
+    assertExecutionActive(lifecycle.signal);
+    if (
+      preflight.evidence.feeEdit?.fingerprint !==
+        source.preparation.fingerprint ||
+      options.nowMs() >= source.preparation.expiresAtMs
+    )
+      throw new ContractCallExecutionAuthorityError("fee-edit-invalid");
+    operationId = await createOperationId(options.randomBytes);
+    if (
+      activeOperationIds.has(operationId) ||
+      (await readTransactionOperation(database, operationId))
+    ) {
+      throw new ContractCallExecutionAuthorityError("operation-collision");
+    }
+    activeOperationIds.add(operationId);
+    const createdAt = preflight.evidence.evaluatedAtMs;
+    const request = createContractCallSigningRequest(
+      preflight,
+      operationId,
+      createdAt,
+    );
+    let admittedReview: TransactionOperation;
+    try {
+      const consumed = await consumeTransactionReviewForFeeEdit(database, {
+        source: source.source,
+        sourceUpdatedAt: Math.max(options.nowMs(), source.source.updatedAt + 1),
+        successor: {
+          operationId,
+          profile: CONTRACT_CALL_TRANSACTION_PROFILE,
+          chainId: request.chain.id,
+          configFingerprint: request.configFingerprint,
+          preflightFingerprint: request.preflightFingerprint,
+          signerId: request.signer.id,
+          signerAddress: request.signer.address,
+          unsignedTransaction: request.transaction.unsignedSerialized,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      });
+      admittedReview = consumed.successor;
+    } catch {
+      throw new ContractCallExecutionAuthorityError("fee-edit-invalid");
     }
     return await executeClaimedContractCall(
       database,
@@ -309,9 +574,14 @@ export async function executeContractCall(
       preflight,
       operationId,
       options.nowMs,
+      options.beforeNativeSigning,
+      admittedReview,
+      lifecycle.signal,
     );
   } finally {
-    activeOperationIds.delete(operationId);
+    if (operationId !== null) activeOperationIds.delete(operationId);
+    unbindRpc();
+    lifecycle.dispose();
   }
 }
 
@@ -321,6 +591,9 @@ async function executeClaimedContractCall(
   preflight: Awaited<ReturnType<typeof buildContractCallPreflight>>,
   operationId: `txop:${string}`,
   nowMs: () => number,
+  beforeNativeSigning: (() => Promise<void>) | undefined,
+  admittedReview?: TransactionOperation,
+  signal?: AbortSignal,
 ): Promise<ContractCallSigningAuthorization> {
   const createdAt = preflight.evidence.evaluatedAtMs;
   if (!Number.isSafeInteger(createdAt) || createdAt <= 0) {
@@ -331,22 +604,54 @@ async function executeClaimedContractCall(
     operationId,
     createdAt,
   );
-  const reviewing = await beginTransactionReview(database, {
-    operationId,
-    profile: CONTRACT_CALL_TRANSACTION_PROFILE,
-    chainId: request.chain.id,
-    configFingerprint: request.configFingerprint,
-    preflightFingerprint: request.preflightFingerprint,
-    signerId: request.signer.id,
-    signerAddress: request.signer.address,
-    unsignedTransaction: request.transaction.unsignedSerialized,
-    createdAt,
-    updatedAt: createdAt,
-  });
+  const reviewing = admittedReview
+    ? admittedReview
+    : await beginTransactionReview(database, {
+        operationId,
+        profile: CONTRACT_CALL_TRANSACTION_PROFILE,
+        chainId: request.chain.id,
+        configFingerprint: request.configFingerprint,
+        preflightFingerprint: request.preflightFingerprint,
+        signerId: request.signer.id,
+        signerAddress: request.signer.address,
+        unsignedTransaction: request.transaction.unsignedSerialized,
+        createdAt,
+        updatedAt: createdAt,
+      });
+  if (
+    reviewing.state !== "reviewing" ||
+    reviewing.operationId !== operationId ||
+    reviewing.profile !== CONTRACT_CALL_TRANSACTION_PROFILE ||
+    reviewing.chainId !== request.chain.id ||
+    reviewing.configFingerprint !== request.configFingerprint ||
+    reviewing.preflightFingerprint !== request.preflightFingerprint ||
+    reviewing.signerId !== request.signer.id ||
+    reviewing.signerAddress !== request.signer.address ||
+    reviewing.unsignedTransaction !== request.transaction.unsignedSerialized ||
+    reviewing.createdAt !== createdAt ||
+    reviewing.updatedAt !== createdAt
+  ) {
+    throw new ContractCallExecutionAuthorityError("operation-collision");
+  }
 
   let untrustedResult: unknown;
+  const cancelNative = () => {
+    try {
+      void signingFlow.cancelContractCall?.(operationId).catch(() => undefined);
+    } catch {
+      // The caller-owned abort fence remains authoritative.
+    }
+  };
+  signal?.addEventListener("abort", cancelNative, { once: true });
   try {
-    untrustedResult = await signingFlow.contractCall(request);
+    if (signal) assertExecutionActive(signal);
+    await beforeNativeSigning?.();
+    if (signal) assertExecutionActive(signal);
+    const nativeWork = signingFlow.contractCall(request);
+    untrustedResult = signal
+      ? await awaitNativeResult(nativeWork, signal)
+      : await nativeWork;
+    if (signal) assertExecutionActive(signal);
   } catch (error) {
     const { updatedAt } = terminalTime(nowMs, reviewing.updatedAt);
     return interruptAndRethrow(
@@ -356,6 +661,8 @@ async function executeClaimedContractCall(
       updatedAt,
       error,
     );
+  } finally {
+    signal?.removeEventListener("abort", cancelNative);
   }
 
   const { observedAt, updatedAt } = terminalTime(nowMs, reviewing.updatedAt);

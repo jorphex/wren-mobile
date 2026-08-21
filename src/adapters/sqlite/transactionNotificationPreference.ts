@@ -47,7 +47,8 @@ export function subscribeToTransactionNotificationPreference(
   return () => listeners.delete(listener);
 }
 
-function notifyTransactionNotificationPreferenceChanged() {
+/** For one larger caller-owned transaction that has already committed. */
+export function notifyTransactionNotificationPreferenceChanged(): void {
   for (const listener of listeners) {
     try {
       listener();

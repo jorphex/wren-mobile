@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
+import { Transaction } from "ethers";
 
 import {
+  BASE_GAS_PRICE_ORACLE,
   CONTRACT_CALL_PREFLIGHT_PROFILE,
   CONTRACT_CALL_PREFLIGHT_VALIDATION,
   ContractCallPreflightError,
@@ -73,6 +75,49 @@ function proof() {
     gasUsed: "0xc350",
     callCount: 1,
     succeeded: true,
+  };
+}
+
+function fixedEarnInput(
+  chainId: "eip155:8453" | "eip155:747474",
+): ContractCallPreflightInput {
+  const base = validInput();
+  const name = chainId === "eip155:8453" ? "Base" : "Katana";
+  const unsigned = Transaction.from({
+    type: 2,
+    chainId: BigInt(chainId.slice("eip155:".length)),
+    nonce: 7,
+    to: TARGET,
+    value: 0n,
+    gasLimit: 75_000n,
+    maxFeePerGas: 0x870ab1a8n,
+    maxPriorityFeePerGas: 0x3b9aca00n,
+    data: "0x1234",
+    accessList: [],
+  }).unsignedSerialized as `0x02${string}`;
+  return {
+    ...base,
+    intent: { ...base.intent, chainId },
+    chain: {
+      id: chainId,
+      name,
+      testnet: false,
+      currency: { symbol: "ETH", decimals: 18 },
+    },
+    ...(chainId === "eip155:8453"
+      ? {
+          additionalFeeSemantics: "op-stack-l1-fee" as const,
+          additionalFee: {
+            kind: "op-stack-l1-fee" as const,
+            l1Fee: "0x123",
+            oracle: BASE_GAS_PRICE_ORACLE,
+            unsignedTransaction: unsigned,
+          },
+        }
+      : {
+          additionalFeeSemantics: "none" as const,
+          additionalFee: { kind: "none" as const, l1Fee: "0x0" },
+        }),
   };
 }
 
@@ -287,6 +332,49 @@ describe("contract call preflight", () => {
         },
       }),
     );
+  });
+
+  test("admits only explicit fixed-Earn Base and Katana fee policies", () => {
+    const base = fixedEarnInput("eip155:8453");
+    const baseReview = finalReview(base);
+    assert.deepEqual(baseReview.evidence.additionalFee, {
+      kind: "op-stack-l1-fee",
+      l1Fee: 0x123n,
+      oracle: BASE_GAS_PRICE_ORACLE,
+      unsignedTransaction: baseReview.unsignedTransaction.serialized,
+    });
+    assert.equal(baseReview.maximumCost, finalReview().maximumCost + 0x123n);
+    assert.notEqual(baseReview.fingerprint, finalReview().fingerprint);
+
+    for (const additionalFee of [
+      {
+        ...base.additionalFee!,
+        oracle: "0x0000000000000000000000000000000000000001",
+      },
+      {
+        ...base.additionalFee!,
+        unsignedTransaction: `0x02${"00".repeat(10)}`,
+      },
+    ]) {
+      expectCode(
+        CONTRACT_CALL_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+        () => prepareContractCallPreflight({ ...base, additionalFee }),
+      );
+    }
+    const { additionalFee: _ignored, ...genericBase } = base;
+    expectCode(CONTRACT_CALL_PREFLIGHT_VALIDATION.UnsupportedChain, () =>
+      prepareContractCallPreflight({
+        ...genericBase,
+        additionalFeeSemantics: "none",
+      }),
+    );
+
+    const katanaReview = finalReview(fixedEarnInput("eip155:747474"));
+    assert.deepEqual(katanaReview.evidence.additionalFee, {
+      kind: "none",
+      l1Fee: 0n,
+    });
+    assert.equal(katanaReview.maximumCost, finalReview().maximumCost);
   });
 
   test("requires a nonzero checksummed, code-bearing target and code-free sender", () => {

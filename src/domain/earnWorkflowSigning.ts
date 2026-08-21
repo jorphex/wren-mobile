@@ -5,9 +5,10 @@ import {
   type ContractCallSigningRequest,
 } from "./contractCallExecution";
 import {
-  EARN_WORKFLOW_CHAIN_ID,
   EARN_WORKFLOW_POLICY_VERSION,
   deriveEarnWorkflowStep,
+  isEarnWorkflowChainId,
+  type EarnWorkflowChainId,
   type EarnWorkflowProfile,
   type EarnWorkflowRequest,
 } from "./earnWorkflow";
@@ -36,7 +37,7 @@ export interface EarnWorkflowSigningRequest {
     readonly authority: Readonly<{
       readonly accountId: string;
       readonly accountAddress: string;
-      readonly chainId: typeof EARN_WORKFLOW_CHAIN_ID;
+      readonly chainId: EarnWorkflowChainId;
       readonly rpcConfigFingerprint: `0x${string}`;
     }>;
     /** Decimal number exactly as the nested contract-call review uses it. */
@@ -161,6 +162,13 @@ export function createEarnWorkflowReviewDescriptor(
     }
     if (
       step.action === "withdraw" &&
+      (step.stage === "redeem" || step.stage === "locked-unlock-redeem")
+    ) {
+      // ERC-4626 redeem parameters are shares, including locked yvUSD shares.
+      return { symbol: variant.symbol, decimals: variant.decimals };
+    }
+    if (
+      step.action === "withdraw" &&
       !(vault.kind === "yBOLD" && step.variantId === "staked")
     )
       return variant.asset;
@@ -190,7 +198,7 @@ export function createEarnWorkflowSigningRequest(input: {
   readonly authority: Readonly<{
     readonly accountId: string;
     readonly accountAddress: string;
-    readonly chainId: "eip155:1";
+    readonly chainId: EarnWorkflowChainId;
     readonly rpcConfigFingerprint: `0x${string}`;
   }>;
   readonly anchor: Readonly<{
@@ -204,7 +212,7 @@ export function createEarnWorkflowSigningRequest(input: {
     !Number.isSafeInteger(input.stepIndex) ||
     input.stepIndex < 0 ||
     input.stepIndex >= MAX_EARN_WORKFLOW_STEPS ||
-    input.authority.chainId !== EARN_WORKFLOW_CHAIN_ID ||
+    !isEarnWorkflowChainId(input.authority.chainId) ||
     typeof input.authority.accountId !== "string" ||
     input.authority.accountId.length < 1 ||
     !HASH.test(input.authority.rpcConfigFingerprint) ||
@@ -228,12 +236,13 @@ export function createEarnWorkflowSigningRequest(input: {
   if (
     call.profile !== CONTRACT_CALL_PREFLIGHT_PROFILE ||
     call.confirmable !== false ||
-    call.chain.id !== EARN_WORKFLOW_CHAIN_ID ||
+    input.authority.chainId !== step.chainId ||
+    call.chain.id !== step.chainId ||
     call.signer.id !== input.authority.accountId ||
     call.signer.address !== input.authority.accountAddress ||
     call.configFingerprint !== input.authority.rpcConfigFingerprint ||
     call.intent.account !== input.authority.accountAddress ||
-    call.intent.chainId !== EARN_WORKFLOW_CHAIN_ID ||
+    call.intent.chainId !== step.chainId ||
     call.intent.call.to !== step.target ||
     call.intent.call.value !== "0" ||
     call.intent.call.data !== step.data ||

@@ -285,6 +285,9 @@ export function createWalletCallQualifiedRuntimeDependencies(
         )(dependencies.database, rpc, signNext, input, {
           randomBytes: dependencies.randomBytes,
           nowMs,
+          ...(request.recheckImmediatelyBeforeNative && {
+            beforeNativeSigning: request.recheckImmediatelyBeforeNative,
+          }),
         });
       } else if (call.data !== "0x") {
         const [authority, params] = contractCandidates(
@@ -297,6 +300,9 @@ export function createWalletCallQualifiedRuntimeDependencies(
         )(dependencies.database, rpc, signNext, authority, params, {
           randomBytes: dependencies.randomBytes,
           nowMs,
+          ...(request.recheckImmediatelyBeforeNative && {
+            beforeNativeSigning: request.recheckImmediatelyBeforeNative,
+          }),
         });
       } else {
         return Object.freeze({ outcome: "not-sent" });

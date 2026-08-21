@@ -106,8 +106,9 @@ describe("native seed account derivation", () => {
     assert.equal(admitted.length, 1);
   });
 
-  test("cancellation does not admit or reconcile", async () => {
+  test("cancellation after preflight reconciliation does not admit or publish", async () => {
     let mutations = 0;
+    let reconciliations = 0;
     const runtime: AdmittedSeedAccountDerivationRuntime = {
       native: {
         async deriveSeedAccount() {
@@ -121,7 +122,7 @@ describe("native seed account derivation", () => {
         mutations += 1;
       },
       async reconcile() {
-        mutations += 1;
+        reconciliations += 1;
         return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
       },
       notifyAccountRegistryChanged() {
@@ -132,11 +133,88 @@ describe("native seed account derivation", () => {
       outcome: "cancelled",
     });
     assert.equal(mutations, 0);
+    assert.equal(reconciliations, 1);
+  });
+
+  test("serializes reconcile, native derive, admission, and refresh", async () => {
+    let firstNativeStarted: (() => void) | undefined;
+    let releaseFirstNative: (() => void) | undefined;
+    const firstStarted = new Promise<void>((resolve) => {
+      firstNativeStarted = resolve;
+    });
+    const releaseFirst = new Promise<void>((resolve) => {
+      releaseFirstNative = resolve;
+    });
+    const events: string[] = [];
+    const runtime: AdmittedSeedAccountDerivationRuntime = {
+      native: {
+        async deriveSeedAccount(request) {
+          events.push(`native:${request.index}`);
+          if (request.index === 0) {
+            firstNativeStarted?.();
+            await releaseFirst;
+          }
+          return {
+            outcome: "derived",
+            vaultId: request.vaultId,
+            index: request.index,
+            derivationPath: `m/44'/60'/0'/0/${request.index}`,
+            address: getAddress(
+              `0x${(request.index === 0 ? "ef" : "12").repeat(20)}`,
+            ),
+          };
+        },
+      },
+      async readActiveSeedVault() {
+        events.push("read");
+        return snapshot([]);
+      },
+      async admitDerivedSeedAccount(account) {
+        events.push(`admit:${account.derivationPath}`);
+      },
+      async reconcile() {
+        events.push("reconcile");
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      notifyAccountRegistryChanged() {
+        events.push("notify");
+      },
+    };
+
+    const first = deriveAdmittedSeedAccount(runtime, {
+      vaultId,
+      accountNumber: 1,
+    });
+    await firstStarted;
+    const second = deriveAdmittedSeedAccount(runtime, {
+      vaultId,
+      accountNumber: 2,
+    });
+    await Promise.resolve();
+    assert.deepEqual(events, ["reconcile", "read", "native:0"]);
+
+    releaseFirstNative?.();
+    await Promise.all([first, second]);
+    assert.deepEqual(events, [
+      "reconcile",
+      "read",
+      "native:0",
+      "admit:m/44'/60'/0'/0/0",
+      "reconcile",
+      "notify",
+      "reconcile",
+      "read",
+      "native:1",
+      "admit:m/44'/60'/0'/0/1",
+      "reconcile",
+      "notify",
+    ]);
   });
 
   test("publishes a committed admission even when native refresh fails", async () => {
     let admitted = false;
     let notified = false;
+    let reconciliations = 0;
     const runtime: AdmittedSeedAccountDerivationRuntime = {
       native: {
         async deriveSeedAccount(request) {
@@ -156,7 +234,11 @@ describe("native seed account derivation", () => {
         admitted = true;
       },
       async reconcile() {
-        throw new Error("native refresh unavailable");
+        reconciliations += 1;
+        if (reconciliations === 2) {
+          throw new Error("native refresh unavailable");
+        }
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
       },
       notifyAccountRegistryChanged() {
         notified = true;

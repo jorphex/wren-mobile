@@ -12,6 +12,7 @@ import {
 } from "../domain/contractCallExecution";
 import {
   deriveEarnWorkflowStep,
+  earnWorkflowRpcChainId,
   type EarnWorkflowProfile,
   type EarnWorkflowRequest,
 } from "../domain/earnWorkflow";
@@ -20,7 +21,8 @@ import {
   type EarnWorkflowSigningRequest,
 } from "../domain/earnWorkflowSigning";
 import type { RpcPort } from "../ports/rpc";
-import { buildContractCallPreflight } from "./contractCallPreflight";
+import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
+import { buildFixedEarnContractCallPreflight } from "./contractCallPreflight";
 import { buildAdmittedEarnWorkflowPreflight } from "./earnWorkflowCoordinator";
 import type {
   EarnWorkflowExecutionCoordinatorDependencies,
@@ -47,6 +49,7 @@ export interface AdmittedEarnWorkflowSigningInput {
   readonly operationId: string;
   readonly request: EarnWorkflowRequest;
   readonly profile: EarnWorkflowProfile;
+  readonly metadata?: EarnCatalogMetadataEvidence;
   readonly lockedExitParentWorkflowId?: string;
 }
 
@@ -105,14 +108,14 @@ export async function buildAdmittedEarnWorkflowSigningRequest(
     // values below are derived only from the fixed Earn step and selected signer.
     const authority = Object.freeze({
       requestIdentity: `earn:${input.workflowId}:${input.stepIndex}`,
-      approvedChainId: "eip155:1",
+      approvedChainId: step.chainId,
       approvedAccount: account.address,
       expiresAt: Math.floor(now / 1_000) + 60,
     });
     const params = Object.freeze([
       Object.freeze({
         version: "2.0.0",
-        chainId: "0x1",
+        chainId: earnWorkflowRpcChainId(step.chainId),
         atomicRequired: false,
         from: account.address,
         calls: Object.freeze([
@@ -120,7 +123,7 @@ export async function buildAdmittedEarnWorkflowSigningRequest(
         ]),
       }),
     ]);
-    const contractPreflight = await buildContractCallPreflight(
+    const contractPreflight = await buildFixedEarnContractCallPreflight(
       database,
       rpc,
       authority,
@@ -140,7 +143,10 @@ export async function buildAdmittedEarnWorkflowSigningRequest(
       input.profile,
       nowMs,
       requiredAnchor,
-      { signal: deadline.signal },
+      {
+        signal: deadline.signal,
+        ...(input.metadata ? { metadata: input.metadata } : {}),
+      },
     );
     assertActive(deadline.signal);
     if (
@@ -161,7 +167,7 @@ export async function buildAdmittedEarnWorkflowSigningRequest(
         await readAccountRegistryInTransaction(transaction)
       ).selected;
       const chains = await readEvmChainRegistryInTransaction(transaction);
-      if (chains.selected.id === "eip155:1") {
+      if (chains.selected.id === step.chainId) {
         finalSnapshot.fingerprint = computeRpcConfigFingerprint({
           chainId: chains.selected.id,
           endpoints: chains.selected.rpcEndpoints,
@@ -195,7 +201,7 @@ export async function buildAdmittedEarnWorkflowSigningRequest(
       authority: {
         accountId: final.id,
         accountAddress: final.address,
-        chainId: "eip155:1",
+        chainId: step.chainId,
         rpcConfigFingerprint: configFingerprint as `0x${string}`,
       },
       anchor: {
@@ -224,6 +230,7 @@ export async function executeProductionEarnWorkflowStep(
     stepIndex: number;
     request: EarnWorkflowRequest;
     profile: EarnWorkflowProfile;
+    metadata?: EarnCatalogMetadataEvidence;
     lockedExitParentWorkflowId?: string;
   }>,
   dependencies: EarnWorkflowExecutionCoordinatorDependencies,

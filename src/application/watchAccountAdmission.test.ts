@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+
+import type { SQLiteDatabase } from "expo-sqlite";
+
+import { listWatchOnlyAccounts } from "../adapters/sqlite/watchOnlyAccounts";
+import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { createWatchOnlyAccount } from "../domain/account";
+import { subscribeToAccountRegistry } from "./accountRegistryEvents";
+import { withAccountMutationGate } from "./accountMutationGate";
+import { admitWatchOnlyAccount } from "./watchAccountAdmission";
+
+function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
+  const adapter = {
+    async execAsync(sql: string) {
+      database.exec(sql);
+    },
+    async getFirstAsync(
+      sql: string,
+      parameters?: Record<string, string | number | null>,
+    ) {
+      return database.prepare(sql).get(parameters ?? {});
+    },
+    async getAllAsync(
+      sql: string,
+      parameters?: Record<string, string | number | null>,
+    ) {
+      return database.prepare(sql).all(parameters ?? {});
+    },
+    async runAsync(
+      sql: string,
+      parameters?: Record<string, string | number | null>,
+    ) {
+      return database.prepare(sql).run(parameters ?? {});
+    },
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      database.exec("BEGIN EXCLUSIVE");
+      try {
+        await operation(adapter as unknown as SQLiteDatabase);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return adapter as unknown as SQLiteDatabase;
+}
+
+test("watch admission serializes concurrent persistence and publishes only commits", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(sqlite);
+  await migratePublicDatabase(database);
+  const first = createWatchOnlyAccount(
+    "0x000000000000000000000000000000000000dEaD",
+  );
+  const second = createWatchOnlyAccount(
+    "0x000000000000000000000000000000000000bEEF",
+  );
+  let notifications = 0;
+  const unsubscribe = subscribeToAccountRegistry(() => {
+    notifications += 1;
+  });
+
+  try {
+    await Promise.all([
+      admitWatchOnlyAccount(database, first, "First"),
+      admitWatchOnlyAccount(database, second, "Second"),
+    ]);
+  } finally {
+    unsubscribe();
+  }
+
+  assert.deepEqual(await listWatchOnlyAccounts(database), [first, second]);
+  assert.equal(notifications, 2);
+  sqlite.close();
+});
+
+test("a failed watch admission does not publish and releases the shared gate", async () => {
+  const account = createWatchOnlyAccount(
+    "0x000000000000000000000000000000000000dEaD",
+  );
+  const database = {
+    async withExclusiveTransactionAsync() {
+      throw new Error("cancelled");
+    },
+  } as unknown as SQLiteDatabase;
+  let notifications = 0;
+  const unsubscribe = subscribeToAccountRegistry(() => {
+    notifications += 1;
+  });
+
+  try {
+    await assert.rejects(
+      admitWatchOnlyAccount(database, account),
+      /cancelled/u,
+    );
+  } finally {
+    unsubscribe();
+  }
+  assert.equal(notifications, 0);
+
+  let laterMutationRan = false;
+  await withAccountMutationGate(async () => {
+    laterMutationRan = true;
+  });
+  assert.equal(laterMutationRan, true);
+});

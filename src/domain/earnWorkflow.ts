@@ -2,28 +2,42 @@ import { Interface, getAddress } from "ethers";
 
 import {
   EARN_CATALOG,
+  EARN_SUPPORTED_CHAIN_IDS,
   getEarnVariant,
+  getEarnVault,
   type EarnCatalogDefinition,
   type EarnAction,
+  type EarnChainId,
   type EarnVariantId,
 } from "./earn";
 
 /**
- * Execution policy is deliberately narrower than the read-only catalog.  The
- * catalog may be displayed on Base and Katana, but no workflow may be made for
- * either network.
+ * Execution covers exactly the locally pinned Desktop catalog.  This is an
+ * allowlist, not a discovered-chain capability: a vault always selects the
+ * chain, target, calldata, and allowance spender itself.
  */
-export const EARN_WORKFLOW_CHAIN_ID = "eip155:1" as const;
+export const EARN_WORKFLOW_CHAIN_IDS = Object.freeze([
+  ...EARN_SUPPORTED_CHAIN_IDS,
+] as const);
+export type EarnWorkflowChainId = EarnChainId;
 export const EARN_WORKFLOW_POLICY_VERSION = 1 as const;
 
-/** Immutable action subset; all other catalog entries remain read-only. */
+/** Immutable catalog; no remote metadata can add an executable route. */
 export const EARN_WORKFLOW_CATALOG: readonly EarnCatalogDefinition[] =
-  Object.freeze(
-    EARN_CATALOG.filter(({ chainId }) => chainId === EARN_WORKFLOW_CHAIN_ID),
-  );
+  Object.freeze([...EARN_CATALOG]);
 const EARN_WORKFLOW_VAULTS = new Map(
   EARN_WORKFLOW_CATALOG.map((vault) => [vault.id, vault]),
 );
+const EARN_WORKFLOW_CHAIN_ID_SET: ReadonlySet<string> = new Set(
+  EARN_WORKFLOW_CHAIN_IDS,
+);
+const EARN_WORKFLOW_RPC_CHAIN_IDS: Readonly<
+  Record<EarnWorkflowChainId, `0x${string}`>
+> = Object.freeze({
+  "eip155:1": "0x1",
+  "eip155:8453": "0x2105",
+  "eip155:747474": "0xb67f2",
+});
 
 const UINT256_MAX = (1n << 256n) - 1n;
 const AMOUNT = /^(?:[1-9][0-9]{0,77}|0)$/;
@@ -57,7 +71,14 @@ export type EarnWorkflowProfile =
  * predecessor receipt and a separately refreshed secondary quote before it
  * can become an admitted workflow route.
  */
-export type EarnWorkflowStage = "single" | "locked-unlock";
+/**
+ * ERC-4626 redeem stages use `amountBaseUnits` as shares. All other stages
+ * use the existing action unit: assets for ERC-4626 withdraw/deposit, with
+ * the locked yvUSD unlock keeping its separately proven predecessor-handoff
+ * semantics.
+ */
+export type EarnWorkflowStage =
+  "single" | "redeem" | "locked-unlock" | "locked-unlock-redeem";
 
 export interface EarnWorkflowRequest {
   readonly vaultId: string;
@@ -71,7 +92,7 @@ export interface EarnWorkflowRequest {
 export interface EarnWorkflowStep {
   readonly kind: "earn-workflow-step";
   readonly policyVersion: typeof EARN_WORKFLOW_POLICY_VERSION;
-  readonly chainId: typeof EARN_WORKFLOW_CHAIN_ID;
+  readonly chainId: EarnWorkflowChainId;
   readonly profile: EarnWorkflowProfile;
   readonly vaultId: string;
   readonly variantId: EarnVariantId;
@@ -85,6 +106,16 @@ export interface EarnWorkflowStep {
     readonly spender: `0x${string}`;
     readonly amountBaseUnits: bigint;
   }> | null;
+}
+
+/**
+ * The exact ERC-20 whose code, decimals, and balance must be re-observed at
+ * the pinned block.  It is derived from the fixed step, never from a caller
+ * supplied token selection.
+ */
+export interface EarnWorkflowObservedAsset {
+  readonly address: `0x${string}`;
+  readonly decimals: number;
 }
 
 export class EarnWorkflowPolicyError extends Error {
@@ -118,6 +149,41 @@ function canonicalAmount(value: unknown, allowZero: boolean): bigint {
     fail("invalid-request");
   }
   return amount;
+}
+
+export function isEarnWorkflowChainId(
+  candidate: unknown,
+): candidate is EarnWorkflowChainId {
+  return (
+    typeof candidate === "string" && EARN_WORKFLOW_CHAIN_ID_SET.has(candidate)
+  );
+}
+
+/** Exact RPC identity for one of the pinned workflow chains. */
+export function earnWorkflowRpcChainId(
+  chainId: EarnWorkflowChainId,
+): `0x${string}` {
+  return EARN_WORKFLOW_RPC_CHAIN_IDS[chainId];
+}
+
+export function earnWorkflowObservedAsset(
+  step: Pick<EarnWorkflowStep, "vaultId" | "variantId" | "approval">,
+): EarnWorkflowObservedAsset {
+  const vault = getEarnVault(step.vaultId);
+  const variant = getEarnVariant(step.vaultId, step.variantId);
+  if (!vault || !variant) fail("unsupported-route");
+  const address = step.approval?.token ?? variant.asset.address;
+  if (address === vault.address) {
+    return Object.freeze({ address, decimals: vault.decimals });
+  }
+  if (address === vault.asset.address || address === variant.asset.address) {
+    return Object.freeze({ address, decimals: variant.asset.decimals });
+  }
+  const companion = vault.companions?.find((item) => item.address === address);
+  if (companion) {
+    return Object.freeze({ address, decimals: companion.decimals });
+  }
+  fail("unsupported-route");
 }
 
 function exactRequest(input: unknown): EarnWorkflowRequest {
@@ -205,11 +271,14 @@ function actionStep(
   let approval: EarnWorkflowStep["approval"] = null;
 
   if (vault.kind === "direct") {
-    if (request.variantId !== "direct" || request.stage !== "single") {
+    if (
+      request.variantId !== "direct" ||
+      (request.stage !== "single" && request.stage !== "redeem")
+    ) {
       fail("unsupported-route");
     }
     target = targetVariant;
-    if (request.action === "deposit") {
+    if (request.action === "deposit" && request.stage === "single") {
       data = erc4626.encodeFunctionData("deposit", [
         amount,
         owner,
@@ -220,18 +289,28 @@ function actionStep(
         amountBaseUnits: amount,
       });
     } else if (request.action === "withdraw") {
-      data = erc4626.encodeFunctionData("withdraw", [
-        amount,
-        owner,
-        owner,
-      ]) as `0x${string}`;
+      data =
+        request.stage === "redeem"
+          ? (erc4626.encodeFunctionData("redeem", [
+              amount,
+              owner,
+              owner,
+            ]) as `0x${string}`)
+          : (erc4626.encodeFunctionData("withdraw", [
+              amount,
+              owner,
+              owner,
+            ]) as `0x${string}`);
     } else {
       fail("unsupported-route");
     }
   } else if (vault.kind === "yvUSD") {
-    if (request.variantId === "unlocked" && request.stage === "single") {
+    if (
+      request.variantId === "unlocked" &&
+      (request.stage === "single" || request.stage === "redeem")
+    ) {
       target = root;
-      if (request.action === "deposit") {
+      if (request.action === "deposit" && request.stage === "single") {
         data = erc4626.encodeFunctionData("deposit", [
           amount,
           owner,
@@ -242,11 +321,18 @@ function actionStep(
           amountBaseUnits: amount,
         });
       } else if (request.action === "withdraw") {
-        data = erc4626.encodeFunctionData("withdraw", [
-          amount,
-          owner,
-          owner,
-        ]) as `0x${string}`;
+        data =
+          request.stage === "redeem"
+            ? (erc4626.encodeFunctionData("redeem", [
+                amount,
+                owner,
+                owner,
+              ]) as `0x${string}`)
+            : (erc4626.encodeFunctionData("withdraw", [
+                amount,
+                owner,
+                owner,
+              ]) as `0x${string}`);
       } else {
         fail("unsupported-route");
       }
@@ -281,14 +367,22 @@ function actionStep(
         ) as `0x${string}`;
       } else if (
         request.action === "withdraw" &&
-        request.stage === "locked-unlock"
+        (request.stage === "locked-unlock" ||
+          request.stage === "locked-unlock-redeem")
       ) {
         target = lockedAddress;
-        data = erc4626.encodeFunctionData("withdraw", [
-          amount,
-          owner,
-          owner,
-        ]) as `0x${string}`;
+        data =
+          request.stage === "locked-unlock-redeem"
+            ? (erc4626.encodeFunctionData("redeem", [
+                amount,
+                owner,
+                owner,
+              ]) as `0x${string}`)
+            : (erc4626.encodeFunctionData("withdraw", [
+                amount,
+                owner,
+                owner,
+              ]) as `0x${string}`);
       } else {
         fail("unsupported-route");
       }
@@ -354,7 +448,7 @@ function actionStep(
   return Object.freeze({
     kind: "earn-workflow-step" as const,
     policyVersion: EARN_WORKFLOW_POLICY_VERSION,
-    chainId: EARN_WORKFLOW_CHAIN_ID,
+    chainId: vault.chainId,
     vaultId: vault.id,
     variantId: request.variantId,
     action: request.action,

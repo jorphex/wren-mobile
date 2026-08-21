@@ -8,6 +8,7 @@ import { createEvmChain } from "../domain/chain";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import {
   deleteCustomChain,
+  notifyChainRegistryChanged,
   readChainRegistry,
   selectHomeChain,
   setChainEnabled,
@@ -24,7 +25,7 @@ function nativeAuthority() {
     },
     async getStatus() {
       return {
-        schemaVersion: 3 as const,
+        schemaVersion: 8 as const,
         implementation: "foundation-core-canary" as const,
         coreAbiVersion: 1 as const,
         coreSelfTestPassed: true as const,
@@ -32,13 +33,18 @@ function nativeAuthority() {
         walletCount: 0 as const,
         qualificationBuild: false as const,
         canStoreSecrets: false as const,
+        canImportKeystore: false as const,
         canDeriveSeedAccounts: false as const,
         canSignPersonalMessage: false as const,
+        canSignEip712V3: false as const,
         canSignEip712V4: false as const,
         canSignNativeTransfer: false as const,
+        canEditEip1559Fees: false as const,
         canSignContractCall: false as const,
         canTransferErc20: false as const,
         canRevokeEip7702: false as const,
+        canSignEip1559Replacement: false as const,
+        canSignSweepCall: false as const,
         canExecuteWalletCalls: false as const,
         canExecuteEarnWorkflow: false as const,
       };
@@ -104,6 +110,23 @@ function customChain() {
 }
 
 describe("application chain registry", () => {
+  test("exposes a post-commit-only refresh hook without leaking persistence into listeners", () => {
+    let notifications = 0;
+    const unsubscribe = subscribeToChainRegistry(() => {
+      notifications += 1;
+    });
+    const unsubscribeThrowing = subscribeToChainRegistry(() => {
+      throw new Error("mounted listener failure");
+    });
+    try {
+      notifyChainRegistryChanged();
+      assert.equal(notifications, 1);
+    } finally {
+      unsubscribe();
+      unsubscribeThrowing();
+    }
+  });
+
   test("notifies when a transition is superseded after persistence commits", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);

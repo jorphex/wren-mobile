@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   deriveEarnWorkflowStep,
+  earnWorkflowObservedAsset,
   type EarnWorkflowProfile,
 } from "../domain/earnWorkflow";
 import {
@@ -31,6 +32,7 @@ function evidence(
   overrides: Record<string, unknown> = {},
 ) {
   const step = deriveEarnWorkflowStep(requestCandidate, owner, profile);
+  const observedAsset = earnWorkflowObservedAsset(step);
   const allowance =
     profile === "approval-reset"
       ? "1"
@@ -44,24 +46,31 @@ function evidence(
     authority: {
       accountId: "local:account",
       accountAddress: owner,
-      chainId: "eip155:1",
+      chainId: step.chainId,
       rpcConfigFingerprint: fingerprint,
     },
     finalAuthority: {
       accountId: "local:account",
       accountAddress: owner,
-      chainId: "eip155:1",
+      chainId: step.chainId,
       rpcConfigFingerprint: fingerprint,
     },
     anchor: { number: "0x10", hash: blockHash },
-    allowance: {
-      token:
-        step.approval?.token ?? "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
-      spender: step.approval?.spender ?? step.target,
-      owner,
-      valueBaseUnits: allowance,
+    allowance: step.approval
+      ? {
+          token: step.approval.token,
+          spender: step.approval.spender,
+          owner,
+          valueBaseUnits: allowance,
+        }
+      : null,
+    asset: {
+      token: observedAsset.address,
+      decimals: observedAsset.decimals,
+      codeHash: `0x${"44".repeat(32)}`,
     },
     position: {
+      assetBalanceBaseUnits: "20",
       variantSharesBaseUnits: "20",
       cooldownSharesBaseUnits: "0",
       cooldownStatus: "none",
@@ -79,7 +88,15 @@ function evidence(
       succeeded: true,
     },
   };
-  return { ...root, ...overrides };
+  const position =
+    overrides.position && typeof overrides.position === "object"
+      ? { ...root.position, ...(overrides.position as Record<string, unknown>) }
+      : root.position;
+  const capacity =
+    overrides.capacity && typeof overrides.capacity === "object"
+      ? { ...root.capacity, ...(overrides.capacity as Record<string, unknown>) }
+      : root.capacity;
+  return { ...root, ...overrides, position, capacity };
 }
 
 function errorCode(code: EarnWorkflowPreflightError["code"]) {
@@ -151,6 +168,16 @@ test("fresh evidence binds both authority reads, anchor, simulation, and expiry"
         () => 1_001,
       ),
     errorCode("authority-changed"),
+  );
+  assert.throws(
+    () =>
+      createEarnWorkflowPreflight(
+        candidate,
+        "action",
+        { ...base, asset: { ...base.asset, decimals: 6 } },
+        () => 1_001,
+      ),
+    errorCode("evidence-mismatch"),
   );
   assert.throws(
     () =>
@@ -283,6 +310,52 @@ test("requires action-specific capacity and cooldown evidence", () => {
       }),
       () => 1_001,
     ),
+  );
+});
+
+test("binds Base/Katana route chain and uses share capacity only for redeem", () => {
+  const base = request({
+    vaultId: "base-yvusdc-h",
+    action: "withdraw",
+    stage: "redeem",
+  });
+  assert.doesNotThrow(() =>
+    createEarnWorkflowPreflight(
+      base,
+      "action",
+      evidence(base, "action"),
+      () => 1_001,
+    ),
+  );
+  const crossChain = evidence(base, "action");
+  assert.throws(
+    () =>
+      createEarnWorkflowPreflight(
+        base,
+        "action",
+        {
+          ...crossChain,
+          authority: { ...crossChain.authority, chainId: "eip155:747474" },
+          finalAuthority: {
+            ...crossChain.finalAuthority,
+            chainId: "eip155:747474",
+          },
+        },
+        () => 1_001,
+      ),
+    errorCode("evidence-mismatch"),
+  );
+  assert.throws(
+    () =>
+      createEarnWorkflowPreflight(
+        base,
+        "action",
+        evidence(base, "action", {
+          capacity: { maxRedeemBaseUnits: "6" },
+        }),
+        () => 1_001,
+      ),
+    errorCode("evidence-mismatch"),
   );
 });
 

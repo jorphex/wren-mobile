@@ -36,7 +36,6 @@ import {
   subscribeToChainRegistry,
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
-import { useWalletConnect } from "../../src/application/useWalletConnect";
 import { useWalletCallRecovery } from "../../src/application/useWalletCallRecovery";
 import {
   assetPortfolioTokenDefinition,
@@ -45,7 +44,6 @@ import {
 } from "../../src/application/assetPortfolio";
 import { useAssetPortfolio } from "../../src/application/useAssetPortfolio";
 import { useAssetPortfolioPrices } from "../../src/application/useAssetPortfolioPrices";
-import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import {
   nativeAuthorityCoordinator,
   recoverInterruptedSecretAccount,
@@ -66,7 +64,6 @@ import {
   createReceivePaymentUri,
   parseNativeReceiveAmount,
 } from "../../src/domain/receiveEip681";
-import { supportedSessionMethods } from "../../src/domain/walletConnect";
 import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
@@ -83,6 +80,7 @@ import {
 } from "../../src/components/assets/AssetMark";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WalletConnectQrScanner } from "../../src/components/walletConnect";
+import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import {
   presentWalletConnectProposal,
   presentWalletConnectRequester,
@@ -275,7 +273,6 @@ export default function HomeScreen() {
   const receiveSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const networkSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const connectSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
-  const vault = useVaultLifecycle(database);
   const accountRegistry = useAccountRegistry(database);
   const accountProfiles = useAccountProfiles(database);
   const accounts =
@@ -337,58 +334,12 @@ export default function HomeScreen() {
     });
     return () => subscription.remove();
   }, [restoreSheetFocus]);
-  const supportedChains = useMemo(
-    () =>
-      chainSnapshot?.chains
-        .filter((chain) => chain.enabled)
-        .map((chain) => chain.id) ?? ["eip155:1"],
-    [chainSnapshot],
-  );
-  const vaultReady = vault.phase === "ready";
-  const qualificationBuild =
-    vaultReady && vault.status.qualificationBuild === true;
-  const canSignPersonalMessage =
-    vaultReady && vault.status.canSignPersonalMessage === true;
-  const canSignEip712V4 = vaultReady && vault.status.canSignEip712V4 === true;
-  const canSignNativeTransfer =
-    vaultReady && vault.status.canSignNativeTransfer === true;
-  const canSignContractCall =
-    vaultReady && vault.status.canSignContractCall === true;
-  const canExecuteWalletCalls =
-    vaultReady && vault.status.canExecuteWalletCalls === true;
-  const walletConnectQualification = useMemo(
-    () =>
-      vaultReady
-        ? {
-            database,
-            qualificationBuild,
-            canSignPersonalMessage,
-            canSignEip712V4,
-            canSignNativeTransfer,
-            canSignContractCall,
-            canExecuteWalletCalls,
-            canManageWalletChains:
-              qualificationBuild &&
-              (canSignNativeTransfer || canSignContractCall),
-          }
-        : undefined,
-    [
-      canExecuteWalletCalls,
-      canSignContractCall,
-      canSignEip712V4,
-      canSignNativeTransfer,
-      canSignPersonalMessage,
-      database,
-      qualificationBuild,
-      vaultReady,
-    ],
-  );
-  const walletConnect = useWalletConnect(
-    activeAccount,
-    accountRegistry.phase === "ready" && chainStateReady,
-    supportedChains,
-    walletConnectQualification,
-  );
+  const {
+    controller: walletConnect,
+    supportedChains: walletConnectSupportedChains,
+    supportedMethods: walletConnectSupportedMethods,
+    vault,
+  } = useWalletConnectContext();
   const walletCallStatus = walletConnect.state.walletCallStatus;
   const chainSwitchRequest = walletConnect.state.chainSwitch;
   useFocusEffect(
@@ -687,21 +638,6 @@ export default function HomeScreen() {
     Boolean(activeAccount) &&
     vault.phase === "ready" &&
     vault.status.canSignNativeTransfer === true;
-  const walletConnectSupportedMethods = activeAccount
-    ? supportedSessionMethods(
-        activeAccount,
-        vault.phase === "ready" && vault.status.canSignPersonalMessage === true,
-        vault.phase === "ready" && vault.status.canSignEip712V4 === true,
-        vault.phase === "ready" &&
-          vault.status.qualificationBuild === true &&
-          vault.status.canExecuteWalletCalls === true,
-        vault.phase === "ready" &&
-          vault.status.qualificationBuild === true &&
-          (vault.status.canSignNativeTransfer === true ||
-            vault.status.canSignContractCall === true),
-        false,
-      )
-    : [];
   const walletConnectGrantedMethods = proposal
     ? grantedWalletConnectValues(
         proposal.requestedMethods,
@@ -715,7 +651,10 @@ export default function HomeScreen() {
       )
     : [];
   const walletConnectNotGrantedChains = proposal
-    ? ungrantedWalletConnectValues(proposal.requestedChains, supportedChains)
+    ? ungrantedWalletConnectValues(
+        proposal.requestedChains,
+        walletConnectSupportedChains,
+      )
     : [];
   const presentProposalChains = (chains: readonly string[]) =>
     chains

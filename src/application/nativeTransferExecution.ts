@@ -2,9 +2,11 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import {
   beginTransactionReview,
+  consumeTransactionReviewForFeeEdit,
   interruptTransactionReview,
   readTransactionOperation,
   recordSignedTransaction,
+  type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import {
   createNativeTransferSigningRequest,
@@ -14,9 +16,14 @@ import {
 import type { RpcPort } from "../ports/rpc";
 import type { NativeTransferSigningFlowPort } from "../ports/vault";
 import {
+  buildNativeTransferFeeEditPreflight,
   buildNativeTransferPreflight,
   type NativeTransferPreflightRequest,
 } from "./nativeTransferPreflight";
+import {
+  revalidateEip1559FeeEditPreparation,
+  type Eip1559FeeEditPreparation,
+} from "../domain/eip1559FeeEdit";
 
 const OPERATION_RANDOM_BYTES = 16;
 const SIGNED_RESULT_KEYS = Object.freeze([
@@ -32,12 +39,16 @@ const SIGNED_RESULT_KEYS = Object.freeze([
 ]);
 const TERMINAL_RESULT_KEYS = Object.freeze(["outcome", "identity"]);
 const activeOperationIds = new Set<string>();
+const EXECUTION_TIMEOUT_MS = 30_000;
 
 export type NativeTransferExecutionAuthorityErrorCode =
   | "secure-random-unavailable"
   | "invalid-clock"
   | "invalid-native-result"
-  | "operation-collision";
+  | "operation-collision"
+  | "fee-edit-invalid"
+  | "invalid-options"
+  | "unavailable";
 
 export class NativeTransferExecutionAuthorityError extends Error {
   constructor(readonly code: NativeTransferExecutionAuthorityErrorCode) {
@@ -50,6 +61,74 @@ export interface NativeTransferExecutionOptions {
   /** Must return bytes from a platform cryptographically secure generator. */
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
   readonly nowMs?: () => number;
+  /** A transport-owned live-authority fence immediately before native signing. */
+  readonly beforeNativeSigning?: () => Promise<void>;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+}
+
+function assertExecutionActive(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw new NativeTransferExecutionAuthorityError("unavailable");
+  }
+}
+
+function executionLifecycle(
+  options: NativeTransferExecutionOptions,
+): Readonly<{ signal: AbortSignal; dispose: () => void }> {
+  const timeoutMs = options.timeoutMs ?? EXECUTION_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs <= 0 ||
+    timeoutMs > EXECUTION_TIMEOUT_MS
+  ) {
+    throw new NativeTransferExecutionAuthorityError("invalid-options");
+  }
+  const deadline = new AbortController();
+  const relay = () => deadline.abort();
+  options.signal?.addEventListener("abort", relay, { once: true });
+  if (options.signal?.aborted) deadline.abort();
+  const timer = setTimeout(() => deadline.abort(), timeoutMs);
+  return Object.freeze({
+    signal: deadline.signal,
+    dispose: () => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", relay);
+    },
+  });
+}
+
+function bindRpcCancellation(rpc: RpcPort, signal: AbortSignal): () => void {
+  const cancel = () => {
+    try {
+      rpc.cancelPending();
+    } catch {
+      /* The abort fence remains authoritative. */
+    }
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) cancel();
+  return () => signal.removeEventListener("abort", cancel);
+}
+
+async function awaitNativeResult<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  assertExecutionActive(signal);
+  let rejectAbort: ((reason: unknown) => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject;
+  });
+  const cancel = () =>
+    rejectAbort?.(new NativeTransferExecutionAuthorityError("unavailable"));
+  signal.addEventListener("abort", cancel, { once: true });
+  void work.catch(() => undefined);
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 function readTime(nowMs: () => number): number {
@@ -237,6 +316,58 @@ async function interruptAndRethrow(
   throw error;
 }
 
+function sameFeeEditSource(
+  preparation: Eip1559FeeEditPreparation,
+  source: Awaited<ReturnType<typeof readTransactionOperation>>,
+): source is NonNullable<Awaited<ReturnType<typeof readTransactionOperation>>> {
+  return (
+    source !== null &&
+    source.state === "reviewing" &&
+    source.operationId === preparation.source.operationId &&
+    source.profile === preparation.source.profile &&
+    source.chainId === preparation.source.chainId &&
+    source.configFingerprint === preparation.source.configFingerprint &&
+    source.preflightFingerprint === preparation.source.preflightFingerprint &&
+    source.signerId === preparation.source.signerId &&
+    source.signerAddress === preparation.source.signerAddress &&
+    source.unsignedTransaction === preparation.source.unsignedTransaction &&
+    source.createdAt === preparation.source.createdAt &&
+    source.updatedAt === preparation.source.updatedAt
+  );
+}
+
+async function currentFeeEditSource(
+  database: SQLiteDatabase,
+  candidate: unknown,
+  nowMs: () => number,
+): Promise<
+  Readonly<{
+    preparation: Eip1559FeeEditPreparation;
+    source: NonNullable<Awaited<ReturnType<typeof readTransactionOperation>>>;
+  }>
+> {
+  let preparation: Eip1559FeeEditPreparation;
+  try {
+    preparation = revalidateEip1559FeeEditPreparation(candidate);
+    if (
+      preparation.source.profile !== "native-transfer-type2-v1" ||
+      readTime(nowMs) >= preparation.expiresAtMs
+    ) {
+      throw new Error("invalid fee edit");
+    }
+  } catch {
+    throw new NativeTransferExecutionAuthorityError("fee-edit-invalid");
+  }
+  const source = await readTransactionOperation(
+    database,
+    preparation.source.operationId,
+  );
+  if (!sameFeeEditSource(preparation, source)) {
+    throw new NativeTransferExecutionAuthorityError("fee-edit-invalid");
+  }
+  return Object.freeze({ preparation, source });
+}
+
 /**
  * Rebuild, review, and persist one local native transfer without granting any
  * broadcast authority. No retained screen preflight is accepted by this API.
@@ -249,20 +380,119 @@ export async function executeNativeTransfer(
   options: NativeTransferExecutionOptions,
 ): Promise<NativeTransferSigningAuthorization> {
   const nowMs = options.nowMs ?? Date.now;
-  const preflight = await buildNativeTransferPreflight(
-    database,
-    rpc,
-    input,
-    nowMs,
-  );
-  const operationId = await createOperationId(options.randomBytes);
-  if (activeOperationIds.has(operationId)) {
-    throw new NativeTransferExecutionAuthorityError("operation-collision");
-  }
-  activeOperationIds.add(operationId);
+  const lifecycle = executionLifecycle(options);
+  const unbindRpc = bindRpcCancellation(rpc, lifecycle.signal);
   try {
+    assertExecutionActive(lifecycle.signal);
+    const preflight = await buildNativeTransferPreflight(
+      database,
+      rpc,
+      input,
+      nowMs,
+    );
+    assertExecutionActive(lifecycle.signal);
+    const operationId = await createOperationId(options.randomBytes);
+    if (
+      activeOperationIds.has(operationId) ||
+      (await readTransactionOperation(database, operationId))
+    ) {
+      throw new NativeTransferExecutionAuthorityError("operation-collision");
+    }
+    activeOperationIds.add(operationId);
+    try {
+      return await executeClaimedNativeTransfer(
+        database,
+        signingFlow,
+        preflight,
+        operationId,
+        nowMs,
+        options.beforeNativeSigning,
+        undefined,
+        undefined,
+        lifecycle.signal,
+      );
+    } finally {
+      activeOperationIds.delete(operationId);
+    }
+  } finally {
+    unbindRpc();
+    lifecycle.dispose();
+  }
+}
+
+/**
+ * Admitted-only fee-edit seam. It shares the ordinary bounded AbortSignal and
+ * deadline and additionally requires the native verifier to accept the exact
+ * optional `reviewEvidence.feeEdit` proof.
+ */
+export async function executeAdmittedNativeTransferFeeEdit(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  signingFlow: NativeTransferSigningFlowPort,
+  input: NativeTransferPreflightRequest,
+  feeEditCandidate: unknown,
+  options: NativeTransferExecutionOptions,
+): Promise<NativeTransferSigningAuthorization> {
+  const nowMs = options.nowMs ?? Date.now;
+  const lifecycle = executionLifecycle(options);
+  const unbindRpc = bindRpcCancellation(rpc, lifecycle.signal);
+  let operationId: `txop:${string}` | null = null;
+  try {
+    assertExecutionActive(lifecycle.signal);
+    const source = await currentFeeEditSource(
+      database,
+      feeEditCandidate,
+      nowMs,
+    );
+    const preflight = await buildNativeTransferFeeEditPreflight(
+      database,
+      rpc,
+      input,
+      source.preparation,
+      nowMs,
+    );
+    assertExecutionActive(lifecycle.signal);
+    if (
+      preflight.evidence.feeEdit?.fingerprint !==
+        source.preparation.fingerprint ||
+      readTime(nowMs) >= source.preparation.expiresAtMs
+    )
+      throw new NativeTransferExecutionAuthorityError("fee-edit-invalid");
+    operationId = await createOperationId(options.randomBytes);
+    if (activeOperationIds.has(operationId)) {
+      throw new NativeTransferExecutionAuthorityError("operation-collision");
+    }
+    activeOperationIds.add(operationId);
     if (await readTransactionOperation(database, operationId)) {
       throw new NativeTransferExecutionAuthorityError("operation-collision");
+    }
+    const createdAt = readTime(nowMs);
+    const request = createNativeTransferSigningRequest(
+      preflight,
+      operationId,
+      createdAt,
+    );
+    let admittedReview: TransactionOperation;
+    try {
+      const consumed = await consumeTransactionReviewForFeeEdit(database, {
+        source: source.source,
+        sourceUpdatedAt: Math.max(readTime(nowMs), source.source.updatedAt + 1),
+        successor: {
+          operationId,
+          profile: "native-transfer-type2-v1",
+          chainId: request.chain.id,
+          configFingerprint: request.configFingerprint,
+          preflightFingerprint: request.preflightFingerprint,
+          signerId: request.signer.id,
+          signerAddress: request.signer.address,
+          unsignedTransaction: request.transaction.unsignedSerialized,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      });
+      admittedReview = consumed.successor;
+    } catch {
+      throw new NativeTransferExecutionAuthorityError("fee-edit-invalid");
     }
     return await executeClaimedNativeTransfer(
       database,
@@ -270,9 +500,15 @@ export async function executeNativeTransfer(
       preflight,
       operationId,
       nowMs,
+      options.beforeNativeSigning,
+      createdAt,
+      admittedReview,
+      lifecycle.signal,
     );
   } finally {
-    activeOperationIds.delete(operationId);
+    if (operationId !== null) activeOperationIds.delete(operationId);
+    unbindRpc();
+    lifecycle.dispose();
   }
 }
 
@@ -282,29 +518,67 @@ async function executeClaimedNativeTransfer(
   preflight: Awaited<ReturnType<typeof buildNativeTransferPreflight>>,
   operationId: `txop:${string}`,
   nowMs: () => number,
+  beforeNativeSigning: (() => Promise<void>) | undefined,
+  createdAt = readTime(nowMs),
+  admittedReview?: TransactionOperation,
+  signal?: AbortSignal,
 ): Promise<NativeTransferSigningAuthorization> {
-  const createdAt = readTime(nowMs);
   const signingRequest = createNativeTransferSigningRequest(
     preflight,
     operationId,
     createdAt,
   );
-  const reviewing = await beginTransactionReview(database, {
-    operationId,
-    profile: "native-transfer-type2-v1",
-    chainId: signingRequest.chain.id,
-    configFingerprint: signingRequest.configFingerprint,
-    preflightFingerprint: signingRequest.preflightFingerprint,
-    signerId: signingRequest.signer.id,
-    signerAddress: signingRequest.signer.address,
-    unsignedTransaction: signingRequest.transaction.unsignedSerialized,
-    createdAt,
-    updatedAt: createdAt,
-  });
+  const reviewing = admittedReview
+    ? admittedReview
+    : await beginTransactionReview(database, {
+        operationId,
+        profile: "native-transfer-type2-v1",
+        chainId: signingRequest.chain.id,
+        configFingerprint: signingRequest.configFingerprint,
+        preflightFingerprint: signingRequest.preflightFingerprint,
+        signerId: signingRequest.signer.id,
+        signerAddress: signingRequest.signer.address,
+        unsignedTransaction: signingRequest.transaction.unsignedSerialized,
+        createdAt,
+        updatedAt: createdAt,
+      });
+  if (
+    reviewing.state !== "reviewing" ||
+    reviewing.operationId !== operationId ||
+    reviewing.profile !== "native-transfer-type2-v1" ||
+    reviewing.chainId !== signingRequest.chain.id ||
+    reviewing.configFingerprint !== signingRequest.configFingerprint ||
+    reviewing.preflightFingerprint !== signingRequest.preflightFingerprint ||
+    reviewing.signerId !== signingRequest.signer.id ||
+    reviewing.signerAddress !== signingRequest.signer.address ||
+    reviewing.unsignedTransaction !==
+      signingRequest.transaction.unsignedSerialized ||
+    reviewing.createdAt !== createdAt ||
+    reviewing.updatedAt !== createdAt
+  ) {
+    throw new NativeTransferExecutionAuthorityError("operation-collision");
+  }
 
   let untrustedResult: unknown;
+  const cancelNative = () => {
+    try {
+      void signingFlow
+        .cancelNativeTransfer?.(operationId)
+        .catch(() => undefined);
+    } catch {
+      // The caller-owned abort fence remains authoritative.
+    }
+  };
+  signal?.addEventListener("abort", cancelNative, { once: true });
   try {
-    untrustedResult = await signingFlow.nativeTransfer(signingRequest);
+    if (signal) assertExecutionActive(signal);
+    await beforeNativeSigning?.();
+    if (signal) assertExecutionActive(signal);
+    const nativeWork = signingFlow.nativeTransfer(signingRequest);
+    untrustedResult = signal
+      ? await awaitNativeResult(nativeWork, signal)
+      : await nativeWork;
+    if (signal) assertExecutionActive(signal);
   } catch (error) {
     const { updatedAt } = terminalTime(nowMs, reviewing.updatedAt);
     return interruptAndRethrow(
@@ -314,6 +588,8 @@ async function executeClaimedNativeTransfer(
       updatedAt,
       error,
     );
+  } finally {
+    signal?.removeEventListener("abort", cancelNative);
   }
 
   const { observedAt, updatedAt } = terminalTime(nowMs, reviewing.updatedAt);

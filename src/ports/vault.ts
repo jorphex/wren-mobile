@@ -1,5 +1,6 @@
 import type { SecretAccount } from "../domain/account";
 import type { Eip712Review } from "../domain/eip712";
+import type { Eip712V3CompatibilityReview } from "../domain/eip712V3Compatibility";
 import type { PersonalSignReview } from "../domain/personalSign";
 import type {
   ContractCallSigningAuthorization,
@@ -23,7 +24,7 @@ import type {
 } from "../domain/earnWorkflowSigning";
 
 export interface VaultStatus {
-  readonly schemaVersion: 3;
+  readonly schemaVersion: 8;
   readonly implementation: "foundation-core-canary";
   readonly coreAbiVersion: 1;
   readonly coreSelfTestPassed: true;
@@ -31,13 +32,18 @@ export interface VaultStatus {
   readonly walletCount: 0;
   readonly qualificationBuild: boolean;
   readonly canStoreSecrets: boolean;
+  readonly canImportKeystore: boolean;
   readonly canDeriveSeedAccounts: boolean;
   readonly canSignPersonalMessage: boolean;
+  readonly canSignEip712V3: boolean;
   readonly canSignEip712V4: boolean;
   readonly canSignNativeTransfer: boolean;
+  readonly canEditEip1559Fees: boolean;
   readonly canSignContractCall: boolean;
   readonly canTransferErc20: boolean;
   readonly canRevokeEip7702: boolean;
+  readonly canSignEip1559Replacement: boolean;
+  readonly canSignSweepCall: boolean;
   readonly canExecuteWalletCalls: boolean;
   readonly canExecuteEarnWorkflow: boolean;
 }
@@ -86,6 +92,8 @@ export interface VaultReconciliationSnapshot {
   readonly selectedSigner: VaultAdmission | null;
   readonly preservedVaultIds: readonly string[];
   readonly deletingVaultIds: readonly string[];
+  /** Exact sorted unique lowercase addresses of every live SQLite account, including watch-only. */
+  readonly occupiedAddresses: readonly string[];
   readonly selectedChainAuthority: VaultSelectedChainAuthority;
 }
 
@@ -113,6 +121,7 @@ export interface NativeSecretFlowPort {
   createPrivateKey(): Promise<NativeSecretFlowResult>;
   importMnemonic(): Promise<NativeSecretFlowResult>;
   importPrivateKey(): Promise<NativeSecretFlowResult>;
+  importKeystore(): Promise<NativeSecretFlowResult>;
   recoverInterrupted(vaultId: string): Promise<NativeSecretFlowResult>;
   revealMnemonic(vaultId: string): Promise<NativeSecretFlowResult>;
   revealPrivateKey(vaultId: string): Promise<NativeSecretFlowResult>;
@@ -158,6 +167,20 @@ export type NativeSigningResult =
 export type NativePersonalSignResult = NativeSigningResult;
 export type NativeEip712V4SignResult = NativeSigningResult;
 
+export type NativeEip712V3SignResult =
+  | {
+      readonly outcome: "signed";
+      readonly identity: string;
+      readonly inputCommitment: `0x${string}`;
+      readonly digest: `0x${string}`;
+      readonly signature: `0x${string}`;
+      readonly signer: string;
+    }
+  | {
+      readonly outcome: "rejected" | "expired" | "interrupted";
+      readonly identity: string;
+    };
+
 export interface NativeSigningFlowPort {
   personalSign(
     account: SecretAccount,
@@ -167,6 +190,13 @@ export interface NativeSigningFlowPort {
     account: SecretAccount,
     review: Eip712Review,
   ): Promise<NativeEip712V4SignResult>;
+  /** Frozen native legacy-V3 port; transport composition remains intentionally separate. */
+  eip712V3(
+    account: SecretAccount,
+    review: Eip712V3CompatibilityReview,
+  ): Promise<NativeEip712V3SignResult>;
+  /** Idempotently interrupts only the native V3 review with this exact identity. */
+  cancelEip712V3(identity: string): Promise<void>;
 }
 
 /** Dormant local-transfer signer. A signed result still has no broadcast authority. */
@@ -174,6 +204,8 @@ export interface NativeTransferSigningFlowPort {
   nativeTransfer(
     request: NativeTransferSigningRequest,
   ): Promise<NativeTransferSigningAuthorization>;
+  /** Idempotently interrupts only this transaction review. */
+  cancelNativeTransfer?(operationId: string): Promise<void>;
 }
 
 /** Dormant single-contract-call signer. Signed evidence grants no submission authority. */
@@ -181,6 +213,7 @@ export interface ContractCallSigningFlowPort {
   contractCall(
     request: ContractCallSigningRequest,
   ): Promise<ContractCallSigningAuthorization>;
+  cancelContractCall?(operationId: string): Promise<void>;
 }
 
 /** Exact ERC-20 transfer signer. Signed evidence still grants no submission authority. */
@@ -188,6 +221,7 @@ export interface Erc20TransferSigningFlowPort {
   erc20Transfer(
     request: Erc20TransferSigningRequest,
   ): Promise<Erc20TransferSigningAuthorization>;
+  cancelErc20Transfer?(operationId: string): Promise<void>;
 }
 
 /** Exact type-4 selected-account self-revocation signer. */
@@ -202,4 +236,6 @@ export interface EarnWorkflowSigningFlowPort {
   earnWorkflow(
     request: EarnWorkflowSigningRequest,
   ): Promise<EarnWorkflowNativeResult>;
+  /** Idempotently interrupts only the matching fixed-catalog Earn review. */
+  cancelEarnWorkflow(operationId: string): Promise<void>;
 }

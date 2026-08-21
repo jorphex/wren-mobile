@@ -1,3 +1,4 @@
+import { keccak256 } from "ethers";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
@@ -6,19 +7,26 @@ import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { getEarnVariant } from "../domain/earn";
 import {
   deriveEarnWorkflowStep,
+  earnWorkflowObservedAsset,
+  earnWorkflowRpcChainId,
+  isEarnWorkflowChainId,
+  type EarnWorkflowChainId,
   type EarnWorkflowProfile,
   type EarnWorkflowRequest,
 } from "../domain/earnWorkflow";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
+import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import {
   createEarnWorkflowPreflight,
   type EarnWorkflowPreflight,
 } from "./earnWorkflowPreflight";
+import { isEarnWorkflowMetadataEligible } from "./earnWorkflowMetadata";
 
 const METHODS = Object.freeze([
   "eth_getBlockByNumber",
   "eth_call",
   "eth_chainId",
+  "eth_getCode",
 ]);
 const HASH = /^0x[0-9a-f]{64}$/;
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
@@ -30,13 +38,15 @@ const MAX_DEPOSIT = "402d267d";
 const MAX_WITHDRAW = "ce96cb77";
 const MAX_REDEEM = "d905777e";
 const GET_COOLDOWN_STATUS = "c4c53a42";
+const DECIMALS = "313ce567";
 
 export type EarnWorkflowCoordinatorErrorCode =
   | "invalid-request"
   | "authority-changed"
   | "network-changed"
   | "rpc-failed"
-  | "anchor-changed";
+  | "anchor-changed"
+  | "metadata-unavailable";
 
 export class EarnWorkflowCoordinatorError extends Error {
   constructor(readonly code: EarnWorkflowCoordinatorErrorCode) {
@@ -48,7 +58,7 @@ export class EarnWorkflowCoordinatorError extends Error {
 interface Authority {
   readonly accountId: string;
   readonly accountAddress: `0x${string}`;
-  readonly chainId: "eip155:1";
+  readonly chainId: EarnWorkflowChainId;
   readonly rpcConfigFingerprint: `0x${string}`;
 }
 
@@ -70,6 +80,11 @@ export interface EarnWorkflowRequiredAnchor {
 export interface EarnWorkflowCoordinatorOptions {
   /** Cancellation is advisory to SQLite but actively closes pinned RPC work. */
   readonly signal?: AbortSignal;
+  /**
+   * Optional public Kong observation. New capital needs fresh exact-product
+   * eligibility; verified exit routes deliberately remain independent of it.
+   */
+  readonly metadata?: EarnCatalogMetadataEvidence;
 }
 
 function fail(code: EarnWorkflowCoordinatorErrorCode): never {
@@ -103,6 +118,24 @@ function exactObject(candidate: unknown): Record<string, unknown> {
 function word(value: unknown): string {
   if (typeof value !== "string" || !WORD.test(value)) throw new Error("word");
   return BigInt(value).toString();
+}
+
+function decimals(value: unknown): number {
+  const parsed = BigInt(word(value));
+  if (parsed > 255n) throw new Error("decimals");
+  return Number(parsed);
+}
+
+function codeHash(value: unknown): `0x${string}` {
+  if (
+    typeof value !== "string" ||
+    value === "0x" ||
+    value.length > 49_154 ||
+    !/^0x(?:[0-9a-f]{2})+$/u.test(value)
+  ) {
+    throw new Error("code");
+  }
+  return keccak256(value) as `0x${string}`;
 }
 
 function addressWord(address: string): string {
@@ -143,7 +176,11 @@ async function readAuthority(
   const chains = await readEvmChainRegistry(database);
   const account = accounts.selected;
   const chain = chains.selected;
-  if (!account || account.type === "watch" || chain.id !== "eip155:1") {
+  if (
+    !account ||
+    account.type === "watch" ||
+    !isEarnWorkflowChainId(chain.id)
+  ) {
     fail("authority-changed");
   }
   const fingerprint = computeRpcConfigFingerprint({
@@ -159,7 +196,7 @@ async function readAuthority(
   return Object.freeze({
     accountId: account.id,
     accountAddress: account.address as `0x${string}`,
-    chainId: "eip155:1",
+    chainId: chain.id,
     rpcConfigFingerprint: fingerprint as `0x${string}`,
   });
 }
@@ -172,6 +209,17 @@ async function atAnchor(
 ): Promise<unknown> {
   return session.request("eth_call", [
     { to, data },
+    { blockHash: anchor.hash, requireCanonical: true },
+  ]);
+}
+
+async function codeAtAnchor(
+  session: RpcReadSession,
+  address: string,
+  anchor: Anchor,
+): Promise<unknown> {
+  return session.request("eth_getCode", [
+    address,
     { blockHash: anchor.hash, requireCanonical: true },
   ]);
 }
@@ -224,8 +272,13 @@ export async function buildAdmittedEarnWorkflowPreflight(
   assertActive(options.signal);
   const observedAtMs = nowMs();
   const step = deriveEarnWorkflowStep(request, initial.accountAddress, profile);
+  if (step.chainId !== initial.chainId) fail("authority-changed");
+  if (!isEarnWorkflowMetadataEligible(step, options.metadata, observedAtMs)) {
+    fail("metadata-unavailable");
+  }
   const variant = getEarnVariant(step.vaultId, step.variantId);
   if (!variant) fail("invalid-request");
+  const observedAsset = earnWorkflowObservedAsset(step);
   // Position, cooldown, and ERC-4626 capacity are properties of the fixed
   // vault variant, never of a zap/periphery target used for one action.
   const observationTarget = variant.address;
@@ -267,6 +320,9 @@ export async function buildAdmittedEarnWorkflowPreflight(
     const approval = step.approval;
     const [
       allowanceValue,
+      assetCodeValue,
+      assetDecimalsValue,
+      assetBalanceValue,
       sharesValue,
       maxDepositValue,
       maxWithdrawValue,
@@ -281,6 +337,14 @@ export async function buildAdmittedEarnWorkflowPreflight(
             anchor,
           )
         : Promise.resolve(null),
+      codeAtAnchor(session, observedAsset.address, anchor),
+      atAnchor(session, observedAsset.address, `0x${DECIMALS}`, anchor),
+      atAnchor(
+        session,
+        observedAsset.address,
+        call1(BALANCE_OF, initial.accountAddress),
+        anchor,
+      ),
       atAnchor(
         session,
         observationTarget,
@@ -308,6 +372,8 @@ export async function buildAdmittedEarnWorkflowPreflight(
       atAnchor(session, step.target, step.data, anchor),
     ]);
     assertActive(options.signal);
+    const assetDecimals = decimals(assetDecimalsValue);
+    if (assetDecimals !== observedAsset.decimals) throw new Error("decimals");
     if (
       typeof simulation !== "string" ||
       !/^0x(?:[0-9a-f]{2})*$/u.test(simulation)
@@ -331,7 +397,8 @@ export async function buildAdmittedEarnWorkflowPreflight(
     if (canonical.hash !== anchor.hash) fail("anchor-changed");
     const chainId = await session.request("eth_chainId", []);
     assertActive(options.signal);
-    if (chainId !== "0x1") fail("network-changed");
+    if (chainId !== earnWorkflowRpcChainId(initial.chainId))
+      fail("network-changed");
     const final = await readAuthority(database, rpc);
     if (JSON.stringify(initial) !== JSON.stringify(final))
       fail("authority-changed");
@@ -358,7 +425,13 @@ export async function buildAdmittedEarnWorkflowPreflight(
                 valueBaseUnits: word(allowanceValue),
               }
             : null,
+        asset: {
+          token: observedAsset.address,
+          decimals: assetDecimals,
+          codeHash: codeHash(assetCodeValue),
+        },
         position: {
+          assetBalanceBaseUnits: word(assetBalanceValue),
           variantSharesBaseUnits: word(sharesValue),
           cooldownSharesBaseUnits: parsedCooldown?.sharesBaseUnits ?? "0",
           cooldownStatus: parsedCooldown?.status ?? "none",

@@ -13,6 +13,7 @@ import {
   revalidateNativeTransferPreflight,
   type NativeTransferPreflightInput,
 } from "./nativeTransferPreflight";
+import { prepareEip1559FeeEdit } from "./eip1559FeeEdit";
 
 const SENDER = "0x000000000000000000000000000000000000dEaD";
 const RECIPIENT = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
@@ -68,6 +69,45 @@ function finalReview(input = validInput()) {
     },
     evaluatedAtMs: input.observedAtMs + 1,
   });
+}
+
+function feeEditedInput(): NativeTransferPreflightInput {
+  const source = validInput();
+  const original = prepareNativeTransferPreflight(source).unsignedTransaction;
+  if (original.type !== "eip1559") throw new Error("expected type 2");
+  const feeEdit = prepareEip1559FeeEdit({
+    source: {
+      operationId: `txop:${"c".repeat(32)}`,
+      profile: "native-transfer-type2-v1",
+      chainId: "eip155:1",
+      configFingerprint: HASH_A,
+      preflightFingerprint: HASH_B,
+      signerId: source.signer.id,
+      signerAddress: source.signer.address,
+      unsignedTransaction: original.serialized as `0x02${string}`,
+      state: "reviewing",
+      createdAt: source.observedAtMs - 1,
+      updatedAt: source.observedAtMs,
+    },
+    fees: {
+      maxFeePerGas: original.maxFeePerGas + 1n,
+      maxPriorityFeePerGas: original.maxPriorityFeePerGas,
+    },
+    observedAtMs: source.observedAtMs,
+    expiresAtMs: source.expiresAtMs,
+  });
+  return {
+    ...source,
+    feePolicy: "user-override",
+    feeEdit,
+    fee: {
+      kind: "eip1559",
+      nextBaseFeePerGas:
+        source.fee.kind === "eip1559" ? source.fee.nextBaseFeePerGas : "0x0",
+      maxPriorityFeePerGas: `0x${feeEdit.fees.maxPriorityFeePerGas.toString(16)}`,
+      maxFeePerGas: `0x${feeEdit.fees.maxFeePerGas.toString(16)}`,
+    },
+  };
 }
 
 function expectCode(code: string, operation: () => unknown): void {
@@ -198,6 +238,32 @@ describe("native transfer preflight", () => {
     ]) {
       assert.throws(() => revalidateNativeTransferPreflight(forged));
     }
+  });
+
+  test("binds an immutable user fee pair without changing native payload fields", () => {
+    const input = feeEditedInput();
+    const review = finalReview(input);
+    assert.equal(review.evidence.feeEdit?.fees.policy, "user-override");
+    assert.equal(
+      review.fee.kind === "eip1559" && review.fee.maxFeePerGas,
+      input.feeEdit?.fees.maxFeePerGas,
+    );
+    assert.equal(
+      review.unsignedTransaction.type === "eip1559" &&
+        review.unsignedTransaction.serialized,
+      input.feeEdit?.edited.unsignedSerialized,
+    );
+    assert.deepEqual(revalidateNativeTransferPreflight(review), review);
+
+    expectCode(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid, () =>
+      prepareNativeTransferPreflight({
+        ...input,
+        fee: {
+          ...(input.fee as Extract<typeof input.fee, { kind: "eip1559" }>),
+          maxFeePerGas: `0x${(input.feeEdit!.fees.maxFeePerGas + 1n).toString(16)}`,
+        },
+      }),
+    );
   });
 
   test("derives a legacy transaction without inferring legacy from malformed EIP-1559 evidence", () => {
