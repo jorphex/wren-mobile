@@ -23,8 +23,10 @@ import type { SecretAccount } from "../domain/account";
 import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
 import { formatBaseUnits } from "../domain/balance";
 import type { RpcPort } from "../ports/rpc";
-import type { NativeTransferSigningAuthorization } from "../domain/nativeTransferExecution";
-import type { NativeTransferSigningRequest } from "../domain/nativeTransferExecution";
+import type {
+  NativeTransferSigningAuthorization,
+  NativeTransferSigningRequest,
+} from "../domain/nativeTransferExecution";
 import type {
   ContractCallSigningAuthorization,
   ContractCallSigningRequest,

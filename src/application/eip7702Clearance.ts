@@ -1,7 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
-import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
-import { RpcRouter } from "../adapters/rpc/router";
+import { computeRpcConfigFingerprint, RpcRouter } from "../adapters/rpc/router";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { readTransactionOperation } from "../adapters/sqlite/transactionOperations";
 import {
