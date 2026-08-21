@@ -3,21 +3,15 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -44,11 +38,10 @@ internal class AndroidErc20TransferSigningFlowFragment : DialogFragment() {
   }
 
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = Dialog(
-    requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar,
+    requireContext(), AndroidWrenSigningUi.DIALOG_THEME,
   ).also {
     it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    it.window?.setWindowAnimations(0)
-    it.setCanceledOnTouchOutside(false)
+    AndroidWrenSigningUi.styleDialog(it)
   }
 
   override fun onCreateView(
@@ -66,8 +59,7 @@ internal class AndroidErc20TransferSigningFlowFragment : DialogFragment() {
     super.onStart()
     dialog?.window?.apply {
       addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-      setWindowAnimations(0)
-      setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+      AndroidWrenSigningUi.configureFullScreen(this)
     }
   }
 
@@ -155,16 +147,12 @@ internal class AndroidErc20TransferSigningFlowController(
 
   fun createView(context: Context, owner: AndroidErc20TransferSigningFlowFragment): View {
     fragment = owner
-    val content = LinearLayout(context).apply {
-      orientation = LinearLayout.VERTICAL
-      setPadding(dp(20), dp(24), dp(20), dp(32))
-      setBackgroundColor(Color.rgb(11, 15, 12))
+    return AndroidWrenSigningUi.root(context) {
       addView(text(context, "Review token transfer", 28, true))
+      addFact(context, "Token amount", units(facts.amount, facts.tokenDecimals), mono = true, strong = true)
+      addFact(context, "Send to", address(facts.recipient), mono = true)
       addFact(context, "Network", request.chain.name)
       addFact(context, "From", request.signer.address, mono = true)
-      addFact(context, "Token contract", address(facts.tokenContract), mono = true)
-      addFact(context, "Send to", address(facts.recipient), mono = true)
-      addFact(context, "Token amount", units(facts.amount, facts.tokenDecimals), mono = true)
       addFact(context, "Maximum network fee", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
       addFact(context, "Token balance after", units(facts.tokenBalanceAfter, facts.tokenDecimals), mono = true)
       addFact(context, "Native balance after maximum fee", "${units(facts.nativeBalanceAfter, 18)} ${request.chain.currencySymbol}", mono = true)
@@ -173,30 +161,24 @@ internal class AndroidErc20TransferSigningFlowController(
         "Token source",
         if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) "Added by you · metadata is not verified" else "Reviewed bundled catalog",
       )
+      addFact(context, "Token contract", address(facts.tokenContract), mono = true)
       if (warnings.isNotEmpty()) {
         addView(text(context, "Confirm warnings", 18, true))
         warnings.forEachIndexed { index, warning ->
-          addView(CheckBox(context).apply {
-            text = warning
-            setTextColor(Color.rgb(232, 239, 233))
-            minHeight = dp(48)
-            buttonTintList = android.content.res.ColorStateList.valueOf(Color.rgb(132, 238, 157))
-            contentDescription = "Acknowledge warning ${index + 1}: $warning"
-            setOnCheckedChangeListener { _, _ -> updateApproval() }
-            boxes += this
-          })
+          addView(AndroidWrenSigningUi.acknowledgment(
+            context,
+            warning,
+            "Acknowledge warning ${index + 1}: $warning",
+            { updateApproval() },
+          ).also(boxes::add))
         }
       }
       addFact(context, "Review expires", formatExpiry(request.expiresAtMs))
+      addView(AndroidWrenSigningUi.divider(context))
       addView(action(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = action(context, "Sign token transfer", action = ::approve).also(::addView)
       updateApproval()
-    }
-    return ScrollView(context).apply {
-      isFillViewport = true
-      addView(content)
-      accessibilityRoot = this
-    }
+    }.also { accessibilityRoot = it }
   }
 
   fun rejectByUser() = settle("rejected")
@@ -288,7 +270,9 @@ internal class AndroidErc20TransferSigningFlowController(
   }
 
   private fun securityActive(): Boolean =
-    !settled.get() && !expired() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    !settled.get() && !expired() &&
+      activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+      ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
 
   private fun expired(): Boolean = System.currentTimeMillis() >= request.expiresAtMs
 
@@ -358,33 +342,23 @@ internal class AndroidErc20TransferSigningFlowController(
     onSettled()
   }
 
-  private fun LinearLayout.addFact(context: Context, label: String, value: String, mono: Boolean = false) {
-    addView(text(context, label, 13, true).apply { setTextColor(Color.rgb(161, 174, 164)) })
-    addView(text(context, value, 16, false, mono).apply { setPadding(0, 0, 0, dp(14)) })
+  private fun LinearLayout.addFact(
+    context: Context,
+    label: String,
+    value: String,
+    mono: Boolean = false,
+    strong: Boolean = false,
+  ) {
+    addView(AndroidWrenSigningUi.label(context, label, 13, heading = true))
+    addView(AndroidWrenSigningUi.value(context, value, mono, strong))
   }
 
   private fun text(context: Context, value: String, size: Int, strong: Boolean, mono: Boolean = false) =
-    TextView(context).apply {
-      text = value
-      textSize = size.toFloat()
-      setTextColor(Color.rgb(242, 248, 243))
-      setLineSpacing(0f, 1.1f)
-      if (strong) setTypeface(typeface, Typeface.BOLD)
-      if (mono) typeface = Typeface.MONOSPACE
-    }
+    if (strong) AndroidWrenSigningUi.label(context, value, size, heading = true)
+    else AndroidWrenSigningUi.value(context, value, mono)
 
   private fun action(context: Context, label: String, secondary: Boolean = false, action: () -> Unit) =
-    Button(context).apply {
-      text = label
-      minHeight = dp(52)
-      setTextColor(if (secondary) Color.rgb(232, 239, 233) else Color.rgb(8, 14, 10))
-      background = GradientDrawable().apply {
-        cornerRadius = dp(12).toFloat()
-        setColor(if (secondary) Color.rgb(34, 43, 36) else Color.rgb(132, 238, 157))
-      }
-      setOnClickListener { action() }
-      layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
-    }
+    AndroidWrenSigningUi.button(context, label, secondary, action = action)
 
   private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 

@@ -32,6 +32,7 @@ describe("native core boundary", () => {
       "wren_vault_join_envelope",
       "wren_vault_parse_envelope",
       "wren_vault_generate_mnemonic",
+      "wren_vault_generate_private_key",
       "wren_vault_encode_mnemonic",
       "wren_vault_encode_private_key",
       "wren_vault_derive_evm_address",
@@ -193,6 +194,7 @@ describe("native core boundary", () => {
     assert.match(kotlin, /parseEnvelope\([\s\S]*envelope: ByteBuffer/);
     for (const operation of [
       "generateMnemonic",
+      "generatePrivateKey",
       "encodeMnemonic",
       "encodePrivateKey",
       "deriveEvmAddress",
@@ -218,6 +220,7 @@ describe("native core boundary", () => {
     const androidBuild = read("scripts/build-rust-core-android.sh");
     for (const symbol of [
       "generateMnemonic",
+      "generatePrivateKey",
       "encodeMnemonic",
       "encodePrivateKey",
       "deriveEvmAddress",
@@ -538,6 +541,9 @@ describe("native core boundary", () => {
     const flow = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidSecretFlow.kt",
     );
+    const signingUi = read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidWrenSigningUi.kt",
+    );
     const module = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/WrenVaultModule.kt",
     );
@@ -572,7 +578,9 @@ describe("native core boundary", () => {
     assert.match(flow, /setOnEditorActionListener/);
     assert.match(flow, /isSaveEnabled = false/);
     assert.match(flow, /ScrollView/);
-    assert.match(flow, /setWindowAnimations\(0\)/);
+    assert.match(flow, /AndroidWrenSigningUi\.styleDialog/);
+    assert.match(flow, /AndroidWrenSigningUi\.configureFullScreen/);
+    assert.match(signingUi, /setWindowAnimations\(0\)/);
     assert.match(flow, /onUserCancellation/);
     assert.match(flow, /pendingSecretInput\?\.let\(::wipeNativeSecret\)/);
     assert.match(flow, /ColorStateList/);
@@ -581,6 +589,19 @@ describe("native core boundary", () => {
     assert.match(flow, /Your wallet is unchanged/);
     assert.match(flow, /ACCESSIBLE_RECOVERY_TIMEOUT_MILLIS = 120_000L/);
     assert.match(flow, /This screen will close in 30 seconds/);
+    assert.match(flow, /AndroidSeedChildDerivationPublicAddress\.checksummed/);
+    assert.match(flow, /CONCEALED_PRIVATE_KEY/);
+    assert.match(flow, /"Show private key"/);
+    assert.match(flow, /"Hide private key"/);
+    assert.match(flow, /SOFT_INPUT_ADJUST_RESIZE/);
+    assert.match(
+      flow,
+      /generated\.matches\(candidate\)[\s\S]*authenticateCreate\("Authorize private-key creation"/,
+    );
+    assert.match(
+      flow,
+      /Authentication ended\. Nothing changed\. You can try again\./,
+    );
     assert.match(manifest, /android\.permission\.DETECT_SCREEN_CAPTURE/);
     assert.match(module, /recoverableVaultIds/);
     assert.match(module, /parsed\.vaultId !in recoverableVaultIds/);
@@ -1140,6 +1161,19 @@ describe("native core boundary", () => {
     );
     assert.match(
       flow,
+      /private fun showBackupVerification\(\)[\s\S]*hardenedSecretInput\(activity, privateKey = false\)/,
+    );
+    const backupVerification = flow.slice(
+      flow.indexOf("private fun showBackupVerification()"),
+      flow.indexOf("private fun startBackupComparison()"),
+    );
+    assert.doesNotMatch(backupVerification, /inputType\s*=/);
+    assert.match(flow, /InputType\.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD/);
+    assert.match(flow, /InputType\.TYPE_TEXT_FLAG_NO_SUGGESTIONS/);
+    assert.match(flow, /EditorInfo\.IME_FLAG_NO_EXTRACT_UI/);
+    assert.match(flow, /IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS/);
+    assert.match(
+      flow,
       /startBackupComparison[\s\S]*authenticateOpen\([\s\S]*finishExportMnemonic/,
     );
     assert.match(flow, /secret\.consume \{ phrase -> compareSampledWords/);
@@ -1239,6 +1273,7 @@ describe("native core boundary", () => {
     assert.match(operations, /wren_core_wipe_secret_buffer/);
     assert.match(operations, /storage\.deallocate\(\)/);
     assert.match(operations, /wren_vault_generate_mnemonic/);
+    assert.match(operations, /wren_vault_generate_private_key/);
     assert.match(operations, /wren_vault_sign_evm_digest/);
     assert.match(operations, /wren_vault_export_mnemonic/);
     assert.doesNotMatch(operations, /\[UInt8\]|NSString/);
@@ -1323,6 +1358,10 @@ describe("native core boundary", () => {
         module.indexOf("IOSSecretFlowRequest(record: request)"),
     );
     assert.match(flow, /record\.keys\.allSatisfy/);
+    assert.match(
+      flow,
+      /guard hasDeviceLock else \{[\s\S]*E_SECRET_FLOW_DEVICE_LOCK_REQUIRED/,
+    );
     assert.match(flow, /"recoverInterrupted"/);
     assert.match(flow, /UIScreen\.capturedDidChangeNotification/);
     assert.match(flow, /UIApplication\.willResignActiveNotification/);
@@ -1339,11 +1378,31 @@ describe("native core boundary", () => {
     assert.match(flow, /input\.isSecureTextEntry = true/);
     assert.match(
       flow,
-      /Authentication was cancelled or did not complete\. Try again\./,
+      /Authentication ended\. Nothing changed\. You can try again\./,
     );
     assert.match(
       flow,
-      /authorizeVaultDeletion[\s\S]*isAuthenticationCancellation\(error\)[\s\S]*showInputError\("Authentication was cancelled\. Try again\."\)/,
+      /authorizeVaultDeletion[\s\S]*isAuthenticationCancellation\(error\)[\s\S]*showInputError\("Authentication ended\. Nothing changed\. You can try again\."\)/,
+    );
+    assert.match(flow, /checksummedAddress\(addressBytes\)/);
+    assert.match(
+      flow,
+      /return "0x" \+ buffer\.map \{ String\(format: "%02x", \$0\) \}\.joined\(\)/,
+    );
+    assert.match(flow, /let display = NSMutableAttributedString\(/);
+    assert.match(flow, /\.foregroundColor: Self\.wrenTextMuted/);
+    assert.match(flow, /UIFont\.monospacedSystemFont\(/);
+    assert.match(
+      flow,
+      /label\.accessibilityLabel = "Word \\\(position \+ 1\)"/,
+    );
+    assert.match(flow, /concealedPrivateKey/);
+    assert.match(flow, /"Show private key"/);
+    assert.match(flow, /"Hide private key"/);
+    assert.match(flow, /scrollView\.contentInset\.bottom = overlap/);
+    assert.match(
+      flow,
+      /guard matches else[\s\S]*beginCreate\([\s\S]*accountType: "private-key"/,
     );
     assert.match(flow, /showBackupVerificationFailure\(\)/);
     assert.match(flow, /Backup could not be verified/);

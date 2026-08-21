@@ -74,6 +74,7 @@ for rust_target in ${WREN_TARGETS}; do
     _wren_vault_join_envelope \
     _wren_vault_parse_envelope \
     _wren_vault_generate_mnemonic \
+    _wren_vault_generate_private_key \
     _wren_vault_encode_mnemonic \
     _wren_vault_encode_private_key \
     _wren_vault_derive_evm_address \

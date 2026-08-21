@@ -1,0 +1,373 @@
+package io.github.jorphex.wren.vault
+
+import android.app.Dialog
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.text.LineBreaker
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.provider.Settings
+import android.text.Layout
+import android.view.Gravity
+import android.view.View
+import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.widget.CompoundButtonCompat
+
+internal enum class AndroidWrenSigningTextRole {
+  TITLE,
+  SECTION,
+  FACT_LABEL,
+  BODY,
+  PRIMARY_FACT,
+  TECHNICAL,
+}
+
+/** Pure semantic-role policy, kept independently JVM-testable from Android rendering. */
+internal object AndroidWrenSigningPresentationPolicy {
+  const val STATE_MOTION_MILLIS = 120L
+
+  fun labelRole(size: Int, heading: Boolean): AndroidWrenSigningTextRole = when {
+    heading && size >= 24 -> AndroidWrenSigningTextRole.TITLE
+    heading && size >= 18 -> AndroidWrenSigningTextRole.SECTION
+    heading -> AndroidWrenSigningTextRole.FACT_LABEL
+    else -> AndroidWrenSigningTextRole.BODY
+  }
+
+  fun valueRole(monospace: Boolean, strong: Boolean): AndroidWrenSigningTextRole = when {
+    strong -> AndroidWrenSigningTextRole.PRIMARY_FACT
+    monospace -> AndroidWrenSigningTextRole.TECHNICAL
+    else -> AndroidWrenSigningTextRole.BODY
+  }
+}
+
+/** Presentation-only visual grammar shared by native signing and transaction-review surfaces. */
+internal object AndroidWrenSigningUi {
+  val DIALOG_THEME: Int = android.R.style.Theme_Material_NoActionBar
+  const val EYEBROW = "WREN  ·  SECURE REVIEW"
+
+  val canvas: Int = Color.rgb(9, 12, 10)
+  val inset: Int = Color.rgb(14, 18, 16)
+  val elevated: Int = Color.rgb(20, 26, 22)
+  val panel: Int = Color.rgb(23, 29, 25)
+  val border: Int = Color.rgb(52, 59, 53)
+  val textPrimary: Int = Color.rgb(242, 244, 239)
+  val textSecondary: Int = Color.rgb(208, 214, 206)
+  val textMuted: Int = Color.rgb(137, 149, 139)
+  val textDisabled: Int = Color.rgb(99, 108, 101)
+  val gold: Int = Color.rgb(166, 138, 97)
+  val goldActive: Int = Color.rgb(148, 121, 83)
+  val clay: Int = Color.rgb(223, 131, 119)
+  val clayActive: Int = Color.rgb(195, 105, 96)
+
+  // Expo-registered fonts are not Android resources. Programmatic secure views therefore use
+  // deterministic system fallbacks until Wren deliberately bundles matching res/font assets.
+  val uiTypeface: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+  val uiMediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+  val monoTypeface: Typeface = Typeface.create("monospace", Typeface.NORMAL)
+
+  @Suppress("DEPRECATION")
+  fun styleDialog(dialog: Dialog) {
+    dialog.window?.apply {
+      setWindowAnimations(0)
+      statusBarColor = canvas
+      navigationBarColor = canvas
+    }
+    dialog.setCanceledOnTouchOutside(false)
+  }
+
+  fun configureFullScreen(window: Window?) {
+    window?.setWindowAnimations(0)
+    window?.setLayout(
+      WindowManager.LayoutParams.MATCH_PARENT,
+      WindowManager.LayoutParams.MATCH_PARENT,
+    )
+  }
+
+  fun root(
+    context: Context,
+    content: LinearLayout.() -> Unit,
+  ): ScrollView {
+    val body = vertical(context).apply {
+      gravity = Gravity.TOP
+      setPadding(context.dp(20), context.dp(16), context.dp(20), context.dp(28))
+      setBackgroundColor(canvas)
+      addView(eyebrow(context))
+      content()
+    }
+    return ScrollView(context).apply {
+      isFillViewport = true
+      clipToPadding = false
+      setBackgroundColor(canvas)
+      addView(
+        body,
+        FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT,
+          FrameLayout.LayoutParams.WRAP_CONTENT,
+        ),
+      )
+      setOnApplyWindowInsetsListener { _, insets ->
+        val bars = systemBarInsets(insets)
+        body.setPadding(
+          context.dp(20) + bars[0],
+          context.dp(16) + bars[1],
+          context.dp(20) + bars[2],
+          context.dp(28) + bars[3],
+        )
+        insets
+      }
+      val title = body.getChildAt(1) as TextView
+      title.isFocusable = true
+      ViewCompat.setAccessibilityPaneTitle(this, title.text)
+      if (motionEnabled(context)) {
+        alpha = 0f
+        animate()
+          .alpha(1f)
+          .setDuration(AndroidWrenSigningPresentationPolicy.STATE_MOTION_MILLIS)
+          .start()
+      }
+    }
+  }
+
+  fun vertical(context: Context): LinearLayout = LinearLayout(context).apply {
+    orientation = LinearLayout.VERTICAL
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    )
+  }
+
+  fun label(
+    context: Context,
+    content: String,
+    size: Int,
+    heading: Boolean,
+  ): TextView = TextView(context).apply {
+    val role = AndroidWrenSigningPresentationPolicy.labelRole(size, heading)
+    text = content
+    textSize = when (role) {
+      AndroidWrenSigningTextRole.TITLE -> 26f
+      AndroidWrenSigningTextRole.SECTION -> 18f
+      AndroidWrenSigningTextRole.FACT_LABEL -> 13f
+      else -> size.toFloat()
+    }
+    setTextColor(
+      when (role) {
+        AndroidWrenSigningTextRole.FACT_LABEL -> gold
+        AndroidWrenSigningTextRole.BODY -> textSecondary
+        else -> textPrimary
+      },
+    )
+    typeface = when (role) {
+      AndroidWrenSigningTextRole.TITLE,
+      AndroidWrenSigningTextRole.SECTION,
+      AndroidWrenSigningTextRole.FACT_LABEL -> uiMediumTypeface
+      else -> uiTypeface
+    }
+    setLineSpacing(0f, 1.08f)
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    ViewCompat.setAccessibilityHeading(this, heading)
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply {
+      topMargin = if (role == AndroidWrenSigningTextRole.TITLE) 0 else context.dp(10)
+      bottomMargin = context.dp(
+        when (role) {
+          AndroidWrenSigningTextRole.TITLE -> 8
+          AndroidWrenSigningTextRole.SECTION -> 8
+          AndroidWrenSigningTextRole.FACT_LABEL -> 5
+          else -> 10
+        },
+      )
+    }
+  }
+
+  fun value(
+    context: Context,
+    content: String,
+    monospace: Boolean = false,
+    strong: Boolean = false,
+  ): TextView = label(context, content, if (strong) 19 else 16, heading = false).apply {
+    when (AndroidWrenSigningPresentationPolicy.valueRole(monospace, strong)) {
+      AndroidWrenSigningTextRole.PRIMARY_FACT -> {
+        setTextColor(textPrimary)
+        textSize = 19f
+        typeface = uiMediumTypeface
+      }
+      AndroidWrenSigningTextRole.TECHNICAL -> {
+        setTextColor(textSecondary)
+        typeface = monoTypeface
+      }
+      else -> {
+        setTextColor(textSecondary)
+        typeface = uiTypeface
+      }
+    }
+    setHorizontallyScrolling(false)
+    breakStrategy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      LineBreaker.BREAK_STRATEGY_SIMPLE
+    } else {
+      Layout.BREAK_STRATEGY_SIMPLE
+    }
+    hyphenationFrequency = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      LineBreaker.HYPHENATION_FREQUENCY_NONE
+    } else {
+      Layout.HYPHENATION_FREQUENCY_NONE
+    }
+    setTextIsSelectable(false)
+    isLongClickable = false
+  }
+
+  fun button(
+    context: Context,
+    content: String,
+    secondary: Boolean = false,
+    destructive: Boolean = false,
+    action: () -> Unit,
+  ): Button = Button(context).apply {
+    text = content
+    isAllCaps = false
+    minHeight = context.dp(48)
+    minimumHeight = context.dp(48)
+    minimumWidth = 0
+    typeface = uiMediumTypeface
+    textSize = 15f
+    gravity = Gravity.CENTER
+    setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(12))
+    backgroundTintList = null
+    background = buttonBackground(context, secondary, destructive)
+    setTextColor(
+      ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(textDisabled, if (secondary) textPrimary else canvas),
+      ),
+    )
+    setOnClickListener { action() }
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply { bottomMargin = context.dp(10) }
+  }
+
+  fun acknowledgment(
+    context: Context,
+    content: String,
+    accessibilityContent: String = content,
+    changed: () -> Unit,
+  ): CheckBox = CheckBox(context).apply {
+    text = content
+    contentDescription = accessibilityContent
+    isChecked = false
+    minHeight = context.dp(48)
+    setTextColor(textPrimary)
+    textSize = 16f
+    typeface = uiTypeface
+    setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+    background = panelBackground(context)
+    CompoundButtonCompat.setButtonTintList(this, ColorStateList.valueOf(gold))
+    setOnCheckedChangeListener { _, _ -> changed() }
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply { bottomMargin = context.dp(10) }
+  }
+
+  fun divider(context: Context): View = View(context).apply {
+    setBackgroundColor(border)
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      context.dp(1),
+    ).apply {
+      topMargin = context.dp(8)
+      bottomMargin = context.dp(16)
+    }
+  }
+
+  fun panelBackground(context: Context, insetPanel: Boolean = false): GradientDrawable =
+    shape(
+      context,
+      if (insetPanel) inset else panel,
+      border,
+    )
+
+  private fun eyebrow(context: Context): TextView = TextView(context).apply {
+    text = EYEBROW
+    setTextColor(gold)
+    textSize = 12f
+    typeface = uiMediumTypeface
+    letterSpacing = 0.08f
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply { bottomMargin = context.dp(20) }
+  }
+
+  private fun buttonBackground(
+    context: Context,
+    secondary: Boolean,
+    destructive: Boolean,
+  ): StateListDrawable = StateListDrawable().apply {
+    val normal = when {
+      secondary -> shape(context, panel, border)
+      destructive -> shape(context, clay)
+      else -> shape(context, gold)
+    }
+    val pressed = when {
+      secondary -> shape(context, elevated, gold)
+      destructive -> shape(context, clayActive)
+      else -> shape(context, goldActive)
+    }
+    addState(intArrayOf(-android.R.attr.state_enabled), shape(context, elevated, border))
+    addState(intArrayOf(android.R.attr.state_pressed), pressed)
+    addState(intArrayOf(), normal)
+  }
+
+  private fun shape(
+    context: Context,
+    color: Int,
+    stroke: Int? = null,
+  ): GradientDrawable = GradientDrawable().apply {
+    setColor(color)
+    cornerRadius = context.dp(5).toFloat()
+    stroke?.let { setStroke(context.dp(1), it) }
+  }
+
+  private fun motionEnabled(context: Context): Boolean = try {
+    Settings.Global.getFloat(
+      context.contentResolver,
+      Settings.Global.ANIMATOR_DURATION_SCALE,
+      1f,
+    ) > 0f
+  } catch (_: RuntimeException) {
+    false
+  }
+
+  @Suppress("DEPRECATION")
+  private fun systemBarInsets(insets: WindowInsets): IntArray =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val bars = insets.getInsets(WindowInsets.Type.systemBars())
+      intArrayOf(bars.left, bars.top, bars.right, bars.bottom)
+    } else {
+      intArrayOf(
+        insets.systemWindowInsetLeft,
+        insets.systemWindowInsetTop,
+        insets.systemWindowInsetRight,
+        insets.systemWindowInsetBottom,
+      )
+    }
+
+  private fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}

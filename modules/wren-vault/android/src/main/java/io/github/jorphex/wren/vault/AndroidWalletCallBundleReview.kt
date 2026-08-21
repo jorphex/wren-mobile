@@ -1,18 +1,17 @@
 package io.github.jorphex.wren.vault
 
 import android.app.Dialog
-import android.graphics.Color
-import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
-import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import java.math.BigInteger
 import androidx.fragment.app.FragmentActivity
-import androidx.core.view.ViewCompat
+import androidx.lifecycle.Lifecycle
 import expo.modules.kotlin.Promise
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Bounded high-level consent only; fresh transaction preflights are parsed later. */
 internal data class AndroidWalletCallBundleReviewRequest(
@@ -68,55 +67,131 @@ internal class AndroidWalletCallBundleReviewController(
   private val promise: Promise,
   private val onSettled: () -> Unit,
 ) {
+  private val mainHandler = Handler(Looper.getMainLooper())
   private var dialog: Dialog? = null
-  private var settled = false
+  private val settled = AtomicBoolean(false)
+  private var expiryTask: Runnable? = null
+
   fun present() {
     if (System.currentTimeMillis() >= request.expiresAtMs) return settle("expired")
-    val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32); setBackgroundColor(Color.rgb(9, 12, 10)) }
-    fun text(value: String, size: Float = 16f, heading: Boolean = false) = TextView(activity).apply {
-      this.text = value; textSize = size; setTextColor(Color.WHITE); isFocusable = true
-      if (heading) ViewCompat.setAccessibilityHeading(this, true)
-      body.addView(this)
+    fun text(
+      value: String,
+      size: Int = 16,
+      heading: Boolean = false,
+      technical: Boolean = false,
+      strong: Boolean = false,
+    ): TextView = if (heading) {
+      AndroidWrenSigningUi.label(activity, value, size, heading = true)
+    } else {
+      AndroidWrenSigningUi.value(activity, value, monospace = technical, strong = strong)
     }
-    text("Review request", 26f, true)
-    text("Requested by ${request.requesterLabel} (unverified)")
-    request.requesterUrl?.let { text(it) }
-    text("Account", 18f, true); text(request.signerAddress)
-    text("Network", 18f, true); text(request.chainId)
-    text("Review expires ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(request.expiresAtMs))}")
-    request.calls.forEachIndexed { index, call ->
-      text("Call ${index + 1} of ${request.calls.size}", 20f, true)
-      text("To", 16f, true); text(call.to)
-      val wei = BigInteger(call.value.removePrefix("0x"), 16)
-      text("Amount", 16f, true); text("${java.math.BigDecimal(wei).movePointLeft(18).stripTrailingZeros().toPlainString()} ${request.currencySymbol}")
-      text("Exact raw wei", 16f, true); text(call.value)
-      text("Data", 16f, true)
-      text("${(call.data.length - 2) / 2} bytes. Full data:")
-      text(call.data)
+    var continueButton: Button? = null
+    val reviewRoot = AndroidWrenSigningUi.root(activity) {
+      addView(text("Review sequential calls", 26, heading = true))
+      addView(text("${request.calls.size} calls will be reviewed and sent one at a time.", strong = true))
+      addView(text("Requested by", 13, heading = true))
+      addView(text("${request.requesterLabel} · unverified"))
+      request.requesterUrl?.let {
+        addView(text("Requester URL", 13, heading = true))
+        addView(text(it))
+      }
+      addView(text("Account", 13, heading = true))
+      addView(text(request.signerAddress, technical = true))
+      addView(text("Network", 13, heading = true))
+      addView(text(request.chainId))
+      request.calls.forEachIndexed { index, call ->
+        addView(text("Call ${index + 1} of ${request.calls.size}", 18, heading = true))
+        val wei = BigInteger(call.value.removePrefix("0x"), 16)
+        addView(text("Amount", 13, heading = true))
+        addView(text(
+          "${java.math.BigDecimal(wei).movePointLeft(18).stripTrailingZeros().toPlainString()} ${request.currencySymbol}",
+          technical = true,
+          strong = true,
+        ))
+        addView(text("To", 13, heading = true))
+        addView(text(call.to, technical = true))
+        addView(text("Technical details", 13, heading = true))
+        addView(text("Exact raw wei: ${call.value}", technical = true))
+        addView(text("${(call.data.length - 2) / 2} bytes. Full data:"))
+        addView(text(call.data, technical = true))
+      }
+      addView(text("What sequential means", 18, heading = true))
+      addView(text("An earlier call may complete even if a later call fails. Completed calls cannot be undone."))
+      addView(text("Each call gets a separate device-lock confirmation."))
+      lateinit var acknowledgement: CheckBox
+      acknowledgement = AndroidWrenSigningUi.acknowledgment(
+        activity,
+        "I understand that some calls may complete while others fail.",
+      ) { continueButton?.isEnabled = acknowledgement.isChecked }
+      addView(acknowledgement)
+      addView(text(
+        "Review expires ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(request.expiresAtMs))}",
+      ))
+      addView(AndroidWrenSigningUi.divider(activity))
+      addView(AndroidWrenSigningUi.button(activity, "Reject", secondary = true) { settle("rejected") })
+      continueButton = AndroidWrenSigningUi.button(activity, "Continue") { approve() }.apply {
+        isEnabled = false
+      }.also(::addView)
     }
-    text("These calls are sent one at a time. An earlier call may complete even if a later call fails. Completed calls cannot be undone.")
-    text("Each call gets a separate device-lock confirmation.")
-    val acknowledgement = CheckBox(activity).apply { text = "I understand that some calls may complete while others fail."; setTextColor(Color.WHITE); body.addView(this) }
-    val footer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 8, 32, 24); setBackgroundColor(Color.rgb(9, 12, 10)) }
-    val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; addView(ScrollView(activity).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f)); addView(footer) }
-    val dialog = Dialog(activity).apply { setContentView(root); setCanceledOnTouchOutside(false); window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); window?.setLayout(-1, -1) }
+    val dialog = Dialog(activity, AndroidWrenSigningUi.DIALOG_THEME).apply {
+      window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      AndroidWrenSigningUi.styleDialog(this)
+      setContentView(reviewRoot)
+    }
     this.dialog = dialog
-    footer.addView(Button(activity).apply { text = "Reject"; setOnClickListener { settle("rejected") } })
-    footer.addView(Button(activity).apply { text = "Continue"; isEnabled = false; setOnClickListener { approve() }; acknowledgement.setOnCheckedChangeListener { _, checked -> isEnabled = checked } })
-    dialog.setOnCancelListener { settle("interrupted") }; dialog.show(); dialog.window?.setLayout(-1, -1)
+    dialog.setOnCancelListener { settle("interrupted") }
+    dialog.show()
+    dialog.window?.apply {
+      addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      AndroidWrenSigningUi.configureFullScreen(this)
+    }
+    scheduleExpiry()
   }
   fun interrupt() = settle("interrupted")
   private fun approve() {
-    if (System.currentTimeMillis() >= request.expiresAtMs) return settle("expired")
+    val nowMs = System.currentTimeMillis()
+    if (nowMs >= request.expiresAtMs) return settle("expired")
+    if (!securePresentationActive()) return settle("interrupted")
+    if (!settled.compareAndSet(false, true)) return
+    clearExpiry()
     val session = sessions.create(request.identity, request.intentFingerprint, request.requesterLabel, request.requesterUrl,
-      request.signerId, request.signerAddress, request.chainId, request.expiresAtMs, request.calls, System.currentTimeMillis())
-      ?: return settle("interrupted")
-    if (settled) return
-    settled = true; dialog?.dismiss(); onSettled()
+      request.signerId, request.signerAddress, request.chainId, request.expiresAtMs, request.calls, nowMs)
+    if (session == null) {
+      close()
+      return promise.resolve(mapOf("outcome" to "interrupted", "identity" to request.identity))
+    }
+    close()
     promise.resolve(mapOf("outcome" to "approved", "identity" to request.identity, "sessionId" to session.id))
   }
   private fun settle(outcome: String) {
-    if (settled) return
-    settled = true; dialog?.dismiss(); onSettled(); promise.resolve(mapOf("outcome" to outcome, "identity" to request.identity))
+    if (!settled.compareAndSet(false, true)) return
+    close()
+    promise.resolve(mapOf("outcome" to outcome, "identity" to request.identity))
   }
+
+  private fun scheduleExpiry() {
+    val remainingMs = request.expiresAtMs - System.currentTimeMillis()
+    if (remainingMs <= 0L) return settle("expired")
+    expiryTask = Runnable {
+      expiryTask = null
+      settle("expired")
+    }.also { mainHandler.postDelayed(it, remainingMs) }
+  }
+
+  private fun clearExpiry() {
+    expiryTask?.let(mainHandler::removeCallbacks)
+    expiryTask = null
+  }
+
+  private fun close() {
+    clearExpiry()
+    dialog?.dismiss()
+    dialog = null
+    onSettled()
+  }
+
+  private fun securePresentationActive(): Boolean =
+    activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+    dialog?.isShowing == true &&
+      (((dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0)
 }

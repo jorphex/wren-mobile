@@ -41,7 +41,9 @@ export interface WrenVaultStatus {
 
 export type WrenVaultSecretFlowRequest =
   | { readonly kind: "createSeed"; readonly wordCount: 12 | 24 }
-  | { readonly kind: "importMnemonic" | "importPrivateKey" }
+  | {
+      readonly kind: "createPrivateKey" | "importMnemonic" | "importPrivateKey";
+    }
   | {
       readonly kind:
         | "recoverInterrupted"

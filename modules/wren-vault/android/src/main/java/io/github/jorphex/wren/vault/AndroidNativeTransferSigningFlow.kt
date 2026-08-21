@@ -3,19 +3,12 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.View
-import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
@@ -26,8 +19,6 @@ import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.widget.CompoundButtonCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -50,11 +41,10 @@ internal class AndroidNativeTransferSigningFlowFragment : DialogFragment() {
 
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = Dialog(
     requireContext(),
-    android.R.style.Theme_DeviceDefault_NoActionBar,
+    AndroidWrenSigningUi.DIALOG_THEME,
   ).also {
     it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    it.window?.setWindowAnimations(0)
-    it.setCanceledOnTouchOutside(false)
+    AndroidWrenSigningUi.styleDialog(it)
   }
 
   override fun onCreateView(
@@ -74,8 +64,7 @@ internal class AndroidNativeTransferSigningFlowFragment : DialogFragment() {
     super.onStart()
     dialog?.window?.apply {
       addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-      setWindowAnimations(0)
-      setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+      AndroidWrenSigningUi.configureFullScreen(this)
     }
   }
 
@@ -167,18 +156,20 @@ internal class AndroidNativeTransferSigningFlowController(
     fragment = owner
     return root(context) {
       addView(label(context, "Review transfer", 28, heading = true))
-      section(context, "From", request.signer.address, mono = true)
+      section(context, "Amount", review.amount, mono = true, strong = true)
       section(context, "Send to", request.recipientAddress, mono = true)
       request.contact?.let {
         addView(value(context, "${it.label} · saved locally · not verified"))
       }
-      section(context, "Amount", review.amount, mono = true, strong = true)
+      section(context, "Network", "${request.chain.name} · ${request.chain.id}")
+      section(context, "From", request.signer.address, mono = true)
       section(context, "Maximum fee", review.maximumFee, mono = true)
       section(context, "Maximum total", review.maximumTotal, mono = true)
       section(context, "Balance after maximum fee", review.balanceAfter, mono = true)
 
       val details = vertical(context).apply {
-        background = sharpBackground(Color.rgb(7, 10, 8), radiusDp = 0, stroke = Color.rgb(61, 73, 63))
+        background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
+        setPadding(dp(10), dp(10), dp(10), 0)
       }
       detailsContainer = details
       detailsButton = button(context, "Show transaction details", secondary = true) {
@@ -202,13 +193,7 @@ internal class AndroidNativeTransferSigningFlowController(
         }
       }
       section(context, "Review expires", formatExpiry(request.evidenceExpiresAtMs))
-      addView(View(context).apply {
-        setBackgroundColor(Color.rgb(61, 73, 63))
-        layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
-          topMargin = dp(8)
-          bottomMargin = dp(16)
-        }
-      })
+      addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = button(context, "Sign transfer", action = ::approve).also { addView(it) }
       updateApproval()
@@ -298,7 +283,6 @@ internal class AndroidNativeTransferSigningFlowController(
   private fun revealDetails(context: Context) {
     val container = detailsContainer ?: return
     detailsButton?.visibility = View.GONE
-    section(context, "Network", "${request.chain.name} · ${request.chain.id}", receiver = container)
     section(context, "Nonce", initialAnalysis.nonce.toString(), mono = true, receiver = container)
     section(context, "Gas limit", initialAnalysis.gasLimit.toString(), mono = true, receiver = container)
     section(
@@ -424,108 +408,35 @@ internal class AndroidNativeTransferSigningFlowController(
   }
 
   private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
-    val body = vertical(context).apply {
-      gravity = Gravity.TOP
-      setPadding(dp(20), dp(20), dp(20), dp(24))
-      setBackgroundColor(Color.rgb(9, 12, 10))
-      content()
-    }
-    return ScrollView(context).apply {
-      isFillViewport = true
-      setBackgroundColor(Color.rgb(9, 12, 10))
-      addView(body, FrameLayout.LayoutParams(-1, -2))
-      setOnApplyWindowInsetsListener { _, insets ->
-        val bars = systemBarInsets(insets)
-        body.setPadding(
-          dp(20) + bars[0],
-          dp(20) + bars[1],
-          dp(20) + bars[2],
-          dp(24) + bars[3],
-        )
-        insets
-      }
-      val title = body.getChildAt(0)
-      title.isFocusable = true
-      post {
-        title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
-        title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-      }
-    }
+    return AndroidWrenSigningUi.root(context, content)
   }
 
-  private fun vertical(context: Context) = LinearLayout(context).apply {
-    orientation = LinearLayout.VERTICAL
-    layoutParams = LinearLayout.LayoutParams(-1, -2)
-  }
+  private fun vertical(context: Context) = AndroidWrenSigningUi.vertical(context)
 
   private fun label(context: Context, content: String, size: Int, heading: Boolean): TextView =
-    TextView(context).apply {
-      text = content
-      setTextColor(Color.rgb(242, 244, 239))
-      textSize = size.toFloat()
-      typeface = UI_TYPEFACE
-      ViewCompat.setAccessibilityHeading(this, heading)
-      layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-        topMargin = if (size >= 24) 0 else dp(12)
-        bottomMargin = dp(5)
-      }
-    }
+    AndroidWrenSigningUi.label(context, content, size, heading)
 
   private fun value(
     context: Context,
     content: String,
     mono: Boolean = false,
     strong: Boolean = false,
-  ): TextView = label(context, content, if (strong) 19 else 16, heading = false).apply {
-    typeface = if (mono) MONO_TYPEFACE else UI_TYPEFACE
-    setTextColor(if (strong) Color.rgb(242, 244, 239) else Color.rgb(208, 214, 206))
-    setHorizontallyScrolling(false)
-    if (Build.VERSION.SDK_INT >= 23) breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-    isLongClickable = false
-    setTextIsSelectable(false)
-  }
+  ): TextView = AndroidWrenSigningUi.value(context, content, mono, strong)
 
-  private fun acknowledgment(context: Context, warning: String) = CheckBox(context).apply {
-    text = "I understand this warning."
-    contentDescription = "Acknowledge warning: $warning"
-    setTextColor(Color.rgb(242, 244, 239))
-    textSize = 16f
-    typeface = UI_TYPEFACE
-    minHeight = dp(48)
-    background = sharpBackground(Color.rgb(23, 29, 25), radiusDp = 5)
-    CompoundButtonCompat.setButtonTintList(
-      this,
-      android.content.res.ColorStateList.valueOf(Color.rgb(191, 167, 126)),
-    )
-    setOnCheckedChangeListener { _, _ -> updateApproval() }
-    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-    acknowledgmentBoxes += this
-  }
+  private fun acknowledgment(context: Context, warning: String) =
+    AndroidWrenSigningUi.acknowledgment(
+      context,
+      "I understand this warning.",
+      "Acknowledge warning: $warning",
+      { updateApproval() },
+    ).also(acknowledgmentBoxes::add)
 
   private fun button(
     context: Context,
     content: String,
     secondary: Boolean = false,
     action: () -> Unit,
-  ): Button = Button(context).apply {
-    text = content
-    minHeight = dp(48)
-    typeface = UI_TYPEFACE
-    setTextColor(if (secondary) Color.rgb(242, 244, 239) else Color.rgb(18, 21, 15))
-    background = sharpBackground(
-      if (secondary) Color.rgb(29, 37, 31) else Color.rgb(135, 168, 128),
-      radiusDp = if (secondary) 5 else 7,
-    )
-    setOnClickListener { action() }
-    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-  }
-
-  private fun sharpBackground(color: Int, radiusDp: Int, stroke: Int? = null) =
-    GradientDrawable().apply {
-      setColor(color)
-      cornerRadius = dp(radiusDp).toFloat()
-      stroke?.let { setStroke(dp(1), it) }
-    }
+  ): Button = AndroidWrenSigningUi.button(context, content, secondary, action = action)
 
   private fun formatExpiry(milliseconds: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply {
@@ -543,19 +454,6 @@ internal class AndroidNativeTransferSigningFlowController(
   }
 
   private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
-
-  @Suppress("DEPRECATION")
-  private fun systemBarInsets(insets: WindowInsets): IntArray = if (Build.VERSION.SDK_INT >= 30) {
-    val bars = insets.getInsets(WindowInsets.Type.systemBars())
-    intArrayOf(bars.left, bars.top, bars.right, bars.bottom)
-  } else {
-    intArrayOf(
-      insets.systemWindowInsetLeft,
-      insets.systemWindowInsetTop,
-      insets.systemWindowInsetRight,
-      insets.systemWindowInsetBottom,
-    )
-  }
 
   @Suppress("DEPRECATION")
   private fun announce(view: View, message: String) {
@@ -578,12 +476,6 @@ internal class AndroidNativeTransferSigningFlowController(
     FAILED("E_NATIVE_TRANSFER_FAILED", "The transfer could not be signed."),
   }
 
-  private companion object {
-    // Expo-registered fonts are not addressable by programmatic native TextViews. These named
-    // fallbacks remain until Recursive and Fira Code are deliberately bundled as res/font assets.
-    val UI_TYPEFACE: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-    val MONO_TYPEFACE: Typeface = Typeface.create("monospace", Typeface.NORMAL)
-  }
 }
 
 internal object AndroidNativeTransferSigningFlowRegistry {

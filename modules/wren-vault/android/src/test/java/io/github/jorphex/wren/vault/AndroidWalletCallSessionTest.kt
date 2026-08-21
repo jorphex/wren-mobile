@@ -30,7 +30,21 @@ class AndroidWalletCallSessionTest {
     assertTrue(review.contains("request.currencySymbol"))
     assertTrue(review.contains("Exact raw wei"))
     assertTrue(review.contains("Full data:"))
-    assertTrue(review.contains("text(call.data)"))
+    assertTrue(review.contains("text(call.data, technical = true)"))
+    assertTrue(review.contains("AndroidWrenSigningUi.root"))
+    assertTrue(review.contains("WindowManager.LayoutParams.FLAG_SECURE"))
+  }
+
+  @Test fun `review expiry auto settles once and clears its lifecycle timer`() {
+    val review = source("AndroidWalletCallBundleReview.kt")
+    assertTrue(review.contains("Handler(Looper.getMainLooper())"))
+    assertTrue(review.contains("private val settled = AtomicBoolean(false)"))
+    assertTrue(review.contains("if (!settled.compareAndSet(false, true)) return"))
+    assertTrue(review.contains("scheduleExpiry()"))
+    assertTrue(review.contains("mainHandler.postDelayed(it, remainingMs)"))
+    assertTrue(review.contains("expiryTask?.let(mainHandler::removeCallbacks)"))
+    assertTrue(review.contains("activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)"))
+    assertTrue(review.contains("Runnable {\n      expiryTask = null\n      settle(\"expired\")"))
   }
 
   @Test fun `sign next binds both call profiles to selected chain and always settles without an activity`() {

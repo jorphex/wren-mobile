@@ -3,20 +3,13 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
@@ -27,8 +20,6 @@ import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.widget.CompoundButtonCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -62,7 +53,7 @@ internal object AndroidEip712PermitDeadlineSchedule {
     val delaySeconds = deadline.subtract(nowSeconds).add(BigInteger.ONE)
     if (delaySeconds.signum() <= 0) return 0L
     if (delaySeconds > MAX_DELAY_SECONDS) return null
-    return delaySeconds.longValueExact() * 1_000L
+    return delaySeconds.toLong() * 1_000L
   }
 
   private val MAX_DELAY_SECONDS = BigInteger.valueOf(Long.MAX_VALUE / 1_000L)
@@ -71,8 +62,8 @@ internal object AndroidEip712PermitDeadlineSchedule {
 internal class AndroidEip712V4SigningFlowFragment : DialogFragment() {
   private var controller: AndroidEip712V4SigningFlowController? = null
   override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); controller = arguments?.getString(ARG)?.let(AndroidEip712V4SigningFlowRegistry::find) }
-  override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = Dialog(requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar).also {
-    it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); it.window?.setWindowAnimations(0); it.setCanceledOnTouchOutside(false)
+  override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = Dialog(requireContext(), AndroidWrenSigningUi.DIALOG_THEME).also {
+    it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); AndroidWrenSigningUi.styleDialog(it)
   }
   override fun onCreateView(inflater: android.view.LayoutInflater, container: android.view.ViewGroup?, state: Bundle?): View? {
     val id = requireArguments().getString(ARG) ?: return null
@@ -80,7 +71,7 @@ internal class AndroidEip712V4SigningFlowFragment : DialogFragment() {
     controller = active
     return FrameLayout(requireContext()).apply { addView(active.createView(requireContext(), this@AndroidEip712V4SigningFlowFragment)) }
   }
-  override fun onStart() { super.onStart(); dialog?.window?.apply { addFlags(WindowManager.LayoutParams.FLAG_SECURE); setWindowAnimations(0); setLayout(-1, -1) } }
+  override fun onStart() { super.onStart(); dialog?.window?.apply { addFlags(WindowManager.LayoutParams.FLAG_SECURE); AndroidWrenSigningUi.configureFullScreen(this) } }
   override fun onCancel(dialog: android.content.DialogInterface) { controller?.rejectByUser(); super.onCancel(dialog) }
   override fun onDismiss(dialog: android.content.DialogInterface) { controller?.dismissedUnexpectedly(); super.onDismiss(dialog) }
   override fun onDestroy() { controller?.interruptForLifecycle(); controller = null; super.onDestroy() }
@@ -195,6 +186,7 @@ internal class AndroidEip712V4SigningFlowController(
       riskAcknowledgements(context)
       addView(value(context, "Expires ${formatExpiry(request.expiresAt)}"))
       guidance = value(context, "Expand to review all data").also { addView(it) }
+      addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true) { rejectByUser() })
       approve = button(context, AndroidEip2612PermitPolicy.approvalLabel(initialAnalysis.permit)) { approve() }.also { addView(it) }
       updateApproval()
@@ -557,33 +549,21 @@ internal class AndroidEip712V4SigningFlowController(
     if (hiddenBranches.isNotEmpty()) add("Expand every collapsed data section.")
     if (acknowledgments.any { !it.isChecked }) add("Confirm every acknowledgment.")
   }.joinToString(" ").ifEmpty { "Review requirements are complete." }
-  private fun LinearLayout.section(context: Context, heading: String, content: String, mono: Boolean = false) { addView(label(context, heading, 18)); addView(value(context, content, mono)) }
-  private fun LinearLayout.acknowledgement(context: Context, text: String) { addView(android.widget.CheckBox(context).apply {
-    this.text = text; minHeight = dp(48); setTextColor(Color.WHITE); textSize = 16f
-    background = sharpBackground(Color.rgb(35,35,40)); CompoundButtonCompat.setButtonTintList(this, android.content.res.ColorStateList.valueOf(Color.rgb(170,195,255)))
-    setOnFocusChangeListener { view, focused -> view.isSelected = focused }; setOnCheckedChangeListener { _, _ -> updateApproval() }
-    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }; acknowledgments += this
-  }) }
+  private fun LinearLayout.section(context: Context, heading: String, content: String, mono: Boolean = false) {
+    addView(label(context, heading, 13)); addView(value(context, content, mono))
+  }
+  private fun LinearLayout.acknowledgement(context: Context, text: String) {
+    addView(AndroidWrenSigningUi.acknowledgment(context, text) { updateApproval() }.also(acknowledgments::add))
+  }
   private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
-    val layout = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(24), dp(24), dp(24), dp(24)); setBackgroundColor(Color.rgb(20,20,22)); content() }
-    return ScrollView(context).apply {
-      stableAccessibilityRoot = this
-      isFillViewport = true; addView(layout, FrameLayout.LayoutParams(-1, -2)); val title = layout.getChildAt(0); title.isFocusable = true; post { title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED); title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
-    }
+    return AndroidWrenSigningUi.root(context, content).also { stableAccessibilityRoot = it }
   }
-  private fun label(context: Context, content: String, size: Int): TextView = TextView(context).apply { text = content; setTextColor(Color.WHITE); textSize = size.toFloat(); ViewCompat.setAccessibilityHeading(this, true); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) } }
-  private fun value(context: Context, content: String, mono: Boolean = false): TextView = label(context, content, 16).apply { ViewCompat.setAccessibilityHeading(this, false); if (mono) typeface = Typeface.MONOSPACE; setTextIsSelectable(false); isLongClickable = false }
-  private fun button(context: Context, text: String, secondary: Boolean = false, action: () -> Unit): Button = Button(context).apply {
-    this.text = text; minHeight = dp(48)
-    setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(DISABLED_TEXT, Color.WHITE)))
-    background = StateListDrawable().apply {
-      addState(intArrayOf(-android.R.attr.state_enabled), sharpBackground(DISABLED_BACKGROUND))
-      addState(intArrayOf(), sharpBackground(if (secondary) Color.rgb(65,65,70) else Color.rgb(54,85,184)))
-    }
-    setOnClickListener { action() }; setOnFocusChangeListener { view, focused -> view.isSelected = focused }
-    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
-  }
-  private fun sharpBackground(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(3).toFloat() }
+  private fun label(context: Context, content: String, size: Int): TextView =
+    AndroidWrenSigningUi.label(context, content, size, heading = true)
+  private fun value(context: Context, content: String, mono: Boolean = false): TextView =
+    AndroidWrenSigningUi.value(context, content, mono)
+  private fun button(context: Context, text: String, secondary: Boolean = false, action: () -> Unit): Button =
+    AndroidWrenSigningUi.button(context, text, secondary, action = action)
   private fun formatExpiry(seconds: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(seconds * 1000))
   private fun focusForAccessibility(view: View) {
     view.isFocusable = true
@@ -626,8 +606,6 @@ internal class AndroidEip712V4SigningFlowController(
     val BRANCH_INDEX = Regex("\\[([0-9]+)]")
     const val EXPIRY_WARNING_MILLIS = 30_000L
     const val FINAL_ANNOUNCEMENT_CLOSE_DELAY_MILLIS = 1_000L
-    val DISABLED_BACKGROUND = Color.rgb(82, 82, 88)
-    val DISABLED_TEXT = Color.rgb(184, 184, 190)
   }
 }
 

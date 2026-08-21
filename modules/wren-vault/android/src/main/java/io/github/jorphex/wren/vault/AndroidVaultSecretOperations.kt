@@ -50,6 +50,19 @@ internal class AndroidNativeSecret internal constructor(
 
 /** Exact-capacity, direct-buffer access to Rust secret operations for native-owned views only. */
 internal object AndroidVaultSecretOperations {
+  fun generatePrivateKey(): AndroidGeneratedPrivateKeyResult {
+    val privateKey = ByteBuffer.allocateDirect(PRIVATE_KEY_LENGTH)
+    val status = WrenCoreNative.generatePrivateKey(privateKey)
+    return if (status == CORE_OK) {
+      privateKey.position(0)
+      privateKey.limit(PRIVATE_KEY_LENGTH)
+      AndroidGeneratedPrivateKeyResult.Ready(AndroidGeneratedPrivateKey(privateKey))
+    } else {
+      wipeNativeSecret(privateKey)
+      AndroidGeneratedPrivateKeyResult.Failed(AndroidNativeCoreFailure(status))
+    }
+  }
+
   fun generateMnemonic(wordCount: Int): AndroidVaultPlaintextResult {
     val plaintext = ByteBuffer.allocateDirect(PLAINTEXT_LENGTH)
     val status = if (wordCount == 12 || wordCount == 24) {

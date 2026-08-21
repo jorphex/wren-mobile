@@ -192,6 +192,19 @@ final class IOSAdmittedVaultSnapshotTests: XCTestCase {
     )
   }
 
+  func testCreatePrivateKeyRequestIsPublicOnlyAndExact() throws {
+    let parsed = try IOSSecretFlowRequest(record: ["kind": "createPrivateKey"])
+    guard case .createPrivateKey = parsed else {
+      return XCTFail("expected create private key request")
+    }
+    XCTAssertThrowsError(
+      try IOSSecretFlowRequest(record: ["kind": "createPrivateKey", "privateKey": "secret"])
+    )
+    XCTAssertThrowsError(
+      try IOSSecretFlowRequest(record: ["kind": "createPrivateKey", "extra": true])
+    )
+  }
+
   private func snapshot(
     _ records: [[String: Any]],
     preserved: [String]? = nil,

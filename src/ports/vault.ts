@@ -110,6 +110,7 @@ export interface NativeVaultDeletionResult {
 
 export interface NativeSecretFlowPort {
   createSeed(wordCount: 12 | 24): Promise<NativeSecretFlowResult>;
+  createPrivateKey(): Promise<NativeSecretFlowResult>;
   importMnemonic(): Promise<NativeSecretFlowResult>;
   importPrivateKey(): Promise<NativeSecretFlowResult>;
   recoverInterrupted(vaultId: string): Promise<NativeSecretFlowResult>;

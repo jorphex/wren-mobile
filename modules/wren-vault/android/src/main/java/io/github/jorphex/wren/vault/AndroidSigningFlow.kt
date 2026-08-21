@@ -3,17 +3,12 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
@@ -25,8 +20,6 @@ import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.widget.CompoundButtonCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import expo.modules.kotlin.Promise
@@ -417,11 +410,10 @@ internal class AndroidSigningFlowFragment : DialogFragment() {
 
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = Dialog(
     requireContext(),
-    android.R.style.Theme_DeviceDefault_NoActionBar,
+    AndroidWrenSigningUi.DIALOG_THEME,
   ).also {
     it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    it.window?.setWindowAnimations(0)
-    it.setCanceledOnTouchOutside(false)
+    AndroidWrenSigningUi.styleDialog(it)
   }
 
   override fun onCreateView(
@@ -441,8 +433,7 @@ internal class AndroidSigningFlowFragment : DialogFragment() {
     super.onStart()
     dialog?.window?.apply {
       addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-      setWindowAnimations(0)
-      setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+      AndroidWrenSigningUi.configureFullScreen(this)
     }
   }
 
@@ -773,7 +764,7 @@ internal class AndroidSigningFlowController(
     messageFormatText?.text = if (showingHex) "Raw hex" else "Text"
     messageText?.apply {
       text = if (shown.isEmpty()) "(empty message)" else shown
-      typeface = if (showingHex) Typeface.MONOSPACE else Typeface.DEFAULT
+      typeface = if (showingHex) AndroidWrenSigningUi.monoTypeface else AndroidWrenSigningUi.uiTypeface
     }
     expansionButton?.apply {
       visibility = if (requiresExpansion) View.VISIBLE else View.GONE
@@ -1042,102 +1033,27 @@ internal class AndroidSigningFlowController(
   }
 
   private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
-    val layout = LinearLayout(context).apply {
-      orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(24), dp(24), dp(24), dp(24))
-      setBackgroundColor(Color.rgb(20, 20, 22))
-      content()
-    }
-    return ScrollView(context).apply {
-      isFillViewport = true
-      addView(layout, FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.WRAP_CONTENT,
-      ))
-      val title = layout.getChildAt(0)
-      title.isFocusable = true
-      post {
-        title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
-        title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-      }
-    }
+    return AndroidWrenSigningUi.root(context, content)
   }
 
-  private fun label(context: Context, content: String, size: Int): TextView = TextView(context).apply {
-    text = content
-    setTextColor(Color.WHITE)
-    textSize = size.toFloat()
-    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-    ViewCompat.setAccessibilityHeading(this, true)
-    layoutParams = LinearLayout.LayoutParams(
-      LinearLayout.LayoutParams.MATCH_PARENT,
-      LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = dp(12) }
-  }
+  private fun label(context: Context, content: String, size: Int): TextView =
+    AndroidWrenSigningUi.label(context, content, size, heading = true)
 
   private fun value(context: Context, content: String, monospace: Boolean = false): TextView =
-    label(context, content, 16).apply {
-      ViewCompat.setAccessibilityHeading(this, false)
-      if (monospace) typeface = Typeface.MONOSPACE
-      setTextIsSelectable(false)
-      isLongClickable = false
-    }
+    AndroidWrenSigningUi.value(context, content, monospace)
 
   private fun button(
     context: Context,
     content: String,
     action: () -> Unit,
     secondary: Boolean = false,
-  ): Button = Button(context).apply {
-    text = content
-    minHeight = dp(48)
-    val enabledBackground = if (secondary) SECONDARY_BACKGROUND else PRIMARY_BACKGROUND
-    backgroundTintList = ColorStateList(
-      arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-      intArrayOf(DISABLED_BACKGROUND, enabledBackground),
-    )
-    setTextColor(
-      ColorStateList(
-        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-        intArrayOf(DISABLED_TEXT, Color.WHITE),
-      ),
-    )
-    setOnClickListener { action() }
-    layoutParams = LinearLayout.LayoutParams(
-      LinearLayout.LayoutParams.MATCH_PARENT,
-      LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = dp(12) }
-  }
+  ): Button = AndroidWrenSigningUi.button(context, content, secondary, action = action)
 
-  private fun acknowledgment(context: Context, content: String): CheckBox = CheckBox(context).apply {
-    text = content
-    isChecked = false
-    minHeight = dp(48)
-    setTextColor(Color.WHITE)
-    textSize = 16f
-    CompoundButtonCompat.setButtonTintList(
-      this,
-      ColorStateList(
-        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-        intArrayOf(ACKNOWLEDGMENT_CHECKED, Color.WHITE),
-      ),
-    )
-    setOnCheckedChangeListener { _, _ -> updateMessage() }
-    layoutParams = LinearLayout.LayoutParams(
-      LinearLayout.LayoutParams.MATCH_PARENT,
-      LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = dp(12) }
-    acknowledgmentBoxes += this
-  }
+  private fun acknowledgment(context: Context, content: String): CheckBox =
+    AndroidWrenSigningUi.acknowledgment(context, content) { updateMessage() }
+      .also(acknowledgmentBoxes::add)
 
-  private fun verticalContainer(context: Context): LinearLayout = LinearLayout(context).apply {
-    orientation = LinearLayout.VERTICAL
-    layoutParams = LinearLayout.LayoutParams(
-      LinearLayout.LayoutParams.MATCH_PARENT,
-      LinearLayout.LayoutParams.WRAP_CONTENT,
-    )
-  }
+  private fun verticalContainer(context: Context): LinearLayout = AndroidWrenSigningUi.vertical(context)
 
   private fun riskCopy(risk: AndroidPersonalSignRisk): String = when (risk) {
     AndroidPersonalSignRisk.UNVERIFIED_REQUESTER ->
@@ -1179,11 +1095,6 @@ internal class AndroidSigningFlowController(
     const val MESSAGE_PREVIEW_CHARS = 512
     const val EXPIRY_WARNING_LEAD_MILLIS = 30_000L
     const val ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L
-    val PRIMARY_BACKGROUND: Int = Color.rgb(54, 85, 184)
-    val SECONDARY_BACKGROUND: Int = Color.rgb(65, 65, 70)
-    val DISABLED_BACKGROUND: Int = Color.rgb(45, 45, 48)
-    val DISABLED_TEXT: Int = Color.rgb(150, 150, 155)
-    val ACKNOWLEDGMENT_CHECKED: Int = Color.rgb(170, 195, 255)
     val SIWE_ELEVATED_RISKS = setOf(
       AndroidPersonalSignRisk.SIWE_ORIGIN_MISMATCH,
       AndroidPersonalSignRisk.SIWE_ADDRESS_MISMATCH,

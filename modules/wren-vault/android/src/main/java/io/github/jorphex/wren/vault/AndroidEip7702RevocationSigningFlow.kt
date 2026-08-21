@@ -3,7 +3,7 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.Context
-import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,8 +12,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -31,13 +30,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class AndroidEip7702RevocationSigningFlowFragment : DialogFragment() {
   private var controller: AndroidEip7702RevocationSigningFlowController? = null
   override fun onCreate(state: Bundle?) { super.onCreate(state); controller = arguments?.getString(ARG)?.let(AndroidEip7702RevocationSigningFlowRegistry::find) }
-  override fun onCreateDialog(state: Bundle?): Dialog = Dialog(requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar).also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); it.setCanceledOnTouchOutside(false) }
+  override fun onCreateDialog(state: Bundle?): Dialog = Dialog(requireContext(), AndroidWrenSigningUi.DIALOG_THEME).also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); AndroidWrenSigningUi.styleDialog(it) }
   override fun onCreateView(inflater: android.view.LayoutInflater, container: android.view.ViewGroup?, state: Bundle?): View? {
     val id = requireArguments().getString(ARG) ?: return null
     val active = controller ?: AndroidEip7702RevocationSigningFlowRegistry.find(id) ?: return null
     controller = active
     return FrameLayout(requireContext()).apply { addView(active.createView(requireContext(), this@AndroidEip7702RevocationSigningFlowFragment)) }
   }
+  override fun onStart() { super.onStart(); dialog?.window?.apply { addFlags(WindowManager.LayoutParams.FLAG_SECURE); AndroidWrenSigningUi.configureFullScreen(this) } }
   override fun onCancel(dialog: android.content.DialogInterface) { controller?.rejectByUser(); super.onCancel(dialog) }
   override fun onDismiss(dialog: android.content.DialogInterface) { controller?.dismissedUnexpectedly(); super.onDismiss(dialog) }
   override fun onDestroy() { controller?.interruptForLifecycle(); controller = null; super.onDestroy() }
@@ -59,36 +59,69 @@ internal class AndroidEip7702RevocationSigningFlowController(
 ) : AndroidSigningFlowLifecycle {
   val sessionId = UUID.randomUUID().toString()
   private val settled = AtomicBoolean(false)
+  private val captureDetected = AtomicBoolean(false)
   private val handler = Handler(Looper.getMainLooper())
   private var fragment: AndroidEip7702RevocationSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var approve: Button? = null
   private var expiry: Runnable? = null
+  private var stopCapture: (() -> Unit)? = null
 
   fun present() {
     if (expired()) return settle("expired")
     if (!isSignerAdmitted()) return settle("interrupted")
     if (activity.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) return reject(Failure.DEVICE_LOCK)
-    try { AndroidEip7702RevocationSigningFlowRegistry.register(this); fragment = AndroidEip7702RevocationSigningFlowFragment.show(activity, sessionId); expiry = Runnable { settle("expired") }.also { handler.postDelayed(it, (request.evidenceExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(0)) } } catch (_: RuntimeException) { settle("interrupted") }
+    try {
+      AndroidEip7702RevocationSigningFlowRegistry.register(this)
+      if (Build.VERSION.SDK_INT >= 34) {
+        stopCapture = AndroidEip7702RevocationCaptureApi34.register(activity) {
+          captureDetected.set(true)
+          settle("interrupted")
+        }
+      }
+      fragment = AndroidEip7702RevocationSigningFlowFragment.show(activity, sessionId)
+      expiry = Runnable { settle("expired") }.also {
+        handler.postDelayed(it, (request.evidenceExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(0))
+      }
+    } catch (_: RuntimeException) {
+      settle("interrupted")
+    }
   }
 
   fun createView(context: Context, owner: AndroidEip7702RevocationSigningFlowFragment): View {
     fragment = owner
-    val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24); setBackgroundColor(Color.rgb(20, 20, 22)) }
-    fun text(value: String, large: Boolean = false) = TextView(context).apply { this.text = value; setTextColor(Color.WHITE); textSize = if (large) 24f else 16f; setPadding(0, 0, 0, 12); body.addView(this) }
-    text("Review delegation removal", true)
-    text("Account\n${request.signer.address}")
-    text("Network\n${request.chainId}")
-    text("Delegate\n${request.currentDelegate}")
-    text("Authorization nonce\n${request.authorizationNonce}")
-    text("Transaction nonce\n${request.nonce} → ${request.expectedFinalNonce}")
-    text("Maximum native fee\n${request.maximumNativeFee}")
-    text("This action clears the account's EIP-7702 delegation. Receipt success alone does not prove clearance.")
-    request.warnings.forEach { text("Warning\n$it") }
-    Button(context).apply { this.text = "Reject"; setOnClickListener { rejectByUser() }; body.addView(this) }
-    approve = Button(context).apply { this.text = "Remove delegation"; setOnClickListener { approve() }; body.addView(this) }
-    return ScrollView(context).apply { addView(body) }
+    return AndroidWrenSigningUi.root(context) {
+      addView(AndroidWrenSigningUi.label(context, "Review delegation removal", 26, heading = true))
+      addView(AndroidWrenSigningUi.value(
+        context,
+        "This action clears the account's EIP-7702 delegation. Receipt success alone does not prove clearance.",
+        strong = true,
+      ))
+      fact(context, "Account", request.signer.address, technical = true)
+      fact(context, "Network", request.chainId)
+      fact(context, "Current delegate", request.currentDelegate, technical = true)
+      fact(context, "Maximum native fee", request.maximumNativeFee.toString(), technical = true)
+      addView(AndroidWrenSigningUi.label(context, "Technical details", 18, heading = true))
+      fact(context, "Authorization nonce", request.authorizationNonce.toString(), technical = true)
+      fact(context, "Transaction nonce", "${request.nonce} → ${request.expectedFinalNonce}", technical = true)
+      fact(context, "Review expires", java.text.SimpleDateFormat(
+        "yyyy-MM-dd HH:mm:ss 'UTC'",
+        java.util.Locale.ROOT,
+      ).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(request.evidenceExpiresAtMs)))
+      if (request.warnings.isNotEmpty()) {
+        addView(AndroidWrenSigningUi.label(context, "Warnings", 18, heading = true))
+        request.warnings.forEach { addView(AndroidWrenSigningUi.value(context, it)) }
+      }
+      addView(AndroidWrenSigningUi.divider(context))
+      addView(AndroidWrenSigningUi.button(context, "Reject", secondary = true, action = ::rejectByUser))
+      approve = AndroidWrenSigningUi.button(
+        context,
+        "Remove delegation",
+        destructive = true,
+        action = ::approve,
+      ).also(::addView)
+    }
   }
 
   fun rejectByUser() = settle("rejected")
@@ -132,10 +165,14 @@ internal class AndroidEip7702RevocationSigningFlowController(
 
   private fun settle(outcome: String) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; close(); promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId)) }
   private fun reject(failure: Failure) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; close(); promise.reject(failure.code, failure.message, null) }
-  private fun clear() { expiry?.let(handler::removeCallbacks); expiry = null; biometric?.cancelAuthentication(); biometric = null; approve = null; AndroidEip7702RevocationAnalyzer.clear(analysis); request.clear() }
+  private fun clear() { expiry?.let(handler::removeCallbacks); expiry = null; biometric?.cancelAuthentication(); biometric = null; stopCapture?.let { runCatching(it) }; stopCapture = null; approve = null; AndroidEip7702RevocationAnalyzer.clear(analysis); request.clear() }
   private fun close() { AndroidEip7702RevocationSigningFlowRegistry.remove(sessionId); runCatching { fragment?.closeFromController() }; fragment = null; runCatching(onSettled) }
   private fun expired() = request.evidenceExpiresAtMs <= System.currentTimeMillis()
-  private fun active() = !settled.get() && !expired() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (fragment?.dialog?.window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) ?: 0) != 0 && isSignerAdmitted()
+  private fun active() = !settled.get() && !captureDetected.get() && !expired() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (fragment?.dialog?.window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) ?: 0) != 0 && isSignerAdmitted()
+  private fun LinearLayout.fact(context: Context, label: String, value: String, technical: Boolean = false) {
+    addView(AndroidWrenSigningUi.label(context, label, 13, heading = true))
+    addView(AndroidWrenSigningUi.value(context, value, monospace = technical))
+  }
   private fun hex(value: ByteArray) = value.joinToString(prefix = "0x", separator = "") { "%02x".format(it) }
   private enum class Failure(val code: String, val message: String) { DEVICE_LOCK("E_EIP7702_DEVICE_LOCK_REQUIRED", "Set a device lock to protect this wallet."), FAILED("E_EIP7702_SIGNING_FAILED", "Delegation removal could not be completed.") }
 }
@@ -145,4 +182,13 @@ internal object AndroidEip7702RevocationSigningFlowRegistry {
   fun register(value: AndroidEip7702RevocationSigningFlowController) { check(flows.putIfAbsent(value.sessionId, value) == null) }
   fun find(id: String) = flows[id]
   fun remove(id: String) { flows.remove(id) }
+}
+
+@RequiresApi(34)
+private object AndroidEip7702RevocationCaptureApi34 {
+  fun register(activity: FragmentActivity, onCapture: () -> Unit): () -> Unit {
+    val callback = android.app.Activity.ScreenCaptureCallback { onCapture() }
+    activity.registerScreenCaptureCallback(activity.mainExecutor, callback)
+    return { runCatching { activity.unregisterScreenCaptureCallback(callback) } }
+  }
 }

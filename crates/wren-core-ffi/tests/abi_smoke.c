@@ -99,6 +99,7 @@ int main(void) {
       "abandon abandon abandon about";
   static const uint8_t path[] = "m/44'/60'/0'/0/0";
   uint8_t plaintext[WREN_VAULT_PLAINTEXT_LENGTH];
+  uint8_t generated_private_key[WREN_PRIVATE_KEY_LENGTH];
   uint8_t address[WREN_EVM_ADDRESS_LENGTH];
   uint8_t aad[WREN_VAULT_AAD_LENGTH];
   uint8_t vault_id[WREN_VAULT_ID_LENGTH];
@@ -362,6 +363,35 @@ int main(void) {
                                  sizeof(plaintext)) != WREN_CORE_STATUS_OK ||
       !all_zero(phrase, sizeof(phrase) - 1U)) {
     return 5;
+  }
+
+  memset(generated_private_key, 0xaa, sizeof(generated_private_key));
+  memset(plaintext, 0xaa, sizeof(plaintext));
+  memset(address, 0xaa, sizeof(address));
+  if (wren_vault_generate_private_key(generated_private_key,
+                                      sizeof(generated_private_key)) !=
+          WREN_CORE_STATUS_OK ||
+      all_zero(generated_private_key, sizeof(generated_private_key)) ||
+      wren_vault_encode_private_key(
+          generated_private_key, sizeof(generated_private_key), plaintext,
+          sizeof(plaintext)) != WREN_CORE_STATUS_OK ||
+      !all_zero(generated_private_key, sizeof(generated_private_key)) ||
+      wren_vault_derive_evm_address(plaintext, sizeof(plaintext), NULL, 0U,
+                                    address, sizeof(address)) !=
+          WREN_CORE_STATUS_OK ||
+      !all_zero(plaintext, sizeof(plaintext)) ||
+      all_zero(address, sizeof(address))) {
+    return 23;
+  }
+
+  /* Restore the known mnemonic plaintext used by the following address check. */
+  uint8_t address_phrase[] =
+      "abandon abandon abandon abandon abandon abandon abandon abandon "
+      "abandon abandon abandon about";
+  if (wren_vault_encode_mnemonic(address_phrase, sizeof(address_phrase) - 1U,
+                                 plaintext, sizeof(plaintext)) !=
+          WREN_CORE_STATUS_OK) {
+    return 24;
   }
 
   memset(address, 0xaa, sizeof(address));

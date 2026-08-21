@@ -113,6 +113,21 @@ final class IOSNativeSecret: @unchecked Sendable {
 
 /** Exact-capacity native access to Rust secret operations for native-owned views only. */
 enum IOSVaultSecretOperations {
+  static func generatePrivateKey() -> IOSCoreNativeBytesResult {
+    let privateKey = IOSNativeSecret(capacity: privateKeyLength, length: privateKeyLength)
+    let status = privateKey.withMutableStorage { output in
+      wren_vault_generate_private_key(
+        output.uint8BaseAddress,
+        output.count
+      )
+    }
+    guard status == coreOK else {
+      privateKey.close()
+      return .failed(IOSNativeCoreFailure(status: status))
+    }
+    return .ready(privateKey)
+  }
+
   static func generateMnemonic(wordCount: Int) -> IOSCorePlaintextResult {
     let plaintext = IOSNativeSecret(capacity: plaintextLength, length: plaintextLength)
     let status: Int32

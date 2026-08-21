@@ -97,6 +97,14 @@ export const nativeVault: VaultPort &
       }),
     );
   },
+  async createPrivateKey() {
+    return decodeCreatedSecretFlowResult(
+      "private-key",
+      await WrenVaultModule.presentSecretFlowAsync({
+        kind: "createPrivateKey",
+      }),
+    );
+  },
   async importMnemonic() {
     return decodeCreatedSecretFlowResult(
       "seed",

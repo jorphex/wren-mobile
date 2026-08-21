@@ -4,19 +4,24 @@ import android.app.KeyguardManager
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.text.LineBreaker
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.Layout
 import android.text.InputType
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.TypefaceSpan
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -29,6 +34,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.biometric.BiometricManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import expo.modules.kotlin.Promise
@@ -40,9 +46,86 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+private const val WREN_STATE_MOTION_MILLIS = 120L
+
+/**
+ * A generated key stays in one wipe-on-close direct buffer until native backup
+ * verification succeeds. It never becomes JavaScript data or persistent state.
+ */
+internal class AndroidGeneratedPrivateKey internal constructor(
+  private val bytes: ByteBuffer,
+) : AutoCloseable {
+  private var closed = false
+
+  fun displayHex(): String {
+    check(!closed) { "generated private key is already closed" }
+    val view = bytes.duplicate().apply { clear() }
+    return buildString(2 + PRIVATE_KEY_LENGTH * 2) {
+      append("0x")
+      while (view.hasRemaining()) {
+        val value = view.get().toInt() and 0xff
+        append(HEX[value ushr 4])
+        append(HEX[value and 0x0f])
+      }
+    }
+  }
+
+  fun matches(candidate: ByteBuffer): Boolean {
+    check(!closed) { "generated private key is already closed" }
+    if (!candidate.isDirect || candidate.capacity() != PRIVATE_KEY_LENGTH) return false
+    val expected = bytes.duplicate().apply { clear() }
+    val actual = candidate.duplicate().apply { clear() }
+    var difference = 0
+    while (expected.hasRemaining()) {
+      difference = difference or (expected.get().toInt() xor actual.get().toInt())
+    }
+    return difference == 0
+  }
+
+  /** Derives public account evidence from a separately consumed copy; the pending key stays live. */
+  fun deriveAddress(): AndroidVaultPublicBytesResult {
+    check(!closed) { "generated private key is already closed" }
+    val copy = ByteBuffer.allocateDirect(PRIVATE_KEY_LENGTH).apply {
+      put(bytes.duplicate().apply { clear() })
+      flip()
+    }
+    return when (val encoded = AndroidVaultSecretOperations.encodePrivateKey(copy)) {
+      is AndroidVaultPlaintextResult.Failed -> AndroidVaultPublicBytesResult.Failed(encoded.reason)
+      is AndroidVaultPlaintextResult.Ready -> encoded.plaintext.consume { plaintext ->
+        AndroidVaultSecretOperations.deriveEvmAddress(plaintext, ByteBuffer.allocateDirect(0))
+      }
+    }
+  }
+
+  fun encode(): AndroidVaultPlaintextResult {
+    check(!closed) { "generated private key is already closed" }
+    closed = true
+    return AndroidVaultSecretOperations.encodePrivateKey(bytes)
+  }
+
+  override fun close() {
+    if (closed) return
+    closed = true
+    wipeNativeSecret(bytes)
+  }
+
+  private companion object {
+    const val PRIVATE_KEY_LENGTH = 32
+    const val HEX = "0123456789abcdef"
+  }
+}
+
+internal sealed interface AndroidGeneratedPrivateKeyResult {
+  data class Ready(val privateKey: AndroidGeneratedPrivateKey) : AndroidGeneratedPrivateKeyResult
+
+  data class Failed(val reason: AndroidNativeCoreFailure) : AndroidGeneratedPrivateKeyResult
+}
+
 /** Request data is public only. Secret text is collected in the native DialogFragment. */
 internal sealed interface AndroidSecretFlowRequest {
   data class CreateSeed(val wordCount: Int) : AndroidSecretFlowRequest
+
+  data object CreatePrivateKey : AndroidSecretFlowRequest
 
   data object ImportMnemonic : AndroidSecretFlowRequest
 
@@ -67,6 +150,7 @@ internal object AndroidSecretFlowRequestParser {
       24 -> AndroidSecretFlowRequest.CreateSeed(24)
       else -> null
     } else null
+    "createPrivateKey" -> if (value.keys == setOf("kind")) AndroidSecretFlowRequest.CreatePrivateKey else null
     "importMnemonic" -> if (value.keys == setOf("kind")) AndroidSecretFlowRequest.ImportMnemonic else null
     "importPrivateKey" -> if (value.keys == setOf("kind")) AndroidSecretFlowRequest.ImportPrivateKey else null
     "revealMnemonic" -> if (value.keys == setOf("kind", "vaultId")) (value["vaultId"] as? String)
@@ -103,11 +187,10 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
 
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = Dialog(
     requireContext(),
-    android.R.style.Theme_DeviceDefault_NoActionBar,
+    AndroidWrenSigningUi.DIALOG_THEME,
   ).also {
     it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    it.window?.setWindowAnimations(0)
-    it.setCanceledOnTouchOutside(false)
+    AndroidWrenSigningUi.styleDialog(it)
   }
 
   override fun onCreateView(
@@ -127,7 +210,8 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
     super.onStart()
     dialog?.window?.apply {
       addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-      setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+      AndroidWrenSigningUi.configureFullScreen(this)
+      setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
   }
 
@@ -149,7 +233,11 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
   fun replaceContent(content: android.view.View) {
     (view as? android.view.ViewGroup)?.apply {
       removeAllViews()
+      if (wrenMotionEnabled(context)) content.alpha = 0f
       addView(content)
+      if (content.alpha == 0f) {
+        content.animate().alpha(1f).setDuration(WREN_STATE_MOTION_MILLIS).start()
+      }
     }
   }
 
@@ -185,9 +273,11 @@ internal class AndroidSecretFlowController(
   private var openAuthorization: AndroidVaultOpenAuthorization? = null
   private var biometricPrompt: BiometricPrompt? = null
   private var pendingSecretInput: ByteBuffer? = null
+  private var pendingGeneratedPrivateKey: AndroidGeneratedPrivateKey? = null
   private var stopCaptureProtection: (() -> Unit)? = null
   private var input: EditText? = null
   private var recoveryText: TextView? = null
+  private val recoveryWordViews = mutableListOf<TextView>()
   private var backupAcknowledged = false
   private var backupVaultId: String? = null
   private var sampledWordPositions: IntArray? = null
@@ -221,6 +311,13 @@ internal class AndroidSecretFlowController(
         "You control the keys. Wren cannot recover them.",
         "Create wallet",
         ::startCreateSeed,
+      )
+      AndroidSecretFlowRequest.CreatePrivateKey -> actionScreen(
+        context,
+        "Create private key",
+        "Create one standalone EVM account. You must write down and verify the key before Wren stores it.",
+        "Generate private key",
+        ::startGeneratePrivateKey,
       )
       AndroidSecretFlowRequest.ImportMnemonic -> importScreen(
         context,
@@ -320,8 +417,16 @@ internal class AndroidSecretFlowController(
     ))
     val acknowledgement = CheckBox(context).apply {
       text = "I understand that anyone who sees my phrase can take my funds."
-      setTextColor(Color.WHITE)
+      setTextColor(WREN_TEXT_PRIMARY)
+      buttonTintList = ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+        intArrayOf(WREN_GOLD, WREN_TEXT_MUTED),
+      )
+      typeface = AndroidWrenSigningUi.uiTypeface
+      textSize = 15f
       minHeight = dp(48)
+      setPadding(dp(8), dp(8), dp(8), dp(8))
+      background = panelBackground()
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -346,8 +451,16 @@ internal class AndroidSecretFlowController(
     ))
     val acknowledgement = CheckBox(context).apply {
       text = "I understand this permanently deletes the vault and cannot be undone."
-      setTextColor(Color.WHITE)
+      setTextColor(WREN_TEXT_PRIMARY)
+      buttonTintList = ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+        intArrayOf(WREN_DANGER, WREN_TEXT_MUTED),
+      )
+      typeface = AndroidWrenSigningUi.uiTypeface
+      textSize = 15f
       minHeight = dp(48)
+      setPadding(dp(8), dp(8), dp(8), dp(8))
+      background = panelBackground()
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -369,9 +482,21 @@ internal class AndroidSecretFlowController(
   ): ScrollView {
     val layout = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(24), dp(24), dp(24), dp(24))
-      setBackgroundColor(Color.rgb(20, 20, 22))
+      gravity = Gravity.TOP
+      setPadding(dp(20), dp(16), dp(20), dp(28))
+      setBackgroundColor(WREN_CANVAS)
+      addView(TextView(context).apply {
+        text = "WREN  ·  WALLET SECURITY"
+        setTextColor(WREN_GOLD)
+        textSize = 12f
+        typeface = AndroidWrenSigningUi.uiMediumTypeface
+        letterSpacing = 0.08f
+        importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        layoutParams = LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(20) }
+      })
       content()
     }
     return ScrollView(context).apply {
@@ -383,24 +508,64 @@ internal class AndroidSecretFlowController(
           FrameLayout.LayoutParams.WRAP_CONTENT,
         ),
       )
-      val title = layout.getChildAt(0)
+      val title = layout.getChildAt(1) as TextView
       title.isFocusable = true
-      post {
-        title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
-        title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-      }
+      ViewCompat.setAccessibilityPaneTitle(this, title.text)
     }
   }
 
   private fun label(context: Context, text: String, size: Int): TextView = TextView(context).apply {
     this.text = text
-    setTextColor(Color.WHITE)
+    setTextColor(if (size >= 26 || size == 18) WREN_TEXT_PRIMARY else WREN_TEXT_SECONDARY)
     textSize = size.toFloat()
+    typeface = if (size >= 26) {
+      AndroidWrenSigningUi.uiMediumTypeface
+    } else {
+      AndroidWrenSigningUi.uiTypeface
+    }
+    setLineSpacing(0f, 1.08f)
     importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    if (size >= 26 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      isAccessibilityHeading = true
+    }
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = dp(16) }
+    ).apply { bottomMargin = dp(if (size >= 26) 8 else 16) }
+  }
+
+  private fun evidenceLabel(context: Context, text: String): TextView = TextView(context).apply {
+    this.text = text
+    setTextColor(WREN_GOLD)
+    textSize = 11f
+    typeface = AndroidWrenSigningUi.uiMediumTypeface
+    letterSpacing = 0.08f
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply { bottomMargin = dp(6) }
+  }
+
+  private fun technicalValue(context: Context, text: String): TextView = TextView(context).apply {
+    this.text = text
+    setTextColor(WREN_TEXT_PRIMARY)
+    textSize = 16f
+    typeface = AndroidWrenSigningUi.monoTypeface
+    setLineSpacing(dp(3).toFloat(), 1f)
+    breakStrategy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      LineBreaker.BREAK_STRATEGY_SIMPLE
+    } else {
+      Layout.BREAK_STRATEGY_SIMPLE
+    }
+    hyphenationFrequency = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      LineBreaker.HYPHENATION_FREQUENCY_NONE
+    } else {
+      Layout.HYPHENATION_FREQUENCY_NONE
+    }
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    )
   }
 
   private fun button(
@@ -411,17 +576,20 @@ internal class AndroidSecretFlowController(
     destructive: Boolean = false,
   ): Button = Button(context).apply {
     this.text = text
+    isAllCaps = false
     minHeight = dp(48)
-    val enabledBackground =
-      if (secondary) CANCEL_BACKGROUND else if (destructive) DESTRUCTIVE_BACKGROUND else PRIMARY_BACKGROUND
-    backgroundTintList = ColorStateList(
-      arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-      intArrayOf(DISABLED_BACKGROUND, enabledBackground),
-    )
+    minimumHeight = dp(48)
+    minimumWidth = 0
+    typeface = AndroidWrenSigningUi.uiMediumTypeface
+    textSize = 15f
+    gravity = Gravity.CENTER
+    setPadding(dp(16), dp(12), dp(16), dp(12))
+    backgroundTintList = null
+    background = buttonBackground(secondary, destructive)
     setTextColor(
       ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-        intArrayOf(DISABLED_TEXT, Color.WHITE),
+        intArrayOf(WREN_TEXT_DISABLED, if (secondary) WREN_TEXT_PRIMARY else WREN_CANVAS),
       ),
     )
     setOnClickListener { action() }
@@ -434,13 +602,20 @@ internal class AndroidSecretFlowController(
   private fun hardenedSecretInput(context: Context, privateKey: Boolean): EditText = EditText(context).apply {
     id = android.view.View.generateViewId()
     hint = if (privateKey) "Private key" else "Recovery phrase"
-    setHintTextColor(Color.LTGRAY)
-    setTextColor(Color.WHITE)
+    setHintTextColor(WREN_TEXT_MUTED)
+    setTextColor(WREN_TEXT_PRIMARY)
+    typeface = AndroidWrenSigningUi.monoTypeface
+    textSize = 15f
     minHeight = dp(56)
+    setPadding(dp(12), dp(14), dp(12), dp(14))
+    backgroundTintList = null
+    background = fieldBackground()
     isSaveEnabled = false
     freezesText = false
-    importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-    setAutofillHints(null)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+      setAutofillHints(null)
+    }
     val secretBase = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
     inputType = if (privateKey) {
       secretBase or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -449,9 +624,12 @@ internal class AndroidSecretFlowController(
         InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
         InputType.TYPE_TEXT_FLAG_MULTI_LINE
     }
-    imeOptions = EditorInfo.IME_ACTION_DONE or
-      EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-      EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+      } else {
+        0
+      }
     setPrivateImeOptions("nm")
     isLongClickable = false
     setTextIsSelectable(false)
@@ -475,6 +653,184 @@ internal class AndroidSecretFlowController(
         is AndroidVaultPlaintextResult.Ready -> commitCreated(generated.plaintext, "seed", CANONICAL_PATH)
       }
     }
+  }
+
+  private fun startGeneratePrivateKey() {
+    if (pendingGeneratedPrivateKey != null) return
+    when (val generated = AndroidVaultSecretOperations.generatePrivateKey()) {
+      is AndroidGeneratedPrivateKeyResult.Failed -> reject(Failure.FAILED)
+      is AndroidGeneratedPrivateKeyResult.Ready -> {
+        when (val derived = generated.privateKey.deriveAddress()) {
+          is AndroidVaultPublicBytesResult.Failed -> {
+            generated.privateKey.close()
+            reject(Failure.FAILED)
+          }
+          is AndroidVaultPublicBytesResult.Ready -> {
+            pendingGeneratedPrivateKey = generated.privateKey
+            showGeneratedPrivateKey(
+              generated.privateKey,
+              AndroidSeedChildDerivationPublicAddress.checksummed(derived.bytes),
+            )
+          }
+        }
+      }
+    }
+  }
+
+  private fun showGeneratedPrivateKey(
+    generated: AndroidGeneratedPrivateKey,
+    address: String,
+  ) {
+    val view = root(activity) {
+      addView(label(activity, "Back up your private key", 26))
+      addView(label(
+        activity,
+        "Write this key down exactly and store it somewhere private. Anyone who sees it can access this account.",
+        17,
+      ))
+      addView(label(
+        activity,
+        "Your key is concealed until you choose Show. Once visible, this screen closes automatically after ${recoveryTimeoutMillis() / 1_000} seconds.",
+        16,
+      ))
+      val keyValue = technicalValue(activity, CONCEALED_PRIVATE_KEY).also {
+        it.setTextIsSelectable(false)
+        it.isLongClickable = false
+        it.contentDescription = "Private key hidden"
+      }
+      val evidence = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        background = panelBackground()
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        addView(evidenceLabel(activity, "ACCOUNT ADDRESS"))
+        addView(technicalValue(activity, address).apply {
+          contentDescription = "Account address, $address"
+          layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+          ).apply { bottomMargin = dp(18) }
+        })
+        addView(evidenceLabel(activity, "PRIVATE KEY"))
+        addView(keyValue)
+      }
+      addView(evidence, LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+      ).apply { bottomMargin = dp(16) })
+
+      val continueButton = button(
+        activity,
+        "I've written it down",
+        ::showGeneratedPrivateKeyVerification,
+      ).apply { isEnabled = false }
+      val revealButton = button(activity, "Show private key", {}, secondary = true)
+      var visible = false
+      revealButton.setOnClickListener {
+        if (visible) {
+          cancelRecoveryTimeout()
+          keyValue.text = CONCEALED_PRIVATE_KEY
+          keyValue.contentDescription = "Private key hidden"
+          recoveryText = null
+          visible = false
+          revealButton.text = "Show private key"
+          keyValue.announceForAccessibility("Private key hidden")
+        } else {
+          if (!secureWindowActive()) {
+            reject(Failure.INTERRUPTED)
+            return@setOnClickListener
+          }
+          val display = generated.displayHex()
+          keyValue.text = display
+          keyValue.contentDescription = "Private key, $display"
+          recoveryText = keyValue
+          visible = true
+          revealButton.text = "Hide private key"
+          continueButton.isEnabled = true
+          keyValue.announceForAccessibility("Private key shown. Keep this screen private.")
+          scheduleRecoveryTimeout()
+        }
+      }
+      addView(revealButton)
+      addView(continueButton)
+      addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
+    }
+    dialogView(view)
+  }
+
+  private fun showGeneratedPrivateKeyVerification() {
+    if (pendingGeneratedPrivateKey == null) return reject(Failure.INTERRUPTED)
+    cancelRecoveryTimeout()
+    recoveryText?.text = ""
+    recoveryText?.contentDescription = null
+    recoveryText = null
+    val view = root(activity) {
+      addView(label(activity, "Verify your private key", 26))
+      addView(label(
+        activity,
+        "The key is now hidden. Enter the complete key from your written copy before Wren creates the account.",
+        17,
+      ))
+      val field = hardenedSecretInput(activity, privateKey = true)
+      input = field
+      addView(label(activity, "Private key", 16).apply { labelFor = field.id })
+      addView(field)
+      val submit = button(
+        activity,
+        "Verify and create account",
+        ::startGeneratedPrivateKeyCommit,
+      ).apply { isEnabled = false }
+      field.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(s: Editable?) {
+          val normalized = s?.filterNot(Char::isWhitespace)?.removePrefix("0x")?.removePrefix("0X")
+          submit.isEnabled = normalized?.length == 64
+        }
+      })
+      field.setOnEditorActionListener { _, actionId, _ ->
+        if (actionId != EditorInfo.IME_ACTION_DONE || !submit.isEnabled) {
+          return@setOnEditorActionListener false
+        }
+        startGeneratedPrivateKeyCommit()
+        true
+      }
+      addView(submit)
+      addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
+    }
+    dialogView(view)
+    input?.requestFocus()
+  }
+
+  private fun startGeneratedPrivateKeyCommit() {
+    val generated = pendingGeneratedPrivateKey ?: return reject(Failure.INTERRUPTED)
+    val candidate = takePrivateKey(input?.text?.toString().orEmpty())
+    if (candidate == null) {
+      showInputError("That private key is invalid.")
+      return
+    }
+    val matches = try {
+      generated.matches(candidate)
+    } finally {
+      wipeNativeSecret(candidate)
+    }
+    if (!matches) {
+      showInputError("That key does not match your saved copy. Try again.")
+      return
+    }
+    authenticateCreate("Authorize private-key creation", generatedCommit@{
+      val pending = pendingGeneratedPrivateKey ?: run {
+        reject(Failure.INTERRUPTED)
+        return@generatedCommit
+      }
+      pendingGeneratedPrivateKey = null
+      when (val encoded = pending.encode()) {
+        is AndroidVaultPlaintextResult.Failed -> reject(Failure.FAILED)
+        is AndroidVaultPlaintextResult.Ready -> {
+          input?.text?.clear()
+          commitCreated(encoded.plaintext, "private-key", null)
+        }
+      }
+    })
   }
 
   private fun startImportMnemonic() {
@@ -683,7 +1039,7 @@ internal class AndroidSecretFlowController(
       object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometricPrompt = null
-          if (!settled.get() && result.cryptoObject?.cipher === cipher) {
+          if (!settled.get() && result.cryptoObject?.cipher === cipher && secureWindowActive()) {
             completed()
           } else if (!settled.get()) {
             reject(Failure.AUTHENTICATION)
@@ -741,6 +1097,10 @@ internal class AndroidSecretFlowController(
   }
 
   private fun showRecovery(title: String, secret: AndroidNativeSecret, privateKey: Boolean) {
+    if (!secureWindowActive()) {
+      secret.close()
+      return reject(Failure.INTERRUPTED)
+    }
     val value = secret.consume { bytes ->
       if (privateKey) "0x${bytesToHex(bytes)}" else bytesToUtf8(bytes)
     }
@@ -750,13 +1110,20 @@ internal class AndroidSecretFlowController(
       addView(label(activity, title, 26))
       addView(label(activity, "Keep this private. Anyone who sees it can access your wallet.", 17))
       addView(label(activity, recoveryTimeoutCopy(), 16))
-      val visibleRecovery = label(activity, value, 18).also {
-        it.setTextIsSelectable(false)
-        it.isLongClickable = false
-        if (privateKey) it.typeface = Typeface.MONOSPACE
+      if (privateKey) {
+        val visibleRecovery = label(activity, value, 18).also {
+          it.setTextIsSelectable(false)
+          it.isLongClickable = false
+          it.typeface = AndroidWrenSigningUi.monoTypeface
+          styleSecretDisplay(it)
+        }
+        recoveryText = visibleRecovery
+        addView(visibleRecovery)
+      } else {
+        val grid = mnemonicGrid(activity, value)
+        recoveryText = recoveryWordViews.firstOrNull()
+        addView(grid)
       }
-      recoveryText = visibleRecovery
-      addView(visibleRecovery)
       addView(button(activity, "Done", action = { resolve(mapOf("outcome" to "completed")) }))
     }
     dialogView(view)
@@ -764,6 +1131,10 @@ internal class AndroidSecretFlowController(
   }
 
   private fun showBackupPhrase(vaultId: String, secret: AndroidNativeSecret) {
+    if (!secureWindowActive()) {
+      secret.close()
+      return reject(Failure.INTERRUPTED)
+    }
     val phrase = secret.consume(::bytesToUtf8)
     val wordCount = phrase.trim().split(Regex("\\s+")).size
     val positions = sampleBackupPositions(wordCount) ?: run {
@@ -780,11 +1151,9 @@ internal class AndroidSecretFlowController(
         17,
       ))
       addView(label(activity, recoveryTimeoutCopy(), 16))
-      recoveryText = label(activity, phrase, 18).also {
-        it.setTextIsSelectable(false)
-        it.isLongClickable = false
-      }
-      addView(recoveryText!!)
+      val grid = mnemonicGrid(activity, phrase)
+      recoveryText = recoveryWordViews.firstOrNull()
+      addView(grid)
       addView(button(activity, "I've written it down", ::showBackupVerification))
       addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
     }
@@ -796,7 +1165,13 @@ internal class AndroidSecretFlowController(
     val positions = sampledWordPositions ?: return reject(Failure.INTERRUPTED)
     cancelRecoveryTimeout()
     recoveryText?.text = ""
+    recoveryText?.contentDescription = null
     recoveryText = null
+    recoveryWordViews.forEach {
+      it.text = ""
+      it.contentDescription = null
+    }
+    recoveryWordViews.clear()
     verificationInputs = emptyList()
     val view = root(activity) {
       addView(label(activity, "Verify backup", 26))
@@ -808,7 +1183,6 @@ internal class AndroidSecretFlowController(
       val fields = positions.map { position ->
         val field = hardenedSecretInput(activity, privateKey = false).apply {
           hint = ""
-          inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
         addView(label(activity, "Word ${position + 1}", 16).apply { labelFor = field.id })
         addView(field)
@@ -875,12 +1249,12 @@ internal class AndroidSecretFlowController(
 
   private fun showVerificationAuthenticationError() {
     verificationInputs.firstOrNull()?.error =
-      "Authentication was cancelled or did not complete. Try again."
+      "Authentication ended. Nothing changed. You can try again."
     verificationInputs.firstOrNull()?.requestFocus()
   }
 
   private fun showAuthenticationCancelled() {
-    val message = "Authentication was cancelled. You can try again."
+    val message = "Authentication ended. Nothing changed. You can try again."
     input?.let {
       it.error = message
       it.requestFocus()
@@ -969,10 +1343,17 @@ internal class AndroidSecretFlowController(
     biometricPrompt = null
     pendingSecretInput?.let(::wipeNativeSecret)
     pendingSecretInput = null
+    pendingGeneratedPrivateKey?.close()
+    pendingGeneratedPrivateKey = null
     input?.text?.clear()
     input = null
     recoveryText?.text = ""
     recoveryText = null
+    recoveryWordViews.forEach {
+      it.text = ""
+      it.contentDescription = null
+    }
+    recoveryWordViews.clear()
     verificationInputs.forEach { it.text?.clear() }
     verificationInputs = emptyList()
     sampledWordPositions?.fill(-1)
@@ -1078,6 +1459,10 @@ internal class AndroidSecretFlowController(
   private fun recoveryTimeoutCopy(): String =
     "This screen closes automatically after ${recoveryTimeoutMillis() / 1_000} seconds."
 
+  private fun secureWindowActive(): Boolean =
+    ((fragment?.dialog?.window?.attributes?.flags ?: 0) and
+      WindowManager.LayoutParams.FLAG_SECURE) != 0
+
   private fun mapFailure(failure: AndroidVaultCoordinatorFailure): Failure = when (failure) {
     is AndroidVaultCoordinatorFailure.Busy -> Failure.BUSY
     is AndroidVaultCoordinatorFailure.Cancelled -> Failure.INTERRUPTED
@@ -1120,6 +1505,129 @@ internal class AndroidSecretFlowController(
     FAILED("E_SECRET_FLOW_FAILED", "The secure wallet operation could not be completed."),
   }
 
+  private fun buttonBackground(
+    secondary: Boolean,
+    destructive: Boolean,
+  ): StateListDrawable = StateListDrawable().apply {
+    fun shape(color: Int, stroke: Int? = null) = GradientDrawable().apply {
+      setColor(color)
+      cornerRadius = dp(5).toFloat()
+      if (stroke != null) setStroke(dp(1), stroke)
+    }
+    val normal = when {
+      secondary -> shape(WREN_PANEL, WREN_BORDER)
+      destructive -> shape(WREN_DANGER)
+      else -> shape(WREN_GOLD)
+    }
+    val pressed = when {
+      secondary -> shape(WREN_ELEVATED, WREN_GOLD)
+      destructive -> shape(AndroidWrenSigningUi.clayActive)
+      else -> shape(WREN_GOLD_ACTIVE)
+    }
+    addState(intArrayOf(-android.R.attr.state_enabled), shape(DISABLED_BACKGROUND, WREN_BORDER))
+    addState(intArrayOf(android.R.attr.state_pressed), pressed)
+    addState(intArrayOf(), normal)
+  }
+
+  private fun fieldBackground(): StateListDrawable = StateListDrawable().apply {
+    fun shape(stroke: Int) = GradientDrawable().apply {
+      setColor(WREN_INSET)
+      cornerRadius = dp(5).toFloat()
+      setStroke(dp(2), stroke)
+    }
+    addState(intArrayOf(android.R.attr.state_focused), shape(WREN_GOLD))
+    addState(intArrayOf(-android.R.attr.state_enabled), shape(WREN_ELEVATED))
+    addState(intArrayOf(), shape(WREN_BORDER))
+  }
+
+  private fun panelBackground(): GradientDrawable = GradientDrawable().apply {
+    setColor(WREN_PANEL)
+    cornerRadius = dp(5).toFloat()
+    setStroke(dp(1), WREN_BORDER)
+  }
+
+  private fun mnemonicGrid(context: Context, phrase: String): LinearLayout {
+    recoveryWordViews.forEach {
+      it.text = ""
+      it.contentDescription = null
+    }
+    recoveryWordViews.clear()
+    val rows = LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+      ).apply { bottomMargin = dp(16) }
+    }
+    phrase.trim().split(Regex("\\s+")).chunked(2).forEachIndexed { rowIndex, words ->
+      val row = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        weightSum = 2f
+        layoutParams = LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(8) }
+      }
+      words.forEachIndexed { columnIndex, word ->
+        val position = rowIndex * 2 + columnIndex + 1
+        val indexText = "$position.  "
+        val cell = TextView(context).apply {
+          text = SpannableString("$indexText$word").apply {
+            setSpan(
+              ForegroundColorSpan(WREN_TEXT_MUTED),
+              0,
+              indexText.length,
+              Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            setSpan(
+              TypefaceSpan("monospace"),
+              indexText.length,
+              length,
+              Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+          }
+          contentDescription = "Word $position, $word"
+          setTextColor(WREN_TEXT_PRIMARY)
+          textSize = 16f
+          typeface = AndroidWrenSigningUi.uiMediumTypeface
+          minHeight = dp(48)
+          gravity = Gravity.CENTER_VERTICAL
+          setPadding(dp(12), dp(10), dp(12), dp(10))
+          background = panelBackground()
+          setTextIsSelectable(false)
+          isLongClickable = false
+          layoutParams = LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f,
+          ).apply {
+            if (columnIndex == 0) rightMargin = dp(4) else leftMargin = dp(4)
+          }
+        }
+        recoveryWordViews += cell
+        row.addView(cell)
+      }
+      rows.addView(row)
+    }
+    return rows
+  }
+
+  private fun styleSecretDisplay(view: TextView) {
+    view.background = panelBackground()
+    view.setPadding(dp(14), dp(14), dp(14), dp(14))
+    view.setLineSpacing(dp(3).toFloat(), 1f)
+    view.breakStrategy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      LineBreaker.BREAK_STRATEGY_SIMPLE
+    } else {
+      Layout.BREAK_STRATEGY_SIMPLE
+    }
+    view.hyphenationFrequency = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      LineBreaker.HYPHENATION_FREQUENCY_NONE
+    } else {
+      Layout.HYPHENATION_FREQUENCY_NONE
+    }
+  }
+
   private companion object {
     const val CANONICAL_PATH = "m/44'/60'/0'/0/0"
     const val RECOVERY_TIMEOUT_MILLIS = 60_000L
@@ -1128,13 +1636,32 @@ internal class AndroidSecretFlowController(
     const val ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L
     const val MAX_BACKUP_COMPARISON_FAILURES = 3
     const val SPACE_BYTE = 0x20
-    val PRIMARY_BACKGROUND: Int = Color.rgb(54, 85, 184)
-    val CANCEL_BACKGROUND: Int = Color.rgb(65, 65, 70)
-    val DESTRUCTIVE_BACKGROUND: Int = Color.rgb(165, 42, 42)
-    val DISABLED_BACKGROUND: Int = Color.rgb(45, 45, 48)
-    val DISABLED_TEXT: Int = Color.rgb(150, 150, 155)
+    const val CONCEALED_PRIVATE_KEY = "•••• •••• •••• ••••"
+    val WREN_CANVAS: Int = AndroidWrenSigningUi.canvas
+    val WREN_INSET: Int = AndroidWrenSigningUi.inset
+    val WREN_ELEVATED: Int = AndroidWrenSigningUi.elevated
+    val WREN_PANEL: Int = AndroidWrenSigningUi.panel
+    val WREN_BORDER: Int = AndroidWrenSigningUi.border
+    val WREN_TEXT_PRIMARY: Int = AndroidWrenSigningUi.textPrimary
+    val WREN_TEXT_SECONDARY: Int = AndroidWrenSigningUi.textSecondary
+    val WREN_TEXT_MUTED: Int = AndroidWrenSigningUi.textMuted
+    val WREN_TEXT_DISABLED: Int = AndroidWrenSigningUi.textDisabled
+    val WREN_GOLD: Int = AndroidWrenSigningUi.gold
+    val WREN_GOLD_ACTIVE: Int = AndroidWrenSigningUi.goldActive
+    val WREN_DANGER: Int = AndroidWrenSigningUi.clay
+    val DISABLED_BACKGROUND: Int = WREN_ELEVATED
     val secureRandom = SecureRandom()
   }
+}
+
+private fun wrenMotionEnabled(context: Context): Boolean = try {
+  Settings.Global.getFloat(
+    context.contentResolver,
+    Settings.Global.ANIMATOR_DURATION_SCALE,
+    1f,
+  ) > 0f
+} catch (_: RuntimeException) {
+  false
 }
 
 internal object AndroidSecretFlowRegistry {

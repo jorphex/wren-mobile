@@ -1815,6 +1815,36 @@ pub unsafe extern "C" fn wren_vault_generate_mnemonic(
     })
 }
 
+/// Generate a valid 32-byte secp256k1 private key.
+///
+/// On failure after accepting an exact-sized output, `private_key_out` is all
+/// zero. Invalid output ranges are rejected without dereferencing them. On
+/// success, the caller owns the key and must clear it.
+///
+/// # Safety
+///
+/// `private_key_out` must be a valid, writable buffer of exactly
+/// `private_key_out_length` bytes for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wren_vault_generate_private_key(
+    private_key_out: *mut u8,
+    private_key_out_length: usize,
+) -> i32 {
+    status_code(|| {
+        validate_exact_mutable(private_key_out, private_key_out_length, PRIVATE_KEY_LENGTH)?;
+        // SAFETY: The exact output range was validated immediately above.
+        let mut output_guard = unsafe { zero_output(private_key_out, private_key_out_length) };
+        let private_key = SecretPrivateKey::generate().map_err(WrenCoreStatus::from)?;
+        let exposed = private_key.expose_for_native_recovery();
+        // SAFETY: The caller guarantees unique writable ownership and the
+        // exact range was validated above.
+        unsafe { output_bytes(private_key_out, private_key_out_length) }
+            .copy_from_slice(exposed.as_ref());
+        output_guard.disarm();
+        Ok(())
+    })
+}
+
 /// Parse a UTF-8 BIP-39 phrase into a fixed-size vault plaintext.
 ///
 /// `phrase` is cleared on every return path after pointer validation. Failed output is all zero;
@@ -3326,6 +3356,29 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_generate
                 Ok(unsafe {
                     wren_vault_generate_mnemonic(word_count, output_pointer, output_length)
                 })
+            })
+            .into_outcome(),
+    )
+}
+
+/// Direct-buffer JNI adapter for [`wren_vault_generate_private_key`].
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_generatePrivateKey<
+    'local,
+>(
+    mut environment: EnvUnowned<'local>,
+    _receiver: JObject<'local>,
+    private_key_out: JByteBuffer<'local>,
+) -> i32 {
+    resolve_jni_status(
+        &environment
+            .with_env(|environment| -> Result<i32, JniError> {
+                let (output_pointer, output_length) =
+                    direct_buffer_parts(environment, &private_key_out)?;
+                // SAFETY: JNI keeps the direct output alive; the C ABI
+                // validates its exact capacity and zeroes failures.
+                Ok(unsafe { wren_vault_generate_private_key(output_pointer, output_length) })
             })
             .into_outcome(),
     )
@@ -4966,5 +5019,25 @@ mod tests {
             WrenCoreStatus::InvalidMnemonic as i32
         );
         assert!(plaintext.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn private_key_generation_returns_a_valid_scalar_and_rejects_wrong_sized_outputs() {
+        let mut private_key = [0xaa; PRIVATE_KEY_LENGTH];
+        // SAFETY: The test owns the exact writable output buffer.
+        assert_eq!(
+            unsafe { wren_vault_generate_private_key(private_key.as_mut_ptr(), private_key.len()) },
+            WrenCoreStatus::Ok as i32
+        );
+        assert!(SecretPrivateKey::parse(&private_key).is_ok());
+
+        let mut too_small = [0xaa; PRIVATE_KEY_LENGTH - 1];
+        // SAFETY: The test owns the writable output buffer; the function
+        // rejects its noncanonical length before use.
+        assert_eq!(
+            unsafe { wren_vault_generate_private_key(too_small.as_mut_ptr(), too_small.len()) },
+            WrenCoreStatus::InvalidArgument as i32
+        );
+        assert!(too_small.iter().all(|byte| *byte == 0xaa));
     }
 }

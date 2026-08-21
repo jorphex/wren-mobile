@@ -3,20 +3,12 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.View
-import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
@@ -27,8 +19,6 @@ import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.widget.CompoundButtonCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -50,11 +40,10 @@ internal class AndroidContractCallSigningFlowFragment : DialogFragment() {
   }
 
   override fun onCreateDialog(savedInstanceState: Bundle?) = Dialog(
-    requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar,
+    requireContext(), AndroidWrenSigningUi.DIALOG_THEME,
   ).also {
     it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    it.window?.setWindowAnimations(0)
-    it.setCanceledOnTouchOutside(false)
+    AndroidWrenSigningUi.styleDialog(it)
   }
 
   override fun onCreateView(
@@ -74,8 +63,7 @@ internal class AndroidContractCallSigningFlowFragment : DialogFragment() {
     super.onStart()
     dialog?.window?.apply {
       addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-      setWindowAnimations(0)
-      setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+      AndroidWrenSigningUi.configureFullScreen(this)
     }
   }
 
@@ -163,18 +151,17 @@ internal class AndroidContractCallSigningFlowController(
     fragment = owner
     return root(context) {
       addView(label(context, "Review contract call", 28, heading = true))
-      section(context, "From", request.signer.address, mono = true)
+      section(context, "Native value", review.nativeValue, mono = true, strong = true)
       section(context, "Contract", request.destinationAddress, mono = true)
       section(context, "Network", "${request.chain.name} · ${request.chain.id}")
-      section(context, "Native value", review.nativeValue, mono = true, strong = true)
+      section(context, "From", request.signer.address, mono = true)
       section(context, "Transaction maximum fee", review.maximumFee, mono = true)
       section(context, "Transaction maximum total", review.maximumTotal, mono = true)
       section(context, "Network balance after maximum (unverified)", review.balanceAfter, mono = true)
-      // Calldata is consequential authority and is never collapsed or truncated.
-      section(context, "Full calldata", request.calldataHex, mono = true)
 
       val details = vertical(context).apply {
-        background = sharpBackground(Color.rgb(7, 10, 8), 0, Color.rgb(61, 73, 63))
+        background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
+        setPadding(dp(10), dp(10), dp(10), 0)
       }
       detailsContainer = details
       detailsButton = button(context, "Show transaction details and network observations", secondary = true) { revealDetails(context) }
@@ -192,11 +179,10 @@ internal class AndroidContractCallSigningFlowController(
         addView(value(context, warning))
         addView(acknowledgment(context, warning))
       }
+      // Calldata is consequential authority and is never collapsed or truncated.
+      section(context, "Full calldata", request.calldataHex, mono = true)
       section(context, "Review expires", formatExpiry(request.evidenceExpiresAtMs))
-      addView(View(context).apply {
-        setBackgroundColor(Color.rgb(61, 73, 63))
-        layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(16) }
-      })
+      addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = button(context, "Sign contract call", action = ::approve).also(::addView)
       updateApproval()
@@ -445,70 +431,22 @@ internal class AndroidContractCallSigningFlowController(
     receiver.addView(label(context, heading, 16, true)); receiver.addView(value(context, content, mono, strong))
   }
   private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
-    val body = vertical(context).apply {
-      gravity = Gravity.TOP; setPadding(dp(20), dp(20), dp(20), dp(24)); setBackgroundColor(Color.rgb(9, 12, 10)); content()
-    }
-    return ScrollView(context).apply {
-      isFillViewport = true; setBackgroundColor(Color.rgb(9, 12, 10)); addView(body, FrameLayout.LayoutParams(-1, -2))
-      setOnApplyWindowInsetsListener { _, insets ->
-        val bars = systemBarInsets(insets)
-        body.setPadding(dp(20) + bars[0], dp(20) + bars[1], dp(20) + bars[2], dp(24) + bars[3]); insets
-      }
-      val title = body.getChildAt(0); title.isFocusable = true
-      post {
-        title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
-        title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-      }
-    }.also { reviewRoot = it }
+    return AndroidWrenSigningUi.root(context, content).also { reviewRoot = it }
   }
-  private fun vertical(context: Context) = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(-1, -2) }
-  private fun label(context: Context, content: String, size: Int, heading: Boolean) = TextView(context).apply {
-    text = content; setTextColor(Color.rgb(242, 244, 239)); textSize = size.toFloat(); typeface = UI_TYPEFACE
-    ViewCompat.setAccessibilityHeading(this, heading)
-    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (size >= 24) 0 else dp(12); bottomMargin = dp(5) }
-  }
+  private fun vertical(context: Context) = AndroidWrenSigningUi.vertical(context)
+  private fun label(context: Context, content: String, size: Int, heading: Boolean) =
+    AndroidWrenSigningUi.label(context, content, size, heading)
   private fun value(context: Context, content: String, mono: Boolean = false, strong: Boolean = false) =
-    label(context, content, if (strong) 19 else 16, false).apply {
-      typeface = if (mono) MONO_TYPEFACE else UI_TYPEFACE
-      setTextColor(if (strong) Color.rgb(242, 244, 239) else Color.rgb(208, 214, 206))
-      setHorizontallyScrolling(false)
-      if (Build.VERSION.SDK_INT >= 23) breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-      isLongClickable = false; setTextIsSelectable(false)
-    }
-  private fun acknowledgment(context: Context, warning: String) = CheckBox(context).apply {
-    text = "I understand this warning."; contentDescription = "Acknowledge warning: $warning"
-    setTextColor(Color.rgb(242, 244, 239)); textSize = 16f; typeface = UI_TYPEFACE; minHeight = dp(48)
-    background = sharpBackground(Color.rgb(23, 29, 25), 5)
-    CompoundButtonCompat.setButtonTintList(this, android.content.res.ColorStateList.valueOf(Color.rgb(191, 167, 126)))
-    setOnCheckedChangeListener { _, _ -> updateApproval() }
-    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-    acknowledgments += this
-  }
-  private fun button(context: Context, content: String, secondary: Boolean = false, action: () -> Unit) = Button(context).apply {
-    text = content; minHeight = dp(48); typeface = UI_TYPEFACE
-    setTextColor(android.content.res.ColorStateList(
-      arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-      intArrayOf(
-        if (secondary) Color.rgb(142, 151, 141) else Color.rgb(184, 195, 181),
-        if (secondary) Color.rgb(242, 244, 239) else Color.rgb(18, 21, 15),
-      ),
-    ))
-    background = buttonBackground(secondary)
-    setOnClickListener { action() }; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-  }
-  private fun buttonBackground(secondary: Boolean) = StateListDrawable().apply {
-    addState(
-      intArrayOf(-android.R.attr.state_enabled),
-      sharpBackground(if (secondary) Color.rgb(21, 27, 23) else Color.rgb(66, 81, 64), if (secondary) 5 else 7),
-    )
-    addState(
-      intArrayOf(),
-      sharpBackground(if (secondary) Color.rgb(29, 37, 31) else Color.rgb(135, 168, 128), if (secondary) 5 else 7),
-    )
-  }
-  private fun sharpBackground(color: Int, radiusDp: Int, stroke: Int? = null) = GradientDrawable().apply {
-    setColor(color); cornerRadius = dp(radiusDp).toFloat(); stroke?.let { setStroke(dp(1), it) }
-  }
+    AndroidWrenSigningUi.value(context, content, mono, strong)
+  private fun acknowledgment(context: Context, warning: String) =
+    AndroidWrenSigningUi.acknowledgment(
+      context,
+      "I understand this warning.",
+      "Acknowledge warning: $warning",
+      { updateApproval() },
+    ).also(acknowledgments::add)
+  private fun button(context: Context, content: String, secondary: Boolean = false, action: () -> Unit) =
+    AndroidWrenSigningUi.button(context, content, secondary, action = action)
   private fun formatExpiry(ms: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply {
     timeZone = TimeZone.getTimeZone("UTC")
   }.format(Date(ms))
@@ -517,10 +455,6 @@ internal class AndroidContractCallSigningFlowController(
     bytes.forEach { val value = it.toInt() and 0xff; append(alphabet[value ushr 4]); append(alphabet[value and 15]) }
   }
   private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
-  @Suppress("DEPRECATION")
-  private fun systemBarInsets(insets: WindowInsets): IntArray = if (Build.VERSION.SDK_INT >= 30) {
-    val bars = insets.getInsets(WindowInsets.Type.systemBars()); intArrayOf(bars.left, bars.top, bars.right, bars.bottom)
-  } else intArrayOf(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
   @Suppress("DEPRECATION") private fun announce(view: View, message: String) = view.announceForAccessibility(message)
   private fun mapFailure(failure: AndroidVaultCoordinatorFailure) = when (failure) {
     AndroidVaultCoordinatorFailure.Busy -> Failure.BUSY
@@ -542,9 +476,6 @@ internal class AndroidContractCallSigningFlowController(
   private companion object {
     const val EXPIRY_WARNING_MILLIS = 30_000L
     const val EXPIRY_CLOSE_DELAY_MILLIS = 2_000L
-    // Expo fonts are not native resources; keep deterministic system fallbacks until deliberately bundled.
-    val UI_TYPEFACE: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-    val MONO_TYPEFACE: Typeface = Typeface.create("monospace", Typeface.NORMAL)
   }
 }
 

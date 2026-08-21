@@ -170,6 +170,7 @@ Issued At: 2025-01-01T00:00:00Z"""
 
   @Test fun `personal sign preserves review after biometric cancellation and announces expiry accessibly`() {
     val flow = source("AndroidSigningFlow.kt")
+    val presentation = source("AndroidWrenSigningUi.kt")
     val authenticationError = flow.substring(flow.indexOf("override fun onAuthenticationError"))
       .substringBefore("private fun showHex")
 
@@ -188,8 +189,9 @@ Issued At: 2025-01-01T00:00:00Z"""
     assertTrue(flow.contains("reviewRoot?.announceForAccessibility(message)"))
     assertTrue(flow.contains("ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L"))
     assertTrue(flow.contains("performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS"))
-    assertTrue(flow.contains("backgroundTintList = ColorStateList("))
-    assertTrue(flow.contains("DISABLED_BACKGROUND"))
+    assertTrue(presentation.contains("ColorStateList("))
+    assertTrue(presentation.contains("-android.R.attr.state_enabled"))
+    assertTrue(presentation.contains("shape(context, elevated, border)"))
   }
 
   private fun review(

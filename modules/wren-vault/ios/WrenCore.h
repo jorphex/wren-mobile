@@ -400,6 +400,10 @@ int32_t wren_vault_generate_mnemonic(
     uint8_t *plaintext_out,
     size_t plaintext_out_length);
 
+int32_t wren_vault_generate_private_key(
+    uint8_t *private_key_out,
+    size_t private_key_out_length);
+
 int32_t wren_vault_encode_mnemonic(
     uint8_t *phrase,
     size_t phrase_length,

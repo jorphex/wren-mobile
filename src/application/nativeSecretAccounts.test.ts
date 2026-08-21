@@ -10,6 +10,7 @@ import {
   readPersistedVaultReconciliationSnapshot,
   verifyNativeSeedBackupAndRefresh,
 } from "./nativeSecretAccountAdmission";
+import { classifyNativeSecretFlowFailure } from "./nativeSecretFlowFailure";
 
 const MAINNET_ENDPOINT = Object.freeze({
   id: "mainnet-primary",
@@ -58,6 +59,35 @@ function persistedChainRows(query: string): readonly unknown[] | undefined {
 }
 
 describe("native secret account admission", () => {
+  test("classifies only reviewed native secret-flow failures", () => {
+    assert.equal(
+      classifyNativeSecretFlowFailure({
+        code: "E_SECRET_FLOW_DEVICE_LOCK_REQUIRED",
+      }),
+      "device-lock-required",
+    );
+    assert.equal(
+      classifyNativeSecretFlowFailure({ code: "E_SECRET_FLOW_BUSY" }),
+      "busy",
+    );
+    for (const code of [
+      "E_SECRET_FLOW_AUTHENTICATION",
+      "E_SECRET_FLOW_CAPTURED",
+      "E_SECRET_FLOW_INTERRUPTED",
+    ]) {
+      assert.equal(classifyNativeSecretFlowFailure({ code }), "interrupted");
+    }
+    assert.equal(
+      classifyNativeSecretFlowFailure({ code: "E_SECRET_FLOW_UNAVAILABLE" }),
+      "failed",
+    );
+    assert.equal(
+      classifyNativeSecretFlowFailure(new Error("failure")),
+      "failed",
+    );
+    assert.equal(classifyNativeSecretFlowFailure(null), "failed");
+  });
+
   test("publishes only the selected local signer while preserving the full inventory", async () => {
     const firstVaultId = "01".repeat(16);
     const secondVaultId = "02".repeat(16);

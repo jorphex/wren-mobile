@@ -154,6 +154,8 @@ internal object WrenCoreNative {
 
   external fun generateMnemonic(wordCount: Int, plaintextOut: ByteBuffer): Int
 
+  external fun generatePrivateKey(privateKeyOut: ByteBuffer): Int
+
   external fun encodeMnemonic(phrase: ByteBuffer, plaintextOut: ByteBuffer): Int
 
   external fun encodePrivateKey(privateKey: ByteBuffer, plaintextOut: ByteBuffer): Int

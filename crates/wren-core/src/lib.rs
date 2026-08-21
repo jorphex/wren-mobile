@@ -278,6 +278,36 @@ impl fmt::Debug for SecretPrivateKey {
 }
 
 impl SecretPrivateKey {
+    /// Generate a valid secp256k1 private key from the operating system CSPRNG.
+    ///
+    /// The invalid-scalar retry bound is defensive: uniformly random 256-bit
+    /// values are valid secp256k1 scalars with overwhelming probability.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::RandomnessUnavailable`] when the operating system
+    /// CSPRNG fails or cannot produce a valid scalar within the fixed retry
+    /// bound.
+    pub fn generate() -> Result<Self, CoreError> {
+        Self::generate_with(|candidate| {
+            getrandom::getrandom(candidate).map_err(|_| CoreError::RandomnessUnavailable)
+        })
+    }
+
+    fn generate_with(
+        mut fill: impl FnMut(&mut [u8; 32]) -> Result<(), CoreError>,
+    ) -> Result<Self, CoreError> {
+        let mut candidate = Zeroizing::new([0_u8; 32]);
+        for _ in 0..MAX_PRIVATE_KEY_GENERATION_ATTEMPTS {
+            fill(&mut candidate)?;
+            if SigningKey::from_slice(candidate.as_ref()).is_ok() {
+                return Ok(Self(*candidate));
+            }
+            candidate.zeroize();
+        }
+        Err(CoreError::RandomnessUnavailable)
+    }
+
     /// Parse and validate exactly 32 bytes as a secp256k1 scalar.
     ///
     /// The caller remains responsible for clearing its input buffer after this call.
@@ -323,6 +353,8 @@ impl SecretPrivateKey {
         sign_digest(&key, digest)
     }
 }
+
+const MAX_PRIVATE_KEY_GENERATION_ATTEMPTS: usize = 128;
 
 fn with_mnemonic_signing_key<T>(
     mnemonic: &Mnemonic,
@@ -478,6 +510,44 @@ mod tests {
             private_key.sign_evm_digest(&[0_u8; 31]).unwrap_err(),
             CoreError::InvalidDigest
         );
+    }
+
+    #[test]
+    fn generates_only_valid_private_keys_and_bounds_invalid_randomness() {
+        let generated = SecretPrivateKey::generate().unwrap();
+        assert!(generated.derive_evm_address().is_ok());
+
+        let mut attempts = 0;
+        let generated_after_retry = SecretPrivateKey::generate_with(|candidate| {
+            attempts += 1;
+            if attempts == 1 {
+                candidate.fill(0);
+            } else {
+                candidate.copy_from_slice(&TEST_PRIVATE_KEY);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(
+            generated_after_retry
+                .derive_evm_address()
+                .unwrap()
+                .as_bytes(),
+            &TEST_ADDRESS
+        );
+
+        let mut invalid_attempts = 0;
+        assert_eq!(
+            SecretPrivateKey::generate_with(|candidate| {
+                invalid_attempts += 1;
+                candidate.fill(0);
+                Ok(())
+            })
+            .unwrap_err(),
+            CoreError::RandomnessUnavailable
+        );
+        assert_eq!(invalid_attempts, MAX_PRIVATE_KEY_GENERATION_ATTEMPTS);
     }
 
     #[test]

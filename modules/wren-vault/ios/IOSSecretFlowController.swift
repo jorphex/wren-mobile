@@ -7,6 +7,7 @@ import UIKit
 /// particular, it has no phrase, private-key, ciphertext, or seed fields.
 enum IOSSecretFlowRequest {
   case createSeed(wordCount: Int)
+  case createPrivateKey
   case importMnemonic
   case importPrivateKey
   case revealMnemonic(vaultId: String)
@@ -25,6 +26,9 @@ enum IOSSecretFlowRequest {
         wordCount == 12 || wordCount == 24
       else { throw IOSSecretFlowRequestError.invalid }
       self = .createSeed(wordCount: wordCount)
+    case "createPrivateKey":
+      guard record.keys.allSatisfy({ $0 == "kind" }) else { throw IOSSecretFlowRequestError.invalid }
+      self = .createPrivateKey
     case "importMnemonic":
       guard record.keys.allSatisfy({ $0 == "kind" }) else { throw IOSSecretFlowRequestError.invalid }
       self = .importMnemonic
@@ -87,6 +91,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
   private var navigationController: UINavigationController?
   private var screen: IOSSecretFlowViewController?
   private var privacyCover: UIView?
+  private var pendingGeneratedPrivateKey: IOSNativeSecret?
   private var backupSampledPositions = [Int]()
   private var backupVerificationFailures = 0
   private var deleteAuthorizationInFlight = false
@@ -106,6 +111,10 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
 
   func present(from controller: UIViewController) {
     dispatchPrecondition(condition: .onQueue(.main))
+    guard hasDeviceLock else {
+      finish(.rejected(code: "E_SECRET_FLOW_DEVICE_LOCK_REQUIRED"))
+      return
+    }
     let screen = IOSSecretFlowViewController(flow: self)
     self.screen = screen
     let navigation = UINavigationController(rootViewController: screen)
@@ -187,6 +196,106 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     )
   }
 
+  func submitCreatePrivateKey() {
+    guard case .createPrivateKey = request, pendingGeneratedPrivateKey == nil else {
+      finish(.rejected(code: "E_SECRET_FLOW_INVALID_REQUEST"))
+      return
+    }
+    switch IOSVaultSecretOperations.generatePrivateKey() {
+    case .failed:
+      finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+    case .ready(let privateKey):
+      let addressResult = privateKey.duplicate().consume { privateKeyCopy in
+        switch IOSVaultSecretOperations.encodePrivateKey(privateKey: privateKeyCopy) {
+        case .failed(let failure):
+          return IOSCorePublicBytesResult.failed(failure)
+        case .ready(let plaintext):
+          return plaintext.consume { plaintextBytes in
+            Data().withUnsafeBytes { emptyPath in
+              IOSVaultSecretOperations.deriveEvmAddress(
+                plaintext: plaintextBytes,
+                path: emptyPath
+              )
+            }
+          }
+        }
+      }
+      guard case .ready(let addressBytes) = addressResult,
+        let address = IOSSeedChildDerivationController.checksummedAddress(addressBytes)
+      else {
+        privateKey.close()
+        finish(.rejected(code: "E_SECRET_FLOW_FAILED"))
+        return
+      }
+      pendingGeneratedPrivateKey = privateKey
+      screen?.showGeneratedPrivateKey(address: address)
+    }
+  }
+
+  func revealGeneratedPrivateKey() {
+    guard let generated = pendingGeneratedPrivateKey else {
+      finish(.rejected(code: "E_SECRET_FLOW_INTERRUPTED"))
+      return
+    }
+    let display = generated.withUnsafeBytes { bytes in
+      "0x" + bytes.map { String(format: "%02x", $0) }.joined()
+    }
+    screen?.revealGeneratedPrivateKey(display)
+  }
+
+  func proceedToGeneratedPrivateKeyVerification() {
+    guard pendingGeneratedPrivateKey != nil else {
+      finish(.rejected(code: "E_SECRET_FLOW_INTERRUPTED"))
+      return
+    }
+    screen?.hideGeneratedPrivateKey()
+    screen?.showGeneratedPrivateKeyVerification()
+  }
+
+  func submitGeneratedPrivateKeyVerification(_ text: String) {
+    guard let generated = pendingGeneratedPrivateKey else {
+      finish(.rejected(code: "E_SECRET_FLOW_INTERRUPTED"))
+      return
+    }
+    let normalized = text
+      .split(whereSeparator: { $0.isWhitespace })
+      .joined()
+    let withoutPrefix = normalized.hasPrefix("0x") || normalized.hasPrefix("0X")
+      ? String(normalized.dropFirst(2))
+      : normalized
+    guard var candidate = Self.decodeHexPrivateKey(withoutPrefix) else {
+      screen?.showInputError("That private key is invalid.")
+      return
+    }
+    let matches = generated.withUnsafeBytes { expected in
+      candidate.withUnsafeBytes { actual -> Bool in
+        guard expected.count == actual.count else { return false }
+        let expectedBytes = expected.bindMemory(to: UInt8.self)
+        let actualBytes = actual.bindMemory(to: UInt8.self)
+        var difference: UInt8 = 0
+        for index in 0..<expectedBytes.count {
+          difference |= expectedBytes[index] ^ actualBytes[index]
+        }
+        return difference == 0
+      }
+    }
+    candidate.withUnsafeMutableBytes {
+      $0.initializeMemory(as: UInt8.self, repeating: 0)
+    }
+    guard matches else {
+      screen?.showInputError("That key does not match your saved copy. Try again.")
+      return
+    }
+    let plaintextResult = generated.duplicate().consume { privateKey in
+      IOSVaultSecretOperations.encodePrivateKey(privateKey: privateKey)
+    }
+    beginCreate(
+      plaintextResult: plaintextResult,
+      accountType: "private-key",
+      derivationPath: Data()
+    )
+  }
+
   func confirmReveal() {
     switch request {
     case .revealMnemonic(let vaultId):
@@ -227,7 +336,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
         guard success else {
           self.screen?.setWorking(false)
           if Self.isAuthenticationCancellation(error) {
-            self.screen?.showInputError("Authentication was cancelled. Try again.")
+            self.screen?.showInputError("Authentication ended. Nothing changed. You can try again.")
             return
           }
           self.finish(.rejected(code: "E_SECRET_FLOW_AUTHENTICATION"))
@@ -335,6 +444,8 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     switch request {
     case .createSeed:
       screen?.showCreateIntro()
+    case .createPrivateKey:
+      screen?.showCreatePrivateKeyIntro()
     case .importMnemonic:
       screen?.showMnemonicImport()
     case .importPrivateKey:
@@ -357,7 +468,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
   ) {
     guard hasDeviceLock else {
       if case .ready(let plaintext) = plaintextResult { plaintext.close() }
-      screen?.showInputError("Set a device lock. A device passcode or biometric lock is required to protect this wallet.")
+      finish(.rejected(code: "E_SECRET_FLOW_DEVICE_LOCK_REQUIRED"))
       return
     }
     guard case .ready(let plaintext) = plaintextResult else {
@@ -520,7 +631,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
         if isMnemonic {
           return String(decoding: buffer.bindMemory(to: UInt8.self), as: UTF8.self)
         }
-        return buffer.map { String(format: "%02x", $0) }.joined()
+        return "0x" + buffer.map { String(format: "%02x", $0) }.joined()
       }
       screen?.showRecovery(display, isMnemonic: isMnemonic)
     }
@@ -533,7 +644,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     case .crypto(.authenticationRequired), .crypto(.authenticationFailed):
       // Keychain reports an explicit biometric cancellation as an authentication
       // failure. Keep the native review or input screen intact for a retry.
-      screen?.showInputError("Authentication was cancelled or did not complete. Try again.")
+      screen?.showInputError("Authentication ended. Nothing changed. You can try again.")
     case .busy:
       finish(.rejected(code: "E_SECRET_FLOW_BUSY"))
     case .storage, .cleanupFailed:
@@ -583,7 +694,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
   private func showPrivacyCover() {
     guard privacyCover == nil, let view = navigationController?.view else { return }
     let cover = UIView(frame: view.bounds)
-    cover.backgroundColor = .systemBackground
+    cover.backgroundColor = UIColor(red: 9 / 255, green: 12 / 255, blue: 10 / 255, alpha: 1)
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     cover.isAccessibilityElement = true
     cover.accessibilityLabel = "Sensitive wallet information hidden"
@@ -599,6 +710,8 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
     }
     guard shouldDeliver else { return }
     coordinator.lock()
+    pendingGeneratedPrivateKey?.close()
+    pendingGeneratedPrivateKey = nil
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.removeObservers()
@@ -658,6 +771,7 @@ final class IOSSecretFlowController: NSObject, @unchecked Sendable {
 
   deinit {
     removeObservers()
+    pendingGeneratedPrivateKey?.close()
   }
 
   private static func decodeHexPrivateKey(_ text: String) -> [UInt8]? {
@@ -812,6 +926,10 @@ private final class IOSSecretFlowViewController: UIViewController {
   private var secretTextField: UITextField?
   private var primaryButton: UIButton?
   private var recoveryTextView: UITextView?
+  private var recoveryWordLabels: [UILabel] = []
+  private var generatedPrivateKeyLabel: UILabel?
+  private var generatedPrivateKeyToggleButton: UIButton?
+  private var generatedPrivateKeyVisible = false
   private var backupAcknowledgement: UISwitch?
   private var vaultDeletionAcknowledgement: UIButton?
   private var backupVerificationFields: [(position: Int, field: UITextField)] = []
@@ -830,7 +948,15 @@ private final class IOSSecretFlowViewController: UIViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .systemBackground
+    view.backgroundColor = Self.wrenCanvas
+    scrollView.backgroundColor = Self.wrenCanvas
+    let navigationAppearance = UINavigationBarAppearance()
+    navigationAppearance.configureWithOpaqueBackground()
+    navigationAppearance.backgroundColor = Self.wrenCanvas
+    navigationAppearance.titleTextAttributes = [.foregroundColor: Self.wrenTextPrimary]
+    navigationController?.navigationBar.standardAppearance = navigationAppearance
+    navigationController?.navigationBar.scrollEdgeAppearance = navigationAppearance
+    navigationController?.navigationBar.tintColor = Self.wrenGold
     navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
     scrollView.translatesAutoresizingMaskIntoConstraints = false
     scrollView.alwaysBounceVertical = true
@@ -856,6 +982,8 @@ private final class IOSSecretFlowViewController: UIViewController {
     installKeyboardObservers()
   }
 
+  override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
     if isBeingDismissed || navigationController?.isBeingDismissed == true {
@@ -873,6 +1001,122 @@ private final class IOSSecretFlowViewController: UIViewController {
     announce("Create your wallet")
   }
 
+  func showCreatePrivateKeyIntro() {
+    title = "Create private key"
+    reset()
+    addTitle("Create private key")
+    addBody("Create one standalone EVM account on this device.")
+    addWarning("You must write down and verify the complete key before Wren stores it.")
+    addPrimary("Generate private key", action: #selector(createPrivateKey))
+    announce("Create private key")
+  }
+
+  func showGeneratedPrivateKey(address: String) {
+    title = "Back up your private key"
+    reset()
+    addTitle("Back up your private key")
+    addWarning("Write this key down exactly and store it somewhere private. Anyone who sees it can access this account.")
+    addBody("Your key is concealed until you choose Show. Once visible, this screen closes automatically after \(Int(recoveryTimeoutDuration)) seconds.")
+
+    let evidence = UIStackView()
+    evidence.axis = .vertical
+    evidence.spacing = 8
+    evidence.isLayoutMarginsRelativeArrangement = true
+    evidence.layoutMargins = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+    evidence.backgroundColor = Self.wrenPanel
+    evidence.layer.borderWidth = 1
+    evidence.layer.borderColor = Self.wrenBorder.cgColor
+    evidence.layer.cornerRadius = 5
+
+    let addressLabel = evidenceHeading("ACCOUNT ADDRESS")
+    evidence.addArrangedSubview(addressLabel)
+    let addressValue = UILabel()
+    addressValue.text = address
+    addressValue.font = .monospacedSystemFont(
+      ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize,
+      weight: .regular
+    )
+    addressValue.adjustsFontForContentSizeCategory = true
+    addressValue.textColor = Self.wrenTextPrimary
+    addressValue.numberOfLines = 0
+    addressValue.lineBreakMode = .byCharWrapping
+    addressValue.accessibilityLabel = "Account address"
+    addressValue.accessibilityValue = address
+    evidence.addArrangedSubview(addressValue)
+    evidence.setCustomSpacing(18, after: addressValue)
+
+    evidence.addArrangedSubview(evidenceHeading("PRIVATE KEY"))
+    let keyValue = UILabel()
+    keyValue.text = Self.concealedPrivateKey
+    keyValue.font = .monospacedSystemFont(
+      ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize,
+      weight: .regular
+    )
+    keyValue.adjustsFontForContentSizeCategory = true
+    keyValue.textColor = Self.wrenTextPrimary
+    keyValue.numberOfLines = 0
+    keyValue.lineBreakMode = .byCharWrapping
+    keyValue.accessibilityLabel = "Private key"
+    keyValue.accessibilityValue = "Hidden"
+    generatedPrivateKeyLabel = keyValue
+    evidence.addArrangedSubview(keyValue)
+    stack.addArrangedSubview(evidence)
+
+    generatedPrivateKeyToggleButton = addSecondary(
+      "Show private key",
+      action: #selector(toggleGeneratedPrivateKey)
+    )
+    addPrimary("I've written it down", action: #selector(proceedToGeneratedPrivateKeyVerification))
+    primaryButton?.isEnabled = false
+    announce("Private key backup")
+  }
+
+  func revealGeneratedPrivateKey(_ privateKey: String) {
+    generatedPrivateKeyLabel?.text = privateKey
+    generatedPrivateKeyLabel?.accessibilityValue = privateKey
+    generatedPrivateKeyVisible = true
+    setButtonTitle(generatedPrivateKeyToggleButton, "Hide private key")
+    primaryButton?.isEnabled = true
+    scheduleRecoveryTimer()
+    UIAccessibility.post(
+      notification: .announcement,
+      argument: "Private key shown. Keep this screen private."
+    )
+  }
+
+  func hideGeneratedPrivateKey() {
+    invalidateRecoveryTimer()
+    recoveryTextView?.text = ""
+    recoveryTextView?.accessibilityValue = nil
+    generatedPrivateKeyLabel?.text = Self.concealedPrivateKey
+    generatedPrivateKeyLabel?.accessibilityValue = "Hidden"
+    generatedPrivateKeyVisible = false
+    setButtonTitle(generatedPrivateKeyToggleButton, "Show private key")
+  }
+
+  func showGeneratedPrivateKeyVerification() {
+    title = "Verify your private key"
+    reset()
+    addTitle("Verify your private key")
+    addBody("The key is now hidden. Enter the complete key from your written copy before Wren creates the account.")
+    let input = IOSSecretTextField()
+    input.font = .monospacedSystemFont(
+      ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize,
+      weight: .regular
+    )
+    input.adjustsFontForContentSizeCategory = true
+    configureSecretTraits(input)
+    input.isSecureTextEntry = true
+    input.placeholder = "Private key"
+    input.accessibilityLabel = "Private key"
+    input.borderStyle = .none
+    input.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    secretTextField = input
+    stack.addArrangedSubview(input)
+    addPrimary("Verify and create account", action: #selector(verifyGeneratedPrivateKey))
+    announce("Verify your private key")
+  }
+
   func showMnemonicImport() {
     title = "Import recovery phrase"
     reset()
@@ -887,8 +1131,8 @@ private final class IOSSecretFlowViewController: UIViewController {
       input.accessibilityLabel = "Recovery phrase"
       input.accessibilityHint = "Paste or type your recovery phrase. Copying and selecting are unavailable for security."
       input.layer.borderWidth = 1
-      input.layer.borderColor = UIColor.separator.cgColor
-      input.layer.cornerRadius = 10
+      input.layer.borderColor = Self.wrenBorder.cgColor
+      input.layer.cornerRadius = 5
       input.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
       secretTextView = input
       stack.addArrangedSubview(input)
@@ -903,7 +1147,7 @@ private final class IOSSecretFlowViewController: UIViewController {
       input.placeholder = "Recovery phrase"
       input.accessibilityLabel = "Recovery phrase"
       input.accessibilityHint = "Paste or type your recovery phrase."
-      input.borderStyle = .roundedRect
+      input.borderStyle = .none
       input.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
       secretTextField = input
       stack.addArrangedSubview(input)
@@ -921,6 +1165,24 @@ private final class IOSSecretFlowViewController: UIViewController {
     input.smartInsertDeleteType = .no
     input.textContentType = nil
     input.keyboardType = .asciiCapable
+    if let view = input as? UIView {
+      view.backgroundColor = Self.wrenInset
+      view.tintColor = Self.wrenGold
+      view.layer.borderWidth = 1
+      view.layer.borderColor = Self.wrenBorder.cgColor
+      view.layer.cornerRadius = 5
+    }
+    if let field = input as? UITextField {
+      field.textColor = Self.wrenTextPrimary
+      field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
+      field.leftViewMode = .always
+      field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
+      field.rightViewMode = .always
+    }
+    if let textView = input as? UITextView {
+      textView.textColor = Self.wrenTextPrimary
+      textView.textContainerInset = UIEdgeInsets(top: 14, left: 10, bottom: 14, right: 10)
+    }
   }
 
   func showPrivateKeyImport() {
@@ -931,18 +1193,11 @@ private final class IOSSecretFlowViewController: UIViewController {
     let input = IOSSecretTextField()
     input.font = .preferredFont(forTextStyle: .body)
     input.adjustsFontForContentSizeCategory = true
-    input.autocorrectionType = .no
-    input.autocapitalizationType = .none
-    input.spellCheckingType = .no
-    input.smartDashesType = .no
-    input.smartQuotesType = .no
-    input.smartInsertDeleteType = .no
-    input.textContentType = nil
-    input.keyboardType = .asciiCapable
+    configureSecretTraits(input)
     input.isSecureTextEntry = true
     input.placeholder = "Private key"
     input.accessibilityLabel = "Private key"
-    input.borderStyle = .roundedRect
+    input.borderStyle = .none
     input.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     secretTextField = input
     stack.addArrangedSubview(input)
@@ -979,9 +1234,11 @@ private final class IOSSecretFlowViewController: UIViewController {
     acknowledgementLabel.text = "I understand that anyone who sees my phrase can take my funds."
     acknowledgementLabel.font = .preferredFont(forTextStyle: .body)
     acknowledgementLabel.adjustsFontForContentSizeCategory = true
+    acknowledgementLabel.textColor = Self.wrenTextPrimary
     acknowledgementLabel.numberOfLines = 0
     let acknowledgement = UISwitch()
     acknowledgement.isOn = false
+    acknowledgement.onTintColor = Self.wrenGold
     acknowledgement.accessibilityLabel = acknowledgementLabel.text
     acknowledgement.addTarget(self, action: #selector(backupAcknowledgementChanged), for: .valueChanged)
     let acknowledgementRow = UIStackView(arrangedSubviews: [acknowledgementLabel, acknowledgement])
@@ -1040,21 +1297,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     )
     addTitle("Back up your recovery phrase")
     addWarning("Your recovery phrase controls your funds. Anyone who sees it can take them.")
-    let phraseView = UITextView()
-    phraseView.text = phrase
-    phraseView.font = .preferredFont(forTextStyle: .body)
-    phraseView.adjustsFontForContentSizeCategory = true
-    phraseView.isEditable = false
-    phraseView.isSelectable = false
-    phraseView.isScrollEnabled = true
-    phraseView.accessibilityLabel = "Recovery phrase shown"
-    phraseView.accessibilityValue = phrase
-    phraseView.layer.borderWidth = 1
-    phraseView.layer.borderColor = UIColor.separator.cgColor
-    phraseView.layer.cornerRadius = 10
-    phraseView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
-    recoveryTextView = phraseView
-    stack.addArrangedSubview(phraseView)
+    stack.addArrangedSubview(mnemonicGrid(phrase))
     addBody("Write these words down in order and store them somewhere private and secure. Do not copy or share them.")
     addBody(recoveryTimeoutCopy())
     addPrimary("I've written it down", action: #selector(proceedToSeedBackupVerification))
@@ -1066,6 +1309,12 @@ private final class IOSSecretFlowViewController: UIViewController {
     invalidateRecoveryTimer()
     recoveryTextView?.text = ""
     recoveryTextView?.accessibilityValue = nil
+    recoveryWordLabels.forEach {
+      $0.text = ""
+      $0.accessibilityLabel = nil
+      $0.accessibilityValue = nil
+    }
+    recoveryWordLabels.removeAll(keepingCapacity: false)
   }
 
   func showSeedBackupVerification(positions: [Int]) {
@@ -1083,22 +1332,16 @@ private final class IOSSecretFlowViewController: UIViewController {
       label.text = "Word \(position)"
       label.font = .preferredFont(forTextStyle: .headline)
       label.adjustsFontForContentSizeCategory = true
+      label.textColor = Self.wrenTextPrimary
       label.accessibilityTraits = .header
       stack.addArrangedSubview(label)
       let field = UITextField()
       field.font = .preferredFont(forTextStyle: .body)
       field.adjustsFontForContentSizeCategory = true
-      field.autocorrectionType = .no
-      field.autocapitalizationType = .none
-      field.spellCheckingType = .no
-      field.smartDashesType = .no
-      field.smartQuotesType = .no
-      field.smartInsertDeleteType = .no
-      field.textContentType = nil
-      field.keyboardType = .asciiCapable
+      configureSecretTraits(field)
       field.isSecureTextEntry = true
       field.accessibilityLabel = "Word \(position)"
-      field.borderStyle = .roundedRect
+      field.borderStyle = .none
       field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
       field.addTarget(self, action: #selector(backupVerificationTextChanged), for: .editingChanged)
       stack.addArrangedSubview(field)
@@ -1133,28 +1376,99 @@ private final class IOSSecretFlowViewController: UIViewController {
     navigationItem.leftBarButtonItem = nil
     addTitle(isMnemonic ? "Recovery phrase" : "Private key")
     addWarning("Keep this private. Anyone who sees it can access your wallet.")
-    let recoveryView = UITextView()
-    recoveryView.text = recovery
-    recoveryView.font = .preferredFont(forTextStyle: .body)
-    recoveryView.adjustsFontForContentSizeCategory = true
-    recoveryView.isEditable = false
-    recoveryView.isSelectable = false
-    recoveryView.isScrollEnabled = true
-    recoveryView.accessibilityLabel = isMnemonic ? "Recovery phrase shown" : "Private key shown"
-    // When VoiceOver is enabled, the platform accessibility service must
-    // receive the recovery text the user explicitly asked to reveal. Clear it
-    // together with the native view when the flow exits or is interrupted.
-    recoveryView.accessibilityValue = recovery
-    recoveryView.layer.borderWidth = 1
-    recoveryView.layer.borderColor = UIColor.separator.cgColor
-    recoveryView.layer.cornerRadius = 10
-    recoveryView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
-    recoveryTextView = recoveryView
-    stack.addArrangedSubview(recoveryView)
+    if isMnemonic {
+      stack.addArrangedSubview(mnemonicGrid(recovery))
+    } else {
+      let recoveryView = UITextView()
+      recoveryView.text = recovery
+      recoveryView.font = .monospacedSystemFont(
+        ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize,
+        weight: .regular
+      )
+      recoveryView.adjustsFontForContentSizeCategory = true
+      recoveryView.isEditable = false
+      recoveryView.isSelectable = false
+      recoveryView.isScrollEnabled = true
+      recoveryView.accessibilityLabel = "Private key shown"
+      // When VoiceOver is enabled, the platform accessibility service must receive the private
+      // key the user explicitly asked to reveal. Clear it with the view on every terminal path.
+      recoveryView.accessibilityValue = recovery
+      recoveryView.layer.borderWidth = 1
+      recoveryView.backgroundColor = Self.wrenPanel
+      recoveryView.textColor = Self.wrenTextPrimary
+      recoveryView.layer.borderColor = Self.wrenBorder.cgColor
+      recoveryView.layer.cornerRadius = 5
+      recoveryView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
+      recoveryTextView = recoveryView
+      stack.addArrangedSubview(recoveryView)
+    }
     addBody(recoveryTimeoutCopy())
     addPrimary("Done", action: #selector(done))
     scheduleRecoveryTimer()
     announce("Sensitive recovery information is visible")
+  }
+
+  private func mnemonicGrid(_ phrase: String) -> UIStackView {
+    recoveryWordLabels.forEach {
+      $0.text = ""
+      $0.accessibilityLabel = nil
+      $0.accessibilityValue = nil
+    }
+    recoveryWordLabels.removeAll(keepingCapacity: false)
+    let words = phrase.split(whereSeparator: { $0.isWhitespace })
+    let grid = UIStackView()
+    grid.axis = .vertical
+    grid.spacing = 8
+    for rowStart in stride(from: 0, to: words.count, by: 2) {
+      let row = UIStackView()
+      row.axis = .horizontal
+      row.spacing = 8
+      row.distribution = .fillEqually
+      for position in rowStart..<min(rowStart + 2, words.count) {
+        let cell = UIStackView()
+        cell.axis = .vertical
+        cell.isLayoutMarginsRelativeArrangement = true
+        cell.layoutMargins = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        cell.backgroundColor = Self.wrenPanel
+        cell.layer.borderWidth = 1
+        cell.layer.borderColor = Self.wrenBorder.cgColor
+        cell.layer.cornerRadius = 5
+        let word = String(words[position])
+        let label = UILabel()
+        let indexText = "\(position + 1).  "
+        let display = NSMutableAttributedString(
+          string: indexText,
+          attributes: [
+            .font: UIFont.preferredFont(forTextStyle: .caption1),
+            .foregroundColor: Self.wrenTextMuted,
+          ]
+        )
+        display.append(NSAttributedString(
+          string: word,
+          attributes: [
+            .font: UIFont.monospacedSystemFont(
+              ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize,
+              weight: .medium
+            ),
+            .foregroundColor: Self.wrenTextPrimary,
+          ]
+        ))
+        label.attributedText = display
+        label.adjustsFontForContentSizeCategory = true
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.accessibilityLabel = "Word \(position + 1)"
+        label.accessibilityValue = word
+        recoveryWordLabels.append(label)
+        cell.addArrangedSubview(label)
+        row.addArrangedSubview(cell)
+      }
+      if row.arrangedSubviews.count == 1 {
+        row.addArrangedSubview(UIView())
+      }
+      grid.addArrangedSubview(row)
+    }
+    return grid
   }
 
   func showInputError(_ message: String) {
@@ -1187,6 +1501,8 @@ private final class IOSSecretFlowViewController: UIViewController {
 
   var hasVisibleSecret: Bool {
     !(recoveryTextView?.text ?? "").isEmpty ||
+      recoveryWordLabels.contains { !($0.text ?? "").isEmpty } ||
+      (generatedPrivateKeyVisible && !(generatedPrivateKeyLabel?.text ?? "").isEmpty) ||
       !(secretTextView?.text ?? "").isEmpty ||
       !(secretTextField?.text ?? "").isEmpty ||
       backupVerificationFields.contains { !($0.field.text ?? "").isEmpty }
@@ -1196,6 +1512,13 @@ private final class IOSSecretFlowViewController: UIViewController {
     clearSecretInput()
     recoveryTextView?.text = ""
     recoveryTextView?.accessibilityValue = nil
+    recoveryWordLabels.forEach {
+      $0.text = ""
+      $0.accessibilityLabel = nil
+      $0.accessibilityValue = nil
+    }
+    generatedPrivateKeyLabel?.text = ""
+    generatedPrivateKeyLabel?.accessibilityValue = nil
     backupVerificationFields.forEach { $0.field.text = "" }
   }
 
@@ -1211,6 +1534,8 @@ private final class IOSSecretFlowViewController: UIViewController {
   private func reset() {
     invalidateRecoveryTimer()
     clearSensitiveUI()
+    stack.layer.removeAllAnimations()
+    stack.alpha = 1
     stack.arrangedSubviews.forEach {
       stack.removeArrangedSubview($0)
       $0.removeFromSuperview()
@@ -1219,12 +1544,25 @@ private final class IOSSecretFlowViewController: UIViewController {
     secretTextField = nil
     primaryButton = nil
     recoveryTextView = nil
+    recoveryWordLabels = []
+    generatedPrivateKeyLabel = nil
+    generatedPrivateKeyToggleButton = nil
+    generatedPrivateKeyVisible = false
     backupAcknowledgement = nil
     vaultDeletionAcknowledgement = nil
     backupVerificationFields = []
     screenFocusTarget = nil
     errorLabel.text = nil
     screenshotWarning.text = nil
+    let eyebrow = UILabel()
+    eyebrow.text = "WREN  ·  WALLET SECURITY"
+    eyebrow.font = .preferredFont(forTextStyle: .caption1)
+    eyebrow.adjustsFontForContentSizeCategory = true
+    eyebrow.textColor = Self.wrenGold
+    eyebrow.numberOfLines = 0
+    eyebrow.isAccessibilityElement = false
+    stack.addArrangedSubview(eyebrow)
+    stack.setCustomSpacing(24, after: eyebrow)
   }
 
   private func addTitle(_ value: String) {
@@ -1232,6 +1570,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     label.text = value
     label.font = .preferredFont(forTextStyle: .title2)
     label.adjustsFontForContentSizeCategory = true
+    label.textColor = Self.wrenTextPrimary
     label.numberOfLines = 0
     label.accessibilityTraits = .header
     stack.addArrangedSubview(label)
@@ -1245,6 +1584,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     label.text = value
     label.font = .preferredFont(forTextStyle: .body)
     label.adjustsFontForContentSizeCategory = true
+    label.textColor = Self.wrenTextSecondary
     label.numberOfLines = 0
     stack.addArrangedSubview(label)
   }
@@ -1254,7 +1594,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     label.text = value
     label.font = .preferredFont(forTextStyle: .body)
     label.adjustsFontForContentSizeCategory = true
-    label.textColor = .label // Meaning is in the words, never color alone.
+    label.textColor = Self.wrenTextPrimary // Meaning is in the words, never color alone.
     label.numberOfLines = 0
     label.accessibilityTraits = .staticText
     stack.addArrangedSubview(label)
@@ -1263,25 +1603,54 @@ private final class IOSSecretFlowViewController: UIViewController {
   private func addPrimary(_ title: String, action: Selector) {
     var configuration = UIButton.Configuration.filled()
     configuration.title = title
-    configuration.cornerStyle = .medium
+    configuration.cornerStyle = .fixed
+    configuration.baseBackgroundColor = Self.wrenGold
+    configuration.baseForegroundColor = Self.wrenCanvas
     let button = UIButton(configuration: configuration, primaryAction: nil)
     button.addTarget(self, action: action, for: .touchUpInside)
     button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
     button.titleLabel?.adjustsFontForContentSizeCategory = true
+    button.layer.cornerRadius = 5
+    button.clipsToBounds = true
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     primaryButton = button
     stack.addArrangedSubview(button)
   }
 
-  private func addSecondary(_ title: String, action: Selector) {
-    var configuration = UIButton.Configuration.tinted()
+  @discardableResult
+  private func addSecondary(_ title: String, action: Selector) -> UIButton {
+    var configuration = UIButton.Configuration.filled()
     configuration.title = title
+    configuration.cornerStyle = .fixed
+    configuration.baseBackgroundColor = Self.wrenPanel
+    configuration.baseForegroundColor = Self.wrenTextPrimary
     let button = UIButton(configuration: configuration, primaryAction: nil)
     button.addTarget(self, action: action, for: .touchUpInside)
     button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
     button.titleLabel?.adjustsFontForContentSizeCategory = true
+    button.layer.borderWidth = 1
+    button.layer.borderColor = Self.wrenBorder.cgColor
+    button.layer.cornerRadius = 5
+    button.clipsToBounds = true
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     stack.addArrangedSubview(button)
+    return button
+  }
+
+  private func evidenceHeading(_ value: String) -> UILabel {
+    let label = UILabel()
+    label.text = value
+    label.font = .preferredFont(forTextStyle: .caption1)
+    label.adjustsFontForContentSizeCategory = true
+    label.textColor = Self.wrenGold
+    label.numberOfLines = 0
+    return label
+  }
+
+  private func setButtonTitle(_ button: UIButton?, _ title: String) {
+    guard let button, var configuration = button.configuration else { return }
+    configuration.title = title
+    button.configuration = configuration
   }
 
   private func addDestructive(_ title: String, action: Selector) {
@@ -1303,13 +1672,25 @@ private final class IOSSecretFlowViewController: UIViewController {
     if label.superview == nil {
       label.font = .preferredFont(forTextStyle: .body)
       label.adjustsFontForContentSizeCategory = true
-      label.textColor = .label
+      label.textColor = Self.wrenTextPrimary
       label.numberOfLines = 0
       stack.addArrangedSubview(label)
     }
   }
 
   private func announce(_ value: String) {
+    if UIAccessibility.isReduceMotionEnabled {
+      stack.alpha = 1
+    } else {
+      stack.alpha = 0
+      UIView.animate(
+        withDuration: Self.wrenStateMotionDuration,
+        delay: 0,
+        options: [.beginFromCurrentState, .allowUserInteraction]
+      ) {
+        self.stack.alpha = 1
+      }
+    }
     guard let target = screenFocusTarget ?? stack.arrangedSubviews.first else {
       UIAccessibility.post(notification: .screenChanged, argument: value)
       return
@@ -1376,7 +1757,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     let warning = Timer(timeInterval: duration - Self.recoveryWarningLead, repeats: false) { [weak self] _ in
       guard let self else { return }
       self.recoveryWarningTimer = nil
-      guard !(self.recoveryTextView?.text ?? "").isEmpty else { return }
+      guard self.hasVisibleRecovery else { return }
       UIAccessibility.post(
         notification: .announcement,
         argument: "This screen will close in 30 seconds."
@@ -1385,7 +1766,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     let timer = Timer(timeInterval: duration, repeats: false) { [weak self] _ in
       guard let self else { return }
       self.recoveryTimer = nil
-      guard !(self.recoveryTextView?.text ?? "").isEmpty else { return }
+      guard self.hasVisibleRecovery else { return }
       UIAccessibility.post(
         notification: .announcement,
         argument: "For your security, this screen is closing."
@@ -1393,7 +1774,7 @@ private final class IOSSecretFlowViewController: UIViewController {
       let dismissal = Timer(timeInterval: Self.accessibilityAnnouncementDelay, repeats: false) { [weak self] _ in
         guard let self else { return }
         self.recoveryDismissalTimer = nil
-        guard !(self.recoveryTextView?.text ?? "").isEmpty else { return }
+        guard self.hasVisibleRecovery else { return }
         self.flow?.recoveryDisplayTimedOut()
       }
       self.recoveryDismissalTimer = dismissal
@@ -1417,6 +1798,15 @@ private final class IOSSecretFlowViewController: UIViewController {
 
   @objc private func cancel() { flow?.cancelByUser() }
   @objc private func createSeed() { flow?.submitCreateSeed() }
+  @objc private func createPrivateKey() { flow?.submitCreatePrivateKey() }
+  @objc private func toggleGeneratedPrivateKey() {
+    if generatedPrivateKeyVisible {
+      hideGeneratedPrivateKey()
+      UIAccessibility.post(notification: .announcement, argument: "Private key hidden")
+    } else {
+      flow?.revealGeneratedPrivateKey()
+    }
+  }
   @objc private func submitText() {
     flow?.submitInput(secretTextView?.text ?? secretTextField?.text ?? "")
   }
@@ -1436,6 +1826,12 @@ private final class IOSSecretFlowViewController: UIViewController {
     primaryButton?.isEnabled = acknowledgement.isSelected
   }
   @objc private func showSeedBackupPhrase() { flow?.beginSeedBackupReveal() }
+  @objc private func proceedToGeneratedPrivateKeyVerification() {
+    flow?.proceedToGeneratedPrivateKeyVerification()
+  }
+  @objc private func verifyGeneratedPrivateKey() {
+    flow?.submitGeneratedPrivateKeyVerification(secretTextField?.text ?? "")
+  }
   @objc private func proceedToSeedBackupVerification() { flow?.proceedToSeedBackupVerification() }
   @objc private func backupVerificationTextChanged() {
     primaryButton?.isEnabled = backupVerificationFields.allSatisfy {
@@ -1455,4 +1851,22 @@ private final class IOSSecretFlowViewController: UIViewController {
   private static let accessibleRecoveryDisplayDuration: TimeInterval = 120
   private static let recoveryWarningLead: TimeInterval = 30
   private static let accessibilityAnnouncementDelay: TimeInterval = 1
+  private static let wrenStateMotionDuration: TimeInterval = 0.12
+  private static let concealedPrivateKey = "•••• •••• •••• ••••"
+  private static let wrenCanvas = UIColor(red: 9 / 255, green: 12 / 255, blue: 10 / 255, alpha: 1)
+  private static let wrenInset = UIColor(red: 14 / 255, green: 18 / 255, blue: 16 / 255, alpha: 1)
+  private static let wrenPanel = UIColor(red: 23 / 255, green: 29 / 255, blue: 25 / 255, alpha: 1)
+  private static let wrenBorder = UIColor(red: 52 / 255, green: 59 / 255, blue: 53 / 255, alpha: 1)
+  private static let wrenTextPrimary = UIColor(red: 242 / 255, green: 244 / 255, blue: 239 / 255, alpha: 1)
+  private static let wrenTextSecondary = UIColor(red: 208 / 255, green: 214 / 255, blue: 206 / 255, alpha: 1)
+  private static let wrenTextMuted = UIColor(red: 137 / 255, green: 149 / 255, blue: 139 / 255, alpha: 1)
+  private static let wrenGold = UIColor(red: 166 / 255, green: 138 / 255, blue: 97 / 255, alpha: 1)
+
+  private var hasVisibleRecovery: Bool {
+    if generatedPrivateKeyVisible {
+      return !(generatedPrivateKeyLabel?.text ?? "").isEmpty
+    }
+    return !(recoveryTextView?.text ?? "").isEmpty ||
+      recoveryWordLabels.contains { !($0.text ?? "").isEmpty }
+  }
 }

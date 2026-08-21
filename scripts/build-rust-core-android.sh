@@ -89,6 +89,7 @@ build_android_target() {
     Java_io_github_jorphex_wren_vault_WrenCoreNative_joinEnvelope \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_parseEnvelope \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_generateMnemonic \
+    Java_io_github_jorphex_wren_vault_WrenCoreNative_generatePrivateKey \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_encodeMnemonic \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_encodePrivateKey \
     Java_io_github_jorphex_wren_vault_WrenCoreNative_deriveEvmAddress \
@@ -108,6 +109,7 @@ build_android_target() {
     wren_vault_join_envelope \
     wren_vault_parse_envelope \
     wren_vault_generate_mnemonic \
+    wren_vault_generate_private_key \
     wren_vault_encode_mnemonic \
     wren_vault_encode_private_key \
     wren_vault_derive_evm_address \

@@ -3,27 +3,18 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -39,14 +30,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class AndroidEarnWorkflowSigningFlowFragment : DialogFragment() {
   private var controller: AndroidEarnWorkflowSigningFlowController? = null
   override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); controller = arguments?.getString(ARG)?.let(AndroidEarnWorkflowSigningFlowRegistry::find) }
-  override fun onCreateDialog(savedInstanceState: Bundle?) = Dialog(requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar).also {
-    it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); it.window?.setWindowAnimations(0); it.setCanceledOnTouchOutside(false)
+  override fun onCreateDialog(savedInstanceState: Bundle?) = Dialog(requireContext(), AndroidWrenSigningUi.DIALOG_THEME).also {
+    it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); AndroidWrenSigningUi.styleDialog(it)
   }
   override fun onCreateView(inflater: android.view.LayoutInflater, container: android.view.ViewGroup?, saved: Bundle?): View? {
     val active = controller ?: requireArguments().getString(ARG)?.let(AndroidEarnWorkflowSigningFlowRegistry::find) ?: return null
     controller = active; return active.createView(requireContext(), this)
   }
-  override fun onStart() { super.onStart(); dialog?.window?.apply { addFlags(WindowManager.LayoutParams.FLAG_SECURE); setWindowAnimations(0); setLayout(-1, -1) } }
+  override fun onStart() { super.onStart(); dialog?.window?.apply { addFlags(WindowManager.LayoutParams.FLAG_SECURE); AndroidWrenSigningUi.configureFullScreen(this) } }
   override fun onCancel(dialog: android.content.DialogInterface) { controller?.rejectByUser(); super.onCancel(dialog) }
   override fun onDismiss(dialog: android.content.DialogInterface) { controller?.dismissedUnexpectedly(); super.onDismiss(dialog) }
   override fun onDestroy() { controller?.interruptForLifecycle(); controller = null; super.onDestroy() }
@@ -103,32 +94,28 @@ internal class AndroidEarnWorkflowSigningFlowController(
   fun createView(context: Context, owner: AndroidEarnWorkflowSigningFlowFragment): View {
     fragment = owner
     val call = request.contractCall
-    val body = LinearLayout(context).apply {
-      orientation = LinearLayout.VERTICAL; gravity = Gravity.TOP; setPadding(dp(20), dp(20), dp(20), dp(28)); setBackgroundColor(Color.rgb(9, 12, 10))
+    return AndroidWrenSigningUi.root(context) {
       addView(text(context, review.title, 28, true))
-      fact(context, "Built-in Earn catalog", review.vaultName)
+      fact(context, "${review.symbol} amount", review.amount, mono = true, strong = true)
       fact(context, "Position", review.variantName)
+      fact(context, "Built-in Earn catalog", review.vaultName)
       fact(context, "Network", "Ethereum · eip155:1")
       fact(context, "From", call.signer.address, mono = true)
-      fact(context, "${review.symbol} amount", review.amount, mono = true)
-      fact(context, "Target", call.destinationAddress, mono = true)
-      fact(context, "Full calldata", call.calldataHex, mono = true)
       fact(context, "Maximum network fee (configured-RPC advisory)", call.gasLimit.multiply(call.maxFeePerGas).toString(), mono = true)
       fact(context, "Maximum transaction total (configured-RPC advisory)", call.gasLimit.multiply(call.maxFeePerGas).add(call.value).toString(), mono = true)
       fact(context, "Balance after maximum (configured-RPC advisory)", call.anchoredBalance.subtract(call.gasLimit.multiply(call.maxFeePerGas)).toString(), mono = true)
-      fact(context, "Anchor (configured-RPC advisory)", "${request.anchorNumber} · ${request.anchorHash}", mono = true)
-      fact(context, "Review expires", expiryLabel(call.evidenceExpiresAtMs))
       addView(text(context, "Acknowledge before continuing", 18, true))
       review.warnings.forEachIndexed { index, warning -> addView(acknowledgment(context, index, warning)) }
+      addView(text(context, "Technical details", 18, true))
+      fact(context, "Target", call.destinationAddress, mono = true)
+      fact(context, "Full calldata", call.calldataHex, mono = true)
+      fact(context, "Anchor (configured-RPC advisory)", "${request.anchorNumber} · ${request.anchorHash}", mono = true)
+      fact(context, "Review expires", expiryLabel(call.evidenceExpiresAtMs))
+      addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", true, ::rejectByUser))
       approval = button(context, "Continue to authentication", false, ::approve).also(::addView)
       updateApproval()
-    }
-    return ScrollView(context).apply {
-      isFillViewport = true; addView(body); root = this
-      val heading = body.getChildAt(0); heading.isFocusable = true
-      post { heading.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED); heading.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
-    }
+    }.also { root = it }
   }
 
   fun rejectByUser() = settle("rejected")
@@ -165,7 +152,7 @@ internal class AndroidEarnWorkflowSigningFlowController(
         }
         override fun onAuthenticationError(code: Int, error: CharSequence) {
           biometric = null; if (settled.get()) return; cancel(open)
-          if (code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED) { updateApproval(); root?.announceForAccessibility("Authentication cancelled. This Earn review is unchanged.") }
+          if (code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED) { updateApproval(); root?.announceForAccessibility("Authentication ended. Nothing changed. You can try again.") }
           else reject("E_EARN_WORKFLOW_AUTHENTICATION", "Authentication did not complete. No signature was returned.")
         }
       }).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
@@ -205,11 +192,28 @@ internal class AndroidEarnWorkflowSigningFlowController(
   private fun expired() = request.contractCall.evidenceExpiresAtMs <= System.currentTimeMillis()
   private fun securityActive() = !captureDetected.get() && !expired() && admissionIsCurrent() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
   private fun updateApproval(announce: Boolean = false) { val ready = acknowledgments.all { it.isChecked }; approval?.isEnabled = ready; if (announce && !ready) approval?.announceForAccessibility("Acknowledge every warning before continuing") }
-  private fun LinearLayout.fact(context: Context, label: String, value: String, mono: Boolean = false) { addView(text(context, label, 16, true)); addView(text(context, value, 16, false, mono)) }
-  private fun acknowledgment(context: Context, index: Int, warning: String) = CheckBox(context).apply { text = warning; contentDescription = "Acknowledge warning ${index + 1}: $warning"; minHeight = dp(48); setTextColor(Color.rgb(236, 241, 236)); setOnCheckedChangeListener { _, _ -> updateApproval() }; acknowledgments += this }
-  private fun text(context: Context, value: String, size: Int, heading: Boolean, mono: Boolean = false) = TextView(context).apply { text = value; textSize = size.toFloat(); setTextColor(Color.rgb(236, 241, 236)); typeface = Typeface.create(if (mono) "monospace" else "sans-serif", Typeface.NORMAL); ViewCompat.setAccessibilityHeading(this, heading); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(heading.then(12, 5)); bottomMargin = dp(4) } }
-  private fun button(context: Context, label: String, secondary: Boolean, action: () -> Unit) = Button(context).apply { text = label; minHeight = dp(48); setOnClickListener { action() }; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }; background = GradientDrawable().apply { setColor(if (secondary) Color.rgb(42, 49, 43) else Color.rgb(135, 168, 128)); cornerRadius = dp(6).toFloat() } }
-  private fun Boolean.then(trueValue: Int, falseValue: Int) = if (this) trueValue else falseValue
+  private fun LinearLayout.fact(
+    context: Context,
+    label: String,
+    value: String,
+    mono: Boolean = false,
+    strong: Boolean = false,
+  ) {
+    addView(AndroidWrenSigningUi.label(context, label, 13, heading = true))
+    addView(AndroidWrenSigningUi.value(context, value, mono, strong))
+  }
+  private fun acknowledgment(context: Context, index: Int, warning: String) =
+    AndroidWrenSigningUi.acknowledgment(
+      context,
+      warning,
+      "Acknowledge warning ${index + 1}: $warning",
+      { updateApproval() },
+    ).also(acknowledgments::add)
+  private fun text(context: Context, value: String, size: Int, heading: Boolean, mono: Boolean = false) =
+    if (heading) AndroidWrenSigningUi.label(context, value, size, heading = true)
+    else AndroidWrenSigningUi.value(context, value, mono)
+  private fun button(context: Context, label: String, secondary: Boolean, action: () -> Unit) =
+    AndroidWrenSigningUi.button(context, label, secondary, action = action)
   private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
   private fun expiryLabel(value: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(value))
   private fun hex(bytes: ByteArray) = buildString(2 + bytes.size * 2) { append("0x"); bytes.forEach { append("%02x".format(it.toInt() and 0xff)) } }
