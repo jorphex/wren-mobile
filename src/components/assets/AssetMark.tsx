@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Path, SvgXml } from "react-native-svg";
 
 import { wrenColors, wrenFonts } from "../../design/wren";
 import {
   createAssetIdentityMark,
   resolveAssetMarkArtwork,
+  resolvePinnedTokenArtworkSvg,
   type AssetMarkArtwork,
 } from "./assetMarkArtwork";
 
@@ -90,11 +91,24 @@ export function AssetMark({
     native,
     symbol,
   });
-  const artworkKey = artwork
-    ? `${chainId}:${contractAddress ?? "native"}:${artwork}`
-    : undefined;
+  const tokenSvg = resolvePinnedTokenArtworkSvg({
+    chainId,
+    ...(contractAddress ? { contractAddress } : {}),
+    native,
+  });
+  const artworkKey = tokenSvg
+    ? `${chainId}:${contractAddress?.toLowerCase() ?? "native"}:pinned-svg`
+    : artwork
+      ? `${chainId}:${contractAddress?.toLowerCase() ?? "native"}:${artwork}`
+      : undefined;
   const [failedArtworkKey, setFailedArtworkKey] = useState<string>();
-  const visibleArtwork = failedArtworkKey === artworkKey ? undefined : artwork;
+  const visibleTokenSvg =
+    failedArtworkKey === artworkKey ? undefined : tokenSvg;
+  const visibleArtwork = visibleTokenSvg
+    ? undefined
+    : failedArtworkKey === artworkKey
+      ? undefined
+      : artwork;
   const identityMark = visibleArtwork
     ? undefined
     : createAssetIdentityMark(contractAddress, symbol);
@@ -110,7 +124,7 @@ export function AssetMark({
         style={[
           styles.glyph,
           { height: geometry.glyph, width: geometry.glyph },
-          visibleArtwork && styles.artworkGlyph,
+          (visibleTokenSvg || visibleArtwork) && styles.artworkGlyph,
         ]}
       >
         {visibleArtwork === "ethereum" ? (
@@ -126,6 +140,12 @@ export function AssetMark({
               fill={wrenColors.textPrimary}
             />
           </Svg>
+        ) : visibleTokenSvg ? (
+          <SvgXml
+            height={geometry.artwork}
+            width={geometry.artwork}
+            xml={visibleTokenSvg}
+          />
         ) : visibleArtwork ? (
           <Image
             accessibilityIgnoresInvertColors

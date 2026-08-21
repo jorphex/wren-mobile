@@ -1,0 +1,66 @@
+{
+  "source": {
+    "commit": "e63761b2f72f8964e6b9e075f3e3a52ef05b49db",
+    "license": "GPL-3.0-or-later",
+    "locator": "https://github.com/Uniswap/default-token-list/blob/e63761b2f72f8964e6b9e075f3e3a52ef05b49db/src/tokens/optimism.json",
+    "normalization": "selected source fields only; logoURI/extensions omitted"
+  },
+  "tokens": [
+    {
+      "chainId": "eip155:10",
+      "contractAddress": "0x4200000000000000000000000000000000000042",
+      "name": "Optimism",
+      "symbol": "OP",
+      "decimals": 18
+    },
+    {
+      "chainId": "eip155:10",
+      "contractAddress": "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
+      "name": "USDCoin",
+      "symbol": "USDC",
+      "decimals": 6
+    },
+    {
+      "chainId": "eip155:10",
+      "contractAddress": "0x7F5c764cBc14f9669B88837ca1490cCa17c31607",
+      "name": "USDCoin (Bridged from Ethereum)",
+      "symbol": "USDC.e",
+      "decimals": 6
+    },
+    {
+      "chainId": "eip155:10",
+      "contractAddress": "0x9560e827aF36c94D2Ac33a39bCE1Fe78631088Db",
+      "name": "Velodrome Finance",
+      "symbol": "VELO",
+      "decimals": 18
+    },
+    {
+      "chainId": "eip155:10",
+      "contractAddress": "0x6985884C4392D348587B19cb9eAAf157F13271cd",
+      "name": "LayerZero",
+      "symbol": "ZRO",
+      "decimals": 18
+    },
+    {
+      "chainId": "eip155:10",
+      "contractAddress": "0xdC6fF44d5d932Cbd77B52E5612Ba0529DC6226F1",
+      "name": "Worldcoin",
+      "symbol": "WLD",
+      "decimals": 18
+    },
+    {
+      "chainId": "eip155:10",
+      "contractAddress": "0xeF4461891DfB3AC8572cCf7C794664A8DD927945",
+      "name": "WalletConnect Token",
+      "symbol": "WCT",
+      "decimals": 18
+    },
+    {
+      "chainId": "eip155:10",
+      "contractAddress": "0x01bFF41798a0BcF287b996046Ca68b395DbC1071",
+      "name": "USDT0",
+      "symbol": "USDT0",
+      "decimals": 6
+    }
+  ]
+}

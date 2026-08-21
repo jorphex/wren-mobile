@@ -6,18 +6,14 @@ import { fileURLToPath } from "node:url";
 
 import { format } from "prettier";
 
-const source = Object.freeze({
-  commit: "e63761b2f72f8964e6b9e075f3e3a52ef05b49db",
-  license: "GPL-3.0-or-later",
-  locator:
-    "https://github.com/Uniswap/default-token-list/blob/e63761b2f72f8964e6b9e075f3e3a52ef05b49db/src/tokens/mainnet.json",
-});
+const SOURCE_COMMIT = "e63761b2f72f8964e6b9e075f3e3a52ef05b49db";
+const SOURCE_LICENSE = "GPL-3.0-or-later";
+const NORMALIZATION = "selected source fields only; logoURI/extensions omitted";
 
 // This is an intentionally bounded reviewed subset, not a token-list ingestion API.
-// It is copied from the exact source above after stripping logoURI/extensions.
-const SOURCE_ARTIFACT_SHA256 =
-  "9bb12049766577a7b39d426cb1afdc1886c6f7c6528245d2a15a08f0c741a4ec";
-const REVIEWED_ADDRESSES = Object.freeze([
+// Every checked-in artifact is copied from its exact source after stripping
+// logoURI/extensions and every source is pinned below before generation.
+const MAINNET_ADDRESSES = Object.freeze([
   "0x0bc529c00c6401aef6d220be8c6ea1667f6ad93e",
   "0x111111111117dc0aa78b770fa6a738034120c302",
   "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
@@ -44,79 +40,176 @@ const REVIEWED_ADDRESSES = Object.freeze([
   "0xd533a949740bb3306d119cc777fa900ba034cd52",
   "0xdac17f958d2ee523a2206206994597c13d831ec7",
 ]);
+const REVIEWED_SOURCE_ARTIFACTS = Object.freeze([
+  Object.freeze({
+    id: "mainnet",
+    chainId: "eip155:1",
+    addresses: MAINNET_ADDRESSES,
+    filename: "mainnet.e63761b2.normalized.json",
+    sha256: "9bb12049766577a7b39d426cb1afdc1886c6f7c6528245d2a15a08f0c741a4ec",
+  }),
+  Object.freeze({
+    id: "optimism",
+    chainId: "eip155:10",
+    addresses: Object.freeze([
+      "0x4200000000000000000000000000000000000042",
+      "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+      "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
+      "0x9560e827af36c94d2ac33a39bce1fe78631088db",
+      "0x6985884c4392d348587b19cb9eaaf157f13271cd",
+      "0xdc6ff44d5d932cbd77b52e5612ba0529dc6226f1",
+      "0xef4461891dfb3ac8572ccf7c794664a8dd927945",
+      "0x01bff41798a0bcf287b996046ca68b395dbc1071",
+    ]),
+    filename: "optimism.e63761b2.normalized.json",
+    sha256: "8f83c6126c707eecd8b9c676721d896d1b63382a252a4d448028bee57008140a",
+  }),
+  Object.freeze({
+    id: "arbitrum",
+    chainId: "eip155:42161",
+    addresses: Object.freeze([
+      "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
+      "0xfc5a1a6eb076a2c7ad06ed22c90d7e710e35ad0a",
+      "0x539bde0d7dbd336b79148aa742883198bbf60342",
+      "0x6985884c4392d348587b19cb9eaaf157f13271cd",
+      "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf",
+      "0xca5ca9083702c56b481d1eec86f1776fdbd2e594",
+      "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
+      "0x00000000efe302beaa2b3e6e1b18d08d69a9012a",
+    ]),
+    filename: "arbitrum.e63761b2.normalized.json",
+    sha256: "60474e1aa2d5e8dc8995f3ab9a0f05e59302f07867ba41d52a1e618c22faad5b",
+  }),
+  Object.freeze({
+    id: "base",
+    chainId: "eip155:8453",
+    addresses: Object.freeze([
+      "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22",
+      "0x50c5725949a6f0c72e6c4a641f24049a917db0cb",
+      "0x4200000000000000000000000000000000000006",
+      "0x9e1028f5f1d5ede59748ffcee5532509976840e0",
+      "0x3bb4445d30ac020a84c1b5a8a2c6248ebc9779d0",
+      "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      "0x1c7a460413dd4e964f96d8dfc56e7223ce88cd85",
+      "0x940181a94a35a4569e4529a3cdfb74e38fd98631",
+      "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42",
+      "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf",
+      "0xa88594d404727625a9437c3f886c7643872296ae",
+      "0x4ed4e862860bed51a9570b96d89af5e1b0efefed",
+      "0xac1bd2486aaf3b5c0fc3fd868558b082a531b2b4",
+      "0xef4461891dfb3ac8572ccf7c794664a8dd927945",
+      "0xc3de830ea07524a0761646a6a4e4be0e114a3c83",
+      "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
+    ]),
+    filename: "base.e63761b2.normalized.json",
+    sha256: "ee11b252d8bdc662a12ceb1ab6b278e69fdfef72c9828cf342469f5229957a96",
+  }),
+  Object.freeze({
+    id: "polygon",
+    chainId: "eip155:137",
+    addresses: Object.freeze([
+      "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
+      "0x8f3cf7ad23cd3cadbd9735aff958023239c6a063",
+      "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
+      "0x2791bca1f2de4661ed88a30c99a7a9449aa84174",
+      "0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39",
+      "0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6",
+      "0xd6df932a45c0f255f85145f286ea0b292b21c90b",
+      "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
+      "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+      "0x6985884c4392d348587b19cb9eaaf157f13271cd",
+    ]),
+    filename: "polygon.e63761b2.normalized.json",
+    sha256: "433608619f8c1d85ec584b033d8a5aa7cd791379acdc760be3842f5343763f42",
+  }),
+]);
 
-const artifactPath = fileURLToPath(
-  new URL(
-    "./reviewed-token-source/mainnet.e63761b2.normalized.json",
-    import.meta.url,
-  ),
+const sources = REVIEWED_SOURCE_ARTIFACTS.map((descriptor) =>
+  Object.freeze({
+    id: descriptor.id,
+    commit: SOURCE_COMMIT,
+    license: SOURCE_LICENSE,
+    locator: `https://github.com/Uniswap/default-token-list/blob/${SOURCE_COMMIT}/src/tokens/${descriptor.id}.json`,
+    sourceArtifactSha256: descriptor.sha256,
+  }),
 );
-const artifactRaw = await readFile(artifactPath);
-if (
-  createHash("sha256").update(artifactRaw).digest("hex") !==
-  SOURCE_ARTIFACT_SHA256
-) {
-  throw new Error("Reviewed token source artifact digest mismatch");
-}
-const artifact = JSON.parse(artifactRaw.toString("utf8"));
-if (
-  !artifact ||
-  typeof artifact !== "object" ||
-  Array.isArray(artifact) ||
-  Object.keys(artifact).sort().join(",") !== "source,tokens" ||
-  !artifact.source ||
-  typeof artifact.source !== "object" ||
-  Array.isArray(artifact.source) ||
-  artifact.source.commit !== source.commit ||
-  artifact.source.license !== source.license ||
-  artifact.source.locator !== source.locator ||
-  artifact.source.normalization !==
-    "selected source fields only; logoURI/extensions omitted" ||
-  !Array.isArray(artifact.tokens) ||
-  artifact.tokens.length !== REVIEWED_ADDRESSES.length
-) {
-  throw new Error("Reviewed token source artifact provenance is invalid");
-}
-const tokensByAddress = new Map();
-for (const token of artifact.tokens) {
+const selected = [];
+for (const descriptor of REVIEWED_SOURCE_ARTIFACTS) {
+  const artifactPath = fileURLToPath(
+    new URL(`./reviewed-token-source/${descriptor.filename}`, import.meta.url),
+  );
+  const artifactRaw = await readFile(artifactPath);
   if (
-    !token ||
-    typeof token !== "object" ||
-    Array.isArray(token) ||
-    Object.keys(token).sort().join(",") !==
-      "chainId,contractAddress,decimals,name,symbol" ||
-    token.chainId !== "eip155:1" ||
-    typeof token.contractAddress !== "string" ||
-    !/^0x[0-9A-Fa-f]{40}$/u.test(token.contractAddress) ||
-    typeof token.name !== "string" ||
-    token.name.length === 0 ||
-    typeof token.symbol !== "string" ||
-    token.symbol.length === 0 ||
-    !Number.isInteger(token.decimals) ||
-    token.decimals < 0 ||
-    token.decimals > 255
+    createHash("sha256").update(artifactRaw).digest("hex") !== descriptor.sha256
   ) {
-    throw new Error("Reviewed token source artifact token is invalid");
+    throw new Error("Reviewed token source artifact digest mismatch");
   }
-  const key = token.contractAddress.toLowerCase();
-  if (tokensByAddress.has(key)) throw new Error("Duplicate source token");
-  tokensByAddress.set(key, token);
+  const artifact = JSON.parse(artifactRaw.toString("utf8"));
+  const source = sources.find(({ id }) => id === descriptor.id);
+  if (
+    !source ||
+    !artifact ||
+    typeof artifact !== "object" ||
+    Array.isArray(artifact) ||
+    Object.keys(artifact).sort().join(",") !== "source,tokens" ||
+    !artifact.source ||
+    typeof artifact.source !== "object" ||
+    Array.isArray(artifact.source) ||
+    artifact.source.commit !== source.commit ||
+    artifact.source.license !== source.license ||
+    artifact.source.locator !== source.locator ||
+    artifact.source.normalization !== NORMALIZATION ||
+    !Array.isArray(artifact.tokens) ||
+    artifact.tokens.length !== descriptor.addresses.length
+  ) {
+    throw new Error("Reviewed token source artifact provenance is invalid");
+  }
+  const tokensByAddress = new Map();
+  for (const token of artifact.tokens) {
+    if (
+      !token ||
+      typeof token !== "object" ||
+      Array.isArray(token) ||
+      Object.keys(token).sort().join(",") !==
+        "chainId,contractAddress,decimals,name,symbol" ||
+      token.chainId !== descriptor.chainId ||
+      typeof token.contractAddress !== "string" ||
+      !/^0x[0-9A-Fa-f]{40}$/u.test(token.contractAddress) ||
+      typeof token.name !== "string" ||
+      token.name.length === 0 ||
+      typeof token.symbol !== "string" ||
+      token.symbol.length === 0 ||
+      !Number.isInteger(token.decimals) ||
+      token.decimals < 0 ||
+      token.decimals > 255
+    ) {
+      throw new Error("Reviewed token source artifact token is invalid");
+    }
+    const key = token.contractAddress.toLowerCase();
+    if (tokensByAddress.has(key)) throw new Error("Duplicate source token");
+    tokensByAddress.set(key, token);
+  }
+  selected.push(
+    ...descriptor.addresses.map((address) => {
+      const token = tokensByAddress.get(address);
+      if (!token)
+        throw new Error(
+          `Reviewed address is absent from source artifact: ${descriptor.id}/${address}`,
+        );
+      return { ...token, sourceId: descriptor.id };
+    }),
+  );
+  if (tokensByAddress.size !== descriptor.addresses.length) {
+    throw new Error("Source artifact contains an unreviewed token");
+  }
 }
-const selected = REVIEWED_ADDRESSES.map((address) => {
-  const token = tokensByAddress.get(address);
-  if (!token)
-    throw new Error("Reviewed address is absent from source artifact");
-  return token;
-}).sort(
+selected.sort(
   (left, right) =>
     left.chainId.localeCompare(right.chainId) ||
     left.contractAddress
       .toLowerCase()
       .localeCompare(right.contractAddress.toLowerCase()),
 );
-if (tokensByAddress.size !== selected.length) {
-  throw new Error("Source artifact contains an unreviewed token");
-}
 
 if (
   selected.length > 120 ||
@@ -142,7 +235,7 @@ if (
 const normalized = JSON.stringify(selected);
 const normalizedSha256 = createHash("sha256").update(normalized).digest("hex");
 const output = await format(
-  `/**\n * Generated by scripts/generate-reviewed-token-catalog.mjs; do not hand-edit.\n *\n * Source: Uniswap/default-token-list at ${source.commit},\n * ${source.locator}\n * License: ${source.license}. This checked-in subset deliberately omits logoURI,\n * extensions, and every runtime/network locator.\n */\n\nexport const REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE = Object.freeze(${JSON.stringify({ ...source, normalizedSha256, sourceArtifactSha256: SOURCE_ARTIFACT_SHA256 }, null, 2)} as const);\n\nexport const REVIEWED_TOKEN_CATALOG_GENERATED_ENTRIES = Object.freeze([\n${selected.map((entry) => `  Object.freeze(${JSON.stringify(entry)}),`).join("\n")}\n] as const);\n`,
+  `/**\n * Generated by scripts/generate-reviewed-token-catalog.mjs; do not hand-edit.\n *\n * Source: Uniswap/default-token-list at ${SOURCE_COMMIT}. Each checked-in\n * reviewed subset deliberately omits logoURI, extensions, and every\n * runtime/network locator.\n */\n\nexport const REVIEWED_TOKEN_CATALOG_GENERATED_SOURCES = Object.freeze(${JSON.stringify(sources, null, 2)} as const);\n\nexport const REVIEWED_TOKEN_CATALOG_GENERATED_NORMALIZED_SHA256 = "${normalizedSha256}" as const;\n\nexport const REVIEWED_TOKEN_CATALOG_GENERATED_ENTRIES = Object.freeze([\n${selected.map((entry) => `  Object.freeze(${JSON.stringify(entry)}),`).join("\n")}\n] as const);\n`,
   { parser: "typescript" },
 );
 const defaultTarget = fileURLToPath(

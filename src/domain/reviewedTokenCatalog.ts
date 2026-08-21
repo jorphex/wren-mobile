@@ -2,7 +2,8 @@ import { sha256, toUtf8Bytes } from "ethers";
 
 import {
   REVIEWED_TOKEN_CATALOG_GENERATED_ENTRIES,
-  REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE,
+  REVIEWED_TOKEN_CATALOG_GENERATED_NORMALIZED_SHA256,
+  REVIEWED_TOKEN_CATALOG_GENERATED_SOURCES,
 } from "./reviewedTokenCatalog.generated";
 import {
   createUnverifiedErc20AssetDefinition,
@@ -10,16 +11,29 @@ import {
 } from "./asset";
 import type { Eip155ChainId } from "./chain";
 
-export const REVIEWED_TOKEN_CATALOG_REVISION = 3;
+export const REVIEWED_TOKEN_CATALOG_REVISION = 4;
 export const REVIEWED_TOKEN_CATALOG_SOURCE =
-  "uniswap-default-token-list-e63761b2-reviewed-subset";
+  "uniswap-default-token-list-e63761b2-reviewed-multichain-subset";
 export const REVIEWED_TOKEN_CATALOG_MAX_ENTRIES = 120;
 export const REVIEWED_TOKEN_CATALOG_MAX_CHAINS = 6;
 export const REVIEWED_TOKEN_CATALOG_MAX_ENTRIES_PER_CHAIN = 25;
 
+/**
+ * These enabled/common presentation chains intentionally do not receive
+ * automatic reviewed-token discovery. Katana's Multicall3 runtime currently
+ * matches the pinned bytecode, but no equally pinned, license-reviewed token
+ * source artifact is admitted. Testnets stay manual-only: a production token
+ * catalog must never silently become a faucet/test deployment catalog.
+ */
+export const REVIEWED_TOKEN_CATALOG_EXCLUSIONS = Object.freeze({
+  katana: "no-pinned-reviewed-token-source",
+  testnets: "manual-token-only",
+} as const);
+
 export const REVIEWED_TOKEN_CATALOG_PROVENANCE = Object.freeze({
-  ...REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE,
   source: REVIEWED_TOKEN_CATALOG_SOURCE,
+  sources: REVIEWED_TOKEN_CATALOG_GENERATED_SOURCES,
+  normalizedSha256: REVIEWED_TOKEN_CATALOG_GENERATED_NORMALIZED_SHA256,
   revision: REVIEWED_TOKEN_CATALOG_REVISION,
 });
 
@@ -59,6 +73,7 @@ function canonicalGeneratedRows() {
     name: entry.name,
     symbol: entry.symbol,
     decimals: entry.decimals,
+    sourceId: entry.sourceId,
   }));
   return rows.sort(
     (left, right) =>
@@ -72,27 +87,46 @@ function canonicalGeneratedRows() {
 function validateGeneratedCatalog(): readonly ReviewedTokenCatalogEntry[] {
   const rows = canonicalGeneratedRows();
   assertReviewedTokenCatalogCapacity(rows);
+  const sources = REVIEWED_TOKEN_CATALOG_GENERATED_SOURCES;
   if (
-    REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.license !== "GPL-3.0-or-later" ||
-    !/^https:\/\/github\.com\/Uniswap\/default-token-list\/blob\/[0-9a-f]{40}\//u.test(
-      REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.locator,
-    ) ||
-    !/^[0-9a-f]{40}$/u.test(REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.commit) ||
+    sources.length !== 5 ||
     !/^[0-9a-f]{64}$/u.test(
-      REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.normalizedSha256,
+      REVIEWED_TOKEN_CATALOG_GENERATED_NORMALIZED_SHA256,
     ) ||
-    !/^[0-9a-f]{64}$/u.test(
-      REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.sourceArtifactSha256,
+    new Set(sources.map(({ id }) => id)).size !== sources.length ||
+    sources.some(
+      ({ id, commit, license, locator, sourceArtifactSha256 }) =>
+        !/^(?:mainnet|optimism|arbitrum|base|polygon)$/u.test(id) ||
+        license !== "GPL-3.0-or-later" ||
+        !/^[0-9a-f]{40}$/u.test(commit) ||
+        !new RegExp(
+          `^https://github\\.com/Uniswap/default-token-list/blob/${commit}/src/tokens/${id}\\.json$`,
+          "u",
+        ).test(locator) ||
+        !/^[0-9a-f]{64}$/u.test(sourceArtifactSha256),
+    ) ||
+    new Set(rows.map(({ sourceId }) => sourceId)).size !== sources.length ||
+    rows.some(
+      ({ chainId, sourceId }) =>
+        !sources.some(
+          (source) =>
+            source.id === sourceId &&
+            ((sourceId === "mainnet" && chainId === "eip155:1") ||
+              (sourceId === "optimism" && chainId === "eip155:10") ||
+              (sourceId === "arbitrum" && chainId === "eip155:42161") ||
+              (sourceId === "base" && chainId === "eip155:8453") ||
+              (sourceId === "polygon" && chainId === "eip155:137")),
+        ),
     )
   ) {
     invalid("provenance");
   }
   const digest = sha256(toUtf8Bytes(JSON.stringify(rows))).slice(2);
-  if (digest !== REVIEWED_TOKEN_CATALOG_GENERATED_SOURCE.normalizedSha256) {
+  if (digest !== REVIEWED_TOKEN_CATALOG_GENERATED_NORMALIZED_SHA256) {
     invalid("golden digest mismatch");
   }
   const identities = new Set<string>();
-  const entries = rows.map((row) => {
+  const entries = rows.map(({ sourceId: _sourceId, ...row }) => {
     let definition: Erc20AssetDefinition;
     try {
       definition = createUnverifiedErc20AssetDefinition(row);

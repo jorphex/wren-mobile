@@ -216,7 +216,7 @@ describe("reviewed-token canonical Multicall3 reader", () => {
         error.code === "unsupported-chain",
     );
     assert.equal(genericRpc.calls.length, 0);
-    assert.equal(reviewedTokenMulticallForChain("eip155:8453"), undefined);
+    assert.equal(reviewedTokenMulticallForChain("eip155:100"), undefined);
 
     const wrongHash = createReviewedTokenCatalogBalanceReader((chainId) => {
       const deployment = reviewedTokenMulticallForChain(chainId);

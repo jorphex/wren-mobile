@@ -7,3 +7,11 @@ address. It is presentation data and never establishes token identity.
 The `desktop/` masters are copied from Wren desktop's fixed AssetMark artwork
 at `/home/j/projects/wren/resources/Components/AssetMark/assets`. They retain
 the same exact chain-and-contract mapping; no symbol selects these images.
+
+
+The source SVGs currently present for 49 of the 67 reviewed identities are
+embedded as bounded text in `assetMarkArtwork.ts` and rendered locally with
+`react-native-svg`. Eighteen exact identities use the deterministic contract
+fallback: 17 have no matching source SVG at the pinned commit, while AERO
+(479,637 bytes) exceeds the 80,000-byte source-SVG budget. No remote
+`logoURI` is consulted.

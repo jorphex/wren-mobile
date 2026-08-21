@@ -203,8 +203,8 @@ describe("enabled asset portfolios", () => {
       calls.slice(0, 2).every((call) => call.startsWith("native")),
       true,
     );
-    assert.equal(calls.length, 7);
-    assert.equal(calls.filter((call) => call.startsWith("catalog")).length, 1);
+    assert.equal(calls.length, 8);
+    assert.equal(calls.filter((call) => call.startsWith("catalog")).length, 2);
     const catalogIndex = calls.findIndex((call) => call.startsWith("catalog"));
     assert.equal(
       calls.slice(0, catalogIndex).filter((call) => call.startsWith("token"))
@@ -267,10 +267,17 @@ describe("enabled asset portfolios", () => {
       },
     });
     const snapshot = await reader(database, { nowMs: () => NOW });
-    assert.equal(catalogReads.length, 1);
-    assert.equal(catalogReads[0]?.length, 25);
+    assert.equal(catalogReads.length, 2);
+    assert.deepEqual(
+      catalogReads
+        .map((catalog) => catalog.length)
+        .sort((left, right) => left - right),
+      [16, 25],
+    );
     assert.equal(
-      catalogReads[0]?.some(({ symbol }) => symbol === "USDC"),
+      catalogReads.every((catalog) =>
+        catalog.some(({ symbol }) => symbol === "USDC"),
+      ),
       true,
     );
     assert.deepEqual(
@@ -319,7 +326,7 @@ describe("enabled asset portfolios", () => {
       ({ chain }) => chain.id === ethereum.id,
     )?.tokens;
     assert.equal(ethereumCustomReads, 32);
-    assert.equal(catalogReads, 0);
+    assert.equal(catalogReads, 1);
     assert.equal(ethereumTokens?.length, 33);
     assert.equal(
       ethereumTokens?.filter(({ balance }) => balance.phase === "unavailable")
