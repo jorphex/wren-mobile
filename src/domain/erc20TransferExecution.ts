@@ -68,9 +68,7 @@ export interface Erc20TransferSigningRequest {
     readonly nativeBalanceAfter: string;
     readonly provenance: "custom" | "reviewed-catalog";
     readonly warnings: readonly (
-      | "testnet"
-      | "unverified-recipient"
-      | "custom-token"
+      "testnet" | "unverified-recipient" | "custom-token"
     )[];
   }>;
   readonly configFingerprint: `0x${string}`;
@@ -127,7 +125,8 @@ export function createErc20TransferSigningRequest(
   const transaction = preflight.rail.unsignedTransaction;
   if (
     transaction.value !== 0n ||
-    transaction.to.toLowerCase() !== preflight.token.contractAddress.toLowerCase()
+    transaction.to.toLowerCase() !==
+      preflight.token.contractAddress.toLowerCase()
   )
     fail("invalid-preflight");
   return Object.freeze({

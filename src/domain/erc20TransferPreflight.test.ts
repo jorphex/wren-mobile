@@ -141,8 +141,7 @@ describe("ERC-20 transfer calldata", () => {
     assert.deepEqual(request.reviewEvidence, {
       maximumNativeFee: review.nativeFeeCoverage.maximumFee.toString(),
       tokenBalanceAfter: "48",
-      nativeBalanceAfter:
-        review.nativeFeeCoverage.remainingMinimum.toString(),
+      nativeBalanceAfter: review.nativeFeeCoverage.remainingMinimum.toString(),
       provenance: "custom",
       warnings: ["unverified-recipient", "custom-token"],
     });
