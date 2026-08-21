@@ -13,13 +13,21 @@ dependencies {
 
 def wrenRepoRoot = file("${projectDir}/../../..").canonicalFile
 def wrenRustBuildScript = new File(wrenRepoRoot, 'scripts/build-rust-core-android.sh')
+def wrenQualificationBuild = providers.gradleProperty('wrenQualificationBuild').orElse('false').get()
+if (wrenQualificationBuild != 'true' && wrenQualificationBuild != 'false') {
+  throw new GradleException('wrenQualificationBuild must be true or false')
+}
 
 android {
   namespace "io.github.jorphex.wren.vault"
   ndkVersion "27.1.12297006"
+  buildFeatures {
+    buildConfig true
+  }
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
+    buildConfigField 'boolean', 'WREN_QUALIFICATION_BUILD', wrenQualificationBuild
   }
   lintOptions {
     abortOnError false

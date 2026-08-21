@@ -22,6 +22,7 @@
     "android": {
       "package": "io.github.jorphex.wren.mobile",
       "versionCode": 1,
+      "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",

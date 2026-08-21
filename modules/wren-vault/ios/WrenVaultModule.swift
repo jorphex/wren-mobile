@@ -368,6 +368,7 @@ public class WrenVaultModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("WrenVault")
+    Constant("qualificationBuild") { false }
 
     OnCreate {
       clearReconciliationCaches()
@@ -419,6 +420,7 @@ public class WrenVaultModule: Module {
         "coreSelfTestPassed": wren_core_self_test() == 1,
         "locked": true,
         "walletCount": 0,
+        "qualificationBuild": false,
         "canStoreSecrets": false,
         "canSign": false
       ] as [String : Any]

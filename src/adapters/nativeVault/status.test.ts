@@ -10,6 +10,7 @@ const VALID_STATUS = Object.freeze({
   coreSelfTestPassed: true,
   locked: true,
   walletCount: 0,
+  qualificationBuild: false,
   canStoreSecrets: false,
   canSign: false,
 });
@@ -39,9 +40,33 @@ describe("native vault status admission", () => {
     );
   });
 
-  it("does not trust native capability escalation", () => {
+  it("accepts only capability sets that match the native build identity", () => {
+    assert.deepEqual(
+      validateFoundationStatus({
+        ...VALID_STATUS,
+        qualificationBuild: true,
+        canStoreSecrets: true,
+        canSign: true,
+      }),
+      {
+        ...VALID_STATUS,
+        qualificationBuild: true,
+        canStoreSecrets: true,
+        canSign: true,
+      },
+    );
     assert.throws(
       () => validateFoundationStatus({ ...VALID_STATUS, canSign: true }),
+      /unsupported status/,
+    );
+    assert.throws(
+      () =>
+        validateFoundationStatus({
+          ...VALID_STATUS,
+          qualificationBuild: true,
+          canStoreSecrets: false,
+          canSign: true,
+        }),
       /unsupported status/,
     );
     assert.throws(

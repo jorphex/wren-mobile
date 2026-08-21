@@ -10,7 +10,7 @@ const accounts = readFileSync("app/accounts/index.tsx", "utf8");
 
 test("disabled derived-account route returns its boundary before mounting vault/database hooks", () => {
   assert.ok(
-    route.indexOf("if (!canDeriveSeedAccounts())") <
+    route.indexOf("if (WrenVaultModule.qualificationBuild !== true)") <
       route.indexOf("return <EnabledDeriveAccountScreen />"),
   );
   assert.ok(
@@ -32,7 +32,7 @@ test("disabled derived-account route returns its boundary before mounting vault/
 
 test("derived-account route waits for live vault capability and clears its action flight", () => {
   assert.ok(
-    route.indexOf("if (!nativeAvailable)") <
+    route.indexOf("if (!nativeAvailable || !derivationAvailable)") <
       route.indexOf(
         "const snapshot = await readActiveSeedVaultDerivationSnapshot",
       ),
@@ -86,7 +86,7 @@ test("derived-account route keeps the bounded picker and reviewed copy", () => {
 
 test("only live seed-vault affordances can navigate to derivation", () => {
   for (const source of [accountDetail, vaultDetail]) {
-    assert.match(source, /canDeriveSeedAccounts\(\)/u);
+    assert.match(source, /canDeriveSeedAccounts\(vaultLifecycle\.status\)/u);
     assert.match(source, /canStoreSecrets/u);
     assert.match(source, /Add another account/u);
   }

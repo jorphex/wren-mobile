@@ -119,13 +119,19 @@ describe("native core boundary", () => {
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/WrenVaultModule.kt",
     );
     const status = read("src/adapters/nativeVault/status.ts");
+    const capabilities = read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
+    );
 
     for (const source of [swift, kotlin, status]) {
       assert.match(source, /coreAbiVersion/);
       assert.match(source, /coreSelfTestPassed/);
-      assert.match(source, /canStoreSecrets["']?[^\n]*false/);
-      assert.match(source, /canSign["']?[^\n]*false/);
     }
+    assert.match(swift, /"canStoreSecrets": false/);
+    assert.match(swift, /"canSign": false/);
+    assert.match(status, /value\.qualificationBuild === false/);
+    assert.match(capabilities, /DISTRIBUTION_SECRET_FLOWS_ENABLED = false/);
+    assert.match(capabilities, /DISTRIBUTION_PERSONAL_SIGNING_ENABLED = false/);
   });
 
   it("keeps the complete Android JNI internal and direct-buffer-only", () => {
@@ -496,10 +502,16 @@ describe("native core boundary", () => {
     const admission = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidVaultAdmissionPolicy.kt",
     );
-    assert.match(module, /const val SECRET_FLOWS_ENABLED = false/);
+    const capabilities = read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
+    );
+    assert.match(
+      capabilities,
+      /const val DISTRIBUTION_SECRET_FLOWS_ENABLED = false/,
+    );
     assert.match(module, /AsyncFunction\("presentSecretFlowAsync"\)/);
     assert.ok(
-      module.indexOf("if (!SECRET_FLOWS_ENABLED)") <
+      module.indexOf("if (!AndroidBuildCapabilities.secretFlowsEnabled)") <
         module.indexOf("AndroidSecretFlowRequestParser.parse(request)"),
     );
     assert.match(flow, /value\.keys == setOf\("kind", "wordCount"\)/);
@@ -579,12 +591,22 @@ describe("native core boundary", () => {
     const androidCoordinator = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidVaultCoordinator.kt",
     );
-    assert.match(androidModule, /const val PERSONAL_SIGNING_ENABLED = false/);
-    assert.match(androidModule, /const val EIP712_V4_SIGNING_ENABLED = false/);
+    const androidCapabilities = read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
+    );
+    assert.match(
+      androidCapabilities,
+      /const val DISTRIBUTION_PERSONAL_SIGNING_ENABLED = false/,
+    );
+    assert.match(
+      androidCapabilities,
+      /const val DISTRIBUTION_EIP712_V4_SIGNING_ENABLED = false/,
+    );
     assert.match(androidModule, /AsyncFunction\("presentSigningFlowAsync"\)/);
     assert.ok(
-      androidModule.indexOf('"personalSign" -> PERSONAL_SIGNING_ENABLED') <
-        androidModule.indexOf("AndroidPersonalSignRequestParser.parse"),
+      androidModule.indexOf(
+        '"personalSign" -> AndroidBuildCapabilities.personalSigningEnabled',
+      ) < androidModule.indexOf("AndroidPersonalSignRequestParser.parse"),
     );
     assert.match(androidModule, /AndroidAdmittedSigner\(/);
     assert.match(androidModule, /!= selectedSigner/);
@@ -825,14 +847,21 @@ describe("native core boundary", () => {
     const androidCoordinator = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidVaultCoordinator.kt",
     );
-    assert.match(androidModule, /NATIVE_TRANSFER_SIGNING_ENABLED = false/);
+    const androidCapabilities = read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
+    );
+    assert.match(
+      androidCapabilities,
+      /DISTRIBUTION_NATIVE_TRANSFER_SIGNING_ENABLED = false/,
+    );
     assert.match(
       androidModule,
       /AsyncFunction\("presentNativeTransferSigningFlowAsync"\)/,
     );
     assert.ok(
-      androidModule.indexOf("if (!NATIVE_TRANSFER_SIGNING_ENABLED)") <
-        androidModule.indexOf("AndroidNativeTransferRequestParser.parse"),
+      androidModule.indexOf(
+        "if (!AndroidBuildCapabilities.nativeTransferSigningEnabled)",
+      ) < androidModule.indexOf("AndroidNativeTransferRequestParser.parse"),
     );
     assert.match(
       androidModule,
@@ -960,14 +989,21 @@ describe("native core boundary", () => {
     const androidCoordinator = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidVaultCoordinator.kt",
     );
-    assert.match(androidModule, /CONTRACT_CALL_SIGNING_ENABLED = false/);
+    const androidCapabilities = read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
+    );
+    assert.match(
+      androidCapabilities,
+      /DISTRIBUTION_CONTRACT_CALL_SIGNING_ENABLED = false/,
+    );
     assert.match(
       androidModule,
       /AsyncFunction\("presentContractCallSigningFlowAsync"\)/,
     );
     assert.ok(
-      androidModule.indexOf("if (!CONTRACT_CALL_SIGNING_ENABLED)") <
-        androidModule.indexOf("AndroidContractCallRequestParser.parse"),
+      androidModule.indexOf(
+        "if (!AndroidBuildCapabilities.contractCallSigningEnabled)",
+      ) < androidModule.indexOf("AndroidContractCallRequestParser.parse"),
     );
     assert.match(androidPolicy, /WrenCoreNative\.analyzeContractCall\(/);
     assert.match(androidPolicy, /bytes\[344\].*SCHEMA_VERSION/);
@@ -1325,9 +1361,17 @@ describe("native core boundary", () => {
     );
 
     // Phase one remains unreachable in this milestone before parsing or UI.
-    assert.match(androidModule, /const val SECRET_FLOWS_ENABLED = false/);
+    const androidCapabilities = read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
+    );
+    assert.match(
+      androidCapabilities,
+      /const val DISTRIBUTION_SECRET_FLOWS_ENABLED = false/,
+    );
     assert.ok(
-      androidModule.indexOf("if (!SECRET_FLOWS_ENABLED)") <
+      androidModule.indexOf(
+        "if (!AndroidBuildCapabilities.secretFlowsEnabled)",
+      ) <
         androidModule.indexOf("AndroidSecretFlowRequestParser.parse(request)"),
     );
     assert.match(iosModule, /private static let secretFlowsEnabled = false/);

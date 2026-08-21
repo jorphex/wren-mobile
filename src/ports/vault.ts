@@ -17,8 +17,9 @@ export interface VaultStatus {
   readonly coreSelfTestPassed: true;
   readonly locked: true;
   readonly walletCount: 0;
-  readonly canStoreSecrets: false;
-  readonly canSign: false;
+  readonly qualificationBuild: boolean;
+  readonly canStoreSecrets: boolean;
+  readonly canSign: boolean;
 }
 
 export interface VaultPort {

@@ -26,16 +26,16 @@ class AndroidContractCallBoundaryPolicyTest {
       .substringBefore("private companion object")
     assertOrdered(
       bridge,
-      "if (!CONTRACT_CALL_SIGNING_ENABLED)",
+      "if (!AndroidBuildCapabilities.contractCallSigningEnabled)",
       "AndroidContractCallRequestParser.parse",
       "vaultSnapshots.current()",
       "AndroidContractCallAnalyzer.analyze",
       "AndroidContractCallSigningFlowController(",
     )
-    assertTrue(module.contains("const val CONTRACT_CALL_SIGNING_ENABLED = false"))
+    assertTrue(source("AndroidBuildCapabilities.kt").contains("const val DISTRIBUTION_CONTRACT_CALL_SIGNING_ENABLED = false"))
     assertTrue(bridge.contains("secretFlow != null || seedChildDerivation != null || signingFlow != null"))
-    assertTrue(module.contains("\"canSign\" to false"))
-    assertTrue(module.contains("\"canStoreSecrets\" to false"))
+    assertTrue(module.contains("\"canSign\" to ("))
+    assertTrue(module.contains("\"canStoreSecrets\" to AndroidBuildCapabilities.secretFlowsEnabled"))
   }
 
   @Test

@@ -16,10 +16,16 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     value.locked !== true ||
     !("walletCount" in value) ||
     value.walletCount !== 0 ||
+    !("qualificationBuild" in value) ||
+    typeof value.qualificationBuild !== "boolean" ||
     !("canStoreSecrets" in value) ||
-    value.canStoreSecrets !== false ||
+    typeof value.canStoreSecrets !== "boolean" ||
     !("canSign" in value) ||
-    value.canSign !== false
+    typeof value.canSign !== "boolean" ||
+    (value.qualificationBuild === false &&
+      (value.canStoreSecrets !== false || value.canSign !== false)) ||
+    (value.qualificationBuild === true &&
+      (value.canStoreSecrets !== true || value.canSign !== true))
   ) {
     throw new Error("Native vault returned an unsupported status");
   }
@@ -31,7 +37,8 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     coreSelfTestPassed: true,
     locked: true,
     walletCount: 0,
-    canStoreSecrets: false,
-    canSign: false,
+    qualificationBuild: value.qualificationBuild,
+    canStoreSecrets: value.canStoreSecrets,
+    canSign: value.canSign,
   });
 }

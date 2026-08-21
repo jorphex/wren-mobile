@@ -8,6 +8,7 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
 
+import WrenVaultModule from "../../modules/wren-vault";
 import {
   canDeriveSeedAccounts,
   deriveSeedAccount as deriveSeedAccountInVault,
@@ -37,13 +38,13 @@ type RouteState =
   | { readonly phase: "unavailable"; readonly message: string };
 
 export default function DeriveAccountScreen() {
-  if (!canDeriveSeedAccounts()) {
+  if (WrenVaultModule.qualificationBuild !== true) {
     return <DerivationUnavailableScreen />;
   }
   return <EnabledDeriveAccountScreen />;
 }
 
-/** The disabled boundary intentionally mounts no vault/database hooks. */
+/** Distribution mounts no database or vault hooks for a disabled direct route. */
 function DerivationUnavailableScreen() {
   const router = useRouter();
   const leaveFlight = useSingleAction();
@@ -81,6 +82,9 @@ function EnabledDeriveAccountScreen() {
   const canStoreSecrets =
     vaultLifecycle.phase === "ready" && vaultLifecycle.status.canStoreSecrets;
   const nativeAvailable = vaultReady && canStoreSecrets;
+  const derivationAvailable =
+    vaultLifecycle.phase === "ready" &&
+    canDeriveSeedAccounts(vaultLifecycle.status);
   const vaultId = useMemo(
     () =>
       typeof params.vaultId === "string" && VAULT_ID.test(params.vaultId)
@@ -98,7 +102,7 @@ function EnabledDeriveAccountScreen() {
   const load = useCallback(async () => {
     const request = ++operationGeneration.current;
     setFailure(false);
-    if (!nativeAvailable) {
+    if (!nativeAvailable || !derivationAvailable) {
       if (!vaultReady) {
         setState({ phase: "loading" });
       } else {
@@ -148,7 +152,7 @@ function EnabledDeriveAccountScreen() {
         });
       }
     }
-  }, [database, nativeAvailable, vaultId, vaultReady]);
+  }, [database, derivationAvailable, nativeAvailable, vaultId, vaultReady]);
 
   useFocusEffect(
     useCallback(() => {

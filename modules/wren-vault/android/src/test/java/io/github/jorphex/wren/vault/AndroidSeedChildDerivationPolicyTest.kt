@@ -67,7 +67,7 @@ class AndroidSeedChildDerivationPolicyTest {
     val module = source("WrenVaultModule.kt")
     val bridge = module.substring(module.indexOf("AsyncFunction(\"deriveSeedAccountAsync\")"))
       .substringBefore("AsyncFunction(\"presentSigningFlowAsync\")")
-    val gate = bridge.indexOf("if (!SECRET_FLOWS_ENABLED)")
+    val gate = bridge.indexOf("if (!AndroidBuildCapabilities.seedDerivationEnabled)")
     val parser = bridge.indexOf("AndroidSeedChildDerivationRequestParser.parse")
 
     assertTrue(gate >= 0 && gate < parser)
@@ -78,9 +78,9 @@ class AndroidSeedChildDerivationPolicyTest {
     assertTrue(bridge.contains(sharedBusyCheck))
     assertEquals(5, module.windowed(sharedBusyCheck.length).count { it == sharedBusyCheck })
     assertTrue(module.contains("secretFlow != null ||\n        seedChildDerivation != null ||\n        signingFlow != null"))
-    assertTrue(module.contains("const val SECRET_FLOWS_ENABLED = false"))
-    assertTrue(module.contains("\"canStoreSecrets\" to false"))
-    assertTrue(module.contains("\"canSign\" to false"))
+    assertTrue(source("AndroidBuildCapabilities.kt").contains("const val DISTRIBUTION_SECRET_FLOWS_ENABLED = false"))
+    assertTrue(module.contains("\"canStoreSecrets\" to AndroidBuildCapabilities.secretFlowsEnabled"))
+    assertTrue(module.contains("\"canSign\" to ("))
   }
 
   @Test fun `authentication cancellation lifecycle interruption and buffers cannot complete derivation`() {

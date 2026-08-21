@@ -196,7 +196,7 @@ export default function VaultSettingsScreen() {
           {snapshot.vault.type === "seed" &&
           !pending &&
           nativeAvailable &&
-          canDeriveSeedAccounts() ? (
+          canDeriveSeedAccounts(vaultLifecycle.status) ? (
             <View style={styles.deriveSection}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>
                 Accounts

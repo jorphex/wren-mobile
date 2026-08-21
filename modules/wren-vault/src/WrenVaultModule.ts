@@ -20,6 +20,7 @@ import type {
 } from "./WrenVault.types";
 
 declare class WrenVaultModule extends NativeModule {
+  readonly qualificationBuild: boolean;
   getStatusAsync(): Promise<WrenVaultStatus>;
   presentSecretFlowAsync(
     request: WrenVaultSecretFlowRequest,

@@ -19,6 +19,7 @@ class WrenVaultModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("WrenVault")
+    Constant("qualificationBuild") { AndroidBuildCapabilities.qualificationBuild }
 
     OnCreate {
       clearAdmissionSnapshots()
@@ -64,8 +65,14 @@ class WrenVaultModule : Module() {
         "coreSelfTestPassed" to WrenCoreNative.selfTest(),
         "locked" to true,
         "walletCount" to 0,
-        "canStoreSecrets" to false,
-        "canSign" to false,
+        "qualificationBuild" to AndroidBuildCapabilities.qualificationBuild,
+        "canStoreSecrets" to AndroidBuildCapabilities.secretFlowsEnabled,
+        "canSign" to (
+          AndroidBuildCapabilities.personalSigningEnabled &&
+            AndroidBuildCapabilities.eip712V4SigningEnabled &&
+            AndroidBuildCapabilities.nativeTransferSigningEnabled &&
+            AndroidBuildCapabilities.contractCallSigningEnabled
+        ),
       )
     }
 
@@ -126,7 +133,7 @@ class WrenVaultModule : Module() {
     }
 
     AsyncFunction("presentSecretFlowAsync") { request: Map<String, Any?>, promise: Promise ->
-      if (!SECRET_FLOWS_ENABLED) {
+      if (!AndroidBuildCapabilities.secretFlowsEnabled) {
         promise.reject(
           "E_SECRET_FLOW_UNAVAILABLE",
           "Secure wallet flows are not enabled in this build.",
@@ -198,7 +205,7 @@ class WrenVaultModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("deleteAuthorizedVaultAsync") { vaultId: String ->
-      if (!SECRET_FLOWS_ENABLED) {
+      if (!AndroidBuildCapabilities.secretFlowsEnabled) {
         throw IllegalStateException("Native vault deletion is unavailable")
       }
       val authorization = authorizedVaultDeletion
@@ -236,7 +243,7 @@ class WrenVaultModule : Module() {
     AsyncFunction("deriveSeedAccountAsync") { request: Map<String, Any?>, promise: Promise ->
       // This literal gate must remain before parsing, snapshot lookup, authentication, or opening
       // a vault. The public capability remains unavailable until its full rollout is approved.
-      if (!SECRET_FLOWS_ENABLED) {
+      if (!AndroidBuildCapabilities.seedDerivationEnabled) {
         promise.reject(
           "E_SEED_CHILD_DERIVATION_UNAVAILABLE",
           "Seed account derivation is not enabled in this build.",
@@ -292,8 +299,8 @@ class WrenVaultModule : Module() {
       // discriminant selects no signing authority and keeps the disabled kind
       // from reaching its parser, analyzer, or native UI.
       val signingEnabled = when (request["kind"] as? String) {
-        "personalSign" -> PERSONAL_SIGNING_ENABLED
-        "eip712V4" -> EIP712_V4_SIGNING_ENABLED
+        "personalSign" -> AndroidBuildCapabilities.personalSigningEnabled
+        "eip712V4" -> AndroidBuildCapabilities.eip712V4SigningEnabled
         else -> false
       }
       if (!signingEnabled) {
@@ -388,7 +395,7 @@ class WrenVaultModule : Module() {
         promise: Promise,
       ->
       // This independent gate is intentionally checked before inspecting any request field.
-      if (!NATIVE_TRANSFER_SIGNING_ENABLED) {
+      if (!AndroidBuildCapabilities.nativeTransferSigningEnabled) {
         promise.reject(
           "E_NATIVE_TRANSFER_UNAVAILABLE",
           "Native transfer signing is not enabled in this build.",
@@ -498,7 +505,7 @@ class WrenVaultModule : Module() {
       // native code. The exact TypeScript preflight fingerprint is recomputed below, and the
       // selected chain/config authority is rebound through the reconciliation snapshot. Keep this
       // false until RPC/device qualification and the public capability rollout are resolved.
-      if (!CONTRACT_CALL_SIGNING_ENABLED) {
+      if (!AndroidBuildCapabilities.contractCallSigningEnabled) {
         promise.reject(
           "E_CONTRACT_CALL_UNAVAILABLE",
           "Contract call signing is not enabled in this build.",
@@ -602,12 +609,6 @@ class WrenVaultModule : Module() {
   }
 
   private companion object {
-    // Device-qualified release work must enable this with the public capability gates together.
-    const val SECRET_FLOWS_ENABLED = false
-    const val PERSONAL_SIGNING_ENABLED = false
-    const val EIP712_V4_SIGNING_ENABLED = false
-    const val NATIVE_TRANSFER_SIGNING_ENABLED = false
-    const val CONTRACT_CALL_SIGNING_ENABLED = false
     const val DELETE_AUTHORIZATION_TTL_MILLIS = 60_000L
   }
 

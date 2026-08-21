@@ -30,6 +30,7 @@ function nativeAuthority() {
         coreSelfTestPassed: true as const,
         locked: true as const,
         walletCount: 0 as const,
+        qualificationBuild: false as const,
         canStoreSecrets: false as const,
         canSign: false as const,
       };

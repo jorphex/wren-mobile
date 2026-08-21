@@ -18,6 +18,7 @@ import type {
   NativeSeedAccountDerivationPort,
   NativeSeedAccountDerivationResult,
   VaultReconciliationResult,
+  VaultStatus,
 } from "../ports/vault";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
 
@@ -25,7 +26,10 @@ import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountA
  * Release gate: this must remain a literal false until authenticated native
  * derivation and its product flow are qualified together.
  */
-export const DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED = false;
+export const DISTRIBUTION_DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED = false;
+/** Compatibility name retained for policy/source consumers. */
+export const DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED =
+  DISTRIBUTION_DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED;
 
 export interface DeriveSeedAccountCommand {
   readonly vaultId: string;
@@ -51,9 +55,12 @@ export interface AdmittedSeedAccountDerivationRuntime {
   notifyAccountRegistryChanged(): void;
 }
 
-/** UI-safe capability check; it does not read SQLite or native state. */
-export function canDeriveSeedAccounts(): false {
-  return DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED;
+/** Distribution remains false; only the compile-identified qualification build may opt in. */
+export function canDeriveSeedAccounts(status?: VaultStatus): boolean {
+  return (
+    DISTRIBUTION_DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED ||
+    (status?.qualificationBuild === true && status.canStoreSecrets)
+  );
 }
 
 /**
@@ -65,10 +72,12 @@ export async function deriveSeedAccount(
   database: SQLiteDatabase,
   command: DeriveSeedAccountCommand,
 ): Promise<DeriveSeedAccountResult> {
-  if (!DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED) {
+  const runtime = await productionRuntime(database);
+  const status = await runtime.getStatus();
+  if (!canDeriveSeedAccounts(status)) {
     throw new Error("Seed account derivation is not enabled");
   }
-  return deriveAdmittedSeedAccount(await productionRuntime(database), command);
+  return deriveAdmittedSeedAccount(runtime, command);
 }
 
 /**
@@ -142,7 +151,10 @@ export function selectSeedAccountDerivation(
 
 async function productionRuntime(
   database: SQLiteDatabase,
-): Promise<AdmittedSeedAccountDerivationRuntime> {
+): Promise<
+  AdmittedSeedAccountDerivationRuntime &
+    Readonly<{ getStatus(): Promise<VaultStatus> }>
+> {
   const [
     { nativeVault },
     { nativeAuthorityCoordinator },
@@ -154,6 +166,7 @@ async function productionRuntime(
   ]);
   return Object.freeze({
     native: nativeVault,
+    getStatus: () => nativeVault.getStatus(),
     readActiveSeedVault: (vaultId: string) =>
       readActiveSeedVaultDerivationSnapshot(database, vaultId),
     admitDerivedSeedAccount: (account: SecretAccount) =>

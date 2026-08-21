@@ -35,12 +35,12 @@ class AndroidNativeTransferBoundaryPolicyTest {
     val authority = "AndroidSelectedChainAuthority(\n                parsed.chain.id,\n                parsed.configFingerprint,\n              )"
     val finalAuthority = "AndroidSelectedChainAuthority(\n                          parsed.chain.id,\n                          parsed.configFingerprint,\n                        )"
 
-    assertTrue(bridge.contains("if (!NATIVE_TRANSFER_SIGNING_ENABLED)"))
+    assertTrue(bridge.contains("if (!AndroidBuildCapabilities.nativeTransferSigningEnabled)"))
     assertTrue(bridge.contains("parsed.admittedSigner() != snapshot.selectedSigner"))
     assertTrue(bridge.contains("$authority != snapshot.selectedChainAuthority"))
     assertTrue(bridge.contains("parsed.admittedSigner() == snapshot.selectedSigner"))
     assertTrue(bridge.contains("$finalAuthority == snapshot.selectedChainAuthority"))
-    assertTrue(module.contains("const val NATIVE_TRANSFER_SIGNING_ENABLED = false"))
+    assertTrue(source("AndroidBuildCapabilities.kt").contains("const val DISTRIBUTION_NATIVE_TRANSFER_SIGNING_ENABLED = false"))
   }
 
   @Test
@@ -49,13 +49,14 @@ class AndroidNativeTransferBoundaryPolicyTest {
     val bridge = module.substring(module.indexOf("AsyncFunction(\"presentSigningFlowAsync\")"))
       .substringBefore("AsyncFunction(\"presentNativeTransferSigningFlowAsync\")")
 
-    assertTrue(bridge.contains("\"personalSign\" -> PERSONAL_SIGNING_ENABLED"))
-    assertTrue(bridge.contains("\"eip712V4\" -> EIP712_V4_SIGNING_ENABLED"))
-    assertTrue(bridge.indexOf("PERSONAL_SIGNING_ENABLED") < bridge.indexOf("AndroidPersonalSignRequestParser.parse"))
-    assertTrue(bridge.indexOf("EIP712_V4_SIGNING_ENABLED") < bridge.indexOf("AndroidEip712V4RequestParser.parse"))
+    assertTrue(bridge.contains("\"personalSign\" -> AndroidBuildCapabilities.personalSigningEnabled"))
+    assertTrue(bridge.contains("\"eip712V4\" -> AndroidBuildCapabilities.eip712V4SigningEnabled"))
+    assertTrue(bridge.indexOf("AndroidBuildCapabilities.personalSigningEnabled") < bridge.indexOf("AndroidPersonalSignRequestParser.parse"))
+    assertTrue(bridge.indexOf("AndroidBuildCapabilities.eip712V4SigningEnabled") < bridge.indexOf("AndroidEip712V4RequestParser.parse"))
     assertFalse(module.contains("SIGNING_FLOWS_ENABLED"))
-    assertTrue(module.contains("const val PERSONAL_SIGNING_ENABLED = false"))
-    assertTrue(module.contains("const val EIP712_V4_SIGNING_ENABLED = false"))
+    val capabilities = source("AndroidBuildCapabilities.kt")
+    assertTrue(capabilities.contains("const val DISTRIBUTION_PERSONAL_SIGNING_ENABLED = false"))
+    assertTrue(capabilities.contains("const val DISTRIBUTION_EIP712_V4_SIGNING_ENABLED = false"))
   }
 
   private fun hash(character: Char) = "0x${character.toString().repeat(64)}"

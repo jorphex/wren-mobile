@@ -38,6 +38,7 @@ const status: VaultStatus = {
   coreSelfTestPassed: true,
   locked: true,
   walletCount: 0,
+  qualificationBuild: false,
   canStoreSecrets: false,
   canSign: false,
 };

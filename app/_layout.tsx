@@ -11,6 +11,7 @@ import {
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
+import WrenVaultModule from "../modules/wren-vault";
 import { readProductState } from "../src/adapters/sqlite/productState";
 import { BOOTSTRAP_WATCHDOG_MS } from "../src/application/bootstrapWatchdog";
 import { bootstrapProductForProvider } from "../src/application/productBootstrap";
@@ -28,6 +29,7 @@ import { useWrenReducedMotion, wrenColors } from "../src/design/wren";
 void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  const qualificationBuild = WrenVaultModule.qualificationBuild === true;
   const [fontsLoaded, fontError] = useFonts({
     FiraCodeDesktop_400Regular: require("../assets/fonts/FiraCode-Regular.ttf"),
     FiraCodeDesktop_500Medium: require("../assets/fonts/FiraCode-Medium.ttf"),
@@ -83,6 +85,13 @@ export default function RootLayout() {
 
   return (
     <View style={styles.root}>
+      {qualificationBuild ? (
+        <View accessible accessibilityRole="alert" style={styles.qualification}>
+          <Text style={styles.qualificationText}>
+            QUALIFICATION BUILD · TEST FUNDS ONLY
+          </Text>
+        </View>
+      ) : null}
       <BootstrapBoundary
         key={databaseAttempt}
         onRetry={retryDatabase}
@@ -299,6 +308,21 @@ class BootstrapBoundary extends Component<
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  qualification: {
+    alignItems: "center",
+    backgroundColor: wrenColors.danger,
+    justifyContent: "center",
+    minHeight: 28,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  qualificationText: {
+    color: wrenColors.walletCanvas,
+    fontSize: 12,
+    fontWeight: "700",
+    letterSpacing: 0.4,
+    textAlign: "center",
+  },
   systemPending: {
     backgroundColor: wrenColors.walletCanvas,
     flex: 1,

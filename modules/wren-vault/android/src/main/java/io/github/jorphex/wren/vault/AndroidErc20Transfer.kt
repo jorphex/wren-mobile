@@ -8,7 +8,7 @@ import java.nio.ByteBuffer
  * no path to authentication, outbox, or signing while the literal capability is false.
  */
 internal object AndroidErc20TransferLaunchGate {
-  const val enabled = false
+  val enabled: Boolean = AndroidBuildCapabilities.erc20TransferSigningEnabled
 
   fun rejectsBeforeParse(): Boolean = !enabled
 }
