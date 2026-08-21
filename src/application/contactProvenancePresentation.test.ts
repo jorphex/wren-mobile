@@ -58,3 +58,20 @@ test("contact review, list, and Send preserve conditional local provenance", () 
   assert.match(send, /compactContactOutsideWrenStatus\(/u);
   assert.match(send, /<Address value=\{props\.contact\.address\} \/>/u);
 });
+
+test("add contact resolves ENS while typing and seeds only an untouched name", () => {
+  assert.match(addContact, /createEnsResolutionController\(\)/u);
+  assert.match(addContact, /useFocusEffect/u);
+  assert.match(addContact, /AppState\.addEventListener/u);
+  assert.match(addContact, /ensController\.withdraw\(\)/u);
+  assert.match(addContact, /classifyManualRecipientInput\(value\)/u);
+  assert.match(addContact, /setEnsStatus\("Looking up ENS…"\)/u);
+  assert.match(addContact, /setSuggestedLabel\(observation\.name\)/u);
+  assert.match(editor, /labelWasEdited\.current/u);
+  assert.match(editor, /suggestedLabel/u);
+  assert.match(editor, /props\.onAddressChange\?\.\(value\)/u);
+  assert.match(
+    addContact,
+    /label: value\.label\.trim\(\) \|\| resolvedName \|\| ""/u,
+  );
+});

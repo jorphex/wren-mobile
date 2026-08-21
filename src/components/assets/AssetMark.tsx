@@ -4,6 +4,7 @@ import Svg, { Path } from "react-native-svg";
 
 import { wrenColors, wrenFonts } from "../../design/wren";
 import {
+  createAssetIdentityMark,
   resolveAssetMarkArtwork,
   type AssetMarkArtwork,
 } from "./assetMarkArtwork";
@@ -94,6 +95,9 @@ export function AssetMark({
     : undefined;
   const [failedArtworkKey, setFailedArtworkKey] = useState<string>();
   const visibleArtwork = failedArtworkKey === artworkKey ? undefined : artwork;
+  const identityMark = visibleArtwork
+    ? undefined
+    : createAssetIdentityMark(contractAddress, symbol);
   const fallback = Array.from(symbol.trim())[0]?.toUpperCase() ?? "?";
 
   return (
@@ -135,6 +139,33 @@ export function AssetMark({
               width: geometry.artwork,
             }}
           />
+        ) : identityMark ? (
+          <View
+            style={[
+              styles.identityMark,
+              {
+                backgroundColor: identityMark.background,
+                height: geometry.glyph,
+                width: geometry.glyph,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.identityAccent,
+                {
+                  backgroundColor: identityMark.accent,
+                  transform: [{ rotate: identityMark.rotation }],
+                },
+              ]}
+            />
+            <Text
+              accessibilityElementsHidden
+              style={[styles.identityGlyph, { color: identityMark.foreground }]}
+            >
+              {identityMark.glyph}
+            </Text>
+          </View>
         ) : (
           <Text accessibilityElementsHidden style={styles.fallback}>
             {fallback}
@@ -173,6 +204,26 @@ const styles = StyleSheet.create({
   artworkGlyph: {
     backgroundColor: "transparent",
     borderColor: "transparent",
+  },
+  identityMark: {
+    alignItems: "center",
+    borderRadius: 15,
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  identityAccent: {
+    height: 12,
+    opacity: 0.42,
+    position: "absolute",
+    width: 46,
+  },
+  identityGlyph: {
+    fontFamily: wrenFonts.monoSemibold,
+    fontSize: 10,
+    lineHeight: 14,
+    textShadowColor: "rgba(0, 0, 0, 0.28)",
+    textShadowOffset: { height: 1, width: 0 },
+    textShadowRadius: 1,
   },
   fallback: {
     color: wrenColors.textPrimary,

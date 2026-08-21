@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import {
@@ -23,7 +23,9 @@ interface ContactEditorProps {
   readonly busy: boolean;
   readonly error?: string | undefined;
   readonly status?: string | undefined;
+  readonly suggestedLabel?: string | undefined;
   readonly onChange?: () => void;
+  readonly onAddressChange?: (value: string) => void;
   readonly onSave: (value: {
     label: string;
     address: string;
@@ -39,6 +41,7 @@ export function ContactEditor(props: ContactEditorProps) {
   const [checkedOutsideWren, setCheckedOutsideWren] = useState(
     props.initialCheckedOutsideWren ?? false,
   );
+  const labelWasEdited = useRef(Boolean(props.initialLabel?.trim()));
   const addressRef = useRef<TextInput>(null);
   const noteRef = useRef<TextInput>(null);
   const outsideCheckStatus = checkedOutsideWren
@@ -46,6 +49,10 @@ export function ContactEditor(props: ContactEditorProps) {
       ? contactOutsideWrenStatus(props.initialCheckedOutsideWrenAt)
       : "This will be recorded when you save this contact."
     : contactOutsideWrenStatus(undefined);
+  useEffect(() => {
+    if (!props.suggestedLabel || labelWasEdited.current) return;
+    setLabel(props.suggestedLabel);
+  }, [props.suggestedLabel]);
   const changeWithin =
     (maximum: number, apply: (value: string) => void) => (value: string) => {
       if (Array.from(value).length <= maximum) {
@@ -53,13 +60,19 @@ export function ContactEditor(props: ContactEditorProps) {
         props.onChange?.();
       }
     };
+  const changeLabel = (value: string) => {
+    if (Array.from(value).length > 80) return;
+    labelWasEdited.current = true;
+    setLabel(value);
+    props.onChange?.();
+  };
   return (
     <View style={styles.form}>
       <WrenInput
         label="Name"
         editable={!props.busy}
         value={label}
-        onChangeText={changeWithin(80, setLabel)}
+        onChangeText={changeLabel}
         maxLength={352}
         placeholder="Name"
         returnKeyType="next"
@@ -78,6 +91,7 @@ export function ContactEditor(props: ContactEditorProps) {
           value={address}
           onChangeText={(value) => {
             setAddress(value);
+            props.onAddressChange?.(value);
             props.onChange?.();
           }}
           maxLength={255}

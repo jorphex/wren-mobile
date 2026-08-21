@@ -1,9 +1,10 @@
-import { useNavigation, useRouter } from "expo-router";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { getRandomBytesAsync } from "expo-crypto";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  AppState,
   findNodeHandle,
   StyleSheet,
   Text,
@@ -19,7 +20,12 @@ import {
   prepareNewContact,
 } from "../../src/application/prepareContact";
 import { contactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
-import { resolveEnsName } from "../../src/application/ensResolution";
+import {
+  createEnsResolutionController,
+  resolveEnsName,
+  type EnsResolutionObservation,
+} from "../../src/application/ensResolution";
+import { classifyManualRecipientInput } from "../../src/application/sendRecipient";
 import { ContactEditor } from "../../src/components/ContactEditor";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -46,18 +52,64 @@ export default function AddContactScreen() {
   const [error, setError] = useState<string>();
   const [draft, setDraft] = useState<ContactDraft>();
   const [candidate, setCandidate] = useState<Contact>();
+  const [ensStatus, setEnsStatus] = useState<string>();
+  const [suggestedLabel, setSuggestedLabel] = useState<string>();
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const allowRemoval = useRef(false);
   const resolver = useRef<AbortController | undefined>(undefined);
+  const ensController = useMemo(() => createEnsResolutionController(), []);
   const reviewHeading = useRef<Text>(null);
   useEffect(
     () => () => {
       mounted.current = false;
       resolver.current?.abort();
+      ensController.dispose();
     },
-    [],
+    [ensController],
   );
+  useFocusEffect(
+    useCallback(() => {
+      mounted.current = true;
+      const lifecycle = AppState.addEventListener("change", (next) => {
+        if (next === "active") return;
+        resolver.current?.abort();
+        ensController.withdraw();
+        setEnsStatus(undefined);
+      });
+      return () => {
+        mounted.current = false;
+        resolver.current?.abort();
+        ensController.withdraw();
+        setEnsStatus(undefined);
+        lifecycle.remove();
+      };
+    }, [ensController]),
+  );
+
+  const addressChanged = (value: string) => {
+    resolver.current?.abort();
+    ensController.withdraw();
+    setEnsStatus(undefined);
+    setSuggestedLabel(undefined);
+    setError(undefined);
+    const input = classifyManualRecipientInput(value);
+    if (input.kind !== "ens") return;
+    setEnsStatus("Looking up ENS…");
+    ensController.schedule<EnsResolutionObservation>({
+      candidate: input.name,
+      resolve: (name, signal) => resolveEnsName(database, name, signal),
+      onResolved: (observation) => {
+        if (!mounted.current || AppState.currentState !== "active") return;
+        setSuggestedLabel(observation.name);
+        setEnsStatus(`${observation.name} resolves to ${observation.address}`);
+      },
+      onRejected: () => {
+        if (!mounted.current || AppState.currentState !== "active") return;
+        setEnsStatus("This ENS name could not be resolved on Ethereum.");
+      },
+    });
+  };
   useEffect(() => {
     if (!candidate) return;
     AccessibilityInfo.announceForAccessibility("Confirm contact");
@@ -86,6 +138,7 @@ export default function AddContactScreen() {
     try {
       setDraft(value);
       let resolvedAddress = value.address;
+      let resolvedName: string | undefined;
       if (needsEnsResolution) {
         const controller = new AbortController();
         resolver.current = controller;
@@ -96,10 +149,18 @@ export default function AddContactScreen() {
         );
         if (controller.signal.aborted) return;
         resolvedAddress = observation.address;
+        resolvedName = observation.name;
+        setSuggestedLabel(observation.name);
       }
+      const preparedValue = {
+        ...value,
+        label: value.label.trim() || resolvedName || "",
+        address: resolvedAddress,
+      };
+      setDraft(preparedValue);
       const contacts = await listContacts(database);
       const contact = await prepareNewContact(
-        { ...value, address: resolvedAddress },
+        preparedValue,
         contacts,
         Date.now(),
         getRandomBytesAsync,
@@ -252,6 +313,9 @@ export default function AddContactScreen() {
           busy={busy}
           busyLabel="Preparing…"
           error={error}
+          status={ensStatus}
+          suggestedLabel={suggestedLabel}
+          onAddressChange={addressChanged}
           onChange={() => {
             resolver.current?.abort();
             setError(undefined);

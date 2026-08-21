@@ -22,7 +22,6 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -227,9 +226,7 @@ export default function HomeScreen() {
   const [backupInProgress, setBackupInProgress] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
-  const [copyFeedback, setCopyFeedback] = useState<
-    "address" | "payment-uri" | undefined
-  >();
+  const [copyFeedback, setCopyFeedback] = useState<"address" | undefined>();
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
   const [walletRefreshing, setWalletRefreshing] = useState(false);
@@ -836,8 +833,8 @@ export default function HomeScreen() {
       return undefined;
     }
   }, [chainSnapshot, displayAccount]);
-  const setCopiedFeedback = (target: "address" | "payment-uri") => {
-    setCopyFeedback(target);
+  const setCopiedFeedback = () => {
+    setCopyFeedback("address");
     if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
     copyFeedbackTimer.current = setTimeout(() => {
       setCopyFeedback(undefined);
@@ -848,38 +845,11 @@ export default function HomeScreen() {
     if (!displayAccount) return;
     try {
       await Clipboard.setStringAsync(displayAccount.address);
-      setCopiedFeedback("address");
+      setCopiedFeedback();
       AccessibilityInfo.announceForAccessibility("Address copied");
     } catch {
       AccessibilityInfo.announceForAccessibility("Address could not be copied");
     }
-  };
-  const copyReceivePaymentUri = async () => {
-    if (!receivePaymentUri) return;
-    try {
-      await Clipboard.setStringAsync(receivePaymentUri);
-      setCopiedFeedback("payment-uri");
-      AccessibilityInfo.announceForAccessibility("Payment URI copied");
-    } catch {
-      AccessibilityInfo.announceForAccessibility(
-        "Payment URI could not be copied",
-      );
-    }
-  };
-  const shareReceivePaymentUri = async () => {
-    if (!receivePaymentUri) return;
-    systemActionFlight.run(async () => {
-      try {
-        await Share.share(
-          { message: receivePaymentUri },
-          { dialogTitle: "Share payment URI" },
-        );
-      } catch {
-        AccessibilityInfo.announceForAccessibility(
-          "Payment URI could not be shared",
-        );
-      }
-    });
   };
   const backUpNextWallet = async () => {
     const vaultId = pendingBackupVaultIds[0];
@@ -1648,15 +1618,14 @@ export default function HomeScreen() {
                 {receivePaymentUri ? (
                   <View style={styles.receiveQrFrame}>
                     <WrenQrCode
-                      label={`Payment URI QR code for ${displayAccount.address} on ${selectedNetworkName}`}
-                      size={Math.min(232, width - wrenSpace[10])}
+                      label={`Receive QR code for ${displayAccount.address} on ${selectedNetworkName}`}
+                      size={Math.min(184, width - wrenSpace[12])}
                       value={receivePaymentUri}
                     />
                   </View>
                 ) : null}
-                <Text style={styles.sheetSectionTitle}>Address</Text>
-                <Text style={styles.sheetBody}>
-                  Full checksummed address for this account.
+                <Text style={styles.receiveNetwork}>
+                  Network · {selectedNetworkName}
                 </Text>
                 <Pressable
                   accessibilityHint="Copies the full account address"
@@ -1687,39 +1656,12 @@ export default function HomeScreen() {
                 >
                   {addressCopied ? "Address copied" : "Tap the address to copy"}
                 </Text>
-                {receivePaymentUri ? (
-                  <>
-                    <Text style={styles.sheetSectionTitle}>Payment URI</Text>
-                    <Text style={styles.sheetBody}>
-                      The QR includes this address and {selectedNetworkName}. It
-                      requests no amount.
-                    </Text>
-                    <Text selectable style={styles.receivePaymentUri}>
-                      {receivePaymentUri}
-                    </Text>
-                    <View style={styles.receiveActions}>
-                      <WrenButton
-                        label={
-                          copyFeedback === "payment-uri"
-                            ? "Payment URI copied"
-                            : "Copy payment URI"
-                        }
-                        onPress={() => void copyReceivePaymentUri()}
-                        variant="secondary"
-                      />
-                      <WrenButton
-                        label="Share payment URI"
-                        onPress={() => void shareReceivePaymentUri()}
-                        variant="secondary"
-                      />
-                    </View>
-                  </>
-                ) : (
+                {!receivePaymentUri ? (
                   <Text accessibilityRole="alert" style={styles.error}>
                     Wren could not load the selected network. You can still copy
                     the address.
                   </Text>
-                )}
+                ) : null}
               </>
             ) : activeSheet === "receive" ? (
               <WrenStateView
@@ -2972,9 +2914,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     flexDirection: "row",
     gap: wrenSpace[3],
-    marginTop: wrenSpace[4],
+    marginTop: wrenSpace[3],
     minHeight: 48,
-    padding: wrenSpace[4],
+    paddingHorizontal: wrenSpace[3],
+    paddingVertical: wrenSpace[2],
   },
   receiveAddressText: {
     color: wrenColors.textPrimary,
@@ -2983,21 +2926,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-  receivePaymentUri: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.sm,
-    borderWidth: 1,
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: wrenSpace[4],
-    padding: wrenSpace[4],
-  },
-  receiveActions: {
-    gap: wrenSpace[3],
+  receiveNetwork: {
+    color: wrenColors.textSecondary,
+    fontFamily: wrenFonts.uiMedium,
+    fontSize: 13,
     marginTop: wrenSpace[3],
+    textAlign: "center",
   },
   copyStatus: {
     color: wrenColors.textMuted,

@@ -15,6 +15,23 @@ export type AssetMarkArtwork =
   | "wbtc"
   | "weth";
 
+export interface AssetIdentityMark {
+  readonly background: string;
+  readonly accent: string;
+  readonly foreground: string;
+  readonly glyph: string;
+  readonly rotation: `${number}deg`;
+}
+
+const IDENTITY_PALETTES = Object.freeze([
+  Object.freeze({ background: "#2775CA", accent: "#8EC5FF", foreground: "#FFFFFF" }),
+  Object.freeze({ background: "#6E45E2", accent: "#C6B7FF", foreground: "#FFFFFF" }),
+  Object.freeze({ background: "#0E8A72", accent: "#85DEC9", foreground: "#FFFFFF" }),
+  Object.freeze({ background: "#B04B65", accent: "#FFC2D0", foreground: "#FFFFFF" }),
+  Object.freeze({ background: "#B56A14", accent: "#FFD094", foreground: "#FFFFFF" }),
+  Object.freeze({ background: "#315C96", accent: "#A9C9F5", foreground: "#FFFFFF" }),
+]);
+
 const ETHEREUM_MAINNET_ARTWORK = Object.freeze<
   Record<string, Exclude<AssetMarkArtwork, "ethereum">>
 >({
@@ -94,4 +111,37 @@ export function resolveAssetMarkArtwork({
     DESKTOP_ARTWORK[`${chainId}/erc20:${address}`] ??
     (chainId === "eip155:1" ? ETHEREUM_MAINNET_ARTWORK[address] : undefined)
   );
+}
+
+/**
+ * Gives every exact contract a stable local mark when reviewed artwork is not
+ * bundled. The contract, not the reported symbol, selects its color/geometry;
+ * no network request is made while rendering a wallet.
+ */
+export function createAssetIdentityMark(
+  contractAddress: string | undefined,
+  symbol: string,
+): AssetIdentityMark | undefined {
+  if (
+    typeof contractAddress !== "string" ||
+    !/^0x[0-9a-fA-F]{40}$/.test(contractAddress)
+  ) {
+    return undefined;
+  }
+  const hex = contractAddress.slice(2).toLowerCase();
+  let fingerprint = 0;
+  for (let index = 0; index < hex.length; index += 2) {
+    fingerprint = (fingerprint * 131 + Number.parseInt(hex.slice(index, index + 2), 16)) >>> 0;
+  }
+  const palette = IDENTITY_PALETTES[fingerprint % IDENTITY_PALETTES.length]!;
+  const glyph = Array.from(symbol.trim())
+    .filter((character) => /[0-9A-Za-z]/.test(character))
+    .slice(0, 2)
+    .join("")
+    .toUpperCase() || "?";
+  return Object.freeze({
+    ...palette,
+    glyph,
+    rotation: `${fingerprint % 180}deg`,
+  });
 }

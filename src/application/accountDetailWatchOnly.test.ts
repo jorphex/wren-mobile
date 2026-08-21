@@ -10,6 +10,16 @@ test("watch-only account detail states its capability and uses the shared add-ac
   assert.match(detail, /label="Add an account you control"/u);
   assert.match(detail, /navigateOnce\("\/accounts\/add"\)/u);
   assert.doesNotMatch(detail, /ensResolution|save.*Ens|explorerUrl|openURL/u);
+  const secretAction = detail.indexOf("function SeedDerivationAction");
+  assert.ok(secretAction > 0);
+  assert.equal(
+    detail.slice(0, secretAction).includes("useVaultLifecycle(database)"),
+    false,
+  );
+  assert.match(
+    detail,
+    /detail\?\.account\.type === "seed"[\s\S]*?<SeedDerivationAction/u,
+  );
 });
 
 test("account detail copies the full address with an accessible bounded confirmation", () => {

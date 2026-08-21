@@ -84,7 +84,6 @@ export default function AccountDetailScreen() {
     undefined,
   );
   const awareness = useEip7702Awareness(database, detail?.account.id);
-  const vaultLifecycle = useVaultLifecycle(database);
   const seedVaultId =
     detail?.account.type === "seed" ? detail.account.vaultId : undefined;
 
@@ -413,21 +412,15 @@ export default function AccountDetailScreen() {
               />
             </View>
           ) : null}
-          {seedVaultId &&
-          vaultLifecycle.phase === "ready" &&
-          vaultLifecycle.status.canStoreSecrets &&
-          canDeriveSeedAccounts() ? (
-            <WrenButton
-              accessibilityHint="Choose another account number from this recovery phrase"
+          {seedVaultId ? (
+            <SeedDerivationAction
               disabled={busy}
-              label="Add another account"
-              onPress={() =>
+              onOpen={() =>
                 navigateOnce({
                   pathname: "/accounts/derive",
                   params: { vaultId: seedVaultId },
                 })
               }
-              variant="secondary"
             />
           ) : null}
           {detail.account.type === "watch" ||
@@ -466,6 +459,31 @@ export default function AccountDetailScreen() {
         </View>
       )}
     </WrenScreen>
+  );
+}
+
+/** A watch-only detail must never start native secret reconciliation. */
+function SeedDerivationAction({
+  disabled,
+  onOpen,
+}: Readonly<{ disabled: boolean; onOpen: () => void }>) {
+  const database = useSQLiteContext();
+  const vaultLifecycle = useVaultLifecycle(database);
+  if (
+    vaultLifecycle.phase !== "ready" ||
+    !vaultLifecycle.status.canStoreSecrets ||
+    !canDeriveSeedAccounts(vaultLifecycle.status)
+  ) {
+    return null;
+  }
+  return (
+    <WrenButton
+      accessibilityHint="Choose another account number from this recovery phrase"
+      disabled={disabled}
+      label="Add another account"
+      onPress={onOpen}
+      variant="secondary"
+    />
   );
 }
 

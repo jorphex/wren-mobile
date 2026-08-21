@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { resolveAssetMarkArtwork } from "./assetMarkArtwork";
+import {
+  createAssetIdentityMark,
+  resolveAssetMarkArtwork,
+} from "./assetMarkArtwork";
 
 test("resolves native Ethereum and exact reviewed contract artwork", () => {
   assert.equal(
@@ -82,4 +85,14 @@ test("uses fixed desktop identities and built-in Ether-native chains only", () =
     }),
     undefined,
   );
+});
+
+test("creates stable local identity marks for exact contracts without artwork", () => {
+  const address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+  const first = createAssetIdentityMark(address, "USDC");
+  const second = createAssetIdentityMark(address.toLowerCase(), "USDC");
+  assert.deepEqual(first, second);
+  assert.equal(first?.glyph, "US");
+  assert.equal(createAssetIdentityMark(undefined, "USDC"), undefined);
+  assert.equal(createAssetIdentityMark("0x1234", "USDC"), undefined);
 });

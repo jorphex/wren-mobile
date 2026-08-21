@@ -227,39 +227,72 @@ export default function NetworkEndpointEditorScreen() {
                   <Text style={styles.endpointNumber}>
                     Endpoint {index + 1}
                   </Text>
-                  <Pressable
-                    accessibilityLabel={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
-                    accessibilityRole="switch"
-                    accessibilityState={{
-                      checked: endpoint.enabled,
-                      disabled: saving,
-                    }}
-                    disabled={saving}
-                    onPress={() =>
-                      setEndpoints((current) =>
-                        current.map((candidate) =>
-                          candidate.id === endpoint.id
-                            ? { ...candidate, enabled: !candidate.enabled }
-                            : candidate,
-                        ),
-                      )
-                    }
-                    style={styles.switchControl}
-                  >
-                    <View
-                      style={[
-                        styles.switchTrack,
-                        endpoint.enabled && styles.switchTrackEnabled,
-                      ]}
+                  <View style={styles.endpointActions}>
+                    <SmallAction
+                      accessibilityLabel={`Move endpoint ${index + 1} up`}
+                      disabled={saving || index === 0}
+                      label="↑"
+                      onPress={() =>
+                        setEndpoints((current) =>
+                          moveRpcEndpoint(current, index, -1),
+                        )
+                      }
+                    />
+                    <SmallAction
+                      accessibilityLabel={`Move endpoint ${index + 1} down`}
+                      disabled={saving || index === endpoints.length - 1}
+                      label="↓"
+                      onPress={() =>
+                        setEndpoints((current) =>
+                          moveRpcEndpoint(current, index, 1),
+                        )
+                      }
+                    />
+                    <SmallAction
+                      accessibilityLabel={`Remove endpoint ${index + 1}`}
+                      danger
+                      disabled={saving || endpoints.length === 1}
+                      label="×"
+                      onPress={() =>
+                        setEndpoints((current) =>
+                          current.filter(({ id }) => id !== endpoint.id),
+                        )
+                      }
+                    />
+                    <Pressable
+                      accessibilityLabel={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
+                      accessibilityRole="switch"
+                      accessibilityState={{
+                        checked: endpoint.enabled,
+                        disabled: saving,
+                      }}
+                      disabled={saving}
+                      onPress={() =>
+                        setEndpoints((current) =>
+                          current.map((candidate) =>
+                            candidate.id === endpoint.id
+                              ? { ...candidate, enabled: !candidate.enabled }
+                              : candidate,
+                          ),
+                        )
+                      }
+                      style={styles.switchControl}
                     >
                       <View
                         style={[
-                          styles.switchThumb,
-                          endpoint.enabled && styles.switchThumbEnabled,
+                          styles.switchTrack,
+                          endpoint.enabled && styles.switchTrackEnabled,
                         ]}
-                      />
-                    </View>
-                  </Pressable>
+                      >
+                        <View
+                          style={[
+                            styles.switchThumb,
+                            endpoint.enabled && styles.switchThumbEnabled,
+                          ]}
+                        />
+                      </View>
+                    </Pressable>
+                  </View>
                 </View>
                 <WrenInput
                   autoCapitalize="none"
@@ -282,36 +315,6 @@ export default function NetworkEndpointEditorScreen() {
                   spellCheck={false}
                   value={endpoint.url}
                 />
-                <View style={styles.endpointActions}>
-                  <SmallAction
-                    disabled={saving || index === 0}
-                    label="Move up"
-                    onPress={() =>
-                      setEndpoints((current) =>
-                        moveRpcEndpoint(current, index, -1),
-                      )
-                    }
-                  />
-                  <SmallAction
-                    disabled={saving || index === endpoints.length - 1}
-                    label="Move down"
-                    onPress={() =>
-                      setEndpoints((current) =>
-                        moveRpcEndpoint(current, index, 1),
-                      )
-                    }
-                  />
-                  <SmallAction
-                    danger
-                    disabled={saving || endpoints.length === 1}
-                    label="Remove"
-                    onPress={() =>
-                      setEndpoints((current) =>
-                        current.filter(({ id }) => id !== endpoint.id),
-                      )
-                    }
-                  />
-                </View>
                 {endpointHealth ? (
                   <Text
                     accessibilityLabel={endpointHealth.slice(2)}
@@ -366,11 +369,13 @@ export default function NetworkEndpointEditorScreen() {
 }
 
 function SmallAction({
+  accessibilityLabel,
   danger = false,
   disabled,
   label,
   onPress,
 }: {
+  readonly accessibilityLabel?: string;
   readonly danger?: boolean;
   readonly disabled: boolean;
   readonly label: string;
@@ -378,6 +383,7 @@ function SmallAction({
 }) {
   return (
     <Pressable
+      accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
@@ -396,7 +402,7 @@ function SmallAction({
 }
 
 const styles = StyleSheet.create({
-  content: { gap: wrenSpace[5] },
+  content: { gap: wrenSpace[4] },
   heading: wrenTextStyles.heading,
   help: {
     ...wrenTextStyles.small,
@@ -408,25 +414,27 @@ const styles = StyleSheet.create({
     borderColor: wrenColors.borderSubtle,
     borderRadius: wrenRadii.md,
     borderWidth: 1,
-    gap: wrenSpace[3],
-    padding: wrenSpace[4],
+    gap: wrenSpace[2],
+    padding: wrenSpace[3],
   },
   endpointHeading: {
     alignItems: "center",
     flexDirection: "row",
+    gap: wrenSpace[2],
     justifyContent: "space-between",
   },
   endpointNumber: { ...wrenTextStyles.small, color: wrenColors.textPrimary },
   endpointActions: {
+    alignItems: "center",
     flexDirection: "row",
-    flexWrap: "wrap",
     justifyContent: "flex-end",
   },
   health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   smallAction: {
     justifyContent: "center",
     minHeight: 48,
-    paddingHorizontal: wrenSpace[3],
+    minWidth: 48,
+    paddingHorizontal: wrenSpace[2],
   },
   actionText: { ...wrenTextStyles.small, color: wrenColors.gold },
   dangerText: { ...wrenTextStyles.small, color: wrenColors.danger },
