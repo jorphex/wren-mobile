@@ -133,6 +133,7 @@ for permission in "${apk_permissions[@]}"; do
     android.permission.ACCESS_NETWORK_STATE | \
       android.permission.ACCESS_WIFI_STATE | \
       android.permission.CAMERA | \
+      android.permission.DETECT_SCREEN_CAPTURE | \
       android.permission.INTERNET | \
       android.permission.POST_NOTIFICATIONS | \
       android.permission.USE_BIOMETRIC | \
@@ -147,6 +148,7 @@ for permission in "${apk_permissions[@]}"; do
 done
 for required_permission in \
   android.permission.CAMERA \
+  android.permission.DETECT_SCREEN_CAPTURE \
   android.permission.INTERNET \
   android.permission.POST_NOTIFICATIONS \
   android.permission.USE_BIOMETRIC; do

@@ -111,11 +111,12 @@ test("qualification is permanently distinguished and Android backup is excluded"
     "READ_EXTERNAL_STORAGE",
     "WRITE_EXTERNAL_STORAGE",
     "READ_MEDIA_IMAGES",
-    "DETECT_SCREEN_CAPTURE",
     "RECEIVE_BOOT_COMPLETED",
     "com.google.android.c2dm.permission.RECEIVE",
     "com.sec.android.provider.badge.permission.WRITE",
   ]) {
     assert.match(appConfig, new RegExp(permission));
   }
+  assert.doesNotMatch(appConfig, /android\.permission\.DETECT_SCREEN_CAPTURE/u);
+  assert.match(buildScript, /android\.permission\.DETECT_SCREEN_CAPTURE/u);
 });
