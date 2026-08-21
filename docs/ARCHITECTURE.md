@@ -58,23 +58,24 @@ method is admitted and advertised only when the exact native personal-sign capab
 the current tree that is limited to the Android qualification build. See
 [ADR 0006](decisions/0006-personal-sign-review-boundary.md).
 
-A second signing slice validates only explicit `eth_signTypedData_v4` JSON strings. Its
-bounded parser detects duplicate keys before normalization and rejects undeclared or missing
-fields, value coercion, unsafe JSON numbers, unsupported type aliases, unused or recursive schemas,
-and unbounded arrays or text. It preserves the exact UTF-8 source bytes separately from a canonical
-signed tree and a control-escaped display tree, and verifies the EIP-712 domain separator, message
-hash, and final digest against the exact declared field order. The JavaScript digest remains test
-evidence only. A bounded, durable WalletConnect intake and native request path advertise the method
-only under the exact EIP-712 V4 capability. Native code derives its review and digest again from the
-exact bytes. Ordinary distributions and current iOS keep that capability false. See
-[ADR 0007](decisions/0007-eip712-v4-review-boundary.md).
+A second signing slice validates explicit `eth_signTypedData_v3` and `eth_signTypedData_v4` JSON
+strings through separate exact-byte capabilities. V3 is a bounded legacy-compatibility path; V4
+also rejects undeclared or missing fields, value coercion, unsafe JSON numbers, unsupported type
+aliases, unused or recursive schemas, and unbounded arrays or text. Both preserve the exact UTF-8
+source bytes separately from a canonical signed tree and a control-escaped display tree, and verify
+the EIP-712 domain separator, message hash, and final digest against the declared field order. The
+JavaScript digest remains test evidence only. A bounded, durable WalletConnect intake and native
+request path advertise either method only under its own exact capability. Native code derives its
+review and digest again from the exact bytes. Ordinary distributions and current iOS keep both
+capabilities false. See [ADR 0007](decisions/0007-eip712-v4-review-boundary.md).
 
-The same typed-data boundary specializes only the exact canonical EIP-2612 `Permit`
-schema. Rust owns the structural authority and static risks; each native platform derives deadline
-expiry from a stable clock, binds the permit owner to the admitted signer, and rechecks the details
-and risks after authentication. DAI-style permits, Permit2, and schema near-misses remain generic
-EIP-712. No token metadata is signing authority, and no aggregate signing capability can enable
-this path.
+The typed-data authority projection recognizes exact EIP-2612 `Permit`, DAI `Permit`, Permit2
+allowance/transfer forms, and ERC-3009 transfer, receive, and cancellation forms for explanation
+and risk disclosure. Rust owns the structural authority and static risks; native review derives
+time-sensitive expiry from a stable clock and binds an applicable owner/authorizer to the admitted
+signer. Exact shape and domain requirements still apply, and near-matches remain generic EIP-712.
+Recognition neither supplies token metadata authority nor enables a signing method or a broader
+permission.
 
 A separate wallet-call intent boundary validates and fingerprints bounded non-atomic call
 parameters for one approved account and chain. Qualification-only EIP-5792 composition adds durable
@@ -116,6 +117,21 @@ fingerprint before review. RPC observations remain explicitly advisory unless th
 re-observed; device lifecycle/authentication qualification is still required before either gate can
 be enabled.
 
+Type-2 fee editing and replacement are separate narrow contracts, not generic transaction signing.
+Fee editing prepares a user-selected, bounded fee proof from fresh transaction evidence; replacement
+reanalyzes one signed parent and a same-nonce type-2 speed-up or self-cancel candidate set before
+native signing. Both retain immutable lineage/outbox evidence and reject changed signer, chain,
+nonce, calldata relationship, or fee floor. They are admitted-only qualification seams: no product
+route or generic native coordinator activates them without the separately implemented native parser,
+review, and product decision.
+
+Sweep is a fixed, at-most-four-call recipient consolidation plan. Each native/ERC-20 transfer is
+freshly preflighted, reviewed, signed, persisted, and submitted in order; it is explicitly
+non-atomic and never auto-runs a remaining call. Native continuation session state can carry only
+the immediately reviewed sequence, while durable recovery records receipts and terminal states but
+never quotes, signs, resubmits, or starts the next call. The native Sweep capability and recovery
+monitor are qualification seams, not a user-facing product flow.
+
 ## WalletConnect request path
 
 1. WalletKit receives a proposal or request and identifies the session topic and peer metadata.
@@ -144,6 +160,13 @@ production logs. Local revocation tombstones are persisted before WalletKit disc
 authoritative across restart until SDK session removal is confirmed. Response delivery may retry
 the same terminal JSON-RPC value; the guarantee is no repeated wallet review/signing effect, not
 distributed exactly-once relay delivery.
+
+Session guardrails and WalletConnect safe-method handling are bounded foundations, not advertised
+session capabilities. They scope durable rules and EIP-2255-style permissions to a live session,
+recheck authority at request, queued-change, and immediately-before-native phases, and revoke local
+authority before remote settlement. Safe methods require a real wallet-owned review/warning
+presenter; because the product does not compose one yet, those methods and the guardrail runtime
+remain unadvertised.
 
 WalletConnect pairing is a Wallet-owned sheet. Its Expo Camera preview mounts only while the sheet
 is focused and the application is active, requests only QR decoding from the back camera, and
@@ -338,12 +361,18 @@ Each retained timeline row may open a strictly read-only local detail route. The
 identity only: the application rereads and revalidates the exact operation, reconstructs bounded
 transaction facts without exposing serialized bytes or calldata, and keeps configured-RPC receipt
 evidence separate from the durable local record. The inspector shows fee caps, nonce, calldata byte
-count and selector, plus profile-bound ERC-20 facts; it accepts no pasted input and performs no ABI,
+count and selector, plus profile-bound ERC-20 facts; that timeline detail accepts no pasted input and performs no ABI,
 indexer, trace, log, simulation, explorer, signing, submission, retry, persistence, or sharing work.
 It polls only while focused and foregrounded, withdraws all detail on blur/background, discards
 receipt evidence after operation or chain-configuration drift, and keeps local facts available when
 a historical network is no longer configured. Receipt observations and confirmations are never a
 finality claim. Recovery actions remain exclusively on the Activity timeline.
+
+The separate read-only Inspector accepts bounded pasted transactions, calldata, typed data, and
+selected JSON-RPC request shapes. It canonicalizes only locally understood fields, decodes a small
+bundled standard ABI set when possible, labels missing context and untrusted configured-RPC evidence,
+and never writes state or reaches the vault, review queue, signing, or submission paths. It is not
+an arbitrary RPC, ABI, trace, deployment, verification, or transaction-execution tool.
 
 Schema v17 adds one default-off local transaction-notification preference plus at most 1,000 exact
 operation/hash/terminal-status delivery reservations. Enabling it explicitly requests OS alert
@@ -401,13 +430,15 @@ reader derives deposit-asset, share, asset-equivalent, and yvUSD cooldown eviden
 calls at one EIP-1898 block hash, then rereads the block and live chain. Malformed calls fail the
 whole snapshot rather than becoming partial zeros. The overview joins the fixed local catalog with
 optional account-free Kong observations, and detail reads at most one account/vault position through
-its configured chain. Qualification-only action controls build fresh Mainnet fixed-policy requests,
-serialize required allowance reset/exact/action steps, bind every step to native review and the
-profile-aware outbox, submit at most once, and recover from receipts without signing or resubmitting.
-Schema v24 retains only a confirmed parent receipt correlation for locked yvUSD; the second exit
-requires a fresh independent quote/preflight and atomically claims that handoff. Foreground recovery
-coalesces and bounds receipt polling; blur/background aborts account-bound work. Ordinary Android
-and all current iOS Earn execution capabilities remain false.
+its configured chain. Qualification-only actions cover the pinned Ethereum, Base, and Katana
+catalog, serialize allowance reset/exact/action steps, bind every step to native review and the
+profile-aware outbox, submit at most once, and recover receipts without signing or resubmitting.
+Earn uses automatic fees only: Base binds the exact type-2 bytes to its canonical Gas Price Oracle
+L1-data-fee result, while Ethereum and Katana require an explicit zero additional fee. Locked yvUSD
+may continue through a receipt-bound parent handoff only after a fresh, independently anchored child
+quote/preflight atomically claims it; cancellation and terminal recovery retain their distinct
+states. Foreground recovery coalesces and bounds receipt polling; blur/background aborts
+account-bound work. Ordinary Android and all current iOS Earn execution capabilities remain false.
 
 Wallet, Activity, and Control are Expo Router tab destinations. Account switching and connected-app
 review remain Wallet-owned sheets because they share the live account and WalletConnect authority;
@@ -433,11 +464,21 @@ The vault is a typed native module with Swift and Kotlin adapters around one rev
 core where practical. JavaScript receives public addresses, capabilities, status, and signatures;
 it does not receive seeds or private keys.
 
-Native status schema v3 is an exact-key contract: secret storage, seed derivation, personal signing,
-EIP-712 V4, native transfer, contract call, ERC-20 transfer, EIP-7702 revocation, wallet calls, and
-Earn each have an independent boolean. Unknown, missing, legacy aggregate, or release-true status
-values fail closed. UI, WalletConnect namespace construction, and execution entry points consume
-only the capability for their own operation.
+Native status schema v8 is an exact-key contract. Alongside fixed implementation, ABI/self-test,
+lock, wallet-count, and qualification fields, it carries independent booleans:
+`canStoreSecrets`, `canImportKeystore`, `canDeriveSeedAccounts`, `canSignPersonalMessage`,
+`canSignEip712V3`, `canSignEip712V4`, `canSignNativeTransfer`, `canEditEip1559Fees`,
+`canSignContractCall`, `canTransferErc20`, `canRevokeEip7702`,
+`canSignEip1559Replacement`, `canSignSweepCall`, `canExecuteWalletCalls`, and
+`canExecuteEarnWorkflow`. Unknown, missing, extra, legacy aggregate, or non-qualification true
+status values fail closed. UI, WalletConnect namespace construction, and execution entry points
+consume only the capability for their own operation.
+
+Web3 Secret Storage import is native-owned. It accepts only bounded V3 JSON using
+PBKDF2-HMAC-SHA256 and AES-128-CTR, authenticates the MAC and declared address before admitting the
+private key, and keeps passwords/plaintext out of React state. V1, scrypt, and every other KDF or
+cipher are explicit exclusions. Its capability is independently false in ordinary distribution and
+false on iOS; Android qualification may exercise it.
 
 Seed/private-key generation, import fields, recovery display, password processing, key derivation, and secret
 buffer clearing belong to native-owned views or native calls designed not to copy secrets into
@@ -538,22 +579,24 @@ retried; SQLite/native restart tests prove that interruption cannot restore sign
 
 ## Persistence
 
-| Data                                                  | Store                      | Rule                                                 |
-| ----------------------------------------------------- | -------------------------- | ---------------------------------------------------- |
-| Accounts, chains, contacts, activity, operation state | SQLite                     | Public state only; validate on read and migration    |
-| WalletConnect protocol/session state                  | WalletKit storage adapter  | No wallet seeds, private keys, or vault credentials  |
-| Encrypted vault and device-bound wrapping material    | Native protected storage   | Non-exportable wrapping key where supported          |
-| Seed-backup verification marker                       | Native protected storage   | Public ID-bound marker; native write path only       |
-| Plaintext seed/private key                            | Native transient memory    | Never persisted; clear after use or lock             |
-| RPC and simulation evidence                           | Bounded public persistence | Presentation evidence only; never signing authority  |
-| Balance privacy and ERC-20 hide preferences           | SQLite                     | Presentation only; exact bounded public scopes       |
-| Signed transaction outbox                             | SQLite                     | Profile-bound public bytes; persist before submit    |
-| Submitted outbound-target memory                      | SQLite                     | Domain-separated address hashes only; risk context   |
-| Activity archives, local recents, cover preference    | SQLite                     | Public presentation state; strict bounded schemas    |
-| Earn receipt handoffs                                 | SQLite                     | Parent receipt correlation only; fresh child quote   |
-| Request and incoming-token Activity observations      | SQLite                     | Bounded lossy public history; never complete history |
+| Data                                                  | Store                       | Rule                                                       |
+| ----------------------------------------------------- | --------------------------- | ---------------------------------------------------------- |
+| Accounts, chains, contacts, activity, operation state | SQLite                      | Public state only; validate on read and migration          |
+| WalletConnect protocol/session state                  | WalletKit storage adapter   | No wallet seeds, private keys, or vault credentials        |
+| Encrypted vault and device-bound wrapping material    | Native protected storage    | Non-exportable wrapping key where supported                |
+| Seed-backup verification marker                       | Native protected storage    | Public ID-bound marker; native write path only             |
+| Plaintext seed/private key                            | Native transient memory     | Never persisted; clear after use or lock                   |
+| RPC and simulation evidence                           | Bounded public persistence  | Presentation evidence only; never signing authority        |
+| Balance privacy and ERC-20 hide preferences           | SQLite                      | Presentation only; exact bounded public scopes             |
+| Signed transaction outbox                             | SQLite                      | Profile-bound public bytes; persist before submit          |
+| Submitted outbound-target memory                      | SQLite                      | Domain-separated address hashes only; risk context         |
+| Activity archives, local recents, cover preference    | SQLite                      | Public presentation state; strict bounded schemas          |
+| Earn receipt handoffs                                 | SQLite                      | Parent receipt correlation only; fresh child quote         |
+| Settings-only export                                  | SQLite/domain serialization | Plaintext allowlist; never wallet, vault, or secret backup |
+| Guardrail, safe-permission, Sweep, replacement state  | SQLite                      | Bounded Phase-1 state; no product activation               |
+| Request and incoming-token Activity observations      | SQLite                      | Bounded lossy public history; never complete history       |
 
-SQLite schema v6 includes a public admitted-vault registry linked to seed/private-key account
+SQLite schema v6 introduced a public admitted-vault registry linked to seed/private-key account
 metadata. Admission is one exclusive transaction after native commit; reads revalidate address,
 stable identity, derivation path, vault kind, and the registry relationship. Watch-only queries are
 type-filtered. Partial unique indexes ensure each seed path and private-key vault has unambiguous
@@ -623,6 +666,18 @@ days. The shared Activity observer writes only after a fresh successful receipt 
 made after opt-in. WalletConnect, contract, Earn, incoming, failed, and pre-opt-in activity cannot
 enter this picker. Disabling or explicitly clearing local Activity removes the plaintext recents.
 
+Schema v26 adds bounded public Phase-1 persistence for session guardrails, WalletConnect safe-method
+permissions, sequential Sweep operations/calls, and EIP-1559 replacement lineages/attempts. Session
+topics are transformed to one-way local scopes; no raw topic, secret, or broad RPC authority is
+stored. Schema v27 rebuilds Earn workflow persistence to retain the current fixed-catalog workflow,
+including receipt-bound locked-exit continuation, cancellation, and terminal recovery state.
+
+The settings export is a deterministic, size-bounded plaintext v1 interchange with preview and
+stale-target protection. It carries only balance/privacy-cover/notification preferences and enabled
+plus selected built-in chain IDs. It never exports accounts, contacts, activity, custom chains, RPC
+endpoints, WalletConnect state, vault material, or secrets; restore merges or replaces built-in
+enablement atomically after a preview.
+
 Schema v23 also stores a default-off presentation-cover preference. Once enabled through device
 authentication, the capture guard is mounted before lifecycle loss, native authority is locked on
 inactive/background, and an opaque accessibility-modal cover remains until a fresh device
@@ -657,8 +712,10 @@ rows.
 
 Ordinary Android distribution constants and all current iOS secret/signing capabilities remain
 independently false. The separately packaged, labeled, signed Android qualification variant may set
-only its exact schema-v3 capabilities so the rows below can be exercised; that does not qualify or
-enable an ordinary distribution. Emulator and host checks are necessary but insufficient.
+only its exact schema-v8 capabilities so the rows below can be exercised; that does not qualify or
+enable an ordinary distribution. Emulator and host checks are necessary but insufficient. iOS source
+parity is dormant and uncompiled/untested on the required Apple toolchain, so it is a risk rather
+than qualification evidence.
 
 | Capability                        | Required retained evidence                                                                                                                                                                                                                                          | Status                                         |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |

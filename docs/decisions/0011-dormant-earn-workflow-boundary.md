@@ -1,57 +1,53 @@
-# ADR 0011: Dormant Earn workflow boundary
+# ADR 0011: Dormant fixed Earn workflow boundary
 
 ## Status
 
-The complete fixed-mainnet workflow is actionable only in the isolated Android qualification build
-when its exact Earn capability is true. It includes serial native-reviewed steps, durable outbox and
-receipt-only recovery, plus a receipt-bound independently refreshed locked-yvUSD second exit.
-Ordinary Android distribution and current iOS gates remain false.
+Accepted as an implementation boundary. Earn actions are qualification-only on Android when the
+exact native Earn capability is true; ordinary Android distribution is false. iOS source parity is
+dormant, reports false, and has not been compiled or qualified on the Apple toolchain. This ADR does
+not claim a product route, APK, or physical-device qualification.
 
 ## Decision
 
-Action policy is derived only from Wren's fixed local Earn catalog and admits only Ethereum mainnet.
-Base and Katana remain read-only. Callers cannot provide a target, selector, calldata, spender, loss
-tolerance, or arbitrary action matrix. The allowed subset is:
+Execution is an allowlist over the locally pinned catalog on Ethereum, Base, and Katana. Remote
+catalog/position data is read-only evidence and cannot add a chain, vault, target, selector,
+calldata, spender, loss tolerance, or action. The allowed actions are fixed ERC-4626 direct
+deposit/withdraw; yvUSD unlocked/locked deposit, cooldown start/cancel, and locked exits; and
+yBOLD stake plus fixed zap deposit/withdraw with `maxLoss` fixed at zero.
 
-- ERC-4626 deposit and withdrawal for fixed direct and unlocked vault variants;
-- locked yvUSD deposit, cooldown start, cooldown cancellation, and the first unlock withdrawal;
-- yBOLD stake, fixed zap deposit, and fixed zap withdrawal with `maxLoss` pinned to zero.
+Every step is independently prepared, anchored, natively reviewed, persisted to the profile-aware
+outbox, signed, and submitted at most once. A nonzero allowance is reset to zero first, then newly
+observed as zero before an exact-amount approval, which is itself newly observed before the action.
+Earlier calldata, preflight, or approval is never authority for a later step. Recovery is
+receipt-only: it may settle durable state, never sign, resend, quote, or continue an action.
 
-Any token approval is a separate exact profile. A nonzero existing allowance requires a zero reset;
-the following fresh observation must show zero before an exact-amount approval can be prepared. The
-action is prepared only after another fresh observation shows that exact allowance. Every step is
-independent and serial; no stored calldata or earlier preflight becomes authority for the next step.
+The locked yvUSD continuation is admitted only through an authoritative submitted parent/receipt
+association. A fresh independently anchored child quote/preflight atomically claims that handoff
+before the next locked-exit step; cancellation and terminal recovery remain durable distinct states.
+This replaces the former blanket exclusion of the second locked exit.
 
-Preflight evidence is short-lived and non-confirmable. It binds the selected account, checksummed
-address, mainnet chain, ordered RPC configuration fingerprint, canonical block, exact allowance,
-position/cooldown/capacity observations, exact-call simulation, and a final authority reread. A new
-cooldown requires both `none` status and zero cooldown shares. Expired cooldown shares must be
-cancelled before another cooldown can begin.
+Earn has no user fee-edit rail. Fees are automatic and bound to each exact type-2 transaction:
+Base reads the canonical Gas Price Oracle's L1 data fee for those exact unsigned bytes at the
+anchored block, and Ethereum/Katana carry an explicit zero additional fee. The additional fee is
+included in maximum cost and minimum-balance checks; generic Base calls and substituted/stale fee
+evidence fail closed.
 
-The second locked-yvUSD asset exit is deliberately not admitted. Desktop obtains a distinct
-secondary amount after the unlock step. Mobile must not assume a one-to-one amount or accept a
-caller-shaped receipt as predecessor proof. That leg requires an authoritative, profile-specific
-submitted-operation/receipt association plus a newly anchored secondary quote before it can be
-added.
-
-No current product route can authorize an Earn action. The configured-RPC coordinator, immutable
-workflow request, native review/finalization, durable outbox association, one-shot submission, and
-receipt-only recovery are reachable only through an admitted qualification seam behind the
-production gate. Preflight is `confirmable: false`, and no app route imports that seam. Read-only
-vault observations, external links, and risk copy remain presentation evidence only.
+The product execution entry remains a literal-false boundary. The qualification runtime separately
+requires the labeled qualification build, current native Earn capability, a live secret account,
+an enabled selected supported chain, fresh configured-RPC evidence, native review, and lifecycle
+continuity. Read-only Earn presentation, external links, and metadata are never action authority.
 
 ## Remaining enablement gates
 
-- Keep product action UI absent while the JavaScript and native gates are literal false.
-- The second locked-yvUSD asset exit remains excluded until a receipt-bound first leg and an
-  independently refreshed secondary quote are specified and implemented.
-- Qualify every admitted profile on supported physical devices and configured endpoints before
-  changing either independent gate. iOS must also compile and run on the platform toolchain.
-- Re-run the complete security, accessibility, lifecycle, and recovery review before exposing any
-  action control. Qualification evidence does not itself authorize distribution.
+- Keep distribution action UI absent until an explicit product decision follows qualification.
+- Qualify each admitted action, the Base L1 rail, cancellation, interruption, durable terminal
+  retention, and receipt-only restart recovery on supported physical Android devices/endpoints.
+- Compile and qualify the same boundary on iOS before changing any iOS capability.
+- Re-run security, accessibility, lifecycle, and recovery review before exposing an action control.
+  Qualification evidence does not itself authorize distribution.
 
 ## References
 
-- Desktop reference: `main/yearn/workflows/builders.ts` and
-  `main/yearn/workflows/service.ts` at reviewed commit `534b3dc3`.
+- Desktop behavioral reference: `main/yearn/workflows/builders.ts` and
+  `main/yearn/workflows/service.ts` at `f5a506389b9e4cec861888d5e2159965c52bf0b2`.
 - [ERC-4626: Tokenized Vaults](https://eips.ethereum.org/EIPS/eip-4626)
