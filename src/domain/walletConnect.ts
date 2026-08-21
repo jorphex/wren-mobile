@@ -15,6 +15,14 @@ export type WatchOnlyMilestoneMethod =
 
 export const PERSONAL_SIGN_METHOD = "personal_sign" as const;
 export const EIP712_V4_METHOD = "eth_signTypedData_v4" as const;
+/**
+ * This is intentionally distinct from wallet_sendCalls. A dapp receives a
+ * normal single-transaction response only after the same native review,
+ * durable outbox and submission boundary used by Wren's Send route.
+ */
+export const ETH_SEND_TRANSACTION_METHOD = "eth_sendTransaction" as const;
+export const WALLET_SWITCH_ETHEREUM_CHAIN_METHOD =
+  "wallet_switchEthereumChain" as const;
 export const WALLET_SEND_CALLS_METHOD = "wallet_sendCalls" as const;
 export const WALLET_GET_CALLS_STATUS_METHOD = "wallet_getCallsStatus" as const;
 export const WALLET_SHOW_CALLS_STATUS_METHOD =
@@ -32,6 +40,8 @@ export type SupportedSessionMethod =
   | WatchOnlyMilestoneMethod
   | typeof PERSONAL_SIGN_METHOD
   | typeof EIP712_V4_METHOD
+  | typeof ETH_SEND_TRANSACTION_METHOD
+  | typeof WALLET_SWITCH_ETHEREUM_CHAIN_METHOD
   | WalletCallSessionMethod;
 
 export interface SessionAdmissionContext {
@@ -145,6 +155,8 @@ export function supportedSessionMethods(
   canPersonalSign: boolean,
   canEip712V4 = false,
   canWalletCalls = false,
+  canSendTransaction = false,
+  canManageChains = false,
 ): readonly SupportedSessionMethod[] {
   return Object.freeze([
     ...WATCH_ONLY_MILESTONE_METHODS,
@@ -152,6 +164,12 @@ export function supportedSessionMethods(
       ? [PERSONAL_SIGN_METHOD]
       : []),
     ...(canEip712V4 && account.type !== "watch" ? [EIP712_V4_METHOD] : []),
+    ...(canSendTransaction && account.type !== "watch"
+      ? [ETH_SEND_TRANSACTION_METHOD]
+      : []),
+    ...(canManageChains && account.type !== "watch"
+      ? [WALLET_SWITCH_ETHEREUM_CHAIN_METHOD]
+      : []),
     ...(canWalletCalls && account.type !== "watch"
       ? WALLET_CALL_SESSION_METHODS
       : []),

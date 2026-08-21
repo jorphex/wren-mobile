@@ -23,6 +23,7 @@ import { WrenScreen } from "../src/components/WrenScreen";
 import { WrenStateView } from "../src/components/WrenStateView";
 import { TransactionNotificationMonitor } from "../src/components/TransactionNotificationMonitor";
 import { AppPrivacyCover } from "../src/components/privacy/AppPrivacyCover";
+import { EarnWorkflowRecoveryMonitor } from "../src/components/earn/EarnWorkflowRecoveryMonitor";
 import { useWrenReducedMotion, wrenColors } from "../src/design/wren";
 
 // SDK 57 requires this at module scope so the native splash cannot disappear
@@ -231,6 +232,7 @@ function ProductStack({
   return (
     <AppPrivacyCover database={database}>
       {returning ? <TransactionNotificationMonitor /> : null}
+      {returning ? <EarnWorkflowRecoveryMonitor /> : null}
       <Stack
         screenOptions={{
           animation: reduceMotion ? "none" : "default",

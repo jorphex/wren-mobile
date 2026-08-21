@@ -10,8 +10,16 @@ import kotlin.math.abs
 internal object AndroidEarnWorkflowLaunchGate {
   const val DISTRIBUTION_EARN_WORKFLOW_ENABLED = false
 
-  /** This must remain a literal false and is intentionally called before parsing any field. */
-  fun rejectsBeforeParse(): Boolean = !DISTRIBUTION_EARN_WORKFLOW_ENABLED
+  /**
+   * This remains an independent literal-false distribution boundary. The
+   * package-suffixed qualification build is the only non-distribution path;
+   * its public status is derived from the same capability.
+   */
+  val enabled: Boolean =
+    DISTRIBUTION_EARN_WORKFLOW_ENABLED || AndroidBuildCapabilities.earnWorkflowEnabled
+
+  /** This check deliberately precedes parsing any caller-controlled field. */
+  fun rejectsBeforeParse(): Boolean = !enabled
 }
 
 /** One independently authorised Earn step.  It never represents a workflow-wide authority. */

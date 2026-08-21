@@ -267,8 +267,11 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   assert.match(wallet, /Disconnect all apps\?/u);
   assert.match(wallet, /Connection request from \$\{proposal\.name\}/u);
   assert.match(wallet, /Switching accounts disconnects/u);
-  assert.match(wallet, /WalletConnect Verify/u);
-  assert.match(wallet, /Domain matched/u);
+  assert.match(wallet, /Domain check/u);
+  assert.match(wallet, /Domain checked/u);
+  assert.match(wallet, /Not granted/u);
+  assert.match(wallet, /presentWalletConnectMethods/u);
+  assert.match(wallet, /networkPresentationName/u);
   assert.match(wallet, /walletConnect\.state\.sessionViews\.map/u);
   assert.match(wallet, /confirmDisconnectSession/u);
   assert.match(wallet, /This ends the WalletConnect session for/u);
@@ -284,8 +287,15 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   assert.match(walletConnect, /restoreCurrentAccount/u);
   assert.match(
     walletConnect,
-    /restoreCurrentAccount[\s\S]*client\.setAccount\(\s*account,[\s\S]*NATIVE_SIGNING_HANDLER[\s\S]*stableSupportedChains,\s*walletCallHandler\.current,/u,
+    /restoreCurrentAccount[\s\S]*client\.setAccount\(\s*account,[\s\S]*signingHandler[\s\S]*stableSupportedChains,[\s\S]*walletCallHandler\.current,[\s\S]*transactionHandler\.current,[\s\S]*chainHandler\.current,[\s\S]*activityRecorder\.current/u,
   );
+  assert.match(walletConnect, /createNativeSigningHandler/u);
+  assert.match(walletConnect, /canSignEip712V4/u);
+  assert.match(
+    walletConnect,
+    /createProductionWalletConnectTransactionHandler/u,
+  );
+  assert.match(walletConnect, /createProductionWalletConnectChainHandler/u);
 });
 
 test("Assets and Earn account management return through bounded Home routes", async () => {

@@ -300,6 +300,53 @@ test("Earn restart removes signed-only Earn bytes and maps only process-local st
   sqlite.close();
 });
 
+test("an empty initial scan still recovers work submitted before a later foreground", async () => {
+  const { sqlite, database } = await fixture();
+  const emptyRpc = new Rpc(FINGERPRINT, new Session([]));
+  assert.equal(
+    await recoverEarnWorkflowOperations({
+      database,
+      rpc: emptyRpc,
+      nowMs: () => 20,
+    }),
+    0,
+  );
+  assert.equal(emptyRpc.opens, 0);
+
+  const registry = await readEvmChainRegistry(database);
+  const mainnet = registry.chains.find((chain) => chain.id === "eip155:1");
+  assert.ok(mainnet);
+  const config = computeRpcConfigFingerprint({
+    chainId: mainnet.id,
+    endpoints: mainnet.rpcEndpoints,
+  }) as `0x${string}`;
+  const input = admittedInput(undefined, undefined, config);
+  const submitted = await submit(database, input);
+  const receipt = {
+    transactionHash: submitted.hash,
+    status: "0x1",
+    blockNumber: "0x20",
+    blockHash: BLOCK_HASH,
+  };
+  const laterRpc = new Rpc(
+    config,
+    new Session([receipt, { hash: BLOCK_HASH }, receipt]),
+  );
+  assert.equal(
+    await recoverEarnWorkflowOperations({
+      database,
+      rpc: laterRpc,
+      nowMs: () => 30,
+    }),
+    1,
+  );
+  assert.equal(
+    sqlite.prepare("SELECT state FROM earn_workflow_steps").get()?.state,
+    "confirmed",
+  );
+  sqlite.close();
+});
+
 test("Earn receipt recovery uses enabled Mainnet configuration even when Home selected another chain", async () => {
   const { sqlite, database } = await fixture();
   const registry = await readEvmChainRegistry(database);

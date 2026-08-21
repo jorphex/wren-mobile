@@ -69,6 +69,26 @@ export interface EarnWorkflowStepRecord {
   readonly updatedAt: number;
 }
 
+/**
+ * Receipt-only correlation for a locked yvUSD exit. The amount for its child
+ * is deliberately absent: it must come from a new, anchored quote.
+ */
+export interface EarnLockedExitHandoff {
+  readonly parentWorkflowId: `earnwf:${string}`;
+  readonly parentOperationId: `txop:${string}`;
+  readonly accountId: string;
+  readonly accountAddress: string;
+  readonly vaultId: "ethereum-yvusd";
+  readonly receipt: Readonly<{
+    readonly transactionHash: `0x${string}`;
+    readonly blockNumber: `0x${string}`;
+    readonly blockHash: `0x${string}`;
+  }>;
+  readonly childWorkflowId: `earnwf:${string}` | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
 interface WorkflowRow {
   readonly workflow_id: unknown;
   readonly account_id: unknown;
@@ -96,6 +116,20 @@ interface StepRow {
   readonly receipt_status: unknown;
   readonly receipt_block_number: unknown;
   readonly receipt_block_hash: unknown;
+  readonly created_at: unknown;
+  readonly updated_at: unknown;
+}
+
+interface LockedExitHandoffRow {
+  readonly parent_workflow_id: unknown;
+  readonly parent_operation_id: unknown;
+  readonly account_id: unknown;
+  readonly account_address: unknown;
+  readonly vault_id: unknown;
+  readonly receipt_transaction_hash: unknown;
+  readonly receipt_block_number: unknown;
+  readonly receipt_block_hash: unknown;
+  readonly child_workflow_id: unknown;
   readonly created_at: unknown;
   readonly updated_at: unknown;
 }
@@ -179,6 +213,54 @@ function recordFrom(row: WorkflowRow): EarnWorkflowRecord {
     request,
     configFingerprint: fingerprint(row.config_fingerprint, "configuration"),
     state: row.state as EarnWorkflowDurableState,
+    createdAt,
+    updatedAt,
+  });
+}
+
+function lockedExitHandoffFrom(
+  row: LockedExitHandoffRow,
+): EarnLockedExitHandoff {
+  if (
+    typeof row.account_id !== "string" ||
+    row.account_id.length < 1 ||
+    typeof row.account_address !== "string" ||
+    !/^0x[0-9a-fA-F]{40}$/.test(row.account_address) ||
+    row.vault_id !== "ethereum-yvusd" ||
+    (row.child_workflow_id !== null &&
+      (typeof row.child_workflow_id !== "string" ||
+        !WORKFLOW_ID.test(row.child_workflow_id)))
+  ) {
+    invalid("locked exit handoff");
+  }
+  const createdAt = timestamp(row.created_at);
+  const updatedAt = timestamp(row.updated_at);
+  if (updatedAt < createdAt) invalid("locked exit handoff time");
+  if (
+    typeof row.receipt_block_number !== "string" ||
+    !QUANTITY.test(row.receipt_block_number)
+  ) {
+    invalid("locked exit handoff receipt");
+  }
+  return Object.freeze({
+    parentWorkflowId: workflowId(row.parent_workflow_id),
+    parentOperationId: operationId(row.parent_operation_id),
+    accountId: row.account_id,
+    accountAddress: row.account_address,
+    vaultId: "ethereum-yvusd",
+    receipt: Object.freeze({
+      transactionHash: fingerprint(
+        row.receipt_transaction_hash,
+        "locked exit receipt transaction",
+      ),
+      blockNumber: row.receipt_block_number as `0x${string}`,
+      blockHash: fingerprint(
+        row.receipt_block_hash,
+        "locked exit receipt block",
+      ),
+    }),
+    childWorkflowId:
+      row.child_workflow_id === null ? null : workflowId(row.child_workflow_id),
     createdAt,
     updatedAt,
   });
@@ -268,12 +350,88 @@ async function steps(database: SQLiteDatabase, id: `earnwf:${string}`) {
   return Object.freeze(result);
 }
 
+async function lockedExitHandoffs(database: SQLiteDatabase) {
+  const rows = await database.getAllAsync<LockedExitHandoffRow>(
+    `SELECT parent_workflow_id, parent_operation_id, account_id, account_address, vault_id,
+            receipt_transaction_hash, receipt_block_number, receipt_block_hash, child_workflow_id,
+            created_at, updated_at
+       FROM earn_locked_exit_handoffs ORDER BY created_at ASC, parent_workflow_id ASC LIMIT ${MAX_WORKFLOWS + 1}`,
+  );
+  if (rows.length > MAX_WORKFLOWS) invalid("locked exit handoff capacity");
+  return Object.freeze(rows.map(lockedExitHandoffFrom));
+}
+
+/** Lists only unclaimed receipt proofs for the selected public account. */
+export async function listEarnLockedExitHandoffs(
+  database: SQLiteDatabase,
+  accountId: string,
+): Promise<readonly EarnLockedExitHandoff[]> {
+  if (typeof accountId !== "string" || accountId.length < 1)
+    invalid("locked exit handoff account");
+  return Object.freeze(
+    (await lockedExitHandoffs(database)).filter(
+      (handoff) =>
+        handoff.accountId === accountId && handoff.childWorkflowId === null,
+    ),
+  );
+}
+
+export interface EarnWorkflowProgress {
+  readonly workflow: EarnWorkflowRecord;
+  readonly steps: readonly EarnWorkflowStepRecord[];
+}
+
+/** Durable, public-only recovery/progress projection; it never starts work. */
+export async function listEarnWorkflowProgress(
+  database: SQLiteDatabase,
+  accountId: string,
+): Promise<readonly EarnWorkflowProgress[]> {
+  if (typeof accountId !== "string" || accountId.length < 1)
+    invalid("workflow account");
+  const result: EarnWorkflowProgress[] = [];
+  for (const workflow of await workflows(database)) {
+    if (workflow.accountId !== accountId) continue;
+    result.push(
+      Object.freeze({
+        workflow,
+        steps: await steps(database, workflow.workflowId),
+      }),
+    );
+  }
+  return Object.freeze(result);
+}
+
 /** Removes only fully terminal associations before the shared tx outbox prunes. */
 async function pruneTerminalWorkflows(database: SQLiteDatabase, required = 1) {
   const all = await workflows(database);
+  // A locked yvUSD first-exit receipt is a durable predecessor proof for its
+  // independently admitted second exit. Keep both sides while that handoff is
+  // still live; otherwise a routine outbox-capacity prune could erase the
+  // exact receipt evidence between the two user-approved transactions.
+  const workflowState = new Map(
+    all.map((workflow) => [workflow.workflowId, workflow.state]),
+  );
+  const protectedWorkflowIds = new Set<`earnwf:${string}`>();
+  for (const handoff of await lockedExitHandoffs(database)) {
+    const childState =
+      handoff.childWorkflowId === null
+        ? undefined
+        : workflowState.get(handoff.childWorkflowId);
+    if (
+      handoff.childWorkflowId === null ||
+      (childState !== undefined &&
+        !["completed", "failed", "cancelled"].includes(childState))
+    ) {
+      protectedWorkflowIds.add(handoff.parentWorkflowId);
+      if (handoff.childWorkflowId !== null)
+        protectedWorkflowIds.add(handoff.childWorkflowId);
+    }
+  }
   const candidates = all
-    .filter((workflow) =>
-      ["completed", "failed", "cancelled"].includes(workflow.state),
+    .filter(
+      (workflow) =>
+        ["completed", "failed", "cancelled"].includes(workflow.state) &&
+        !protectedWorkflowIds.has(workflow.workflowId),
     )
     .sort(
       (left, right) =>
@@ -283,6 +441,11 @@ async function pruneTerminalWorkflows(database: SQLiteDatabase, required = 1) {
   for (const workflow of candidates) {
     // association first: transaction_operations deliberately remains activity
     // history and can subsequently be pruned by its own retention policy.
+    await database.runAsync(
+      `DELETE FROM earn_locked_exit_handoffs
+        WHERE parent_workflow_id = $workflowId OR child_workflow_id = $workflowId`,
+      { $workflowId: workflow.workflowId },
+    );
     await database.runAsync(
       "DELETE FROM earn_workflow_steps WHERE workflow_id = $workflowId",
       { $workflowId: workflow.workflowId },
@@ -553,6 +716,8 @@ export async function admitEarnWorkflowReviewAndStep(
       readonly operationId: string;
       readonly createdAt: number;
     };
+    /** A confirmed locked-exit receipt proof; never a quote or amount source. */
+    readonly lockedExitParentWorkflowId?: string;
   },
 ): Promise<
   Readonly<{
@@ -577,6 +742,62 @@ export async function admitEarnWorkflowReviewAndStep(
     // Earn associations first, so their RESTRICT FK never strands old outbox
     // rows; active and uncertain workflows remain durable.
     await pruneTerminalWorkflows(transaction, MAX_WORKFLOWS);
+    if (input.lockedExitParentWorkflowId !== undefined) {
+      const parentWorkflowId = workflowId(input.lockedExitParentWorkflowId);
+      const request = workflow.request;
+      if (
+        request.vaultId !== "ethereum-yvusd" ||
+        request.variantId !== "unlocked" ||
+        request.action !== "withdraw" ||
+        request.stage !== "single"
+      ) {
+        invalid("locked exit child request");
+      }
+      const handoff = (await lockedExitHandoffs(transaction)).find(
+        (candidate) => candidate.parentWorkflowId === parentWorkflowId,
+      );
+      if (
+        !handoff ||
+        handoff.childWorkflowId !== null ||
+        handoff.accountId !== workflow.accountId ||
+        handoff.accountAddress !== workflow.accountAddress
+      ) {
+        invalid("locked exit handoff unavailable");
+      }
+      const parent = (await workflows(transaction)).find(
+        (candidate) => candidate.workflowId === parentWorkflowId,
+      );
+      const parentSteps = await steps(transaction, parentWorkflowId);
+      if (
+        !parent ||
+        parent.state !== "completed" ||
+        parent.request.vaultId !== "ethereum-yvusd" ||
+        parent.request.variantId !== "locked" ||
+        parent.request.action !== "withdraw" ||
+        parent.request.stage !== "locked-unlock" ||
+        parentSteps.length !== 1 ||
+        parentSteps[0]?.state !== "confirmed" ||
+        parentSteps[0].operationId !== handoff.parentOperationId ||
+        parentSteps[0].receipt?.status !== "0x1" ||
+        parentSteps[0].receipt?.blockNumber !== handoff.receipt.blockNumber ||
+        parentSteps[0].receipt?.blockHash !== handoff.receipt.blockHash
+      ) {
+        invalid("locked exit predecessor");
+      }
+      const boundAt = Math.max(input.workflow.createdAt, handoff.updatedAt + 1);
+      const bound = await transaction.runAsync(
+        `UPDATE earn_locked_exit_handoffs
+            SET child_workflow_id = $childWorkflowId, updated_at = $updatedAt
+          WHERE parent_workflow_id = $parentWorkflowId AND child_workflow_id IS NULL AND updated_at = $expectedUpdatedAt`,
+        {
+          $childWorkflowId: workflow.workflowId,
+          $updatedAt: boundAt,
+          $parentWorkflowId: parentWorkflowId,
+          $expectedUpdatedAt: handoff.updatedAt,
+        },
+      );
+      if (bound.changes !== 1) invalid("locked exit handoff changed");
+    }
     const review = await beginTransactionReviewInTransaction(
       transaction,
       input.review,
@@ -761,8 +982,8 @@ export async function settleEarnWorkflowStep(
       `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint, signer_id, signer_address, unsigned_transaction, state, raw_transaction, hash, created_at, updated_at FROM transaction_operations WHERE operation_id = $operationId`,
       { $operationId: current.operationId },
     );
-    if (!operation || revalidateTransactionOperation(operation).hash !== hash)
-      invalid("receipt association");
+    const outbox = operation ? revalidateTransactionOperation(operation) : null;
+    if (!outbox || outbox.hash !== hash) invalid("receipt association");
     const state = input.status === "0x1" ? "confirmed" : "failed";
     const next = Math.max(updatedAt, current.updatedAt + 1);
     await transaction.runAsync(
@@ -788,6 +1009,47 @@ export async function settleEarnWorkflowStep(
         `UPDATE earn_workflows SET state = 'completed', updated_at = $updatedAt WHERE workflow_id = $workflowId AND state = 'active'`,
         { $updatedAt: next, $workflowId: id },
       );
+    const workflow = (await workflows(transaction)).find(
+      (candidate) => candidate.workflowId === id,
+    );
+    if (
+      state === "confirmed" &&
+      current.profile === "action" &&
+      workflow?.request.vaultId === "ethereum-yvusd" &&
+      workflow.request.variantId === "locked" &&
+      workflow.request.action === "withdraw" &&
+      workflow.request.stage === "locked-unlock" &&
+      outbox.hash === hash
+    ) {
+      const handoffs = await lockedExitHandoffs(transaction);
+      const existing = handoffs.find(
+        (candidate) => candidate.parentWorkflowId === id,
+      );
+      if (existing) invalid("locked exit handoff already exists");
+      if (handoffs.length >= MAX_WORKFLOWS)
+        invalid("locked exit handoff capacity");
+      await transaction.runAsync(
+        `INSERT INTO earn_locked_exit_handoffs (
+           parent_workflow_id, parent_operation_id, account_id, account_address, vault_id,
+           receipt_transaction_hash, receipt_block_number, receipt_block_hash, child_workflow_id,
+           created_at, updated_at
+         ) VALUES (
+           $parentWorkflowId, $parentOperationId, $accountId, $accountAddress, 'ethereum-yvusd',
+           $transactionHash, $blockNumber, $blockHash, NULL, $createdAt, $updatedAt
+         )`,
+        {
+          $parentWorkflowId: id,
+          $parentOperationId: current.operationId,
+          $accountId: workflow.accountId,
+          $accountAddress: workflow.accountAddress,
+          $transactionHash: hash,
+          $blockNumber: input.blockNumber,
+          $blockHash: blockHash,
+          $createdAt: next,
+          $updatedAt: next,
+        },
+      );
+    }
     persisted = (await steps(transaction, id))[input.stepIndex];
   });
   if (!persisted) invalid("receipt settlement");

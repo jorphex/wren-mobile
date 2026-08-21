@@ -138,6 +138,8 @@ export async function executeAdmittedEarnWorkflowStep(
     stepIndex: number;
     request: EarnWorkflowRequest;
     profile: EarnWorkflowProfile;
+    /** Receipt-proof correlation for the separately quoted locked-exit leg. */
+    lockedExitParentWorkflowId?: string;
   }>,
   dependencies: EarnWorkflowExecutionCoordinatorDependencies,
 ): Promise<EarnWorkflowExecutionResult> {
@@ -191,6 +193,9 @@ export async function executeAdmittedEarnWorkflowStep(
         operationId,
         createdAt,
       },
+      ...(input.lockedExitParentWorkflowId !== undefined
+        ? { lockedExitParentWorkflowId: input.lockedExitParentWorkflowId }
+        : {}),
     });
     const review = admitted.review;
     let result;

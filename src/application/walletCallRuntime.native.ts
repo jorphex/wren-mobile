@@ -4,13 +4,29 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { nativeVault } from "../adapters/nativeVault/vault";
 import { RpcRouter } from "../adapters/rpc/router";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
-import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
+import {
+  readEvmChainRegistry,
+  readEvmChainRegistryInTransaction,
+} from "../adapters/sqlite/chains";
 import { createSqliteWalletCallStatusAdapter } from "../adapters/sqlite/walletCallStatusAdapter";
 import {
   attachWalletCallOperation,
   readWalletCallOperationStatus,
 } from "../adapters/sqlite/walletCallOperations";
-import type { WalletConnectWalletCallHandler } from "../adapters/walletConnect/client";
+import {
+  type WalletConnectChainHandler,
+  type WalletConnectTransactionHandler,
+  type WalletConnectWalletCallHandler,
+} from "../adapters/walletConnect/client";
+import type { SecretAccount } from "../domain/account";
+import { canonicalizeEip155ChainId, type Eip155ChainId } from "../domain/chain";
+import {
+  getAddress,
+  formatUnits,
+  keccak256,
+  toUtf8Bytes,
+  ZeroAddress,
+} from "ethers";
 import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
 import { isWalletCallNativeSupportedChain } from "../domain/walletCallNative";
 import {
@@ -20,8 +36,12 @@ import {
 } from "./walletCallQualifiedRuntime.native";
 import {
   cancelProductionTransactionExecution,
+  executeAndSubmitContractCall,
+  executeAndSubmitNativeTransfer,
   submitProductionSignedTransaction,
 } from "./transactionExecutionRuntime.native";
+import { selectHomeChain } from "./chainRegistry";
+import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
 import {
   recoverWalletCallOperations,
   setWalletCallBundleProcessActive,
@@ -229,4 +249,321 @@ export function createProductionWalletCallHandler(
     cancel,
   };
   return Object.freeze(handler);
+}
+
+const EIP155 = /^eip155:([1-9][0-9]*)$/;
+const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
+const DATA = /^0x(?:[0-9a-f]{2})*$/;
+const TRANSACTION_KEYS = new Set(["from", "to", "value", "data", "chainId"]);
+
+type WalletConnectTransaction = Readonly<{
+  readonly to: string;
+  readonly value: bigint;
+  readonly data: `0x${string}`;
+}>;
+
+function exactRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  try {
+    const prototype = Object.getPrototypeOf(value);
+    const keys = Reflect.ownKeys(value);
+    if (
+      (prototype !== Object.prototype && prototype !== null) ||
+      keys.some((key) => typeof key !== "string")
+    ) {
+      return;
+    }
+    const output = Object.create(null) as Record<string, unknown>;
+    for (const key of keys) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor?.enumerable || !("value" in descriptor)) return;
+      output[key as string] = descriptor.value;
+    }
+    return output;
+  } catch {
+    return;
+  }
+}
+
+function chainQuantity(chainId: string): `0x${string}` | undefined {
+  const match = EIP155.exec(chainId);
+  if (!match?.[1]) return;
+  return `0x${BigInt(match[1]).toString(16)}`;
+}
+
+/**
+ * Captures exactly the safe subset Wren can faithfully rebuild. Wallet-supplied
+ * nonce, gas, fee, type, access-list, and blob semantics are rejected rather
+ * than silently replaced by local preflight values.
+ */
+function parseWalletConnectTransaction(
+  candidate: unknown,
+  account: SecretAccount,
+  chainId: string,
+): WalletConnectTransaction | undefined {
+  if (!Array.isArray(candidate) || candidate.length !== 1) return;
+  const record = exactRecord(candidate[0]);
+  if (
+    !record ||
+    Object.keys(record).some((key) => !TRANSACTION_KEYS.has(key))
+  ) {
+    return;
+  }
+  if (typeof record.to !== "string") return;
+  let to: string;
+  try {
+    to = getAddress(record.to);
+  } catch {
+    return;
+  }
+  if (to === ZeroAddress) return;
+  if (record.from !== undefined) {
+    if (typeof record.from !== "string") return;
+    try {
+      if (
+        getAddress(record.from).toLowerCase() !== account.address.toLowerCase()
+      ) {
+        return;
+      }
+    } catch {
+      return;
+    }
+  }
+  const expectedChain = chainQuantity(chainId);
+  if (!expectedChain) return;
+  if (record.chainId !== undefined && record.chainId !== expectedChain) return;
+  const rawValue = record.value ?? "0x0";
+  if (typeof rawValue !== "string" || !QUANTITY.test(rawValue)) return;
+  let value: bigint;
+  try {
+    value = BigInt(rawValue);
+  } catch {
+    return;
+  }
+  if (value < 0n || value > (1n << 256n) - 1n) return;
+  const rawData = record.data ?? "0x";
+  if (
+    typeof rawData !== "string" ||
+    rawData.length > 1_538 ||
+    !DATA.test(rawData)
+  ) {
+    return;
+  }
+  return Object.freeze({ to, value, data: rawData as `0x${string}` });
+}
+
+function transactionHash(result: unknown): string | undefined {
+  if (!result || typeof result !== "object") return;
+  const candidate = result as {
+    readonly outcome?: unknown;
+    readonly operation?: unknown;
+  };
+  if (
+    candidate.outcome !== "submitted" ||
+    !candidate.operation ||
+    typeof candidate.operation !== "object"
+  ) {
+    return;
+  }
+  const hash = (candidate.operation as { readonly transactionHash?: unknown })
+    .transactionHash;
+  return typeof hash === "string" && /^0x[0-9a-f]{64}$/i.test(hash)
+    ? hash
+    : undefined;
+}
+
+function opaqueRequestIdentity(topic: string, id: number): string {
+  // Durable/native review correlation needs stable local identity, not a
+  // relay topic (which is an externally routable session identifier).
+  const digest = keccak256(
+    toUtf8Bytes(`wren.wc.transaction.v1:${topic}:${id}`),
+  );
+  return `wc:${digest.slice(2, 34)}:${id}`;
+}
+
+/**
+ * Qualification-only EIP-1193 execution. It rebuilds either a native value
+ * transfer or a single opaque contract call, then uses the existing native
+ * review, durable outbox, and broadcast recovery boundary.
+ */
+export function createProductionWalletConnectTransactionHandler(
+  database: SQLiteDatabase,
+): WalletConnectTransactionHandler {
+  let active: AbortController | undefined;
+  return Object.freeze({
+    supportsChain(chainId: string) {
+      return chainId === "eip155:1" || chainId === "eip155:11155111";
+    },
+    async executeSendTransaction(
+      request: Parameters<
+        WalletConnectTransactionHandler["executeSendTransaction"]
+      >[0],
+    ) {
+      const status = await nativeVault.getStatus();
+      if (status.qualificationBuild !== true)
+        return Object.freeze({ outcome: "unavailable" as const });
+      const parsed = parseWalletConnectTransaction(
+        request.params,
+        request.account,
+        request.chainId,
+      );
+      if (!parsed) return Object.freeze({ outcome: "rejected" as const });
+      const registry = await readEvmChainRegistry(database).catch(
+        () => undefined,
+      );
+      if (
+        !registry ||
+        registry.selected.id !== request.chainId ||
+        !registry.selected.enabled
+      ) {
+        return Object.freeze({ outcome: "unavailable" as const });
+      }
+      active?.abort();
+      const controller = new AbortController();
+      active = controller;
+      try {
+        const result =
+          parsed.data === "0x"
+            ? status.canSignNativeTransfer === true
+              ? await executeAndSubmitNativeTransfer(
+                  database,
+                  {
+                    signerId: request.account.id,
+                    recipient: { kind: "address", address: parsed.to },
+                    amountDecimal: formatUnits(
+                      parsed.value,
+                      registry.selected.nativeCurrency.decimals,
+                    ),
+                  },
+                  { signal: controller.signal },
+                )
+              : undefined
+            : status.canSignContractCall === true
+              ? await executeAndSubmitContractCall(
+                  database,
+                  {
+                    requestIdentity: opaqueRequestIdentity(
+                      request.topic,
+                      request.id,
+                    ),
+                    approvedChainId: request.chainId,
+                    approvedAccount: request.account.address,
+                    expiresAt: request.expiresAt,
+                  },
+                  {
+                    version: "2.0.0",
+                    chainId: chainQuantity(request.chainId),
+                    atomicRequired: false,
+                    from: request.account.address,
+                    calls: [
+                      {
+                        to: parsed.to,
+                        value: `0x${parsed.value.toString(16)}`,
+                        data: parsed.data,
+                      },
+                    ],
+                  },
+                  { signal: controller.signal },
+                )
+              : undefined;
+        const hash = transactionHash(result);
+        if (hash) {
+          return Object.freeze({
+            outcome: "submitted" as const,
+            transactionHash: hash,
+          });
+        }
+        const terminal = result as { readonly outcome?: unknown } | undefined;
+        if (
+          terminal?.outcome === "uncertain" ||
+          terminal?.outcome === "signed-not-submitted"
+        ) {
+          return Object.freeze({ outcome: "uncertain" as const });
+        }
+        return Object.freeze({
+          outcome: terminal?.outcome === "rejected" ? "rejected" : "failed",
+        });
+      } catch {
+        return Object.freeze({ outcome: "failed" as const });
+      } finally {
+        if (active === controller) active = undefined;
+      }
+    },
+    async cancel() {
+      active?.abort();
+      active = undefined;
+      await cancelProductionTransactionExecution();
+    },
+  });
+}
+
+/** WC may select only an already-enabled local chain after an explicit review. */
+export function createProductionWalletConnectChainHandler(
+  database: SQLiteDatabase,
+  options: Readonly<{
+    readonly confirmSwitch: (
+      review: Readonly<{
+        readonly requester: Readonly<{
+          readonly label: string;
+          readonly url: string | null;
+        }>;
+        readonly chainId: Eip155ChainId;
+        readonly chainName: string;
+      }>,
+    ) => Promise<boolean>;
+  }>,
+): WalletConnectChainHandler {
+  return Object.freeze({
+    async switchChain(
+      request: Parameters<WalletConnectChainHandler["switchChain"]>[0],
+    ) {
+      const params = request.params;
+      if (!Array.isArray(params) || params.length !== 1) return "invalid";
+      const candidate = exactRecord(params[0]);
+      if (
+        !candidate ||
+        Object.keys(candidate).length !== 1 ||
+        typeof candidate.chainId !== "string" ||
+        !QUANTITY.test(candidate.chainId)
+      )
+        return "invalid";
+      let chainId: Eip155ChainId;
+      try {
+        chainId = canonicalizeEip155ChainId(
+          `eip155:${BigInt(candidate.chainId).toString(10)}`,
+        );
+      } catch {
+        return "invalid";
+      }
+      const registry = await readEvmChainRegistry(database).catch(
+        () => undefined,
+      );
+      const chain = registry?.chains.find(
+        (candidate) => candidate.id === chainId && candidate.enabled,
+      );
+      if (!chain) return "unknown-chain";
+      if (
+        !(await options
+          .confirmSwitch(
+            Object.freeze({
+              requester: request.requester,
+              chainId,
+              chainName: chain.name,
+            }),
+          )
+          .catch(() => false))
+      ) {
+        return "rejected";
+      }
+      await selectHomeChain(
+        database,
+        nativeAuthorityCoordinator,
+        chainId,
+      ).catch(() => undefined);
+      return (await readEvmChainRegistry(database).catch(() => undefined))
+        ?.selected.id === chainId
+        ? "approved"
+        : "unavailable";
+    },
+  });
 }

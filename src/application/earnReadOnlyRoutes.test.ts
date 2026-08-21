@@ -13,6 +13,18 @@ const positionHook = readFileSync(
   "utf8",
 );
 const yearnLogo = readFileSync("src/components/earn/YearnLogo.tsx", "utf8");
+const workflowActions = readFileSync(
+  "src/components/earn/EarnWorkflowActions.tsx",
+  "utf8",
+);
+const recoveryMonitor = readFileSync(
+  "src/components/earn/EarnWorkflowRecoveryMonitor.tsx",
+  "utf8",
+);
+const workflowRuntime = readFileSync(
+  "src/application/earnWorkflowRuntime.native.ts",
+  "utf8",
+);
 
 test("Earn routes are normally navigable and catalog identities stay local", () => {
   assert.match(overview, /pathname: "\/earn\/\[id\]"/u);
@@ -99,18 +111,44 @@ test("position reads are one-vault, focus-scoped, and cancelled on blur or backg
   assert.match(detail, /Position data is over five minutes old/u);
 });
 
-test("production routes expose no Earn mutation or signing dependency", () => {
+test("Earn route delegates qualification-only mutation to its bounded action surface", () => {
   const sources = [overview, detail, catalogHook, positionHook].join("\n");
+  assert.match(detail, /EarnWorkflowActions/u);
+  assert.match(workflowActions, /qualificationBuild === true/u);
+  assert.match(workflowActions, /canExecuteEarnWorkflow === true/u);
+  assert.match(workflowActions, /WorkflowAvailability/u);
+  assert.match(workflowActions, /Checking whether Earn actions are available/u);
+  assert.match(workflowActions, /Earn actions are unavailable in this build/u);
+  assert.match(
+    workflowActions,
+    /Earn action availability could not be checked/u,
+  );
+  assert.match(workflowActions, /executeQualificationEarnWorkflowStep/u);
+  assert.match(workflowActions, /new AbortController\(\)/u);
+  assert.match(workflowActions, /signal: controller\.signal/u);
+  assert.match(workflowActions, /AppState\.addEventListener/u);
+  assert.match(workflowActions, /return invalidateAttempt;/u);
+  assert.match(workflowActions, /actionGate\.release\(\)/u);
+  assert.match(workflowActions, /EarnAmountInputError/u);
+  assert.match(workflowActions, /"Start exit"/u);
+  assert.doesNotMatch(workflowActions, /error\.message\.length/u);
   assert.doesNotMatch(
     sources,
     /startYearnWorkflow|resumeYearnWorkflow|cancelYearnWorkflow|revokeYearnWorkflow/u,
   );
   assert.doesNotMatch(
-    sources,
+    `${sources}\n${workflowActions}`,
     /WalletConnect|eth_sendTransaction|submitExact|nativeTransfer|signingFlow/u,
   );
   assert.doesNotMatch(
     sources,
     /setChainEnabled|saveEvmChainConfig|setSelectedEvmChain/u,
   );
+  assert.match(recoveryMonitor, /recoverEarnWorkflowOperations/u);
+  assert.match(recoveryMonitor, /candidate\.id === "eip155:1"/u);
+  assert.match(recoveryMonitor, /subscribeToEarnWorkflowChanges\(wake\)/u);
+  assert.match(recoveryMonitor, /MAX_FOCUSED_POLLS/u);
+  assert.doesNotMatch(recoveryMonitor, /attempted/u);
+  assert.doesNotMatch(recoveryMonitor, /\)\.selected;/u);
+  assert.match(workflowRuntime, /notifyEarnWorkflowChanged\(\)/u);
 });

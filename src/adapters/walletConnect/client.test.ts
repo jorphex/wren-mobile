@@ -5,6 +5,7 @@ import { createSecretAccount } from "../../domain/account";
 import {
   WalletConnectTransport,
   type WalletConnectSigningHandler,
+  type WalletConnectTransactionHandler,
   type WalletConnectWalletCallHandler,
 } from "./client";
 import {
@@ -593,7 +594,7 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(response.error?.code, 4100);
   });
 
-  test("keeps typed-data signing dormant and unadvertised", async () => {
+  test("advertises typed-data only when its exact native handler is composed", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.methods.push("eth_signTypedData_v4");
     const transport = createTransport(client);
@@ -611,12 +612,14 @@ describe("WalletConnect transport settlement", () => {
       cancel: async () => undefined,
     });
 
-    assert.equal(transport.sessionCount(), 0);
-    await waitFor(() => client.disconnects.length === 1);
+    assert.equal(transport.sessionCount(), 1);
     client.emit("session_request", eip712V4Event("{}"));
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitFor(() => client.responses.length === 1);
     assert.equal(typedSigningCalls, 0);
-    assert.equal(client.responses.length, 0);
+    const response = client.responses[0]?.response as {
+      error?: { code?: unknown };
+    };
+    assert.equal(response.error?.code, 4100);
   });
 
   test("keeps wallet-call methods unadvertised and unhandled", async () => {
@@ -663,7 +666,49 @@ describe("WalletConnect transport settlement", () => {
     await waitFor(() => client.disconnects.length === 1);
   });
 
-  test("does not advertise wallet calls across a mixed native-eligible chain set", async () => {
+  test("routes eth_sendTransaction only through its qualified handler", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transport = createTransport(client);
+    let calls = 0;
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (chainId) => chainId === "eip155:1",
+      executeSendTransaction: async (request) => {
+        calls += 1;
+        assert.equal(request.account.id, account.id);
+        return Object.freeze({
+          outcome: "submitted" as const,
+          transactionHash: `0x${"a".repeat(64)}`,
+        });
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      transactions,
+    );
+    client.emit("session_request", {
+      topic,
+      id: 75,
+      params: {
+        chainId: "eip155:1",
+        request: {
+          method: "eth_sendTransaction",
+          params: [{ to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB" }],
+          expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+        },
+      },
+    });
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(calls, 1);
+    const response = client.responses[0]?.response as { result?: unknown };
+    assert.equal(response.result, `0x${"a".repeat(64)}`);
+  });
+
+  test("keeps a mixed-chain session and rejects wallet calls on ineligible chains", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.methods.push(...walletCallMethods);
     const transport = createTransport(client);
@@ -682,8 +727,17 @@ describe("WalletConnect transport settlement", () => {
       walletCalls,
     );
 
-    assert.equal(transport.sessionCount(), 0);
-    await waitFor(() => client.disconnects.length === 1);
+    assert.equal(transport.sessionCount(), 1);
+    const event = walletCallEvent("wallet_getCapabilities", 78, [
+      account.address,
+    ]);
+    event.params.chainId = "eip155:8453";
+    client.emit("session_request", event);
+    await waitFor(() => client.responses.length === 1);
+    const response = client.responses[0]?.response as {
+      error?: { code?: unknown };
+    };
+    assert.equal(response.error?.code, 5710);
   });
 
   test("advertises and routes all qualified wallet-call methods", async () => {

@@ -28,6 +28,7 @@ import {
 } from "../../src/components/earn/EarnPrimitives";
 import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { useEarnPosition } from "../../src/components/earn/useEarnPosition";
+import { EarnWorkflowActions } from "../../src/components/earn/EarnWorkflowActions";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -293,6 +294,17 @@ export default function EarnVaultDetailScreen() {
           )}
         </EarnSection>
 
+        <EarnWorkflowActions
+          account={catalog.selectedAccount}
+          onRefresh={() => {
+            catalog.refresh();
+            position.refresh();
+          }}
+          snapshot={position.phase === "ready" ? position.snapshot : undefined}
+          variantId={selectedVariant}
+          vault={vault}
+        />
+
         <EarnSection label="Risk and external references">
           <Text style={styles.riskDisclosure}>
             Yearn vaults involve smart-contract and strategy risk. APY and TVL
@@ -347,7 +359,9 @@ export default function EarnVaultDetailScreen() {
         </EarnSection>
 
         <Text style={styles.boundary}>
-          View only · no approvals, transactions, signing, or broadcasting.
+          {vault.chainId === "eip155:1"
+            ? "Qualification actions are limited to the fixed Mainnet policy."
+            : "View only · no approvals, transactions, signing, or broadcasting."}
         </Text>
       </View>
     </WrenScreen>

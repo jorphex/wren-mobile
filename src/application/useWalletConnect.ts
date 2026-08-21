@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import type { SQLiteDatabase } from "expo-sqlite";
+import { getRandomBytesAsync } from "expo-crypto";
 
 import {
   getWalletConnectTransport,
   type WalletConnectProposalView,
   type WalletConnectSessionView,
   type WalletConnectSigningHandler,
+  type WalletConnectTransactionHandler,
+  type WalletConnectChainHandler,
   type WalletConnectTransport,
   type WalletConnectAuthorityWithdrawal,
 } from "../adapters/walletConnect/client";
@@ -15,8 +18,13 @@ import type { Account, SecretAccount } from "../domain/account";
 import type { Eip712Review } from "../domain/eip712";
 import type { PersonalSignReview } from "../domain/personalSign";
 import { createWalletConnectOperationFence } from "./walletConnectOperationFence";
-import { createProductionWalletCallHandler } from "./walletCallRuntime.native";
+import {
+  createProductionWalletCallHandler,
+  createProductionWalletConnectChainHandler,
+  createProductionWalletConnectTransactionHandler,
+} from "./walletCallRuntime.native";
 import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
+import { createSqliteWalletConnectActivityRecorder } from "../adapters/sqlite/activityEvents";
 
 const PROJECT_ID = /^[0-9a-f]{32}$/i;
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
@@ -30,11 +38,28 @@ export interface WalletConnectState {
   readonly proposals: readonly WalletConnectProposalView[];
   readonly message: string | undefined;
   readonly walletCallStatus: WalletCallOperationStatusResult | undefined;
+  readonly chainSwitch:
+    | Readonly<{
+        readonly requester: Readonly<{
+          readonly label: string;
+          readonly url: string | null;
+        }>;
+        readonly chainId: string;
+        readonly chainName: string;
+      }>
+    | undefined;
 }
 
 export interface WalletConnectQualificationOptions {
   readonly database: SQLiteDatabase;
+  readonly qualificationBuild: boolean;
+  readonly canSignPersonalMessage: boolean;
+  readonly canSignEip712V4: boolean;
+  readonly canSignNativeTransfer: boolean;
+  readonly canSignContractCall: boolean;
   readonly canExecuteWalletCalls: boolean;
+  /** Explicit product authority; never inferred from signing authority. */
+  readonly canManageWalletChains: boolean;
 }
 
 function configuredProjectId() {
@@ -42,22 +67,53 @@ function configuredProjectId() {
   return candidate && PROJECT_ID.test(candidate) ? candidate : undefined;
 }
 
-const NATIVE_SIGNING_HANDLER: WalletConnectSigningHandler = Object.freeze({
-  personalSign: (account: SecretAccount, review: PersonalSignReview) =>
-    nativeVault.personalSign(account, review),
-  eip712V4: (account: SecretAccount, review: Eip712Review) =>
-    nativeVault.eip712V4(account, review),
-  cancel: () => nativeVault.lock(),
-});
+function createNativeSigningHandler(
+  qualification: Pick<
+    WalletConnectQualificationOptions,
+    "qualificationBuild" | "canSignPersonalMessage" | "canSignEip712V4"
+  >,
+): WalletConnectSigningHandler | undefined {
+  if (qualification?.qualificationBuild !== true) return;
+  const personalSign = qualification.canSignPersonalMessage === true;
+  const eip712V4 = qualification.canSignEip712V4 === true;
+  if (!personalSign && !eip712V4) return;
+  return Object.freeze({
+    ...(personalSign && {
+      personalSign: (account: SecretAccount, review: PersonalSignReview) =>
+        nativeVault.personalSign(account, review),
+    }),
+    ...(eip712V4 && {
+      eip712V4: (account: SecretAccount, review: Eip712Review) =>
+        nativeVault.eip712V4(account, review),
+    }),
+    cancel: () => nativeVault.lock(),
+  }) as WalletConnectSigningHandler;
+}
 
 export function useWalletConnect(
   account: Account | undefined,
-  canSign: boolean,
   accountStateReady: boolean,
   supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
   qualification?: WalletConnectQualificationOptions,
 ) {
   const [projectId] = useState(() => configuredProjectId());
+  const qualificationBuild = qualification?.qualificationBuild === true;
+  const canSignPersonalMessage = qualification?.canSignPersonalMessage === true;
+  const canSignEip712V4 = qualification?.canSignEip712V4 === true;
+  const canSignNativeTransfer = qualification?.canSignNativeTransfer === true;
+  const canSignContractCall = qualification?.canSignContractCall === true;
+  const canExecuteWalletCalls = qualification?.canExecuteWalletCalls === true;
+  const canManageWalletChains = qualification?.canManageWalletChains === true;
+  const qualificationDatabase = qualification?.database;
+  const signingHandler = useMemo(
+    () =>
+      createNativeSigningHandler({
+        qualificationBuild,
+        canSignPersonalMessage,
+        canSignEip712V4,
+      }),
+    [qualificationBuild, canSignPersonalMessage, canSignEip712V4],
+  );
   const transport = useRef<WalletConnectTransport | undefined>(undefined);
   const configuredOnce = useRef(false);
   const operationFence = useRef(createWalletConnectOperationFence());
@@ -67,6 +123,18 @@ export function useWalletConnect(
   const walletCallHandlerDatabase = useRef<SQLiteDatabase | undefined>(
     undefined,
   );
+  const transactionHandler = useRef<
+    WalletConnectTransactionHandler | undefined
+  >(undefined);
+  const transactionHandlerDatabase = useRef<SQLiteDatabase | undefined>(
+    undefined,
+  );
+  const chainHandler = useRef<WalletConnectChainHandler | undefined>(undefined);
+  const chainHandlerDatabase = useRef<SQLiteDatabase | undefined>(undefined);
+  const qualifiedDatabase = useRef<SQLiteDatabase | undefined>(undefined);
+  const activityRecorder = useRef<
+    ReturnType<typeof createSqliteWalletConnectActivityRecorder> | undefined
+  >(undefined);
   const [busy, setBusy] = useState(false);
   const statusPresentation = useRef<
     | {
@@ -83,6 +151,7 @@ export function useWalletConnect(
     proposals: [],
     message: undefined,
     walletCallStatus: undefined,
+    chainSwitch: undefined,
   });
   const supportedChainsIdentity = supportedChains.join("\u0000");
   const stableSupportedChains = useMemo(
@@ -110,12 +179,35 @@ export function useWalletConnect(
       }),
     [],
   );
+  const chainPresentation = useRef<
+    | {
+        readonly resolve: (approved: boolean) => void;
+        readonly timer: ReturnType<typeof setTimeout>;
+      }
+    | undefined
+  >(undefined);
+  const presentChainSwitch = useCallback(
+    (review: NonNullable<WalletConnectState["chainSwitch"]>) =>
+      new Promise<boolean>((resolve) => {
+        if (chainPresentation.current) return resolve(false);
+        const timer = setTimeout(() => {
+          const pending = chainPresentation.current;
+          if (!pending) return;
+          chainPresentation.current = undefined;
+          setState((current) => ({ ...current, chainSwitch: undefined }));
+          pending.resolve(false);
+        }, 30_000);
+        chainPresentation.current = { resolve, timer };
+        setState((current) => ({ ...current, chainSwitch: review }));
+      }),
+    [],
+  );
   useEffect(() => {
     if (!projectId) return;
 
     let active = true;
     let unsubscribe: (() => void) | undefined;
-    void getWalletConnectTransport(projectId)
+    void getWalletConnectTransport(projectId, qualificationBuild)
       .then((nextTransport) => {
         if (!active) return;
         transport.current = nextTransport;
@@ -157,6 +249,7 @@ export function useWalletConnect(
             proposals: [],
             message: "WalletConnect could not start.",
             walletCallStatus: undefined,
+            chainSwitch: undefined,
           });
         }
       });
@@ -165,14 +258,11 @@ export function useWalletConnect(
       active = false;
       unsubscribe?.();
     };
-  }, [projectId]);
+  }, [projectId, qualificationBuild]);
 
   useEffect(() => {
     if (state.status !== "ready") return;
-    const qualificationDatabase = qualification?.database;
-    const qualified =
-      qualification?.canExecuteWalletCalls === true &&
-      qualificationDatabase !== undefined;
+    const qualified = qualificationBuild && qualificationDatabase !== undefined;
     if (
       walletCallHandler.current &&
       (!qualified ||
@@ -182,12 +272,66 @@ export function useWalletConnect(
       walletCallHandler.current = undefined;
       walletCallHandlerDatabase.current = undefined;
     }
-    if (qualified && !walletCallHandler.current) {
+    const walletCallsQualified = qualified && canExecuteWalletCalls;
+    if (walletCallsQualified && !walletCallHandler.current) {
       walletCallHandler.current = createProductionWalletCallHandler(
         qualificationDatabase,
         { showStatus: presentWalletCallStatus },
       );
       walletCallHandlerDatabase.current = qualificationDatabase;
+    }
+    const transactionsQualified =
+      qualified && (canSignNativeTransfer || canSignContractCall);
+    if (
+      transactionHandler.current &&
+      (!transactionsQualified ||
+        transactionHandlerDatabase.current !== qualificationDatabase)
+    ) {
+      void transactionHandler.current.cancel().catch(() => undefined);
+      transactionHandler.current = undefined;
+      transactionHandlerDatabase.current = undefined;
+    }
+    if (transactionsQualified && !transactionHandler.current) {
+      transactionHandler.current =
+        createProductionWalletConnectTransactionHandler(qualificationDatabase);
+      transactionHandlerDatabase.current = qualificationDatabase;
+    }
+    const chainsQualified = qualified && canManageWalletChains;
+    if (
+      chainHandler.current &&
+      (!chainsQualified ||
+        chainHandlerDatabase.current !== qualificationDatabase)
+    ) {
+      chainHandler.current = undefined;
+      chainHandlerDatabase.current = undefined;
+    }
+    if (chainsQualified && !chainHandler.current) {
+      chainHandler.current = createProductionWalletConnectChainHandler(
+        qualificationDatabase,
+        { confirmSwitch: presentChainSwitch },
+      );
+      chainHandlerDatabase.current = qualificationDatabase;
+    }
+    if (qualified && qualifiedDatabase.current !== qualificationDatabase) {
+      activityRecorder.current = createSqliteWalletConnectActivityRecorder(
+        qualificationDatabase,
+        getRandomBytesAsync,
+      );
+      qualifiedDatabase.current = qualificationDatabase;
+    }
+    if (!qualified || !walletCallsQualified) {
+      if (!walletCallsQualified && walletCallHandler.current) {
+        void walletCallHandler.current.cancel().catch(() => undefined);
+        walletCallHandler.current = undefined;
+        walletCallHandlerDatabase.current = undefined;
+      }
+    }
+    if (!qualified) {
+      transactionHandler.current = undefined;
+      transactionHandlerDatabase.current = undefined;
+      chainHandler.current = undefined;
+      chainHandlerDatabase.current = undefined;
+      qualifiedDatabase.current = undefined;
     }
     if (!accountStateReady) {
       if (configuredOnce.current) {
@@ -201,33 +345,51 @@ export function useWalletConnect(
     }
     transport.current?.setAccount(
       account,
-      canSign && account?.type !== "watch" ? NATIVE_SIGNING_HANDLER : undefined,
+      account?.type !== "watch" ? signingHandler : undefined,
       stableSupportedChains,
       walletCallHandler.current,
+      transactionHandler.current,
+      chainHandler.current,
+      activityRecorder.current,
     );
     configuredOnce.current = true;
   }, [
     account,
     accountStateReady,
-    canSign,
     state.status,
     stableSupportedChains,
     presentWalletCallStatus,
-    qualification?.canExecuteWalletCalls,
-    qualification?.database,
+    presentChainSwitch,
+    qualificationBuild,
+    canSignPersonalMessage,
+    canSignEip712V4,
+    canSignNativeTransfer,
+    canSignContractCall,
+    canExecuteWalletCalls,
+    canManageWalletChains,
+    qualificationDatabase,
+    signingHandler,
   ]);
 
   useEffect(() => {
     const interruptPresentation = () => {
       const pending = statusPresentation.current;
-      if (!pending) return;
-      clearTimeout(pending.timer);
-      statusPresentation.current = undefined;
-      pending.reject();
-      setState((current) => ({
-        ...current,
-        walletCallStatus: undefined,
-      }));
+      if (pending) {
+        clearTimeout(pending.timer);
+        statusPresentation.current = undefined;
+        pending.reject();
+        setState((current) => ({
+          ...current,
+          walletCallStatus: undefined,
+        }));
+      }
+      const pendingChain = chainPresentation.current;
+      if (pendingChain) {
+        clearTimeout(pendingChain.timer);
+        chainPresentation.current = undefined;
+        setState((current) => ({ ...current, chainSwitch: undefined }));
+        pendingChain.resolve(false);
+      }
     };
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") return;
@@ -277,19 +439,20 @@ export function useWalletConnect(
       }
       client.setAccount(
         account,
-        canSign && account.type !== "watch"
-          ? NATIVE_SIGNING_HANDLER
-          : undefined,
+        account.type !== "watch" ? signingHandler : undefined,
         stableSupportedChains,
         walletCallHandler.current,
+        transactionHandler.current,
+        chainHandler.current,
+        activityRecorder.current,
       );
       configuredOnce.current = true;
     },
     [
       account,
       accountStateReady,
-      canSign,
       projectId,
+      signingHandler,
       stableSupportedChains,
       state.status,
     ],
@@ -313,12 +476,21 @@ export function useWalletConnect(
       walletCallStatus: undefined,
     }));
   }, []);
+  const resolveChainSwitch = useCallback((approved: boolean) => {
+    const pending = chainPresentation.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    chainPresentation.current = undefined;
+    setState((current) => ({ ...current, chainSwitch: undefined }));
+    pending.resolve(approved);
+  }, []);
 
   return {
     busy,
     state,
     confirmWalletCallStatusShown,
     dismissWalletCallStatus,
+    resolveChainSwitch,
     pair: (uri: string) => run((client) => client.pair(uri)),
     approveProposal: () => {
       const proposal = state.proposals[0];

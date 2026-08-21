@@ -47,6 +47,7 @@ export interface AdmittedEarnWorkflowSigningInput {
   readonly operationId: string;
   readonly request: EarnWorkflowRequest;
   readonly profile: EarnWorkflowProfile;
+  readonly lockedExitParentWorkflowId?: string;
 }
 
 export interface EarnWorkflowExecutionOptions {
@@ -223,6 +224,7 @@ export async function executeProductionEarnWorkflowStep(
     stepIndex: number;
     request: EarnWorkflowRequest;
     profile: EarnWorkflowProfile;
+    lockedExitParentWorkflowId?: string;
   }>,
   dependencies: EarnWorkflowExecutionCoordinatorDependencies,
 ): Promise<EarnWorkflowExecutionResult> {

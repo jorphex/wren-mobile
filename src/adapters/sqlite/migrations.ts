@@ -39,10 +39,14 @@ import {
 } from "../../domain/recentRecipients";
 import { revalidateAppPrivacyCoverPreference } from "../../domain/appPrivacyCover";
 
-// v23 adds only bounded local presentation/QoL state. It widens notification
-// outcome reservations and adds Activity archives, opt-in recent recipients,
-// and the optional app privacy-cover preference as one atomic migration.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 23;
+// v24 adds the bounded, receipt-only handoff between the two independently
+// quoted legs of a locked yvUSD exit. It contains no quote, amount, calldata,
+// or signing authority.
+// v25 adds local-only Activity projections. WalletConnect rows deliberately
+// retain no topic, request id, peer metadata, request body, signature, or
+// response. Incoming rows are bounded configured-RPC ERC-20 observations,
+// never a claim of comprehensive account history.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 25;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -109,6 +113,12 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
     if (currentVersion > DATABASE_VERSION) {
       throw new Error("Public database is newer than this Wren build");
+    }
+    if (currentVersion < 24) {
+      await removeEmptyFutureEarnLockedExitHandoffArtifacts(transaction);
+    }
+    if (currentVersion < 25) {
+      await removeEmptyFutureActivityDiscoveryArtifacts(transaction);
     }
     if (currentVersion < 20) {
       await removeEmptyFutureWalletCallArtifacts(transaction);
@@ -238,6 +248,16 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       await transaction.execAsync(CREATE_EARN_WORKFLOW_OPERATION_SCHEMA);
     }
     await validateEarnWorkflowOperationPersistence(transaction);
+
+    if (currentVersion < 24) {
+      await transaction.execAsync(CREATE_EARN_LOCKED_EXIT_HANDOFF_SCHEMA);
+    }
+    await validateEarnLockedExitHandoffPersistence(transaction);
+
+    if (currentVersion < 25) {
+      await transaction.execAsync(CREATE_ACTIVITY_DISCOVERY_SCHEMA);
+    }
+    await validateActivityDiscoveryPersistence(transaction);
 
     if (currentVersion < 8) {
       await rejectPreexistingCustomErc20Definitions(transaction);
@@ -1100,6 +1120,153 @@ const CREATE_EARN_WORKFLOW_OPERATION_SCHEMA = `
   ) STRICT;
   CREATE INDEX earn_workflow_steps_recovery
     ON earn_workflow_steps(state, workflow_id, step_index);
+`;
+
+/**
+ * Correlates the two independently admitted legs of a locked yvUSD exit.
+ * This is receipt proof only: the second leg always obtains a fresh anchored
+ * quote and creates its own immutable workflow/request before signing.
+ */
+const CREATE_EARN_LOCKED_EXIT_HANDOFF_SCHEMA = `
+  CREATE TABLE earn_locked_exit_handoffs (
+    parent_workflow_id TEXT PRIMARY KEY NOT NULL CHECK (
+      length(parent_workflow_id) = 39 AND substr(parent_workflow_id, 1, 7) = 'earnwf:' AND
+      substr(parent_workflow_id, 8) NOT GLOB '*[^0-9a-f]*'
+    ),
+    parent_operation_id TEXT NOT NULL UNIQUE CHECK (
+      length(parent_operation_id) = 37 AND substr(parent_operation_id, 1, 5) = 'txop:' AND
+      substr(parent_operation_id, 6) NOT GLOB '*[^0-9a-f]*'
+    ),
+    account_id TEXT NOT NULL CHECK (length(account_id) >= 1 AND length(account_id) <= 256),
+    account_address TEXT NOT NULL CHECK (length(account_address) = 42),
+    vault_id TEXT NOT NULL CHECK (vault_id = 'ethereum-yvusd'),
+    receipt_transaction_hash TEXT NOT NULL CHECK (
+      length(receipt_transaction_hash) = 66 AND substr(receipt_transaction_hash, 1, 2) = '0x' AND
+      substr(receipt_transaction_hash, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    receipt_block_number TEXT NOT NULL CHECK (
+      length(receipt_block_number) >= 3 AND length(receipt_block_number) <= 66 AND
+      substr(receipt_block_number, 1, 2) = '0x' AND substr(receipt_block_number, 3) NOT GLOB '*[^0-9a-f]*' AND
+      (receipt_block_number = '0x0' OR substr(receipt_block_number, 3, 1) <> '0')
+    ),
+    receipt_block_hash TEXT NOT NULL CHECK (
+      length(receipt_block_hash) = 66 AND substr(receipt_block_hash, 1, 2) = '0x' AND
+      substr(receipt_block_hash, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    child_workflow_id TEXT UNIQUE CHECK (
+      child_workflow_id IS NULL OR (
+        length(child_workflow_id) = 39 AND substr(child_workflow_id, 1, 7) = 'earnwf:' AND
+        substr(child_workflow_id, 8) NOT GLOB '*[^0-9a-f]*'
+      )
+    ),
+    created_at INTEGER NOT NULL CHECK (created_at > 0),
+    updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),
+    FOREIGN KEY (parent_workflow_id) REFERENCES earn_workflows(workflow_id) ON DELETE RESTRICT,
+    FOREIGN KEY (parent_operation_id) REFERENCES transaction_operations(operation_id) ON DELETE RESTRICT,
+    FOREIGN KEY (child_workflow_id) REFERENCES earn_workflows(workflow_id) ON DELETE RESTRICT
+  ) STRICT;
+  CREATE INDEX earn_locked_exit_handoffs_account
+    ON earn_locked_exit_handoffs(account_id, vault_id, child_workflow_id);
+`;
+
+/**
+ * Local Activity projections. These are presentation evidence only: no table
+ * holds a WalletConnect topic, request id/fingerprint, peer metadata, request
+ * body, response, signature, calldata, or transfer sender. Incoming rows are
+ * restricted to confirmed ERC-20 Transfer facts observed from configured RPC.
+ */
+const CREATE_ACTIVITY_DISCOVERY_SCHEMA = `
+  CREATE TABLE wallet_connect_request_events (
+    event_id TEXT PRIMARY KEY NOT NULL CHECK (
+      length(event_id) = 38 AND substr(event_id, 1, 6) = 'wcevt:' AND
+      substr(event_id, 7) NOT GLOB '*[^0-9a-f]*'
+    ),
+    account_id TEXT NOT NULL,
+    account_address TEXT NOT NULL CHECK (length(account_address) = 42),
+    chain_id TEXT NOT NULL,
+    method_class TEXT NOT NULL CHECK (method_class IN (
+      'accounts', 'personal-sign', 'eip712', 'send-transaction',
+      'wallet-call', 'chain'
+    )),
+    outcome TEXT NOT NULL CHECK (outcome IN (
+      'approved', 'rejected', 'unavailable', 'uncertain'
+    )),
+    occurred_at INTEGER NOT NULL CHECK (occurred_at > 0),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+  CREATE INDEX wallet_connect_request_events_timeline
+    ON wallet_connect_request_events(occurred_at DESC, event_id ASC);
+
+  CREATE TABLE incoming_erc20_activity_cursors (
+    account_id TEXT NOT NULL,
+    account_address TEXT NOT NULL CHECK (length(account_address) = 42),
+    chain_id TEXT NOT NULL,
+    config_fingerprint TEXT NOT NULL CHECK (
+      length(config_fingerprint) = 66 AND substr(config_fingerprint, 1, 2) = '0x' AND
+      substr(config_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    next_block_number TEXT NOT NULL CHECK (
+      length(next_block_number) >= 3 AND length(next_block_number) <= 66 AND
+      substr(next_block_number, 1, 2) = '0x' AND
+      substr(next_block_number, 3) NOT GLOB '*[^0-9a-f]*' AND
+      (next_block_number = '0x0' OR substr(next_block_number, 3, 1) <> '0')
+    ),
+    updated_at INTEGER NOT NULL CHECK (updated_at > 0),
+    PRIMARY KEY (account_id, chain_id, config_fingerprint),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+
+  CREATE TABLE incoming_erc20_activity (
+    activity_id TEXT PRIMARY KEY NOT NULL CHECK (
+      length(activity_id) >= 72 AND length(activity_id) <= 144 AND substr(activity_id, 1, 6) = 'inc20:' AND
+      substr(activity_id, 7, 64) NOT GLOB '*[^0-9a-f]*' AND
+      substr(activity_id, 71, 1) = ':' AND
+      substr(activity_id, 72) NOT GLOB '*[^0-9]*'
+    ),
+    account_id TEXT NOT NULL,
+    account_address TEXT NOT NULL CHECK (length(account_address) = 42),
+    chain_id TEXT NOT NULL,
+    config_fingerprint TEXT NOT NULL CHECK (
+      length(config_fingerprint) = 66 AND substr(config_fingerprint, 1, 2) = '0x' AND
+      substr(config_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    contract_address_key TEXT NOT NULL CHECK (
+      length(contract_address_key) = 42 AND substr(contract_address_key, 1, 2) = '0x' AND
+      substr(contract_address_key, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    contract_address TEXT NOT NULL CHECK (length(contract_address) = 42),
+    amount_base_units TEXT NOT NULL CHECK (
+      length(amount_base_units) >= 1 AND length(amount_base_units) <= 78 AND
+      amount_base_units NOT GLOB '*[^0-9]*' AND
+      (amount_base_units = '0' OR substr(amount_base_units, 1, 1) <> '0')
+    ),
+    transaction_hash TEXT NOT NULL CHECK (
+      length(transaction_hash) = 66 AND substr(transaction_hash, 1, 2) = '0x' AND
+      substr(transaction_hash, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    log_index TEXT NOT NULL CHECK (
+      length(log_index) >= 3 AND length(log_index) <= 66 AND
+      substr(log_index, 1, 2) = '0x' AND substr(log_index, 3) NOT GLOB '*[^0-9a-f]*' AND
+      (log_index = '0x0' OR substr(log_index, 3, 1) <> '0')
+    ),
+    block_number TEXT NOT NULL CHECK (
+      length(block_number) >= 3 AND length(block_number) <= 66 AND
+      substr(block_number, 1, 2) = '0x' AND substr(block_number, 3) NOT GLOB '*[^0-9a-f]*' AND
+      (block_number = '0x0' OR substr(block_number, 3, 1) <> '0')
+    ),
+    block_hash TEXT NOT NULL CHECK (
+      length(block_hash) = 66 AND substr(block_hash, 1, 2) = '0x' AND
+      substr(block_hash, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    observed_at INTEGER NOT NULL CHECK (observed_at > 0),
+    UNIQUE(account_id, chain_id, transaction_hash, log_index),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+  CREATE INDEX incoming_erc20_activity_timeline
+    ON incoming_erc20_activity(observed_at DESC, activity_id ASC);
 `;
 
 const CREATE_CUSTOM_ERC20_DEFINITION_SCHEMA = `
@@ -2194,6 +2361,276 @@ async function validateEarnWorkflowOperationPersistence(
   if ((foreignKeyProblems?.count ?? 1) !== 0) {
     throw new Error("Earn workflow persistence foreign-key integrity failed");
   }
+}
+
+function earnLockedExitHandoffTableSchema(): string {
+  const start = CREATE_EARN_LOCKED_EXIT_HANDOFF_SCHEMA.indexOf(
+    "CREATE TABLE earn_locked_exit_handoffs",
+  );
+  const end = CREATE_EARN_LOCKED_EXIT_HANDOFF_SCHEMA.indexOf(";", start);
+  if (start < 0 || end < 0)
+    throw new Error("Earn locked-exit schema definition is corrupt");
+  return CREATE_EARN_LOCKED_EXIT_HANDOFF_SCHEMA.slice(start, end + 1);
+}
+
+/** Receipt correlation is durable proof, never a persisted quote or intent. */
+async function validateEarnLockedExitHandoffPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const columns = await database.getAllAsync<{ readonly name: string }>(
+    "SELECT name FROM pragma_table_info('earn_locked_exit_handoffs') ORDER BY cid ASC",
+  );
+  const expected = [
+    "parent_workflow_id",
+    "parent_operation_id",
+    "account_id",
+    "account_address",
+    "vault_id",
+    "receipt_transaction_hash",
+    "receipt_block_number",
+    "receipt_block_hash",
+    "child_workflow_id",
+    "created_at",
+    "updated_at",
+  ];
+  if (
+    columns.length !== expected.length ||
+    columns.some((column, index) => column.name !== expected[index])
+  ) {
+    throw new Error("Earn locked-exit handoff schema is missing or corrupt");
+  }
+  if (
+    (await tableSql(database, "earn_locked_exit_handoffs")) !==
+    normalizeOwnedTableSql(earnLockedExitHandoffTableSchema())
+  ) {
+    throw new Error(
+      "Earn locked-exit handoff constraints are missing or corrupt",
+    );
+  }
+  const foreignKeyProblems = await database.getFirstAsync<{
+    readonly count: number;
+  }>("SELECT count(*) AS count FROM pragma_foreign_key_check");
+  if ((foreignKeyProblems?.count ?? 1) !== 0) {
+    throw new Error("Earn locked-exit handoff foreign-key integrity failed");
+  }
+}
+
+/** Older claimed schemas may carry only an empty interrupted-development table. */
+async function removeEmptyFutureEarnLockedExitHandoffArtifacts(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const table = await database.getFirstAsync<{ readonly name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'earn_locked_exit_handoffs'",
+  );
+  if (!table) return;
+  const count = await database.getFirstAsync<{ readonly count: number }>(
+    "SELECT count(*) AS count FROM earn_locked_exit_handoffs",
+  );
+  if ((count?.count ?? -1) !== 0) {
+    throw new Error(
+      "Pre-v24 public database contains locked-exit handoff state",
+    );
+  }
+  await database.execAsync("DROP TABLE earn_locked_exit_handoffs;");
+}
+
+function activityDiscoveryObjectSql(
+  name: string,
+  type: "table" | "index",
+): string {
+  const marker = `${type === "table" ? "CREATE TABLE" : "CREATE INDEX"} ${name}${
+    type === "table" ? " (" : "\n"
+  }`;
+  const start = CREATE_ACTIVITY_DISCOVERY_SCHEMA.indexOf(marker);
+  const end = CREATE_ACTIVITY_DISCOVERY_SCHEMA.indexOf(";", start);
+  if (start < 0 || end < 0)
+    throw new Error("Activity discovery schema definition is corrupt");
+  return CREATE_ACTIVITY_DISCOVERY_SCHEMA.slice(start, end + 1);
+}
+
+/** Validate owned Activity projections exactly; they are public local metadata. */
+async function validateActivityDiscoveryPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const expected = new Map<string, readonly string[]>([
+    [
+      "wallet_connect_request_events",
+      [
+        "event_id",
+        "account_id",
+        "account_address",
+        "chain_id",
+        "method_class",
+        "outcome",
+        "occurred_at",
+      ],
+    ],
+    [
+      "incoming_erc20_activity_cursors",
+      [
+        "account_id",
+        "account_address",
+        "chain_id",
+        "config_fingerprint",
+        "next_block_number",
+        "updated_at",
+      ],
+    ],
+    [
+      "incoming_erc20_activity",
+      [
+        "activity_id",
+        "account_id",
+        "account_address",
+        "chain_id",
+        "config_fingerprint",
+        "contract_address_key",
+        "contract_address",
+        "amount_base_units",
+        "transaction_hash",
+        "log_index",
+        "block_number",
+        "block_hash",
+        "observed_at",
+      ],
+    ],
+  ]);
+  for (const [name, columns] of expected) {
+    const actual = await database.getAllAsync<{ readonly name: string }>(
+      `SELECT name FROM pragma_table_info('${name}') ORDER BY cid ASC`,
+    );
+    const actualSql = await tableSql(database, name);
+    const expectedSql = normalizeOwnedTableSql(
+      activityDiscoveryObjectSql(name, "table"),
+    );
+    if (
+      actual.length !== columns.length ||
+      actual.some((column, index) => column.name !== columns[index]) ||
+      actualSql !== expectedSql
+    ) {
+      throw new Error(
+        "Activity discovery persistence schema is missing or corrupt",
+      );
+    }
+    const trigger = await database.getFirstAsync<{ readonly name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = $name LIMIT 1",
+      { $name: name },
+    );
+    if (trigger)
+      throw new Error(
+        "Activity discovery persistence triggers are not permitted",
+      );
+  }
+  for (const name of [
+    "wallet_connect_request_events_timeline",
+    "incoming_erc20_activity_timeline",
+  ]) {
+    const index = await database.getFirstAsync<{ readonly sql: string | null }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = $name",
+      { $name: name },
+    );
+    if (
+      !index?.sql ||
+      normalizeOwnedTableSql(index.sql) !==
+        normalizeOwnedTableSql(activityDiscoveryObjectSql(name, "index"))
+    ) {
+      throw new Error(
+        "Activity discovery persistence index is missing or corrupt",
+      );
+    }
+  }
+  for (const name of [
+    "wallet_connect_request_events",
+    "incoming_erc20_activity_cursors",
+    "incoming_erc20_activity",
+  ]) {
+    const keys = await database.getAllAsync<{
+      readonly table: string;
+      readonly from: string;
+      readonly to: string;
+      readonly on_delete: string;
+    }>(
+      `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+       FROM pragma_foreign_key_list('${name}') ORDER BY "from" ASC`,
+    );
+    if (
+      keys.length !== 2 ||
+      !keys.some(
+        (key) =>
+          key.table === "accounts" &&
+          key.from === "account_id" &&
+          key.to === "id" &&
+          key.on_delete === "CASCADE",
+      ) ||
+      !keys.some(
+        (key) =>
+          key.table === "chains" &&
+          key.from === "chain_id" &&
+          key.to === "id" &&
+          key.on_delete === "CASCADE",
+      )
+    ) {
+      throw new Error(
+        "Activity discovery persistence foreign keys are corrupt",
+      );
+    }
+  }
+  const foreignKeyProblems = await database.getFirstAsync<{
+    readonly count: number;
+  }>("SELECT count(*) AS count FROM pragma_foreign_key_check");
+  if ((foreignKeyProblems?.count ?? 1) !== 0) {
+    throw new Error(
+      "Activity discovery persistence foreign-key integrity failed",
+    );
+  }
+}
+
+/** Historical versions may contain only empty unfinished v25 tables. */
+async function removeEmptyFutureActivityDiscoveryArtifacts(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const names = [
+    "wallet_connect_request_events",
+    "wallet_connect_request_events_timeline",
+    "incoming_erc20_activity_cursors",
+    "incoming_erc20_activity",
+    "incoming_erc20_activity_timeline",
+  ];
+  const objects = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+  }>(
+    `SELECT name, type FROM sqlite_master WHERE name IN (
+      'wallet_connect_request_events', 'wallet_connect_request_events_timeline',
+      'incoming_erc20_activity_cursors', 'incoming_erc20_activity',
+      'incoming_erc20_activity_timeline'
+    )`,
+  );
+  if (objects.length === 0) return;
+  for (const table of [
+    "wallet_connect_request_events",
+    "incoming_erc20_activity_cursors",
+    "incoming_erc20_activity",
+  ]) {
+    const existing = objects.some((object) => object.name === table);
+    if (!existing) continue;
+    const row = await database.getFirstAsync<{ readonly count: number }>(
+      `SELECT count(*) AS count FROM ${table}`,
+    );
+    if ((row?.count ?? -1) !== 0) {
+      throw new Error(
+        "Pre-v25 public database contains Activity discovery state",
+      );
+    }
+  }
+  // Drop only known objects after confirming tables hold no state. SQL names are
+  // literals, not input, and owned indexes disappear with their table as well.
+  await database.execAsync(
+    `DROP TABLE IF EXISTS wallet_connect_request_events;
+     DROP TABLE IF EXISTS incoming_erc20_activity_cursors;
+     DROP TABLE IF EXISTS incoming_erc20_activity;`,
+  );
+  void names;
 }
 
 /**

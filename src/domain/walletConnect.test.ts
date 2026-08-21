@@ -91,6 +91,8 @@ describe("WalletConnect request admission", () => {
       "wallet_showCallsStatus",
       "wallet_getCapabilities",
       "eth_sendTransaction",
+      "wallet_switchEthereumChain",
+      "wallet_addEthereumChain",
       "eth_sign",
     ]) {
       assert.equal(advertised.includes(method as never), false, method);
@@ -106,6 +108,10 @@ describe("WalletConnect request admission", () => {
       "eth_accounts",
       "eth_requestAccounts",
     ]);
+    assert.deepEqual(
+      supportedSessionMethods(signer, false, false, false, false, true),
+      ["eth_accounts", "eth_requestAccounts", "wallet_switchEthereumChain"],
+    );
   });
 
   test("derives approved chains from CAIP-10 accounts", () => {

@@ -82,6 +82,11 @@ import { useBalancePrivacyPresentation } from "../../src/components/assets/useBa
 import { WalletConnectQrScanner } from "../../src/components/walletConnect";
 import { presentWalletConnectSessionPermissions } from "../../src/components/walletConnect/sessionPresentation";
 import {
+  grantedWalletConnectValues,
+  presentWalletConnectMethods,
+  ungrantedWalletConnectValues,
+} from "../../src/components/walletConnect/proposalPresentation";
+import {
   wrenColors,
   wrenFonts,
   wrenRadii,
@@ -97,6 +102,7 @@ type HomeSheet =
   | "connections"
   | "network"
   | "receive"
+  | "chain-switch"
   | "wallet-call-status"
   | "walletconnect"
   | null;
@@ -358,21 +364,53 @@ export default function HomeScreen() {
         .map((chain) => chain.id) ?? ["eip155:1"],
     [chainSnapshot],
   );
+  const vaultReady = vault.phase === "ready";
+  const qualificationBuild =
+    vaultReady && vault.status.qualificationBuild === true;
+  const canSignPersonalMessage =
+    vaultReady && vault.status.canSignPersonalMessage === true;
+  const canSignEip712V4 = vaultReady && vault.status.canSignEip712V4 === true;
+  const canSignNativeTransfer =
+    vaultReady && vault.status.canSignNativeTransfer === true;
+  const canSignContractCall =
+    vaultReady && vault.status.canSignContractCall === true;
+  const canExecuteWalletCalls =
+    vaultReady && vault.status.canExecuteWalletCalls === true;
+  const walletConnectQualification = useMemo(
+    () =>
+      vaultReady
+        ? {
+            database,
+            qualificationBuild,
+            canSignPersonalMessage,
+            canSignEip712V4,
+            canSignNativeTransfer,
+            canSignContractCall,
+            canExecuteWalletCalls,
+            canManageWalletChains:
+              qualificationBuild &&
+              (canSignNativeTransfer || canSignContractCall),
+          }
+        : undefined,
+    [
+      canExecuteWalletCalls,
+      canSignContractCall,
+      canSignEip712V4,
+      canSignNativeTransfer,
+      canSignPersonalMessage,
+      database,
+      qualificationBuild,
+      vaultReady,
+    ],
+  );
   const walletConnect = useWalletConnect(
     activeAccount,
-    vault.phase === "ready" && vault.status.canSign,
     accountRegistry.phase === "ready" && chainStateReady,
     supportedChains,
-    vault.phase === "ready"
-      ? {
-          database,
-          canExecuteWalletCalls:
-            vault.status.qualificationBuild === true &&
-            vault.status.canExecuteWalletCalls === true,
-        }
-      : undefined,
+    walletConnectQualification,
   );
   const walletCallStatus = walletConnect.state.walletCallStatus;
+  const chainSwitchRequest = walletConnect.state.chainSwitch;
   useFocusEffect(
     useCallback(() => {
       setRouteFocused(true);
@@ -387,6 +425,15 @@ export default function HomeScreen() {
       return () => setRouteFocused(false);
     }, [sheet, walletCallStatus]),
   );
+  useEffect(() => {
+    if (chainSwitchRequest) {
+      const frame = requestAnimationFrame(() => setActiveSheet("chain-switch"));
+      return () => cancelAnimationFrame(frame);
+    }
+    if (activeSheet !== "chain-switch") return undefined;
+    const frame = requestAnimationFrame(() => setActiveSheet(null));
+    return () => cancelAnimationFrame(frame);
+  }, [activeSheet, chainSwitchRequest]);
   useEffect(() => {
     let nextSheet: HomeSheet | undefined;
     if (walletCallStatus && !routeFocused) {
@@ -651,17 +698,46 @@ export default function HomeScreen() {
     activeAccount?.type !== "watch" &&
     Boolean(activeAccount) &&
     vault.phase === "ready" &&
-    vault.status.canSign;
-  const walletConnectGrantedMethods = activeAccount
+    vault.status.canSignNativeTransfer === true;
+  const walletConnectSupportedMethods = activeAccount
     ? supportedSessionMethods(
         activeAccount,
-        vault.phase === "ready" && vault.status.canSign,
-        false,
+        vault.phase === "ready" && vault.status.canSignPersonalMessage === true,
+        vault.phase === "ready" && vault.status.canSignEip712V4 === true,
         vault.phase === "ready" &&
           vault.status.qualificationBuild === true &&
           vault.status.canExecuteWalletCalls === true,
+        vault.phase === "ready" &&
+          vault.status.qualificationBuild === true &&
+          (vault.status.canSignNativeTransfer === true ||
+            vault.status.canSignContractCall === true),
+        false,
       )
     : [];
+  const walletConnectGrantedMethods = proposal
+    ? grantedWalletConnectValues(
+        proposal.requestedMethods,
+        walletConnectSupportedMethods,
+      )
+    : [];
+  const walletConnectNotGrantedMethods = proposal
+    ? ungrantedWalletConnectValues(
+        proposal.requestedMethods,
+        walletConnectSupportedMethods,
+      )
+    : [];
+  const walletConnectNotGrantedChains = proposal
+    ? ungrantedWalletConnectValues(proposal.requestedChains, supportedChains)
+    : [];
+  const presentProposalChains = (chains: readonly string[]) =>
+    chains
+      .map((chainId) => {
+        const chain = chainSnapshot?.chains.find(
+          (candidate) => candidate.id === chainId,
+        );
+        return chain ? networkPresentationName(chain.id, chain.name) : chainId;
+      })
+      .join(", ") || "None";
   const pendingBackupVaultIds =
     vault.phase === "ready" ? vault.pendingBackupVaultIds : [];
   const recoverableVaultIds =
@@ -1039,6 +1115,9 @@ export default function HomeScreen() {
       return;
     if (activeSheet === "wallet-call-status") {
       walletConnect.dismissWalletCallStatus();
+    }
+    if (activeSheet === "chain-switch") {
+      walletConnect.resolveChainSwitch(false);
     }
     sheetFlight.release();
     setPairingUri("");
@@ -1569,7 +1648,11 @@ export default function HomeScreen() {
               ? {
                   announcement: `${walletCallStatusCopy(walletCallStatus?.status ?? 0).title}. ${walletCallStatusMessage}`,
                 }
-              : {})}
+              : activeSheet === "chain-switch" && chainSwitchRequest
+                ? {
+                    announcement: `Network change request from ${chainSwitchRequest.requester.label}. Review before changing Wren everywhere.`,
+                  }
+                : {})}
             dismissDisabled={
               walletConnect.busy &&
               (activeSheet === "connections" || activeSheet === "walletconnect")
@@ -1590,11 +1673,13 @@ export default function HomeScreen() {
                     ? "Choose network"
                     : activeSheet === "wallet-call-status"
                       ? "Request status"
-                      : proposal && activeSheet === "connections"
-                        ? "Connection request"
-                        : activeSheet === "connections"
-                          ? "Connected apps"
-                          : "WalletConnect"
+                      : activeSheet === "chain-switch"
+                        ? "Switch network"
+                        : proposal && activeSheet === "connections"
+                          ? "Connection request"
+                          : activeSheet === "connections"
+                            ? "Connected apps"
+                            : "WalletConnect"
             }
             visible={activeSheet !== null}
           >
@@ -1604,6 +1689,31 @@ export default function HomeScreen() {
                 message={walletCallStatusMessage ?? "Status is unavailable."}
                 title={walletCallStatusCopy(walletCallStatus.status).title}
               />
+            ) : activeSheet === "chain-switch" && chainSwitchRequest ? (
+              <View>
+                <Text style={styles.sheetBody}>
+                  {chainSwitchRequest.requester.label} wants to use{" "}
+                  {chainSwitchRequest.chainName} ({chainSwitchRequest.chainId}).
+                  This changes Wren&apos;s active network everywhere.
+                </Text>
+                <View style={styles.sheetActions}>
+                  <WrenButton
+                    label="Cancel"
+                    onPress={() => {
+                      walletConnect.resolveChainSwitch(false);
+                      setActiveSheet(null);
+                    }}
+                    variant="secondary"
+                  />
+                  <WrenButton
+                    label="Switch network"
+                    onPress={() => {
+                      walletConnect.resolveChainSwitch(true);
+                      setActiveSheet(null);
+                    }}
+                  />
+                </View>
+              </View>
             ) : activeSheet === "accounts" ? (
               <>
                 {!accountRegistryReady ? (
@@ -1889,17 +1999,35 @@ export default function HomeScreen() {
                   <View style={styles.proposalFacts}>
                     <Text style={styles.factLabel}>Requested networks</Text>
                     <Text style={styles.factValue}>
-                      {proposal.requestedChains.join(", ") || "None"}
+                      {presentProposalChains(proposal.requestedChains)}
                     </Text>
                     <Text style={styles.factLabel}>Requested methods</Text>
                     <Text style={styles.factValue}>
-                      {proposal.requestedMethods.join(", ") || "None"}
+                      {presentWalletConnectMethods(proposal.requestedMethods)}
                     </Text>
                     <Text style={styles.factLabel}>Wren will grant</Text>
                     <Text style={styles.factValue}>
-                      {walletConnectGrantedMethods.join(", ") || "None"}
+                      {presentWalletConnectMethods(walletConnectGrantedMethods)}
                     </Text>
-                    <Text style={styles.factLabel}>WalletConnect Verify</Text>
+                    {walletConnectNotGrantedChains.length > 0 ||
+                    walletConnectNotGrantedMethods.length > 0 ? (
+                      <>
+                        <Text style={styles.factLabel}>Not granted</Text>
+                        <Text style={[styles.factValue, styles.warning]}>
+                          {[
+                            ...walletConnectNotGrantedChains,
+                            ...walletConnectNotGrantedMethods,
+                          ]
+                            .map((value) =>
+                              value.startsWith("eip155:")
+                                ? presentProposalChains([value])
+                                : presentWalletConnectMethods([value]),
+                            )
+                            .join(", ")}
+                        </Text>
+                      </>
+                    ) : null}
+                    <Text style={styles.factLabel}>Domain check</Text>
                     <Text
                       style={[
                         styles.factValue,
@@ -1907,14 +2035,10 @@ export default function HomeScreen() {
                       ]}
                     >
                       {proposal.verification === "VALID"
-                        ? "Domain matched"
+                        ? "Domain checked"
                         : proposal.verification === "INVALID"
-                          ? "Invalid"
-                          : "Unknown"}
-                    </Text>
-                    <Text style={styles.factLabel}>Origin</Text>
-                    <Text selectable style={styles.factValue}>
-                      {proposal.url || "Not provided"}
+                          ? "Could not verify"
+                          : "Could not verify"}
                     </Text>
                     <Text style={styles.factLabel}>Expires</Text>
                     <Text style={styles.factValue}>
@@ -1966,7 +2090,7 @@ export default function HomeScreen() {
                       ]}
                     >
                       <Text style={styles.secondaryButtonText}>
-                        {walletConnect.busy ? "Working…" : "Reject"}
+                        {walletConnect.busy ? "Rejecting…" : "Reject"}
                       </Text>
                     </Pressable>
                     <Pressable
@@ -1985,7 +2109,7 @@ export default function HomeScreen() {
                       ]}
                     >
                       <Text style={styles.primaryButtonText}>
-                        {walletConnect.busy ? "Working…" : "Connect"}
+                        {walletConnect.busy ? "Connecting…" : "Connect"}
                       </Text>
                     </Pressable>
                   </View>

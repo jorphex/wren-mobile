@@ -215,7 +215,59 @@ function dropV23LocalQolFixture(database: DatabaseSync): void {
   `);
 }
 
+function dropV24EarnLockedExitHandoffFixture(database: DatabaseSync): void {
+  database.exec("DROP TABLE earn_locked_exit_handoffs;");
+}
+
+function dropV25ActivityDiscoveryFixture(database: DatabaseSync): void {
+  database.exec(`DROP TABLE incoming_erc20_activity;
+    DROP TABLE incoming_erc20_activity_cursors;
+    DROP TABLE wallet_connect_request_events;`);
+}
+
 describe("public database migrations", () => {
+  test("upgrades v24 with empty privacy-bounded Activity projection tables", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    dropV25ActivityDiscoveryFixture(database);
+    database.exec("PRAGMA user_version = 24;");
+    await migratePublicDatabase(adapter);
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM wallet_connect_request_events")
+        .get()?.count,
+      0,
+    );
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM incoming_erc20_activity")
+        .get()?.count,
+      0,
+    );
+    database.close();
+  });
+
+  test("upgrades v23 with a strict empty receipt-only locked-exit handoff", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    dropV24EarnLockedExitHandoffFixture(database);
+    database.exec("PRAGMA user_version = 23;");
+    await migratePublicDatabase(adapter);
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM earn_locked_exit_handoffs")
+        .get()?.count,
+      0,
+    );
+    assert.equal(
+      database.prepare("PRAGMA user_version").get()?.user_version,
+      PUBLIC_DATABASE_SCHEMA_VERSION,
+    );
+    database.close();
+  });
+
   test("upgrades every profile-aware v9 through v13 fixture to v19", async () => {
     for (const version of [9, 10, 11, 12, 13]) {
       const database = new DatabaseSync(":memory:");

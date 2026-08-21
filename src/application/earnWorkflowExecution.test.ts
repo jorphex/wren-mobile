@@ -40,7 +40,7 @@ test("Earn production gate rejects before parsing or touching any dependency", a
   assert.equal(accesses, 0);
 });
 
-test("no product route imports the admitted Earn qualification seam", () => {
+test("only the reviewed qualification runtime reaches the admitted Earn seam", () => {
   const root = new URL("..", import.meta.url).pathname;
   const files = readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && /\.(?:ts|tsx)$/u.test(entry.name))
@@ -52,6 +52,7 @@ test("no product route imports the admitted Earn qualification seam", () => {
   assert.deepEqual(consumers.map((file) => file.replace(root, "")).sort(), [
     "application/earnWorkflowExecution.ts",
     "application/earnWorkflowExecutionCoordinator.ts",
+    "application/earnWorkflowRuntime.native.ts",
   ]);
 });
 

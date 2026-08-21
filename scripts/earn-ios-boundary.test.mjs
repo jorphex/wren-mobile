@@ -19,7 +19,15 @@ describe("iOS dormant Earn signing boundary", () => {
   it("keeps the independent literal-false gate before outer parsing", () => {
     assert.match(
       module,
-      /private static let earnWorkflowSigningFlowsEnabled = false/,
+      /private static let distributionEarnWorkflowSigningFlowsEnabled = false/,
+    );
+    assert.match(
+      module,
+      /private static let qualificationEarnWorkflowSigningFlowsEnabled = false/,
+    );
+    assert.match(
+      module,
+      /private static let earnWorkflowSigningFlowsEnabled =\s*distributionEarnWorkflowSigningFlowsEnabled \|\| qualificationEarnWorkflowSigningFlowsEnabled/,
     );
     const entry = module.indexOf('AsyncFunction("earnWorkflow")');
     const gate = module.indexOf(
