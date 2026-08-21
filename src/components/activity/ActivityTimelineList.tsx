@@ -59,7 +59,7 @@ const STATUS_COPY: Readonly<
   },
   "monitoring-stopped": {
     label: "Monitoring stopped",
-    detail: "Wren stopped checking after 30 days.",
+    detail: "Wren stopped monitoring after 30 days.",
   },
 });
 
@@ -98,7 +98,11 @@ function networkLabel(chainId: string): string {
   return `Network ${chainId.slice("eip155:".length)}`;
 }
 
-function valueLabel(entry: ActivityTimelineEntry): string {
+function valueLabel(
+  entry: ActivityTimelineEntry,
+  valuesHidden: boolean,
+): string {
+  if (valuesHidden) return "Amount hidden";
   if (entry.kind === "erc20-transfer") {
     return `${entry.token.amountBaseUnits.toString()} base units`;
   }
@@ -138,23 +142,31 @@ function timeLabel(milliseconds: number): string {
 }
 
 export function ActivityTimelineRow({
+  archived = false,
   entry,
+  onArchive,
   onOpen,
   onCheckStatus,
   onRetryIdenticalBytes,
+  onRestore,
   onSubmitSigned,
   checkedAfterReconciliation = false,
   recoveryAction,
   recoveryDisabled = false,
+  valuesHidden = true,
 }: {
+  readonly archived?: boolean;
   readonly entry: ActivityTimelineEntry;
+  readonly onArchive?: (entry: ActivityTimelineEntry) => void;
   readonly onOpen: (operationId: string) => void;
   readonly onCheckStatus?: (operationId: string) => void;
   readonly onRetryIdenticalBytes?: (operationId: string) => void;
+  readonly onRestore?: (operationId: string) => void;
   readonly onSubmitSigned?: (operationId: string) => void;
   readonly checkedAfterReconciliation?: boolean;
   readonly recoveryAction?: "check" | "retry" | "submit";
   readonly recoveryDisabled?: boolean;
+  readonly valuesHidden?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= wrenTextScale.extraLarge;
@@ -164,7 +176,7 @@ export function ActivityTimelineRow({
   const unrefreshed = entry.freshness === "durable-only";
   const detail =
     entry.status === "monitoring-stopped" && entry.networkSubmission === "none"
-      ? "Wren stopped checking after 30 days. No network submission is recorded."
+      ? "Wren stopped monitoring after 30 days. No network submission is recorded."
       : unrefreshed && entry.status === "uncertain"
         ? "Submission outcome is uncertain. Wren has not refreshed network evidence."
         : unrefreshed && entry.status === "submitted"
@@ -193,12 +205,19 @@ export function ActivityTimelineRow({
     onCheckStatus !== undefined &&
     onRetryIdenticalBytes !== undefined;
   const showRecovery = showSignedAction || showUncertainActions;
+  const canArchive =
+    entry.kind !== "earn-workflow-step" &&
+    (entry.status === "interrupted" ||
+      entry.status === "confirmed" ||
+      entry.status === "failed" ||
+      (entry.status === "monitoring-stopped" &&
+        entry.networkSubmission === "recorded"));
 
   return (
     <View style={[styles.row, showDetail && styles.rowWithDetail]}>
       <Pressable
         accessibilityHint="Opens transaction details"
-        accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry)} to ${compact(recipient(entry))}. ${networkLabel(entry.chainId)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`}
+        accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry, valuesHidden)} to ${compact(recipient(entry))}. ${networkLabel(entry.chainId)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`}
         accessibilityRole="button"
         accessibilityState={{ disabled: recoveryDisabled }}
         disabled={recoveryDisabled}
@@ -222,7 +241,9 @@ export function ActivityTimelineRow({
                 ]}
               >
                 <Text style={styles.title}>{identity}</Text>
-                <Text style={styles.amount}>{valueLabel(entry)}</Text>
+                <Text style={styles.amount}>
+                  {valueLabel(entry, valuesHidden)}
+                </Text>
               </View>
               <Text style={styles.context}>
                 {networkLabel(entry.chainId)} · to {compact(recipient(entry))}
@@ -304,6 +325,23 @@ export function ActivityTimelineRow({
           ) : null}
         </View>
       ) : null}
+      {archived && onRestore ? (
+        <View style={styles.archiveAction}>
+          <WrenButton
+            label="Restore to Activity"
+            onPress={() => onRestore(entry.operationId)}
+            variant="secondary"
+          />
+        </View>
+      ) : canArchive && onArchive ? (
+        <View style={styles.archiveAction}>
+          <WrenButton
+            label="Archive"
+            onPress={() => onArchive(entry)}
+            variant="secondary"
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -353,6 +391,7 @@ const styles = StyleSheet.create({
     padding: wrenSpace[3],
   },
   recoveryLarge: { marginLeft: 0 },
+  archiveAction: { paddingTop: wrenSpace[2] },
   recoveryTitle: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,

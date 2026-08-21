@@ -64,7 +64,10 @@ import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPr
 import type { Eip155ChainId, EvmChainConfig } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 import type { WalletConnectSessionView } from "../../src/adapters/walletConnect/client";
-import { createReceivePaymentUri } from "../../src/domain/receiveEip681";
+import {
+  createReceivePaymentUri,
+  parseNativeReceiveAmount,
+} from "../../src/domain/receiveEip681";
 import { supportedSessionMethods } from "../../src/domain/walletConnect";
 import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
@@ -99,6 +102,10 @@ type HomeSheet =
   | null;
 type BalanceDisplayUnit = "fiat" | "native";
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
+type ReceiveAmountState = Readonly<{
+  amount: bigint | undefined;
+  error?: string;
+}>;
 
 const emptyAccountsImage =
   require("../../assets/ui/empty-accounts-v2.png") as number;
@@ -264,6 +271,7 @@ export default function HomeScreen() {
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<"address" | undefined>();
+  const [receiveAmount, setReceiveAmount] = useState("");
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
   const [walletRefreshing, setWalletRefreshing] = useState(false);
@@ -948,17 +956,32 @@ export default function HomeScreen() {
     walletCallStatusMessage = `${walletCallStatusCopy(walletCallStatus.status).message} On ${networkName}.${receiptCopy}`;
   }
   const addressCopied = copyFeedback === "address";
+  const receiveAmountState = useMemo<ReceiveAmountState>(() => {
+    const decimals = chainSnapshot?.selected.nativeCurrency.decimals;
+    if (decimals === undefined) return Object.freeze({ amount: undefined });
+    try {
+      return Object.freeze({
+        amount: parseNativeReceiveAmount(receiveAmount, decimals),
+      });
+    } catch {
+      return Object.freeze({
+        amount: undefined,
+        error: "Enter a valid native amount or leave it blank.",
+      });
+    }
+  }, [chainSnapshot?.selected.nativeCurrency.decimals, receiveAmount]);
   const receivePaymentUri = useMemo(() => {
     if (!displayAccount || !chainSnapshot) return undefined;
     try {
       return createReceivePaymentUri(
         displayAccount.address,
         chainSnapshot.selected.id,
+        receiveAmountState.amount,
       );
     } catch {
       return undefined;
     }
-  }, [chainSnapshot, displayAccount]);
+  }, [chainSnapshot, displayAccount, receiveAmountState.amount]);
   const setCopiedFeedback = () => {
     setCopyFeedback("address");
     if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
@@ -1019,6 +1042,7 @@ export default function HomeScreen() {
     }
     sheetFlight.release();
     setPairingUri("");
+    setReceiveAmount("");
     setPairingMode("scanner");
     setActiveSheet(null);
     if (sheet === "accounts" && (origin === "assets" || origin === "earn")) {
@@ -1796,6 +1820,41 @@ export default function HomeScreen() {
                   style={styles.copyStatus}
                 >
                   {addressCopied ? "Address copied" : "Tap the address to copy"}
+                </Text>
+                <Text style={styles.inputLabel}>
+                  Amount (
+                  {chainSnapshot?.selected.nativeCurrency.symbol ?? "native"},
+                  optional)
+                </Text>
+                <TextInput
+                  accessibilityHint="This amount is included in the payment request. The sender can change or remove it."
+                  accessibilityLabel={`Amount in ${chainSnapshot?.selected.nativeCurrency.symbol ?? "native currency"}, optional`}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="decimal-pad"
+                  onChangeText={setReceiveAmount}
+                  placeholder="0.00"
+                  placeholderTextColor={wrenColors.textDisabled}
+                  style={styles.input}
+                  value={receiveAmount}
+                />
+                {receiveAmountState.error ? (
+                  <Text
+                    accessibilityLiveRegion="assertive"
+                    style={styles.error}
+                  >
+                    {receiveAmountState.error}
+                  </Text>
+                ) : (
+                  <Text style={styles.receiveNote}>
+                    The sender can change or remove this optional amount.
+                  </Text>
+                )}
+                <Text style={styles.receiveNote}>
+                  Only send{" "}
+                  {chainSnapshot?.selected.nativeCurrency.symbol ??
+                    "the native currency"}{" "}
+                  on {selectedNetworkName} to this address.
                 </Text>
                 {!receivePaymentUri ? (
                   <Text accessibilityRole="alert" style={styles.error}>
@@ -3089,6 +3148,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: wrenSpace[2],
     textAlign: "center",
+  },
+  receiveNote: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+    marginTop: wrenSpace[2],
   },
   activeTag: {
     color: wrenColors.moss,

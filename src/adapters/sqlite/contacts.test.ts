@@ -9,6 +9,7 @@ import {
   deleteContact,
   insertContact,
   listContacts,
+  mergeImportedContacts,
   updateContactMetadata,
 } from "./contacts";
 import { migratePublicDatabase } from "./migrations";
@@ -343,6 +344,33 @@ describe("SQLite contact repository", () => {
       /capacity/i,
     );
     assert.equal((await listContacts(adapter)).length, MAX_CONTACTS);
+    database.close();
+  });
+
+  test("merges a confirmed import atomically while skipping existing duplicates", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const alice = contact(1, "Alice");
+    const bob = contact(2, "Bob", { updatedAt: 2_000 });
+    await insertContact(adapter, alice);
+
+    const result = await mergeImportedContacts(adapter, [alice, bob]);
+    assert.deepEqual(result, { inserted: [bob], skippedDuplicateCount: 1 });
+    assert.deepEqual(await listContacts(adapter), [alice, bob]);
+
+    await assert.rejects(
+      () =>
+        mergeImportedContacts(adapter, [
+          contact(3, "Carol"),
+          contact(4, "Carol"),
+        ]),
+      /invalid/u,
+    );
+    assert.deepEqual(
+      (await listContacts(adapter)).map((entry) => entry.label),
+      ["Alice", "Bob"],
+    );
     database.close();
   });
 });

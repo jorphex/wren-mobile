@@ -12,10 +12,12 @@ import {
 import { useActivityDetail } from "../../src/application/useActivityDetail";
 import { useEip7702Clearance } from "../../src/application/useEip7702Clearance";
 import { ActivityDetailScreen } from "../../src/components/activity/ActivityDetailScreen";
+import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useSingleAction } from "../../src/components/useSingleAction";
 
 type CopyLabel = "From" | "To" | "Transaction hash";
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
+const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 
 export default function ActivityDetailRoute() {
   const database = useSQLiteContext();
@@ -38,6 +40,10 @@ export default function ActivityDetailRoute() {
       : undefined;
   }, [params.operationId]);
   const detail = useActivityDetail(database, operationId ?? "");
+  const privacy = useBalancePrivacyPresentation(
+    database,
+    NO_BALANCE_PRIVACY_SCOPES,
+  );
   const clearance = useEip7702Clearance(
     database,
     detail.detail?.local.kind === "eip7702-revocation"
@@ -137,6 +143,7 @@ export default function ActivityDetailRoute() {
       onRefresh={detail.refresh}
       snapshot={detail}
       titleRef={titleRef}
+      valuesHidden={privacy.accountValuesHidden}
     />
   );
 }

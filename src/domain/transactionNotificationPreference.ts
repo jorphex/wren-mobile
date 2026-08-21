@@ -1,7 +1,12 @@
 export const TRANSACTION_NOTIFICATION_DEFAULT = "off" as const;
 
 export type TransactionNotificationPreference = "off" | "on";
-export type TerminalTransactionNotificationStatus = "confirmed" | "failed";
+/**
+ * These are local monitoring outcomes, not finality or incoming-chain claims.
+ * They never carry an address, amount, chain name, hash, or dapp identity.
+ */
+export type TerminalTransactionNotificationStatus =
+  "confirmed" | "failed" | "reorged" | "long-pending" | "monitoring-stopped";
 
 export interface TransactionNotificationSetting {
   readonly preference: TransactionNotificationPreference;
@@ -18,7 +23,15 @@ export function revalidateTransactionNotificationPreference(
 export function revalidateTerminalTransactionNotificationStatus(
   candidate: unknown,
 ): TerminalTransactionNotificationStatus {
-  if (candidate === "confirmed" || candidate === "failed") return candidate;
+  if (
+    candidate === "confirmed" ||
+    candidate === "failed" ||
+    candidate === "reorged" ||
+    candidate === "long-pending" ||
+    candidate === "monitoring-stopped"
+  ) {
+    return candidate;
+  }
   throw new Error("Invalid terminal transaction notification status");
 }
 

@@ -6,6 +6,7 @@ import type {
 import { revalidateTransactionNotificationSetting } from "../domain/transactionNotificationPreference";
 
 export const MAX_TRANSACTION_NOTIFICATIONS_PER_CYCLE = 24;
+export const LONG_PENDING_TRANSACTION_NOTIFICATION_MS = 24 * 60 * 60 * 1_000;
 export const LOCAL_TRANSACTION_NOTIFICATION_KIND =
   "wren-transaction-terminal-v1" as const;
 
@@ -19,9 +20,14 @@ export interface TerminalTransactionNotificationReservation {
 export interface LocalTransactionNotification {
   readonly operationId: TerminalTransactionNotificationReservation["operationId"];
   readonly terminalStatus: TerminalTransactionNotificationStatus;
-  readonly title: "Transaction confirmed" | "Transaction failed";
+  readonly title:
+    | "Transaction confirmed"
+    | "Transaction failed"
+    | "Transaction status changed"
+    | "Transaction still pending"
+    | "Transaction monitoring stopped";
   readonly body: "Open Activity for details.";
-  readonly route: "/activity";
+  readonly route: `/activity/${string}`;
 }
 
 export interface TransactionNotificationPorts {
@@ -31,6 +37,9 @@ export interface TransactionNotificationPorts {
     reservation: TerminalTransactionNotificationReservation,
   ) => Promise<boolean>;
   readonly post: (notification: LocalTransactionNotification) => Promise<void>;
+  /** Live lifecycle fence supplied by the root monitor. */
+  readonly isBackground?: () => boolean;
+  readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
 }
 
@@ -50,7 +59,7 @@ export function isLocalTransactionNotificationData(
   candidate: unknown,
 ): candidate is Readonly<{
   kind: typeof LOCAL_TRANSACTION_NOTIFICATION_KIND;
-  route: "/activity";
+  route: `/activity/${string}`;
 }> {
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
     return false;
@@ -59,12 +68,14 @@ export function isLocalTransactionNotificationData(
   return (
     Object.keys(value).length === 2 &&
     value.kind === LOCAL_TRANSACTION_NOTIFICATION_KIND &&
-    value.route === "/activity"
+    typeof value.route === "string" &&
+    OPERATION_ROUTE.test(value.route)
   );
 }
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/u;
 const HASH = /^0x[0-9a-f]{64}$/u;
+const OPERATION_ROUTE = /^\/activity\/txop:[0-9a-f]{32}$/u;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 
 function emptyResult(
@@ -80,18 +91,26 @@ function notificationFor(
   return Object.freeze({
     operationId,
     terminalStatus,
-    title:
-      terminalStatus === "confirmed"
-        ? "Transaction confirmed"
-        : "Transaction failed",
+    title: notificationTitle(terminalStatus),
     body: "Open Activity for details.",
-    route: "/activity",
+    route: `/activity/${operationId}`,
   });
+}
+
+function notificationTitle(
+  outcome: TerminalTransactionNotificationStatus,
+): LocalTransactionNotification["title"] {
+  if (outcome === "confirmed") return "Transaction confirmed";
+  if (outcome === "failed") return "Transaction failed";
+  if (outcome === "reorged") return "Transaction status changed";
+  if (outcome === "long-pending") return "Transaction still pending";
+  return "Transaction monitoring stopped";
 }
 
 function candidates(
   snapshot: ActivityTimelineSnapshot,
   enabledAtMs: number,
+  nowMs: number,
 ): readonly Readonly<{
   operationId: TerminalTransactionNotificationReservation["operationId"];
   hash: TerminalTransactionNotificationReservation["hash"];
@@ -106,11 +125,9 @@ function candidates(
   return Object.freeze(
     snapshot.entries
       .flatMap((entry) => {
+        const outcome = notificationOutcome(entry, nowMs);
         if (
-          (entry.status !== "confirmed" && entry.status !== "failed") ||
-          entry.freshness !== "fresh" ||
-          entry.networkSubmission !== "recorded" ||
-          entry.reorged ||
+          outcome === undefined ||
           entry.recordedSubmissionAt === null ||
           entry.recordedSubmissionAt < enabledAtMs ||
           !OPERATION_ID.test(entry.operationId) ||
@@ -123,12 +140,47 @@ function candidates(
           Object.freeze({
             operationId: entry.operationId,
             hash: entry.transactionHash,
-            terminalStatus: entry.status,
+            terminalStatus: outcome,
           }),
         ];
       })
       .slice(0, MAX_TRANSACTION_NOTIFICATIONS_PER_CYCLE),
   );
+}
+
+function notificationOutcome(
+  entry: ActivityTimelineSnapshot["entries"][number],
+  nowMs: number,
+): TerminalTransactionNotificationStatus | undefined {
+  if (entry.networkSubmission !== "recorded") return;
+  if (
+    entry.status === "confirmed" &&
+    entry.freshness === "fresh" &&
+    !entry.reorged
+  ) {
+    return "confirmed";
+  }
+  if (
+    entry.status === "failed" &&
+    entry.freshness === "fresh" &&
+    !entry.reorged
+  ) {
+    return "failed";
+  }
+  if (entry.status === "reorged" && entry.freshness === "fresh") {
+    return "reorged";
+  }
+  if (
+    entry.status === "submitted" &&
+    entry.freshness === "fresh" &&
+    entry.recordedSubmissionAt !== null &&
+    nowMs - entry.recordedSubmissionAt >=
+      LONG_PENDING_TRANSACTION_NOTIFICATION_MS
+  ) {
+    return "long-pending";
+  }
+  if (entry.status === "monitoring-stopped") return "monitoring-stopped";
+  return;
 }
 
 function readTime(nowMs: () => number): number {
@@ -153,7 +205,11 @@ export async function processTransactionNotificationCycle(
   appState: unknown,
   ports: TransactionNotificationPorts,
 ): Promise<TransactionNotificationCycleResult> {
-  if (appState !== "background") return emptyResult("foreground");
+  const isBackground = () =>
+    appState === "background" &&
+    ports.signal?.aborted !== true &&
+    (ports.isBackground?.() ?? true);
+  if (!isBackground()) return emptyResult("foreground");
   let enabledAtMs: number;
   try {
     const setting = revalidateTransactionNotificationSetting(
@@ -162,23 +218,32 @@ export async function processTransactionNotificationCycle(
     if (setting.preference !== "on" || setting.enabledAtMs === null) {
       return emptyResult("disabled");
     }
+    if (!isBackground()) return emptyResult("foreground");
     enabledAtMs = setting.enabledAtMs;
     if (!(await ports.canPost())) {
       return emptyResult("permission-unavailable");
     }
+    if (!isBackground()) return emptyResult("foreground");
   } catch {
     return emptyResult("unavailable");
   }
 
-  const pending = candidates(snapshot, enabledAtMs);
+  let nowMs: number;
+  try {
+    nowMs = readTime(ports.nowMs ?? Date.now);
+  } catch {
+    return emptyResult("unavailable");
+  }
+  const pending = candidates(snapshot, enabledAtMs, nowMs);
   let posted = 0;
   let reserved = 0;
   for (const candidate of pending) {
+    if (!isBackground()) break;
     let claimed = false;
     try {
       claimed = await ports.reserve({
         ...candidate,
-        reservedAtMs: readTime(ports.nowMs ?? Date.now),
+        reservedAtMs: nowMs,
       });
     } catch {
       // Corrupt or unavailable persistence cannot safely admit OS delivery.
@@ -186,6 +251,7 @@ export async function processTransactionNotificationCycle(
     }
     if (!claimed) continue;
     reserved += 1;
+    if (!isBackground()) break;
     try {
       await ports.post(
         notificationFor(candidate.operationId, candidate.terminalStatus),

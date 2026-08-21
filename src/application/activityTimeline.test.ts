@@ -614,7 +614,7 @@ describe("production activity timeline", () => {
     assert.match(screenSource, /freshness === "stale"/u);
     assert.match(
       screenSource,
-      /Network status comes from your configured network service/u,
+      /Network status comes from your configured RPC endpoints/u,
     );
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
     assert.match(rowSource, /label: "Successful receipt"/u);
@@ -682,6 +682,29 @@ describe("production activity timeline", () => {
       published.some(({ entries }) => entries.length > 0),
       false,
     );
+  });
+
+  test("publishes fresh confirmed evidence before its best-effort local-recipient hook", async () => {
+    const submitted = operation(72);
+    const order: string[] = [];
+    const observer = createActivityTimelineObserver({
+      database,
+      intervalMs: 60_000,
+      publish(snapshot) {
+        if (snapshot.phase === "ready") order.push("published");
+      },
+      onFreshConfirmedLocalSend(operation, observed) {
+        order.push(`${operation.operationId}:${observed.receiptStatus}`);
+      },
+      dependencies: dependencies([submitted], async () =>
+        publicView(submitted, "confirmed"),
+      ),
+    });
+    observer.start();
+    await observer.refresh();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ["published", `${submitted.operationId}:0x1`]);
+    observer.stop();
   });
 
   test("keeps the focused Activity hook open through private blur withdrawal", () => {

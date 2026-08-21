@@ -9,6 +9,11 @@ import {
   subscribeToTransactionNotificationPreference,
 } from "../adapters/sqlite/transactionNotificationPreference";
 import {
+  recordConfirmedRecentRecipient,
+  recentRecipientsEnabled,
+  subscribeToRecentRecipients,
+} from "../adapters/sqlite/recentRecipients";
+import {
   createActivityTimelineObserver,
   type ActivityTimelineObserver,
 } from "../application/activityTimeline";
@@ -21,6 +26,7 @@ import {
   isLocalTransactionNotificationData,
   processTransactionNotificationCycle,
 } from "../application/transactionNotifications";
+import { confirmedLocalSendRecentRecipient } from "../application/confirmedRecentRecipient";
 import { useSingleNavigation } from "./useSingleNavigation";
 
 /**
@@ -44,9 +50,23 @@ export function TransactionNotificationMonitor() {
     ) {
       return;
     }
-    if (navigateOnce("/activity")) {
-      void Notifications.clearLastNotificationResponseAsync();
-    }
+    let live = true;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const open = () => {
+      if (!live) return;
+      if (navigateOnce(data.route)) {
+        void Notifications.clearLastNotificationResponseAsync();
+        return;
+      }
+      attempts += 1;
+      if (attempts < 8) timer = setTimeout(open, 250);
+    };
+    open();
+    return () => {
+      live = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [lastResponse, navigateOnce]);
 
   useEffect(() => {
@@ -54,36 +74,72 @@ export function TransactionNotificationMonitor() {
     let generation = 0;
     let state = AppState.currentState;
     let observer: ActivityTimelineObserver | undefined;
+    let cycleController: AbortController | undefined;
+    let notificationPostingEnabled = false;
 
     const stop = () => {
+      cycleController?.abort();
+      cycleController = undefined;
       observer?.stop();
       observer = undefined;
     };
     const reconcile = async () => {
       const expected = ++generation;
-      if (state !== "background") {
+      if (state !== "active" && state !== "background") {
         stop();
         return;
       }
-      let enabled = false;
+      let notificationEnabled = false;
+      let recipientEnabled = false;
       try {
-        enabled =
-          (await readTransactionNotificationPreference(database)).preference ===
-          "on";
-        if (enabled) enabled = await canPostTransactionNotification();
+        recipientEnabled = await recentRecipientsEnabled(database);
+        if (state === "background") {
+          notificationEnabled =
+            (await readTransactionNotificationPreference(database))
+              .preference === "on";
+          if (notificationEnabled) {
+            notificationEnabled = await canPostTransactionNotification();
+          }
+        }
       } catch {
-        enabled = false;
+        notificationEnabled = false;
+        recipientEnabled = false;
       }
-      if (!live || expected !== generation || state !== "background") return;
-      if (!enabled) {
+      if (
+        !live ||
+        expected !== generation ||
+        (state !== "active" && state !== "background")
+      ) {
+        return;
+      }
+      notificationPostingEnabled = notificationEnabled;
+      if (!recipientEnabled && !notificationEnabled) {
         stop();
         return;
       }
       if (observer) return;
       observer = createActivityTimelineObserver({
         database,
+        async onFreshConfirmedLocalSend(operation, observed) {
+          const recipient = confirmedLocalSendRecentRecipient(
+            operation,
+            observed,
+          );
+          if (recipient) {
+            await recordConfirmedRecentRecipient(
+              database,
+              recipient,
+              observed.confirmedAt,
+              operation.updatedAt,
+            );
+          }
+        },
         publish(snapshot) {
           if (snapshot.phase !== "ready" && snapshot.phase !== "stale") return;
+          if (state !== "background" || !notificationPostingEnabled) return;
+          const controller = new AbortController();
+          cycleController?.abort();
+          cycleController = controller;
           void processTransactionNotificationCycle(snapshot, state, {
             readPreference: () =>
               readTransactionNotificationPreference(database),
@@ -91,6 +147,11 @@ export function TransactionNotificationMonitor() {
             reserve: (reservation) =>
               reserveTerminalTransactionNotification(database, reservation),
             post: postTransactionNotification,
+            isBackground: () =>
+              state === "background" && notificationPostingEnabled,
+            signal: controller.signal,
+          }).finally(() => {
+            if (cycleController === controller) cycleController = undefined;
           });
         },
       });
@@ -99,10 +160,13 @@ export function TransactionNotificationMonitor() {
 
     const appStateSubscription = AppState.addEventListener("change", (next) => {
       state = next;
-      if (state !== "background") stop();
+      stop();
       void reconcile();
     });
     const unsubscribePreference = subscribeToTransactionNotificationPreference(
+      () => void reconcile(),
+    );
+    const unsubscribeRecentRecipients = subscribeToRecentRecipients(
       () => void reconcile(),
     );
     void reconcile();
@@ -111,6 +175,7 @@ export function TransactionNotificationMonitor() {
       generation += 1;
       appStateSubscription.remove();
       unsubscribePreference();
+      unsubscribeRecentRecipients();
       stop();
     };
   }, [database]);

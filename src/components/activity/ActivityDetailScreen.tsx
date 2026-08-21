@@ -13,6 +13,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
+import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
 
@@ -25,6 +26,7 @@ export function ActivityDetailScreen({
   onRefresh,
   snapshot,
   titleRef,
+  valuesHidden = true,
 }: Readonly<{
   copyFeedback?: "From" | "To" | "Transaction hash" | undefined;
   copyFailure?: string | undefined;
@@ -34,6 +36,7 @@ export function ActivityDetailScreen({
   onRefresh: () => void;
   snapshot: ActivityDetailSnapshot;
   titleRef: RefObject<Text | null>;
+  valuesHidden?: boolean;
 }>) {
   return (
     <WrenScreen
@@ -55,6 +58,7 @@ export function ActivityDetailScreen({
             eip7702Clearance={eip7702Clearance}
             onCopy={onCopy}
             refreshedAtMs={snapshot.refreshedAtMs}
+            valuesHidden={valuesHidden}
           />
         ) : (
           <ErrorState onRefresh={onRefresh} />
@@ -133,6 +137,7 @@ function DetailContent({
   eip7702Clearance,
   onCopy,
   refreshedAtMs,
+  valuesHidden,
 }: Readonly<{
   copyFeedback?: "From" | "To" | "Transaction hash" | undefined;
   copyFailure?: string | undefined;
@@ -140,6 +145,7 @@ function DetailContent({
   eip7702Clearance: Eip7702ClearanceViewState;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   refreshedAtMs: number | null;
+  valuesHidden: boolean;
 }>) {
   const local = detail.local;
   const recipient = local.erc20?.recipient ?? local.to;
@@ -177,14 +183,22 @@ function DetailContent({
         <Fact
           label="Native value (base units)"
           mono
-          value={String(local.nativeValueBaseUnits)}
+          value={
+            valuesHidden
+              ? MASKED_BALANCE_VALUE
+              : String(local.nativeValueBaseUnits)
+          }
         />
         {local.erc20 ? (
           <>
             <Fact
               label="Token amount (base units)"
               mono
-              value={String(local.erc20.amountBaseUnits)}
+              value={
+                valuesHidden
+                  ? MASKED_BALANCE_VALUE
+                  : String(local.erc20.amountBaseUnits)
+              }
             />
           </>
         ) : null}
@@ -278,14 +292,27 @@ function DetailContent({
         <Fact label="Chain" value={local.chainId} />
         <Fact label="Nonce" value={String(local.nonce)} />
         <Fact label="Gas limit" value={String(local.gasLimit)} />
-        <Fact label="Maximum fee per gas" value={String(local.maxFeePerGas)} />
+        <Fact
+          label="Maximum fee per gas"
+          value={
+            valuesHidden ? MASKED_BALANCE_VALUE : String(local.maxFeePerGas)
+          }
+        />
         <Fact
           label="Priority fee per gas"
-          value={String(local.maxPriorityFeePerGas)}
+          value={
+            valuesHidden
+              ? MASKED_BALANCE_VALUE
+              : String(local.maxPriorityFeePerGas)
+          }
         />
         <Fact
           label="Maximum fee reserve (base units)"
-          value={String(local.maxFeeReserveBaseUnits)}
+          value={
+            valuesHidden
+              ? MASKED_BALANCE_VALUE
+              : String(local.maxFeeReserveBaseUnits)
+          }
         />
         <Fact label="Calldata bytes" value={String(local.calldataByteCount)} />
         {local.erc20 ? (
@@ -401,7 +428,7 @@ function outcomeLabel(status: ActivityDetail["status"]): string {
 function outcomeDescription(status: ActivityDetail["status"]): string {
   if (status === "interrupted") return "No transaction was signed or sent.";
   if (status === "monitoring-stopped")
-    return "Wren stopped checking after 30 days. No current network evidence is shown.";
+    return "Wren stopped monitoring after 30 days. No current network evidence is shown.";
   if (status === "confirmed")
     return "The configured network reported a successful receipt. This does not imply finality.";
   if (status === "failed")

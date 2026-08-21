@@ -246,9 +246,13 @@ test("management routes use the shared Wren screen language", async () => {
 
 test("empty Contacts keeps one emphasized add action", async () => {
   const contacts = await source("app/contacts/index.tsx");
-  const emptyBranch = contacts.slice(contacts.indexOf("contacts.length === 0"));
-  assert.match(emptyBranch, /label="Add contact"/u);
-  assert.doesNotMatch(emptyBranch, /variant="secondary"/u);
+  const start = contacts.indexOf("contacts.length === 0");
+  const emptyBranch = contacts.slice(start, contacts.indexOf(") : (", start));
+  assert.equal(emptyBranch.match(/label="Add contact"/gu)?.length, 1);
+  assert.match(
+    emptyBranch,
+    /label="Import Wren contacts"[\s\S]*variant="secondary"/u,
+  );
 });
 
 test("Home keeps WalletConnect pairing, review, and session management distinct", async () => {

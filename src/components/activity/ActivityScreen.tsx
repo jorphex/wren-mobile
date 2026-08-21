@@ -1,6 +1,21 @@
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { useMemo, useState } from "react";
+import {
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 
 import type { ActivityTimelineSnapshot } from "../../application/activityTimeline";
+import {
+  canClearActivityEntry,
+  DEFAULT_ACTIVITY_LIST_FILTERS,
+  filterActivityEntries,
+  type ActivityListFilters,
+} from "../../application/activityListControls";
 import {
   wrenColors,
   wrenSpace,
@@ -15,23 +30,36 @@ import { ActivityTimelineRow } from "./ActivityTimelineList";
 export function ActivityScreen({
   snapshot,
   onBack,
+  onArchive,
+  onClear,
   onOpen,
   onRefresh,
   onCheckStatus,
   onRetryIdenticalBytes,
   onSubmitSigned,
+  onRestore,
+  archivedOperationIds = new Set(),
   checkedUncertain = new Set(),
   recovery,
   notice,
   refreshing = false,
+  valuesHidden = true,
 }: {
   readonly snapshot: ActivityTimelineSnapshot;
   readonly onBack?: () => void;
+  readonly onArchive?: (
+    entry: ActivityTimelineSnapshot["entries"][number],
+  ) => void;
+  readonly onClear?: (
+    entries: readonly ActivityTimelineSnapshot["entries"][number][],
+  ) => void;
   readonly onOpen: (operationId: string) => void;
   readonly onRefresh: () => void;
   readonly onCheckStatus?: (operationId: string) => void;
   readonly onRetryIdenticalBytes?: (operationId: string) => void;
   readonly onSubmitSigned?: (operationId: string) => void;
+  readonly onRestore?: (operationId: string) => void;
+  readonly archivedOperationIds?: ReadonlySet<string>;
   readonly checkedUncertain?: ReadonlySet<string>;
   readonly recovery?: Readonly<{
     action: "check" | "retry" | "submit";
@@ -42,13 +70,23 @@ export function ActivityScreen({
     tone: "error" | "notice";
   }>;
   readonly refreshing?: boolean;
+  readonly valuesHidden?: boolean;
 }) {
+  const [filters, setFilters] = useState<ActivityListFilters>(
+    DEFAULT_ACTIVITY_LIST_FILTERS,
+  );
+  const entries = useMemo(
+    () =>
+      filterActivityEntries(snapshot.entries, archivedOperationIds, filters),
+    [archivedOperationIds, filters, snapshot.entries],
+  );
   const loading =
     snapshot.phase === "loading" || refreshing || recovery !== undefined;
   const hasNetworkEvidence = snapshot.entries.some(
     (entry) => entry.freshness === "fresh" || entry.freshness === "stale",
   );
   const hasNotice = snapshot.phase === "stale" || snapshot.truncated;
+  const canControl = snapshot.phase === "ready" || snapshot.phase === "stale";
 
   return (
     <WrenScreen
@@ -73,21 +111,25 @@ export function ActivityScreen({
       {...(onBack ? { onBack } : {})}
       presentation={onBack ? "route" : "tab"}
       scroll={false}
-      subtitle="Reviews and outgoing transactions on this device."
+      subtitle="Outgoing transaction records on this device."
       title="Activity"
     >
       <FlatList
         contentContainerStyle={styles.content}
-        data={snapshot.entries}
+        data={entries}
         keyExtractor={(entry) => entry.operationId}
         renderItem={({ item }) => (
           <ActivityTimelineRow
+            archived={archivedOperationIds.has(item.operationId)}
             checkedAfterReconciliation={checkedUncertain.has(item.operationId)}
             entry={item}
+            valuesHidden={valuesHidden}
             onOpen={onOpen}
             recoveryDisabled={recovery !== undefined}
+            {...(onArchive ? { onArchive } : {})}
             {...(onCheckStatus ? { onCheckStatus } : {})}
             {...(onRetryIdenticalBytes ? { onRetryIdenticalBytes } : {})}
+            {...(onRestore ? { onRestore } : {})}
             {...(onSubmitSigned ? { onSubmitSigned } : {})}
             {...(recovery?.operationId === item.operationId
               ? { recoveryAction: recovery.action }
@@ -95,39 +137,74 @@ export function ActivityScreen({
           />
         )}
         ListHeaderComponent={
-          hasNotice || notice ? (
-            <View style={styles.noticeBlock}>
-              {notice ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={notice.tone === "error" ? styles.error : styles.notice}
-                >
-                  {notice.message}
-                </Text>
-              ) : null}
-              {snapshot.phase === "stale" ? (
-                <Text accessibilityLiveRegion="polite" style={styles.warning}>
-                  Network status is stale. Showing the last observed result.
-                </Text>
-              ) : null}
-              {snapshot.truncated ? (
-                <Text style={styles.note}>
-                  Showing the 250 most recent local entries.
-                </Text>
-              ) : null}
-            </View>
-          ) : null
+          <View>
+            {canControl ? (
+              <ActivityControls
+                entries={snapshot.entries}
+                filters={filters}
+                onChange={setFilters}
+              />
+            ) : null}
+            {hasNotice || notice ? (
+              <View style={styles.noticeBlock}>
+                {notice ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={
+                      notice.tone === "error" ? styles.error : styles.notice
+                    }
+                  >
+                    {notice.message}
+                  </Text>
+                ) : null}
+                {snapshot.phase === "stale" ? (
+                  <Text accessibilityLiveRegion="polite" style={styles.warning}>
+                    Network status is stale. Showing the last observed result.
+                  </Text>
+                ) : null}
+                {snapshot.truncated ? (
+                  <Text style={styles.note}>
+                    Showing the 250 most recent local entries.
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
         }
         ListFooterComponent={
-          hasNetworkEvidence ? (
-            <Text style={styles.evidenceNote}>
-              Network status comes from your configured network service and may
-              be incomplete.
-            </Text>
-          ) : null
+          <>
+            {hasNetworkEvidence ? (
+              <Text style={styles.evidenceNote}>
+                Network status comes from your configured RPC endpoints and may
+                be incomplete.
+              </Text>
+            ) : null}
+            {onClear && snapshot.entries.some(canClearActivityEntry) ? (
+              <Pressable
+                accessibilityHint="Removes all completed local history and saved recent recipients"
+                accessibilityLabel="Clear all completed Activity history"
+                accessibilityRole="button"
+                onPress={() =>
+                  onClear(snapshot.entries.filter(canClearActivityEntry))
+                }
+                style={({ pressed }) => [
+                  styles.clear,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.clearText}>
+                  Clear all completed history
+                </Text>
+              </Pressable>
+            ) : null}
+          </>
         }
         ListEmptyComponent={
-          <EmptyState phase={snapshot.phase} onRefresh={onRefresh} />
+          <EmptyState
+            filtered={entries.length === 0 && snapshot.entries.length > 0}
+            phase={snapshot.phase}
+            onRefresh={onRefresh}
+          />
         }
         showsVerticalScrollIndicator={false}
       />
@@ -136,9 +213,11 @@ export function ActivityScreen({
 }
 
 function EmptyState({
+  filtered,
   phase,
   onRefresh,
 }: {
+  readonly filtered: boolean;
   readonly phase: ActivityTimelineSnapshot["phase"];
   readonly onRefresh: () => void;
 }) {
@@ -173,14 +252,162 @@ function EmptyState({
       />
     );
   }
+  if (filtered) {
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.emptyTitle}>No matching activity</Text>
+        <Text style={styles.emptyMessage}>
+          Change the local search or filters to see other entries.
+        </Text>
+      </View>
+    );
+  }
   return (
     <View style={styles.empty}>
       <Text style={styles.emptyTitle}>No activity yet</Text>
       <Text style={styles.emptyMessage}>
-        Reviews and outgoing transactions appear here.
+        Outgoing transaction records appear here.
       </Text>
     </View>
   );
+}
+
+function ActivityControls({
+  entries,
+  filters,
+  onChange,
+}: Readonly<{
+  entries: ActivityTimelineSnapshot["entries"];
+  filters: ActivityListFilters;
+  onChange: (next: ActivityListFilters) => void;
+}>) {
+  const chains = useMemo(
+    () => [...new Set(entries.map((entry) => entry.chainId))].sort(),
+    [entries],
+  );
+  const kinds = useMemo(
+    () => [...new Set(entries.map((entry) => entry.kind))].sort(),
+    [entries],
+  );
+  return (
+    <View style={styles.controls}>
+      <TextInput
+        accessibilityLabel="Search local Activity"
+        autoCapitalize="none"
+        autoCorrect={false}
+        onChangeText={(query) => onChange({ ...filters, query })}
+        placeholder="Search address, hash, or ID"
+        placeholderTextColor={wrenColors.textMuted}
+        style={styles.search}
+        value={filters.query}
+      />
+      <FilterRow
+        label="View"
+        onSelect={(visibility) => onChange({ ...filters, visibility })}
+        options={
+          [
+            ["current", "Current"],
+            ["archived", "Archived"],
+          ] as const
+        }
+        selected={filters.visibility}
+      />
+      <FilterRow
+        label="Status"
+        onSelect={(status) => onChange({ ...filters, status })}
+        options={
+          [
+            ["all", "All"],
+            ["in-progress", "In progress"],
+            ["complete", "Complete"],
+            ["needs-attention", "Needs attention"],
+          ] as const
+        }
+        selected={filters.status}
+      />
+      {kinds.length > 1 ? (
+        <FilterRow
+          label="Type"
+          onSelect={(kind) => onChange({ ...filters, kind })}
+          options={[
+            ["all", "All"],
+            ...kinds.map((kind) => [kind, kindLabel(kind)] as const),
+          ]}
+          selected={filters.kind}
+        />
+      ) : null}
+      {chains.length > 1 ? (
+        <FilterRow
+          label="Network"
+          onSelect={(chainId) => onChange({ ...filters, chainId })}
+          options={[
+            ["all", "All"],
+            ...chains.map((chainId) => [chainId, chainLabel(chainId)] as const),
+          ]}
+          selected={filters.chainId}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function FilterRow<T extends string>({
+  label,
+  onSelect,
+  options,
+  selected,
+}: Readonly<{
+  label: string;
+  onSelect: (value: T) => void;
+  options: readonly (readonly [T, string])[];
+  selected: T;
+}>) {
+  return (
+    <View style={styles.filterLine}>
+      <Text style={styles.filterLabel}>{label}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View style={styles.filterOptions}>
+          {options.map(([value, text]) => {
+            const active = value === selected;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                key={value}
+                onPress={() => onSelect(value)}
+                style={({ pressed }) => [
+                  styles.filter,
+                  active && styles.filterActive,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[styles.filterText, active && styles.filterTextActive]}
+                >
+                  {text}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function kindLabel(kind: ActivityListFilters["kind"]): string {
+  if (kind === "native-transfer") return "Transfers";
+  if (kind === "erc20-transfer") return "Tokens";
+  if (kind === "contract-call") return "Calls";
+  if (kind === "earn-workflow-step") return "Earn";
+  if (kind === "eip7702-revocation") return "Delegation";
+  return "All";
+}
+
+function chainLabel(chainId: string): string {
+  if (chainId === "eip155:1") return "Mainnet";
+  if (chainId === "eip155:11155111") return "Sepolia";
+  return chainId;
 }
 
 const styles = StyleSheet.create({
@@ -201,6 +428,41 @@ const styles = StyleSheet.create({
     paddingTop: wrenSpace[4],
   },
   noticeBlock: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
+  controls: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
+  search: {
+    ...wrenTextStyles.small,
+    borderColor: wrenColors.border,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    color: wrenColors.textPrimary,
+    minHeight: wrenTargets.action,
+    paddingHorizontal: wrenSpace[3],
+  },
+  filterLine: { alignItems: "center", flexDirection: "row", gap: wrenSpace[2] },
+  filterLabel: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+    width: 54,
+  },
+  filterOptions: {
+    flexDirection: "row",
+    gap: wrenSpace[2],
+    paddingRight: wrenSpace[2],
+  },
+  filter: {
+    borderColor: wrenColors.border,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: "center",
+    minHeight: wrenTargets.action,
+    paddingHorizontal: wrenSpace[3],
+  },
+  filterActive: {
+    backgroundColor: wrenColors.gold,
+    borderColor: wrenColors.gold,
+  },
+  filterText: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
+  filterTextActive: { color: wrenColors.walletCanvas },
   warning: {
     ...wrenTextStyles.small,
     color: wrenColors.warning,
@@ -234,4 +496,16 @@ const styles = StyleSheet.create({
     maxWidth: 360,
   },
   pressed: { opacity: 0.62 },
+  clear: {
+    alignItems: "center",
+    alignSelf: "stretch",
+    borderColor: wrenColors.danger,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: "center",
+    marginTop: wrenSpace[6],
+    minHeight: wrenTargets.action,
+    paddingHorizontal: wrenSpace[4],
+  },
+  clearText: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

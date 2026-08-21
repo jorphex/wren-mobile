@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { describe, test } from "node:test";
+
+import type { SQLiteDatabase } from "expo-sqlite";
+import { keccak256, Transaction, Wallet } from "ethers";
+
+import {
+  archiveActivityOperation,
+  clearCompletedActivityHistory,
+  listArchivedActivityOperationIds,
+  restoreArchivedActivityOperation,
+} from "./activityArchive";
+import { migratePublicDatabase } from "./migrations";
+import {
+  beginTransactionReview,
+  beginTransactionSubmission,
+  interruptTransactionReview,
+  markTransactionSubmitted,
+  recordSignedTransaction,
+} from "./transactionOperations";
+
+function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
+  const adapter = {
+    async execAsync(sql: string) {
+      database.exec(sql);
+    },
+    async runAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.run()
+        : statement.run(parameters as Record<string, string | number | null>);
+    },
+    async getFirstAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.get()
+        : statement.get(parameters as Record<string, string | number | null>);
+    },
+    async getAllAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.all()
+        : statement.all(parameters as Record<string, string | number | null>);
+    },
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      database.exec("BEGIN EXCLUSIVE");
+      try {
+        await operation(adapter as unknown as SQLiteDatabase);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return adapter as unknown as SQLiteDatabase;
+}
+
+const signer = new Wallet(
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+);
+const unsigned = Transaction.from({
+  type: 2,
+  chainId: 1,
+  nonce: 1,
+  to: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+  value: 1n,
+  gasLimit: 21_000n,
+  maxFeePerGas: 2_000_000_000n,
+  maxPriorityFeePerGas: 1_000_000_000n,
+  data: "0x",
+  accessList: [],
+}).unsignedSerialized;
+
+async function readyOperation(
+  database: SQLiteDatabase,
+  operationId: `txop:${string}`,
+  state: "interrupted" | "submitted",
+) {
+  const review = await beginTransactionReview(database, {
+    operationId,
+    profile: "native-transfer-type2-v1",
+    chainId: "eip155:1",
+    configFingerprint: `0x${"1".repeat(64)}`,
+    preflightFingerprint: `0x${"2".repeat(64)}`,
+    signerId: `local:${"3".repeat(32)}:${signer.address.toLowerCase()}`,
+    signerAddress: signer.address,
+    unsignedTransaction: unsigned,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  if (state === "interrupted") {
+    return interruptTransactionReview(database, {
+      operationId,
+      expectedUpdatedAt: review.updatedAt,
+      updatedAt: 2,
+    });
+  }
+  const signed = Transaction.from(unsigned);
+  signed.signature = signer.signingKey.sign(signed.unsignedHash);
+  const signedRow = await recordSignedTransaction(database, {
+    operationId,
+    expectedUpdatedAt: review.updatedAt,
+    rawTransaction: signed.serialized,
+    hash: keccak256(signed.serialized),
+    updatedAt: 2,
+  });
+  const submitting = await beginTransactionSubmission(database, {
+    operationId,
+    expectedUpdatedAt: signedRow.updatedAt,
+    expectedState: "signed",
+    updatedAt: 3,
+  });
+  return markTransactionSubmitted(database, {
+    operationId,
+    expectedUpdatedAt: submitting.updatedAt,
+    updatedAt: 4,
+  });
+}
+
+async function setup() {
+  const raw = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(raw);
+  await migratePublicDatabase(database);
+  return { raw, database };
+}
+
+describe("SQLite Activity archives", () => {
+  test("archives/restores only settled operations and cascades with the operation", async () => {
+    const { raw, database } = await setup();
+    const id = `txop:${"a".repeat(32)}` as const;
+    const row = await readyOperation(database, id, "submitted");
+    assert.equal(
+      await archiveActivityOperation(database, {
+        operationId: id,
+        expectedUpdatedAt: row.updatedAt,
+        archivedAtMs: 4,
+      }),
+      true,
+    );
+    assert.deepEqual(
+      await listArchivedActivityOperationIds(database),
+      new Set([id]),
+    );
+    assert.equal(await restoreArchivedActivityOperation(database, id), true);
+    assert.deepEqual(
+      await listArchivedActivityOperationIds(database),
+      new Set(),
+    );
+    raw.close();
+  });
+
+  test("refuses active signed recovery and atomically clears completed history plus risk memory", async () => {
+    const { raw, database } = await setup();
+    const submittedId = `txop:${"b".repeat(32)}` as const;
+    const interruptedId = `txop:${"c".repeat(32)}` as const;
+    const submitted = await readyOperation(database, submittedId, "submitted");
+    const interrupted = await readyOperation(
+      database,
+      interruptedId,
+      "interrupted",
+    );
+    raw.exec(`INSERT INTO accounts (id, type, address, vault_id, derivation_path, created_at)
+      VALUES ('local:${"3".repeat(32)}:${signer.address.toLowerCase()}', 'watch',
+        '${signer.address}', NULL, NULL, 1);
+    INSERT INTO outbound_target_memory (
+      account_id, chain_id, profile, target_hash, first_submitted_at, last_submitted_at
+    ) VALUES ('local:${"3".repeat(32)}:${signer.address.toLowerCase()}', 'eip155:1',
+      'native-transfer-type2-v1', '0x${"4".repeat(64)}', 1, 1);`);
+    assert.deepEqual(
+      await clearCompletedActivityHistory(database, [
+        { operationId: submittedId, expectedUpdatedAt: submitted.updatedAt },
+        {
+          operationId: interruptedId,
+          expectedUpdatedAt: interrupted.updatedAt,
+        },
+      ]),
+      { cleared: 2, skipped: 0 },
+    );
+    assert.equal(
+      raw.prepare("SELECT count(*) AS count FROM transaction_operations").get()
+        ?.count,
+      0,
+    );
+    assert.equal(
+      raw.prepare("SELECT count(*) AS count FROM outbound_target_memory").get()
+        ?.count,
+      0,
+    );
+    raw.close();
+  });
+
+  test("skips WalletConnect-owned history without rolling back unrelated explicit clears", async () => {
+    const { raw, database } = await setup();
+    const protectedId = `txop:${"d".repeat(32)}` as const;
+    const ordinaryId = `txop:${"e".repeat(32)}` as const;
+    const protectedRow = await readyOperation(
+      database,
+      protectedId,
+      "submitted",
+    );
+    const ordinaryRow = await readyOperation(
+      database,
+      ordinaryId,
+      "interrupted",
+    );
+    raw.exec(`INSERT INTO wallet_call_bundles (
+      topic, account, chain_id, id, authority_expires_at, call_count, status,
+      created_at, updated_at, expires_at
+    ) VALUES ('${"1".repeat(64)}', '${signer.address}', 'eip155:1', 'bundle',
+      10, 1, 200, 1, 1, 86401);
+    INSERT INTO wallet_call_bundle_operations (
+      topic, account, chain_id, id, call_index, operation_id
+    ) VALUES ('${"1".repeat(64)}', '${signer.address}', 'eip155:1', 'bundle',
+      0, '${protectedId}');`);
+    assert.deepEqual(
+      await clearCompletedActivityHistory(database, [
+        { operationId: protectedId, expectedUpdatedAt: protectedRow.updatedAt },
+        { operationId: ordinaryId, expectedUpdatedAt: ordinaryRow.updatedAt },
+      ]),
+      { cleared: 1, skipped: 1 },
+    );
+    assert.equal(
+      raw
+        .prepare(
+          "SELECT count(*) AS count FROM transaction_operations WHERE operation_id = ?",
+        )
+        .get(protectedId)?.count,
+      1,
+    );
+    raw.close();
+  });
+
+  test("skips a stale candidate while clearing other completed local history", async () => {
+    const { raw, database } = await setup();
+    const staleId = `txop:${"f".repeat(32)}` as const;
+    const ordinaryId = `txop:${"0".repeat(32)}` as const;
+    const stale = await readyOperation(database, staleId, "submitted");
+    const ordinary = await readyOperation(database, ordinaryId, "interrupted");
+    assert.deepEqual(
+      await clearCompletedActivityHistory(database, [
+        { operationId: staleId, expectedUpdatedAt: stale.updatedAt - 1 },
+        { operationId: ordinaryId, expectedUpdatedAt: ordinary.updatedAt },
+      ]),
+      { cleared: 1, skipped: 1 },
+    );
+    assert.equal(
+      raw
+        .prepare(
+          "SELECT count(*) AS count FROM transaction_operations WHERE operation_id = ?",
+        )
+        .get(staleId)?.count,
+      1,
+    );
+    raw.close();
+  });
+});

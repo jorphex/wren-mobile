@@ -33,10 +33,16 @@ import {
   MAX_WALLET_CALL_RECEIPT_LOGS,
 } from "../../domain/walletCallReceipt";
 import { MAX_WALLET_CALL_STATUS_ID_BYTES } from "../../domain/walletCallStatus";
+import {
+  canonicalRecentRecipient,
+  MAX_RECENT_RECIPIENTS,
+} from "../../domain/recentRecipients";
+import { revalidateAppPrivacyCoverPreference } from "../../domain/appPrivacyCover";
 
-// v21 is the last committed public schema. Earn tables and the distinct Earn
-// profile land together in v22, so there is no invented v22→v23 rebuild.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 22;
+// v23 adds only bounded local presentation/QoL state. It widens notification
+// outcome reservations and adds Activity archives, opt-in recent recipients,
+// and the optional app privacy-cover preference as one atomic migration.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 23;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -109,6 +115,9 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
     if (currentVersion < 22) {
       await removeEmptyFutureEarnWorkflowArtifacts(transaction);
+    }
+    if (currentVersion < 23) {
+      await rejectPreexistingLocalQolPersistence(transaction);
     }
     if (currentVersion === 0) {
       await transaction.execAsync(CREATE_PUBLIC_WALLET_SCHEMA);
@@ -363,7 +372,21 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       }
     }
 
+    if (currentVersion >= 17 && currentVersion < 23) {
+      await migrateTransactionNotificationReservationsToV23(transaction);
+    }
     await validateTransactionNotificationPersistence(transaction);
+
+    if (currentVersion < 23) {
+      await transaction.execAsync(CREATE_LOCAL_QOL_SCHEMA);
+      await transaction.runAsync(
+        "INSERT INTO recent_recipient_settings (singleton, enabled, enabled_at) VALUES (1, 0, NULL)",
+      );
+      await transaction.runAsync(
+        "INSERT INTO app_privacy_cover_settings (singleton, preference) VALUES (1, 'off')",
+      );
+    }
+    await validateLocalQolPersistence(transaction);
 
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
@@ -525,7 +548,7 @@ const CREATE_BALANCE_PRIVACY_SCHEMA = `
   ) STRICT;
 `;
 
-const CREATE_TRANSACTION_NOTIFICATION_SCHEMA = `
+const CREATE_PRE_V23_TRANSACTION_NOTIFICATION_SCHEMA = `
   CREATE TABLE transaction_notification_preferences (
     singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
     preference TEXT NOT NULL CHECK (preference IN ('off', 'on')),
@@ -547,6 +570,52 @@ const CREATE_TRANSACTION_NOTIFICATION_SCHEMA = `
     PRIMARY KEY (operation_id, hash, terminal_status),
     FOREIGN KEY (operation_id) REFERENCES transaction_operations(operation_id)
       ON DELETE CASCADE
+  ) STRICT;
+`;
+
+const CREATE_TRANSACTION_NOTIFICATION_SCHEMA =
+  CREATE_PRE_V23_TRANSACTION_NOTIFICATION_SCHEMA.replace(
+    "terminal_status IN ('confirmed', 'failed')",
+    "terminal_status IN ('confirmed', 'failed', 'reorged', 'long-pending', 'monitoring-stopped')",
+  );
+
+const CREATE_LOCAL_QOL_SCHEMA = `
+  CREATE TABLE activity_archives (
+    operation_id TEXT PRIMARY KEY NOT NULL CHECK (
+      length(operation_id) = 37 AND substr(operation_id, 1, 5) = 'txop:' AND
+      substr(operation_id, 6) NOT GLOB '*[^0-9a-f]*'
+    ),
+    archived_at INTEGER NOT NULL CHECK (archived_at > 0),
+    FOREIGN KEY (operation_id) REFERENCES transaction_operations(operation_id)
+      ON DELETE CASCADE
+  ) STRICT;
+  CREATE INDEX activity_archives_by_time
+    ON activity_archives(archived_at DESC, operation_id ASC);
+
+  CREATE TABLE recent_recipient_settings (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    enabled_at INTEGER CHECK (
+      (enabled = 0 AND enabled_at IS NULL) OR
+      (enabled = 1 AND enabled_at > 0)
+    )
+  ) STRICT;
+
+  CREATE TABLE recent_recipients (
+    account_id TEXT NOT NULL,
+    chain_id TEXT NOT NULL,
+    address TEXT NOT NULL CHECK (length(address) = 42),
+    confirmed_at INTEGER NOT NULL CHECK (confirmed_at > 0),
+    PRIMARY KEY (account_id, chain_id, address),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
+  ) STRICT;
+  CREATE INDEX recent_recipients_by_scope
+    ON recent_recipients(account_id, chain_id, confirmed_at DESC, address ASC);
+
+  CREATE TABLE app_privacy_cover_settings (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    preference TEXT NOT NULL CHECK (preference IN ('off', 'on'))
   ) STRICT;
 `;
 
@@ -1968,7 +2037,7 @@ async function migrateTransactionOperationsToV22(
   if (historicalVersion >= 21)
     await validateWalletCallOperationPersistence(database);
   if (historicalVersion >= 17)
-    await validateTransactionNotificationPersistence(database);
+    await validatePreV23TransactionNotificationPersistence(database);
   const associations =
     historicalVersion >= 20
       ? await database.getAllAsync<{
@@ -3368,6 +3437,319 @@ async function validateBalancePrivacyPersistence(
 async function validateTransactionNotificationPersistence(
   database: SQLiteDatabase,
 ): Promise<void> {
+  return validateTransactionNotificationPersistenceAgainst(
+    database,
+    CREATE_TRANSACTION_NOTIFICATION_SCHEMA,
+    new Set([
+      "confirmed",
+      "failed",
+      "reorged",
+      "long-pending",
+      "monitoring-stopped",
+    ]),
+  );
+}
+
+async function migrateTransactionNotificationReservationsToV23(
+  database: SQLiteDatabase,
+): Promise<void> {
+  await validatePreV23TransactionNotificationPersistence(database);
+  const rows = await database.getAllAsync<{
+    readonly operation_id: string;
+    readonly hash: string;
+    readonly terminal_status: string;
+    readonly reserved_at: number;
+  }>(
+    "SELECT operation_id, hash, terminal_status, reserved_at FROM transaction_notification_reservations ORDER BY operation_id, hash, terminal_status",
+  );
+  if (rows.length > 1_000)
+    throw new Error("Transaction notification reservation capacity is corrupt");
+  await database.execAsync("DROP TABLE transaction_notification_reservations;");
+  const start = CREATE_TRANSACTION_NOTIFICATION_SCHEMA.indexOf(
+    "CREATE TABLE transaction_notification_reservations",
+  );
+  const end = CREATE_TRANSACTION_NOTIFICATION_SCHEMA.indexOf(";", start);
+  if (start < 0 || end < 0)
+    throw new Error("Transaction notification schema definition is corrupt");
+  await database.execAsync(
+    CREATE_TRANSACTION_NOTIFICATION_SCHEMA.slice(start, end + 1),
+  );
+  for (const row of rows) {
+    const result = await database.runAsync(
+      `INSERT INTO transaction_notification_reservations (
+         operation_id, hash, terminal_status, reserved_at
+       ) VALUES ($operationId, $hash, $status, $reservedAt)`,
+      {
+        $operationId: row.operation_id,
+        $hash: row.hash,
+        $status: row.terminal_status,
+        $reservedAt: row.reserved_at,
+      },
+    );
+    if (result.changes !== 1)
+      throw new Error("Transaction notification reservation migration failed");
+  }
+}
+
+async function validatePreV23TransactionNotificationPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  try {
+    await validateTransactionNotificationPersistenceAgainst(
+      database,
+      CREATE_PRE_V23_TRANSACTION_NOTIFICATION_SCHEMA,
+      new Set(["confirmed", "failed"]),
+    );
+    return;
+  } catch (legacyError) {
+    // Test fixtures and interrupted development builds may carry the exact
+    // future table with only historical rows while their user_version still
+    // names v17–v22. Accept that one strict superset, never a partial schema or
+    // a future outcome row, then rebuild it through the normal v23 path.
+    await validateTransactionNotificationPersistence(database);
+    const future = await database.getFirstAsync<{
+      readonly terminal_status: string;
+    }>(
+      `SELECT terminal_status FROM transaction_notification_reservations
+       WHERE terminal_status NOT IN ('confirmed', 'failed') LIMIT 1`,
+    );
+    if (future) throw legacyError;
+  }
+}
+
+function localQolObjectSql(name: string, type: "table" | "index"): string {
+  const marker = `${type === "table" ? "CREATE TABLE" : "CREATE INDEX"} ${name}`;
+  const start = CREATE_LOCAL_QOL_SCHEMA.indexOf(marker);
+  const end = CREATE_LOCAL_QOL_SCHEMA.indexOf(";", start);
+  if (start < 0 || end < 0)
+    throw new Error("Local QoL schema definition is corrupt");
+  return CREATE_LOCAL_QOL_SCHEMA.slice(start, end + 1);
+}
+
+async function rejectPreexistingLocalQolPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const object = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name, type FROM sqlite_master
+       UNION ALL
+       SELECT name, type FROM sqlite_temp_master
+     ) WHERE name COLLATE NOCASE IN (
+       'activity_archives', 'activity_archives_by_time',
+       'recent_recipient_settings', 'recent_recipients',
+       'recent_recipients_by_scope', 'app_privacy_cover_settings'
+     ) LIMIT 1`,
+  );
+  if (!object) return;
+  await validateLocalQolPersistence(database);
+  const archives = await database.getFirstAsync<{ readonly count: number }>(
+    "SELECT count(*) AS count FROM activity_archives",
+  );
+  const recipients = await database.getFirstAsync<{ readonly count: number }>(
+    "SELECT count(*) AS count FROM recent_recipients",
+  );
+  const recentSetting = await database.getFirstAsync<{
+    readonly singleton: number;
+    readonly enabled: number;
+    readonly enabled_at: number | null;
+  }>("SELECT singleton, enabled, enabled_at FROM recent_recipient_settings");
+  const coverSetting = await database.getFirstAsync<{
+    readonly singleton: number;
+    readonly preference: string;
+  }>("SELECT singleton, preference FROM app_privacy_cover_settings");
+  if (
+    archives?.count !== 0 ||
+    recipients?.count !== 0 ||
+    recentSetting?.singleton !== 1 ||
+    recentSetting.enabled !== 0 ||
+    recentSetting.enabled_at !== null ||
+    coverSetting?.singleton !== 1 ||
+    coverSetting.preference !== "off"
+  )
+    throw new Error("Pre-v23 public database contains local QoL state");
+  await database.execAsync(
+    `DROP TABLE activity_archives;
+     DROP TABLE recent_recipients;
+     DROP TABLE recent_recipient_settings;
+     DROP TABLE app_privacy_cover_settings;`,
+  );
+}
+
+async function validateLocalQolPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const temporary = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_temp_master WHERE name COLLATE NOCASE IN (
+       'activity_archives', 'activity_archives_by_time',
+       'recent_recipient_settings', 'recent_recipients',
+       'recent_recipients_by_scope', 'app_privacy_cover_settings'
+     ) LIMIT 1`,
+  );
+  if (temporary)
+    throw new Error("Local QoL temporary persistence is not permitted");
+
+  const expectedColumns = new Map<string, readonly string[]>([
+    ["activity_archives", ["operation_id", "archived_at"]],
+    ["recent_recipient_settings", ["singleton", "enabled", "enabled_at"]],
+    [
+      "recent_recipients",
+      ["account_id", "chain_id", "address", "confirmed_at"],
+    ],
+    ["app_privacy_cover_settings", ["singleton", "preference"]],
+  ]);
+  for (const [name, expected] of expectedColumns) {
+    const columns = await database.getAllAsync<{ readonly name: string }>(
+      `SELECT name FROM pragma_table_info('${name}') ORDER BY cid ASC`,
+    );
+    if (
+      columns.length !== expected.length ||
+      columns.some((column, index) => column.name !== expected[index]) ||
+      (await tableSql(database, name)) !==
+        normalizeOwnedTableSql(localQolObjectSql(name, "table"))
+    ) {
+      throw new Error("Local QoL persistence schema is missing or corrupt");
+    }
+    const trigger = await database.getFirstAsync<{ readonly name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = $name LIMIT 1",
+      { $name: name },
+    );
+    if (trigger)
+      throw new Error("Local QoL persistence triggers are not permitted");
+  }
+
+  for (const name of [
+    "activity_archives_by_time",
+    "recent_recipients_by_scope",
+  ]) {
+    const row = await database.getFirstAsync<{ readonly sql: string | null }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = $name",
+      { $name: name },
+    );
+    if (
+      !row?.sql ||
+      normalizeOwnedTableSql(row.sql) !==
+        normalizeOwnedTableSql(localQolObjectSql(name, "index"))
+    ) {
+      throw new Error("Local QoL persistence index is missing or corrupt");
+    }
+  }
+
+  const archiveKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('activity_archives')`,
+  );
+  if (
+    archiveKeys.length !== 1 ||
+    archiveKeys[0]?.table !== "transaction_operations" ||
+    archiveKeys[0].from !== "operation_id" ||
+    archiveKeys[0].to !== "operation_id" ||
+    archiveKeys[0].on_delete !== "CASCADE"
+  )
+    throw new Error("Activity archive foreign key is corrupt");
+
+  const recipientKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('recent_recipients') ORDER BY "from" ASC`,
+  );
+  if (
+    recipientKeys.length !== 2 ||
+    recipientKeys[0]?.table !== "accounts" ||
+    recipientKeys[0].from !== "account_id" ||
+    recipientKeys[0].to !== "id" ||
+    recipientKeys[0].on_delete !== "CASCADE" ||
+    recipientKeys[1]?.table !== "chains" ||
+    recipientKeys[1].from !== "chain_id" ||
+    recipientKeys[1].to !== "id" ||
+    recipientKeys[1].on_delete !== "CASCADE"
+  )
+    throw new Error("Recent recipient foreign keys are corrupt");
+
+  const archiveRows = await database.getAllAsync<{
+    readonly operation_id: unknown;
+    readonly archived_at: unknown;
+  }>("SELECT operation_id, archived_at FROM activity_archives LIMIT 1001");
+  if (
+    archiveRows.length > 1_000 ||
+    archiveRows.some(
+      (row) =>
+        typeof row.operation_id !== "string" ||
+        !/^txop:[0-9a-f]{32}$/u.test(row.operation_id) ||
+        !Number.isSafeInteger(row.archived_at) ||
+        (row.archived_at as number) <= 0,
+    )
+  )
+    throw new Error("Activity archive persistence is corrupt");
+
+  const recipientSettings = await database.getAllAsync<{
+    readonly singleton: unknown;
+    readonly enabled: unknown;
+    readonly enabled_at: unknown;
+  }>("SELECT singleton, enabled, enabled_at FROM recent_recipient_settings");
+  if (
+    recipientSettings.length !== 1 ||
+    recipientSettings[0]?.singleton !== 1 ||
+    (recipientSettings[0].enabled !== 0 &&
+      recipientSettings[0].enabled !== 1) ||
+    (recipientSettings[0].enabled === 0 &&
+      recipientSettings[0].enabled_at !== null) ||
+    (recipientSettings[0].enabled === 1 &&
+      (!Number.isSafeInteger(recipientSettings[0].enabled_at) ||
+        (recipientSettings[0].enabled_at as number) <= 0))
+  )
+    throw new Error("Recent recipient preference is corrupt");
+
+  const recipientRows = await database.getAllAsync<{
+    readonly account_id: unknown;
+    readonly chain_id: unknown;
+    readonly address: unknown;
+    readonly confirmed_at: unknown;
+  }>(
+    `SELECT account_id, chain_id, address, confirmed_at FROM recent_recipients
+     LIMIT ${MAX_RECENT_RECIPIENTS + 1}`,
+  );
+  if (recipientRows.length > MAX_RECENT_RECIPIENTS)
+    throw new Error("Recent recipient capacity is corrupt");
+  for (const row of recipientRows) {
+    const canonical = canonicalRecentRecipient({
+      accountId: row.account_id,
+      chainId: row.chain_id,
+      address: row.address,
+      confirmedAt: row.confirmed_at,
+    });
+    if (canonical.address !== row.address)
+      throw new Error("Recent recipient address is not canonical");
+  }
+
+  const coverRows = await database.getAllAsync<{
+    readonly singleton: unknown;
+    readonly preference: unknown;
+  }>("SELECT singleton, preference FROM app_privacy_cover_settings");
+  if (coverRows.length !== 1 || coverRows[0]?.singleton !== 1)
+    throw new Error("App privacy cover preference is corrupt");
+  revalidateAppPrivacyCoverPreference(coverRows[0].preference);
+
+  const foreignKeyProblems = await database.getFirstAsync<{
+    readonly count: number;
+  }>("SELECT count(*) AS count FROM pragma_foreign_key_check");
+  if ((foreignKeyProblems?.count ?? 1) !== 0)
+    throw new Error("Local QoL foreign-key integrity failed");
+}
+
+async function validateTransactionNotificationPersistenceAgainst(
+  database: SQLiteDatabase,
+  schema: string,
+  statuses: ReadonlySet<string>,
+): Promise<void> {
   const temporary = await database.getFirstAsync<{ readonly name: string }>(
     `SELECT name FROM sqlite_temp_master
      WHERE type IN ('table', 'view')
@@ -3408,9 +3790,7 @@ async function validateTransactionNotificationPersistence(
       );
     }) ||
     (await tableSql(database, "transaction_notification_preferences")) !==
-      normalizeOwnedTableSql(
-        CREATE_TRANSACTION_NOTIFICATION_SCHEMA.split(";")[0] ?? "",
-      )
+      normalizeOwnedTableSql(schema.split(";")[0] ?? "")
   ) {
     throw new Error(
       "Transaction notification preference schema is missing or corrupt",
@@ -3449,10 +3829,8 @@ async function validateTransactionNotificationPersistence(
     ["terminal_status", "TEXT", 1, 3],
     ["reserved_at", "INTEGER", 1, 0],
   ] as const;
-  const reservationSql = CREATE_TRANSACTION_NOTIFICATION_SCHEMA.slice(
-    CREATE_TRANSACTION_NOTIFICATION_SCHEMA.indexOf(
-      "CREATE TABLE transaction_notification_reservations",
-    ),
+  const reservationSql = schema.slice(
+    schema.indexOf("CREATE TABLE transaction_notification_reservations"),
   );
   if (
     reservationColumns.length !== expectedReservation.length ||
@@ -3509,8 +3887,8 @@ async function validateTransactionNotificationPersistence(
         !/^txop:[0-9a-f]{32}$/u.test(row.operation_id) ||
         typeof row.hash !== "string" ||
         !/^0x[0-9a-f]{64}$/u.test(row.hash) ||
-        (row.terminal_status !== "confirmed" &&
-          row.terminal_status !== "failed") ||
+        typeof row.terminal_status !== "string" ||
+        !statuses.has(row.terminal_status) ||
         typeof reservedAt !== "number" ||
         !Number.isSafeInteger(reservedAt) ||
         reservedAt <= 0

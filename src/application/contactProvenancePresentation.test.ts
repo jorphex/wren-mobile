@@ -39,7 +39,7 @@ test("contact provenance formatting cannot crash on invalid date evidence", () =
   );
   assert.equal(
     compactContactOutsideWrenStatus(undefined),
-    "Saved — no outside check",
+    "Saved · no outside check recorded",
   );
   assert.equal(
     compactContactOutsideWrenStatus(Number.MAX_SAFE_INTEGER),
@@ -52,7 +52,7 @@ test("contact review, list, and Send preserve conditional local provenance", () 
   assert.match(contactList, /compactContactOutsideWrenStatus/u);
   assert.match(send, /compactContactOutsideWrenStatus/u);
   assert.match(contactList, /not verified by Wren/u);
-  assert.match(send, /Wren does not verify contacts/u);
+  assert.match(send, /Wren does not verify addresses/u);
   assert.match(send, /contactProvenance\(props\.contact\)/u);
   assert.match(send, /contactProvenance\(item\)/u);
   assert.match(send, /compactContactOutsideWrenStatus\(/u);

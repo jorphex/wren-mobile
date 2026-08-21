@@ -2,6 +2,14 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 
+import {
+  archiveActivityOperation,
+  clearCompletedActivityHistory,
+  listArchivedActivityOperationIds,
+  restoreArchivedActivityOperation,
+} from "../../src/adapters/sqlite/activityArchive";
+import { canClearActivityEntry } from "../../src/application/activityListControls";
+import type { ActivityTimelineEntry } from "../../src/application/activityTimeline";
 import { useActivityTimeline } from "../../src/application/useActivityTimeline";
 import {
   canOfferIdenticalByteRetry,
@@ -9,6 +17,7 @@ import {
   updateCheckedUncertain,
 } from "../../src/application/activityRecoveryPolicy";
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
+import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
@@ -18,6 +27,7 @@ import {
 } from "../../src/application/transactionExecutionRuntime.native";
 
 type RecoveryAction = "check" | "retry" | "submit";
+const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 
 type RecoveryState = Readonly<{
   action: RecoveryAction;
@@ -28,7 +38,13 @@ export default function ActivityRoute() {
   const database = useSQLiteContext();
   const navigateOnce = useSingleNavigation();
   const retryAlert = useSingleAction();
+  const archiveAction = useSingleAction();
+  const clearAction = useSingleAction();
   const timeline = useActivityTimeline(database);
+  const privacy = useBalancePrivacyPresentation(
+    database,
+    NO_BALANCE_PRIVACY_SCOPES,
+  );
   const refreshTimeline = timeline.refresh;
   const mountedRef = useRef(true);
   const controllerRef = useRef<AbortController | undefined>(undefined);
@@ -39,6 +55,9 @@ export default function ActivityRoute() {
   const [notice, setNotice] = useState<
     { readonly message: string; readonly tone: "error" | "notice" } | undefined
   >();
+  const [archivedOperationIds, setArchivedOperationIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -49,10 +68,136 @@ export default function ActivityRoute() {
     };
   }, []);
 
+  const loadArchives = useCallback(async () => {
+    try {
+      const archived = await listArchivedActivityOperationIds(database);
+      if (mountedRef.current) setArchivedOperationIds(archived);
+    } catch {
+      if (mountedRef.current) {
+        setNotice({
+          message: "Local Activity visibility could not be read.",
+          tone: "error",
+        });
+      }
+    }
+  }, [database]);
+
+  useEffect(() => {
+    const task = setTimeout(() => void loadArchives(), 0);
+    return () => clearTimeout(task);
+  }, [loadArchives]);
+
   const refresh = useCallback(async () => {
     setCheckedUncertain(new Set());
-    await refreshTimeline();
-  }, [refreshTimeline]);
+    await Promise.all([refreshTimeline(), loadArchives()]);
+  }, [loadArchives, refreshTimeline]);
+
+  const archive = useCallback(
+    (entry: ActivityTimelineEntry) => {
+      archiveAction.run(async () => {
+        try {
+          const changed = await archiveActivityOperation(database, {
+            operationId: entry.operationId,
+            expectedUpdatedAt: entry.updatedAt,
+            archivedAtMs: Date.now(),
+          });
+          if (!mountedRef.current) return;
+          if (!changed) {
+            setNotice({
+              message:
+                "That Activity record changed before it could be archived.",
+              tone: "error",
+            });
+            return;
+          }
+          await loadArchives();
+          setNotice({ message: "Archived on this device.", tone: "notice" });
+        } catch {
+          if (mountedRef.current) {
+            setNotice({
+              message: "That Activity record could not be archived.",
+              tone: "error",
+            });
+          }
+        }
+      });
+    },
+    [archiveAction, database, loadArchives],
+  );
+
+  const restore = useCallback(
+    (operationId: string) => {
+      archiveAction.run(async () => {
+        try {
+          await restoreArchivedActivityOperation(database, operationId);
+          if (!mountedRef.current) return;
+          await loadArchives();
+          setNotice({ message: "Restored to Activity.", tone: "notice" });
+        } catch {
+          if (mountedRef.current) {
+            setNotice({
+              message: "That Activity record could not be restored.",
+              tone: "error",
+            });
+          }
+        }
+      });
+    },
+    [archiveAction, database, loadArchives],
+  );
+
+  const clear = useCallback(
+    (entries: readonly ActivityTimelineEntry[]) => {
+      const candidates = entries.filter(canClearActivityEntry);
+      if (candidates.length === 0) return;
+      clearAction.run(() =>
+        Alert.alert(
+          "Clear completed Activity?",
+          "This permanently removes completed local Activity and saved recent recipients. Pending submissions, WalletConnect, and Earn records stay available.",
+          [
+            { text: "Cancel", style: "cancel", onPress: clearAction.release },
+            {
+              text: "Clear history",
+              style: "destructive",
+              onPress: () => {
+                clearAction.release();
+                void (async () => {
+                  try {
+                    const result = await clearCompletedActivityHistory(
+                      database,
+                      candidates.map((entry) => ({
+                        operationId: entry.operationId,
+                        expectedUpdatedAt: entry.updatedAt,
+                      })),
+                    );
+                    if (!mountedRef.current) return;
+                    await Promise.all([refreshTimeline(), loadArchives()]);
+                    setNotice({
+                      message:
+                        result.skipped === 0
+                          ? `Cleared ${result.cleared} local Activity ${result.cleared === 1 ? "record" : "records"}.`
+                          : `Cleared ${result.cleared}; kept ${result.skipped} protected or changed ${result.skipped === 1 ? "record" : "records"}.`,
+                      tone: "notice",
+                    });
+                  } catch {
+                    if (mountedRef.current) {
+                      setNotice({
+                        message:
+                          "Completed Activity could not be cleared. Nothing was changed.",
+                        tone: "error",
+                      });
+                    }
+                  }
+                })();
+              },
+            },
+          ],
+          { onDismiss: clearAction.release },
+        ),
+      );
+    },
+    [clearAction, database, loadArchives, refreshTimeline],
+  );
 
   const runRecovery = useCallback(
     async (action: RecoveryAction, operationId: string) => {
@@ -183,7 +328,10 @@ export default function ActivityRoute() {
   return (
     <ActivityScreen
       checkedUncertain={checkedUncertain}
+      archivedOperationIds={archivedOperationIds}
+      onArchive={archive}
       onCheckStatus={(operationId) => void runRecovery("check", operationId)}
+      onClear={clear}
       onOpen={(operationId) =>
         void navigateOnce({
           pathname: "/activity/[operationId]",
@@ -192,11 +340,13 @@ export default function ActivityRoute() {
       }
       onRefresh={() => void refresh()}
       onRetryIdenticalBytes={confirmRetry}
+      onRestore={restore}
       onSubmitSigned={(operationId) => void runRecovery("submit", operationId)}
       {...(notice ? { notice } : {})}
       {...(recovery ? { recovery } : {})}
       refreshing={timeline.refreshing}
       snapshot={timeline}
+      valuesHidden={privacy.accountValuesHidden}
     />
   );
 }

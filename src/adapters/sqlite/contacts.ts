@@ -31,6 +31,11 @@ export interface ContactMetadataUpdate {
   readonly checkedOutsideWrenAt: number | undefined;
 }
 
+export interface ContactImportMergeResult {
+  readonly inserted: readonly Contact[];
+  readonly skippedDuplicateCount: number;
+}
+
 function decodeContactRow(row: ContactRow): Contact {
   return revalidateContact({
     id: row.id,
@@ -163,6 +168,88 @@ export async function insertContact(
   });
   if (!persisted) throw new Error("Contact was not persisted");
   return persisted;
+}
+
+/**
+ * Inserts the already-confirmed import candidates as one transaction.  A
+ * malformed candidate, concurrent capacity change, or persistence mismatch
+ * rolls back every insert; duplicates that existed at confirmation time are
+ * intentionally reported and skipped rather than overwriting local contacts.
+ */
+export async function mergeImportedContacts(
+  database: SQLiteDatabase,
+  candidates: readonly Contact[],
+): Promise<ContactImportMergeResult> {
+  const canonical = candidates.map((candidate) => revalidateContact(candidate));
+  if (canonical.length > MAX_CONTACTS)
+    throw new Error("Contact import is too large");
+  const identities = new Set<string>();
+  const addresses = new Set<string>();
+  const labels = new Set<string>();
+  for (const contact of canonical) {
+    if (
+      identities.has(contact.id) ||
+      addresses.has(contactAddressKey(contact.address)) ||
+      labels.has(contact.label.toLocaleLowerCase()) ||
+      contact.checkedOutsideWrenAt !== undefined
+    ) {
+      throw new Error("Contact import candidates are invalid");
+    }
+    identities.add(contact.id);
+    addresses.add(contactAddressKey(contact.address));
+    labels.add(contact.label.toLocaleLowerCase());
+  }
+  let result: ContactImportMergeResult | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    const existing = await listContactsInTransaction(transaction);
+    const existingAddresses = new Set(
+      existing.map((contact) => contactAddressKey(contact.address)),
+    );
+    const existingLabels = new Set(
+      existing.map((contact) => contact.label.toLocaleLowerCase()),
+    );
+    const inserted = canonical.filter(
+      (contact) =>
+        !existingAddresses.has(contactAddressKey(contact.address)) &&
+        !existingLabels.has(contact.label.toLocaleLowerCase()) &&
+        !existing.some((other) => other.id === contact.id),
+    );
+    if (existing.length + inserted.length > MAX_CONTACTS) {
+      throw new Error("Contact import exceeds capacity");
+    }
+    for (const contact of inserted) {
+      const write = await transaction.runAsync(
+        `INSERT INTO contacts (
+           id, label, address, note, created_at, updated_at,
+           checked_outside_wren_at
+         ) VALUES (
+           $id, $label, $address, $note, $createdAt, $updatedAt,
+           $checkedOutsideWrenAt
+         )`,
+        contactParameters(contact),
+      );
+      if (write.changes !== 1)
+        throw new Error("Contact import was not inserted");
+    }
+    const after = await listContactsInTransaction(transaction);
+    const persisted = inserted.map((contact) =>
+      after.find((candidate) => candidate.id === contact.id),
+    );
+    if (
+      persisted.some(
+        (contact, index) =>
+          !contact || !contactEquals(contact, inserted[index]!),
+      )
+    ) {
+      throw new Error("Contact import persistence verification failed");
+    }
+    result = Object.freeze({
+      inserted: Object.freeze(persisted as Contact[]),
+      skippedDuplicateCount: canonical.length - inserted.length,
+    });
+  });
+  if (!result) throw new Error("Contact import was not persisted");
+  return result;
 }
 
 function metadataRecord(input: unknown): {

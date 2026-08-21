@@ -35,6 +35,7 @@ import type { TransactionOperation } from "../../src/adapters/sqlite/transaction
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
 import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
 import { compactContactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
+import { searchContacts } from "../../src/application/contactSearch";
 import {
   buildNativeSendReview,
   type NativeSendReviewRequest,
@@ -72,6 +73,8 @@ import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenCameraScanner } from "../../src/components/WrenCameraScanner";
 import { WrenIcon } from "../../src/components/WrenIcon";
+import { WrenInput } from "../../src/components/WrenInput";
+import { RecentRecipientSuggestions } from "../../src/components/recipients/RecentRecipientSuggestions";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -1287,6 +1290,14 @@ export default function SendScreen() {
               onReview={() => void buildReview()}
               onUseMax={() => void buildMax()}
               onSetManualAddress={setManualRecipient}
+              recentRecipientSuggestions={
+                <RecentRecipientSuggestions
+                  accountId={selectedSigner?.id}
+                  chainId={publicState.chain.id}
+                  database={database}
+                  onChoose={setManualRecipient}
+                />
+              }
               onRecipientBlur={withdrawEnsResolution}
               onRecipientFocus={resumeEnsResolution}
               onSelectSigner={() => undefined}
@@ -1966,6 +1977,12 @@ function Erc20SendScreen({
                 variant="secondary"
               />
             </View>
+            <RecentRecipientSuggestions
+              accountId={publicState.signer.id}
+              chainId={publicState.chain.id}
+              database={database}
+              onChoose={(address) => setRecipient(address)}
+            />
           </>
         )}
       </Field>
@@ -2225,6 +2242,7 @@ const NewTransfer = forwardRef<
     readonly recipientValid: boolean;
     readonly recipientError: RecipientError | undefined;
     readonly recipientCopied: boolean;
+    readonly recentRecipientSuggestions: React.ReactNode;
     readonly recipientStatus: RecipientStatus;
     readonly scannerOpen: boolean;
     readonly usingMax: boolean;
@@ -2438,6 +2456,7 @@ const NewTransfer = forwardRef<
                 <Text style={styles.secondaryText}>Scan address</Text>
               </Pressable>
             </View>
+            {props.recentRecipientSuggestions}
             {props.recipientStatus === "resolving" ? (
               <Text accessibilityLiveRegion="polite" style={styles.hint}>
                 Resolving ENS…
@@ -2568,6 +2587,11 @@ function ContactPicker({
 }) {
   const titleRef = useRef<React.ElementRef<typeof Text>>(null);
   const reduceMotion = useWrenReducedMotion();
+  const [query, setQuery] = useState("");
+  const visibleContacts = useMemo(
+    () => searchContacts(contacts, query),
+    [contacts, query],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -2606,16 +2630,39 @@ function ContactPicker({
               Saved contacts
             </Text>
             <Text style={styles.modalBody}>
-              Names are local labels. Wren does not verify contacts. Review the
+              Names are local labels. Wren does not verify addresses. Review the
               full address.
             </Text>
+            <View style={styles.contactSearch}>
+              <WrenInput
+                autoCapitalize="none"
+                autoCorrect={false}
+                label="Search saved contacts"
+                maxLength={120}
+                onChangeText={setQuery}
+                placeholder="Name, address, or note"
+                returnKeyType="search"
+                value={query}
+              />
+              <Text
+                accessibilityLiveRegion="polite"
+                style={styles.contactSearchStatus}
+              >
+                {visibleContacts.length}{" "}
+                {visibleContacts.length === 1 ? "contact" : "contacts"}
+              </Text>
+            </View>
             <FlatList
               contentContainerStyle={styles.contactList}
-              data={contacts}
+              data={visibleContacts}
               keyExtractor={(contact) => contact.id}
               keyboardShouldPersistTaps="handled"
               ListEmptyComponent={
-                <Text style={styles.hint}>No saved contacts.</Text>
+                <Text style={styles.hint}>
+                  {contacts.length === 0
+                    ? "No saved contacts."
+                    : "No saved contacts match that search."}
+                </Text>
               }
               renderItem={({ item }) => (
                 <Pressable
@@ -3352,6 +3399,12 @@ const styles = StyleSheet.create({
     marginTop: wrenSpace[2],
   },
   contactList: { paddingTop: wrenSpace[3] },
+  contactSearch: { marginTop: wrenSpace[3] },
+  contactSearchStatus: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+    marginTop: wrenSpace[1],
+  },
   scanFeedback: { gap: wrenSpace[3], marginTop: wrenSpace[3] },
   contactRow: {
     borderBottomColor: wrenColors.borderSubtle,

@@ -1,3 +1,4 @@
+import * as Clipboard from "expo-clipboard";
 import {
   useFocusEffect,
   useLocalSearchParams,
@@ -6,7 +7,7 @@ import {
 } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert } from "react-native";
+import { AccessibilityInfo, Alert } from "react-native";
 
 import {
   deleteContact,
@@ -34,6 +35,7 @@ export default function ContactDetailScreen() {
   const navigation = useNavigation();
   const router = useRouter();
   const deleteAlert = useSingleAction();
+  const copyAction = useSingleAction();
   const [contact, setContact] = useState<Contact>();
   const [resolvedId, setResolvedId] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -79,8 +81,9 @@ export default function ContactDetailScreen() {
       return () => {
         mounted.current = false;
         loadGeneration.current += 1;
+        copyAction.release();
       };
-    }, [contactId, load]),
+    }, [contactId, copyAction, load]),
   );
   useEffect(
     () =>
@@ -233,6 +236,32 @@ export default function ContactDetailScreen() {
       ),
     );
   };
+  const copyAddress = () => {
+    if (!contact || busy) return;
+    const operationContactId = contact.id;
+    copyAction.run(async () => {
+      try {
+        const copied = await Clipboard.setStringAsync(contact.address);
+        if (!copied) throw new Error("clipboard-write-failed");
+        if (
+          mounted.current &&
+          currentContactId.current === operationContactId
+        ) {
+          setError(undefined);
+          setStatus("Full address copied.");
+          AccessibilityInfo.announceForAccessibility("Full address copied");
+        }
+      } catch {
+        if (
+          mounted.current &&
+          currentContactId.current === operationContactId
+        ) {
+          setStatus(undefined);
+          setError("Full address could not be copied.");
+        }
+      }
+    });
+  };
   const leaveContact = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/contacts");
@@ -263,6 +292,13 @@ export default function ContactDetailScreen() {
               setStatus(undefined);
             }}
             onSave={(value) => void save(value)}
+          />
+          <WrenButton
+            accessibilityHint="Copies the complete wallet address"
+            disabled={busy}
+            label="Copy full address"
+            onPress={copyAddress}
+            variant="secondary"
           />
           <WrenButton
             disabled={busy}

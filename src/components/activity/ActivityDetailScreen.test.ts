@@ -37,7 +37,7 @@ test("Activity detail is a read-only inspector with distinct local and configure
   assert.match(screen, /return "Earn step"/u);
   assert.match(
     screen,
-    /stopped checking after 30 days\. No current network evidence is shown\./u,
+    /stopped monitoring after 30 days\. No current network evidence is shown\./u,
   );
   assert.match(
     screen,
@@ -82,6 +82,9 @@ test("Activity detail is a read-only inspector with distinct local and configure
     screen,
     /detail\.chain\.availability === "enabled" && detail\.receipt/u,
   );
+  assert.match(screen, /valuesHidden = true/u);
+  assert.match(screen, /MASKED_BALANCE_VALUE/u);
+  assert.match(route, /valuesHidden=\{privacy\.accountValuesHidden\}/u);
   assert.doesNotMatch(screen, /detail\.chain\.configuration/u);
   assert.doesNotMatch(
     screen,

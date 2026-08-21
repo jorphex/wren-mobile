@@ -130,6 +130,8 @@ export class ActivityTimelineInterruptedError extends Error {
 interface ActivityTimelineReadResult {
   readonly snapshot: ActivityTimelineSnapshot;
   readonly liveViews: ReadonlyMap<string, PublicTransactionActivity>;
+  /** Opaque locally validated operation rows that produced this publication. */
+  readonly operations: readonly TransactionOperation[];
 }
 
 const EMPTY_ENTRIES = Object.freeze([]) as readonly ActivityTimelineEntry[];
@@ -649,6 +651,7 @@ export async function readActivityTimeline(
       truncated,
     }),
     liveViews,
+    operations: Object.freeze(newest),
   });
 }
 
@@ -661,6 +664,18 @@ export interface ActivityTimelineObserver {
 export interface CreateActivityTimelineObserverOptions {
   readonly database: SQLiteDatabase;
   readonly publish: (snapshot: ActivityTimelineSnapshot) => void;
+  /**
+   * Best-effort post-publication hook for local convenience state. It receives
+   * only fresh receipt-success evidence and cannot affect Activity authority.
+   */
+  readonly onFreshConfirmedLocalSend?: (
+    operation: TransactionOperation,
+    observed: Readonly<{
+      readonly status: "confirmed";
+      readonly receiptStatus: "0x1";
+      readonly confirmedAt: number;
+    }>,
+  ) => void | Promise<void>;
   readonly dependencies?: Partial<ActivityTimelineReadDependencies>;
   readonly intervalMs?: number;
 }
@@ -683,6 +698,7 @@ export function createActivityTimelineObserver(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> | undefined;
   let previous = new Map<string, PublicTransactionActivity>();
+  const reportedFreshConfirmations = new Set<string>();
 
   const clearTimer = () => {
     if (timer !== undefined) clearTimeout(timer);
@@ -715,6 +731,37 @@ export function createActivityTimelineObserver(
         ) {
           previous = new Map(result.liveViews);
           options.publish(result.snapshot);
+          if (options.onFreshConfirmedLocalSend) {
+            const confirmedAt = result.snapshot.refreshedAtMs;
+            if (confirmedAt !== null) {
+              for (const operation of result.operations) {
+                const view = result.liveViews.get(operation.operationId);
+                if (
+                  operation.state !== "submitted" ||
+                  view?.freshness !== "fresh" ||
+                  view.activity.status !== "confirmed" ||
+                  view.activity.receipt?.status !== 1
+                ) {
+                  reportedFreshConfirmations.delete(operation.operationId);
+                  continue;
+                }
+                if (reportedFreshConfirmations.has(operation.operationId)) {
+                  continue;
+                }
+                reportedFreshConfirmations.add(operation.operationId);
+                Promise.resolve(
+                  options.onFreshConfirmedLocalSend(operation, {
+                    status: "confirmed",
+                    receiptStatus: "0x1",
+                    confirmedAt,
+                  }),
+                ).catch(() => {
+                  // Convenience history must never affect published evidence.
+                  reportedFreshConfirmations.delete(operation.operationId);
+                });
+              }
+            }
+          }
         }
       })
       .catch((error: unknown) => {
@@ -763,6 +810,7 @@ export function createActivityTimelineObserver(
       controller?.abort();
       controller = undefined;
       previous.clear();
+      reportedFreshConfirmations.clear();
       options.publish(PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT);
     },
   });

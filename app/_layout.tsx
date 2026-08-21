@@ -22,6 +22,7 @@ import {
 import { WrenScreen } from "../src/components/WrenScreen";
 import { WrenStateView } from "../src/components/WrenStateView";
 import { TransactionNotificationMonitor } from "../src/components/TransactionNotificationMonitor";
+import { AppPrivacyCover } from "../src/components/privacy/AppPrivacyCover";
 import { useWrenReducedMotion, wrenColors } from "../src/design/wren";
 
 // SDK 57 requires this at module scope so the native splash cannot disappear
@@ -217,6 +218,7 @@ function ProductStack({
   entryTarget?: ProductEntryTarget;
   returning: boolean;
 }>) {
+  const database = useSQLiteContext();
   const router = useRouter();
   const reduceMotion = useWrenReducedMotion();
   useEffect(() => {
@@ -227,7 +229,7 @@ function ProductStack({
     return () => cancelAnimationFrame(frame);
   }, [entryTarget, returning, router]);
   return (
-    <>
+    <AppPrivacyCover database={database}>
       {returning ? <TransactionNotificationMonitor /> : null}
       <Stack
         screenOptions={{
@@ -252,7 +254,7 @@ function ProductStack({
           <Stack.Screen name="onboarding" />
         </Stack.Protected>
       </Stack>
-    </>
+    </AppPrivacyCover>
   );
 }
 

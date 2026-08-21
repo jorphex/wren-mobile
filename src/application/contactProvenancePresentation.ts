@@ -15,7 +15,7 @@ export function compactContactOutsideWrenStatus(
   checkedOutsideWrenAt: number | undefined,
 ): string {
   return checkedOutsideWrenAt === undefined
-    ? "Saved — no outside check"
+    ? "Saved · no outside check recorded"
     : `Checked outside Wren · ${outsideWrenCheckDate(checkedOutsideWrenAt)}`;
 }
 

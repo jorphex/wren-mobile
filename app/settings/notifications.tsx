@@ -131,7 +131,7 @@ export default function NotificationSettingsScreen() {
             disabled={saving}
             onPress={() => void toggle()}
             showChevron={false}
-            subtitle="Get a local update when a submitted transaction finishes."
+            subtitle="Get local status updates for submitted transactions."
             title="Transaction status updates"
             trailing={
               <Text style={styles.value}>
@@ -141,7 +141,7 @@ export default function NotificationSettingsScreen() {
           />
           <Text style={styles.note}>
             Local and best effort. Wren checks only while it can run in the
-            background. There are no remote push alerts.
+            background. No addresses, amounts, or hashes appear in alerts.
           </Text>
           {permissionMessage ? (
             <Text accessibilityRole="alert" style={styles.error}>

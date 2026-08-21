@@ -120,6 +120,7 @@ function v3Database(): DatabaseSync {
 }
 
 function downgradeTransactionOperationsToV8(database: DatabaseSync): void {
+  dropV23LocalQolFixture(database);
   database.exec(`
     DROP TABLE asset_price_observations;
     DROP TABLE asset_balance_observations;
@@ -202,6 +203,15 @@ function downgradeTransactionOperationsToV8(database: DatabaseSync): void {
     FROM transaction_operations_v9;
     DROP TABLE transaction_operations_v9;
     PRAGMA user_version = 8;
+  `);
+}
+
+function dropV23LocalQolFixture(database: DatabaseSync): void {
+  database.exec(`
+    DROP TABLE activity_archives;
+    DROP TABLE recent_recipients;
+    DROP TABLE recent_recipient_settings;
+    DROP TABLE app_privacy_cover_settings;
   `);
 }
 
@@ -397,6 +407,7 @@ describe("public database migrations", () => {
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_notification_reservations'",
       )
       .get()?.sql as string;
+    dropV23LocalQolFixture(database);
     database.exec(
       "DROP TABLE transaction_notification_reservations; ALTER TABLE transaction_operations RENAME TO transaction_operations_v19_fixture;",
     );
@@ -604,6 +615,7 @@ describe("public database migrations", () => {
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_notification_reservations'",
       )
       .get()?.sql as string;
+    dropV23LocalQolFixture(database);
     database.exec(
       "DROP TABLE wallet_call_bundle_operations; DROP TABLE transaction_notification_reservations; ALTER TABLE transaction_operations RENAME TO transaction_operations_v21_fixture;",
     );
@@ -736,6 +748,98 @@ describe("public database migrations", () => {
     `);
     database.exec("PRAGMA ignore_check_constraints = OFF");
     await assert.rejects(() => migratePublicDatabase(adapter));
+    database.close();
+  });
+
+  test("upgrades populated v22 notification reservations and creates strict local QoL persistence", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    const operationId = `txop:${"7".repeat(32)}`;
+    const hash = keccak256(migrationRaw);
+    database
+      .prepare(
+        `INSERT INTO transaction_operations VALUES (
+          ?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?,
+          'submitted', ?, ?, 1, 2
+        )`,
+      )
+      .run(
+        operationId,
+        `0x${"1".repeat(64)}`,
+        `0x${"2".repeat(64)}`,
+        `local:${"a".repeat(32)}:${migrationSigner.address.toLowerCase()}`,
+        migrationSigner.address,
+        migrationUnsigned,
+        migrationRaw,
+        hash,
+      );
+    const currentReservationSql = String(
+      database
+        .prepare(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_notification_reservations'",
+        )
+        .get()?.sql,
+    );
+    database.exec("DROP TABLE transaction_notification_reservations;");
+    database.exec(
+      currentReservationSql.replace(
+        "terminal_status IN ('confirmed', 'failed', 'reorged', 'long-pending', 'monitoring-stopped')",
+        "terminal_status IN ('confirmed', 'failed')",
+      ),
+    );
+    database
+      .prepare(
+        "INSERT INTO transaction_notification_reservations VALUES (?, ?, 'confirmed', 2)",
+      )
+      .run(operationId, hash);
+    dropV23LocalQolFixture(database);
+    database.exec("PRAGMA user_version = 22;");
+
+    await migratePublicDatabase(adapter);
+    assert.equal(
+      database.prepare("PRAGMA user_version").get()?.user_version,
+      PUBLIC_DATABASE_SCHEMA_VERSION,
+    );
+    assert.deepEqual(
+      {
+        ...database
+          .prepare(
+            "SELECT terminal_status, reserved_at FROM transaction_notification_reservations",
+          )
+          .get(),
+      },
+      { terminal_status: "confirmed", reserved_at: 2 },
+    );
+    database
+      .prepare(
+        "INSERT INTO transaction_notification_reservations VALUES (?, ?, 'reorged', 3)",
+      )
+      .run(operationId, hash);
+    assert.deepEqual(
+      {
+        ...database
+          .prepare(
+            "SELECT singleton, enabled, enabled_at FROM recent_recipient_settings",
+          )
+          .get(),
+      },
+      { singleton: 1, enabled: 0, enabled_at: null },
+    );
+    assert.deepEqual(
+      {
+        ...database
+          .prepare(
+            "SELECT singleton, preference FROM app_privacy_cover_settings",
+          )
+          .get(),
+      },
+      { singleton: 1, preference: "off" },
+    );
+    database.exec(
+      "CREATE TRIGGER activity_archive_spoof AFTER INSERT ON activity_archives BEGIN SELECT 1; END;",
+    );
+    await assert.rejects(migratePublicDatabase(adapter));
     database.close();
   });
 
