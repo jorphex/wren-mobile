@@ -213,6 +213,11 @@ export async function clearCompletedActivityHistory(
       }
     }
     await transaction.runAsync("DELETE FROM outbound_target_memory");
+    // These are local presentation records, not signed-recovery or network
+    // authority. Keep incoming cursors so an explicit privacy clear does not
+    // immediately repopulate the same historical log range.
+    await transaction.runAsync("DELETE FROM wallet_connect_request_events");
+    await transaction.runAsync("DELETE FROM incoming_erc20_activity");
     await clearRecentRecipientsInTransaction(transaction);
   });
   notifyRecentRecipientsChanged();

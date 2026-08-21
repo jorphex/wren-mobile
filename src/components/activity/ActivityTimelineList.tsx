@@ -61,6 +61,15 @@ const STATUS_COPY: Readonly<
     label: "Monitoring stopped",
     detail: "Wren stopped monitoring after 30 days.",
   },
+  approved: {
+    label: "Approved",
+    detail: "Request settled through WalletConnect.",
+  },
+  rejected: { label: "Rejected", detail: "Request was not approved." },
+  unavailable: {
+    label: "Unavailable",
+    detail: "Request could not be authorized.",
+  },
 });
 
 const STATUS_TONES: Readonly<Record<ActivityTimelineStatus, string>> =
@@ -73,6 +82,9 @@ const STATUS_TONES: Readonly<Record<ActivityTimelineStatus, string>> =
     reorged: wrenColors.warning,
     interrupted: wrenColors.textMuted,
     "monitoring-stopped": wrenColors.textMuted,
+    approved: wrenColors.success,
+    rejected: wrenColors.textMuted,
+    unavailable: wrenColors.warning,
   });
 
 const STATUS_PIXELS: Readonly<
@@ -86,6 +98,9 @@ const STATUS_PIXELS: Readonly<
   reorged: ["01110", "10001", "00101", "01001", "01110"],
   interrupted: ["00000", "00000", "11111", "00000", "00000"],
   "monitoring-stopped": ["00000", "01010", "01010", "01010", "00000"],
+  approved: ["00000", "00001", "10010", "01100", "00000"],
+  rejected: ["00000", "00000", "11111", "00000", "00000"],
+  unavailable: ["01110", "10001", "00100", "00000", "00100"],
 });
 
 function compact(value: string): string {
@@ -103,6 +118,10 @@ function valueLabel(
   valuesHidden: boolean,
 ): string {
   if (valuesHidden) return "Amount hidden";
+  if (entry.kind === "incoming-erc20") {
+    return `${entry.amountBaseUnits.toString()} base units received`;
+  }
+  if (entry.kind === "walletconnect-request") return "No transaction amount";
   if (entry.kind === "erc20-transfer") {
     return `${entry.token.amountBaseUnits.toString()} base units`;
   }
@@ -113,6 +132,20 @@ function valueLabel(
 }
 
 function identityLabel(entry: ActivityTimelineEntry): string {
+  if (entry.kind === "walletconnect-request") {
+    return entry.methodClass === "personal-sign"
+      ? "WalletConnect signature"
+      : entry.methodClass === "eip712"
+        ? "WalletConnect typed-data signature"
+        : entry.methodClass === "send-transaction"
+          ? "WalletConnect transaction"
+          : entry.methodClass === "wallet-call"
+            ? "WalletConnect calls"
+            : entry.methodClass === "chain"
+              ? "WalletConnect network"
+              : "WalletConnect account";
+  }
+  if (entry.kind === "incoming-erc20") return "Token received";
   if (entry.kind === "native-transfer") return "Native transfer";
   if (entry.kind === "erc20-transfer") return "Token transfer";
   if (entry.kind === "eip7702-revocation") return "Delegation removal";
@@ -121,9 +154,21 @@ function identityLabel(entry: ActivityTimelineEntry): string {
 }
 
 function recipient(entry: ActivityTimelineEntry): string {
+  if (entry.kind === "walletconnect-request") return entry.accountAddress;
+  if (entry.kind === "incoming-erc20") return entry.contractAddress;
   if (entry.kind === "erc20-transfer") return entry.token.recipient;
   if (entry.kind === "eip7702-revocation") return entry.authority;
   return entry.to;
+}
+
+function contextLabel(entry: ActivityTimelineEntry): string {
+  if (entry.kind === "incoming-erc20") {
+    return `${networkLabel(entry.chainId)} · token contract ${compact(entry.contractAddress)}`;
+  }
+  if (entry.kind === "walletconnect-request") {
+    return `${networkLabel(entry.chainId)} · account ${compact(entry.accountAddress)}`;
+  }
+  return `${networkLabel(entry.chainId)} · to ${compact(recipient(entry))}`;
 }
 
 function timeLabel(milliseconds: number): string {
@@ -172,10 +217,14 @@ export function ActivityTimelineRow({
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const copy = STATUS_COPY[entry.status];
   const identity = identityLabel(entry);
+  const transactionEntry =
+    entry.kind !== "walletconnect-request" && entry.kind !== "incoming-erc20";
   const stale = entry.freshness === "stale";
   const unrefreshed = entry.freshness === "durable-only";
   const detail =
-    entry.status === "monitoring-stopped" && entry.networkSubmission === "none"
+    transactionEntry &&
+    entry.status === "monitoring-stopped" &&
+    entry.networkSubmission === "none"
       ? "Wren stopped monitoring after 30 days. No network submission is recorded."
       : unrefreshed && entry.status === "uncertain"
         ? "Submission outcome is uncertain. Wren has not refreshed network evidence."
@@ -183,12 +232,16 @@ export function ActivityTimelineRow({
           ? "Recorded as submitted on this device. Wren has not refreshed network evidence."
           : copy.detail;
   const confirmationCopy =
-    entry.confirmations === null
+    !transactionEntry || entry.confirmations === null
       ? ""
       : ` ${entry.confirmations.toString()} ${entry.confirmations === 1n ? "confirmation" : "confirmations"} observed.`;
-  const evidenceIdentity = entry.transactionHash
-    ? " A transaction hash is recorded."
-    : " Local review; no transaction hash.";
+  const evidenceIdentity = !transactionEntry
+    ? entry.kind === "incoming-erc20"
+      ? " Confirmed log facts were read from the configured RPC."
+      : " Stored without request contents or app identity."
+    : entry.transactionHash
+      ? " A transaction hash is recorded."
+      : " Local review; no transaction hash.";
   const showDetail =
     stale ||
     entry.status === "uncertain" ||
@@ -196,77 +249,92 @@ export function ActivityTimelineRow({
     entry.status === "failed" ||
     entry.status === "monitoring-stopped";
   const showSignedAction =
+    transactionEntry &&
     entry.kind !== "earn-workflow-step" &&
     entry.status === "signed" &&
     onSubmitSigned !== undefined;
   const showUncertainActions =
+    transactionEntry &&
     entry.kind !== "earn-workflow-step" &&
     entry.status === "uncertain" &&
     onCheckStatus !== undefined &&
     onRetryIdenticalBytes !== undefined;
   const showRecovery = showSignedAction || showUncertainActions;
   const canArchive =
+    transactionEntry &&
     entry.kind !== "earn-workflow-step" &&
     (entry.status === "interrupted" ||
       entry.status === "confirmed" ||
       entry.status === "failed" ||
       (entry.status === "monitoring-stopped" &&
         entry.networkSubmission === "recorded"));
+  const accessibilityLabel = `${identity}. ${copy.label}. ${valueLabel(entry, valuesHidden)}. ${contextLabel(entry)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`;
+  const summary = (
+    <>
+      <View style={[styles.summary, largeText && styles.summaryLarge]}>
+        <StatusTile status={entry.status} />
+        <View
+          style={[styles.summaryCopy, largeText && styles.summaryCopyLarge]}
+        >
+          <View style={styles.identity}>
+            <View
+              style={[styles.primaryLine, largeText && styles.primaryLineLarge]}
+            >
+              <Text style={styles.title}>{identity}</Text>
+              <Text style={styles.amount}>
+                {valueLabel(entry, valuesHidden)}
+              </Text>
+            </View>
+            <Text style={styles.context}>{contextLabel(entry)}</Text>
+          </View>
+          <View style={[styles.trailing, largeText && styles.trailingLarge]}>
+            <Text
+              style={[styles.status, { color: STATUS_TONES[entry.status] }]}
+            >
+              {copy.label}
+            </Text>
+            <Text style={styles.time}>{timeLabel(entry.updatedAt)}</Text>
+          </View>
+        </View>
+      </View>
+      {showDetail ? (
+        <Text style={[styles.detail, largeText && styles.detailLarge]}>
+          {detail}
+          {confirmationCopy}
+          {stale ? " Last observed network evidence is shown." : ""}
+        </Text>
+      ) : null}
+    </>
+  );
 
   return (
     <View style={[styles.row, showDetail && styles.rowWithDetail]}>
-      <Pressable
-        accessibilityHint="Opens transaction details"
-        accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry, valuesHidden)} to ${compact(recipient(entry))}. ${networkLabel(entry.chainId)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: recoveryDisabled }}
-        disabled={recoveryDisabled}
-        onPress={() => onOpen(entry.operationId)}
-        style={({ pressed }) => [
-          styles.summaryPressable,
-          recoveryDisabled && styles.summaryDisabled,
-          pressed && styles.pressed,
-        ]}
-      >
-        <View style={[styles.summary, largeText && styles.summaryLarge]}>
-          <StatusTile status={entry.status} />
-          <View
-            style={[styles.summaryCopy, largeText && styles.summaryCopyLarge]}
-          >
-            <View style={styles.identity}>
-              <View
-                style={[
-                  styles.primaryLine,
-                  largeText && styles.primaryLineLarge,
-                ]}
-              >
-                <Text style={styles.title}>{identity}</Text>
-                <Text style={styles.amount}>
-                  {valueLabel(entry, valuesHidden)}
-                </Text>
-              </View>
-              <Text style={styles.context}>
-                {networkLabel(entry.chainId)} · to {compact(recipient(entry))}
-              </Text>
-            </View>
-            <View style={[styles.trailing, largeText && styles.trailingLarge]}>
-              <Text
-                style={[styles.status, { color: STATUS_TONES[entry.status] }]}
-              >
-                {copy.label}
-              </Text>
-              <Text style={styles.time}>{timeLabel(entry.updatedAt)}</Text>
-            </View>
-          </View>
+      {transactionEntry ? (
+        <Pressable
+          // accessibilityLabel={`${identity}. ${copy.label}. ${valueLabel(entry, valuesHidden)} to ${compact(recipient(entry))}. ${networkLabel(entry.chainId)}`}
+          accessibilityHint="Opens transaction details"
+          accessibilityLabel={accessibilityLabel}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: recoveryDisabled }}
+          disabled={recoveryDisabled}
+          onPress={() => onOpen(entry.operationId)}
+          style={({ pressed }) => [
+            styles.summaryPressable,
+            recoveryDisabled && styles.summaryDisabled,
+            pressed && styles.pressed,
+          ]}
+        >
+          {summary}
+        </Pressable>
+      ) : (
+        <View
+          accessible
+          accessibilityLabel={accessibilityLabel}
+          style={styles.summaryPressable}
+        >
+          {summary}
         </View>
-        {showDetail ? (
-          <Text style={[styles.detail, largeText && styles.detailLarge]}>
-            {detail}
-            {confirmationCopy}
-            {stale ? " Last observed network evidence is shown." : ""}
-          </Text>
-        ) : null}
-      </Pressable>
+      )}
       {showRecovery ? (
         <View style={[styles.recovery, largeText && styles.recoveryLarge]}>
           <Text accessibilityRole="header" style={styles.recoveryTitle}>

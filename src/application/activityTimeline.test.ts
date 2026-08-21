@@ -20,6 +20,7 @@ import {
   createActivityTimelineObserver,
   MAX_ACTIVITY_REFRESH_CONCURRENCY,
   MAX_ACTIVITY_REFRESH_ENTRIES,
+  MAX_ACTIVITY_TIMELINE_ENTRIES,
   PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT,
   readActivityTimeline,
   type ActivityTimelineReadDependencies,
@@ -553,9 +554,9 @@ describe("production activity timeline", () => {
     assert.equal(retained?.freshness, "stale");
   });
 
-  test("bounds refresh count and concurrency without hiding older local rows", async () => {
+  test("bounds refresh count and publishes only the newest capped timeline", async () => {
     const operations = Array.from(
-      { length: MAX_ACTIVITY_REFRESH_ENTRIES + 8 },
+      { length: MAX_ACTIVITY_TIMELINE_ENTRIES + 8 },
       (_, index) => operation(index + 10),
     );
     let calls = 0;
@@ -577,7 +578,20 @@ describe("production activity timeline", () => {
     });
     assert.equal(calls, MAX_ACTIVITY_REFRESH_ENTRIES);
     assert.ok(maximumActive <= MAX_ACTIVITY_REFRESH_CONCURRENCY);
-    assert.equal(result.snapshot.entries.length, operations.length);
+    assert.equal(result.snapshot.entries.length, MAX_ACTIVITY_TIMELINE_ENTRIES);
+    assert.equal(result.snapshot.truncated, true);
+    assert.deepEqual(
+      result.snapshot.entries.map((entry) => entry.operationId),
+      [...operations]
+        .sort(
+          (left, right) =>
+            right.updatedAt - left.updatedAt ||
+            right.createdAt - left.createdAt ||
+            left.operationId.localeCompare(right.operationId),
+        )
+        .slice(0, MAX_ACTIVITY_TIMELINE_ENTRIES)
+        .map((entry) => entry.operationId),
+    );
     assert.equal(result.snapshot.phase, "stale");
     assert.ok(
       result.snapshot.entries.some(

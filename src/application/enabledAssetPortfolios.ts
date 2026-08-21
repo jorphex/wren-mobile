@@ -22,6 +22,7 @@ import {
 } from "../domain/reviewedTokenCatalog";
 import {
   assetPortfolioTokenDefinition,
+  prioritizeAssetIds,
   readAnchoredNativeBalance,
   type AnchoredNativeBalanceSnapshot,
   type AssetBalanceState,
@@ -266,15 +267,34 @@ function initializeResults(authority: Authority): MutableChainResult[] {
 /** Native then bounded custom reads precede catalog discovery per chain. */
 function createJobs(
   results: readonly MutableChainResult[],
+  requestedAssetIds: readonly string[] | undefined,
 ): readonly ReadJob[] {
   const jobs: ReadJob[] = results.map((_, chainIndex) => ({
     kind: "native" as const,
     chainIndex,
   }));
-  const customTokenIndexesByChain = results.map((result) =>
-    result.tokens
-      .flatMap((token, index) => (token.record ? [index] : []))
-      .slice(0, ENABLED_ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN),
+  const selectedTokenIndexesByChain = results.map((result) => {
+    const assetIdToIndex = new Map<string, number>(
+      result.tokens.map((token, index) => [
+        assetPortfolioTokenDefinition(token).assetId,
+        index,
+      ]),
+    );
+    const selectedAssetIds = prioritizeAssetIds(
+      requestedAssetIds,
+      [...assetIdToIndex.keys()],
+      ENABLED_ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN,
+    );
+    return selectedAssetIds.flatMap((assetId) => {
+      const tokenIndex = assetIdToIndex.get(assetId);
+      return tokenIndex === undefined ? [] : [tokenIndex];
+    });
+  });
+  const customTokenIndexesByChain = selectedTokenIndexesByChain.map(
+    (indexes, chainIndex) =>
+      indexes.filter((tokenIndex) =>
+        Boolean(results[chainIndex]?.tokens[tokenIndex]?.record),
+      ),
   );
   const longest = results.reduce(
     (maximum, _result, chainIndex) =>
@@ -290,16 +310,9 @@ function createJobs(
     }
   }
   for (const [chainIndex, result] of results.entries()) {
-    const customReadCount = customTokenIndexesByChain[chainIndex]?.length ?? 0;
-    const catalogIndexes = result.tokens
-      .flatMap((token, index) => (token.catalog ? [index] : []))
-      .slice(
-        0,
-        Math.max(
-          0,
-          ENABLED_ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN - customReadCount,
-        ),
-      );
+    const catalogIndexes = (
+      selectedTokenIndexesByChain[chainIndex] ?? []
+    ).filter((tokenIndex) => Boolean(result.tokens[tokenIndex]?.catalog));
     if (catalogIndexes.length > 0) {
       jobs.push({
         kind: "catalog",
@@ -381,7 +394,7 @@ export function createEnabledAssetPortfoliosReader(
 
     const account = initial.account;
     if (account) {
-      const jobs = createJobs(results);
+      const jobs = createJobs(results, options.requestedAssetIds);
       const deadline = new AbortController();
       let timedOut = false;
       const onCallerAbort = () => deadline.abort();

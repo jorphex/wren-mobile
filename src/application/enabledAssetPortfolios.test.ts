@@ -336,6 +336,43 @@ describe("enabled asset portfolios", () => {
     sqlite.close();
   });
 
+  test("promotes a visible later custom token without increasing the per-chain cap", async () => {
+    const { sqlite, database } = await fixture();
+    let requestedAssetId = "";
+    for (let index = 100; index < 132; index += 1) {
+      const observed = observation(ethereum, index);
+      if (index === 131) requestedAssetId = observed.definition.assetId;
+      await insertAcceptedCustomErc20Definition(
+        database,
+        observed,
+        observed.observedAtMs + index,
+      );
+    }
+    const ethereumSymbols: string[] = [];
+    await createEnabledAssetPortfoliosReader({
+      ...ports(),
+      async readToken(owner, chain, definition) {
+        if (chain.id === ethereum.id) ethereumSymbols.push(definition.symbol);
+        return createErc20BalanceSnapshot({
+          definition,
+          accountAddress: owner.address,
+          baseUnits: 1n,
+          anchor: { number: 1n, hash: HASH },
+          retrievedAtMs: NOW,
+        });
+      },
+      async readCatalog() {
+        return [];
+      },
+    })(database, {
+      nowMs: () => NOW,
+      requestedAssetIds: [requestedAssetId],
+    });
+    assert.equal(ethereumSymbols.length, 32);
+    assert.equal(ethereumSymbols.includes("T131"), true);
+    sqlite.close();
+  });
+
   test("isolates one RPC failure but rejects a changed final authority", async () => {
     const first = await fixture();
     const partial = await createEnabledAssetPortfoliosReader({

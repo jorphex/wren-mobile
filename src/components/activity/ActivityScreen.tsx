@@ -111,7 +111,7 @@ export function ActivityScreen({
       {...(onBack ? { onBack } : {})}
       presentation={onBack ? "route" : "tab"}
       scroll={false}
-      subtitle="Outgoing transaction records on this device."
+      subtitle="Recent wallet activity, not complete history."
       title="Activity"
     >
       <FlatList
@@ -138,6 +138,11 @@ export function ActivityScreen({
         )}
         ListHeaderComponent={
           <View>
+            {refreshing ? (
+              <Text accessibilityLiveRegion="polite" style={styles.refreshing}>
+                Refreshing Activity…
+              </Text>
+            ) : null}
             {canControl ? (
               <ActivityControls
                 entries={snapshot.entries}
@@ -179,6 +184,10 @@ export function ActivityScreen({
                 be incomplete.
               </Text>
             ) : null}
+            <Text style={styles.evidenceNote}>
+              Shows local records and recent token transfers found through your
+              configured networks. It is not a complete history.
+            </Text>
             {onClear && snapshot.entries.some(canClearActivityEntry) ? (
               <Pressable
                 accessibilityHint="Removes all completed local history and saved recent recipients"
@@ -266,7 +275,8 @@ function EmptyState({
     <View style={styles.empty}>
       <Text style={styles.emptyTitle}>No activity yet</Text>
       <Text style={styles.emptyMessage}>
-        Outgoing transaction records appear here.
+        Sent transactions, connection requests, and recent token transfers
+        appear here.
       </Text>
     </View>
   );
@@ -474,6 +484,11 @@ const styles = StyleSheet.create({
   notice: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
+  },
+  refreshing: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+    paddingBottom: wrenSpace[2],
   },
   note: wrenTextStyles.caption,
   evidenceNote: {

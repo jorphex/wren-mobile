@@ -32,6 +32,32 @@ describe("Assets production boundary", () => {
     assert.doesNotMatch(row, /borderBottomWidth/u);
   });
 
+  test("requests only a debounced bounded viewport page and retains honest refresh evidence", () => {
+    const index = source("../../app/assets/index.tsx");
+    const home = source("./useAssetPortfolio.ts");
+    const all = source("./useEnabledAssetPortfolios.ts");
+    assert.match(index, /onViewableItemsChanged/u);
+    assert.match(index, /ASSET_VIEWABILITY_DEBOUNCE_MS = 160/u);
+    assert.match(index, /itemVisiblePercentThreshold: 60/u);
+    assert.match(index, /\.slice\(0, 32\)/u);
+    assert.match(index, /Loading more balances…/u);
+    assert.match(index, /Refresh balances/u);
+    assert.match(home, /requestedAssetIds,/u);
+    assert.match(
+      home,
+      /mergeAssetPortfolioPages\(current\.portfolio, portfolio\)/u,
+    );
+    assert.match(all, /requestedAssetIds,/u);
+    assert.match(
+      all,
+      /mergeEnabledPortfolioPages\(current\.portfolio, portfolio\)/u,
+    );
+    assert.doesNotMatch(
+      `${index}\n${home}\n${all}`,
+      /eth_send|signTransaction/u,
+    );
+  });
+
   test("shares the compact Wallet row cadence without disabling large-type stacking", () => {
     const manage = source("../../app/assets/manage.tsx");
     const row = source("../components/assets/AssetBalanceRow.tsx");

@@ -30,5 +30,12 @@ test("all-network balances remain activation, focus, foreground and registry own
   );
   assert.match(source, /onInactive: \(\) => cancel\(false\)/u);
   assert.match(source, /return \(\) => \{[\s\S]*cancel\(false\)/u);
+  assert.match(source, /requestedAssetIds,/u);
+  assert.match(
+    source,
+    /mergeEnabledPortfolioPages\(current\.portfolio, portfolio\)/u,
+  );
+  assert.match(source, /requestVisibleAssetIds/u);
+  assert.match(source, /ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS/u);
   assert.doesNotMatch(source, /selectHomeChain|setSelectedEvmChain|eth_send/u);
 });

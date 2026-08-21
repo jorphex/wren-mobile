@@ -20,6 +20,7 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type ViewToken,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -79,6 +80,12 @@ import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 const emptyBalancesImage =
   require("../../assets/ui/wren-empty-balances-v2.png") as number;
 type AssetScope = "home" | "all";
+const ASSET_VIEWABILITY_DEBOUNCE_MS = 160;
+const ASSET_VIEWABILITY_MINIMUM_VIEW_TIME_MS = 120;
+const assetViewabilityConfig = Object.freeze({
+  itemVisiblePercentThreshold: 60,
+  minimumViewTime: ASSET_VIEWABILITY_MINIMUM_VIEW_TIME_MS,
+});
 
 interface AssetInventoryRow {
   readonly key: string;
@@ -125,6 +132,8 @@ export default function AssetsScreen() {
   const accountFocusPending = useRef(false);
   const focusRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const networkMutationPending = useRef(false);
+  const visibleAssetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const visibleAssetGeneration = useRef(0);
   const chainRegistry = useChainRegistry(database);
   const assets = useAssetPortfolio(database, scope === "home");
   const allAssets = useEnabledAssetPortfolios(database, scope === "all");
@@ -232,6 +241,7 @@ export default function AssetsScreen() {
   useEffect(
     () => () => {
       if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
+      if (visibleAssetTimer.current) clearTimeout(visibleAssetTimer.current);
     },
     [],
   );
@@ -355,6 +365,25 @@ export default function AssetsScreen() {
     }
     refreshPortfolio();
   }, [refreshAllPortfolios, refreshPortfolio, scope]);
+  const requestVisibleAssetIds =
+    scope === "all"
+      ? allAssets.requestVisibleAssetIds
+      : assets.requestVisibleAssetIds;
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: ViewToken<AssetInventoryRow>[] }) => {
+      const assetIds = viewableItems
+        .flatMap((item) => (item.isViewable && item.item ? [item.item.key] : []))
+        .slice(0, 32);
+      const requestGeneration = ++visibleAssetGeneration.current;
+      if (visibleAssetTimer.current) clearTimeout(visibleAssetTimer.current);
+      visibleAssetTimer.current = setTimeout(() => {
+        if (requestGeneration !== visibleAssetGeneration.current) return;
+        requestVisibleAssetIds(assetIds);
+        visibleAssetTimer.current = null;
+      }, ASSET_VIEWABILITY_DEBOUNCE_MS);
+    },
+    [requestVisibleAssetIds],
+  );
 
   const quoteFor = useCallback(
     (
@@ -772,9 +801,17 @@ export default function AssetsScreen() {
                       : "Showing last known data while Wren refreshes."}
                 </Text>
               ) : null}
+              {scope === "home" &&
+              assets.phase === "ready" &&
+              assets.refreshing &&
+              cachedEvidenceKind === "none" ? (
+                <Text accessibilityLiveRegion="polite" style={styles.cachedNote}>
+                  Loading more balances…
+                </Text>
+              ) : null}
               {scope === "all" && allAssets.phase === "loading" ? (
                 <Text accessibilityLiveRegion="polite" style={styles.cachedNote}>
-                  Refreshing…
+                  Loading more balances…
                 </Text>
               ) : null}
               {scope === "all" && allAssets.phase === "error" ? (
@@ -906,17 +943,30 @@ export default function AssetsScreen() {
             ) : null}
             <View style={styles.sectionHeader}>
               <AssetSectionLabel>Balances</AssetSectionLabel>
-              <Pressable
-                accessibilityLabel="Manage custom tokens"
-                accessibilityRole="button"
-                onPress={manageTokens}
-                style={({ pressed }) => [
-                  styles.sectionAction,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.sectionActionText}>Manage</Text>
-              </Pressable>
+              <View style={styles.sectionActions}>
+                <Pressable
+                  accessibilityLabel="Refresh balances"
+                  accessibilityRole="button"
+                  onPress={refresh}
+                  style={({ pressed }) => [
+                    styles.sectionAction,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.sectionActionText}>Refresh</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityLabel="Manage custom tokens"
+                  accessibilityRole="button"
+                  onPress={manageTokens}
+                  style={({ pressed }) => [
+                    styles.sectionAction,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.sectionActionText}>Manage</Text>
+                </Pressable>
+              </View>
             </View>
           </View>
         }
@@ -928,14 +978,17 @@ export default function AssetsScreen() {
             refreshing={
               scope === "all"
                 ? allAssets.phase === "loading"
-                : assets.phase === "loading"
+                : assets.phase === "loading" ||
+                  (assets.phase === "ready" && assets.refreshing)
             }
             tintColor={wrenColors.gold}
           />
         }
         renderItem={renderAsset}
+        onViewableItemsChanged={onViewableItemsChanged}
         showsVerticalScrollIndicator={false}
         style={styles.list}
+        viewabilityConfig={assetViewabilityConfig}
       />
 
       <NetworkScopeModal
@@ -1304,6 +1357,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     minHeight: 48,
   },
+  sectionActions: { flexDirection: "row" },
   sectionAction: {
     alignItems: "center",
     borderRadius: wrenRadii.sm,

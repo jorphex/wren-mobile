@@ -35,17 +35,36 @@ function statusMatches(
   if (filter === "in-progress") {
     return status === "signed" || status === "submitted";
   }
-  if (filter === "complete") return status === "confirmed";
+  if (filter === "complete")
+    return status === "confirmed" || status === "approved";
   return (
     status === "uncertain" ||
     status === "failed" ||
     status === "reorged" ||
     status === "monitoring-stopped" ||
-    status === "interrupted"
+    status === "interrupted" ||
+    status === "rejected" ||
+    status === "unavailable"
   );
 }
 
 function searchableFields(entry: ActivityTimelineEntry): readonly string[] {
+  if (entry.kind === "walletconnect-request") {
+    return Object.freeze([
+      entry.operationId,
+      entry.chainId,
+      entry.accountAddress,
+    ]);
+  }
+  if (entry.kind === "incoming-erc20") {
+    return Object.freeze([
+      entry.operationId,
+      entry.chainId,
+      entry.accountAddress,
+      entry.contractAddress,
+      entry.transactionHash,
+    ]);
+  }
   const recipient =
     entry.kind === "erc20-transfer"
       ? entry.token.recipient
@@ -98,6 +117,12 @@ export function filterActivityEntries(
 
 /** Only explicitly completed local history may be destructively cleared. */
 export function canClearActivityEntry(entry: ActivityTimelineEntry): boolean {
+  if (
+    entry.kind === "walletconnect-request" ||
+    entry.kind === "incoming-erc20"
+  ) {
+    return true;
+  }
   return (
     entry.kind !== "earn-workflow-step" &&
     (entry.status === "interrupted" ||

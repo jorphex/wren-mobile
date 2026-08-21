@@ -45,6 +45,8 @@ const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const TOKEN_READ_CONCURRENCY = 4;
 const TOKEN_REFRESH_BUDGET_MS = 30_000;
 export const ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN = 32;
+/** A viewport may promote only one bounded page of known local asset IDs. */
+export const ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS = 32;
 
 export type AssetBalanceState<Snapshot> =
   | Readonly<{ phase: "ready"; snapshot: Snapshot }>
@@ -110,6 +112,11 @@ export interface AssetPortfolioAuthority {
 export interface AssetPortfolioReadOptions {
   readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
+  /**
+   * Known asset IDs requested by the focused UI, in stable visual order. This
+   * is presentation scheduling only: unknown IDs never create RPC work.
+   */
+  readonly requestedAssetIds?: readonly string[];
 }
 
 function fail(code: AssetPortfolioErrorCode): never {
@@ -151,6 +158,39 @@ function readTime(nowMs: () => number): number {
     fail("invalid-clock");
   }
   return value;
+}
+
+/**
+ * Promotes only locally known IDs and then fills the remaining bounded page
+ * in normal inventory order. Callers never turn arbitrary IDs into reads.
+ */
+export function prioritizeAssetIds(
+  requestedAssetIds: readonly string[] | undefined,
+  normalAssetIds: readonly string[],
+  maximum: number,
+): readonly string[] {
+  if (!Number.isSafeInteger(maximum) || maximum < 0) {
+    throw new Error("Invalid asset request capacity");
+  }
+  const known = new Set(normalAssetIds);
+  const selected = new Set<string>();
+  const ordered: string[] = [];
+  const add = (assetId: string) => {
+    if (
+      ordered.length >= maximum ||
+      !known.has(assetId) ||
+      selected.has(assetId)
+    ) {
+      return;
+    }
+    selected.add(assetId);
+    ordered.push(assetId);
+  };
+  for (const assetId of (requestedAssetIds ?? []).slice(0, maximum)) {
+    if (typeof assetId === "string" && assetId.length <= 256) add(assetId);
+  }
+  for (const assetId of normalAssetIds) add(assetId);
+  return Object.freeze(ordered);
 }
 
 function captureRecord(candidate: unknown): Record<string, unknown> {
@@ -388,6 +428,7 @@ async function readTokenBalances(
   authority: AssetPortfolioAuthority,
   signal: AbortSignal | undefined,
   nowMs: () => number,
+  requestedAssetIds: readonly string[] | undefined,
 ): Promise<readonly AssetPortfolioToken[]> {
   if (!authority.account) {
     return Object.freeze(
@@ -400,20 +441,36 @@ async function readTokenBalances(
   const results: AssetPortfolioToken[] = authority.records.map((record) =>
     Object.freeze({ record, balance: unavailable }),
   );
-  const customReadCount = Math.min(
-    authority.records.length,
+  const allAssetIds = Object.freeze([
+    ...authority.records.map(
+      ({ observation }) => observation.definition.assetId,
+    ),
+    ...authority.catalog.map(({ definition }) => definition.assetId),
+  ]);
+  const selectedAssetIds = prioritizeAssetIds(
+    requestedAssetIds,
+    allAssetIds,
     ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN,
   );
+  const selectedIds = new Set(selectedAssetIds);
+  const customIndexes = authority.records.flatMap((record, index) =>
+    selectedIds.has(record.observation.definition.assetId) ? [index] : [],
+  );
+  const catalog = authority.catalog.filter(({ definition }) =>
+    selectedIds.has(definition.assetId),
+  );
+  const customReadCount = customIndexes.length;
   const deadline = new AbortController();
   const onCallerAbort = () => deadline.abort();
   signal?.addEventListener("abort", onCallerAbort, { once: true });
   const timer = setTimeout(() => deadline.abort(), TOKEN_REFRESH_BUDGET_MS);
   let nextIndex = 0;
   const worker = async () => {
-    while (!deadline.signal.aborted && nextIndex < customReadCount) {
+    while (!deadline.signal.aborted && nextIndex < customIndexes.length) {
       assertNotCancelled(signal);
-      const index = nextIndex;
+      const index = customIndexes[nextIndex];
       nextIndex += 1;
+      if (index === undefined) continue;
       const record = authority.records[index];
       if (!record) continue;
       let balance: AssetBalanceState<Erc20BalanceSnapshot> = unavailable;
@@ -445,12 +502,8 @@ async function readTokenBalances(
         worker,
       ),
     );
-    const catalogCapacity = Math.max(
-      0,
-      ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN - customReadCount,
-    );
     let catalogTokens: readonly AssetPortfolioToken[] = Object.freeze([]);
-    if (catalogCapacity > 0 && !deadline.signal.aborted) {
+    if (catalog.length > 0 && !deadline.signal.aborted) {
       try {
         const rpc = createRpcRouter({
           chainId: authority.chain.id,
@@ -460,23 +513,21 @@ async function readTokenBalances(
           rpc,
           account,
           authority.chain,
-          authority.catalog.slice(0, catalogCapacity),
+          catalog,
           { signal: deadline.signal, nowMs },
         );
         catalogTokens = Object.freeze(
-          authority.catalog
-            .slice(0, catalogCapacity)
-            .flatMap((catalog, index) => {
-              const snapshot = snapshots[index];
-              return snapshot && snapshot.baseUnits > 0n
-                ? [
-                    Object.freeze({
-                      catalog,
-                      balance: { phase: "ready" as const, snapshot },
-                    }),
-                  ]
-                : [];
-            }),
+          catalog.flatMap((catalog, index) => {
+            const snapshot = snapshots[index];
+            return snapshot && snapshot.baseUnits > 0n
+              ? [
+                  Object.freeze({
+                    catalog,
+                    balance: { phase: "ready" as const, snapshot },
+                  }),
+                ]
+              : [];
+          }),
         );
       } catch {
         assertNotCancelled(signal);
@@ -528,7 +579,12 @@ export async function readAssetPortfolio(
       assertNotCancelled(options.signal);
     }
   }
-  const tokens = await readTokenBalances(initial, options.signal, nowMs);
+  const tokens = await readTokenBalances(
+    initial,
+    options.signal,
+    nowMs,
+    options.requestedAssetIds,
+  );
   assertNotCancelled(options.signal);
   let finalAuthority: AssetPortfolioAuthority;
   try {

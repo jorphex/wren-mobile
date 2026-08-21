@@ -11,7 +11,9 @@ import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
 import { subscribeToChainRegistry } from "./chainRegistry";
 import { subscribeToAccountRegistry } from "./accountRegistry";
 import {
+  ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS,
   AssetPortfolioError,
+  assetPortfolioTokenDefinition,
   readAssetPortfolio,
   readAssetPortfolioAuthority,
   type AssetPortfolioSnapshot,
@@ -28,6 +30,7 @@ export type AssetPortfolioViewState =
       phase: "ready";
       portfolio: AssetPortfolioSnapshot;
       cached: boolean;
+      refreshing: boolean;
       message?: never;
     }>
   | Readonly<{
@@ -45,6 +48,9 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
     phase: "loading",
   });
   const [revision, setRevision] = useState(0);
+  const [requestedAssetIds, setRequestedAssetIds] = useState<readonly string[]>(
+    Object.freeze([]),
+  );
   const generation = useRef(0);
   const controller = useRef<AbortController | undefined>(undefined);
   const focused = useRef(false);
@@ -54,6 +60,13 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
     controller.current?.abort();
     controller.current = undefined;
     if (withdraw) setState({ phase: "loading" });
+    else {
+      setState((current) =>
+        current.phase === "ready" && current.refreshing
+          ? { ...current, refreshing: false }
+          : current,
+      );
+    }
   }, []);
 
   const load = useCallback(async () => {
@@ -79,15 +92,32 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
         AppState.currentState === "active"
       ) {
         cachedPublished = true;
-        setState({ phase: "ready", portfolio: cached, cached: true });
+        setState((current) =>
+          current.phase === "ready" &&
+          samePortfolioAuthority(current.portfolio, cached)
+            ? { ...current, refreshing: true }
+            : {
+                phase: "ready",
+                portfolio: cached,
+                cached: true,
+                refreshing: true,
+              },
+        );
       }
     } catch {
       // Corrupt or mismatched presentation cache is ignored, never authoritative.
     }
-    if (!cachedPublished) setState({ phase: "loading" });
+    if (!cachedPublished) {
+      setState((current) =>
+        current.phase === "ready"
+          ? { ...current, refreshing: true }
+          : { phase: "loading" },
+      );
+    }
     try {
       const portfolio = await readAssetPortfolio(database, {
         signal: nextController.signal,
+        requestedAssetIds,
       });
       if (
         requestGeneration === generation.current &&
@@ -106,7 +136,16 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
           focused.current &&
           AppState.currentState === "active"
         ) {
-          setState({ phase: "ready", portfolio, cached: false });
+          setState((current) => ({
+            phase: "ready",
+            portfolio:
+              current.phase === "ready" &&
+              samePortfolioAuthority(current.portfolio, portfolio)
+                ? mergeAssetPortfolioPages(current.portfolio, portfolio)
+                : portfolio,
+            cached: false,
+            refreshing: false,
+          }));
         }
       }
     } catch (error) {
@@ -134,11 +173,21 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
         controller.current = undefined;
       }
     }
-  }, [active, database]);
+  }, [active, database, requestedAssetIds]);
 
   const refresh = useCallback(() => {
     if (active) setRevision((current) => current + 1);
   }, [active]);
+
+  const requestVisibleAssetIds = useCallback((assetIds: readonly string[]) => {
+    const next = normalizeRequestedAssetIds(assetIds);
+    setRequestedAssetIds((current) =>
+      next.length === current.length &&
+      next.every((assetId, index) => assetId === current[index])
+        ? current
+        : next,
+    );
+  }, []);
 
   const invalidateAuthority = useCallback(() => {
     // This remains mounted while the route is blurred, so a changed account, chain, or endpoint
@@ -194,5 +243,83 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
   );
 
   const visible = active ? state : ({ phase: "loading" } as const);
-  return Object.freeze({ ...visible, refresh });
+  return Object.freeze({ ...visible, refresh, requestVisibleAssetIds });
+}
+
+function normalizeRequestedAssetIds(
+  assetIds: readonly string[],
+): readonly string[] {
+  const unique = new Set<string>();
+  const result: string[] = [];
+  for (const assetId of assetIds) {
+    if (
+      result.length >= ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS ||
+      typeof assetId !== "string" ||
+      assetId.length === 0 ||
+      assetId.length > 256 ||
+      unique.has(assetId)
+    ) {
+      continue;
+    }
+    unique.add(assetId);
+    result.push(assetId);
+  }
+  return Object.freeze(result);
+}
+
+function samePortfolioAuthority(
+  left: AssetPortfolioSnapshot,
+  right: AssetPortfolioSnapshot,
+): boolean {
+  const tokenIdentity = (portfolio: AssetPortfolioSnapshot) =>
+    portfolio.tokens.flatMap((token) => {
+      const definition = assetPortfolioTokenDefinition(token);
+      return token.record
+        ? [definition.assetId, token.record.observation.evidenceFingerprint]
+        : [];
+    });
+  return (
+    left.account?.id === right.account?.id &&
+    left.chain.id === right.chain.id &&
+    JSON.stringify(left.chain.rpcEndpoints) ===
+      JSON.stringify(right.chain.rpcEndpoints) &&
+    JSON.stringify(tokenIdentity(left)) === JSON.stringify(tokenIdentity(right))
+  );
+}
+
+/** Same-authority paging may enrich rows but never blanks a prior ready value. */
+function mergeAssetPortfolioPages(
+  previous: AssetPortfolioSnapshot,
+  next: AssetPortfolioSnapshot,
+): AssetPortfolioSnapshot {
+  const nextTokens = new Map(
+    next.tokens.map((token) => [
+      assetPortfolioTokenDefinition(token).assetId,
+      token,
+    ]),
+  );
+  const tokens = previous.tokens.map((previousToken) => {
+    const assetId = assetPortfolioTokenDefinition(previousToken).assetId;
+    const nextToken = nextTokens.get(assetId);
+    if (!nextToken || nextToken.balance.phase !== "ready") return previousToken;
+    return nextToken;
+  });
+  for (const nextToken of next.tokens) {
+    const assetId = assetPortfolioTokenDefinition(nextToken).assetId;
+    if (
+      !tokens.some(
+        (token) => assetPortfolioTokenDefinition(token).assetId === assetId,
+      )
+    ) {
+      tokens.push(nextToken);
+    }
+  }
+  return Object.freeze({
+    ...next,
+    nativeBalance:
+      next.nativeBalance.phase === "ready"
+        ? next.nativeBalance
+        : previous.nativeBalance,
+    tokens: Object.freeze(tokens),
+  });
 }

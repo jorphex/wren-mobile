@@ -1,7 +1,13 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 import { Transaction } from "ethers";
 
-import { RpcRouter } from "../adapters/rpc/router";
+import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import {
+  listWalletConnectActivityEvents,
+  type WalletConnectActivityOutcome,
+} from "../adapters/sqlite/activityEvents";
+import { listEvmChainConfigs } from "../adapters/sqlite/chains";
+import { readAccountRegistry } from "../adapters/sqlite/accountRegistry";
 import {
   listTransactionOperations,
   type TransactionOperation,
@@ -13,6 +19,7 @@ import {
   type TransactionActivitySource,
 } from "../domain/transactionActivity";
 import { decodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
+import { listIncomingErc20Activity } from "./incomingErc20Activity";
 import type { RpcPort } from "../ports/rpc";
 import {
   refreshPublicTransactionActivity,
@@ -27,6 +34,11 @@ export const MAX_ACTIVITY_REFRESH_ENTRIES = 24;
 export const MAX_ACTIVITY_REFRESH_CONCURRENCY = 3;
 
 export type ActivityTimelineStatus =
+  | TransactionActivity["status"]
+  | "interrupted"
+  | "monitoring-stopped"
+  | WalletConnectActivityOutcome;
+export type TransactionActivityTimelineStatus =
   TransactionActivity["status"] | "interrupted" | "monitoring-stopped";
 
 export type ActivityTimelineFreshness =
@@ -41,7 +53,7 @@ interface ActivityTimelineEntryBase {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly recordedSubmissionAt: number | null;
-  readonly status: ActivityTimelineStatus;
+  readonly status: TransactionActivityTimelineStatus;
   readonly confirmations: bigint | null;
   readonly networkSubmission: "none" | "uncertain" | "recorded";
   readonly freshness: ActivityTimelineFreshness;
@@ -88,12 +100,59 @@ export interface Eip7702RevocationActivityTimelineEntry extends ActivityTimeline
  * Token rows deliberately omit generic `to` and `valueBaseUnits`: their
  * transaction destination is a token contract and their native value is zero.
  */
-export type ActivityTimelineEntry =
+export type TransactionActivityTimelineEntry =
   | NativeTransferActivityTimelineEntry
   | EarnWorkflowActivityTimelineEntry
   | ContractCallActivityTimelineEntry
   | Erc20TransferActivityTimelineEntry
   | Eip7702RevocationActivityTimelineEntry;
+
+/** A local, deliberately lossy post-settlement WalletConnect projection. */
+export interface WalletConnectActivityTimelineEntry {
+  readonly kind: "walletconnect-request";
+  readonly operationId: `wcevt:${string}`;
+  readonly chainId: `eip155:${string}`;
+  readonly accountAddress: string;
+  readonly methodClass:
+    | "accounts"
+    | "personal-sign"
+    | "eip712"
+    | "send-transaction"
+    | "wallet-call"
+    | "chain";
+  readonly status: WalletConnectActivityOutcome;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly freshness: "local";
+  readonly confirmations?: never;
+  readonly recordedSubmissionAt?: never;
+  readonly networkSubmission?: never;
+}
+
+/** Confirmed Transfer log facts from a bounded configured-RPC scan only. */
+export interface IncomingErc20ActivityTimelineEntry {
+  readonly kind: "incoming-erc20";
+  readonly operationId: `inc20:${string}`;
+  readonly chainId: `eip155:${string}`;
+  readonly accountAddress: string;
+  readonly contractAddress: string;
+  readonly amountBaseUnits: bigint;
+  readonly transactionHash: `0x${string}`;
+  readonly blockNumber: bigint;
+  readonly blockHash: `0x${string}`;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly status: "confirmed";
+  readonly freshness: "local";
+  readonly confirmations?: never;
+  readonly recordedSubmissionAt?: never;
+  readonly networkSubmission?: never;
+}
+
+export type ActivityTimelineEntry =
+  | TransactionActivityTimelineEntry
+  | WalletConnectActivityTimelineEntry
+  | IncomingErc20ActivityTimelineEntry;
 
 export type ActivityTimelinePhase =
   "loading" | "ready" | "stale" | "error" | "private";
@@ -118,6 +177,8 @@ export interface ReadActivityTimelineOptions {
   readonly signal?: AbortSignal;
   readonly previous?: ReadonlyMap<string, PublicTransactionActivity>;
   readonly dependencies?: Partial<ActivityTimelineReadDependencies>;
+  /** Test/composed readers can opt out of supplemental SQLite projections. */
+  readonly includeSupplemental?: boolean;
 }
 
 export class ActivityTimelineInterruptedError extends Error {
@@ -247,7 +308,7 @@ function matchingPrevious(
 
 function interruptedEntry(
   operation: TransactionOperation,
-): ActivityTimelineEntry {
+): TransactionActivityTimelineEntry {
   const transaction = Transaction.from(operation.unsignedTransaction);
   if (
     transaction.type !== 2 ||
@@ -367,10 +428,10 @@ function signedErc20Facts(
 function transactionEntry(
   view: PublicTransactionActivity,
   operation: TransactionOperation,
-  networkSubmission: ActivityTimelineEntry["networkSubmission"],
+  networkSubmission: TransactionActivityTimelineEntry["networkSubmission"],
   recordedSubmissionAt: number | null,
-  status: ActivityTimelineStatus = view.activity.status,
-): ActivityTimelineEntry {
+  status: TransactionActivityTimelineStatus = view.activity.status,
+): TransactionActivityTimelineEntry {
   const activity = view.activity;
   const expectedKind =
     operation.profile === "native-transfer-type2-v1"
@@ -414,9 +475,14 @@ function transactionEntry(
       authority: activity.from,
     });
   }
+  const kind =
+    activity.kind === "native-transfer" ||
+    activity.kind === "earn-workflow-step"
+      ? activity.kind
+      : "contract-call";
   return Object.freeze({
     ...base,
-    kind: activity.kind,
+    kind,
     to: activity.to,
     valueBaseUnits: activity.valueBaseUnits,
   });
@@ -425,9 +491,9 @@ function transactionEntry(
 function staleTransactionEntry(
   view: PublicTransactionActivity,
   operation: TransactionOperation,
-  networkSubmission: ActivityTimelineEntry["networkSubmission"],
+  networkSubmission: TransactionActivityTimelineEntry["networkSubmission"],
   recordedSubmissionAt: number | null,
-): ActivityTimelineEntry {
+): TransactionActivityTimelineEntry {
   const entry = transactionEntry(
     view,
     operation,
@@ -459,6 +525,19 @@ function compareEntries(
   );
 }
 
+function capTimelineEntries(
+  entries: Iterable<ActivityTimelineEntry>,
+): Readonly<{
+  entries: readonly ActivityTimelineEntry[];
+  truncated: boolean;
+}> {
+  const ordered = [...entries].sort(compareEntries);
+  return Object.freeze({
+    entries: Object.freeze(ordered.slice(0, MAX_ACTIVITY_TIMELINE_ENTRIES)),
+    truncated: ordered.length > MAX_ACTIVITY_TIMELINE_ENTRIES,
+  });
+}
+
 async function mapConcurrent<T>(
   inputs: readonly T[],
   limit: number,
@@ -484,7 +563,7 @@ async function mapConcurrent<T>(
 
 function submissionState(
   operation: TransactionOperation,
-): ActivityTimelineEntry["networkSubmission"] {
+): TransactionActivityTimelineEntry["networkSubmission"] {
   if (operation.state === "signed" || operation.state === "interrupted") {
     return "none";
   }
@@ -509,15 +588,27 @@ export async function readActivityTimeline(
   const operations = await deps.listOperations(database);
   assertActive(options.signal);
 
-  const newest = [...operations]
-    .sort(
-      (left, right) =>
-        right.updatedAt - left.updatedAt ||
-        right.createdAt - left.createdAt ||
-        left.operationId.localeCompare(right.operationId),
-    )
-    .slice(0, MAX_ACTIVITY_TIMELINE_ENTRIES);
-  const truncated = operations.length > newest.length;
+  // These reads contain only explicitly bounded local projections. They do
+  // not refresh, infer, or broaden network-history authority.
+  const includeSupplemental =
+    options.includeSupplemental ?? options.dependencies === undefined;
+  const [walletConnectEvents, incomingErc20, chains, accountRegistry] =
+    includeSupplemental
+      ? await Promise.all([
+          listWalletConnectActivityEvents(database),
+          listIncomingErc20Activity(database),
+          listEvmChainConfigs(database),
+          readAccountRegistry(database),
+        ])
+      : [[], [], [], { accounts: [], selected: null }];
+  assertActive(options.signal);
+
+  const newest = [...operations].sort(
+    (left, right) =>
+      right.updatedAt - left.updatedAt ||
+      right.createdAt - left.createdAt ||
+      left.operationId.localeCompare(right.operationId),
+  );
   const entries = new Map<string, ActivityTimelineEntry>();
   const liveViews = new Map<string, PublicTransactionActivity>();
   const refreshable: TransactionOperation[] = [];
@@ -586,6 +677,68 @@ export async function readActivityTimeline(
     if (activity.status !== "signed") refreshable.push(operation);
   }
 
+  for (const event of walletConnectEvents) {
+    if (
+      accountRegistry.accounts.find((account) => account.id === event.accountId)
+        ?.address !== event.accountAddress
+    ) {
+      continue;
+    }
+    entries.set(
+      event.activityId,
+      Object.freeze({
+        kind: "walletconnect-request" as const,
+        operationId: event.activityId,
+        chainId: event.chainId,
+        accountAddress: event.accountAddress,
+        methodClass: event.methodClass,
+        status: event.outcome,
+        createdAt: event.occurredAtMs,
+        updatedAt: event.occurredAtMs,
+        freshness: "local" as const,
+      }),
+    );
+  }
+  const currentIncomingFingerprints = new Map(
+    chains
+      .filter((chain) => chain.enabled)
+      .map((chain) => [
+        chain.id,
+        computeRpcConfigFingerprint({
+          chainId: chain.id,
+          endpoints: chain.rpcEndpoints,
+        }),
+      ]),
+  );
+  for (const entry of incomingErc20) {
+    if (
+      currentIncomingFingerprints.get(entry.chainId) !==
+        entry.configFingerprint ||
+      accountRegistry.accounts.find((account) => account.id === entry.accountId)
+        ?.address !== entry.accountAddress
+    ) {
+      continue;
+    }
+    entries.set(
+      entry.activityId,
+      Object.freeze({
+        kind: "incoming-erc20" as const,
+        operationId: entry.activityId,
+        chainId: entry.chainId,
+        accountAddress: entry.accountAddress,
+        contractAddress: entry.contractAddress,
+        amountBaseUnits: entry.amountBaseUnits,
+        transactionHash: entry.transactionHash,
+        blockNumber: entry.blockNumber,
+        blockHash: entry.blockHash,
+        createdAt: entry.observedAtMs,
+        updatedAt: entry.observedAtMs,
+        status: "confirmed" as const,
+        freshness: "local" as const,
+      }),
+    );
+  }
+
   let refreshFailed = refreshable.length > MAX_ACTIVITY_REFRESH_ENTRIES;
   const ports: TransactionActivityReadPorts = Object.freeze({
     createReadPort: deps.createReadPort,
@@ -642,13 +795,13 @@ export async function readActivityTimeline(
   );
   assertActive(options.signal);
 
-  const ordered = Object.freeze([...entries.values()].sort(compareEntries));
+  const capped = capTimelineEntries(entries.values());
   return Object.freeze({
     snapshot: Object.freeze({
       phase: refreshFailed ? "stale" : "ready",
-      entries: ordered,
+      entries: capped.entries,
       refreshedAtMs: nowMs,
-      truncated,
+      truncated: capped.truncated,
     }),
     liveViews,
     operations: Object.freeze(newest),

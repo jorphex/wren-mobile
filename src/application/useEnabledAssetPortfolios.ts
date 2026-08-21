@@ -7,6 +7,10 @@ import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
 import { subscribeToChainRegistry } from "./chainRegistry";
 import { subscribeToAccountRegistry } from "./accountRegistry";
 import {
+  ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS,
+  assetPortfolioTokenDefinition,
+} from "./assetPortfolio";
+import {
   EnabledAssetPortfoliosError,
   readEnabledAssetPortfolios,
   type EnabledAssetPortfoliosSnapshot,
@@ -47,6 +51,9 @@ export function useEnabledAssetPortfolios(
     },
   );
   const [revision, setRevision] = useState(0);
+  const [requestedAssetIds, setRequestedAssetIds] = useState<readonly string[]>(
+    Object.freeze([]),
+  );
   const generation = useRef(0);
   const controller = useRef<AbortController | undefined>(undefined);
   const focused = useRef(false);
@@ -103,6 +110,7 @@ export function useEnabledAssetPortfolios(
     try {
       const portfolio = await readEnabledAssetPortfolios(database, {
         signal: nextController.signal,
+        requestedAssetIds,
       });
       if (
         requestGeneration === generation.current &&
@@ -110,11 +118,16 @@ export function useEnabledAssetPortfolios(
         focused.current &&
         AppState.currentState === "active"
       ) {
-        setState({
+        setState((current) => ({
           phase: "ready",
-          portfolio,
+          portfolio:
+            current.authorityEpoch === requestAuthorityEpoch &&
+            current.portfolio &&
+            sameEnabledPortfolioAuthority(current.portfolio, portfolio)
+              ? mergeEnabledPortfolioPages(current.portfolio, portfolio)
+              : portfolio,
           authorityEpoch: requestAuthorityEpoch,
-        });
+        }));
       }
     } catch (error) {
       if (
@@ -149,11 +162,21 @@ export function useEnabledAssetPortfolios(
         controller.current = undefined;
       }
     }
-  }, [active, database]);
+  }, [active, database, requestedAssetIds]);
 
   const refresh = useCallback(() => {
     if (active) setRevision((current) => current + 1);
   }, [active]);
+
+  const requestVisibleAssetIds = useCallback((assetIds: readonly string[]) => {
+    const next = normalizeRequestedAssetIds(assetIds);
+    setRequestedAssetIds((current) =>
+      next.length === current.length &&
+      next.every((assetId, index) => assetId === current[index])
+        ? current
+        : next,
+    );
+  }, []);
 
   const invalidateAuthority = useCallback(() => {
     // Unlike normal backgrounding, a registry notification invalidates the producing authority.
@@ -217,5 +240,113 @@ export function useEnabledAssetPortfolios(
         return presentation;
       })()
     : { phase: "loading" };
-  return Object.freeze({ ...visible, refresh });
+  return Object.freeze({ ...visible, refresh, requestVisibleAssetIds });
+}
+
+function normalizeRequestedAssetIds(
+  assetIds: readonly string[],
+): readonly string[] {
+  const unique = new Set<string>();
+  const result: string[] = [];
+  for (const assetId of assetIds) {
+    if (
+      result.length >= ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS ||
+      typeof assetId !== "string" ||
+      assetId.length === 0 ||
+      assetId.length > 256 ||
+      unique.has(assetId)
+    ) {
+      continue;
+    }
+    unique.add(assetId);
+    result.push(assetId);
+  }
+  return Object.freeze(result);
+}
+
+function sameEnabledPortfolioAuthority(
+  left: EnabledAssetPortfoliosSnapshot,
+  right: EnabledAssetPortfoliosSnapshot,
+): boolean {
+  const accountIdentity = (portfolio: EnabledAssetPortfoliosSnapshot) => {
+    const account = portfolio.account;
+    if (!account) return null;
+    return account.type === "watch"
+      ? [account.id, account.type, account.address]
+      : [
+          account.id,
+          account.type,
+          account.address,
+          account.vaultId,
+          account.derivationPath,
+        ];
+  };
+  const chainIdentity = (portfolio: EnabledAssetPortfoliosSnapshot) =>
+    portfolio.chains.map(({ chain, tokens }) => [
+      chain.id,
+      chain.rpcEndpoints,
+      tokens.flatMap((token) => {
+        if (!token.record) return [];
+        return [
+          [
+            assetPortfolioTokenDefinition(token).assetId,
+            token.record.observation.evidenceFingerprint,
+          ],
+        ];
+      }),
+    ]);
+  return (
+    left.selectedChainId === right.selectedChainId &&
+    JSON.stringify(accountIdentity(left)) ===
+      JSON.stringify(accountIdentity(right)) &&
+    JSON.stringify(chainIdentity(left)) === JSON.stringify(chainIdentity(right))
+  );
+}
+
+/** Same authority pages may enrich balances, but cannot erase ready rows. */
+function mergeEnabledPortfolioPages(
+  previous: EnabledAssetPortfoliosSnapshot,
+  next: EnabledAssetPortfoliosSnapshot,
+): EnabledAssetPortfoliosSnapshot {
+  const previousByChain = new Map(
+    previous.chains.map((chain) => [chain.chain.id, chain]),
+  );
+  return Object.freeze({
+    ...next,
+    chains: Object.freeze(
+      next.chains.map((nextChain) => {
+        const previousChain = previousByChain.get(nextChain.chain.id);
+        if (!previousChain) return nextChain;
+        const nextTokens = new Map(
+          nextChain.tokens.map((token) => [
+            assetPortfolioTokenDefinition(token).assetId,
+            token,
+          ]),
+        );
+        const tokens = previousChain.tokens.map((previousToken) => {
+          const nextToken = nextTokens.get(
+            assetPortfolioTokenDefinition(previousToken).assetId,
+          );
+          return !nextToken || nextToken.balance.phase !== "ready"
+            ? previousToken
+            : nextToken;
+        });
+        const present = new Set(
+          tokens.map((token) => assetPortfolioTokenDefinition(token).assetId),
+        );
+        for (const nextToken of nextChain.tokens) {
+          const assetId = assetPortfolioTokenDefinition(nextToken).assetId;
+          if (!present.has(assetId)) tokens.push(nextToken);
+        }
+        return Object.freeze({
+          ...nextChain,
+          nativeBalance:
+            nextChain.nativeBalance.phase === "ready"
+              ? nextChain.nativeBalance
+              : previousChain.nativeBalance,
+          tokens: Object.freeze(tokens),
+        });
+      }),
+    ),
+  });
 }

@@ -10,6 +10,7 @@ import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import {
   AssetPortfolioError,
   formatAssetAmount,
+  prioritizeAssetIds,
   readAnchoredNativeBalance,
 } from "./assetPortfolio";
 
@@ -175,10 +176,7 @@ test("portfolio discovery stays reviewed, RPC-local, nonzero-only, and non-autho
     implementation,
     /ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN = 32/,
   );
-  assert.match(
-    implementation,
-    /authority\.catalog\.slice\(0, catalogCapacity\)/,
-  );
+  assert.match(implementation, /prioritizeAssetIds\(/);
   assert.match(implementation, /balance\.snapshot\.baseUnits > 0n/u);
   assert.match(implementation, /requireCanonical: true/);
   assert.doesNotMatch(
@@ -186,4 +184,16 @@ test("portfolio discovery stays reviewed, RPC-local, nonzero-only, and non-autho
     /eth_getLogs|indexer|logoURI|eth_send|signTransaction/u,
   );
   assert.doesNotMatch(source, /https?:\/\//u);
+});
+
+test("visible known asset IDs are promoted within a fixed portfolio page", () => {
+  assert.deepEqual(
+    prioritizeAssetIds(
+      ["eip155:1/erc20/late", "unknown", "eip155:1/erc20/late"],
+      ["eip155:1/erc20/first", "eip155:1/erc20/late", "eip155:1/erc20/third"],
+      2,
+    ),
+    ["eip155:1/erc20/late", "eip155:1/erc20/first"],
+  );
+  assert.deepEqual(prioritizeAssetIds(["unknown"], ["first"], 0), []);
 });

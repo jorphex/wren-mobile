@@ -1,5 +1,6 @@
+import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
 
 import {
@@ -11,6 +12,8 @@ import {
 import { canClearActivityEntry } from "../../src/application/activityListControls";
 import type { ActivityTimelineEntry } from "../../src/application/activityTimeline";
 import { useActivityTimeline } from "../../src/application/useActivityTimeline";
+import { refreshConfiguredIncomingErc20Activity } from "../../src/application/incomingErc20Activity";
+import { createIncomingActivityRefresh } from "../../src/application/incomingActivityRefresh";
 import {
   canOfferIdenticalByteRetry,
   canStartIdenticalByteRetry,
@@ -48,6 +51,17 @@ export default function ActivityRoute() {
   const refreshTimeline = timeline.refresh;
   const mountedRef = useRef(true);
   const controllerRef = useRef<AbortController | undefined>(undefined);
+  const incoming = useMemo(
+    () =>
+      createIncomingActivityRefresh((signal) =>
+        refreshConfiguredIncomingErc20Activity(database, { signal }),
+      ),
+    [database],
+  );
+  const refreshIncoming = incoming.refresh;
+  const refreshGeneration = useRef(0);
+  const focusedRef = useRef(false);
+  const [incomingRefreshing, setIncomingRefreshing] = useState(false);
   const [checkedUncertain, setCheckedUncertain] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -65,8 +79,9 @@ export default function ActivityRoute() {
       mountedRef.current = false;
       controllerRef.current?.abort();
       controllerRef.current = undefined;
+      incoming.cancel();
     };
-  }, []);
+  }, [incoming]);
 
   const loadArchives = useCallback(async () => {
     try {
@@ -87,10 +102,43 @@ export default function ActivityRoute() {
     return () => clearTimeout(task);
   }, [loadArchives]);
 
-  const refresh = useCallback(async () => {
-    setCheckedUncertain(new Set());
-    await Promise.all([refreshTimeline(), loadArchives()]);
-  }, [loadArchives, refreshTimeline]);
+  const refreshActivity = useCallback(
+    async (resetUncertain: boolean) => {
+      const generation = ++refreshGeneration.current;
+      if (resetUncertain) setCheckedUncertain(new Set());
+      setIncomingRefreshing(true);
+      try {
+        if (!(await refreshIncoming())) return;
+        if (
+          generation !== refreshGeneration.current ||
+          !focusedRef.current ||
+          !mountedRef.current
+        )
+          return;
+        await Promise.all([refreshTimeline(), loadArchives()]);
+      } finally {
+        if (generation === refreshGeneration.current && mountedRef.current) {
+          setIncomingRefreshing(false);
+        }
+      }
+    },
+    [loadArchives, refreshIncoming, refreshTimeline],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      focusedRef.current = true;
+      void refreshActivity(false);
+      return () => {
+        focusedRef.current = false;
+        refreshGeneration.current += 1;
+        if (mountedRef.current) setIncomingRefreshing(false);
+        incoming.cancel();
+      };
+    }, [incoming, refreshActivity]),
+  );
+
+  const refresh = useCallback(() => refreshActivity(true), [refreshActivity]);
 
   const archive = useCallback(
     (entry: ActivityTimelineEntry) => {
@@ -148,12 +196,17 @@ export default function ActivityRoute() {
 
   const clear = useCallback(
     (entries: readonly ActivityTimelineEntry[]) => {
-      const candidates = entries.filter(canClearActivityEntry);
-      if (candidates.length === 0) return;
+      const clearable = entries.filter(canClearActivityEntry);
+      if (clearable.length === 0) return;
+      const candidates = clearable.filter(
+        (entry) =>
+          entry.kind !== "walletconnect-request" &&
+          entry.kind !== "incoming-erc20",
+      );
       clearAction.run(() =>
         Alert.alert(
           "Clear completed Activity?",
-          "This permanently removes completed local Activity and saved recent recipients. Pending submissions, WalletConnect, and Earn records stay available.",
+          "This permanently removes completed local Activity and saved recent recipients. Pending submissions and Earn workflow records stay available.",
           [
             { text: "Cancel", style: "cancel", onPress: clearAction.release },
             {
@@ -174,9 +227,11 @@ export default function ActivityRoute() {
                     await Promise.all([refreshTimeline(), loadArchives()]);
                     setNotice({
                       message:
-                        result.skipped === 0
-                          ? `Cleared ${result.cleared} local Activity ${result.cleared === 1 ? "record" : "records"}.`
-                          : `Cleared ${result.cleared}; kept ${result.skipped} protected or changed ${result.skipped === 1 ? "record" : "records"}.`,
+                        candidates.length === 0
+                          ? "Cleared local Activity records from this device."
+                          : result.skipped === 0
+                            ? `Cleared ${result.cleared} local Activity ${result.cleared === 1 ? "record" : "records"}.`
+                            : `Cleared ${result.cleared}; kept ${result.skipped} protected or changed ${result.skipped === 1 ? "record" : "records"}.`,
                       tone: "notice",
                     });
                   } catch {
@@ -344,7 +399,7 @@ export default function ActivityRoute() {
       onSubmitSigned={(operationId) => void runRecovery("submit", operationId)}
       {...(notice ? { notice } : {})}
       {...(recovery ? { recovery } : {})}
-      refreshing={timeline.refreshing}
+      refreshing={timeline.refreshing || incomingRefreshing}
       snapshot={timeline}
       valuesHidden={privacy.accountValuesHidden}
     />
