@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 const detail = readFileSync("app/accounts/[id].tsx", "utf8");
@@ -20,6 +20,16 @@ test("watch-only account detail states its capability and uses the shared add-ac
     detail,
     /detail\?\.account\.type === "seed"[\s\S]*?<SeedDerivationAction/u,
   );
+});
+
+test("account removal keeps its generic domain module distinct from the native boundary", () => {
+  assert.equal(existsSync("src/application/accountRemoval.native.ts"), false);
+  const runtime = readFileSync(
+    "src/application/accountRemovalRuntime.native.ts",
+    "utf8",
+  );
+  assert.match(runtime, /from "\.\/accountRemovalNativeBoundary\.native"/u);
+  assert.match(runtime, /from "\.\/accountRemoval"/u);
 });
 
 test("account detail copies the full address with an accessible bounded confirmation", () => {

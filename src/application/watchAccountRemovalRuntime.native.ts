@@ -2,7 +2,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import { removeWatchOnlyAccount } from "../adapters/sqlite/watchOnlyAccounts";
 import type { WatchOnlyAccount } from "../domain/account";
-import { createProductionAccountRemovalNativeBoundary } from "./accountRemoval.native";
+import { createProductionAccountRemovalNativeBoundary } from "./accountRemovalNativeBoundary.native";
 import { createProductionAccountRemovalAuthority } from "./accountRemovalRuntime.native";
 import { notifyAccountRegistryChanged } from "./accountRegistryEvents";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";

@@ -12,7 +12,7 @@ import {
   type AccountRemovalDependencies,
 } from "./accountRemoval";
 import { createAccountRemovalAuthority } from "./accountRemovalAuthority";
-import { createProductionAccountRemovalNativeBoundary } from "./accountRemoval.native";
+import { createProductionAccountRemovalNativeBoundary } from "./accountRemovalNativeBoundary.native";
 
 const PROJECT_ID = /^[0-9a-f]{32}$/i;
 
