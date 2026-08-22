@@ -101,8 +101,8 @@ test("only live seed-vault affordances can navigate to derivation", () => {
 });
 
 test("vault settings keep protected recovery and account actions compact and distinct from deletion", () => {
-  assert.match(vaultDetail, /<WrenLedgerSection title="Backup and recovery">/u);
-  assert.match(vaultDetail, /<WrenLedgerSection title="Accounts">/u);
+  assert.match(vaultDetail, /<WrenListSection title="Backup and recovery">/u);
+  assert.match(vaultDetail, /<WrenListSection title="Accounts">/u);
   assert.match(vaultDetail, /<WrenListRow/u);
   assert.match(
     vaultDetail,

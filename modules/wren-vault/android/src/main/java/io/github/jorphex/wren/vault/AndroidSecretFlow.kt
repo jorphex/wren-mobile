@@ -39,7 +39,6 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -67,37 +66,29 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val WREN_STATE_MOTION_MILLIS = 120L
 
 /**
- * The generated private key is always one unwrapped technical line. The viewport scrolls
- * horizontally instead of growing when a narrow display or large text would otherwise wrap it.
+ * A private key is rendered in a visible multiline surface. Reserving the conservative number
+ * of lines keeps Show and Hide from moving the controls below it, while the enclosing screen can
+ * still scroll vertically for accessibility text sizes that need more room.
  */
-internal data class AndroidPrivateKeyViewportGeometry(
-  val contentWidthDp: Int,
-  val heightPx: Int,
-  val horizontalScroll: Boolean,
-  val visibleLines: Int,
+internal data class AndroidPrivateKeyDisplayGeometry(
+  val minimumLines: Int,
 )
 
-internal fun privateKeyViewportGeometry(
+internal fun privateKeyDisplayGeometry(
   viewportWidthDp: Int,
-  density: Float,
   fontScale: Float,
-): AndroidPrivateKeyViewportGeometry {
+): AndroidPrivateKeyDisplayGeometry {
   require(viewportWidthDp > 0)
-  require(density > 0f)
   require(fontScale > 0f)
-  // `0x` plus 32 bytes of hexadecimal text. A monospace glyph is conservatively wider than
-  // 0.6 em here; at supported large-text scales this deliberately overestimates its width.
-  val contentWidthDp = kotlin.math.ceil(66f * 0.61f * 16f * fontScale).toInt()
-  val textHeightPx = kotlin.math.ceil(16f * density * fontScale * 1.35f).toInt()
-  val heightPx = maxOf(
-    kotlin.math.ceil(48f * density).toInt(),
-    textHeightPx + kotlin.math.ceil(8f * density).toInt(),
-  )
-  return AndroidPrivateKeyViewportGeometry(
-    contentWidthDp = contentWidthDp,
-    heightPx = heightPx,
-    horizontalScroll = contentWidthDp > viewportWidthDp,
-    visibleLines = 1,
+  // The root has 16dp side padding and the key panel has 14dp side padding. `0x` plus 32 bytes
+  // of hex is 66 monospace glyphs; use a conservative width so the concealed surface reserves
+  // at least the revealed key's height.
+  val contentWidthDp = (viewportWidthDp - 60).coerceAtLeast(1)
+  val charactersPerLine = kotlin.math.floor(contentWidthDp / (0.61f * 16f * fontScale))
+    .toInt()
+    .coerceAtLeast(1)
+  return AndroidPrivateKeyDisplayGeometry(
+    minimumLines = kotlin.math.ceil(66f / charactersPerLine).toInt().coerceAtLeast(2),
   )
 }
 
@@ -145,7 +136,9 @@ internal class AndroidSecretEditText(
   private val secretActionModeCallback = object : ActionMode.Callback {
     override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
       removeUnsafeActions(menu)
-      return menu?.size() ?: 0 > 0
+      // A selection menu can contain only actions we remove. Keeping the mode alive lets the
+      // framework add and invoke its normal insertion Paste action when a clipboard is present.
+      return true
     }
 
     override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
@@ -153,19 +146,30 @@ internal class AndroidSecretEditText(
       return true
     }
 
-    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = when (item?.itemId) {
+      android.R.id.paste,
+      android.R.id.pasteAsPlainText -> {
+        val handled = if (allowPaste) pasteFromSystemClipboard() else true
+        mode?.finish()
+        handled
+      }
+      android.R.id.copy,
+      android.R.id.cut,
+      android.R.id.shareText -> true
+      else -> false
+    }
 
     override fun onDestroyActionMode(mode: ActionMode?) = Unit
   }
 
   init {
-    // Editable text retains Android's own cursor, long-press, and Paste affordance. The custom
-    // action modes remove only exfiltration paths, not ordinary entry or accessibility focus.
+    // Editable text retains Android's own cursor and insertion Paste affordance. Filtering the
+    // insertion action mode itself makes the empty-field floating toolbar disappear on Android 15
+    // and 16, so Android owns that menu and onTextContextMenuItem still bounds the actual paste.
+    // The selection menu remains filtered because selected secret text must not expose outbound
+    // copy, cut, share, or Process Text actions.
     isLongClickable = true
     customSelectionActionModeCallback = secretActionModeCallback
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      customInsertionActionModeCallback = secretActionModeCallback
-    }
   }
 
   override fun onTextContextMenuItem(id: Int): Boolean = when (id) {
@@ -248,7 +252,7 @@ internal class AndroidSecretEditText(
     menu?.let { actions ->
       for (index in actions.size() - 1 downTo 0) {
         if (actions.getItem(index).intent?.action == Intent.ACTION_PROCESS_TEXT) {
-          actions.getItem(index).isVisible = false
+          actions.removeItem(actions.getItem(index).itemId)
         }
       }
     }
@@ -576,6 +580,11 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
   ).also {
     it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     AndroidWrenSigningUi.styleDialog(it)
+    it.setOnKeyListener { _, keyCode, event ->
+      keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+        event.action == android.view.KeyEvent.ACTION_UP &&
+        controller?.interceptGeneratedPrivateKeyBack() == true
+    }
   }
 
   override fun onCreateView(
@@ -620,6 +629,9 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
       removeAllViews()
       if (wrenMotionEnabled(context)) content.alpha = 0f
       addView(content)
+      // The replacement root has its own system-bar listener. Explicitly redispatch after it is
+      // attached so later native secret states cannot inherit the previous state's top padding.
+      ViewCompat.requestApplyInsets(content)
       if (content.alpha == 0f) {
         content.animate().alpha(1f).setDuration(WREN_STATE_MOTION_MILLIS).start()
       }
@@ -685,6 +697,8 @@ internal class AndroidSecretFlowController(
   private var biometricPrompt: BiometricPrompt? = null
   private var pendingSecretInput: ByteBuffer? = null
   private var pendingGeneratedPrivateKey: AndroidGeneratedPrivateKey? = null
+  private var pendingGeneratedPrivateKeyAddress: String? = null
+  private var generatedPrivateKeyVerificationActive = false
   private var pendingImportedPlaintext: AndroidVaultPlaintext? = null
   private var pendingImportedAddress: String? = null
   private var selectedKeystoreUri: Uri? = null
@@ -703,6 +717,7 @@ internal class AndroidSecretFlowController(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var recoveryWarning: Runnable? = null
   private var recoveryTimeout: Runnable? = null
+  private var recoveryAccessActive = false
   private var ownedClipboardLabel: String? = null
 
   fun present() {
@@ -733,7 +748,7 @@ internal class AndroidSecretFlowController(
       AndroidSecretFlowRequest.CreatePrivateKey -> actionScreen(
         context,
         "Create private key",
-        "Create one standalone EVM account. You must write down and verify the key before Wren stores it.",
+        "Create a standalone EVM account. Write down and verify the key before Wren stores it.",
         "Generate private key",
         ::startGeneratePrivateKey,
       )
@@ -752,7 +767,7 @@ internal class AndroidSecretFlowController(
       AndroidSecretFlowRequest.ImportKeystore -> actionScreen(
         context,
         "Import keystore file",
-        "Choose a Web3 Secret Storage V3 JSON file. The file and password stay inside this native security screen.",
+        "Choose a Web3 Secret Storage V3 JSON file. The file and password stay in this secure screen.",
         "Choose keystore file",
         ::startKeystorePicker,
       )
@@ -773,7 +788,7 @@ internal class AndroidSecretFlowController(
       is AndroidSecretFlowRequest.RecoverInterrupted -> actionScreen(
         context,
         "Finish wallet setup",
-        "Your wallet is stored securely. Setup was interrupted.",
+        "Your wallet was saved, but setup stopped. Continue to finish.",
         "Continue setup",
         ::startRecoverInterrupted,
       )
@@ -791,6 +806,12 @@ internal class AndroidSecretFlowController(
     // A created seed is already durable even if its backup step is cancelled. Report that public
     // result so JavaScript can reconcile and later resume the native pending-backup flow.
     resolve(createdSeedOutcome ?: mapOf("outcome" to "cancelled"))
+  }
+
+  fun interceptGeneratedPrivateKeyBack(): Boolean {
+    if (pendingGeneratedPrivateKey == null) return false
+    showGeneratedPrivateKeyDiscardConfirmation()
+    return true
   }
 
   fun dismissedUnexpectedly() {
@@ -920,6 +941,12 @@ internal class AndroidSecretFlowController(
     context: Context,
     content: LinearLayout.() -> Unit,
   ): ScrollView = AndroidWrenSigningUi.root(context, content)
+
+  private fun rootWithPinnedActions(
+    context: Context,
+    actionCount: Int,
+    content: LinearLayout.() -> Unit,
+  ): android.view.View = AndroidWrenSigningUi.rootWithPinnedActions(context, actionCount, content)
 
   private fun label(context: Context, text: String, size: Int): TextView =
     AndroidWrenSigningUi.label(context, text, size, heading = size >= 18)
@@ -1091,9 +1118,15 @@ internal class AndroidSecretFlowController(
           }
           is AndroidVaultPublicBytesResult.Ready -> {
             pendingGeneratedPrivateKey = generated.privateKey
+            pendingGeneratedPrivateKeyAddress =
+              AndroidSeedChildDerivationPublicAddress.checksummed(derived.bytes)
+            // Predictive/system Back must never bypass the explicit destructive confirmation.
+            // The key listener above still offers that review where the platform dispatches it;
+            // non-cancelability is the fail-closed fallback on newer Back implementations.
+            fragment?.isCancelable = false
             showGeneratedPrivateKey(
               generated.privateKey,
-              AndroidSeedChildDerivationPublicAddress.checksummed(derived.bytes),
+              pendingGeneratedPrivateKeyAddress!!,
             )
           }
         }
@@ -1105,7 +1138,8 @@ internal class AndroidSecretFlowController(
     generated: AndroidGeneratedPrivateKey,
     address: String,
   ) {
-    val view = root(activity) {
+    generatedPrivateKeyVerificationActive = false
+    val view = rootWithPinnedActions(activity, actionCount = 2) {
       addView(label(activity, "Back up your private key", 26))
       addView(label(
         activity,
@@ -1114,38 +1148,16 @@ internal class AndroidSecretFlowController(
       ))
       addView(label(
         activity,
-        "Your key is concealed until you choose Show. Once visible, this screen closes automatically after ${recoveryTimeoutMillis() / 1_000} seconds.",
+        "Your key stays hidden until you tap Show. This screen closes after ${recoveryTimeoutMillis() / 1_000} seconds.",
         16,
       ))
-      // Keep the key in one fixed-height horizontal viewport. A large-text reveal therefore
-      // cannot wrap and move confirmation controls below it.
-      val keyValue = technicalValue(activity, CONCEALED_PRIVATE_KEY).also {
+      // The key always occupies a multiline surface: every character remains discoverable in
+      // the ordinary vertical screen scroll, and revealing it cannot resize the action layout.
+      val keyValue = privateKeyDisplaySurface(activity, CONCEALED_PRIVATE_KEY).also {
         it.setTextIsSelectable(false)
         it.isLongClickable = false
-        it.setSingleLine(true)
         it.gravity = Gravity.CENTER_VERTICAL or Gravity.START
         it.contentDescription = "Private key hidden"
-      }
-      val viewportGeometry = privateKeyViewportGeometry(
-        activity.resources.configuration.screenWidthDp,
-        activity.resources.displayMetrics.density,
-        activity.resources.configuration.fontScale,
-      )
-      val keyViewport = HorizontalScrollView(activity).apply {
-        isFillViewport = true
-        isHorizontalScrollBarEnabled = false
-        isSmoothScrollingEnabled = false
-        addView(
-          keyValue,
-          FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.MATCH_PARENT,
-          ),
-        )
-        layoutParams = LinearLayout.LayoutParams(
-          LinearLayout.LayoutParams.MATCH_PARENT,
-          viewportGeometry.heightPx,
-        )
       }
       val evidence = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
@@ -1160,7 +1172,7 @@ internal class AndroidSecretFlowController(
           ).apply { bottomMargin = dp(18) }
         })
         addView(evidenceLabel(activity, "PRIVATE KEY"))
-        addView(keyViewport)
+        addView(keyValue)
       }
       addView(evidence, LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1177,6 +1189,7 @@ internal class AndroidSecretFlowController(
       val copyButton = button(activity, "Copy", {
         if (copyPrivateKeyToClipboard(generated.displayHex())) {
           continueButton.isEnabled = true
+          scheduleRecoveryTimeout()
         }
       }, secondary = true).apply {
         contentDescription = "Copy private key to the system clipboard. It may remain after you leave Wren."
@@ -1192,7 +1205,6 @@ internal class AndroidSecretFlowController(
           visible = false
           revealButton.text = "Show"
           clearOwnedPrivateKeyClipboard()
-          keyViewport.scrollTo(0, 0)
           keyValue.announceForAccessibility("Private key hidden")
         } else {
           if (!secureWindowActive()) {
@@ -1206,17 +1218,16 @@ internal class AndroidSecretFlowController(
           visible = true
           revealButton.text = "Hide"
           continueButton.isEnabled = true
-          keyViewport.scrollTo(0, 0)
           keyValue.announceForAccessibility("Private key shown. Keep this screen private.")
           scheduleRecoveryTimeout()
         }
       }
       addView(label(
         activity,
-        "Copy may expose this key to clipboard history. Clear it when finished.",
+        "Copy puts the key on the system clipboard. Clear it when finished.",
         15,
       ))
-      // Show/Hide and Copy permanently share one compact row, so Continue and Cancel never move.
+      // Show/Hide and Copy permanently share one compact row, so the pinned outcomes never move.
       val keyActions = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         addView(
@@ -1238,20 +1249,26 @@ internal class AndroidSecretFlowController(
       }
       addView(keyActions)
       addView(continueButton)
-      addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
+      addView(button(
+        activity,
+        "Discard account",
+        ::showGeneratedPrivateKeyDiscardConfirmation,
+        secondary = true,
+      ))
     }
     dialogView(view)
   }
 
   private fun showGeneratedPrivateKeyVerification() {
     if (pendingGeneratedPrivateKey == null) return reject(Failure.INTERRUPTED)
+    generatedPrivateKeyVerificationActive = true
     // A copied display value must not satisfy the written-backup challenge.
     clearOwnedPrivateKeyClipboard()
     cancelRecoveryTimeout()
     recoveryText?.text = ""
     recoveryText?.contentDescription = null
     recoveryText = null
-    val view = root(activity) {
+    val view = rootWithPinnedActions(activity, actionCount = 2) {
       addView(label(activity, "Verify your private key", 26))
       addView(label(
         activity,
@@ -1287,10 +1304,44 @@ internal class AndroidSecretFlowController(
         true
       }
       addView(submit)
-      addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
+      addView(button(
+        activity,
+        "Discard account",
+        ::showGeneratedPrivateKeyDiscardConfirmation,
+        secondary = true,
+      ))
     }
     dialogView(view)
     input?.requestFocus()
+  }
+
+  private fun showGeneratedPrivateKeyDiscardConfirmation() {
+    val returnToVerification = generatedPrivateKeyVerificationActive
+    cancelRecoveryTimeout()
+    clearOwnedPrivateKeyClipboard()
+    input?.text?.clear()
+    input = null
+    recoveryText?.text = ""
+    recoveryText?.contentDescription = null
+    recoveryText = null
+    dialogView(rootWithPinnedActions(activity, actionCount = 2) {
+      addView(label(activity, "Discard this account?", 26))
+      addView(label(
+        activity,
+        "This private key has not been stored. Discarding it permanently removes this unfinished account from Wren.",
+        17,
+      ))
+      addView(button(activity, "Keep setting up", {
+        if (returnToVerification) {
+          showGeneratedPrivateKeyVerification()
+        } else {
+          val generated = pendingGeneratedPrivateKey ?: return@button reject(Failure.INTERRUPTED)
+          val address = pendingGeneratedPrivateKeyAddress ?: return@button reject(Failure.INTERRUPTED)
+          showGeneratedPrivateKey(generated, address)
+        }
+      }, secondary = true))
+      addView(button(activity, "Discard account", ::cancelByUser, destructive = true))
+    })
   }
 
   private fun startGeneratedPrivateKeyCommit() {
@@ -2076,18 +2127,17 @@ internal class AndroidSecretFlowController(
       addView(label(activity, "Keep this private. Anyone who sees it can access your wallet.", 17))
       addView(label(activity, recoveryTimeoutCopy(), 16))
       if (privateKey) {
-        val visibleRecovery = label(activity, value, 18).also {
+        val visibleRecovery = privateKeyDisplaySurface(activity, value).also {
           it.setTextIsSelectable(false)
           it.isLongClickable = false
-          it.typeface = AndroidWrenSigningUi.monoTypeface
           styleSecretDisplay(it)
         }
         recoveryText = visibleRecovery
         addView(visibleRecovery)
         addView(label(
           activity,
-          "This will copy your private key to the system clipboard. It may remain after you leave Wren. " +
-            "Please replace or clear it when you are done.",
+          "Copy puts your private key on the system clipboard. It may remain after you leave Wren. " +
+            "Replace or clear it when finished.",
           16,
         ))
         // The native reveal already required fresh device authentication. Mnemonics deliberately
@@ -2122,7 +2172,7 @@ internal class AndroidSecretFlowController(
     }
     backupVaultId = vaultId
     sampledWordPositions = positions
-    val view = root(activity) {
+    val view = rootWithPinnedActions(activity, actionCount = 2) {
       addView(label(activity, "Back up your recovery phrase", 26))
       addView(label(
         activity,
@@ -2134,7 +2184,7 @@ internal class AndroidSecretFlowController(
       recoveryText = recoveryWordViews.firstOrNull()
       addView(grid)
       addView(button(activity, "I've written it down", ::showBackupVerification))
-      addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
+      addView(button(activity, "Finish backup later", ::cancelByUser, secondary = true))
     }
     dialogView(view)
     if (fragment?.view != null) scheduleRecoveryTimeout()
@@ -2152,7 +2202,7 @@ internal class AndroidSecretFlowController(
     }
     recoveryWordViews.clear()
     verificationInputs = emptyList()
-    val view = root(activity) {
+    val view = rootWithPinnedActions(activity, actionCount = 2) {
       addView(label(activity, "Verify backup", 26))
       addView(label(
         activity,
@@ -2241,7 +2291,7 @@ internal class AndroidSecretFlowController(
         })
       }
       addView(submit)
-      addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
+      addView(button(activity, "Finish backup later", ::cancelByUser, secondary = true))
     }
     dialogView(view)
   }
@@ -2428,6 +2478,9 @@ internal class AndroidSecretFlowController(
     pendingSecretInput = null
     pendingGeneratedPrivateKey?.close()
     pendingGeneratedPrivateKey = null
+    pendingGeneratedPrivateKeyAddress = null
+    generatedPrivateKeyVerificationActive = false
+    fragment?.isCancelable = true
     clearPendingKeystore()
     selectedKeystoreUri = null
     documentPickerInFlight = false
@@ -2499,23 +2552,26 @@ internal class AndroidSecretFlowController(
     else -> null
   }
 
-  /** Recovery is intentionally the only screen with a timer; setup metadata remains untimed. */
+  /** Secret exposure is timed; setup metadata and verification input remain untimed. */
   private fun scheduleRecoveryTimeout() {
     cancelRecoveryTimeout()
+    recoveryAccessActive = true
     val duration = recoveryTimeoutMillis()
     val warning = Runnable {
       recoveryWarning = null
-      if (!settled.get() && recoveryText != null) {
-        recoveryText?.announceForAccessibility("This screen will close in 30 seconds.")
+      if (!settled.get() && recoveryAccessActive) {
+        (recoveryText ?: fragment?.view)
+          ?.announceForAccessibility("This screen will close in 30 seconds.")
       }
     }
     val timeout = Runnable {
       recoveryTimeout = null
-      if (!settled.get() && recoveryText != null) {
-        recoveryText?.announceForAccessibility("For your security, this screen is closing.")
+      if (!settled.get() && recoveryAccessActive) {
+        (recoveryText ?: fragment?.view)
+          ?.announceForAccessibility("For your security, this screen is closing.")
         val close = Runnable {
           recoveryTimeout = null
-          if (!settled.get() && recoveryText != null) reject(Failure.INTERRUPTED)
+          if (!settled.get() && recoveryAccessActive) reject(Failure.INTERRUPTED)
         }
         recoveryTimeout = close
         mainHandler.postDelayed(close, ACCESSIBILITY_ANNOUNCEMENT_MILLIS)
@@ -2528,6 +2584,7 @@ internal class AndroidSecretFlowController(
   }
 
   private fun cancelRecoveryTimeout() {
+    recoveryAccessActive = false
     recoveryWarning?.let(mainHandler::removeCallbacks)
     recoveryWarning = null
     recoveryTimeout?.let(mainHandler::removeCallbacks)
@@ -2722,6 +2779,21 @@ internal class AndroidSecretFlowController(
       LineBreaker.HYPHENATION_FREQUENCY_NONE
     } else {
       Layout.HYPHENATION_FREQUENCY_NONE
+    }
+  }
+
+  private fun privateKeyDisplaySurface(context: Context, value: String): TextView {
+    val geometry = privateKeyDisplayGeometry(
+      context.resources.configuration.screenWidthDp,
+      context.resources.configuration.fontScale,
+    )
+    return technicalValue(context, value).apply {
+      setSingleLine(false)
+      setHorizontallyScrolling(false)
+      ellipsize = null
+      minLines = geometry.minimumLines
+      setTextIsSelectable(false)
+      isLongClickable = false
     }
   }
 

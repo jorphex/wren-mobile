@@ -23,18 +23,21 @@ class AndroidPrivateKeyViewportGeometryTest {
     }
   }
 
-  @Test fun `320dp large-text private keys use one stable horizontally scrollable line`() {
+  @Test fun `320dp large-text private keys reserve a stable multiline surface`() {
     for (fontScale in listOf(1.35f, 2f)) {
-      val geometry = privateKeyViewportGeometry(
+      val geometry = privateKeyDisplayGeometry(
         viewportWidthDp = 320,
-        density = 1f,
         fontScale = fontScale,
       )
 
-      assertTrue(geometry.contentWidthDp > 320)
-      assertTrue(geometry.horizontalScroll)
-      assertEquals(1, geometry.visibleLines)
-      assertTrue(geometry.heightPx >= 48)
+      assertTrue(geometry.minimumLines >= 3)
     }
+  }
+
+  @Test fun `narrower and larger text reserves more key lines instead of horizontal discovery`() {
+    val normal = privateKeyDisplayGeometry(viewportWidthDp = 400, fontScale = 1f)
+    val constrained = privateKeyDisplayGeometry(viewportWidthDp = 320, fontScale = 2f)
+
+    assertTrue(constrained.minimumLines > normal.minimumLines)
   }
 }

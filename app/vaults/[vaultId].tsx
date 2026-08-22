@@ -27,6 +27,7 @@ import { WrenButton } from "../../src/components/WrenButton";
 import {
   WrenFactRow,
   WrenLedgerSection,
+  WrenListSection,
 } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenNotice } from "../../src/components/WrenNotice";
@@ -220,14 +221,12 @@ export default function VaultSettingsScreen() {
               }
             />
             <WrenFactRow
-              divided={snapshot.accounts.length > 0}
               label="Accounts on this device"
               value={snapshot.accounts.length}
             />
             {snapshot.accounts.map((account, index) => (
               <WrenFactRow
                 key={account.id}
-                divided={index < snapshot.accounts.length - 1}
                 label={`Account ${index + 1}`}
                 value={account.address}
                 valueRole="technical"
@@ -236,7 +235,7 @@ export default function VaultSettingsScreen() {
           </WrenLedgerSection>
           {!pending ? (
             <>
-              <WrenLedgerSection title="Backup and recovery">
+              <WrenListSection title="Backup and recovery">
                 <WrenListRow
                   accessibilityHint="Opens a protected, timed secret view after device authentication"
                   disabled={!nativeAvailable || revealBusy || deletionBusy}
@@ -253,7 +252,7 @@ export default function VaultSettingsScreen() {
                     ) : undefined
                   }
                 />
-              </WrenLedgerSection>
+              </WrenListSection>
               {!nativeAvailable ? (
                 <WrenNotice
                   message="Protected secret viewing is unavailable on this device."
@@ -267,7 +266,7 @@ export default function VaultSettingsScreen() {
           !pending &&
           nativeAvailable &&
           canDeriveSeedAccounts(vaultLifecycle.status) ? (
-            <WrenLedgerSection title="Accounts">
+            <WrenListSection title="Accounts">
               <WrenListRow
                 accessibilityHint="Choose another account number from this recovery phrase"
                 disabled={revealBusy || deletionBusy}
@@ -280,7 +279,7 @@ export default function VaultSettingsScreen() {
                 subtitle="Add another address from this recovery phrase."
                 title="Add another account"
               />
-            </WrenLedgerSection>
+            </WrenListSection>
           ) : null}
           <View style={styles.dangerSection}>
             <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -304,7 +303,7 @@ export default function VaultSettingsScreen() {
                 <WrenNotice
                   message="Deletion remains disabled."
                   tone="warning"
-                  title="Secure storage status could not be checked"
+                  title="Could not check secure storage"
                 />
                 <WrenButton
                   label="Try again"

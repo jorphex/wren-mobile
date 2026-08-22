@@ -81,7 +81,9 @@ internal object AndroidWrenSigningUi {
   @Suppress("DEPRECATION")
   fun styleDialog(dialog: Dialog) {
     dialog.window?.apply {
-      setWindowAnimations(0)
+      setWindowAnimations(
+        if (motionEnabled(dialog.context)) R.style.WrenSecureDialogAnimation else 0,
+      )
       statusBarColor = canvas
       navigationBarColor = canvas
     }
@@ -89,7 +91,9 @@ internal object AndroidWrenSigningUi {
   }
 
   fun configureFullScreen(window: Window?) {
-    window?.setWindowAnimations(0)
+    window?.setWindowAnimations(
+      if (motionEnabled(window.context)) R.style.WrenSecureDialogAnimation else 0,
+    )
     window?.setLayout(
       WindowManager.LayoutParams.MATCH_PARENT,
       WindowManager.LayoutParams.MATCH_PARENT,

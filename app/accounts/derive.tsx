@@ -457,9 +457,9 @@ function EnabledDeriveAccountScreen() {
     >
       {navigationPending ? (
         <WrenNotice
-          message="Account selected. Wallet will open when Wren is ready."
+          message="Account selected. Opening wallet when ready."
           tone="pending"
-          title="Opening Wallet"
+          title="Opening wallet"
         />
       ) : pendingActivationId ? (
         <WrenNotice
@@ -549,7 +549,6 @@ function EnabledDeriveAccountScreen() {
           </View>
           <WrenLedgerSection title="Public account details">
             <WrenFactRow
-              divided={false}
               label="Derivation path"
               value={derivationPath}
               valueRole="technical"

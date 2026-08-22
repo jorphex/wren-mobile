@@ -506,7 +506,6 @@ export default function AccountDetailScreen() {
             <WrenListRow
               accessibilityHint="Selects this account for Wallet, Assets, Send, and Receive"
               disabled={busy}
-              divided={false}
               onPress={() => void selectAccount()}
               subtitle={
                 walletConnect.state.sessions > 0
@@ -519,7 +518,6 @@ export default function AccountDetailScreen() {
           {detail.account.type !== "watch" && detail.account.derivationPath ? (
             <WrenLedgerSection title="Account details">
               <WrenFactRow
-                divided={false}
                 label="Derivation path"
                 value={detail.account.derivationPath}
                 valueRole="technical"
@@ -945,7 +943,6 @@ function Fact({
 }) {
   return (
     <WrenFactRow
-      divided={false}
       label={label}
       value={value}
       valueRole={mono ? "technical" : "text"}
@@ -976,10 +973,12 @@ const styles = StyleSheet.create({
   },
   awarenessNeutral: { backgroundColor: wrenColors.card },
   identity: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    backgroundColor: wrenColors.card,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: 8,
+    borderWidth: 1,
     gap: wrenSpace[3],
-    paddingBottom: wrenSpace[4],
+    padding: wrenSpace[4],
   },
   identityAddress: {
     ...wrenTextStyles.mono,

@@ -17,7 +17,7 @@ import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
-import { WrenLedgerSection } from "../../src/components/WrenLedger";
+import { WrenListSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -127,13 +127,12 @@ export default function AccountsScreen() {
       ) : (
         <View style={styles.content}>
           {accounts.length > 0 ? (
-            <WrenLedgerSection title="Saved accounts">
-              {accounts.map((account, index) => (
+            <WrenListSection title="Saved accounts">
+              {accounts.map((account) => (
                 <WrenListRow
                   key={account.id}
                   accessibilityHint="Opens account details and controls"
                   accessibilityLabel={`${accountLabel(labels, account)}, ${account.address}${registry.snapshot.selected?.id === account.id ? ", current account" : ""}`}
-                  divided={index < accounts.length - 1}
                   leading={
                     <WrenIcon
                       color={wrenColors.gold}
@@ -148,21 +147,12 @@ export default function AccountsScreen() {
                     })
                   }
                   showChevron
+                  selected={registry.snapshot.selected?.id === account.id}
                   subtitle={`${accountTypeLabel(account)} · ${compactAddress(account.address)}`}
                   title={accountLabel(labels, account)}
-                  trailing={
-                    registry.snapshot.selected?.id === account.id ? (
-                      <Text
-                        accessibilityLabel="Current account"
-                        style={styles.current}
-                      >
-                        Current
-                      </Text>
-                    ) : undefined
-                  }
                 />
               ))}
-            </WrenLedgerSection>
+            </WrenListSection>
           ) : (
             <WrenEmptyState
               image={require("../../assets/ui/empty-accounts-v2.png") as number}
@@ -177,13 +167,12 @@ export default function AccountsScreen() {
                 tone="warning"
                 title="Account removal paused"
               />
-              <WrenLedgerSection title="Interrupted deletions">
-                {pendingVaults.map((vault, index) => (
+              <WrenListSection title="Interrupted deletions">
+                {pendingVaults.map((vault) => (
                   <WrenListRow
                     key={vault.vaultId}
                     accessibilityHint="Opens interrupted vault deletion"
                     accessibilityLabel={`${vault.type === "seed" ? "Recovery phrase vault" : "Private-key vault"}, deletion interrupted, accounts disabled`}
-                    divided={index < pendingVaults.length - 1}
                     leading={
                       <WrenIcon
                         color={wrenColors.warning}
@@ -205,11 +194,11 @@ export default function AccountsScreen() {
                     }
                   />
                 ))}
-              </WrenLedgerSection>
+              </WrenListSection>
             </View>
           ) : null}
           {emptySeedVaults.length > 0 ? (
-            <WrenLedgerSection
+            <WrenListSection
               footer={
                 <Text style={styles.emptyVaultMessage}>
                   These recovery phrase vaults do not currently have an account
@@ -218,12 +207,11 @@ export default function AccountsScreen() {
               }
               title="Recovery phrase vaults"
             >
-              {emptySeedVaults.map((snapshot, index) => (
+              {emptySeedVaults.map((snapshot) => (
                 <WrenListRow
                   key={snapshot.vault.vaultId}
                   accessibilityHint="Opens vault controls"
                   accessibilityLabel="Recovery phrase vault with no accounts on this device"
-                  divided={index < emptySeedVaults.length - 1}
                   leading={
                     <WrenIcon color={wrenColors.gold} name="wallet" size={20} />
                   }
@@ -237,7 +225,7 @@ export default function AccountsScreen() {
                   title="Recovery phrase vault"
                 />
               ))}
-            </WrenLedgerSection>
+            </WrenListSection>
           ) : null}
         </View>
       )}
@@ -271,5 +259,4 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
   },
-  current: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
 });

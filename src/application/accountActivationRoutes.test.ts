@@ -77,10 +77,7 @@ test("selection completed in background defers only terminal navigation", () => 
       route,
       /AppState\.addEventListener\("change", \(nextState\) => \{\s*if \(nextState === "active"\) resume\(\);/u,
     );
-    assert.match(
-      route,
-      /Account selected\. Wallet will open when Wren is ready\./u,
-    );
+    assert.match(route, /Account selected\. Opening wallet when ready\./u);
     const selectionStart = route.indexOf("await selectCurrentAccount(");
     const retryStart = route.indexOf("const retry", selectionStart);
     assert.ok(selectionStart >= 0);
@@ -92,7 +89,7 @@ test("selection completed in background defers only terminal navigation", () => 
       /throw new Error\("Account selection needs a foreground retry"\)/u,
     );
   }
-  assert.match(watch, /navigationPending\s*\? "Opening Wallet"/u);
+  assert.match(watch, /navigationPending\s*\? "Opening wallet"/u);
   assert.match(watch, /navigationPending\s*\? "pending"/u);
 });
 

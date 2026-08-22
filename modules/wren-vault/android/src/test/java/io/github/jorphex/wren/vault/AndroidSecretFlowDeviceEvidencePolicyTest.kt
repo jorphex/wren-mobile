@@ -20,21 +20,25 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
       "freezesText = false",
       "IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS",
       "customSelectionActionModeCallback",
-      "customInsertionActionModeCallback",
       "override fun onTextContextMenuItem",
       "override fun onKeyShortcut",
       "override fun performAccessibilityAction",
       "pasteFromSystemClipboard()",
+      "override fun onActionItemClicked",
+      "mode?.finish()",
+      "return true",
       "editable.replace(lower, maxOf(start, end), pasted)",
       "Clipboard text is too long for this secure field.",
       "android.R.id.copy",
       "android.R.id.cut",
       "android.R.id.shareText",
       "Intent.ACTION_PROCESS_TEXT",
+      "actions.removeItem(actions.getItem(index).itemId)",
     )
     assertTrue(!flow.contains("Paste from clipboard"))
     assertTrue(!flow.contains("replaceFromWrenPaste"))
     assertTrue(!flow.contains("coerceToText"))
+    assertTrue(!flow.contains("customInsertionActionModeCallback"))
   }
 
   @Test fun `private key copy is native revealed sensitive bounded and ownership guarded`() {
@@ -44,7 +48,7 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
     assertContainsAll(
       flow,
       "Copy private key",
-      "This will copy your private key to the system clipboard.",
+      "Copy puts your private key on the system clipboard.",
       "if (privateKey == CONCEALED_PRIVATE_KEY || !secureWindowActive())",
       "ClipData.newPlainText(label, privateKey)",
       "ClipDescription.EXTRA_IS_SENSITIVE",
@@ -54,7 +58,7 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
       "MessageDigest.isEqual",
       "Private key copied.",
       "It may remain after you leave Wren.",
-      "Please replace or clear it when you are done.",
+      "Replace or clear it when finished.",
       "clearOwnedPrivateKeyClipboard()",
       "clearUiSecrets()",
     )
@@ -75,6 +79,7 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
     val recovery = flow.substringAfter("private fun showRecovery(")
       .substringBefore("private fun showBackupPhrase")
     assertTrue(recovery.contains("if (privateKey)"))
+    assertTrue(recovery.contains("privateKeyDisplaySurface(activity, value)"))
     assertTrue(recovery.contains("Copy private key"))
     assertTrue(recovery.contains("Mnemonics deliberately"))
   }
@@ -151,33 +156,94 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
     )
   }
 
-  @Test fun `generated private key uses a stable viewport and explicit clipboard control`() {
+  @Test fun `generated private key uses a stable multiline surface and explicit clipboard control`() {
     val flow = source("AndroidSecretFlow.kt")
     val generated = flow.substringAfter("private fun showGeneratedPrivateKey(")
       .substringBefore("private fun showGeneratedPrivateKeyVerification()")
+    val displaySurface = flow.substringAfter("private fun privateKeyDisplaySurface(")
+      .substringBefore("private companion object")
 
     assertContainsAll(
       generated,
-      "privateKeyViewportGeometry(",
-      "HorizontalScrollView(activity)",
-      "it.setSingleLine(true)",
+      "privateKeyDisplaySurface(activity, CONCEALED_PRIVATE_KEY)",
       "button(activity, \"Copy\"",
       "copyPrivateKeyToClipboard(generated.displayHex())",
       "if (copyPrivateKeyToClipboard(generated.displayHex()))",
       "continueButton.isEnabled = true",
-      "Copy may expose this key to clipboard history. Clear it when finished.",
+      "scheduleRecoveryTimeout()",
+      "Copy puts the key on the system clipboard. Clear it when finished.",
       "Copy private key to the system clipboard. It may remain after you leave Wren.",
       "val keyActions = LinearLayout(activity)",
       "orientation = LinearLayout.HORIZONTAL",
       "addView(keyActions)",
       "clearOwnedPrivateKeyClipboard()",
-      "keyViewport.scrollTo(0, 0)",
+    )
+    assertContainsAll(
+      displaySurface,
+      "privateKeyDisplayGeometry(",
+      "setSingleLine(false)",
+      "setHorizontallyScrolling(false)",
+      "ellipsize = null",
+      "minLines = geometry.minimumLines",
     )
     assertTrue(!generated.contains("copyRegion"))
+    assertTrue(!generated.contains("HorizontalScrollView"))
     assertTrue(!generated.contains("addView(copyButton)\n      addView(button"))
-    assertTrue(!generated.contains("it.minLines"))
     assertTrue(!generated.contains("copyButton.isEnabled = false"))
     assertTrue(!generated.contains("copyButton.visibility"))
+  }
+
+  @Test fun `generated secret outcomes stay reachable truthful and exposure timed`() {
+    val flow = source("AndroidSecretFlow.kt")
+    val generated = flow.substringAfter("private fun showGeneratedPrivateKey(")
+      .substringBefore("private fun startGeneratedPrivateKeyCommit()")
+    val phrase = flow.substringAfter("private fun showBackupPhrase(")
+      .substringBefore("private fun startBackupComparison()")
+    val timeout = flow.substringAfter("private fun scheduleRecoveryTimeout()")
+      .substringBefore("private fun recoveryTimeoutMillis()")
+
+    assertContainsAll(
+      generated,
+      "rootWithPinnedActions(activity, actionCount = 2)",
+      "Discard account",
+      "showGeneratedPrivateKeyDiscardConfirmation",
+      "Discard this account?",
+      "This private key has not been stored.",
+      "destructive = true",
+    )
+    assertContainsAll(
+      flow,
+      "setOnKeyListener",
+      "controller?.interceptGeneratedPrivateKeyBack() == true",
+      "fun interceptGeneratedPrivateKeyBack(): Boolean",
+      "pendingGeneratedPrivateKeyAddress",
+      "fragment?.isCancelable = false",
+      "fragment?.isCancelable = true",
+    )
+    assertContainsAll(
+      phrase,
+      "rootWithPinnedActions(activity, actionCount = 2)",
+      "Finish backup later",
+    )
+    assertContainsAll(
+      timeout,
+      "recoveryAccessActive = true",
+      "recoveryText ?: fragment?.view",
+      "if (!settled.get() && recoveryAccessActive) reject(Failure.INTERRUPTED)",
+      "recoveryAccessActive = false",
+    )
+  }
+
+  @Test fun `replacing a native secret state redispatches system bars`() {
+    val flow = source("AndroidSecretFlow.kt")
+    val replacement = flow.substringAfter("fun replaceContent(content: android.view.View)")
+      .substringBefore("fun openKeystoreDocument()")
+
+    assertContainsAll(replacement, "addView(content)", "ViewCompat.requestApplyInsets(content)")
+    assertTrue(
+      replacement.indexOf("addView(content)") <
+        replacement.indexOf("ViewCompat.requestApplyInsets(content)"),
+    )
   }
 
   @Test fun `recoverable inventory excludes every native create and import request`() {

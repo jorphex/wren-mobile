@@ -382,7 +382,6 @@ export default function OnboardingStartScreen() {
                 busy || existingAdmission !== "none" || vault.phase !== "ready"
               }
               icon="eye"
-              last
               onPress={() => navigateOnce("/onboarding/watch")}
               subtitle="Track balances and activity without signing."
               title="Watch an address"
@@ -437,7 +436,6 @@ export default function OnboardingStartScreen() {
                   Boolean(recoverableVaultId)
                 }
                 icon="receive"
-                last
                 onPress={() => void finishWithLocalAccount("import-keystore")}
                 subtitle={
                   keystoreImportAvailable

@@ -5,6 +5,7 @@ import {
   wrenColors,
   wrenFonts,
   wrenRadii,
+  wrenShadows,
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
@@ -28,7 +29,6 @@ export function AccountSetupGroup({
 export function AccountSetupOption({
   disabled = false,
   icon,
-  last = false,
   onPress,
   subtitle,
   title,
@@ -36,7 +36,6 @@ export function AccountSetupOption({
 }: Readonly<{
   disabled?: boolean;
   icon: WrenIconName;
-  last?: boolean;
   onPress: () => void;
   subtitle: string;
   title: string;
@@ -49,7 +48,6 @@ export function AccountSetupOption({
         ? { accessibilityHint: "A protected native flow is opening" }
         : {})}
       disabled={disabled}
-      divided={!last}
       leading={
         <View style={styles.icon}>
           <WrenIcon color={wrenColors.gold} name={icon} size={19} />
@@ -75,8 +73,14 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
   options: {
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    ...wrenShadows.control,
+    backgroundColor: wrenColors.card,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: wrenRadii.emphasized,
+    borderWidth: 1,
+    gap: wrenSpace[1],
+    paddingHorizontal: wrenSpace[3],
+    paddingVertical: wrenSpace[1],
   },
   icon: {
     alignItems: "center",

@@ -598,7 +598,7 @@ describe("native core boundary", () => {
     assert.match(flow, /ScrollView/);
     assert.match(flow, /AndroidWrenSigningUi\.styleDialog/);
     assert.match(flow, /AndroidWrenSigningUi\.configureFullScreen/);
-    assert.match(signingUi, /setWindowAnimations\(0\)/);
+    assert.match(signingUi, /WrenSecureDialogAnimation/u);
     assert.match(flow, /onUserCancellation/);
     assert.match(flow, /pendingSecretInput\?\.let\(::wipeNativeSecret\)/);
     assert.match(flow, /ColorStateList/);

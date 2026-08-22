@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-test("account setup uses one flat shared option language", () => {
+test("account setup uses one quiet grouped shared option language", () => {
   const options = readFileSync(
     "src/components/accounts/AccountSetupOptions.tsx",
     "utf8",
@@ -10,8 +10,8 @@ test("account setup uses one flat shared option language", () => {
   const add = readFileSync("app/accounts/add.tsx", "utf8");
 
   assert.match(options, /<WrenListRow/u);
-  assert.match(options, /borderTopWidth: StyleSheet\.hairlineWidth/u);
-  assert.doesNotMatch(options, /backgroundColor: wrenColors\.card/u);
+  assert.doesNotMatch(options, /borderTopWidth/u);
+  assert.match(options, /backgroundColor: wrenColors\.card/u);
   assert.match(add, /importKeystoreAccount/u);
   assert.match(add, /vault\.status\.canImportKeystore/u);
   assert.match(add, /Encrypted keystore/u);

@@ -405,9 +405,9 @@ export default function AddAccountScreen() {
     >
       {navigationPending ? (
         <WrenNotice
-          message="Account selected. Wallet will open when Wren is ready."
+          message="Account selected. Opening wallet when ready."
           tone="pending"
-          title="Opening Wallet"
+          title="Opening wallet"
         />
       ) : pendingActivation ? (
         failureFeedback
@@ -416,7 +416,7 @@ export default function AddAccountScreen() {
           {recoverableVaultId ? (
             <View style={styles.retry}>
               <WrenNotice
-                message="Wallet saved, but setup stopped. Finish setup before creating or importing another wallet."
+                message="Wallet saved, but setup stopped. Finish setup before adding another wallet."
                 tone="warning"
                 title="Finish wallet setup"
               />
@@ -440,7 +440,7 @@ export default function AddAccountScreen() {
                 <WrenNotice
                   message="Watch address remains available."
                   tone="warning"
-                  title="Secure storage status could not be checked"
+                  title="Could not check secure storage"
                 />
                 <WrenButton
                   label="Try again"
@@ -479,7 +479,6 @@ export default function AddAccountScreen() {
                 Boolean(recoverableVaultId)
               }
               icon="key"
-              last
               onPress={() => void beginNativeFlow("create-key")}
               subtitle="Create one standalone account on this device."
               title="Private key"
@@ -519,7 +518,6 @@ export default function AddAccountScreen() {
                 Boolean(recoverableVaultId)
               }
               icon="receive"
-              last
               onPress={() => void beginNativeFlow("import-keystore")}
               subtitle={
                 keystoreImportAvailable
@@ -535,7 +533,6 @@ export default function AddAccountScreen() {
             <AccountSetupOption
               disabled={activeFlow !== undefined}
               icon="eye"
-              last
               onPress={() => navigateOnce("/accounts/add-watch")}
               subtitle="Track balances and activity without signing."
               title="Watch account"

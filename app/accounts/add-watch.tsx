@@ -163,7 +163,7 @@ export default function AddWatchAccountScreen() {
     setSelectionCommitted(false);
     if (!finishActivationNavigation() && mounted.current) {
       setNavigationPending(true);
-      setMessage("Account selected. Wallet will open when Wren is ready.");
+      setMessage("Account selected. Opening wallet when ready.");
     }
   };
 
@@ -314,7 +314,7 @@ export default function AddWatchAccountScreen() {
             }
             label={
               navigationPending
-                ? "Opening Wallet"
+                ? "Opening wallet"
                 : selectionCommitted
                   ? "Finish secure access"
                   : pendingActivationId
@@ -415,7 +415,7 @@ export default function AddWatchAccountScreen() {
           }
           title={
             navigationPending
-              ? "Opening Wallet"
+              ? "Opening wallet"
               : pendingActivationId
                 ? "Watch account saved"
                 : "Watch account not added"

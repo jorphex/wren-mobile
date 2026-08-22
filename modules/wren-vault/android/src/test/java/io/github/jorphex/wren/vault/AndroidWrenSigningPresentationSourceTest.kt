@@ -55,10 +55,10 @@ class AndroidWrenSigningPresentationSourceTest {
       "setHorizontallyScrolling(false)",
       "Settings.Global.ANIMATOR_DURATION_SCALE",
       "STATE_MOTION_MILLIS = 120L",
-      "setWindowAnimations(0)",
+      "WrenSecureDialogAnimation",
       "StateListDrawable",
     ).forEach { required -> assertTrue(required, ui.contains(required)) }
-    assertTrue(ui.windowed("setWindowAnimations(0)".length).count { it == "setWindowAnimations(0)" } >= 2)
+    assertTrue(ui.windowed("WrenSecureDialogAnimation".length).count { it == "WrenSecureDialogAnimation" } >= 2)
   }
 
   @Test
