@@ -1,7 +1,13 @@
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, StyleSheet, View } from "react-native";
+import {
+  AppState,
+  PixelRatio,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import {
   AccountSelectionSettlementPendingError,
@@ -43,6 +49,16 @@ type NativeAccountFlow =
   | "import-keystore"
   | "recover-interrupted";
 
+function isMnemonicGenerationFailure(cause: unknown): boolean {
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    (cause as { readonly code?: unknown }).code ===
+      "E_SECRET_FLOW_MNEMONIC_GENERATION"
+  );
+}
+
 export default function AddAccountScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
@@ -50,11 +66,14 @@ export default function AddAccountScreen() {
   const navigateOnce = useSingleNavigation();
   const vault = useVaultLifecycle(database);
   const walletConnect = useWalletConnectContext().controller;
+  const { width } = useWindowDimensions();
+  const stackRetryActions = width < 360 || PixelRatio.getFontScale() > 1.2;
   const operationPending = useRef(false);
   const allowNavigation = useRef(false);
   const mounted = useRef(false);
   const pendingReadGeneration = useRef(0);
   const [activeFlow, setActiveFlow] = useState<NativeAccountFlow>();
+  const [retryFlow, setRetryFlow] = useState<NativeAccountFlow>();
   const [activationPending, setActivationPending] = useState(false);
   const [navigationPending, setNavigationPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -85,10 +104,12 @@ export default function AddAccountScreen() {
       void readPendingAccountActivation(database)
         .then((accountId) => {
           if (
-            accountId &&
-            mounted.current &&
-            generation === pendingReadGeneration.current
+            !mounted.current ||
+            generation !== pendingReadGeneration.current
           ) {
+            return;
+          }
+          if (accountId) {
             setPendingActivation({
               accountId,
               reconcileFirst: false,
@@ -97,6 +118,12 @@ export default function AddAccountScreen() {
             setError(
               "Finish selecting the saved account before adding another.",
             );
+          } else if (!operationPending.current && !navigationPending) {
+            // A prior native failure or settled retry must not strand this route in its old
+            // presentation after the durable singleton says there is nothing left to finish.
+            setPendingActivation(undefined);
+            setError(undefined);
+            setRetryFlow(undefined);
           }
         })
         .catch(() => {
@@ -105,7 +132,7 @@ export default function AddAccountScreen() {
       return () => {
         pendingReadGeneration.current += 1;
       };
-    }, [database]),
+    }, [database, navigationPending]),
   );
 
   useEffect(
@@ -180,8 +207,12 @@ export default function AddAccountScreen() {
       if (!recoverableVaultId) return;
     } else if (!localSecretsAvailable) return;
     operationPending.current = true;
+    // The focused durable read may still be in flight. It describes the state before this
+    // protected action and must not clear the action's eventual error or retry affordance.
+    pendingReadGeneration.current += 1;
     setActiveFlow(flow);
     setError(undefined);
+    setRetryFlow(undefined);
     setPendingActivation(undefined);
     let admittedAccountId: Account["id"] | undefined;
     try {
@@ -219,6 +250,7 @@ export default function AddAccountScreen() {
           selectionCommitted: false,
         });
         setError("The account was saved. Finish secure setup to select it.");
+        setRetryFlow(undefined);
         return;
       }
       if (cause instanceof AccountSelectionSettlementPendingError) {
@@ -228,6 +260,7 @@ export default function AddAccountScreen() {
           selectionCommitted: true,
         });
         setError("Account selected. Finish secure access to continue.");
+        setRetryFlow(undefined);
         return;
       }
       if (cause instanceof PendingAccountActivationRequiredError) {
@@ -237,6 +270,7 @@ export default function AddAccountScreen() {
           selectionCommitted: false,
         });
         setError("Finish selecting the saved account before adding another.");
+        setRetryFlow(undefined);
         return;
       }
       if (admittedAccountId) {
@@ -248,8 +282,15 @@ export default function AddAccountScreen() {
         setError(
           "The account was added, but Wren could not select it. Try again.",
         );
+        setRetryFlow(undefined);
+      } else if (isMnemonicGenerationFailure(cause)) {
+        setError(
+          "Recovery phrase generation failed. No wallet was added. Try again.",
+        );
+        setRetryFlow(flow);
       } else {
         setError(nativeSecretFlowFailureMessage(cause));
+        setRetryFlow(flow);
       }
     } finally {
       operationPending.current = false;
@@ -289,6 +330,18 @@ export default function AddAccountScreen() {
       });
   };
 
+  const retryOrdinaryFailure = () => {
+    const flow = retryFlow;
+    if (!flow || operationPending.current || pendingActivation) return;
+    void beginNativeFlow(flow);
+  };
+
+  const dismissOrdinaryFailure = () => {
+    if (pendingActivation) return;
+    setError(undefined);
+    setRetryFlow(undefined);
+  };
+
   return (
     <WrenScreen
       actionShelf={
@@ -324,22 +377,23 @@ export default function AddAccountScreen() {
           tone="pending"
           title="Opening Wallet"
         />
-      ) : pendingActivation ? null : recoverableVaultId ? (
-        <View style={styles.retry}>
-          <WrenNotice
-            message="A wallet was saved securely, but setup stopped. Continue its secure setup to avoid creating another wallet."
-            tone="warning"
-            title="Finish wallet setup"
-          />
-          <WrenButton
-            busy={activeFlow === "recover-interrupted"}
-            busyLabel="Opening secure setup…"
-            label="Continue wallet setup"
-            onPress={() => void beginNativeFlow("recover-interrupted")}
-          />
-        </View>
-      ) : (
+      ) : pendingActivation ? null : (
         <>
+          {recoverableVaultId ? (
+            <View style={styles.retry}>
+              <WrenNotice
+                message="A wallet was saved securely, but setup stopped. Finish it before creating or importing another local wallet."
+                tone="warning"
+                title="Finish wallet setup"
+              />
+              <WrenButton
+                busy={activeFlow === "recover-interrupted"}
+                busyLabel="Opening secure setup…"
+                label="Continue wallet setup"
+                onPress={() => void beginNativeFlow("recover-interrupted")}
+              />
+            </View>
+          ) : null}
           <View style={styles.localStatus}>
             {vault.phase === "starting" ? (
               <WrenNotice
@@ -371,7 +425,11 @@ export default function AddAccountScreen() {
 
           <AccountSetupGroup title="Create new">
             <AccountSetupOption
-              disabled={activeFlow !== undefined || !localSecretsAvailable}
+              disabled={
+                activeFlow !== undefined ||
+                !localSecretsAvailable ||
+                Boolean(recoverableVaultId)
+              }
               icon="wallet"
               onPress={() => void beginNativeFlow("create-seed")}
               subtitle="Create a new 12-word wallet on this device."
@@ -379,7 +437,11 @@ export default function AddAccountScreen() {
               working={activeFlow === "create-seed"}
             />
             <AccountSetupOption
-              disabled={activeFlow !== undefined || !localSecretsAvailable}
+              disabled={
+                activeFlow !== undefined ||
+                !localSecretsAvailable ||
+                Boolean(recoverableVaultId)
+              }
               icon="key"
               last
               onPress={() => void beginNativeFlow("create-key")}
@@ -391,7 +453,11 @@ export default function AddAccountScreen() {
 
           <AccountSetupGroup title="Import existing">
             <AccountSetupOption
-              disabled={activeFlow !== undefined || !localSecretsAvailable}
+              disabled={
+                activeFlow !== undefined ||
+                !localSecretsAvailable ||
+                Boolean(recoverableVaultId)
+              }
               icon="receive"
               onPress={() => void beginNativeFlow("import-seed")}
               subtitle="Use an existing recovery phrase."
@@ -399,7 +465,11 @@ export default function AddAccountScreen() {
               working={activeFlow === "import-seed"}
             />
             <AccountSetupOption
-              disabled={activeFlow !== undefined || !localSecretsAvailable}
+              disabled={
+                activeFlow !== undefined ||
+                !localSecretsAvailable ||
+                Boolean(recoverableVaultId)
+              }
               icon="key"
               onPress={() => void beginNativeFlow("import-key")}
               subtitle="Import one private key."
@@ -407,7 +477,11 @@ export default function AddAccountScreen() {
               working={activeFlow === "import-key"}
             />
             <AccountSetupOption
-              disabled={activeFlow !== undefined || !keystoreImportAvailable}
+              disabled={
+                activeFlow !== undefined ||
+                !keystoreImportAvailable ||
+                Boolean(recoverableVaultId)
+              }
               icon="receive"
               last
               onPress={() => void beginNativeFlow("import-keystore")}
@@ -435,11 +509,37 @@ export default function AddAccountScreen() {
       )}
 
       {error ? (
-        <WrenNotice
-          message={error}
-          tone="danger"
-          title="Account setup stopped"
-        />
+        <View style={styles.retry}>
+          <WrenNotice
+            message={error}
+            tone="danger"
+            title={
+              pendingActivation
+                ? "Finish account setup"
+                : "Account setup failed"
+            }
+          />
+          {retryFlow && !pendingActivation ? (
+            <View
+              style={[
+                styles.retryActions,
+                stackRetryActions && styles.retryActionsStacked,
+              ]}
+            >
+              <WrenButton
+                label="Try again"
+                onPress={retryOrdinaryFailure}
+                style={stackRetryActions ? undefined : styles.retryAction}
+              />
+              <WrenButton
+                label="Dismiss"
+                onPress={dismissOrdinaryFailure}
+                variant="secondary"
+                style={stackRetryActions ? undefined : styles.retryAction}
+              />
+            </View>
+          ) : null}
+        </View>
       ) : null}
     </WrenScreen>
   );
@@ -448,4 +548,7 @@ export default function AddAccountScreen() {
 const styles = StyleSheet.create({
   localStatus: { gap: wrenSpace[2] },
   retry: { gap: wrenSpace[2] },
+  retryAction: { flex: 1 },
+  retryActions: { flexDirection: "row", gap: wrenSpace[2] },
+  retryActionsStacked: { flexDirection: "column" },
 });

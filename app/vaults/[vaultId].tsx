@@ -28,6 +28,7 @@ import {
   WrenFactRow,
   WrenLedgerSection,
 } from "../../src/components/WrenLedger";
+import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -228,53 +229,49 @@ export default function VaultSettingsScreen() {
             ))}
           </WrenLedgerSection>
           {!pending ? (
-            <View style={styles.recoverySection}>
-              <Text accessibilityRole="header" style={styles.sectionTitle}>
-                Backup and recovery
+            <>
+              <WrenLedgerSection title="Backup and recovery">
+                <WrenListRow
+                  accessibilityHint="Opens a protected, timed secret view after device authentication"
+                  disabled={!nativeAvailable || busy}
+                  onPress={() => void reveal()}
+                  subtitle="Protected view after device authentication."
+                  title={
+                    snapshot.vault.type === "seed"
+                      ? "View recovery phrase"
+                      : "View private key"
+                  }
+                  trailing={
+                    busy ? (
+                      <Text style={styles.actionStatus}>Opening…</Text>
+                    ) : undefined
+                  }
+                />
+              </WrenLedgerSection>
+              <Text style={styles.recoveryNote}>
+                The secret stays in Wren’s protected native view and closes when
+                Wren leaves the foreground.
               </Text>
-              <Text style={styles.body}>
-                The secret stays inside Wren’s protected native view and closes
-                automatically when Wren leaves the foreground.
-              </Text>
-              <WrenButton
-                accessibilityHint="Opens a protected, timed secret view after device authentication"
-                busy={busy}
-                busyLabel="Opening protected view…"
-                disabled={!nativeAvailable}
-                label={
-                  snapshot.vault.type === "seed"
-                    ? "View recovery phrase"
-                    : "View private key"
-                }
-                onPress={() => void reveal()}
-                variant="secondary"
-              />
-            </View>
+            </>
           ) : null}
           {snapshot.vault.type === "seed" &&
           !pending &&
           nativeAvailable &&
           canDeriveSeedAccounts(vaultLifecycle.status) ? (
-            <View style={styles.deriveSection}>
-              <Text accessibilityRole="header" style={styles.sectionTitle}>
-                Accounts
-              </Text>
-              <Text style={styles.body}>
-                Add another account from this recovery phrase.
-              </Text>
-              <WrenButton
+            <WrenLedgerSection title="Accounts">
+              <WrenListRow
                 accessibilityHint="Choose another account number from this recovery phrase"
                 disabled={busy}
-                label="Add another account"
                 onPress={() =>
                   navigateOnce({
                     pathname: "/accounts/derive",
                     params: { vaultId: snapshot.vault.vaultId },
                   })
                 }
-                variant="secondary"
+                subtitle="Add another address from this recovery phrase."
+                title="Add another account"
               />
-            </View>
+            </WrenLedgerSection>
           ) : null}
           <View style={styles.dangerSection}>
             <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -332,25 +329,15 @@ export default function VaultSettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { gap: wrenSpace[5] },
+  content: { gap: wrenSpace[4] },
   dangerSection: {
     borderTopColor: wrenColors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
     gap: wrenSpace[3],
-    paddingTop: wrenSpace[5],
+    paddingTop: wrenSpace[4],
   },
-  deriveSection: {
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    gap: wrenSpace[3],
-    paddingTop: wrenSpace[5],
-  },
-  recoverySection: {
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    gap: wrenSpace[3],
-    paddingTop: wrenSpace[5],
-  },
+  actionStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
+  recoveryNote: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   sectionTitle: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   retry: { gap: wrenSpace[2] },

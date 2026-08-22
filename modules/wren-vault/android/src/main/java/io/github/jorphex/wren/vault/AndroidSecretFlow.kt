@@ -38,6 +38,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -65,81 +66,192 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val WREN_STATE_MOTION_MILLIS = 120L
 
 /**
- * Secret entry deliberately keeps ordinary typing but rejects every platform-owned clipboard,
- * selection, sharing, and shortcut path. Wren's explicit native Paste button is the sole paste
- * authority and calls [replaceFromWrenPaste] directly.
+ * The generated private key is always one unwrapped technical line. The viewport scrolls
+ * horizontally instead of growing when a narrow display or large text would otherwise wrap it.
  */
-internal class AndroidSecretEditText(context: Context) : EditText(context) {
-  private var collapsingSelection = false
-  private val blockedActionModeCallback = object : ActionMode.Callback {
-    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?) = false
-    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?) = false
-    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?) = false
+internal data class AndroidPrivateKeyViewportGeometry(
+  val contentWidthDp: Int,
+  val heightPx: Int,
+  val horizontalScroll: Boolean,
+  val visibleLines: Int,
+)
+
+internal fun privateKeyViewportGeometry(
+  viewportWidthDp: Int,
+  density: Float,
+  fontScale: Float,
+): AndroidPrivateKeyViewportGeometry {
+  require(viewportWidthDp > 0)
+  require(density > 0f)
+  require(fontScale > 0f)
+  // `0x` plus 32 bytes of hexadecimal text. A monospace glyph is conservatively wider than
+  // 0.6 em here; at supported large-text scales this deliberately overestimates its width.
+  val contentWidthDp = kotlin.math.ceil(66f * 0.61f * 16f * fontScale).toInt()
+  val textHeightPx = kotlin.math.ceil(16f * density * fontScale * 1.35f).toInt()
+  val heightPx = maxOf(
+    kotlin.math.ceil(48f * density).toInt(),
+    textHeightPx + kotlin.math.ceil(8f * density).toInt(),
+  )
+  return AndroidPrivateKeyViewportGeometry(
+    contentWidthDp = contentWidthDp,
+    heightPx = heightPx,
+    horizontalScroll = contentWidthDp > viewportWidthDp,
+    visibleLines = 1,
+  )
+}
+
+/** The stable two-action row must keep its short labels on one line at large text. */
+internal data class AndroidPrivateKeyActionGeometry(
+  val actionWidthDp: Int,
+  val labelWidthDp: Int,
+  val labelFits: Boolean,
+)
+
+internal fun privateKeyActionGeometry(
+  viewportWidthDp: Int,
+  fontScale: Float,
+): AndroidPrivateKeyActionGeometry {
+  require(viewportWidthDp > 0)
+  require(fontScale > 0f)
+  // The root has 20dp side insets and the actions have an 8dp combined gutter. `Copy` is the
+  // widest visible label; this conservative UI-font estimate includes the button's 16dp sides.
+  val actionWidthDp = maxOf(0, (viewportWidthDp - 40 - 8) / 2)
+  val labelWidthDp = kotlin.math.ceil(4f * 0.64f * 15f * fontScale + 32f).toInt()
+  return AndroidPrivateKeyActionGeometry(
+    actionWidthDp = actionWidthDp,
+    labelWidthDp = labelWidthDp,
+    labelFits = labelWidthDp <= actionWidthDp,
+  )
+}
+
+/**
+ * Secret entry keeps normal Android long-press Paste, but never exposes a secret to copy, cut,
+ * or share. Every paste path is owned here so a clipboard value is bounded before it can become
+ * widget state; the native flow never needs a prominent clipboard button.
+ */
+internal class AndroidSecretEditText(
+  context: Context,
+  private val maxPasteUtf8Bytes: Int,
+) : EditText(context) {
+  private val secretActionModeCallback = object : ActionMode.Callback {
+    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+      removeUnsafeActions(menu)
+      return menu?.size() ?: 0 > 0
+    }
+
+    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+      removeUnsafeActions(menu)
+      return true
+    }
+
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
+
     override fun onDestroyActionMode(mode: ActionMode?) = Unit
   }
 
   init {
-    isLongClickable = false
-    setTextIsSelectable(false)
-    customSelectionActionModeCallback = blockedActionModeCallback
+    // Editable text retains Android's own cursor, long-press, and Paste affordance. The custom
+    // action modes remove only exfiltration paths, not ordinary entry or accessibility focus.
+    isLongClickable = true
+    customSelectionActionModeCallback = secretActionModeCallback
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      customInsertionActionModeCallback = blockedActionModeCallback
+      customInsertionActionModeCallback = secretActionModeCallback
     }
   }
 
-  fun replaceFromWrenPaste(value: CharSequence) {
-    setText(value)
-    setSelection(length())
-  }
-
-  override fun onSelectionChanged(selStart: Int, selEnd: Int) {
-    super.onSelectionChanged(selStart, selEnd)
-    if (collapsingSelection || selStart == selEnd) return
-    collapsingSelection = true
-    setSelection(maxOf(selStart, selEnd).coerceIn(0, length()))
-    collapsingSelection = false
-  }
-
   override fun onTextContextMenuItem(id: Int): Boolean = when (id) {
+    android.R.id.paste,
+    android.R.id.pasteAsPlainText -> pasteFromSystemClipboard()
     android.R.id.copy,
     android.R.id.cut,
-    android.R.id.paste,
-    android.R.id.pasteAsPlainText,
-    android.R.id.selectAll,
     android.R.id.shareText -> false
     else -> super.onTextContextMenuItem(id)
   }
 
-  override fun startActionMode(callback: ActionMode.Callback?): ActionMode? = null
+  override fun onKeyShortcut(keyCode: Int, event: KeyEvent?): Boolean = when {
+    isPasteShortcut(keyCode, event) -> pasteFromSystemClipboard()
+    isBlockedShortcut(keyCode, event) -> true
+    else -> super.onKeyShortcut(keyCode, event)
+  }
 
-  override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? = null
-
-  override fun onKeyShortcut(keyCode: Int, event: KeyEvent?): Boolean =
-    if (isBlockedShortcut(keyCode, event)) true else super.onKeyShortcut(keyCode, event)
-
-  override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean =
-    if (isBlockedShortcut(keyCode, event)) true else super.onKeyDown(keyCode, event)
+  override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean = when {
+    isPasteShortcut(keyCode, event) -> pasteFromSystemClipboard()
+    isBlockedShortcut(keyCode, event) -> true
+    else -> super.onKeyDown(keyCode, event)
+  }
 
   override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean = when (action) {
+    AccessibilityNodeInfo.ACTION_PASTE -> pasteFromSystemClipboard()
     AccessibilityNodeInfo.ACTION_COPY,
-    AccessibilityNodeInfo.ACTION_CUT,
-    AccessibilityNodeInfo.ACTION_PASTE,
-    AccessibilityNodeInfo.ACTION_SET_SELECTION -> false
+    AccessibilityNodeInfo.ACTION_CUT -> false
     else -> super.performAccessibilityAction(action, arguments)
   }
 
-  private fun isBlockedShortcut(keyCode: Int, event: KeyEvent?): Boolean {
-    if (event == null) return false
-    val controlClipboard = event.isCtrlPressed && keyCode in setOf(
-      KeyEvent.KEYCODE_A,
+  private fun pasteFromSystemClipboard(): Boolean {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return true
+    val pasted = runCatching { clipboard.primaryClip }.getOrNull()
+      ?.takeIf { it.itemCount == 1 }
+      ?.getItemAt(0)
+      ?.text
+      ?.toString()
+      ?.takeIf { it.isNotEmpty() }
+      ?: run {
+        announcePasteRejection("Clipboard has no plain text for this secure field.")
+        return true
+      }
+    if (!isWithinPasteLimit(pasted)) {
+      announcePasteRejection("Clipboard text is too long for this secure field.")
+      return true
+    }
+    val editable = text ?: return false
+    val start = selectionStart.coerceIn(0, editable.length)
+    val end = selectionEnd.coerceIn(0, editable.length)
+    val lower = minOf(start, end)
+    editable.replace(lower, maxOf(start, end), pasted)
+    setSelection((lower + pasted.length).coerceIn(0, editable.length))
+    return true
+  }
+
+  private fun isWithinPasteLimit(value: String): Boolean {
+    val bytes = value.toByteArray(StandardCharsets.UTF_8)
+    return try {
+      bytes.size <= maxPasteUtf8Bytes
+    } finally {
+      bytes.fill(0)
+    }
+  }
+
+  private fun announcePasteRejection(message: String) {
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    announceForAccessibility(message)
+  }
+
+  private fun removeUnsafeActions(menu: Menu?) {
+    menu?.removeItem(android.R.id.copy)
+    menu?.removeItem(android.R.id.cut)
+    menu?.removeItem(android.R.id.shareText)
+    // Process Text actions have app-defined ids. Hide their outbound Intent rather than rely
+    // on a framework resource that is absent from some Android API stubs.
+    menu?.let { actions ->
+      for (index in actions.size() - 1 downTo 0) {
+        if (actions.getItem(index).intent?.action == Intent.ACTION_PROCESS_TEXT) {
+          actions.getItem(index).isVisible = false
+        }
+      }
+    }
+  }
+
+  private fun isPasteShortcut(keyCode: Int, event: KeyEvent?): Boolean =
+    event != null && (
+      event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_V ||
+        keyCode == KeyEvent.KEYCODE_INSERT && event.isShiftPressed
+      )
+
+  private fun isBlockedShortcut(keyCode: Int, event: KeyEvent?): Boolean =
+    event != null && event.isCtrlPressed && keyCode in setOf(
       KeyEvent.KEYCODE_C,
-      KeyEvent.KEYCODE_V,
       KeyEvent.KEYCODE_X,
     )
-    val insertClipboard = keyCode == KeyEvent.KEYCODE_INSERT &&
-      (event.isShiftPressed || event.isCtrlPressed)
-    return controlClipboard || insertClipboard
-  }
 }
 
 /**
@@ -712,7 +824,6 @@ internal class AndroidSecretFlowController(
       labelFor = field.id
     })
     addView(field)
-    addView(button(context, "Paste from clipboard", { pasteSecretInput(field) }, secondary = true))
     addView(button(context, "Import", {
       if (privateKey) startImportPrivateKey() else startImportMnemonic()
     }))
@@ -913,7 +1024,11 @@ internal class AndroidSecretFlowController(
     ).apply { bottomMargin = dp(12) }
   }
 
-  private fun hardenedSecretInput(context: Context, privateKey: Boolean): EditText = AndroidSecretEditText(context).apply {
+  private fun hardenedSecretInput(
+    context: Context,
+    privateKey: Boolean,
+    maxPasteUtf8Bytes: Int = MAX_SECRET_INPUT_UTF8_BYTES,
+  ): EditText = AndroidSecretEditText(context, maxPasteUtf8Bytes).apply {
     id = android.view.View.generateViewId()
     hint = if (privateKey) "Private key" else "Recovery phrase"
     setHintTextColor(WREN_TEXT_MUTED)
@@ -951,32 +1066,6 @@ internal class AndroidSecretFlowController(
     ).apply { bottomMargin = dp(16) }
   }
 
-  /**
-   * A deliberate native paste affordance keeps secret entry usable after selection, copy, cut,
-   * and autofill are disabled. Only plain clipboard text is accepted; Intent/URI clips are not
-   * coerced into the field.
-   */
-  private fun pasteSecretInput(field: EditText) {
-    val clipboard = activity.getSystemService(ClipboardManager::class.java) ?: run {
-      announceSecretInputResult("Clipboard has no text to paste.")
-      return
-    }
-    val text = runCatching { clipboard.primaryClip }.getOrNull()
-      ?.takeIf { it.itemCount == 1 }
-      ?.getItemAt(0)
-      ?.text
-    if (text.isNullOrEmpty()) {
-      announceSecretInputResult("Clipboard has no text to paste.")
-      return
-    }
-    val secretField = field as? AndroidSecretEditText ?: run {
-      announceSecretInputResult("Clipboard text could not be pasted.")
-      return
-    }
-    secretField.replaceFromWrenPaste(text)
-    announceSecretInputResult("Pasted from clipboard.")
-  }
-
   /** Native-only clipboard ownership is scoped to this dialog session and never persisted. */
   private fun copyPrivateKeyToClipboard(privateKey: String) {
     if (privateKey == CONCEALED_PRIVATE_KEY || !secureWindowActive()) {
@@ -1000,8 +1089,8 @@ internal class AndroidSecretFlowController(
       )) {
       ownedClipboardLabel = label
       announceClipboardResult(
-        "Private key copied to the system clipboard. It may remain after you leave Wren. " +
-          "Please replace or clear it when you are done.",
+        "Private key copied. It may remain in the system clipboard after you leave Wren. " +
+          "Clear it when finished.",
       )
     } else {
       announceClipboardResult("Private key could not be copied.")
@@ -1029,7 +1118,9 @@ internal class AndroidSecretFlowController(
     val wordCount = (request as? AndroidSecretFlowRequest.CreateSeed)?.wordCount ?: return
     authenticateCreate("Authorize wallet creation") {
       when (val generated = AndroidVaultSecretOperations.generateMnemonic(wordCount)) {
-        is AndroidVaultPlaintextResult.Failed -> reject(Failure.FAILED)
+        // Generation happens before a vault exists. Preserve that public stage in the error code
+        // rather than falsely reporting a generic secure-storage failure.
+        is AndroidVaultPlaintextResult.Failed -> reject(Failure.MNEMONIC_GENERATION)
         is AndroidVaultPlaintextResult.Ready -> commitCreated(generated.plaintext, "seed", CANONICAL_PATH)
       }
     }
@@ -1073,10 +1164,35 @@ internal class AndroidSecretFlowController(
         "Your key is concealed until you choose Show. Once visible, this screen closes automatically after ${recoveryTimeoutMillis() / 1_000} seconds.",
         16,
       ))
+      // Keep the key in one fixed-height horizontal viewport. A large-text reveal therefore
+      // cannot wrap and move confirmation controls below it.
       val keyValue = technicalValue(activity, CONCEALED_PRIVATE_KEY).also {
         it.setTextIsSelectable(false)
         it.isLongClickable = false
+        it.setSingleLine(true)
+        it.gravity = Gravity.CENTER_VERTICAL or Gravity.START
         it.contentDescription = "Private key hidden"
+      }
+      val viewportGeometry = privateKeyViewportGeometry(
+        activity.resources.configuration.screenWidthDp,
+        activity.resources.displayMetrics.density,
+        activity.resources.configuration.fontScale,
+      )
+      val keyViewport = HorizontalScrollView(activity).apply {
+        isFillViewport = true
+        isHorizontalScrollBarEnabled = false
+        isSmoothScrollingEnabled = false
+        addView(
+          keyValue,
+          FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+          ),
+        )
+        layoutParams = LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          viewportGeometry.heightPx,
+        )
       }
       val evidence = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
@@ -1091,7 +1207,7 @@ internal class AndroidSecretFlowController(
           ).apply { bottomMargin = dp(18) }
         })
         addView(evidenceLabel(activity, "PRIVATE KEY"))
-        addView(keyValue)
+        addView(keyViewport)
       }
       addView(evidence, LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1103,10 +1219,15 @@ internal class AndroidSecretFlowController(
         "I've written it down",
         ::showGeneratedPrivateKeyVerification,
       ).apply { isEnabled = false }
-      val copyButton = button(activity, "Copy private key", {
+      // A compact action slot preserves the controls' geometry without reserving a large blank
+      // warning panel. Its full accessibility label names the system clipboard consequence.
+      val copyButton = button(activity, "Copy", {
         copyPrivateKeyToClipboard(keyValue.text.toString())
-      }, secondary = true).apply { isEnabled = false }
-      val revealButton = button(activity, "Show private key", {}, secondary = true)
+      }, secondary = true).apply {
+        contentDescription = "Copy private key to the system clipboard. It may remain after you leave Wren."
+        visibility = android.view.View.INVISIBLE
+      }
+      val revealButton = button(activity, "Show", {}, secondary = true)
       var visible = false
       revealButton.setOnClickListener {
         if (visible) {
@@ -1115,9 +1236,10 @@ internal class AndroidSecretFlowController(
           keyValue.contentDescription = "Private key hidden"
           recoveryText = null
           visible = false
-          revealButton.text = "Show private key"
-          copyButton.isEnabled = false
+          revealButton.text = "Show"
+          copyButton.visibility = android.view.View.INVISIBLE
           clearOwnedPrivateKeyClipboard()
+          keyViewport.scrollTo(0, 0)
           keyValue.announceForAccessibility("Private key hidden")
         } else {
           if (!secureWindowActive()) {
@@ -1129,21 +1251,37 @@ internal class AndroidSecretFlowController(
           keyValue.contentDescription = "Private key, $display"
           recoveryText = keyValue
           visible = true
-          revealButton.text = "Hide private key"
+          revealButton.text = "Hide"
           continueButton.isEnabled = true
-          copyButton.isEnabled = true
+          copyButton.visibility = android.view.View.VISIBLE
+          keyViewport.scrollTo(0, 0)
           keyValue.announceForAccessibility("Private key shown. Keep this screen private.")
           scheduleRecoveryTimeout()
         }
       }
-      addView(label(
-        activity,
-        "This will copy your private key to the system clipboard. It may remain after you leave Wren. " +
-          "Please replace or clear it when you are done.",
-        16,
-      ))
-      addView(revealButton)
-      addView(copyButton)
+      // Show/Hide and Copy permanently share one compact row. The hidden copy control reserves
+      // only its horizontal half, so Continue and Cancel never move and there is no blank
+      // vertical warning block on short screens.
+      val keyActions = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(
+          revealButton,
+          LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(4)
+          },
+        )
+        addView(
+          copyButton,
+          LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            leftMargin = dp(4)
+          },
+        )
+        layoutParams = LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(12) }
+      }
+      addView(keyActions)
       addView(continueButton)
       addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
     }
@@ -1167,7 +1305,6 @@ internal class AndroidSecretFlowController(
       input = field
       addView(label(activity, "Private key", 16).apply { labelFor = field.id })
       addView(field)
-      addView(button(activity, "Paste from clipboard", { pasteSecretInput(field) }, secondary = true))
       val submit = button(
         activity,
         "Verify and create account",
@@ -1273,7 +1410,11 @@ internal class AndroidSecretFlowController(
         "Enter the password for this file. Wren supports only Web3 V3 files using PBKDF2-HMAC-SHA256 and AES-128-CTR. V1 and scrypt keystores are not supported.",
         17,
       ))
-      val field = hardenedSecretInput(activity, privateKey = true).apply {
+      val field = hardenedSecretInput(
+        activity,
+        privateKey = true,
+        maxPasteUtf8Bytes = MAX_WEB3_KEYSTORE_PASSWORD_LENGTH,
+      ).apply {
         hint = "Keystore password"
       }
       input = field
@@ -2288,6 +2429,10 @@ internal class AndroidSecretFlowController(
     AUTHENTICATION("E_SECRET_FLOW_AUTHENTICATION", "Authentication did not complete."),
     CAPTURED("E_SECRET_FLOW_CAPTURED", "For your security, this operation was cancelled."),
     INTERRUPTED("E_SECRET_FLOW_INTERRUPTED", "For your security, this operation was cancelled."),
+    MNEMONIC_GENERATION(
+      "E_SECRET_FLOW_MNEMONIC_GENERATION",
+      "Recovery phrase generation failed. No wallet was added. Try again.",
+    ),
     FAILED("E_SECRET_FLOW_FAILED", "The secure wallet operation could not be completed."),
     KEYSTORE_MALFORMED("E_KEYSTORE_MALFORMED", "This is not a supported Web3 V3 keystore."),
     KEYSTORE_RESOURCE_LIMIT("E_KEYSTORE_RESOURCE_LIMIT", "The keystore exceeds a secure import limit."),
@@ -2427,6 +2572,7 @@ internal class AndroidSecretFlowController(
     const val ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L
     const val PRIVATE_KEY_CLIPBOARD_TIMEOUT_MILLIS = 60_000L
     const val MAX_BACKUP_COMPARISON_FAILURES = 3
+    const val MAX_SECRET_INPUT_UTF8_BYTES = 256
     const val MAX_WEB3_KEYSTORE_LENGTH = 65_536
     const val MAX_WEB3_KEYSTORE_PASSWORD_LENGTH = 1_024
     const val WEB3_KEYSTORE_MALFORMED = 122

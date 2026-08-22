@@ -224,6 +224,71 @@ describe("native secret account admission", () => {
     assert.equal(transactionStarted, false);
   });
 
+  test("admits native seed and private-key results, but never admits an invalid terminal result", async () => {
+    const database = mutableAdmissionDatabase() as unknown as SQLiteDatabase;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return nativeStatus();
+      },
+    });
+    const created = [
+      {
+        vaultId: "08".repeat(16),
+        accountType: "seed" as const,
+        address: `0x${"18".repeat(20)}`,
+        derivationPath: "m/44'/60'/0'/0/0",
+      },
+      {
+        vaultId: "09".repeat(16),
+        accountType: "private-key" as const,
+        address: `0x${"29".repeat(20)}`,
+        derivationPath: null,
+      },
+    ];
+
+    for (const candidate of created) {
+      const result = await runNativeSecretAccountMutation(
+        database,
+        "create-or-import",
+        (transition) =>
+          transition.mutate(async () => ({ outcome: "created", ...candidate })),
+        coordinator,
+        () => {},
+      );
+      assert.equal(result.outcome, "admitted");
+      if (result.outcome === "admitted") {
+        assert.equal(result.account.vaultId, candidate.vaultId);
+        assert.equal(result.account.type, candidate.accountType);
+      }
+    }
+
+    const beforeInvalidResult =
+      await readPersistedVaultReconciliationSnapshot(database);
+    assert.equal(beforeInvalidResult.operationalSigners.length, 2);
+
+    await assert.rejects(() =>
+      runNativeSecretAccountMutation(
+        database,
+        "create-or-import",
+        (transition) =>
+          transition.mutate(async () => ({ outcome: "completed" })),
+        coordinator,
+        () => {},
+      ),
+    );
+
+    const afterInvalidResult =
+      await readPersistedVaultReconciliationSnapshot(database);
+    assert.deepEqual(
+      afterInvalidResult.operationalSigners,
+      beforeInvalidResult.operationalSigners,
+    );
+  });
+
   test("does not refresh native admission provenance after cancellation", async () => {
     let reconciled = false;
     const database = {

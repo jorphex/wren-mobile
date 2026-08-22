@@ -22,6 +22,9 @@ describe("onboarding route parameters", () => {
     assert.doesNotMatch(welcome, /OnboardingStartScreen/u);
     assert.doesNotMatch(welcome, /scroll=\{false\}/u);
     assert.match(welcome, /actionShelf=/u);
+    assert.match(welcome, /useWindowDimensions\(\)/u);
+    assert.match(welcome, /const compactHeight = height <= 600/u);
+    assert.match(welcome, /size=\{compactHeight \? 56 : 72\}/u);
     assert.doesNotMatch(start, /setTimeout/u);
     assert.doesNotMatch(start, /router\.(?:push|navigate)/u);
     assert.match(start, /router\.replace\("\/onboarding"\)/u);
@@ -33,11 +36,25 @@ describe("onboarding route parameters", () => {
     assert.match(start, /vault\.recoverableVaultIds\[0\]/u);
     assert.match(start, /Continue wallet setup/u);
     assert.ok(
-      start.indexOf("{recoverableVaultId ? (") <
-        start.indexOf(") : admissionPending ? ("),
+      start.indexOf("{admissionPending ? (") <
+        start.indexOf("{recoverableVaultId ? ("),
     );
+    assert.match(start, /Boolean\(recoverableVaultId\)/u);
     assert.match(start, /vault\.status\.canImportKeystore/u);
     assert.match(start, /Continue without an account/u);
+    assert.match(start, /title="Create recovery phrase"/u);
+    assert.match(start, /title="Import recovery phrase"/u);
+    assert.match(start, /title="Watch an address"/u);
+    assert.match(
+      start,
+      /label=\{moreWaysVisible \? "Hide other ways" : "More ways"\}/u,
+    );
+    assert.match(start, /\{moreWaysVisible \? \(/u);
+    assert.ok(
+      start.indexOf('title="Create recovery phrase"') <
+        start.indexOf('title="Create private key"'),
+    );
+    assert.doesNotMatch(start, /<AccountSetupGroup title="Import existing"/u);
     assert.doesNotMatch(start, /entryTarget/u);
     assert.match(watch, /admitOnboardingWatchAccount/u);
     assert.doesNotMatch(watch, /saveWatchOnlyAccount/u);

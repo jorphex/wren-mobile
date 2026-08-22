@@ -602,8 +602,13 @@ describe("native core boundary", () => {
     assert.match(flow, /This screen will close in 30 seconds/);
     assert.match(flow, /AndroidSeedChildDerivationPublicAddress\.checksummed/);
     assert.match(flow, /CONCEALED_PRIVATE_KEY/);
-    assert.match(flow, /"Show private key"/);
-    assert.match(flow, /"Hide private key"/);
+    assert.match(flow, /button\(activity, "Show"/);
+    assert.match(flow, /revealButton\.text = "Hide"/);
+    assert.match(flow, /button\(activity, "Copy"/);
+    assert.match(
+      flow,
+      /copyButton\.visibility = android\.view\.View\.INVISIBLE/,
+    );
     assert.match(flow, /SOFT_INPUT_ADJUST_RESIZE/);
     assert.match(
       flow,

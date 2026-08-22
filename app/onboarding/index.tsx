@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSQLiteContext } from "expo-sqlite";
 
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
@@ -13,6 +13,8 @@ export default function OnboardingWelcomeScreen() {
   const navigateOnce = useSingleNavigation();
   const database = useSQLiteContext();
   const vault = useVaultLifecycle(database);
+  const { height } = useWindowDimensions();
+  const compactHeight = height <= 600;
   const recoverable =
     vault.phase === "ready" && vault.recoverableVaultIds.length > 0;
   return (
@@ -35,10 +37,10 @@ export default function OnboardingWelcomeScreen() {
           />
         </View>
       }
-      contentStyle={styles.content}
+      contentStyle={[styles.content, compactHeight && styles.compactContent]}
       hero={
-        <View style={styles.hero}>
-          <WrenMark accessibilityLabel="Wren" size={72} />
+        <View style={[styles.hero, compactHeight && styles.heroCompact]}>
+          <WrenMark accessibilityLabel="Wren" size={compactHeight ? 56 : 72} />
           <View style={styles.intro}>
             <Text accessibilityRole="header" style={styles.heading}>
               Your wallet, on your device.
@@ -88,7 +90,9 @@ const styles = StyleSheet.create({
   boundaryCopy: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   boundaryLabel: { ...wrenTextStyles.caption, color: wrenColors.gold },
   content: { flexGrow: 1 },
+  compactContent: { gap: wrenSpace[3] },
   heading: wrenTextStyles.display,
   hero: { gap: wrenSpace[8], paddingTop: wrenSpace[8] },
+  heroCompact: { gap: wrenSpace[4], paddingTop: wrenSpace[2] },
   intro: { gap: wrenSpace[4] },
 });

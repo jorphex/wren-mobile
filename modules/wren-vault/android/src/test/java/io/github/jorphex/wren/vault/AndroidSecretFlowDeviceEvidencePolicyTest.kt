@@ -7,28 +7,34 @@ import org.junit.Test
 
 /** Regression checks for native-only secret entry, recovery copy, setup, and admission evidence. */
 class AndroidSecretFlowDeviceEvidencePolicyTest {
-  @Test fun `secret imports retain a native paste route while selection and autofill stay disabled`() {
+  @Test fun `secret inputs retain normal Android Paste while copy cut and share stay disabled`() {
     val flow = source("AndroidSecretFlow.kt")
 
     assertContainsAll(
       flow,
-      "Paste from clipboard",
-      "private fun pasteSecretInput(field: EditText)",
+      "internal class AndroidSecretEditText(",
+      "private val maxPasteUtf8Bytes: Int",
+      "isLongClickable = true",
       "?.getItemAt(0)",
       "isSaveEnabled = false",
       "freezesText = false",
       "IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS",
-      "isLongClickable = false",
-      "setTextIsSelectable(false)",
       "customSelectionActionModeCallback",
       "customInsertionActionModeCallback",
       "override fun onTextContextMenuItem",
       "override fun onKeyShortcut",
       "override fun performAccessibilityAction",
-      "override fun onSelectionChanged",
-      "secretField.replaceFromWrenPaste(text)",
-      "Pasted from clipboard.",
+      "pasteFromSystemClipboard()",
+      "editable.replace(lower, maxOf(start, end), pasted)",
+      "Clipboard text is too long for this secure field.",
+      "android.R.id.copy",
+      "android.R.id.cut",
+      "android.R.id.shareText",
+      "Intent.ACTION_PROCESS_TEXT",
     )
+    assertTrue(!flow.contains("Paste from clipboard"))
+    assertTrue(!flow.contains("replaceFromWrenPaste"))
+    assertTrue(!flow.contains("coerceToText"))
   }
 
   @Test fun `private key copy is native revealed sensitive bounded and ownership guarded`() {
@@ -46,7 +52,7 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
       "AndroidPrivateKeyClipboardOwner.claim(",
       "AndroidPrivateKeyClipboardOwner.requestClear(label)",
       "MessageDigest.isEqual",
-      "Private key copied to the system clipboard.",
+      "Private key copied.",
       "It may remain after you leave Wren.",
       "Please replace or clear it when you are done.",
       "clearOwnedPrivateKeyClipboard()",
@@ -126,6 +132,48 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
       "resolve(it)",
       "Your wallet is stored securely. You can finish the backup later in Wren.",
     )
+  }
+
+  @Test fun `recovery phrase generation has its own public failure category`() {
+    val flow = source("AndroidSecretFlow.kt")
+    val creation = flow.substringAfter("private fun startCreateSeed()")
+      .substringBefore("private fun startGeneratePrivateKey()")
+
+    assertContainsAll(
+      creation,
+      "is AndroidVaultPlaintextResult.Failed -> reject(Failure.MNEMONIC_GENERATION)",
+    )
+    assertContainsAll(
+      flow,
+      "MNEMONIC_GENERATION(",
+      "E_SECRET_FLOW_MNEMONIC_GENERATION",
+      "Recovery phrase generation failed. No wallet was added. Try again.",
+    )
+  }
+
+  @Test fun `generated private key uses a stable compact viewport and hides copy until reveal`() {
+    val flow = source("AndroidSecretFlow.kt")
+    val generated = flow.substringAfter("private fun showGeneratedPrivateKey(")
+      .substringBefore("private fun showGeneratedPrivateKeyVerification()")
+
+    assertContainsAll(
+      generated,
+      "privateKeyViewportGeometry(",
+      "HorizontalScrollView(activity)",
+      "it.setSingleLine(true)",
+      "button(activity, \"Copy\"",
+      "Copy private key to the system clipboard. It may remain after you leave Wren.",
+      "val keyActions = LinearLayout(activity)",
+      "orientation = LinearLayout.HORIZONTAL",
+      "addView(keyActions)",
+      "copyButton.visibility = android.view.View.VISIBLE",
+      "copyButton.visibility = android.view.View.INVISIBLE",
+      "keyViewport.scrollTo(0, 0)",
+    )
+    assertTrue(!generated.contains("copyRegion"))
+    assertTrue(!generated.contains("addView(copyButton)\n      addView(button"))
+    assertTrue(!generated.contains("it.minLines"))
+    assertTrue(!generated.contains("copyButton.isEnabled = false"))
   }
 
   @Test fun `recoverable inventory excludes every native create and import request`() {

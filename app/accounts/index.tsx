@@ -132,7 +132,7 @@ export default function AccountsScreen() {
                 <WrenListRow
                   key={account.id}
                   accessibilityHint="Opens account details and controls"
-                  accessibilityLabel={`${accountLabel(labels, account)}, ${account.address}${registry.snapshot.selected?.id === account.id ? ", selected" : ""}`}
+                  accessibilityLabel={`${accountLabel(labels, account)}, ${account.address}${registry.snapshot.selected?.id === account.id ? ", current account" : ""}`}
                   divided={index < accounts.length - 1}
                   leading={
                     <WrenIcon
@@ -152,11 +152,12 @@ export default function AccountsScreen() {
                   title={accountLabel(labels, account)}
                   trailing={
                     registry.snapshot.selected?.id === account.id ? (
-                      <WrenIcon
-                        color={wrenColors.moss}
-                        name="verified"
-                        size={18}
-                      />
+                      <Text
+                        accessibilityLabel="Current account"
+                        style={styles.current}
+                      >
+                        Current
+                      </Text>
                     ) : undefined
                   }
                 />
@@ -266,4 +267,5 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
   },
+  current: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
 });

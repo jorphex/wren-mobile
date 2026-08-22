@@ -40,6 +40,17 @@ test("completed account setup dismisses nested setup history with a direct-link 
   }
 });
 
+test("Add account clears stale setup presentation from a focused durable empty read", () => {
+  const add = readFileSync("app/accounts/add.tsx", "utf8");
+  assert.match(add, /if \(accountId\) \{/u);
+  assert.match(
+    add,
+    /else if \(!operationPending\.current && !navigationPending\) \{[\s\S]*?setPendingActivation\(undefined\);[\s\S]*?setError\(undefined\);/u,
+  );
+  assert.match(add, /isMnemonicGenerationFailure\(cause\)/u);
+  assert.match(add, /Recovery phrase generation failed/u);
+});
+
 test("returning activation routes distinguish committed selection settlement", () => {
   const add = readFileSync("app/accounts/add.tsx", "utf8");
   for (const route of [add, watch, derive]) {
