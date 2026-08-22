@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text } from "react-native";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useAppPrivacyCoverPreference } from "../../src/components/privacy/useAppPrivacyCoverPreference";
 import { useRecentRecipientsPreference } from "../../src/components/recipients/useRecentRecipientsPreference";
-import { WrenLedgerSection } from "../../src/components/WrenLedger";
+import { WrenListSection } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -52,7 +52,7 @@ export default function SettingsScreen() {
       subtitle="Private, device-only preferences and app info."
       title="Settings"
     >
-      <WrenLedgerSection title="Privacy">
+      <WrenListSection title="Privacy">
         <WrenSwitch
           accessibilityHint="Changes the balance display across Wren on this device"
           checked={hidden}
@@ -120,7 +120,7 @@ export default function SettingsScreen() {
             {recentRecipients.error}
           </Text>
         ) : null}
-      </WrenLedgerSection>
+      </WrenListSection>
       <WrenReviewOverlay
         cancelLabel="Keep recipients"
         confirmLabel="Delete recipients"
@@ -134,16 +134,16 @@ export default function SettingsScreen() {
         title="Delete recent recipients?"
         visible={recentRecipientDeletionReviewVisible}
       >
-        <WrenLedgerSection title="Stored data">
+        <WrenListSection title="Stored data">
           <WrenListRow
             showChevron={false}
             subtitle="Successful local send recipients only"
             title="Recent recipients"
             trailing={<Text style={styles.value}>Delete</Text>}
           />
-        </WrenLedgerSection>
+        </WrenListSection>
       </WrenReviewOverlay>
-      <WrenLedgerSection title="App">
+      <WrenListSection title="App">
         <WrenListRow
           accessibilityHint="Opens notification settings"
           onPress={() => void navigateOnce("/settings/notifications")}
@@ -167,13 +167,12 @@ export default function SettingsScreen() {
         />
         <WrenListRow
           accessibilityHint="Opens version and license information"
-          divided={false}
           onPress={() => void navigateOnce("/settings/about")}
           showChevron
           subtitle="Version and license information."
           title="About Wren"
         />
-      </WrenLedgerSection>
+      </WrenListSection>
     </WrenScreen>
   );
 }

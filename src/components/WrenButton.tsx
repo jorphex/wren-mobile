@@ -21,6 +21,7 @@ import {
   wrenFonts,
   wrenLineHeights,
   wrenRadii,
+  wrenShadows,
   wrenMotion,
   wrenSpace,
   wrenTargets,
@@ -101,6 +102,7 @@ export const WrenButton = forwardRef<
             styles.base,
             styles[variant],
             unavailable && styles.disabled,
+            pressed && !unavailable && styles.pressedDepth,
             pressed && !unavailable && styles[`${variant}Pressed`],
             !reduceMotion && {
               opacity: pressProgress.interpolate({
@@ -109,9 +111,9 @@ export const WrenButton = forwardRef<
               }),
               transform: [
                 {
-                  scale: pressProgress.interpolate({
+                  translateY: pressProgress.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [0.985, 1],
+                    outputRange: [1, 0],
                   }),
                 },
               ],
@@ -170,6 +172,7 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[3],
   },
   primary: {
+    ...wrenShadows.control,
     backgroundColor: wrenColors.gold,
     borderBottomColor: "#655239",
     borderColor: wrenColors.goldHover,
@@ -205,6 +208,7 @@ const styles = StyleSheet.create({
   secondaryLabel: { color: wrenColors.textPrimary },
   dangerLabel: { color: wrenColors.danger },
   disabled: { opacity: 0.52 },
+  pressedDepth: { elevation: 0, shadowOpacity: 0.12 },
   busyHiddenIcon: { opacity: 0 },
   busyHiddenLabel: { opacity: 0 },
   busyIndicator: {

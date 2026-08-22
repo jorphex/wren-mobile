@@ -5,7 +5,7 @@ import test from "node:test";
 const source = (name: string) =>
   readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
-test("shared selections use a compact rail without approval marks", async () => {
+test("shared selections use a whole-surface cue without accents or approval marks", async () => {
   const selection = await source("WrenSelection.tsx");
 
   assert.match(selection, /accessibilityRole="radio"/u);
@@ -14,14 +14,30 @@ test("shared selections use a compact rail without approval marks", async () => 
     /accessibilityState=\{\{ checked: selected, disabled \}\}/u,
   );
   assert.match(selection, /selected && styles\.labelSelected/u);
-  assert.match(selection, /style=\{styles\.selectedRail\}/u);
+  assert.doesNotMatch(selection, /selectedRail/u);
   assert.doesNotMatch(selection, /WrenIcon/u);
   assert.doesNotMatch(selection, /name="(?:check|verified)"/u);
-  assert.match(selection, /borderRadius: 0/u);
+  assert.match(selection, /borderRadius: wrenRadii\.control/u);
+  assert.match(selection, /borderWidth: 1/u);
+  assert.match(selection, /Animated\.timing/u);
+  assert.match(selection, /useWrenReducedMotion/u);
   assert.match(selection, /minHeight: wrenTargets\.action/u);
-  assert.match(selection, /hitSlop=\{compact \? 4 : undefined\}/u);
+  assert.doesNotMatch(selection, /hitSlop=/u);
   assert.doesNotMatch(selection, /borderRadius: 999/u);
   assert.doesNotMatch(selection, />\s*Selected\s*</u);
+});
+
+test("custom and list selections strengthen the checked label without side accents", async () => {
+  const [listRow, home, networks, earn] = await Promise.all([
+    source("WrenListRow.tsx"),
+    readFile(new URL("../../app/(tabs)/index.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../../app/networks/index.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../../app/earn/[id].tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(listRow, /selected && styles\.titleSelected/u);
+  assert.match(home, /checked && styles\.selectionRowTitleSelected/u);
+  assert.match(networks, /selected && styles\.nameSelected/u);
+  assert.match(earn, /selected && styles\.variantChoiceTitleSelected/u);
 });
 
 test("switch and header actions preserve compact native geometry", async () => {
@@ -36,7 +52,7 @@ test("switch and header actions preserve compact native geometry", async () => {
   assert.match(switchSource, /width: 44/u);
   assert.match(switchSource, /wrenSwitchThumbTravel\(\)/u);
   assert.match(switchSource, /compact && styles\.controlCompact/u);
-  assert.match(switchSource, /borderBottomWidth: 0/u);
+  assert.doesNotMatch(switchSource, /borderBottomWidth/u);
   assert.match(headerAction, /minHeight: wrenTargets\.action/u);
   assert.match(headerAction, /minWidth: wrenTargets\.action/u);
   assert.match(headerAction, /readonly label: string/u);

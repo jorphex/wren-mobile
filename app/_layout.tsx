@@ -252,7 +252,7 @@ function ProductStack({
   const productStack = (
     <Stack
       screenOptions={{
-        animation: reduceMotion ? "none" : "default",
+        animation: reduceMotion ? "none" : "slide_from_right",
         contentStyle: { backgroundColor: wrenColors.walletCanvas },
         headerShown: false,
       }}

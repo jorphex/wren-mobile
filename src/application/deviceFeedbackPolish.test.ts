@@ -9,11 +9,12 @@ test("Receive keeps one exact, chain-bound payment request for its QR and share 
   assert.match(receive, /value=\{paymentUri\}/u);
   assert.match(
     receive,
-    /const qrFrameSize = Math\.max\([\s\S]*Math\.min\(168, width - wrenSpace\[12\]\)/u,
+    /const qrFrameSize = Math\.max\([\s\S]*Math\.min\(144, width - wrenSpace\[12\]\)/u,
   );
   assert.match(receive, /height: qrFrameSize, width: qrFrameSize/u);
   assert.match(receive, /maxSize=\{qrFrameSize\}/u);
-  assert.match(receive, /!amountState\.error && styles\.reservedCue/u);
+  assert.match(receive, /\{amountState\.error \? \(/u);
+  assert.doesNotMatch(receive, /reservedCue/u);
   assert.match(receive, /\{networkName\}/u);
   assert.match(
     receive,
@@ -37,7 +38,7 @@ test("Receive keeps one exact, chain-bound payment request for its QR and share 
     /const canSharePaymentRequest = Boolean\(paymentUri && !amountState\.error\)/u,
   );
   assert.match(receive, /disabled=\{!canSharePaymentRequest\}/u);
-  assert.match(receive, /QR contains the address only/u);
+  assert.match(receive, />\s*Address only\s*</u);
   assert.match(receive, /label="Share request"/u);
   assert.match(receive, /accessibilityLabel="Share payment request"/u);
   assert.match(receive, /Clipboard\.setStringAsync\(account\.address\)/u);

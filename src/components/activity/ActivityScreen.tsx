@@ -184,7 +184,7 @@ export function ActivityScreen({
                 ) : null}
                 {snapshot.phase === "stale" ? (
                   <WrenNotice
-                    message="Showing the last observed configured-network result. Local records remain available."
+                    message="Showing the last configured-network result. Local records remain available."
                     title="Network status is stale"
                     tone="warning"
                   />
@@ -192,7 +192,7 @@ export function ActivityScreen({
                 {snapshot.truncated ? (
                   <WrenNotice
                     message={`Showing the ${MAX_ACTIVITY_TIMELINE_ENTRIES} most recent local entries.`}
-                    title="Older local entries are not shown"
+                    title="Showing the newest local entries only"
                   />
                 ) : null}
               </View>
@@ -355,7 +355,7 @@ function ActivityControls({
         <WrenInput
           autoCapitalize="none"
           autoCorrect={false}
-          label="Search Activity"
+          label="Search activity"
           maxLength={160}
           onChangeText={(query) => onChange({ ...filters, query })}
           placeholder="Address or transaction ID (hash)"
@@ -386,8 +386,8 @@ function ActivityControls({
         >
           <Text style={styles.archiveControlText}>
             {filters.visibility === "archived"
-              ? "Back to current"
-              : `View archived (${archivedCount})`}
+              ? "Show current"
+              : `Show archived (${archivedCount})`}
           </Text>
         </Pressable>
       ) : null}
@@ -485,7 +485,7 @@ function kindLabel(kind: ActivityListFilters["kind"]): string {
   if (kind === "contract-call") return "Calls";
   if (kind === "earn-workflow-step") return "Earn";
   if (kind === "eip7702-revocation") return "Delegation";
-  if (kind === "walletconnect-request") return "Connected apps";
+  if (kind === "walletconnect-request") return "App activity";
   if (kind === "incoming-erc20") return "Received tokens";
   return "All";
 }

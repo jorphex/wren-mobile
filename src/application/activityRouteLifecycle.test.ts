@@ -54,7 +54,7 @@ test("Activity clear truthfully scopes its capped recent list and global settled
   assert.match(source, /incoming-token discovery cursors stay available/u);
   assert.match(screen, /Clear recent Activity records/u);
   assert.match(screen, /variant="danger"/u);
-  assert.match(screen, /walletconnect-request"\) return "Connected apps"/u);
+  assert.match(screen, /walletconnect-request"\) return "App activity"/u);
   assert.match(screen, /incoming-erc20"\) return "Received tokens"/u);
   assert.doesNotMatch(screen, /subtitle="Recent activity/u);
   assert.match(

@@ -414,7 +414,7 @@ export default function ContactsScreen() {
                 title="No matching contacts"
               />
             }
-            renderItem={({ index, item: contact }) => (
+            renderItem={({ item: contact }) => (
               <WrenListRow
                 accessibilityHint="View or edit this saved contact"
                 accessibilityLabel={`${contact.label}, full address ${contact.address}, ${contactProvenance(contact)}, not verified by Wren`}
@@ -425,7 +425,6 @@ export default function ContactsScreen() {
                     size={20}
                   />
                 }
-                divided={index < visibleContacts.length - 1}
                 onPress={() =>
                   navigateOnce({
                     pathname: "/contacts/[id]",

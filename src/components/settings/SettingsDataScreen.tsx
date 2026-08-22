@@ -373,7 +373,6 @@ export function SettingsDataScreen({
             value="Balance privacy, privacy cover, and notifications"
           />
           <WrenFactRow
-            divided={false}
             label="Networks"
             value="Enabled built-ins and selected built-in network"
           />
@@ -460,7 +459,6 @@ function RestorePreview({
         }
       />
       <WrenFactRow
-        divided={false}
         label="Preferences"
         value={
           changes.balancePrivacy ||

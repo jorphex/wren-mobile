@@ -1,9 +1,13 @@
-import type { PropsWithChildren } from "react";
+import { useEffect, useState, type PropsWithChildren } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
+  useWrenReducedMotion,
   wrenColors,
+  wrenFonts,
+  wrenMotion,
+  wrenRadii,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
@@ -23,9 +27,9 @@ export type WrenSelectionOptionProps = PropsWithChildren<{
 }>;
 
 /**
- * Flat native selection control shared by mutually-exclusive choices.
- * The selected surface and leading rail communicate state without an approval
- * mark or a pill-shaped mini-card.
+ * Native selection control shared by mutually-exclusive choices. The selected
+ * state uses the whole surface, a complete outline, and type weight—never an
+ * approval mark, side accent, or pill-shaped mini-card.
  */
 export function WrenSelectionOption({
   accessibilityHint,
@@ -39,6 +43,26 @@ export function WrenSelectionOption({
   style,
   testID,
 }: WrenSelectionOptionProps) {
+  const reduceMotion = useWrenReducedMotion();
+  const [selectionProgress] = useState(
+    () => new Animated.Value(selected ? 1 : 0),
+  );
+
+  useEffect(() => {
+    selectionProgress.stopAnimation();
+    if (reduceMotion) {
+      selectionProgress.setValue(selected ? 1 : 0);
+      return;
+    }
+    const animation = Animated.timing(selectionProgress, {
+      duration: wrenMotion.fast,
+      toValue: selected ? 1 : 0,
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [reduceMotion, selected, selectionProgress]);
+
   return (
     <Pressable
       accessibilityHint={accessibilityHint}
@@ -47,26 +71,39 @@ export function WrenSelectionOption({
       accessibilityState={{ checked: selected, disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.option,
-        compact && styles.optionCompact,
-        selected && styles.optionSelected,
-        disabled && styles.disabled,
-        pressed && !disabled && styles.pressed,
-        style,
-      ]}
+      style={[styles.pressable, style]}
       testID={testID}
     >
-      {selected ? (
-        <View accessibilityElementsHidden style={styles.selectedRail} />
-      ) : null}
-      <View style={[styles.copy, children === undefined && styles.labelCopy]}>
-        {children ?? (
-          <Text style={[styles.label, selected && styles.labelSelected]}>
-            {label}
-          </Text>
-        )}
-      </View>
+      {({ pressed }) => (
+        <Animated.View
+          style={[
+            styles.option,
+            compact && styles.optionCompact,
+            {
+              backgroundColor: selectionProgress.interpolate({
+                inputRange: [0, 1],
+                outputRange: ["rgba(23, 34, 25, 0)", wrenColors.mossSoft],
+              }),
+              borderColor: selectionProgress.interpolate({
+                inputRange: [0, 1],
+                outputRange: ["rgba(69, 97, 69, 0)", wrenColors.mossBorder],
+              }),
+            },
+            disabled && styles.disabled,
+            pressed && !disabled && styles.pressed,
+          ]}
+        >
+          <View
+            style={[styles.copy, children === undefined && styles.labelCopy]}
+          >
+            {children ?? (
+              <Text style={[styles.label, selected && styles.labelSelected]}>
+                {label}
+              </Text>
+            )}
+          </View>
+        </Animated.View>
+      )}
     </Pressable>
   );
 }
@@ -80,34 +117,32 @@ export function WrenSelectionGroup({
   style,
 }: WrenSelectionGroupProps) {
   return (
-    <View accessibilityRole="radiogroup" style={style}>
+    <View accessibilityRole="radiogroup" style={[styles.group, style]}>
       {children}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  pressable: { minHeight: wrenTargets.action },
+  group: { gap: wrenSpace[1] },
   option: {
     alignItems: "center",
-    backgroundColor: "transparent",
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderRadius: 0,
+    borderColor: "transparent",
+    borderRadius: wrenRadii.control,
+    borderWidth: 1,
     flexDirection: "row",
     gap: wrenSpace[2],
     justifyContent: "space-between",
     minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[2],
+    width: "100%",
   },
   optionCompact: {
     minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[2],
     paddingVertical: wrenSpace[1],
-  },
-  optionSelected: {
-    backgroundColor: wrenColors.mossSoft,
-    borderBottomColor: wrenColors.mossBorder,
   },
   copy: { flex: 1, minWidth: 0 },
   labelCopy: { alignItems: "center" },
@@ -118,14 +153,9 @@ const styles = StyleSheet.create({
     textAlign: "center",
     textAlignVertical: "center",
   },
-  labelSelected: { color: wrenColors.textPrimary },
-  selectedRail: {
-    backgroundColor: wrenColors.moss,
-    bottom: wrenSpace[2],
-    left: 0,
-    position: "absolute",
-    top: wrenSpace[2],
-    width: 3,
+  labelSelected: {
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiSemibold,
   },
   pressed: { backgroundColor: wrenColors.active },
   disabled: { opacity: 0.5 },

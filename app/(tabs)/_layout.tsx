@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import {
+  useWrenReducedMotion,
   wrenColors,
   wrenFonts,
   wrenTargets,
@@ -18,6 +19,7 @@ const tabIcon = (name: WrenIconName) =>
 
 export default function WalletTabsLayout() {
   const insets = useSafeAreaInsets();
+  const reduceMotion = useWrenReducedMotion();
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const tabLabelLineHeight = Math.ceil(16 * Math.max(fontScale, 1));
@@ -31,7 +33,7 @@ export default function WalletTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        animation: "none",
+        animation: reduceMotion ? "none" : "fade",
         sceneStyle: { backgroundColor: wrenColors.walletCanvas },
         tabBarActiveTintColor: wrenColors.gold,
         tabBarInactiveTintColor: wrenColors.textMuted,

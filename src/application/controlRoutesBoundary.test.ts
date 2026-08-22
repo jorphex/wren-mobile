@@ -67,7 +67,7 @@ test("shared primitives respect system motion, text scale, and accessible contro
   assert.match(tokens, /useSyncExternalStore\(/u);
   assert.match(tokens, /page: 260,/u);
   assert.doesNotMatch(background, /useFocusEffect|Animated\.timing/u);
-  assert.match(tabs, /animation: "none"/u);
+  assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
   assert.match(tabs, /tabBarAllowFontScaling: true/u);
   assert.match(tabs, /fontScale >= wrenTextScale\.extraLarge/u);
   assert.match(button, /accessibilityRole="button"/u);
@@ -108,7 +108,7 @@ test("Networks retain grouped marks and expose only bounded Home and delete acti
   assert.match(networks, /variant="secondary"/u);
   assert.match(networks, /style=\{styles\.secondaryAction\}/u);
   assert.doesNotMatch(networks, /footer=\{/u);
-  assert.match(networks, /borderBottomWidth: StyleSheet\.hairlineWidth/u);
+  assert.doesNotMatch(networks, /borderBottomWidth/u);
   assert.match(networkMark, /"eip155:1": "ethereum"/u);
   assert.match(networkMark, /"eip155:42161": "arbitrum"/u);
   assert.match(networkMark, /testnet[\s\S]*wrenColors\.chainTestnet/u);

@@ -1,6 +1,10 @@
 import type { PropsWithChildren, RefObject } from "react";
 import { useEffect, useRef } from "react";
 import { AppState, Modal, StyleSheet, Text, View } from "react-native";
+import {
+  initialWindowMetrics,
+  SafeAreaProvider,
+} from "react-native-safe-area-context";
 
 import {
   useWrenReducedMotion,
@@ -26,6 +30,8 @@ export type WrenReviewOverlayProps = PropsWithChildren<{
   readonly pending?: boolean;
   readonly pendingLabel?: string;
   readonly restoreFocusRef?: RefObject<unknown>;
+  /** Optional surviving target used only when the overlay closes successfully. */
+  readonly dismissRestoreFocusRef?: RefObject<unknown>;
   readonly consequence?: string;
 }>;
 
@@ -40,6 +46,7 @@ export function WrenReviewOverlay({
   confirmDisabled = false,
   confirmLabel,
   consequence,
+  dismissRestoreFocusRef,
   kind = "review",
   onCancel,
   onConfirm,
@@ -91,7 +98,7 @@ export function WrenReviewOverlay({
       return;
     }
     if (!wasVisible) return;
-    const target = launcherTarget.current;
+    const target = dismissRestoreFocusRef?.current ?? launcherTarget.current;
     launcherTarget.current = undefined;
     if (!target) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -116,11 +123,17 @@ export function WrenReviewOverlay({
       subscription.remove();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [focusAccessibility, reduceMotion, restoreFocusRef, visible]);
+  }, [
+    dismissRestoreFocusRef,
+    focusAccessibility,
+    reduceMotion,
+    restoreFocusRef,
+    visible,
+  ]);
 
   return (
     <Modal
-      animationType={reduceMotion ? "none" : "fade"}
+      animationType={reduceMotion ? "none" : "slide"}
       onRequestClose={() => {
         if (!pending) onCancel();
       }}
@@ -131,51 +144,53 @@ export function WrenReviewOverlay({
       statusBarTranslucent
       visible={visible}
     >
-      <View
-        accessibilityViewIsModal
-        importantForAccessibility="yes"
-        style={styles.root}
-      >
-        <WrenScreen
-          actionShelf={
-            <WrenActionShelf>
-              <WrenButton
-                disabled={pending}
-                label={cancelLabel}
-                onPress={onCancel}
-                variant="secondary"
-              />
-              <WrenButton
-                busy={pending}
-                disabled={confirmDisabled}
-                label={confirmLabel}
-                onPress={onConfirm}
-                variant={kind === "destructive" ? "danger" : "primary"}
-                {...(pendingLabel === undefined
-                  ? {}
-                  : { busyLabel: pendingLabel })}
-              />
-            </WrenActionShelf>
-          }
-          hero={
-            <View style={styles.hero}>
-              <Text
-                accessibilityRole="header"
-                ref={titleRef}
-                style={styles.title}
-              >
-                {title}
-              </Text>
-              {consequence ? (
-                <Text style={styles.consequence}>{consequence}</Text>
-              ) : null}
-            </View>
-          }
-          title={title}
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <View
+          accessibilityViewIsModal
+          importantForAccessibility="yes"
+          style={styles.root}
         >
-          {children ? <View style={styles.content}>{children}</View> : null}
-        </WrenScreen>
-      </View>
+          <WrenScreen
+            actionShelf={
+              <WrenActionShelf>
+                <WrenButton
+                  disabled={pending}
+                  label={cancelLabel}
+                  onPress={onCancel}
+                  variant="secondary"
+                />
+                <WrenButton
+                  busy={pending}
+                  disabled={confirmDisabled}
+                  label={confirmLabel}
+                  onPress={onConfirm}
+                  variant={kind === "destructive" ? "danger" : "primary"}
+                  {...(pendingLabel === undefined
+                    ? {}
+                    : { busyLabel: pendingLabel })}
+                />
+              </WrenActionShelf>
+            }
+            hero={
+              <View style={styles.hero}>
+                <Text
+                  accessibilityRole="header"
+                  ref={titleRef}
+                  style={styles.title}
+                >
+                  {title}
+                </Text>
+                {consequence ? (
+                  <Text style={styles.consequence}>{consequence}</Text>
+                ) : null}
+              </View>
+            }
+            title={title}
+          >
+            {children ? <View style={styles.content}>{children}</View> : null}
+          </WrenScreen>
+        </View>
+      </SafeAreaProvider>
     </Modal>
   );
 }

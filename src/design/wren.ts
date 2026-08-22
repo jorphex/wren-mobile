@@ -207,6 +207,14 @@ export const wrenShadows = {
   },
 } as const satisfies Record<string, ViewStyle>;
 
+/** Whole-surface state for a current row; never replace it with a rail or checkmark. */
+export const wrenSelectedSurface = {
+  backgroundColor: wrenColors.mossSoft,
+  borderColor: wrenColors.mossBorder,
+  borderRadius: wrenRadii.control,
+  borderWidth: 1,
+} as const satisfies ViewStyle;
+
 export const wrenMotion = {
   fast: 120,
   standard: 180,

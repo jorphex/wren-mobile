@@ -15,14 +15,12 @@ test("Activity uses canonical network labels without changing native-unit facts"
   assert.equal(activityNativeSymbol("eip155:11155111"), "sepETH");
 });
 
-test("Activity timeline rows retain compact hairline separation", () => {
+test("Activity timeline rows retain compact spacing without separator clutter", () => {
   const source = readFileSync(
     "src/components/activity/ActivityTimelineList.tsx",
     "utf8",
   );
-  assert.match(
-    source,
-    /row: \{[\s\S]*?borderBottomWidth: StyleSheet\.hairlineWidth/u,
-  );
+  assert.doesNotMatch(source, /borderBottomWidth/u);
+  assert.match(source, /row: \{[\s\S]*?marginBottom: wrenSpace\[1\]/u);
   assert.match(source, /activityNetworkLabel\(entry\.chainId\)/u);
 });

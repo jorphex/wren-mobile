@@ -5,7 +5,10 @@ import test from "node:test";
 test("all nested product stacks share reduced-motion-aware route presentation", () => {
   const stack = readFileSync("src/components/WrenRouteStack.tsx", "utf8");
   assert.match(stack, /useWrenReducedMotion/u);
-  assert.match(stack, /animation: reduceMotion \? "none" : "default"/u);
+  assert.match(
+    stack,
+    /animation: reduceMotion \? "none" : "slide_from_right"/u,
+  );
 
   for (const route of [
     "accounts",

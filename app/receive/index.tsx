@@ -115,7 +115,7 @@ export default function ReceiveScreen() {
     }
   }, [account, amountState.amount, amountState.error, chain]);
   const canSharePaymentRequest = Boolean(paymentUri && !amountState.error);
-  const qrFrameSize = Math.max(128, Math.min(168, width - wrenSpace[12]));
+  const qrFrameSize = Math.max(120, Math.min(144, width - wrenSpace[12]));
   const qrIsAddressOnly = amountState.amount === undefined;
   const qrLabel =
     account && chain
@@ -266,18 +266,9 @@ export default function ReceiveScreen() {
                   value={paymentUri}
                 />
               </View>
-              <Text
-                accessibilityElementsHidden={!amountState.error}
-                importantForAccessibility={
-                  amountState.error ? "auto" : "no-hide-descendants"
-                }
-                style={[
-                  styles.addressOnlyCue,
-                  !amountState.error && styles.reservedCue,
-                ]}
-              >
-                QR contains the address only
-              </Text>
+              {amountState.error ? (
+                <Text style={styles.addressOnlyCue}>Address only</Text>
+              ) : null}
             </View>
           ) : null}
 
@@ -309,7 +300,7 @@ export default function ReceiveScreen() {
 
           <View style={styles.amountBlock}>
             <WrenInput
-              accessibilityHint="Optional. The sender can change or remove this requested amount."
+              accessibilityHint="Optional. Leave blank to share only your address."
               autoCapitalize="none"
               autoCorrect={false}
               {...(amountState.error ? { error: amountState.error } : {})}
@@ -353,9 +344,7 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiMedium,
     fontSize: 12,
     lineHeight: 16,
-    minHeight: 16,
   },
-  reservedCue: { opacity: 0 },
   addressBlock: { alignItems: "center" },
   address: {
     alignSelf: "stretch",

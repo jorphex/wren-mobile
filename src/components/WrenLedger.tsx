@@ -6,7 +6,10 @@ import {
   useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
+  wrenRadii,
+  wrenShadows,
   wrenSpace,
+  wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
 
@@ -15,12 +18,50 @@ export type WrenLedgerSectionProps = PropsWithChildren<{
   readonly accessory?: ReactNode;
   /** Use for notices and controls that need rhythm instead of row dividers. */
   readonly flow?: boolean;
-  /** Actions or supporting copy that belongs after the divided facts. */
+  /** Actions or supporting copy that belongs after the grouped facts. */
   readonly footer?: ReactNode;
   readonly style?: StyleProp<ViewStyle>;
 }>;
 
-/** A flat, divided section — intentionally not a floating card. */
+export type WrenListSectionProps = PropsWithChildren<{
+  readonly title?: string;
+  readonly accessory?: ReactNode;
+  readonly footer?: ReactNode;
+  readonly style?: StyleProp<ViewStyle>;
+}>;
+
+/** Repeated navigation and data rows grouped by rhythm, never by divider lines or cards. */
+export function WrenListSection({
+  accessory,
+  children,
+  footer,
+  style,
+  title,
+}: WrenListSectionProps) {
+  const largeText = useWrenLargeTextLayout();
+  return (
+    <View style={[styles.section, style]}>
+      {title || accessory ? (
+        <View
+          style={[styles.sectionHeader, largeText && styles.headerLargeText]}
+        >
+          {title ? (
+            <Text accessibilityRole="header" style={styles.sectionTitle}>
+              {title}
+            </Text>
+          ) : (
+            <View />
+          )}
+          {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
+        </View>
+      ) : null}
+      <View style={styles.listRows}>{children}</View>
+      {footer ? <View style={styles.footer}>{footer}</View> : null}
+    </View>
+  );
+}
+
+/** A quiet grouped evidence surface with no repeated divider clutter. */
 export function WrenLedgerSection({
   accessory,
   children,
@@ -58,14 +99,12 @@ export type WrenFactRowProps = Readonly<{
   readonly detail?: string;
   readonly valueRole?: "text" | "technical";
   readonly emphasis?: "default" | "positive" | "warning" | "danger";
-  readonly divided?: boolean;
   readonly style?: StyleProp<ViewStyle>;
 }>;
 
 /** A readable label/value fact with enough room for long addresses and fees. */
 export function WrenFactRow({
   detail,
-  divided = true,
   emphasis = "default",
   label,
   style,
@@ -74,14 +113,7 @@ export function WrenFactRow({
 }: WrenFactRowProps) {
   const largeText = useWrenLargeTextLayout();
   return (
-    <View
-      style={[
-        styles.fact,
-        divided && styles.divided,
-        largeText && styles.factLargeText,
-        style,
-      ]}
-    >
+    <View style={[styles.fact, largeText && styles.factLargeText, style]}>
       <View style={styles.factLabel}>
         <Text style={styles.label}>{label}</Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
@@ -128,9 +160,16 @@ const styles = StyleSheet.create({
   },
   accessory: { flexShrink: 1 },
   rows: {
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    ...wrenShadows.control,
+    backgroundColor: wrenColors.card,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: wrenRadii.emphasized,
+    borderWidth: 1,
+    gap: wrenSpace[1],
+    overflow: "hidden",
+    paddingHorizontal: wrenSpace[3],
   },
+  listRows: { gap: wrenSpace[1] },
   flow: { gap: wrenSpace[3] },
   footer: { gap: wrenSpace[2], paddingTop: wrenSpace[2] },
   fact: {
@@ -138,14 +177,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[4],
     justifyContent: "space-between",
-    minHeight: 56,
-    paddingVertical: wrenSpace[3],
+    minHeight: wrenTargets.action,
+    paddingVertical: wrenSpace[2],
   },
   factLargeText: { flexDirection: "column", gap: wrenSpace[2] },
-  divided: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
   factLabel: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
   label: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   detail: { ...wrenTextStyles.caption, color: wrenColors.textMuted },

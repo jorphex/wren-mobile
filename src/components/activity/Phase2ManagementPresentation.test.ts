@@ -35,6 +35,13 @@ test("consequential management choices use lifecycle-safe Wren review surfaces",
   const endpoints = readFileSync(consequentialRoutes[4], "utf8");
   assert.match(endpoints, /The last verified configuration stays active/u);
   assert.match(endpoints, /Endpoints can see your IP address/u);
+  assert.match(endpoints, /actionShelf=\{/u);
+  assert.match(endpoints, /savedHealth\?\.endpointHealth\.find/u);
+  assert.match(endpoints, /"Wrong network"/u);
+  assert.match(
+    endpoints,
+    /endpointInputRefs\.current\.get\(focusId\)\?\.focus/u,
+  );
 });
 
 test("review overlays restore focus to an exact launcher or stable editor target", () => {
@@ -62,6 +69,7 @@ test("review overlays restore focus to an exact launcher or stable editor target
   assert.match(account, /restoreFocusRef=\{reviewLauncherRef\}/u);
   assert.match(networks, /deleteLauncherRefs\.current\.get\(chain\.id\)/u);
   assert.match(networks, /restoreFocusRef=\{deleteLauncherRef\}/u);
+  assert.match(networks, /dismissRestoreFocusRef: addNetworkRef/u);
   assert.match(activity, /restoreFocusRef=\{retryLauncherRef\}/u);
   assert.match(activity, /restoreFocusRef=\{clearLauncherRef\}/u);
   assert.match(screen, /clearLauncherRef\.current/u);
@@ -90,7 +98,7 @@ test("Earn presentation composes shared ledgers, notices, and controls", () => {
   assert.match(primitives, /SharedWrenNotice/u);
   assert.match(primitives, /Full address \$\{selected\.address\}/u);
   assert.match(primitives, /<WrenListRow/u);
-  assert.match(primitives, /subtitle=\{selected\.address\}/u);
+  assert.match(primitives, /subtitle=\{compactAddress\(selected\.address\)\}/u);
   assert.match(actions, /<WrenButton/u);
   assert.match(actions, /<WrenSelectionGroup/u);
   assert.match(actions, /<WrenSelectionOption/u);

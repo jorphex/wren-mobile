@@ -150,15 +150,12 @@ export function WrenSwitch({
 const styles = StyleSheet.create({
   control: {
     alignItems: "center",
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     gap: wrenSpace[3],
-    minHeight: 64,
-    paddingVertical: wrenSpace[3],
+    minHeight: 56,
+    paddingVertical: wrenSpace[2],
   },
   controlCompact: {
-    borderBottomWidth: 0,
     justifyContent: "center",
     minHeight: wrenTargets.action,
     minWidth: wrenTargets.action,

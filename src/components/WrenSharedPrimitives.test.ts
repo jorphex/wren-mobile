@@ -40,7 +40,11 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   assert.match(shelf, /actions\.map\(/u);
   assert.match(shelf, /minHeight: wrenTargets\.action/u);
   assert.match(shelf, /action: \{ flex: 1, minHeight: wrenTargets\.action \}/u);
-  assert.match(ledger, /A flat, divided section/u);
+  assert.match(ledger, /A quiet grouped evidence surface/u);
+  assert.match(ledger, /export function WrenListSection/u);
+  assert.match(ledger, /Repeated navigation and data rows grouped by rhythm/u);
+  assert.match(ledger, /listRows: \{ gap: wrenSpace\[1\] \}/u);
+  assert.doesNotMatch(ledger, /divided/u);
   assert.match(ledger, /readonly flow\?: boolean/u);
   assert.match(ledger, /readonly footer\?: ReactNode/u);
   assert.match(ledger, /accessibilityRole="header"/u);
@@ -48,7 +52,8 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   assert.match(ledger, /selectable=\{valueRole === "technical"\}/u);
   assert.match(ledger, /largeText && styles\.valueLargeText/u);
   assert.match(ledger, /valueLargeText: \{ textAlign: "left" \}/u);
-  assert.match(listRow, /minHeight: 64/u);
+  assert.match(listRow, /minHeight: 56/u);
+  assert.match(listRow, /rowLargeText:[\s\S]*?minHeight: 64/u);
   assert.match(listRow, /rowLargeText/u);
   assert.match(listRow, /endSlotLargeText/u);
   assert.doesNotMatch(listRow, /trailing: \{[^}]*flex: 1/u);
@@ -100,6 +105,10 @@ test("status, sheets, and non-native review overlays make state and focus explic
   assert.match(sheet, /accessibilityViewIsModal/u);
   assert.match(
     sheet,
+    /<SafeAreaProvider initialMetrics=\{initialWindowMetrics\}>/u,
+  );
+  assert.match(
+    sheet,
     /accessible=\{false\}[\s\S]*importantForAccessibility="no"/u,
   );
   assert.match(focus, /AppState\.currentState !== "active"/u);
@@ -109,6 +118,11 @@ test("status, sheets, and non-native review overlays make state and focus explic
     /Do not use for secret, signature, or native WalletCall authority/u,
   );
   assert.match(review, /presentationStyle="fullScreen"/u);
+  assert.match(
+    review,
+    /<SafeAreaProvider initialMetrics=\{initialWindowMetrics\}>/u,
+  );
+  assert.match(review, /reduceMotion \? "none" : "slide"/u);
   assert.match(review, /accessibilityViewIsModal/u);
   assert.doesNotMatch(review, /announceForAccessibility/u);
   assert.match(review, /<WrenScreen/u);

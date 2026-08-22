@@ -1,5 +1,5 @@
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
-import { WrenLedgerSection } from "../../src/components/WrenLedger";
+import { WrenListSection } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -89,11 +89,10 @@ function ControlSection({
   readonly rows: readonly ControlRow[];
 }) {
   return (
-    <WrenLedgerSection title={label}>
-      {rows.map((row, index) => (
+    <WrenListSection title={label}>
+      {rows.map((row) => (
         <WrenListRow
           key={row.title}
-          divided={index < rows.length - 1}
           leading={
             <WrenIcon color={wrenColors.gold} name={row.icon} size={20} />
           }
@@ -103,6 +102,6 @@ function ControlSection({
           title={row.title}
         />
       ))}
-    </WrenLedgerSection>
+    </WrenListSection>
   );
 }

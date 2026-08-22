@@ -14,8 +14,8 @@ test("Activity visibility stays secondary while 360 dp filters remain two-up", (
   );
 
   assert.match(controls, /<Pressable/u);
-  assert.match(controls, /Back to current/u);
-  assert.match(controls, /View archived/u);
+  assert.match(controls, /Show current/u);
+  assert.match(controls, /Show archived/u);
   assert.doesNotMatch(controls, /<WrenButton/u);
   assert.doesNotMatch(controls, /WrenSelectionGroup/u);
   assert.match(source, /useWindowDimensions/u);

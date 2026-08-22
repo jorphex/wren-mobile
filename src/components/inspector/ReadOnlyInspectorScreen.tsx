@@ -27,9 +27,9 @@ type InspectorMode = "transaction" | "calldata" | "typed-data" | "json-rpc";
 
 const MODE_COPY: Readonly<Record<InspectorMode, string>> = Object.freeze({
   transaction: "Paste an unsigned transaction JSON object.",
-  calldata: "Paste transaction data (calldata) and add any context you have.",
+  calldata: "Paste calldata. Add context if available.",
   "typed-data": "Paste typed-data (EIP-712) JSON.",
-  "json-rpc": "Paste one supported JSON-RPC request object.",
+  "json-rpc": "Paste one supported JSON-RPC request.",
 });
 
 function inputFor(
@@ -586,10 +586,12 @@ const styles = StyleSheet.create({
   },
   canonicalBlock: {
     alignSelf: "stretch",
-    borderBottomColor: wrenColors.border,
-    borderBottomWidth: 1,
+    backgroundColor: wrenColors.card,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: 8,
+    borderWidth: 1,
     gap: wrenSpace[2],
-    paddingVertical: wrenSpace[3],
+    padding: wrenSpace[3],
     width: "100%",
   },
   canonicalLabel: {

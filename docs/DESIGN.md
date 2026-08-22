@@ -50,10 +50,11 @@ warning; clay is failure or danger. Color never carries state alone. Token and
 network marks are selected only by canonical identity. Unknown assets retain a
 deterministic local fallback and a visible unverified label.
 
-Mutually exclusive choices use the shared flat selection row: square edges, a
-quiet moss surface when checked, and a short leading rail as the non-color
-shape cue. Selection never borrows check, approval, or safety marks. Compact
-filters keep a 48 dp semantic target while avoiding reserved icon space.
+Mutually exclusive choices use the shared compact selection row: a quiet moss
+surface, complete low-contrast outline, and stronger label weight when checked.
+Selection never uses a leading or side accent, check, approval or safety mark,
+pill, or explanatory state label. Compact filters keep a 48 dp semantic target
+while avoiding reserved icon space.
 Boolean controls use the shared 44 × 24 dp ledger switch with a square 18 dp
 thumb; its travel is derived from the geometry, not hard-coded. These controls
 are deliberately rectilinear rather than pills.
@@ -62,6 +63,8 @@ are deliberately rectilinear rather than pills.
 
 - Route continuity, sheets, presses, selection, resolution, and success may use
   the shared short motion tokens. Never animate indefinitely or delay an action.
+- Ordinary navigation and data lists use spacing and grouping, not repeated
+  horizontal separator lines. Evidence facts may share one quiet grouped inset.
 - The system Reduce Motion setting disables nonessential movement. Loading
   keeps a static accessible label even when its spinner is suppressed.
 - Haptics are semantic and sparse: selection, successful commit, warning, and

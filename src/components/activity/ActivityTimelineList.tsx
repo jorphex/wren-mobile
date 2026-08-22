@@ -1,5 +1,6 @@
 import { useRef, type ComponentRef } from "react";
 import {
+  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -22,6 +23,7 @@ import {
 } from "../../design/wren";
 import { compactAddress } from "../../design/addressPresentation";
 import { WrenButton } from "../WrenButton";
+import { useWrenPressFeedback } from "../useWrenPressFeedback";
 import {
   activityNativeSymbol,
   activityNetworkLabel,
@@ -223,6 +225,7 @@ export function ActivityTimelineRow({
   readonly valuesHidden?: boolean;
 }) {
   const retryLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const pressFeedback = useWrenPressFeedback(recoveryDisabled);
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const copy = STATUS_COPY[entry.status];
@@ -320,21 +323,24 @@ export function ActivityTimelineRow({
   return (
     <View style={[styles.row, showDetail && styles.rowWithDetail]}>
       {transactionEntry ? (
-        <Pressable
+        <AnimatedPressable
           accessibilityHint="Opens transaction details"
           accessibilityLabel={accessibilityLabel}
           accessibilityRole="button"
           accessibilityState={{ disabled: recoveryDisabled }}
           disabled={recoveryDisabled}
           onPress={() => onOpen(entry.operationId)}
-          style={({ pressed }) => [
+          onPressIn={pressFeedback.onPressIn}
+          onPressOut={pressFeedback.onPressOut}
+          style={[
             styles.summaryPressable,
             recoveryDisabled && styles.summaryDisabled,
-            pressed && styles.pressed,
+            pressFeedback.style,
+            pressFeedback.pressed && styles.pressed,
           ]}
         >
           {summary}
-        </Pressable>
+        </AnimatedPressable>
       ) : (
         <View
           accessible
@@ -428,6 +434,8 @@ export function ActivityTimelineRow({
   );
 }
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
 function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
   const tone = STATUS_TONES[status];
   return (
@@ -457,9 +465,8 @@ function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
 
 const styles = StyleSheet.create({
   row: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    minHeight: 60,
+    marginBottom: wrenSpace[1],
+    minHeight: 56,
     paddingVertical: wrenSpace[1],
   },
   rowWithDetail: { paddingBottom: wrenSpace[2] },

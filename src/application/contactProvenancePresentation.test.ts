@@ -100,7 +100,7 @@ test("contact editing leads with the address and has an explicit comparison purp
 });
 
 test("contact lists stay compact at large text without losing address provenance", () => {
-  assert.match(contactList, /divided=\{index < visibleContacts\.length - 1\}/u);
+  assert.doesNotMatch(contactList, /divided=/u);
   assert.match(contactList, /Array\.from\(contact\.note\)\.length <= 48/u);
   assert.match(contactList, /compactAddress\(contact\.address\)/u);
   assert.match(contactList, /contactProvenance\(contact\)/u);

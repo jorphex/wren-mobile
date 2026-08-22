@@ -6,7 +6,7 @@ const tabs = readFileSync("app/(tabs)/_layout.tsx", "utf8");
 const control = readFileSync("app/(tabs)/control.tsx", "utf8");
 const settings = readFileSync("app/settings/index.tsx", "utf8");
 
-test("the wallet tab shell owns bottom insets, text scaling, and immediate tab changes", () => {
+test("the wallet tab shell owns bottom insets, text scaling, and restrained tab motion", () => {
   assert.match(
     tabs,
     /const tabLabelLineHeight = Math\.ceil\(16 \* Math\.max\(fontScale, 1\)\)/u,
@@ -22,7 +22,7 @@ test("the wallet tab shell owns bottom insets, text scaling, and immediate tab c
   assert.match(tabs, /paddingBottom: insets\.bottom \+ 4/u);
   assert.match(tabs, /tabBarAllowFontScaling: true/u);
   assert.match(tabs, /tabBarHideOnKeyboard: true/u);
-  assert.match(tabs, /animation: "none"/u);
+  assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
   for (const label of ["Wallet", "Activity", "Control"]) {
     assert.match(
       tabs,
@@ -32,7 +32,7 @@ test("the wallet tab shell owns bottom insets, text scaling, and immediate tab c
 });
 
 test("Control is a flat mobile ledger with every live management destination", () => {
-  assert.match(control, /<WrenLedgerSection title=\{label\}>/u);
+  assert.match(control, /<WrenListSection title=\{label\}>/u);
   assert.doesNotMatch(control, /Configuration/u);
   assert.match(
     control,
@@ -59,8 +59,8 @@ test("Control is a flat mobile ledger with every live management destination", (
 });
 
 test("Settings uses the shared ledger and identifies the plaintext data boundary", () => {
-  assert.match(settings, /<WrenLedgerSection title="Privacy">/u);
-  assert.match(settings, /<WrenLedgerSection title="App">/u);
+  assert.match(settings, /<WrenListSection title="Privacy">/u);
+  assert.match(settings, /<WrenListSection title="App">/u);
   assert.match(settings, /Not a wallet backup\./u);
   assert.doesNotMatch(settings, /\bAlert\b/u);
   assert.equal((settings.match(/showChevron/gu) ?? []).length, 7);

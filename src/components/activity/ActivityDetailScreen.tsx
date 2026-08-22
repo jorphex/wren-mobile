@@ -653,13 +653,8 @@ const styles = StyleSheet.create({
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.uiMedium,
   },
-  facts: {
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
+  facts: { gap: wrenSpace[1] },
   fact: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: wrenSpace[4],
     minHeight: 48,
     paddingVertical: wrenSpace[3],

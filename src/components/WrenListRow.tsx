@@ -6,7 +6,9 @@ import {
   useWrenLargeTextLayout,
   useWrenReducedMotion,
   wrenColors,
+  wrenFonts,
   wrenMotion,
+  wrenSelectedSurface,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
@@ -22,8 +24,8 @@ export type WrenListRowProps = Readonly<{
   accessibilityLabel?: string;
   accessibilityHint?: string;
   disabled?: boolean;
+  selected?: boolean;
   showChevron?: boolean;
-  divided?: boolean;
   style?: StyleProp<ViewStyle>;
 }>;
 
@@ -31,9 +33,9 @@ export function WrenListRow({
   accessibilityHint,
   accessibilityLabel,
   disabled = false,
-  divided = true,
   leading,
   onPress,
+  selected = false,
   showChevron = Boolean(onPress),
   style,
   subtitle,
@@ -69,7 +71,9 @@ export function WrenListRow({
         </View>
       ) : null}
       <View style={styles.copy}>
-        <Text style={styles.title}>{title}</Text>
+        <Text style={[styles.title, selected && styles.titleSelected]}>
+          {title}
+        </Text>
         {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
       </View>
       {trailing || showChevron ? (
@@ -96,7 +100,7 @@ export function WrenListRow({
   );
   const rowStyle = [
     styles.row,
-    divided && styles.divided,
+    selected && styles.rowSelected,
     largeText && styles.rowLargeText,
   ];
 
@@ -108,7 +112,7 @@ export function WrenListRow({
         accessibilityLabel ?? [title, subtitle].filter(Boolean).join(", ")
       }
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
       onPressIn={() => animatePress(0)}
@@ -128,9 +132,9 @@ export function WrenListRow({
               }),
               transform: [
                 {
-                  scale: pressProgress.interpolate({
+                  translateY: pressProgress.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [0.992, 1],
+                    outputRange: [1, 0],
                   }),
                 },
               ],
@@ -149,18 +153,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[3],
-    minHeight: 64,
-    paddingVertical: wrenSpace[3],
+    minHeight: 56,
+    paddingHorizontal: wrenSpace[2],
+    paddingVertical: wrenSpace[2],
     width: "100%",
   },
+  rowSelected: { ...wrenSelectedSurface },
   rowLargeText: {
     alignItems: "flex-start",
     flexWrap: "wrap",
-    paddingVertical: wrenSpace[4],
-  },
-  divided: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 64,
+    paddingVertical: wrenSpace[3],
   },
   leading: {
     alignItems: "center",
@@ -170,6 +173,7 @@ const styles = StyleSheet.create({
   },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
   title: wrenTextStyles.body,
+  titleSelected: { fontFamily: wrenFonts.uiMedium },
   subtitle: {
     ...wrenTextStyles.small,
     color: wrenColors.textMuted,

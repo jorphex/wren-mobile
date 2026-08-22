@@ -12,7 +12,11 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  initialWindowMetrics,
+  SafeAreaProvider,
+  SafeAreaView,
+} from "react-native-safe-area-context";
 
 import {
   useWrenLargeTextLayout,
@@ -126,52 +130,54 @@ export function WrenSheet({
       transparent
       visible={visible}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={styles.root}
-      >
-        <Pressable
-          accessible={false}
-          accessibilityElementsHidden
-          disabled={dismissDisabled}
-          importantForAccessibility="no"
-          onPress={onClose}
-          style={styles.backdrop}
-        />
-        <SafeAreaView
-          accessibilityViewIsModal
-          edges={["bottom"]}
-          importantForAccessibility="yes"
-          style={styles.sheet}
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.root}
         >
-          <View style={[styles.header, largeText && styles.headerLargeText]}>
-            <Text
-              accessibilityRole="header"
-              ref={titleRef}
-              style={styles.title}
-            >
-              {title}
-            </Text>
-            <Pressable
-              accessibilityLabel={`Close ${title}`}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: dismissDisabled }}
-              disabled={dismissDisabled}
-              hitSlop={8}
-              onPress={onClose}
-              style={({ pressed }) => [
-                styles.close,
-                largeText && styles.closeLargeText,
-                pressed && styles.pressed,
-                dismissDisabled && styles.disabled,
-              ]}
-            >
-              <Text style={styles.closeText}>Close</Text>
-            </Pressable>
-          </View>
-          {content}
-        </SafeAreaView>
-      </KeyboardAvoidingView>
+          <Pressable
+            accessible={false}
+            accessibilityElementsHidden
+            disabled={dismissDisabled}
+            importantForAccessibility="no"
+            onPress={onClose}
+            style={styles.backdrop}
+          />
+          <SafeAreaView
+            accessibilityViewIsModal
+            edges={["bottom"]}
+            importantForAccessibility="yes"
+            style={styles.sheet}
+          >
+            <View style={[styles.header, largeText && styles.headerLargeText]}>
+              <Text
+                accessibilityRole="header"
+                ref={titleRef}
+                style={styles.title}
+              >
+                {title}
+              </Text>
+              <Pressable
+                accessibilityLabel={`Close ${title}`}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: dismissDisabled }}
+                disabled={dismissDisabled}
+                hitSlop={8}
+                onPress={onClose}
+                style={({ pressed }) => [
+                  styles.close,
+                  largeText && styles.closeLargeText,
+                  pressed && styles.pressed,
+                  dismissDisabled && styles.disabled,
+                ]}
+              >
+                <Text style={styles.closeText}>Close</Text>
+              </Pressable>
+            </View>
+            {content}
+          </SafeAreaView>
+        </KeyboardAvoidingView>
+      </SafeAreaProvider>
     </Modal>
   );
 }
