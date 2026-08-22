@@ -22,6 +22,7 @@ import {
   listCustomErc20Definitions,
   type StoredCustomErc20Definition,
 } from "../../src/adapters/sqlite/customErc20Definitions";
+import { notifyAssetPortfolioRegistryChanged } from "../../src/application/assetPortfolioRegistryEvents";
 import {
   readAccountRegistry,
   subscribeToAccountRegistry,
@@ -257,6 +258,7 @@ export default function AssetDetailScreen() {
       expectedUpdatedAtMs: detail.record.updatedAtMs,
     })
       .then(() => {
+        notifyAssetPortfolioRegistryChanged();
         if (focused.current) {
           allowRemoval.current = true;
           router.replace("/assets");

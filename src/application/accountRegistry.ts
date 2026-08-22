@@ -8,8 +8,13 @@ import {
 import type { WalletConnectAuthorityWithdrawal } from "../adapters/walletConnect/client";
 import type { Account } from "../domain/account";
 import type { VaultReconciliationSnapshot } from "../ports/vault";
+import {
+  clearPendingAccountActivation,
+  readPendingAccountActivation,
+} from "../adapters/sqlite/pendingAccountActivation";
 import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
+import { PendingAccountActivationRequiredError } from "./pendingAccountActivationError";
 import {
   notifyAccountRegistryChanged,
   subscribeToAccountRegistry,
@@ -45,7 +50,19 @@ export interface AccountSelectionDependencies {
   ): Promise<WalletConnectAuthorityWithdrawal>;
   restoreWalletConnect(expectedAccountId: Account["id"]): Promise<void>;
   readReconciliationSnapshot(): Promise<VaultReconciliationSnapshot>;
+  readPendingActivation(): Promise<Account["id"] | null>;
+  clearPendingActivation(accountId: Account["id"]): Promise<void>;
   notifyCommitted(): void;
+}
+
+/** SQLite selection committed, but native authority has not confirmed its final snapshot. */
+export class AccountSelectionSettlementPendingError extends Error {
+  readonly code = "account-selection-settlement-pending" as const;
+
+  constructor(readonly accountId: Account["id"]) {
+    super("The account changed, but secure access still needs to finish");
+    this.name = "AccountSelectionSettlementPendingError";
+  }
 }
 
 export async function readAccountRegistry(
@@ -68,8 +85,9 @@ export function selectCurrentAccount(
   restoreWalletConnect: (expectedAccountId: Account["id"]) => Promise<void>,
   nextAccountId: Account["id"],
 ): Promise<AccountRegistrySnapshot> {
-  return enqueueSelection(() =>
-    coordinateAccountSelection(
+  return enqueueSelection(async () => {
+    await nativeAuthority.waitForLifecycleLock();
+    return coordinateAccountSelection(
       {
         beginNativeTransition: () => nativeAuthority.beginLockedTransition(),
         notifyCommitted: notifyAccountRegistryChanged,
@@ -78,12 +96,15 @@ export function selectCurrentAccount(
         readReconciliationSnapshot: () =>
           readPersistedVaultReconciliationSnapshot(database),
         readRegistry: () => readPersistedAccountRegistry(database),
+        readPendingActivation: () => readPendingAccountActivation(database),
+        clearPendingActivation: (accountId) =>
+          clearPendingAccountActivation(database, accountId),
         restoreWalletConnect,
         withdrawWalletConnect,
       },
       nextAccountId,
-    ),
-  );
+    );
+  });
 }
 
 export async function coordinateAccountSelection(
@@ -94,21 +115,26 @@ export async function coordinateAccountSelection(
   const current = before.selected;
   const next = before.accounts.find(({ id }) => id === nextAccountId);
   if (!current || !next) throw new Error("Account selection is unavailable");
-  if (current.id === next.id) return before;
+  const pendingActivation = await dependencies.readPendingActivation();
+  if (pendingActivation !== null && pendingActivation !== next.id) {
+    throw new PendingAccountActivationRequiredError(pendingActivation);
+  }
 
   const transition = await dependencies.beginNativeTransition();
   let committed = false;
   let withdrawalAttempted = false;
   try {
-    withdrawalAttempted = true;
-    assertWithdrawal(
-      await dependencies.withdrawWalletConnect(current.id),
-      current.id,
-    );
-    await transition.mutate(async () => {
-      await dependencies.persistSelection(current.id, next.id);
-      committed = true;
-    });
+    if (current.id !== next.id) {
+      withdrawalAttempted = true;
+      assertWithdrawal(
+        await dependencies.withdrawWalletConnect(current.id),
+        current.id,
+      );
+      await transition.mutate(async () => {
+        await dependencies.persistSelection(current.id, next.id);
+        committed = true;
+      });
+    }
     await transition.reconcileCommitted(
       dependencies.readReconciliationSnapshot,
     );
@@ -117,6 +143,7 @@ export async function coordinateAccountSelection(
     if (after.selected?.id !== next.id) {
       throw new Error("Selected account did not remain authoritative");
     }
+    await dependencies.clearPendingActivation(next.id);
     return after;
   } catch (error) {
     try {
@@ -131,6 +158,9 @@ export async function coordinateAccountSelection(
         // Preserve the original failure. WalletConnect remains default-deny;
         // native/account persistence still retain the prior authority.
       }
+    }
+    if (committed) {
+      throw new AccountSelectionSettlementPendingError(next.id);
     }
     throw error;
   } finally {

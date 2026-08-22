@@ -3,12 +3,16 @@ import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
+import {
+  type EnabledAssetPortfolioPricesPresentationState,
+  useAssetPortfolioPresentationSnapshot,
+  useAssetPortfolioPresentationStore,
+} from "./assetPortfolioPresentation";
 import type { EnabledChainAssetPortfolio } from "./enabledAssetPortfolios";
 import {
   EnabledAssetPortfolioPricesError,
   enabledAssetPortfolioPriceIdentity,
   readEnabledAssetPortfolioPrices,
-  type EnabledAssetPortfolioPricesSnapshot,
 } from "./enabledAssetPortfolioPrices";
 import {
   batchedAssetPortfolioPendingAssetIds,
@@ -18,20 +22,7 @@ import {
 export const ENABLED_ASSET_PORTFOLIO_PRICE_REFRESH_MS = 5 * 60 * 1_000;
 
 export type EnabledAssetPortfolioPricesViewState =
-  | Readonly<{ phase: "idle" }>
-  | Readonly<{
-      phase: "loading";
-      requestedAssetIds: readonly string[];
-      chains?: EnabledAssetPortfolioPricesSnapshot["chains"];
-    }>
-  | Readonly<{
-      phase: "error";
-      requestedAssetIds: readonly string[];
-    }>
-  | Readonly<{
-      phase: "ready";
-      chains: EnabledAssetPortfolioPricesSnapshot["chains"];
-    }>;
+  EnabledAssetPortfolioPricesPresentationState;
 
 /** Owns all quote requests under one focused, foreground-only lifecycle. */
 export function useEnabledAssetPortfolioPrices(
@@ -39,9 +30,11 @@ export function useEnabledAssetPortfolioPrices(
   active = true,
 ) {
   const identity = enabledAssetPortfolioPriceIdentity(portfolios);
-  const [state, setState] = useState<
-    EnabledAssetPortfolioPricesViewState & Readonly<{ identity?: string }>
-  >({ phase: "idle" });
+  const presentation = useAssetPortfolioPresentationStore();
+  const shared = useAssetPortfolioPresentationSnapshot();
+  const state = identity
+    ? (shared.enabledPrices.get(identity) ?? ({ phase: "idle" } as const))
+    : ({ phase: "idle" } as const);
   const [revision, setRevision] = useState(0);
   const generation = useRef(0);
   const focused = useRef(false);
@@ -59,7 +52,7 @@ export function useEnabledAssetPortfolioPrices(
       clearTimer();
       controller.current?.abort();
       controller.current = undefined;
-      if (withdraw) setState({ phase: "idle" });
+      // Quotes remain reusable only under their exact public identity.
     },
     [clearTimer],
   );
@@ -79,15 +72,21 @@ export function useEnabledAssetPortfolioPrices(
       !focused.current ||
       AppState.currentState !== "active"
     ) {
-      setState({ phase: "idle" });
       return;
     }
     const nextController = new AbortController();
     controller.current = nextController;
-    setState({
+    const current = presentation
+      .getSnapshot()
+      .enabledPrices.get(requestIdentity);
+    presentation.publishEnabledPrices(requestIdentity, {
       phase: "loading",
-      identity: requestIdentity,
       requestedAssetIds,
+      ...(current &&
+      (current.phase === "ready" || current.phase === "loading") &&
+      current.chains
+        ? { chains: current.chains }
+        : {}),
     });
     try {
       const snapshot = await readEnabledAssetPortfolioPrices(selected, {
@@ -100,9 +99,8 @@ export function useEnabledAssetPortfolioPrices(
             AppState.currentState === "active" &&
             !nextController.signal.aborted
           ) {
-            setState({
+            presentation.publishEnabledPrices(requestIdentity, {
               phase: "loading",
-              identity: requestIdentity,
               requestedAssetIds: batchedAssetPortfolioPendingAssetIds(progress),
               chains: progress.chains,
             });
@@ -115,10 +113,10 @@ export function useEnabledAssetPortfolioPrices(
         focused.current &&
         AppState.currentState === "active"
       ) {
-        setState({
+        presentation.publishEnabledPrices(requestIdentity, {
           phase: "ready",
-          identity: requestIdentity,
           chains: snapshot.chains,
+          stale: false,
         });
       }
     } catch (error) {
@@ -132,11 +130,25 @@ export function useEnabledAssetPortfolioPrices(
       ) {
         return;
       }
-      setState({
-        phase: "error",
-        identity: requestIdentity,
-        requestedAssetIds,
-      });
+      const current = presentation
+        .getSnapshot()
+        .enabledPrices.get(requestIdentity);
+      if (
+        current &&
+        (current.phase === "ready" || current.phase === "loading") &&
+        current.chains
+      ) {
+        presentation.publishEnabledPrices(requestIdentity, {
+          phase: "ready",
+          chains: current.chains,
+          stale: true,
+        });
+      } else {
+        presentation.publishEnabledPrices(requestIdentity, {
+          phase: "error",
+          requestedAssetIds,
+        });
+      }
     } finally {
       if (requestGeneration === generation.current) {
         controller.current = undefined;
@@ -148,7 +160,7 @@ export function useEnabledAssetPortfolioPrices(
         }
       }
     }
-  }, [active, clearTimer, portfolios]);
+  }, [active, clearTimer, portfolios, presentation]);
 
   const refresh = useCallback(() => {
     if (active) setRevision((current) => current + 1);
@@ -159,10 +171,10 @@ export function useEnabledAssetPortfolioPrices(
       void revision;
       focused.current = true;
       if (!active) {
-        cancel(true);
+        cancel(false);
         return () => {
           focused.current = false;
-          cancel(true);
+          cancel(false);
         };
       }
       const lifecycle = installAssetPortfolioLifecycle(
@@ -177,27 +189,27 @@ export function useEnabledAssetPortfolioPrices(
           onActive: () => {
             if (focused.current) void load();
           },
-          onInactive: () => cancel(true),
+          onInactive: () => cancel(false),
         },
       );
       lifecycle.sample();
       return () => {
         focused.current = false;
         lifecycle.remove();
-        cancel(true);
+        cancel(false);
       };
     }, [active, cancel, load, revision]),
   );
 
   const visible =
     active && identity
-      ? state.identity === identity
-        ? state
-        : {
+      ? state.phase === "idle"
+        ? {
             phase: "loading" as const,
             requestedAssetIds:
               batchedAssetPortfolioRequestedAssetIds(portfolios),
           }
+        : state
       : ({ phase: "idle" } as const);
   return Object.freeze({ ...visible, refresh });
 }

@@ -40,7 +40,12 @@ describe("Assets production boundary", () => {
     assert.match(index, /ASSET_VIEWABILITY_DEBOUNCE_MS = 160/u);
     assert.match(index, /itemVisiblePercentThreshold: 60/u);
     assert.match(index, /\.slice\(0, 32\)/u);
-    assert.match(index, /Loading more balances…/u);
+    assert.match(index, /Refreshing balances…/u);
+    assert.match(index, /Refresh failed\./u);
+    assert.match(
+      index,
+      /Some balances are last known\. Refresh did not cover them\./u,
+    );
     assert.match(index, /Refresh balances/u);
     assert.match(home, /requestedAssetIds,/u);
     assert.match(

@@ -20,8 +20,13 @@ import type {
   VaultReconciliationResult,
   VaultStatus,
 } from "../ports/vault";
-import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
+import {
+  readPersistedVaultReconciliationSnapshot,
+  runNativeAuthoritySnapshotOperation,
+} from "./nativeSecretAccountAdmission";
+import type { NativeAuthorityTransition } from "./nativeAuthorityCoordinator";
 import { withAccountMutationGate } from "./accountMutationGate";
+import { requireNoPendingAccountActivation } from "./pendingAccountActivation";
 
 /**
  * Release gate: this must remain a literal false until authenticated native
@@ -45,6 +50,18 @@ export interface DerivedSeedAccountAdmission {
   readonly derivationPath: string;
 }
 
+/** Public admission committed, but its native authority snapshot still needs settlement. */
+export class DerivedSeedAccountSettlementPendingError extends Error {
+  readonly code = "derived-account-settlement-pending" as const;
+
+  constructor(readonly account: SecretAccount) {
+    super(
+      "The derived account was saved, but secure setup still needs to finish",
+    );
+    this.name = "DerivedSeedAccountSettlementPendingError";
+  }
+}
+
 export type DeriveSeedAccountResult =
   DerivedSeedAccountAdmission | { readonly outcome: "cancelled" };
 
@@ -54,6 +71,10 @@ export interface AdmittedSeedAccountDerivationRuntime {
   admitDerivedSeedAccount(account: SecretAccount): Promise<void>;
   reconcile(): Promise<VaultReconciliationResult>;
   notifyAccountRegistryChanged(): void;
+  requireNoPendingActivation?(): Promise<void>;
+  runWithNativeAuthority?<Result>(
+    operation: (transition: NativeAuthorityTransition) => Promise<Result>,
+  ): Promise<Result>;
 }
 
 /** Distribution remains false; only the compile-identified qualification build may opt in. */
@@ -90,43 +111,83 @@ export async function deriveAdmittedSeedAccount(
   command: DeriveSeedAccountCommand,
 ): Promise<DeriveSeedAccountResult> {
   return withAccountMutationGate(async () => {
-    await runtime.reconcile();
-    const before = await runtime.readActiveSeedVault(command.vaultId);
-    const derivation = selectSeedAccountDerivation(
-      before,
-      command.accountNumber,
-    );
-    const result = decodeSeedAccountDerivationResult(
-      { vaultId: before.vault.vaultId, index: derivation.index },
-      await runtime.native.deriveSeedAccount({
-        vaultId: before.vault.vaultId,
-        index: derivation.index,
-      }),
-    );
-    if (result.outcome === "cancelled") {
-      return Object.freeze({ outcome: "cancelled" });
-    }
-    const account = createSecretAccount({
-      type: "seed",
-      vaultId: before.vault.vaultId,
-      address: result.address,
-      derivationPath: derivation.derivationPath,
-    });
-
-    // The runtime's admission re-reads the exact non-deleting seed vault and
-    // child set inside one exclusive transaction before it inserts this child.
-    await runtime.admitDerivedSeedAccount(account);
+    await runtime.requireNoPendingActivation?.();
+    let committedAccount: SecretAccount | undefined;
+    const markCommitted = (account: SecretAccount) => {
+      committedAccount = account;
+    };
     try {
-      await runtime.reconcile();
+      if (!runtime.runWithNativeAuthority) {
+        const outcome = await deriveAdmittedSeedAccountFlow(
+          runtime,
+          command,
+          undefined,
+          markCommitted,
+        );
+        if (outcome.outcome === "cancelled") return outcome;
+        await runtime.reconcile();
+        return outcome;
+      }
+
+      return await runtime.runWithNativeAuthority(async (transition) => {
+        return deriveAdmittedSeedAccountFlow(
+          runtime,
+          command,
+          transition,
+          markCommitted,
+        );
+      });
+    } catch (cause) {
+      if (committedAccount) {
+        throw new DerivedSeedAccountSettlementPendingError(committedAccount);
+      }
+      throw cause;
     } finally {
-      runtime.notifyAccountRegistryChanged();
+      if (committedAccount) runtime.notifyAccountRegistryChanged();
     }
-    return Object.freeze({
-      outcome: "derived",
-      account,
-      accountNumber: derivation.accountNumber,
-      derivationPath: derivation.derivationPath,
+  });
+}
+
+async function deriveAdmittedSeedAccountFlow(
+  runtime: AdmittedSeedAccountDerivationRuntime,
+  command: DeriveSeedAccountCommand,
+  transition?: NativeAuthorityTransition,
+  onCommitted?: (account: SecretAccount) => void,
+): Promise<DeriveSeedAccountResult> {
+  if (!transition) await runtime.reconcile();
+  const before = await runtime.readActiveSeedVault(command.vaultId);
+  const derivation = selectSeedAccountDerivation(before, command.accountNumber);
+  const request = { vaultId: before.vault.vaultId, index: derivation.index };
+  const nativeResult = transition
+    ? await transition.mutate(() => runtime.native.deriveSeedAccount(request))
+    : await runtime.native.deriveSeedAccount(request);
+  const result = decodeSeedAccountDerivationResult(request, nativeResult);
+  if (result.outcome === "cancelled") {
+    return Object.freeze({ outcome: "cancelled" });
+  }
+  const account = createSecretAccount({
+    type: "seed",
+    vaultId: before.vault.vaultId,
+    address: result.address,
+    derivationPath: derivation.derivationPath,
+  });
+
+  // The runtime's admission re-reads the exact non-deleting seed vault and
+  // child set inside one exclusive transaction before it inserts this child.
+  if (transition) {
+    await transition.mutate(async () => {
+      await runtime.admitDerivedSeedAccount(account);
+      onCommitted?.(account);
     });
+  } else {
+    await runtime.admitDerivedSeedAccount(account);
+    onCommitted?.(account);
+  }
+  return Object.freeze({
+    outcome: "derived",
+    account,
+    accountNumber: derivation.accountNumber,
+    derivationPath: derivation.derivationPath,
   });
 }
 
@@ -182,7 +243,17 @@ async function productionRuntime(
       nativeAuthorityCoordinator.reconcileCurrent(() =>
         readPersistedVaultReconciliationSnapshot(database),
       ),
+    runWithNativeAuthority: <Result>(
+      operation: (transition: NativeAuthorityTransition) => Promise<Result>,
+    ) =>
+      runNativeAuthoritySnapshotOperation(
+        database,
+        nativeAuthorityCoordinator,
+        operation,
+      ),
     notifyAccountRegistryChanged,
+    requireNoPendingActivation: () =>
+      requireNoPendingAccountActivation(database),
   });
 }
 

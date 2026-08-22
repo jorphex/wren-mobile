@@ -64,6 +64,11 @@ function portfolio(
   return Object.freeze({
     chain,
     nativeBalance: unavailable,
+    balanceCoverage: Object.freeze({
+      native: false,
+      scheduledAssetIds: Object.freeze([]),
+      assetIds: Object.freeze([]),
+    }),
     tokens: Object.freeze(
       Array.from({ length: count }, (_, index) =>
         Object.freeze({
@@ -179,15 +184,16 @@ describe("enabled asset portfolio prices", () => {
     assert.equal(reads, 0);
   });
 
-  test("aggregate hook remains activation, focus, foreground and timer owned", () => {
+  test("aggregate hook remains activation, focus, foreground and timer owned while retaining exact shared evidence", () => {
     const source = readFileSync(
       new URL("./useEnabledAssetPortfolioPrices.ts", import.meta.url),
       "utf8",
     );
     assert.match(source, /active = true/u);
     assert.match(source, /5 \* 60 \* 1_000/u);
-    assert.match(source, /onInactive: \(\) => cancel\(true\)/u);
-    assert.match(source, /return \(\) => \{[\s\S]*cancel\(true\)/u);
+    assert.match(source, /onInactive: \(\) => cancel\(false\)/u);
+    assert.match(source, /return \(\) => \{[\s\S]*cancel\(false\)/u);
+    assert.match(source, /enabledPrices\.get\(requestIdentity\)/u);
     assert.doesNotMatch(source, /accountAddress|SQLite/u);
   });
 });

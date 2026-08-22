@@ -74,7 +74,7 @@ export function AppPrivacyCover({
       // Show the opaque layer without waiting for asynchronous native work, but
       // do not permit it to clear until this lock task has settled successfully.
       if (preferenceRef.current) setCovered(true);
-      lockTask.current = nativeAuthorityCoordinator.lockAndInvalidate();
+      lockTask.current = nativeAuthorityCoordinator.lockForLifecycle();
     });
     return () => subscription.remove();
   }, []);

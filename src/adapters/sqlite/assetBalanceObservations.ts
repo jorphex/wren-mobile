@@ -4,9 +4,10 @@ import { computeRpcConfigFingerprint } from "../rpc/router";
 import { createErc20BalanceSnapshot } from "../../domain/asset";
 import { createNativeBalanceSnapshot } from "../../domain/balance";
 import { nativeAssetId } from "../../domain/nativeAssetPrice";
-import type {
-  AssetPortfolioAuthority,
-  AssetPortfolioSnapshot,
+import {
+  assetPortfolioTokenDefinition,
+  type AssetPortfolioAuthority,
+  type AssetPortfolioSnapshot,
 } from "../../application/assetPortfolio";
 
 interface BalanceObservationRow {
@@ -39,6 +40,7 @@ export async function saveAssetBalanceObservations(
   });
   const updatedAt = Date.now();
   await database.withExclusiveTransactionAsync(async (transaction) => {
+    const savedAssetIds = new Set<string>();
     const save = async (
       row: Omit<
         BalanceObservationRow,
@@ -79,6 +81,7 @@ export async function saveAssetBalanceObservations(
           $updatedAt: updatedAt,
         },
       );
+      savedAssetIds.add(row.asset_id);
     };
     if (portfolio.nativeBalance.phase === "ready") {
       const { balance, anchor } = portfolio.nativeBalance.snapshot;
@@ -104,6 +107,22 @@ export async function saveAssetBalanceObservations(
         block_hash: snapshot.anchor.hash,
         retrieved_at: snapshot.retrievedAtMs,
       });
+    }
+    for (const assetId of portfolio.balanceCoverage.assetIds) {
+      if (savedAssetIds.has(assetId)) continue;
+      await transaction.runAsync(
+        `DELETE FROM asset_balance_observations
+         WHERE account_id = $accountId
+           AND chain_id = $chainId
+           AND asset_id = $assetId
+           AND config_fingerprint = $configFingerprint`,
+        {
+          $accountId: account.id,
+          $chainId: portfolio.chain.id,
+          $assetId: assetId,
+          $configFingerprint: fingerprint,
+        },
+      );
     }
     await transaction.runAsync(
       `DELETE FROM asset_balance_observations
@@ -226,6 +245,23 @@ export async function readCachedAssetPortfolio(
     account,
     chain: authority.chain,
     nativeBalance,
+    balanceCoverage: Object.freeze({
+      native: nativeBalance.phase === "ready",
+      scheduledAssetIds: Object.freeze(
+        tokens.flatMap((token) =>
+          token.balance.phase === "ready"
+            ? [assetPortfolioTokenDefinition(token).assetId]
+            : [],
+        ),
+      ),
+      assetIds: Object.freeze(
+        tokens.flatMap((token) =>
+          token.balance.phase === "ready"
+            ? [assetPortfolioTokenDefinition(token).assetId]
+            : [],
+        ),
+      ),
+    }),
     tokens,
     refreshedAtMs,
   });

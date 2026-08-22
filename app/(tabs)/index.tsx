@@ -22,7 +22,10 @@ import {
   View,
 } from "react-native";
 
-import { selectCurrentAccount } from "../../src/application/accountRegistry";
+import {
+  AccountSelectionSettlementPendingError,
+  selectCurrentAccount,
+} from "../../src/application/accountRegistry";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
 import {
   readChainRegistry,
@@ -41,6 +44,9 @@ import { useEnabledAssetPortfolioPrices } from "../../src/application/useEnabled
 import { useEnabledAssetPortfolios } from "../../src/application/useEnabledAssetPortfolios";
 import {
   nativeAuthorityCoordinator,
+  NativeSecretAccountSettlementPendingError,
+  PendingAccountActivationRequiredError,
+  refreshNativeSecretAccountAuthority,
   recoverInterruptedSecretAccount,
   verifySeedBackup,
 } from "../../src/application/nativeSecretAccounts";
@@ -52,6 +58,7 @@ import {
   formatUsdMicros,
 } from "../../src/application/assetPricePresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
+import type { Account } from "../../src/domain/account";
 import type { Eip155ChainId } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 import { WrenButton } from "../../src/components/WrenButton";
@@ -184,6 +191,8 @@ export default function HomeScreen() {
   const [routeFocused, setRouteFocused] = useState(false);
   const [selectingAccountId, setSelectingAccountId] = useState<string>();
   const [accountSelectionError, setAccountSelectionError] = useState<string>();
+  const [pendingAccountSettlementId, setPendingAccountSettlementId] =
+    useState<Account["id"]>();
   const [chainSnapshot, setChainSnapshot] = useState<ChainRegistrySnapshot>();
   const [chainStateReady, setChainStateReady] = useState(false);
   const [chainLoadError, setChainLoadError] = useState(false);
@@ -192,6 +201,13 @@ export default function HomeScreen() {
   const [backupInProgress, setBackupInProgress] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
+  const [pendingRecoveryActivation, setPendingRecoveryActivation] = useState<
+    Readonly<{
+      accountId: Account["id"];
+      reconcileFirst: boolean;
+      selectionCommitted: boolean;
+    }>
+  >();
   const [copyFeedback, setCopyFeedback] = useState<"address" | undefined>();
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
@@ -396,7 +412,8 @@ export default function HomeScreen() {
     if (
       selectingAccountId ||
       !activeAccount ||
-      accountId === activeAccount.id
+      (accountId === activeAccount.id &&
+        pendingAccountSettlementId !== accountId)
     ) {
       return;
     }
@@ -417,12 +434,27 @@ export default function HomeScreen() {
       const selectedLabel =
         accountSheetLabels[selectedAccount.id] ??
         (selectedAccount.type === "watch" ? "Watch account" : "Local wallet");
+      setPendingAccountSettlementId(undefined);
       closeSheet();
       AccessibilityInfo.announceForAccessibility(`${selectedLabel} selected`);
-    } catch {
-      setAccountSelectionError(
-        "This account could not be selected. Try again.",
-      );
+    } catch (cause) {
+      if (cause instanceof AccountSelectionSettlementPendingError) {
+        setPendingAccountSettlementId(cause.accountId);
+        setAccountSelectionError(
+          "The account changed, but secure access still needs to finish.",
+        );
+      } else if (cause instanceof PendingAccountActivationRequiredError) {
+        setPendingAccountSettlementId(cause.accountId);
+        setAccountSelectionError(
+          "Finish selecting the saved account before using another account.",
+        );
+      } else {
+        setAccountSelectionError(
+          pendingAccountSettlementId === accountId
+            ? "Secure access still could not finish. Try again."
+            : "This account could not be selected. Try again.",
+        );
+      }
     } finally {
       setSelectingAccountId(undefined);
     }
@@ -1159,15 +1191,83 @@ export default function HomeScreen() {
   };
   const recoverNextWallet = async () => {
     const vaultId = recoverableVaultIds[0];
-    if (!vaultId || recoveryInProgress) return;
+    if ((!vaultId && !pendingRecoveryActivation) || recoveryInProgress) return;
 
     setRecoveryError(undefined);
     setRecoveryInProgress(true);
+    let activation = pendingRecoveryActivation;
     try {
-      const result = await recoverInterruptedSecretAccount(database, vaultId);
-      if (result.outcome === "admitted") vault.refresh();
-    } catch {
-      setRecoveryError("Could not finish setup. Try again.");
+      if (!activation) {
+        if (!vaultId) return;
+        try {
+          const result = await recoverInterruptedSecretAccount(
+            database,
+            vaultId,
+          );
+          if (result.outcome !== "admitted") return;
+          activation = {
+            accountId: result.account.id,
+            reconcileFirst: false,
+            selectionCommitted: false,
+          };
+        } catch (cause) {
+          if (cause instanceof NativeSecretAccountSettlementPendingError) {
+            activation = {
+              accountId: cause.account.id,
+              reconcileFirst: true,
+              selectionCommitted: false,
+            };
+          } else if (cause instanceof PendingAccountActivationRequiredError) {
+            activation = {
+              accountId: cause.accountId,
+              reconcileFirst: false,
+              selectionCommitted: false,
+            };
+          } else {
+            throw cause;
+          }
+        }
+      }
+      setPendingRecoveryActivation(activation);
+      if (activation.reconcileFirst) {
+        await refreshNativeSecretAccountAuthority(database);
+      }
+      await nativeAuthorityCoordinator.waitForLifecycleLock();
+      if (AppState.currentState !== "active") {
+        throw new Error("Recovered account activation needs the foreground");
+      }
+      const selected = await selectCurrentAccount(
+        database,
+        nativeAuthorityCoordinator,
+        walletConnect.withdrawAllSessionsForCurrentAccount,
+        walletConnect.restoreCurrentAccount,
+        activation.accountId,
+      );
+      if (selected.selected?.id !== activation.accountId) {
+        throw new Error("Recovered account did not remain selected");
+      }
+      setPendingRecoveryActivation(undefined);
+      vault.refresh();
+    } catch (cause) {
+      if (cause instanceof AccountSelectionSettlementPendingError) {
+        setPendingRecoveryActivation({
+          accountId: cause.accountId,
+          reconcileFirst: false,
+          selectionCommitted: true,
+        });
+        setRecoveryError("Account selected. Finish secure access to continue.");
+      } else if (activation) {
+        setPendingRecoveryActivation(activation);
+        setRecoveryError(
+          activation.selectionCommitted
+            ? "Account selected. Secure access still could not finish. Try again."
+            : activation.reconcileFirst
+              ? "The account was saved, but secure setup did not finish. Try again."
+              : "The account was saved, but it could not be selected. Try again.",
+        );
+      } else {
+        setRecoveryError("Could not finish setup. Try again.");
+      }
     } finally {
       setRecoveryInProgress(false);
     }
@@ -1243,17 +1343,27 @@ export default function HomeScreen() {
         subtitle="Accounts, assets, and wallet actions."
         title="Wallet"
       >
-        {recoverableVaultIds.length > 0 ? (
+        {recoverableVaultIds.length > 0 || pendingRecoveryActivation ? (
           <HomeVaultNotice
-            actionLabel="Continue setup"
+            actionLabel={
+              pendingRecoveryActivation?.selectionCommitted
+                ? "Finish secure access"
+                : pendingRecoveryActivation
+                  ? "Finish setup"
+                  : "Continue setup"
+            }
             busy={recoveryInProgress}
             busyLabel="Continuing…"
             error={recoveryError}
-            message={`Wren did not finish securing ${
-              recoverableVaultIds.length === 1
-                ? "this wallet"
-                : `${recoverableVaultIds.length} wallets`
-            }. Continue from the last completed step.`}
+            message={
+              pendingRecoveryActivation
+                ? "The saved account still needs to finish secure activation."
+                : `Wren did not finish securing ${
+                    recoverableVaultIds.length === 1
+                      ? "this wallet"
+                      : `${recoverableVaultIds.length} wallets`
+                  }. Continue from the last completed step.`
+            }
             onPress={() => void recoverNextWallet()}
             title="Finish wallet setup"
           />
@@ -1378,6 +1488,10 @@ export default function HomeScreen() {
             {homeAssetScope === "all" ? (
               <HomeAllAssetSection
                 balancesVisible={balancesVisible}
+                balancesStale={
+                  enabledAssetPortfolios.phase === "ready" &&
+                  enabledAssetPortfolios.stale
+                }
                 cached={
                   enabledAssetPortfolios.phase === "loading" &&
                   enabledPortfolio !== undefined
@@ -1401,6 +1515,10 @@ export default function HomeScreen() {
                     pathname: "/assets/[contractAddress]",
                     params: { contractAddress, chainId },
                   })
+                }
+                pricesStale={
+                  enabledAssetPortfolioPrices.phase === "ready" &&
+                  enabledAssetPortfolioPrices.stale === true
                 }
               />
             ) : (
@@ -1433,6 +1551,13 @@ export default function HomeScreen() {
                     pathname: "/assets/[contractAddress]",
                     params: { contractAddress, chainId },
                   })
+                }
+                refreshFailed={
+                  (assetPortfolio.phase === "ready" &&
+                    assetPortfolio.refreshFailed === true) ||
+                  ((assetPortfolioPrices.phase === "ready" ||
+                    assetPortfolioPrices.phase === "loading") &&
+                    assetPortfolioPrices.refreshFailed === true)
                 }
                 requestedPriceAssetIds={requestedPriceAssetIds}
                 tokenPrices={tokenPricePresentations}
@@ -1574,6 +1699,16 @@ export default function HomeScreen() {
               <Text accessibilityRole="alert" style={styles.error}>
                 {accountSelectionError}
               </Text>
+            ) : null}
+            {pendingAccountSettlementId ? (
+              <WrenButton
+                busy={selectingAccountId === pendingAccountSettlementId}
+                busyLabel="Finishing secure access…"
+                disabled={selectingAccountId !== undefined}
+                label="Finish secure access"
+                onPress={() => void chooseAccount(pendingAccountSettlementId)}
+                variant="secondary"
+              />
             ) : null}
           </>
         ) : activeSheet === "network" ? (

@@ -5,6 +5,7 @@ import test from "node:test";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { clearPendingAccountActivation } from "../adapters/sqlite/pendingAccountActivation";
 import { saveWatchOnlyAccount } from "../adapters/sqlite/watchOnlyAccounts";
 import { createSecretAccount, createWatchOnlyAccount } from "../domain/account";
 import { createEvmChain, DEFAULT_EVM_CHAINS } from "../domain/chain";
@@ -198,6 +199,7 @@ test("fresh atomic persistence authority is required after RPC completion", asyn
   const database = sqliteAdapter(sqlite);
   await migratePublicDatabase(database);
   await saveWatchOnlyAccount(database, watch);
+  await clearPendingAccountActivation(database, watch.id);
   const initial = await readEarnReadAuthoritySnapshot(database);
   const persistedAccount = initial.accounts.find(({ id }) => id === watch.id);
   const persistedChain = initial.chains.find(({ id }) => id === mainnet.id);

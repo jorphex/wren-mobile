@@ -5,13 +5,19 @@ import { describe, test } from "node:test";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import type { VaultReconciliationSnapshot, VaultStatus } from "../ports/vault";
 import {
   admitNativeCreatedAccount,
   admitNativeCreatedAccountAndRefresh,
+  NativeSecretAccountSettlementPendingError,
   readPersistedVaultReconciliationSnapshot,
+  runNativeAuthoritySnapshotOperation,
+  runNativeSecretAccountMutation,
   verifyNativeSeedBackupAndRefresh,
 } from "./nativeSecretAccountAdmission";
+import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
 import { classifyNativeSecretFlowFailure } from "./nativeSecretFlowFailure";
+import { subscribeToAccountRegistry } from "./accountRegistryEvents";
 
 const MAINNET_ENDPOINT = Object.freeze({
   id: "mainnet-primary",
@@ -71,13 +77,27 @@ describe("native secret account admission", () => {
     assert.match(source, /"recovery-required"/u);
     assert.match(source, /requireNoRecoverableNativeVault\(reconciliation\)/u);
     assert.equal(
-      source.match(/database,\n    "create-or-import"/gu)?.length,
+      source.match(
+        /return mutateNativeSecretAccount\(\s*database,\s*"create-or-import"/gu,
+      )?.length,
       5,
       "each native create/import entry must use the recovery boundary",
     );
     assert.match(
       source,
       /recoverInterruptedSecretAccount[\s\S]*?"recover-interrupted"/u,
+    );
+    assert.match(
+      source,
+      /revealRecoveryPhrase[\s\S]*?runNativeAuthoritySnapshotOperation/u,
+    );
+    assert.match(
+      source,
+      /revealPrivateKey[\s\S]*?runNativeAuthoritySnapshotOperation/u,
+    );
+    assert.match(
+      source,
+      /verifySeedBackup[\s\S]*?runNativeAuthoritySnapshotOperation/u,
     );
   });
 
@@ -229,6 +249,99 @@ describe("native secret account admission", () => {
     assert.equal(reconciled, false);
   });
 
+  test("reports a committed account distinctly when native settlement still needs retry", async () => {
+    const vaultId = "04".repeat(16);
+    const address = `0x${"12".repeat(20)}`;
+    const database = mutableAdmissionDatabase() as unknown as SQLiteDatabase;
+
+    await assert.rejects(
+      () =>
+        admitNativeCreatedAccountAndRefresh(
+          database,
+          {
+            outcome: "created",
+            vaultId,
+            accountType: "private-key",
+            address,
+            derivationPath: null,
+          },
+          async () => {
+            throw new Error("native settlement unavailable");
+          },
+        ),
+      (error) => {
+        assert.ok(error instanceof NativeSecretAccountSettlementPendingError);
+        assert.equal(error.account.address.toLowerCase(), address);
+        assert.match(error.message, /saved/u);
+        return true;
+      },
+    );
+
+    const persisted = await readPersistedVaultReconciliationSnapshot(database);
+    assert.equal(persisted.operationalSigners.length, 1);
+    assert.equal(
+      persisted.operationalSigners[0]?.address.toLowerCase(),
+      address,
+    );
+  });
+
+  test("retains a committed account when transition currentness changes after its database commit", async () => {
+    const vaultId = "05".repeat(16);
+    const address = `0x${"34".repeat(20)}`;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return nativeStatus();
+      },
+    });
+    const base = mutableAdmissionDatabase();
+    const database = {
+      ...base,
+      async withExclusiveTransactionAsync(
+        operation: (transaction: SQLiteDatabase) => Promise<void>,
+      ) {
+        await base.withExclusiveTransactionAsync(
+          operation as (transaction: unknown) => Promise<void>,
+        );
+        coordinator.invalidate();
+      },
+    } as unknown as SQLiteDatabase;
+    const transition = await coordinator.beginLockedTransition();
+    let notifications = 0;
+    const unsubscribe = subscribeToAccountRegistry(() => {
+      notifications += 1;
+    });
+    try {
+      await assert.rejects(
+        admitNativeCreatedAccountAndRefresh(
+          database,
+          {
+            outcome: "created",
+            vaultId,
+            accountType: "private-key",
+            address,
+            derivationPath: null,
+          },
+          transition,
+        ),
+        (error) => {
+          assert.ok(error instanceof NativeSecretAccountSettlementPendingError);
+          assert.equal(error.account.address.toLowerCase(), address);
+          return true;
+        },
+      );
+    } finally {
+      unsubscribe();
+      await transition.abort();
+    }
+    assert.equal(notifications, 1);
+    const persisted = await readPersistedVaultReconciliationSnapshot(database);
+    assert.equal(persisted.operationalSigners.length, 1);
+  });
+
   test("refreshes native reveal provenance after public admission commits", async () => {
     const vaultId = "01".repeat(16);
     const address = `0x${"ab".repeat(20)}`;
@@ -264,7 +377,7 @@ describe("native secret account admission", () => {
             query: string,
             parameters?: Record<string, unknown>,
           ) => Promise<{ changes: number }>;
-          getFirstAsync: () => Promise<unknown>;
+          getFirstAsync: (query: string) => Promise<unknown>;
           getAllAsync: (query: string) => Promise<readonly unknown[]>;
         }) => Promise<void>,
       ) {
@@ -275,7 +388,8 @@ describe("native secret account admission", () => {
             }
             return { changes: 1 };
           },
-          async getFirstAsync() {
+          async getFirstAsync(query) {
+            if (query.includes("pending_account_activation")) return null;
             return {
               id: accountId,
               type: "seed",
@@ -438,7 +552,324 @@ describe("native secret account admission", () => {
     );
     assert.equal(reconciled, false);
   });
+
+  test("keeps create, import, and recovery flows authoritative while lifecycle work arrives", async () => {
+    for (const [label, operation] of [
+      ["create", "create-or-import"],
+      ["import", "create-or-import"],
+      ["recover", "recover-interrupted"],
+    ] as const) {
+      const vaultId =
+        `${label === "create" ? "01" : label === "import" ? "02" : "03"}`.repeat(
+          16,
+        );
+      const address = `0x${(label === "create"
+        ? "ab"
+        : label === "import"
+          ? "cd"
+          : "ef"
+      ).repeat(20)}`;
+      const database = mutableAdmissionDatabase() as unknown as SQLiteDatabase;
+      const flowEntered = deferred<void>();
+      const releaseFlow = deferred<void>();
+      const reconciled: VaultReconciliationSnapshot[] = [];
+      let statusReads = 0;
+      let lifecycleReads = 0;
+      const coordinator = new NativeAuthorityCoordinator({
+        async lock() {},
+        async reconcile(snapshot) {
+          reconciled.push(snapshot);
+          return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+        },
+        async getStatus() {
+          statusReads += 1;
+          return nativeStatus();
+        },
+      });
+
+      const mutation = runNativeSecretAccountMutation(
+        database,
+        operation,
+        (transition) =>
+          transition.mutate(async () => {
+            flowEntered.resolve();
+            await releaseFlow.promise;
+            return {
+              outcome: "created" as const,
+              vaultId,
+              accountType: "private-key" as const,
+              address,
+              derivationPath: null,
+            };
+          }),
+        coordinator,
+        () => {},
+      );
+      await flowEntered.promise;
+
+      const lifecycleReconcile = await coordinator.reconcileIfCurrent(
+        async () => {
+          lifecycleReads += 1;
+          return emptyReconciliationSnapshot();
+        },
+      );
+      const lifecycleStatus = coordinator.statusIfCurrent(1);
+      assert.deepEqual(lifecycleReconcile, { outcome: "stale", epoch: 1 });
+      assert.equal(
+        lifecycleReads,
+        0,
+        `${label} must fence stale lifecycle snapshots`,
+      );
+      assert.equal(
+        statusReads,
+        0,
+        `${label} must fence status reads during native UI`,
+      );
+
+      releaseFlow.resolve();
+      const admission = await mutation;
+      assert.equal(admission.outcome, "admitted");
+      assert.equal(admission.account.address.toLowerCase(), address);
+      assert.equal(await lifecycleStatus, undefined);
+      assert.equal(statusReads, 0);
+      assert.equal(reconciled.length, 2);
+      assert.equal(reconciled[0]?.operationalSigners.length, 0);
+      assert.equal(
+        reconciled[1]?.operationalSigners[0]?.address.toLowerCase(),
+        address,
+      );
+    }
+  });
+
+  test("retains the admitted account when terminal transition finish fails", async () => {
+    const vaultId = "06".repeat(16);
+    const address = `0x${"56".repeat(20)}`;
+    const database = mutableAdmissionDatabase() as unknown as SQLiteDatabase;
+    let reconciliations = 0;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        reconciliations += 1;
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return nativeStatus();
+      },
+    });
+    const begin = coordinator.beginLockedTransition.bind(coordinator);
+    coordinator.beginLockedTransition = async () => {
+      const transition = await begin();
+      transition.finish = async () => {
+        throw new Error("terminal transition rejected");
+      };
+      return transition;
+    };
+
+    await assert.rejects(
+      () =>
+        runNativeSecretAccountMutation(
+          database,
+          "create-or-import",
+          (transition) =>
+            transition.mutate(async () => ({
+              outcome: "created",
+              vaultId,
+              accountType: "private-key",
+              address,
+              derivationPath: null,
+            })),
+          coordinator,
+          () => {},
+        ),
+      (error) => {
+        assert.ok(error instanceof NativeSecretAccountSettlementPendingError);
+        assert.equal(error.account.address.toLowerCase(), address);
+        return true;
+      },
+    );
+    assert.equal(reconciliations, 2);
+  });
+
+  test("picker lifecycle lock settles before automatic admitted-account activation", async () => {
+    const vaultId = "07".repeat(16);
+    const address = `0x${"78".repeat(20)}`;
+    const database = mutableAdmissionDatabase() as unknown as SQLiteDatabase;
+    const flowEntered = deferred<void>();
+    const releaseFlow = deferred<void>();
+    let locks = 0;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {
+        locks += 1;
+      },
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return nativeStatus();
+      },
+    });
+    const mutation = runNativeSecretAccountMutation(
+      database,
+      "create-or-import",
+      (transition) =>
+        transition.mutate(async () => {
+          flowEntered.resolve();
+          await releaseFlow.promise;
+          return {
+            outcome: "created",
+            vaultId,
+            accountType: "private-key",
+            address,
+            derivationPath: null,
+          };
+        }),
+      coordinator,
+      () => {},
+    );
+    await flowEntered.promise;
+    const lifecycleLock = coordinator.lockForLifecycle();
+    releaseFlow.resolve();
+    const admission = await mutation;
+    assert.equal(admission.outcome, "admitted");
+
+    await coordinator.waitForLifecycleLock();
+    await lifecycleLock;
+    const activation = await coordinator.beginLockedTransition();
+    await activation.reconcileCommitted(() =>
+      readPersistedVaultReconciliationSnapshot(database),
+    );
+    await activation.finish();
+
+    assert.equal(locks, 3);
+  });
+
+  test("reconciles a cancelled interrupted-recovery flow before reopening lifecycle authority", async () => {
+    const database = mutableAdmissionDatabase() as unknown as SQLiteDatabase;
+    let reconciliations = 0;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        reconciliations += 1;
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return nativeStatus();
+      },
+    });
+
+    assert.deepEqual(
+      await runNativeSecretAccountMutation(
+        database,
+        "recover-interrupted",
+        (transition) =>
+          transition.mutate(async () => ({ outcome: "cancelled" })),
+        coordinator,
+        () => {},
+      ),
+      { outcome: "cancelled" },
+    );
+    assert.equal(reconciliations, 2);
+  });
+
+  test("fences a reveal-style native UI operation through its terminal reconciliation", async () => {
+    const database = mutableAdmissionDatabase() as unknown as SQLiteDatabase;
+    const nativeEntered = deferred<void>();
+    const releaseNative = deferred<void>();
+    let lifecycleReads = 0;
+    let statusReads = 0;
+    let reconciliations = 0;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        reconciliations += 1;
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        statusReads += 1;
+        return nativeStatus();
+      },
+    });
+
+    const outcome = runNativeAuthoritySnapshotOperation(
+      database,
+      coordinator,
+      (transition) =>
+        transition.mutate(async () => {
+          nativeEntered.resolve();
+          await releaseNative.promise;
+          return { outcome: "completed" as const };
+        }),
+    );
+    await nativeEntered.promise;
+    assert.deepEqual(
+      await coordinator.reconcileIfCurrent(async () => {
+        lifecycleReads += 1;
+        return emptyReconciliationSnapshot();
+      }),
+      { outcome: "stale", epoch: 1 },
+    );
+    const lifecycleStatus = coordinator.statusIfCurrent(1);
+    assert.equal(lifecycleReads, 0);
+    assert.equal(statusReads, 0);
+
+    releaseNative.resolve();
+    assert.deepEqual(await outcome, { outcome: "completed" });
+    assert.equal(await lifecycleStatus, undefined);
+    assert.equal(statusReads, 0);
+    assert.equal(reconciliations, 2);
+  });
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
+  return { promise, resolve };
+}
+
+function nativeStatus(): VaultStatus {
+  return {
+    schemaVersion: 8,
+    implementation: "foundation-core-canary",
+    coreAbiVersion: 1,
+    coreSelfTestPassed: true,
+    locked: true,
+    walletCount: 0,
+    qualificationBuild: false,
+    canStoreSecrets: false,
+    canImportKeystore: false,
+    canDeriveSeedAccounts: false,
+    canSignPersonalMessage: false,
+    canSignEip712V3: false,
+    canSignEip712V4: false,
+    canSignNativeTransfer: false,
+    canEditEip1559Fees: false,
+    canSignContractCall: false,
+    canTransferErc20: false,
+    canRevokeEip7702: false,
+    canSignEip1559Replacement: false,
+    canSignSweepCall: false,
+    canExecuteWalletCalls: false,
+    canExecuteEarnWorkflow: false,
+  };
+}
+
+function emptyReconciliationSnapshot(): VaultReconciliationSnapshot {
+  return {
+    managedVaults: [],
+    operationalSigners: [],
+    selectedSigner: null,
+    preservedVaultIds: [],
+    deletingVaultIds: [],
+    occupiedAddresses: [],
+    selectedChainAuthority: {
+      ...SELECTED_CHAIN_AUTHORITY,
+      configFingerprint:
+        SELECTED_CHAIN_AUTHORITY.configFingerprint as `0x${string}`,
+    },
+  };
+}
 
 function persistedSecretAccount(vaultId: string, address: string) {
   return {
@@ -490,6 +921,103 @@ function persistedReconciliationDatabase(
         );
       }
       return secretAccounts;
+    },
+  };
+}
+
+function mutableAdmissionDatabase() {
+  const accounts: {
+    id: string;
+    type: "seed" | "private-key";
+    address: string;
+    vault_id: string;
+    derivation_path: string | null;
+    registry_vault_id: string;
+    registry_kind: "seed" | "private-key";
+  }[] = [];
+  const vaults: {
+    id: string;
+    kind: "seed" | "private-key";
+    deletion_requested_at: null;
+  }[] = [];
+  let selectedAccountId: string | null = null;
+
+  const rows = (query: string, parameters?: Record<string, unknown>) => {
+    const chainRows = persistedChainRows(query);
+    if (chainRows) return chainRows;
+    if (query.includes("FROM account_settings")) {
+      return [{ singleton: 1, selected_account_id: selectedAccountId }];
+    }
+    if (query.includes("WHERE deletion_requested_at IS NOT NULL")) return [];
+    if (query.includes("SELECT id, kind, deletion_requested_at")) return vaults;
+    const liveAccounts = accounts.map((account) => ({
+      ...account,
+      registry_deletion_requested_at: null,
+    }));
+    if (query.includes("WHERE accounts.vault_id = $vaultId")) {
+      return liveAccounts.filter(
+        (account) => account.vault_id === parameters?.$vaultId,
+      );
+    }
+    if (query.includes("FROM accounts")) return liveAccounts;
+    return [];
+  };
+
+  const transaction = {
+    async runAsync(query: string, parameters?: Record<string, unknown>) {
+      if (query.includes("INSERT INTO vaults")) {
+        const id = parameters?.$vaultId as string;
+        if (!vaults.some((vault) => vault.id === id)) {
+          vaults.push({
+            id,
+            kind: parameters?.$kind as "seed" | "private-key",
+            deletion_requested_at: null,
+          });
+        }
+      }
+      if (query.includes("INSERT INTO accounts")) {
+        const id = parameters?.$id as string;
+        if (!accounts.some((account) => account.id === id)) {
+          accounts.push({
+            id,
+            type: parameters?.$type as "seed" | "private-key",
+            address: parameters?.$address as string,
+            vault_id: parameters?.$vaultId as string,
+            derivation_path: parameters?.$derivationPath as string | null,
+            registry_vault_id: parameters?.$vaultId as string,
+            registry_kind: parameters?.$type as "seed" | "private-key",
+          });
+        }
+      }
+      if (query.includes("UPDATE account_settings")) {
+        selectedAccountId = (parameters?.$accountId ?? null) as string | null;
+      }
+      return { changes: 1 };
+    },
+    async getFirstAsync(query: string, parameters?: Record<string, unknown>) {
+      if (query.includes("WHERE accounts.id = $id")) {
+        const account = accounts.find(
+          (candidate) => candidate.id === parameters?.$id,
+        );
+        return account
+          ? { ...account, registry_deletion_requested_at: null }
+          : null;
+      }
+      return null;
+    },
+    async getAllAsync(query: string, parameters?: Record<string, unknown>) {
+      return rows(query, parameters);
+    },
+  };
+
+  return {
+    async withExclusiveTransactionAsync(
+      callback: (transaction: unknown) => Promise<void>,
+    ) {
+      await callback(transaction);
+    },
+    async getAllAsync(query: string, parameters?: Record<string, unknown>) {
+      return rows(query, parameters);
     },
   };
 }

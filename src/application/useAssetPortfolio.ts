@@ -8,6 +8,12 @@ import {
   saveAssetBalanceObservations,
 } from "../adapters/sqlite/assetBalanceObservations";
 import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
+import { subscribeToAssetPortfolioRegistry } from "./assetPortfolioRegistryEvents";
+import {
+  type AssetPortfolioPresentationState,
+  useAssetPortfolioPresentationSnapshot,
+  useAssetPortfolioPresentationStore,
+} from "./assetPortfolioPresentation";
 import { subscribeToChainRegistry } from "./chainRegistry";
 import { subscribeToAccountRegistry } from "./accountRegistry";
 import {
@@ -18,35 +24,24 @@ import {
   readAssetPortfolioAuthority,
   type AssetPortfolioSnapshot,
 } from "./assetPortfolio";
+import { mergeAssetPortfolioPages } from "./assetPortfolioPageMerge";
+import { selectedPortfolioNeedsRefresh } from "./assetPortfolioRefreshPolicy";
 
 export {
   assetPortfolioCachedEvidenceKind,
   type AssetPortfolioCachedEvidenceKind,
 } from "./assetPortfolioCachedEvidence";
 
-export type AssetPortfolioViewState =
-  | Readonly<{ phase: "loading"; portfolio?: never; message?: never }>
-  | Readonly<{
-      phase: "ready";
-      portfolio: AssetPortfolioSnapshot;
-      cached: boolean;
-      refreshing: boolean;
-      message?: never;
-    }>
-  | Readonly<{
-      phase: "error";
-      portfolio?: never;
-      message: string;
-    }>;
+export type AssetPortfolioViewState = AssetPortfolioPresentationState;
 
 /**
  * Owns one focused/foreground refresh generation. Backgrounding aborts work
  * while retaining exact presentation evidence; authority changes withdraw it.
  */
 export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
-  const [state, setState] = useState<AssetPortfolioViewState>({
-    phase: "loading",
-  });
+  const presentation = useAssetPortfolioPresentationStore();
+  const shared = useAssetPortfolioPresentationSnapshot();
+  const state = shared.selected ?? ({ phase: "loading" } as const);
   const [revision, setRevision] = useState(0);
   const [requestedAssetIds, setRequestedAssetIds] = useState<readonly string[]>(
     Object.freeze([]),
@@ -54,134 +49,170 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
   const generation = useRef(0);
   const controller = useRef<AbortController | undefined>(undefined);
   const focused = useRef(false);
+  const handledRevision = useRef(0);
 
-  const cancel = useCallback((withdraw: boolean) => {
-    generation.current += 1;
-    controller.current?.abort();
-    controller.current = undefined;
-    if (withdraw) setState({ phase: "loading" });
-    else {
-      setState((current) =>
-        current.phase === "ready" && current.refreshing
-          ? { ...current, refreshing: false }
-          : current,
-      );
-    }
-  }, []);
-
-  const load = useCallback(async () => {
-    const requestGeneration = ++generation.current;
-    controller.current?.abort();
-    const nextController = new AbortController();
-    controller.current = nextController;
-    if (!active || !focused.current || AppState.currentState !== "active") {
-      nextController.abort();
+  const cancel = useCallback(
+    (withdraw: boolean) => {
+      generation.current += 1;
+      controller.current?.abort();
       controller.current = undefined;
-      setState({ phase: "loading" });
-      return;
-    }
-    let cachedPublished = false;
-    try {
-      const authority = await readAssetPortfolioAuthority(database);
-      const cached = await readCachedAssetPortfolio(database, authority);
-      if (
-        cached &&
-        requestGeneration === generation.current &&
-        active &&
-        focused.current &&
-        AppState.currentState === "active"
-      ) {
-        cachedPublished = true;
-        setState((current) =>
-          current.phase === "ready" &&
-          samePortfolioAuthority(current.portfolio, cached)
-            ? { ...current, refreshing: true }
-            : {
-                phase: "ready",
-                portfolio: cached,
-                cached: true,
-                refreshing: true,
-              },
+      if (withdraw) presentation.publishSelected({ phase: "loading" });
+      else {
+        const current = presentation.getSnapshot().selected ?? {
+          phase: "loading",
+        };
+        presentation.publishSelected(
+          current.phase === "ready" && current.refreshing
+            ? { ...current, refreshing: false }
+            : current,
         );
       }
-    } catch {
-      // Corrupt or mismatched presentation cache is ignored, never authoritative.
-    }
-    if (!cachedPublished) {
-      setState((current) =>
-        current.phase === "ready"
-          ? { ...current, refreshing: true }
-          : { phase: "loading" },
-      );
-    }
-    try {
-      const portfolio = await readAssetPortfolio(database, {
-        signal: nextController.signal,
-        requestedAssetIds,
-      });
+    },
+    [presentation],
+  );
+
+  const load = useCallback(
+    async (force = false) => {
+      const presented = presentation.getSnapshot().selected;
       if (
-        requestGeneration === generation.current &&
-        active &&
-        focused.current &&
-        AppState.currentState === "active"
+        presented?.phase === "ready" &&
+        !selectedPortfolioNeedsRefresh(
+          presented.portfolio,
+          requestedAssetIds,
+          force,
+        )
       ) {
-        try {
-          await saveAssetBalanceObservations(database, portfolio);
-        } catch {
-          // Fresh network evidence remains usable if presentation caching fails.
+        return;
+      }
+      const requestGeneration = ++generation.current;
+      controller.current?.abort();
+      const nextController = new AbortController();
+      controller.current = nextController;
+      if (!active || !focused.current || AppState.currentState !== "active") {
+        nextController.abort();
+        controller.current = undefined;
+        return;
+      }
+      let cachedPublished = false;
+      try {
+        const authority = await readAssetPortfolioAuthority(database);
+        const cached = await readCachedAssetPortfolio(database, authority);
+        if (
+          cached &&
+          requestGeneration === generation.current &&
+          active &&
+          focused.current &&
+          AppState.currentState === "active"
+        ) {
+          cachedPublished = true;
+          const current = presentation.getSnapshot().selected ?? {
+            phase: "loading",
+          };
+          presentation.publishSelected(
+            current.phase === "ready" &&
+              samePortfolioAuthority(current.portfolio, cached)
+              ? { ...current, refreshFailed: false, refreshing: force }
+              : {
+                  phase: "ready",
+                  portfolio: cached,
+                  cached: true,
+                  refreshFailed: false,
+                  refreshing: force,
+                },
+          );
         }
+      } catch {
+        // Corrupt or mismatched presentation cache is ignored, never authoritative.
+      }
+      if (!cachedPublished) {
+        const current = presentation.getSnapshot().selected ?? {
+          phase: "loading",
+        };
+        presentation.publishSelected(
+          current.phase === "ready"
+            ? force
+              ? { ...current, refreshFailed: false, refreshing: true }
+              : { ...current, refreshFailed: false }
+            : { phase: "loading" },
+        );
+      }
+      try {
+        const portfolio = await readAssetPortfolio(database, {
+          signal: nextController.signal,
+          requestedAssetIds,
+        });
         if (
           requestGeneration === generation.current &&
           active &&
           focused.current &&
           AppState.currentState === "active"
         ) {
-          setState((current) => ({
-            phase: "ready",
-            portfolio:
+          try {
+            await saveAssetBalanceObservations(database, portfolio);
+          } catch {
+            // Fresh network evidence remains usable if presentation caching fails.
+          }
+          if (
+            requestGeneration === generation.current &&
+            active &&
+            focused.current &&
+            AppState.currentState === "active"
+          ) {
+            const current = presentation.getSnapshot().selected ?? {
+              phase: "loading",
+            };
+            const merged =
               current.phase === "ready" &&
               samePortfolioAuthority(current.portfolio, portfolio)
                 ? mergeAssetPortfolioPages(current.portfolio, portfolio)
-                : portfolio,
-            cached: false,
+                : Object.freeze({ portfolio, stale: false });
+            presentation.publishSelected({
+              phase: "ready",
+              portfolio: merged.portfolio,
+              cached: merged.stale,
+              refreshFailed: false,
+              refreshing: false,
+            });
+          }
+        }
+      } catch (error) {
+        if (
+          requestGeneration !== generation.current ||
+          !active ||
+          !focused.current ||
+          AppState.currentState !== "active" ||
+          (error instanceof AssetPortfolioError && error.code === "cancelled")
+        ) {
+          return;
+        }
+        const current = presentation.getSnapshot().selected;
+        if (current?.phase === "ready") {
+          // Same-authority in-memory evidence remains useful even when SQLite had no rows (for
+          // example, a valid empty or unavailable portfolio). Mark it as last known after failure.
+          presentation.publishSelected({
+            ...current,
+            cached: true,
+            refreshFailed: true,
             refreshing: false,
-          }));
+          });
+        } else {
+          presentation.publishSelected({
+            phase: "error",
+            message:
+              error instanceof AssetPortfolioError &&
+              error.code === "authority-changed"
+                ? "Account or network changed. Refresh assets."
+                : "Assets could not be loaded.",
+          });
+        }
+      } finally {
+        if (requestGeneration === generation.current) {
+          controller.current = undefined;
         }
       }
-    } catch (error) {
-      if (
-        requestGeneration !== generation.current ||
-        !active ||
-        !focused.current ||
-        AppState.currentState !== "active" ||
-        (error instanceof AssetPortfolioError && error.code === "cancelled")
-      ) {
-        return;
-      }
-      if (!cachedPublished) {
-        setState({
-          phase: "error",
-          message:
-            error instanceof AssetPortfolioError &&
-            error.code === "authority-changed"
-              ? "Account or network changed. Refresh assets."
-              : "Assets could not be loaded.",
-        });
-      } else {
-        // Cached evidence remains usable after a foreground refresh fails, but
-        // it must not leave the surface permanently announcing a refresh.
-        setState((current) =>
-          current.phase === "ready" && current.refreshing
-            ? { ...current, refreshing: false }
-            : current,
-        );
-      }
-    } finally {
-      if (requestGeneration === generation.current) {
-        controller.current = undefined;
-      }
-    }
-  }, [active, database, requestedAssetIds]);
+    },
+    [active, database, presentation, requestedAssetIds],
+  );
 
   const refresh = useCallback(() => {
     if (active) setRevision((current) => current + 1);
@@ -200,30 +231,34 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
   const invalidateAuthority = useCallback(() => {
     // This remains mounted while the route is blurred, so a changed account, chain, or endpoint
     // cannot reappear as an apparently current cached Home portfolio on the next focus.
-    cancel(true);
+    cancel(false);
     if (focused.current && active && AppState.currentState === "active") {
-      void load();
+      void load(true);
     }
   }, [active, cancel, load]);
 
   useEffect(() => {
     const unsubscribeAccount = subscribeToAccountRegistry(invalidateAuthority);
     const unsubscribeChain = subscribeToChainRegistry(invalidateAuthority);
+    const unsubscribeTokens =
+      subscribeToAssetPortfolioRegistry(invalidateAuthority);
     return () => {
       unsubscribeAccount();
       unsubscribeChain();
+      unsubscribeTokens();
     };
   }, [invalidateAuthority]);
 
   useFocusEffect(
     useCallback(() => {
-      void revision;
       focused.current = true;
+      let force = revision !== handledRevision.current;
+      handledRevision.current = revision;
       if (!active) {
-        cancel(true);
+        cancel(false);
         return () => {
           focused.current = false;
-          cancel(true);
+          cancel(false);
         };
       }
       const lifecycle = installAssetPortfolioLifecycle(
@@ -236,7 +271,8 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
         },
         {
           onActive: () => {
-            if (focused.current) void load();
+            if (focused.current) void load(force);
+            force = false;
           },
           onInactive: () => cancel(false),
         },
@@ -293,41 +329,4 @@ function samePortfolioAuthority(
       JSON.stringify(right.chain.rpcEndpoints) &&
     JSON.stringify(tokenIdentity(left)) === JSON.stringify(tokenIdentity(right))
   );
-}
-
-/** Same-authority paging may enrich rows but never blanks a prior ready value. */
-function mergeAssetPortfolioPages(
-  previous: AssetPortfolioSnapshot,
-  next: AssetPortfolioSnapshot,
-): AssetPortfolioSnapshot {
-  const nextTokens = new Map(
-    next.tokens.map((token) => [
-      assetPortfolioTokenDefinition(token).assetId,
-      token,
-    ]),
-  );
-  const tokens = previous.tokens.map((previousToken) => {
-    const assetId = assetPortfolioTokenDefinition(previousToken).assetId;
-    const nextToken = nextTokens.get(assetId);
-    if (!nextToken || nextToken.balance.phase !== "ready") return previousToken;
-    return nextToken;
-  });
-  for (const nextToken of next.tokens) {
-    const assetId = assetPortfolioTokenDefinition(nextToken).assetId;
-    if (
-      !tokens.some(
-        (token) => assetPortfolioTokenDefinition(token).assetId === assetId,
-      )
-    ) {
-      tokens.push(nextToken);
-    }
-  }
-  return Object.freeze({
-    ...next,
-    nativeBalance:
-      next.nativeBalance.phase === "ready"
-        ? next.nativeBalance
-        : previous.nativeBalance,
-    tokens: Object.freeze(tokens),
-  });
 }

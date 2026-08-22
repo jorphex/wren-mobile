@@ -26,6 +26,7 @@ export class NativeAuthorityCoordinator {
   #transitionEpoch: number | undefined;
   #transitionBarrier: Promise<void> | undefined;
   #releaseTransition: (() => void) | undefined;
+  #lifecycleLock: Promise<void> | undefined;
   #tail: Promise<void> = Promise.resolve();
   #statusListeners = new Set<() => void>();
 
@@ -43,6 +44,9 @@ export class NativeAuthorityCoordinator {
   }
 
   async beginLockedTransition(): Promise<NativeAuthorityTransition> {
+    if (this.#lifecycleLock) {
+      throw new Error("Native authority is locking for app background");
+    }
     const epoch = this.invalidate();
     this.#transitionEpoch = epoch;
     this.#transitionBarrier = new Promise<void>((resolve) => {
@@ -74,11 +78,43 @@ export class NativeAuthorityCoordinator {
     }
   }
 
+  /**
+   * Default-denies lifecycle authority without breaking a native operation
+   * that intentionally owns Android UI while the app is backgrounded.
+   */
+  lockForLifecycle(): Promise<void> {
+    if (this.#lifecycleLock) return this.#lifecycleLock;
+    const transitionBarrier = this.#transitionBarrier;
+    let request: Promise<void>;
+    request = (async () => {
+      if (transitionBarrier) await transitionBarrier;
+      this.invalidate();
+      try {
+        await this.#enqueue(async () => this.native.lock());
+      } finally {
+        this.#notifyStatusChanged();
+      }
+    })().finally(() => {
+      if (this.#lifecycleLock === request) this.#lifecycleLock = undefined;
+    });
+    this.#lifecycleLock = request;
+    return request;
+  }
+
+  /** Waits until every lifecycle lock already requested by mounted owners has settled. */
+  async waitForLifecycleLock(): Promise<void> {
+    for (;;) {
+      const request = this.#lifecycleLock;
+      if (!request) return;
+      await request;
+    }
+  }
+
   async reconcileIfCurrent(
     readSnapshot: () => Promise<VaultReconciliationSnapshot>,
   ): Promise<CoordinatedReconcile> {
     const epoch = this.#epoch;
-    if (this.#transitionEpoch !== undefined)
+    if (this.#transitionEpoch !== undefined || this.#lifecycleLock)
       return Object.freeze({ outcome: "stale", epoch });
     return this.#enqueue(async () => {
       if (epoch !== this.#epoch)
@@ -109,7 +145,9 @@ export class NativeAuthorityCoordinator {
         const result = await this.reconcileIfCurrent(readSnapshot);
         if (result.outcome === "reconciled") return result.reconciliation;
         const transitionBarrier = this.#transitionBarrier;
+        const lifecycleLock = this.#lifecycleLock;
         if (transitionBarrier) await transitionBarrier;
+        else if (lifecycleLock) await lifecycleLock;
       }
     } finally {
       this.#notifyStatusChanged();
@@ -118,7 +156,11 @@ export class NativeAuthorityCoordinator {
 
   async statusIfCurrent(epoch: number): Promise<VaultStatus | undefined> {
     return this.#enqueue(async () => {
-      if (epoch !== this.#epoch || this.#transitionEpoch !== undefined)
+      if (
+        epoch !== this.#epoch ||
+        this.#transitionEpoch !== undefined ||
+        this.#lifecycleLock
+      )
         return undefined;
       try {
         const status = await this.native.getStatus();

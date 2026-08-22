@@ -64,6 +64,22 @@ function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
   return adapter as unknown as SQLiteDatabase;
 }
 
+function settlePersistedActivation(
+  database: DatabaseSync,
+  accountId: string,
+): void {
+  database
+    .prepare(
+      "UPDATE account_settings SET selected_account_id = ? WHERE singleton = 1",
+    )
+    .run(accountId);
+  database
+    .prepare(
+      "DELETE FROM pending_account_activation WHERE singleton = 1 AND account_id = ?",
+    )
+    .run(accountId);
+}
+
 describe("persisted secret accounts", () => {
   test("revalidates public vault metadata read from SQLite", () => {
     assert.deepEqual(
@@ -243,6 +259,7 @@ describe("persisted secret accounts", () => {
       derivationPath: "m/44'/60'/0'/0/0",
     });
     await admitSecretAccount(database, first);
+    settlePersistedActivation(sqlite, first.id);
     await admitSecretAccount(database, second);
 
     const active = await listManagedVaultAccounts(database, vaultId);
@@ -308,6 +325,7 @@ describe("persisted secret accounts", () => {
 
     await admitSecretAccount(database, first);
     await admitSecretAccount(database, first);
+    settlePersistedActivation(sqlite, first.id);
     await admitSecretAccount(database, second);
     assert.equal(
       sqlite.prepare("SELECT count(*) AS count FROM vaults").get()?.count,
@@ -423,6 +441,7 @@ describe("persisted secret accounts", () => {
       derivationPath: "m/44'/60'/0'/0/1",
     });
     await admitSecretAccount(database, first);
+    settlePersistedActivation(sqlite, first.id);
     await admitSecretAccount(database, second);
 
     await assert.rejects(() =>
@@ -478,6 +497,7 @@ describe("persisted secret accounts", () => {
       derivationPath: "m/44'/60'/0'/0/1",
     });
     await admitSecretAccount(database, first);
+    settlePersistedActivation(sqlite, first.id);
     await admitSecretAccount(database, second);
 
     await assert.rejects(() => finalizeVaultDeletion(database, vaultId));

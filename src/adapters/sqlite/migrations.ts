@@ -75,7 +75,9 @@ import {
 // v27 widens only the fixed-policy Earn workflow catalog to Ethereum, Base,
 // and Katana. Existing workflow/outbox/receipt relations are rebuilt and
 // copied as one transaction; no quote or signing authority is introduced.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 27;
+// v28 adds one public-only account id which records an admitted account whose
+// complete SQLite, native, and WalletConnect activation still needs to settle.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 28;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -313,6 +315,25 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     await validateAccountSettingsPersistence(transaction);
 
+    if (currentVersion < 28) {
+      const existingPendingActivation = await transaction.getFirstAsync<{
+        readonly name: string;
+      }>(
+        `SELECT name FROM (
+           SELECT name FROM sqlite_master
+           UNION ALL
+           SELECT name FROM sqlite_temp_master
+         )
+         WHERE name = 'pending_account_activation' COLLATE NOCASE
+         LIMIT 1`,
+      );
+      if (!existingPendingActivation) {
+        await transaction.execAsync(CREATE_PENDING_ACCOUNT_ACTIVATION_SCHEMA);
+      }
+    }
+
+    await validatePendingAccountActivationPersistence(transaction);
+
     if (currentVersion < 11) {
       await rejectPreexistingAccountProfiles(transaction);
       await transaction.execAsync(CREATE_ACCOUNT_PROFILE_SCHEMA);
@@ -503,6 +524,17 @@ const CREATE_ACCOUNT_SETTINGS_SCHEMA = `
     singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
     selected_account_id TEXT,
     FOREIGN KEY (selected_account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+  ) STRICT;
+`;
+
+const CREATE_PENDING_ACCOUNT_ACTIVATION_SCHEMA = `
+  CREATE TABLE pending_account_activation (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    account_id TEXT NOT NULL CHECK (
+      (length(account_id) = 48 AND substr(account_id, 1, 6) = 'watch:') OR
+      (length(account_id) = 81 AND substr(account_id, 1, 6) = 'local:')
+    ),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
   ) STRICT;
 `;
 
@@ -5254,5 +5286,112 @@ async function validateAccountSettingsPersistence(database: SQLiteDatabase) {
         !liveAccounts.some((account) => account.id === selectedId)))
   ) {
     throw new Error("Public selected-account state is missing or corrupt");
+  }
+}
+
+async function validatePendingAccountActivationPersistence(
+  database: SQLiteDatabase,
+) {
+  const temporary = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_temp_master
+     WHERE type IN ('table', 'view')
+       AND name = 'pending_account_activation' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (temporary) {
+    throw new Error(
+      "Pending account activation temporary state is not permitted",
+    );
+  }
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('pending_account_activation')`,
+  );
+  const expected = [
+    ["singleton", "INTEGER", 1, 1],
+    ["account_id", "TEXT", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expected.length ||
+    expected.some(([name, type, notnull, pk], position) => {
+      const column = columns[position];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    }) ||
+    (await tableSql(database, "pending_account_activation")) !==
+      normalizeOwnedTableSql(CREATE_PENDING_ACCOUNT_ACTIVATION_SCHEMA)
+  ) {
+    throw new Error("Pending account activation schema is missing or corrupt");
+  }
+  const foreignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('pending_account_activation')`,
+  );
+  if (
+    foreignKeys.length !== 1 ||
+    foreignKeys[0]?.table !== "accounts" ||
+    foreignKeys[0].from !== "account_id" ||
+    foreignKeys[0].to !== "id" ||
+    foreignKeys[0].on_delete !== "RESTRICT"
+  ) {
+    throw new Error("Pending account activation foreign key is corrupt");
+  }
+  const indexes = await database.getAllAsync<{ readonly name: string }>(
+    "SELECT name FROM pragma_index_list('pending_account_activation')",
+  );
+  if (indexes.length !== 0) {
+    throw new Error("Pending account activation indexes are not permitted");
+  }
+  const trigger = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger'
+       UNION ALL
+       SELECT name, tbl_name FROM sqlite_temp_master WHERE type = 'trigger'
+     )
+     WHERE tbl_name = 'pending_account_activation' COLLATE NOCASE
+     LIMIT 1`,
+  );
+  if (trigger) {
+    throw new Error("Pending account activation triggers are not permitted");
+  }
+  const rows = await database.getAllAsync<{
+    readonly singleton: unknown;
+    readonly account_id: unknown;
+  }>("SELECT singleton, account_id FROM pending_account_activation LIMIT 2");
+  if (
+    rows.length > 1 ||
+    rows.some(
+      (row) =>
+        row.singleton !== 1 ||
+        typeof row.account_id !== "string" ||
+        (!/^watch:0x[0-9a-f]{40}$/u.test(row.account_id) &&
+          !/^local:[0-9a-f]{32}:0x[0-9a-f]{40}$/u.test(row.account_id)),
+    )
+  ) {
+    throw new Error("Pending account activation row is corrupt");
+  }
+  const orphan = await database.getFirstAsync<{ readonly account_id: string }>(
+    `SELECT pending.account_id
+     FROM pending_account_activation AS pending
+     LEFT JOIN accounts ON accounts.id = pending.account_id
+     WHERE accounts.id IS NULL
+     LIMIT 1`,
+  );
+  if (orphan) {
+    throw new Error("Pending account activation is not admitted");
   }
 }

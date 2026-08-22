@@ -6,18 +6,21 @@ import type {
   VaultReconciliationResult,
 } from "../ports/vault";
 import {
-  admitNativeCreatedAccountAndRefresh,
   readPersistedVaultReconciliationSnapshot,
+  runNativeAuthoritySnapshotOperation,
+  runNativeSecretAccountMutation,
   type SecretAccountAdmissionResult,
   verifyNativeSeedBackupAndRefresh,
 } from "./nativeSecretAccountAdmission";
-import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
 import {
-  withAccountMutationGate,
-  type AccountMutationLease,
-} from "./accountMutationGate";
+  NativeAuthorityCoordinator,
+  type NativeAuthorityTransition,
+} from "./nativeAuthorityCoordinator";
+import { withAccountMutationGate } from "./accountMutationGate";
 
 export type { SecretAccountAdmissionResult } from "./nativeSecretAccountAdmission";
+export { NativeSecretAccountSettlementPendingError } from "./nativeSecretAccountAdmission";
+export { PendingAccountActivationRequiredError } from "./pendingAccountActivationError";
 export {
   classifyNativeSecretFlowFailure,
   type NativeSecretFlowFailure,
@@ -46,64 +49,32 @@ export async function createSeedAccount(
   database: SQLiteDatabase,
   wordCount: 12 | 24,
 ): Promise<SecretAccountAdmissionResult> {
-  return mutateNativeSecretAccount(
-    database,
-    "create-or-import",
-    async (lease) =>
-      admitNativeCreatedAccountAndRefresh(
-        database,
-        await nativeVault.createSeed(wordCount),
-        nativeAuthorityCoordinator,
-        lease,
-      ),
+  return mutateNativeSecretAccount(database, "create-or-import", (transition) =>
+    transition.mutate(() => nativeVault.createSeed(wordCount)),
   );
 }
 
 export async function createPrivateKeyAccount(
   database: SQLiteDatabase,
 ): Promise<SecretAccountAdmissionResult> {
-  return mutateNativeSecretAccount(
-    database,
-    "create-or-import",
-    async (lease) =>
-      admitNativeCreatedAccountAndRefresh(
-        database,
-        await nativeVault.createPrivateKey(),
-        nativeAuthorityCoordinator,
-        lease,
-      ),
+  return mutateNativeSecretAccount(database, "create-or-import", (transition) =>
+    transition.mutate(() => nativeVault.createPrivateKey()),
   );
 }
 
 export async function importMnemonicAccount(
   database: SQLiteDatabase,
 ): Promise<SecretAccountAdmissionResult> {
-  return mutateNativeSecretAccount(
-    database,
-    "create-or-import",
-    async (lease) =>
-      admitNativeCreatedAccountAndRefresh(
-        database,
-        await nativeVault.importMnemonic(),
-        nativeAuthorityCoordinator,
-        lease,
-      ),
+  return mutateNativeSecretAccount(database, "create-or-import", (transition) =>
+    transition.mutate(() => nativeVault.importMnemonic()),
   );
 }
 
 export async function importPrivateKeyAccount(
   database: SQLiteDatabase,
 ): Promise<SecretAccountAdmissionResult> {
-  return mutateNativeSecretAccount(
-    database,
-    "create-or-import",
-    async (lease) =>
-      admitNativeCreatedAccountAndRefresh(
-        database,
-        await nativeVault.importPrivateKey(),
-        nativeAuthorityCoordinator,
-        lease,
-      ),
+  return mutateNativeSecretAccount(database, "create-or-import", (transition) =>
+    transition.mutate(() => nativeVault.importPrivateKey()),
   );
 }
 
@@ -118,17 +89,12 @@ export async function importKeystoreAccount(
   return mutateNativeSecretAccount(
     database,
     "create-or-import",
-    async (lease) => {
-      const status = await nativeVault.getStatus();
+    async (transition) => {
+      const status = await transition.mutate(() => nativeVault.getStatus());
       if (status.canImportKeystore !== true) {
         throw new Error("Native keystore import is unavailable");
       }
-      return admitNativeCreatedAccountAndRefresh(
-        database,
-        await nativeVault.importKeystore(),
-        nativeAuthorityCoordinator,
-        lease,
-      );
+      return transition.mutate(() => nativeVault.importKeystore());
     },
   );
 }
@@ -137,20 +103,28 @@ export async function revealRecoveryPhrase(
   database: SQLiteDatabase,
   vaultId: string,
 ): Promise<NativeSecretFlowResult> {
-  await nativeAuthorityCoordinator.reconcileCurrent(() =>
-    readPersistedVaultReconciliationSnapshot(database),
+  return withAccountMutationGate(() =>
+    runNativeAuthoritySnapshotOperation(
+      database,
+      nativeAuthorityCoordinator,
+      (transition) =>
+        transition.mutate(() => nativeVault.revealMnemonic(vaultId)),
+    ),
   );
-  return nativeVault.revealMnemonic(vaultId);
 }
 
 export async function revealPrivateKey(
   database: SQLiteDatabase,
   vaultId: string,
 ): Promise<NativeSecretFlowResult> {
-  await nativeAuthorityCoordinator.reconcileCurrent(() =>
-    readPersistedVaultReconciliationSnapshot(database),
+  return withAccountMutationGate(() =>
+    runNativeAuthoritySnapshotOperation(
+      database,
+      nativeAuthorityCoordinator,
+      (transition) =>
+        transition.mutate(() => nativeVault.revealPrivateKey(vaultId)),
+    ),
   );
-  return nativeVault.revealPrivateKey(vaultId);
 }
 
 export async function recoverInterruptedSecretAccount(
@@ -160,21 +134,8 @@ export async function recoverInterruptedSecretAccount(
   return mutateNativeSecretAccount(
     database,
     "recover-interrupted",
-    async (lease) => {
-      const admission = await admitNativeCreatedAccountAndRefresh(
-        database,
-        await nativeVault.recoverInterrupted(vaultId),
-        nativeAuthorityCoordinator,
-        lease,
-      );
-      // Cancellation normally preserves the candidate. The same public outcome also follows an
-      // explicitly authenticated discard of an irrecoverable artifact, so always republish the
-      // authoritative inventory before releasing the recovery-only gate.
-      if (admission.outcome === "cancelled") {
-        await reconcileNativeAuthority(database);
-      }
-      return admission;
-    },
+    (transition) =>
+      transition.mutate(() => nativeVault.recoverInterrupted(vaultId)),
   );
 }
 
@@ -183,29 +144,46 @@ export async function verifySeedBackup(
   vaultId: string,
 ) {
   return withAccountMutationGate(async (lease) => {
-    await reconcileNativeAuthority(database);
-    return verifyNativeSeedBackupAndRefresh(
+    return runNativeAuthoritySnapshotOperation(
       database,
-      vaultId,
-      nativeVault.verifySeedBackup,
       nativeAuthorityCoordinator,
-      lease,
+      (transition) =>
+        verifyNativeSeedBackupAndRefresh(
+          database,
+          vaultId,
+          (candidateVaultId) =>
+            transition.mutate(() =>
+              nativeVault.verifySeedBackup(candidateVaultId),
+            ),
+          transition,
+          lease,
+        ),
     );
   });
 }
 
-async function mutateNativeSecretAccount(
+/**
+ * Owns the complete native authority boundary for a secret-account mutation.
+ *
+ * The native surface may be suspended while Android authentication or a document picker is
+ * visible. A lifecycle reconciliation must not republish the old SQLite snapshot during that
+ * interval, otherwise it can replace the native candidate before its public admission settles.
+ */
+export async function mutateNativeSecretAccount(
   database: SQLiteDatabase,
   operation: "create-or-import" | "recover-interrupted",
-  admit: (lease: AccountMutationLease) => Promise<SecretAccountAdmissionResult>,
+  flow: (
+    transition: NativeAuthorityTransition,
+  ) => Promise<NativeSecretFlowResult>,
+  coordinator: NativeAuthorityCoordinator = nativeAuthorityCoordinator,
 ): Promise<SecretAccountAdmissionResult> {
-  return withAccountMutationGate(async (lease) => {
-    const reconciliation = await reconcileNativeAuthority(database);
-    if (operation === "create-or-import") {
-      requireNoRecoverableNativeVault(reconciliation);
-    }
-    return admit(lease);
-  });
+  return runNativeSecretAccountMutation(
+    database,
+    operation,
+    flow,
+    coordinator,
+    (reconciliation) => requireNoRecoverableNativeVault(reconciliation),
+  );
 }
 
 /** Kept separate so every create/import entry point shares one fail-closed boundary. */
@@ -225,4 +203,11 @@ function reconcileNativeAuthority(
   return nativeAuthorityCoordinator.reconcileCurrent(() =>
     readPersistedVaultReconciliationSnapshot(database),
   );
+}
+
+/** Retries only public-to-native authority settlement; it never starts a secret flow. */
+export function refreshNativeSecretAccountAuthority(
+  database: SQLiteDatabase,
+): Promise<VaultReconciliationResult> {
+  return reconcileNativeAuthority(database);
 }

@@ -82,7 +82,17 @@ export interface AssetPortfolioSnapshot {
   readonly chain: EvmChainConfig;
   readonly nativeBalance: AssetBalanceState<AnchoredNativeBalanceSnapshot>;
   readonly tokens: readonly AssetPortfolioToken[];
+  /** Successful observations in this bounded page, including exact zero balances. */
+  readonly balanceCoverage: AssetPortfolioBalanceCoverage;
   readonly refreshedAtMs: number;
+}
+
+export interface AssetPortfolioBalanceCoverage {
+  readonly native: boolean;
+  /** Token observations scheduled by this page, whether they succeeded or failed. */
+  readonly scheduledAssetIds: readonly string[];
+  /** Successful token observations, including exact zero. */
+  readonly assetIds: readonly string[];
 }
 
 export type AssetPortfolioErrorCode =
@@ -429,13 +439,23 @@ async function readTokenBalances(
   signal: AbortSignal | undefined,
   nowMs: () => number,
   requestedAssetIds: readonly string[] | undefined,
-): Promise<readonly AssetPortfolioToken[]> {
+): Promise<
+  Readonly<{
+    tokens: readonly AssetPortfolioToken[];
+    coveredAssetIds: readonly string[];
+    scheduledAssetIds: readonly string[];
+  }>
+> {
   if (!authority.account) {
-    return Object.freeze(
-      authority.records.map((record) =>
-        Object.freeze({ record, balance: unavailable }),
+    return Object.freeze({
+      tokens: Object.freeze(
+        authority.records.map((record) =>
+          Object.freeze({ record, balance: unavailable }),
+        ),
       ),
-    );
+      coveredAssetIds: Object.freeze([]),
+      scheduledAssetIds: Object.freeze([]),
+    });
   }
   const account = authority.account;
   const results: AssetPortfolioToken[] = authority.records.map((record) =>
@@ -453,6 +473,7 @@ async function readTokenBalances(
     ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN,
   );
   const selectedIds = new Set(selectedAssetIds);
+  const coveredIds = new Set<string>();
   const customIndexes = authority.records.flatMap((record, index) =>
     selectedIds.has(record.observation.definition.assetId) ? [index] : [],
   );
@@ -487,6 +508,7 @@ async function readTokenBalances(
           { signal: deadline.signal, nowMs },
         );
         balance = Object.freeze({ phase: "ready", snapshot });
+        coveredIds.add(record.observation.definition.assetId);
       } catch {
         assertNotCancelled(signal);
       }
@@ -519,6 +541,7 @@ async function readTokenBalances(
         catalogTokens = Object.freeze(
           catalog.flatMap((catalog, index) => {
             const snapshot = snapshots[index];
+            if (snapshot) coveredIds.add(catalog.definition.assetId);
             return snapshot && snapshot.baseUnits > 0n
               ? [
                   Object.freeze({
@@ -533,7 +556,13 @@ async function readTokenBalances(
         assertNotCancelled(signal);
       }
     }
-    return Object.freeze([...results, ...catalogTokens]);
+    return Object.freeze({
+      tokens: Object.freeze([...results, ...catalogTokens]),
+      coveredAssetIds: Object.freeze(
+        selectedAssetIds.filter((assetId) => coveredIds.has(assetId)),
+      ),
+      scheduledAssetIds: selectedAssetIds,
+    });
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onCallerAbort);
@@ -579,7 +608,7 @@ export async function readAssetPortfolio(
       assertNotCancelled(options.signal);
     }
   }
-  const tokens = await readTokenBalances(
+  const tokenResult = await readTokenBalances(
     initial,
     options.signal,
     nowMs,
@@ -598,8 +627,13 @@ export async function readAssetPortfolio(
     account: initial.account,
     chain: initial.chain,
     nativeBalance,
+    balanceCoverage: Object.freeze({
+      native: nativeBalance.phase === "ready",
+      scheduledAssetIds: tokenResult.scheduledAssetIds,
+      assetIds: tokenResult.coveredAssetIds,
+    }),
     tokens: Object.freeze(
-      tokens.filter(
+      tokenResult.tokens.filter(
         (token) =>
           token.record !== undefined ||
           (token.balance.phase === "ready" &&

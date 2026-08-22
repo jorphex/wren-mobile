@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import type { SQLiteDatabase } from "expo-sqlite";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import type { AccountRegistrySnapshot } from "../adapters/sqlite/accountRegistry";
@@ -69,26 +69,36 @@ export function useAccountRegistry(database: SQLiteDatabase, active = true) {
     }
   }, [active, database]);
 
+  useEffect(() => {
+    const accountUnsubscribe = subscribeToAccountRegistry(() => {
+      cancel(true);
+      void load();
+    });
+    const appState = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") void load();
+      else cancel(false);
+    });
+    return () => {
+      accountUnsubscribe();
+      appState.remove();
+      cancel(false);
+    };
+  }, [cancel, load]);
+
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
-      const accountUnsubscribe = subscribeToAccountRegistry(() => {
-        cancel(true);
-        void load();
-      });
-      const appState = AppState.addEventListener("change", (nextState) => {
-        if (nextState === "active") void load();
-        else cancel(false);
-      });
       void load();
       return () => {
         focused.current = false;
-        accountUnsubscribe();
-        appState.remove();
         cancel(false);
       };
     }, [cancel, load]),
   );
 
-  return state;
+  const refresh = useCallback(() => {
+    if (active) void load();
+  }, [active, load]);
+
+  return { ...state, refresh };
 }

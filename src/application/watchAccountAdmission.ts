@@ -8,6 +8,7 @@ import {
   type AccountMutationLease,
 } from "./accountMutationGate";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
+import { requireNoPendingAccountActivation } from "./pendingAccountActivation";
 
 export type WatchAdmissionRecoveryGuard = (
   database: SQLiteDatabase,
@@ -41,6 +42,7 @@ export async function admitWatchOnlyAccount(
   recoveryGuard: WatchAdmissionRecoveryGuard = requireNoRecoverableNativeVault,
 ): Promise<void> {
   await withAccountMutationGate(async () => {
+    await requireNoPendingAccountActivation(database);
     await recoveryGuard(database);
     await saveWatchOnlyAccount(database, account, label);
     notifyAccountRegistryChanged();

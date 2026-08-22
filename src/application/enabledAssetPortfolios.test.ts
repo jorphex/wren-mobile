@@ -215,8 +215,10 @@ describe("enabled asset portfolios", () => {
       snapshot.chains.every(
         (chain) =>
           chain.nativeBalance.phase === "ready" &&
+          chain.balanceCoverage.native &&
           chain.tokens.length === 2 &&
-          chain.tokens.every(({ balance }) => balance.phase === "ready"),
+          chain.tokens.every(({ balance }) => balance.phase === "ready") &&
+          chain.balanceCoverage.assetIds.length > chain.tokens.length,
       ),
       true,
     );
@@ -333,6 +335,11 @@ describe("enabled asset portfolios", () => {
         .length,
       1,
     );
+    assert.equal(
+      snapshot.chains.find(({ chain }) => chain.id === ethereum.id)
+        ?.balanceCoverage.assetIds.length,
+      32,
+    );
     sqlite.close();
   });
 
@@ -389,9 +396,19 @@ describe("enabled asset portfolios", () => {
       "unavailable",
     );
     assert.equal(
+      partial.chains.find(({ chain }) => chain.id === base.id)?.balanceCoverage
+        .native,
+      false,
+    );
+    assert.equal(
       partial.chains.find(({ chain }) => chain.id === ethereum.id)
         ?.nativeBalance.phase,
       "ready",
+    );
+    assert.equal(
+      partial.chains.find(({ chain }) => chain.id === ethereum.id)
+        ?.balanceCoverage.native,
+      true,
     );
     first.sqlite.close();
 

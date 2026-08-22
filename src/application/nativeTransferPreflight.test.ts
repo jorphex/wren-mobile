@@ -10,6 +10,7 @@ import {
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { clearPendingAccountActivation } from "../adapters/sqlite/pendingAccountActivation";
 import { createSecretAccount } from "../domain/account";
 import { createContact } from "../domain/contact";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
@@ -166,6 +167,7 @@ async function fixture() {
     updatedAt: 1,
   });
   await admitSecretAccount(database as never, signer);
+  await clearPendingAccountActivation(database as never, signer.id);
   await insertContact(database as never, contact);
   return { sqlite, database, signer, contact };
 }

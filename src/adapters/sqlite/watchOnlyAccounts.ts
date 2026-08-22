@@ -10,6 +10,10 @@ import {
   selectFirstAccountIfUnsetInTransaction,
 } from "./accountRegistry";
 import { saveAccountLabelInTransaction } from "./accountProfiles";
+import {
+  cancelPendingAccountActivationInTransaction,
+  persistPendingAccountActivationInTransaction,
+} from "./pendingAccountActivation";
 
 interface AccountRow {
   readonly id: string;
@@ -58,6 +62,7 @@ export async function saveWatchOnlyAccount(
     if (label !== undefined) {
       await saveAccountLabelInTransaction(transaction, account.id, label);
     }
+    await persistPendingAccountActivationInTransaction(transaction, account.id);
   });
 }
 
@@ -93,6 +98,9 @@ export async function removeWatchOnlyAccount(
     if (persisted.type !== "watch" || persisted.address !== account.address) {
       throw new Error("Watch-only account removal scope mismatch");
     }
+    await cancelPendingAccountActivationInTransaction(transaction, [
+      account.id,
+    ]);
     await reselectBeforeRemovalInTransaction(transaction, {
       excludeAccountIds: [account.id],
     });

@@ -178,6 +178,70 @@ describe("native authority coordinator", () => {
     assert.deepEqual(reconciled, []);
   });
 
+  test("lifecycle lock waits for a suspended native transition to settle", async () => {
+    const mutation = deferred<void>();
+    let locks = 0;
+    const reconciled: VaultReconciliationSnapshot[] = [];
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {
+        locks += 1;
+      },
+      async reconcile(value) {
+        reconciled.push(value);
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+    const transition = await coordinator.beginLockedTransition();
+    const pendingMutation = transition.mutate(async () => mutation.promise);
+    await Promise.resolve();
+
+    const backgroundLock = coordinator.lockForLifecycle();
+    await assert.rejects(() => coordinator.beginLockedTransition());
+    assert.equal(locks, 1);
+
+    mutation.resolve();
+    await pendingMutation;
+    await transition.reconcileCommitted(async () => snapshot(true));
+    await transition.finish();
+    await backgroundLock;
+
+    assert.equal(locks, 2);
+    assert.deepEqual(reconciled, [snapshot(true)]);
+    assert.equal(
+      (await coordinator.reconcileIfCurrent(async () => snapshot(false)))
+        .outcome,
+      "reconciled",
+    );
+  });
+
+  test("lifecycle lock is immediate and blocks transitions without an owner", async () => {
+    const locked = deferred<void>();
+    let locks = 0;
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {
+        locks += 1;
+        await locked.promise;
+      },
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+
+    const backgroundLock = coordinator.lockForLifecycle();
+    await Promise.resolve();
+    assert.equal(locks, 1);
+    await assert.rejects(() => coordinator.beginLockedTransition());
+    locked.resolve();
+    await backgroundLock;
+    assert.equal(locks, 1);
+  });
+
   test("waits without spinning when admission reconciliation meets a transition", async () => {
     let reads = 0;
     let settled = false;

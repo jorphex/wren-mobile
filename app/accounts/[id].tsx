@@ -22,9 +22,15 @@ import {
   View,
 } from "react-native";
 
-import { readAccountRegistry } from "../../src/application/accountRegistry";
+import {
+  AccountSelectionSettlementPendingError,
+  readAccountRegistry,
+  selectCurrentAccount,
+} from "../../src/application/accountRegistry";
 import { notifyAccountProfilesChanged } from "../../src/application/accountProfileEvents";
 import { canDeriveSeedAccounts } from "../../src/application/nativeSeedAccountDerivation";
+import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
+import { PendingAccountActivationRequiredError } from "../../src/application/pendingAccountActivation";
 import {
   removeSeedChild,
   type AccountRemovalDependencies,
@@ -58,6 +64,7 @@ import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import type { Account } from "../../src/domain/account";
 import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
 import {
@@ -71,6 +78,7 @@ import {
 interface DetailState {
   readonly account: Account;
   readonly label: string | undefined;
+  readonly selected: boolean;
   readonly vaultAccountCount: number | undefined;
 }
 
@@ -87,6 +95,7 @@ export default function AccountDetailScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
+  const { controller: walletConnect } = useWalletConnectContext();
   const delegationCopyAction = useSingleAction();
   const navigateOnce = useSingleNavigation();
   const dependencies = useMemo<AccountRemovalDependencies>(
@@ -100,6 +109,9 @@ export default function AccountDetailScreen() {
   const [detail, setDetail] = useState<DetailState>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selectionSettlementPending, setSelectionSettlementPending] =
+    useState(false);
   const [labelDraft, setLabelDraft] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [savingLabel, setSavingLabel] = useState(false);
@@ -151,7 +163,12 @@ export default function AccountDetailScreen() {
         vaultAccountCount = vault.accounts.length;
       }
       if (mounted.current && requestGeneration === generation.current) {
-        setDetail({ account, label: profile?.label, vaultAccountCount });
+        setDetail({
+          account,
+          label: profile?.label,
+          selected: registry.selected?.id === account.id,
+          vaultAccountCount,
+        });
         setLabelDraft(profile?.label ?? "");
         setRenaming(false);
       }
@@ -258,6 +275,57 @@ export default function AccountDetailScreen() {
       if (mounted.current) setError("Enter a valid account label.");
     } finally {
       if (mounted.current) setSavingLabel(false);
+    }
+  };
+
+  const selectAccount = async () => {
+    if (!detail || (detail.selected && !selectionSettlementPending) || busy)
+      return;
+    setBusy(true);
+    setSelecting(true);
+    setError(undefined);
+    try {
+      const registry = await selectCurrentAccount(
+        database,
+        nativeAuthorityCoordinator,
+        walletConnect.withdrawAllSessionsForCurrentAccount,
+        walletConnect.restoreCurrentAccount,
+        detail.account.id,
+      );
+      if (registry.selected?.id !== detail.account.id) {
+        throw new Error("Account did not remain selected");
+      }
+      if (!mounted.current) return;
+      setDetail({ ...detail, selected: true });
+      setSelectionSettlementPending(false);
+      AccessibilityInfo.announceForAccessibility(
+        `${detail.label || defaultAccountLabel(detail.account)} selected`,
+      );
+    } catch (cause) {
+      if (mounted.current) {
+        if (cause instanceof AccountSelectionSettlementPendingError) {
+          setDetail({ ...detail, selected: true });
+          setSelectionSettlementPending(true);
+          setError(
+            "The account changed, but secure access still needs to finish.",
+          );
+        } else if (cause instanceof PendingAccountActivationRequiredError) {
+          setError(
+            "Finish selecting the saved account before using another account.",
+          );
+        } else {
+          setError(
+            selectionSettlementPending
+              ? "Secure access still could not finish. Try again."
+              : "This account could not be selected. Try again.",
+          );
+        }
+      }
+    } finally {
+      if (mounted.current) {
+        setSelecting(false);
+        setBusy(false);
+      }
     }
   };
 
@@ -431,6 +499,40 @@ export default function AccountDetailScreen() {
               </View>
             ) : null}
           </View>
+          {!detail.selected || selectionSettlementPending ? (
+            <View style={styles.section}>
+              <WrenNotice
+                message={
+                  selectionSettlementPending
+                    ? "The account is selected. Finish secure access before using it."
+                    : walletConnect.state.sessions > 0
+                      ? "Using this account disconnects connected apps."
+                      : "Use this account for Wallet, Assets, Send, and Receive."
+                }
+                tone="info"
+                title={
+                  selectionSettlementPending
+                    ? "Secure access needs finishing"
+                    : "Not selected"
+                }
+              />
+              <WrenButton
+                busy={selecting}
+                busyLabel={
+                  selectionSettlementPending
+                    ? "Finishing secure access…"
+                    : "Selecting account…"
+                }
+                disabled={busy && !selecting}
+                label={
+                  selectionSettlementPending
+                    ? "Finish secure access"
+                    : "Use this account"
+                }
+                onPress={() => void selectAccount()}
+              />
+            </View>
+          ) : null}
           {detail.account.type !== "watch" && detail.account.derivationPath ? (
             <WrenLedgerSection title="Account details">
               <WrenFactRow

@@ -12,6 +12,12 @@ test("account presentation survives blur and background but authority changes wi
     source,
     /subscribeToAccountRegistry\(\(\) => \{\s*cancel\(true\)/u,
   );
+  assert.ok(
+    source.indexOf("useEffect(() => {") < source.indexOf("useFocusEffect("),
+    "registry notifications must remain subscribed while the route is blurred",
+  );
   assert.match(source, /else cancel\(false\)/u);
   assert.match(source, /appState\.remove\(\);\s*cancel\(false\)/u);
+  assert.match(source, /const refresh = useCallback\(\(\) => \{/u);
+  assert.match(source, /return \{ \.\.\.state, refresh \}/u);
 });

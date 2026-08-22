@@ -20,6 +20,7 @@ import {
   CustomErc20MetadataError,
   observeCustomErc20Metadata,
 } from "./customErc20Metadata";
+import { notifyAssetPortfolioRegistryChanged } from "./assetPortfolioRegistryEvents";
 
 export const CUSTOM_ERC20_ADMISSION_TTL_MS = 5 * 60 * 1_000;
 export const MAX_PENDING_CUSTOM_ERC20_ADMISSIONS = 16;
@@ -444,11 +445,13 @@ export function createCustomErc20AdmissionService(
     }
     if (acceptedAtMs >= taken.expiresAtMs) fail("review-expired");
     try {
-      return await insertAcceptedCustomErc20Definition(
+      const accepted = await insertAcceptedCustomErc20Definition(
         database,
         taken.observation,
         acceptedAtMs,
       );
+      notifyAssetPortfolioRegistryChanged();
+      return accepted;
     } catch {
       return fail("admission-failed");
     }

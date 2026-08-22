@@ -1,6 +1,6 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import {
@@ -9,6 +9,7 @@ import {
   importKeystoreAccount,
   importMnemonicAccount,
   importPrivateKeyAccount,
+  NativeSecretAccountSettlementPendingError,
   recoverInterruptedSecretAccount,
 } from "../../src/application/nativeSecretAccounts";
 import { completeOnboardingAfterVaultReconciliation } from "../../src/application/onboardingVaultGuard";
@@ -35,10 +36,12 @@ type NativeAccountFlow =
 
 export default function OnboardingStartScreen() {
   const database = useSQLiteContext();
+  const navigation = useNavigation();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const vault = useVaultLifecycle(database);
   const pending = useRef(false);
+  const allowNavigation = useRef(false);
   const [onboardingSettlement] = useState(
     () =>
       new OnboardingSettlement(() =>
@@ -61,6 +64,16 @@ export default function OnboardingStartScreen() {
     existingAdmission === "present" || onboardingSettlement.pendingCompletion;
   const recoverableVaultId =
     vault.phase === "ready" ? vault.recoverableVaultIds[0] : undefined;
+
+  useEffect(
+    () =>
+      navigation.addListener("beforeRemove", (event) => {
+        if ((pending.current || busy) && !allowNavigation.current) {
+          event.preventDefault();
+        }
+      }),
+    [busy, navigation],
+  );
 
   const checkExistingAdmission = useCallback(() => {
     registryGeneration.current += 1;
@@ -100,6 +113,7 @@ export default function OnboardingStartScreen() {
     setNotice(undefined);
     try {
       await completeOnboardingAfterVaultReconciliation(database);
+      allowNavigation.current = true;
     } catch {
       setError("Could not finish setup. Try again.");
     } finally {
@@ -129,11 +143,18 @@ export default function OnboardingStartScreen() {
                   : await importKeystoreAccount(database);
         return result.outcome === "admitted";
       });
+      if (outcome === "completed") allowNavigation.current = true;
       if (outcome === "pending-completion") {
         setNotice("Account is ready. Finish setup to continue.");
       }
     } catch (cause) {
-      setError(nativeSecretFlowFailureMessage(cause));
+      if (cause instanceof NativeSecretAccountSettlementPendingError) {
+        onboardingSettlement.resumePendingAdmission();
+        setExistingAdmission("present");
+        setNotice("Account saved. Finish setup to continue.");
+      } else {
+        setError(nativeSecretFlowFailureMessage(cause));
+      }
     } finally {
       pending.current = false;
       setBusy(false);
@@ -148,9 +169,9 @@ export default function OnboardingStartScreen() {
     setError(undefined);
     setNotice(undefined);
     try {
-      if (
-        (await onboardingSettlement.retryCompletion()) === "pending-completion"
-      ) {
+      const outcome = await onboardingSettlement.retryCompletion();
+      if (outcome === "completed") allowNavigation.current = true;
+      if (outcome === "pending-completion") {
         setNotice("Account is ready. Finish setup to continue.");
       }
     } finally {
@@ -175,11 +196,18 @@ export default function OnboardingStartScreen() {
           return result.outcome === "admitted";
         },
       );
+      if (outcome === "completed") allowNavigation.current = true;
       if (outcome === "pending-completion") {
         setNotice("Account is ready. Finish setup to continue.");
       }
     } catch (cause) {
-      setError(nativeSecretFlowFailureMessage(cause));
+      if (cause instanceof NativeSecretAccountSettlementPendingError) {
+        onboardingSettlement.resumePendingAdmission();
+        setExistingAdmission("present");
+        setNotice("Account saved. Finish setup to continue.");
+      } else {
+        setError(nativeSecretFlowFailureMessage(cause));
+      }
     } finally {
       pending.current = false;
       setBusy(false);
@@ -216,7 +244,7 @@ export default function OnboardingStartScreen() {
       {recoverableVaultId ? (
         <View style={styles.retry}>
           <WrenNotice
-            message="A wallet was saved securely, but setup stopped. Continue its protected setup to avoid creating another wallet."
+            message="A wallet was saved securely, but setup stopped. Continue its secure setup to avoid creating another wallet."
             tone="warning"
             title="Finish wallet setup"
           />

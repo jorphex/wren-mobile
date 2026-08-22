@@ -26,6 +26,7 @@ import {
   readAnchoredNativeBalance,
   type AnchoredNativeBalanceSnapshot,
   type AssetBalanceState,
+  type AssetPortfolioBalanceCoverage,
   type AssetPortfolioReadOptions,
   type AssetPortfolioToken,
 } from "./assetPortfolio";
@@ -48,6 +49,7 @@ export interface EnabledChainAssetPortfolio {
   readonly chain: EvmChainConfig;
   readonly nativeBalance: AssetBalanceState<AnchoredNativeBalanceSnapshot>;
   readonly tokens: readonly AssetPortfolioToken[];
+  readonly balanceCoverage: AssetPortfolioBalanceCoverage;
 }
 
 export interface EnabledAssetPortfoliosSnapshot {
@@ -123,6 +125,9 @@ interface MutableChainResult {
   readonly chain: EvmChainConfig;
   nativeBalance: AssetBalanceState<AnchoredNativeBalanceSnapshot>;
   readonly tokens: AssetPortfolioToken[];
+  nativeCovered: boolean;
+  readonly scheduledAssetIds: Set<string>;
+  readonly coveredAssetIds: Set<string>;
 }
 
 function fail(code: EnabledAssetPortfoliosErrorCode): never {
@@ -261,6 +266,9 @@ function initializeResults(authority: Authority): MutableChainResult[] {
     chain,
     nativeBalance: unavailable,
     tokens: [...(authority.tokensByChain.get(chain.id) ?? [])],
+    nativeCovered: false,
+    scheduledAssetIds: new Set<string>(),
+    coveredAssetIds: new Set<string>(),
   }));
 }
 
@@ -285,6 +293,9 @@ function createJobs(
       [...assetIdToIndex.keys()],
       ENABLED_ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN,
     );
+    for (const assetId of selectedAssetIds) {
+      result.scheduledAssetIds.add(assetId);
+    }
     return selectedAssetIds.flatMap((assetId) => {
       const tokenIndex = assetIdToIndex.get(assetId);
       return tokenIndex === undefined ? [] : [tokenIndex];
@@ -421,6 +432,7 @@ export function createEnabledAssetPortfoliosReader(
                 phase: "ready",
                 snapshot,
               });
+              result.nativeCovered = true;
             } else if (job.kind === "custom") {
               const token = result.tokens[job.tokenIndex];
               if (!token?.record) continue;
@@ -439,6 +451,7 @@ export function createEnabledAssetPortfoliosReader(
                 record: token.record,
                 balance,
               });
+              result.coveredAssetIds.add(definition.assetId);
             } else {
               const catalog = job.tokenIndexes.flatMap((tokenIndex) => {
                 const token = result.tokens[tokenIndex];
@@ -456,6 +469,7 @@ export function createEnabledAssetPortfoliosReader(
                 const entry = catalog[index];
                 const snapshot = snapshots[index];
                 if (!entry || !snapshot) continue;
+                result.coveredAssetIds.add(entry.definition.assetId);
                 result.tokens[tokenIndex] = Object.freeze({
                   catalog: entry,
                   balance: Object.freeze({ phase: "ready" as const, snapshot }),
@@ -510,6 +524,13 @@ export function createEnabledAssetPortfoliosReader(
           Object.freeze({
             chain: result.chain,
             nativeBalance: result.nativeBalance,
+            balanceCoverage: Object.freeze({
+              native: result.nativeCovered,
+              scheduledAssetIds: Object.freeze(
+                [...result.scheduledAssetIds].sort(),
+              ),
+              assetIds: Object.freeze([...result.coveredAssetIds].sort()),
+            }),
             tokens: Object.freeze(
               result.tokens.filter(
                 (token) =>

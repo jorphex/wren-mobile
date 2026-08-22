@@ -7,7 +7,7 @@ test("privacy cover locks native authority before its OS-authentication release 
     new URL("./AppPrivacyCover.tsx", import.meta.url),
     "utf8",
   );
-  const lock = source.indexOf("nativeAuthorityCoordinator.lockAndInvalidate()");
+  const lock = source.indexOf("nativeAuthorityCoordinator.lockForLifecycle()");
   const authenticate = source.indexOf("LocalAuthentication.authenticateAsync");
   const clear = source.indexOf("setCovered(false)", authenticate);
   assert.ok(lock >= 0);

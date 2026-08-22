@@ -4,6 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
+import { subscribeToAssetPortfolioRegistry } from "./assetPortfolioRegistryEvents";
+import {
+  type EnabledAssetPortfoliosPresentationState,
+  useAssetPortfolioPresentationSnapshot,
+  useAssetPortfolioPresentationStore,
+} from "./assetPortfolioPresentation";
 import { subscribeToChainRegistry } from "./chainRegistry";
 import { subscribeToAccountRegistry } from "./accountRegistry";
 import {
@@ -15,41 +21,22 @@ import {
   readEnabledAssetPortfolios,
   type EnabledAssetPortfoliosSnapshot,
 } from "./enabledAssetPortfolios";
+import { mergeEnabledPortfolioPages } from "./assetPortfolioPageMerge";
+import { enabledPortfolioNeedsRefresh } from "./assetPortfolioRefreshPolicy";
 
 export type EnabledAssetPortfoliosViewState =
-  | Readonly<{
-      phase: "loading";
-      /** Last good rows are retained only for the same registry authority epoch. */
-      portfolio?: EnabledAssetPortfoliosSnapshot;
-      message?: never;
-    }>
-  | Readonly<{
-      phase: "ready";
-      portfolio: EnabledAssetPortfoliosSnapshot;
-      message?: never;
-    }>
-  | Readonly<{
-      phase: "error";
-      /** A refresh failure never erases same-authority aggregate evidence. */
-      portfolio?: EnabledAssetPortfoliosSnapshot;
-      message: string;
-    }>;
+  EnabledAssetPortfoliosPresentationState;
 
 export const ENABLED_ASSET_PORTFOLIOS_HOOK_DEADLINE_MS = 35_000;
-
-type EpochBoundEnabledAssetPortfoliosViewState =
-  EnabledAssetPortfoliosViewState & Readonly<{ authorityEpoch?: number }>;
 
 /** Owns one all-enabled read only while its route scope is focused and active. */
 export function useEnabledAssetPortfolios(
   database: SQLiteDatabase,
   active = true,
 ) {
-  const [state, setState] = useState<EpochBoundEnabledAssetPortfoliosViewState>(
-    {
-      phase: "loading",
-    },
-  );
+  const presentation = useAssetPortfolioPresentationStore();
+  const shared = useAssetPortfolioPresentationSnapshot();
+  const state = shared.enabled ?? ({ phase: "loading" } as const);
   const [revision, setRevision] = useState(0);
   const [requestedAssetIds, setRequestedAssetIds] = useState<readonly string[]>(
     Object.freeze([]),
@@ -58,111 +45,126 @@ export function useEnabledAssetPortfolios(
   const controller = useRef<AbortController | undefined>(undefined);
   const focused = useRef(false);
   const authorityEpoch = useRef(0);
+  const handledRevision = useRef(0);
 
-  const cancel = useCallback((withdraw: boolean) => {
-    generation.current += 1;
-    controller.current?.abort();
-    controller.current = undefined;
-    if (withdraw) setState({ phase: "loading" });
-  }, []);
-
-  const load = useCallback(async () => {
-    const requestAuthorityEpoch = authorityEpoch.current;
-    const requestGeneration = ++generation.current;
-    controller.current?.abort();
-    const nextController = new AbortController();
-    controller.current = nextController;
-    if (!active || !focused.current || AppState.currentState !== "active") {
-      nextController.abort();
-      controller.current = undefined;
-      setState({ phase: "loading" });
-      return;
-    }
-    setState((current) =>
-      current.authorityEpoch === requestAuthorityEpoch && current.portfolio
-        ? {
-            phase: "loading",
-            portfolio: current.portfolio,
-            authorityEpoch: requestAuthorityEpoch,
-          }
-        : { phase: "loading", authorityEpoch: requestAuthorityEpoch },
-    );
-    const deadline = setTimeout(() => {
-      if (requestGeneration !== generation.current) return;
+  const cancel = useCallback(
+    (withdraw: boolean) => {
       generation.current += 1;
-      nextController.abort();
+      controller.current?.abort();
       controller.current = undefined;
-      setState((current) =>
-        current.authorityEpoch === requestAuthorityEpoch && current.portfolio
-          ? {
-              phase: "error",
-              portfolio: current.portfolio,
-              authorityEpoch: requestAuthorityEpoch,
-              message: "Asset refresh timed out. Showing last known assets.",
-            }
-          : {
-              phase: "error",
-              authorityEpoch: requestAuthorityEpoch,
-              message: "Assets could not be loaded.",
-            },
-      );
-    }, ENABLED_ASSET_PORTFOLIOS_HOOK_DEADLINE_MS);
-    try {
-      const portfolio = await readEnabledAssetPortfolios(database, {
-        signal: nextController.signal,
-        requestedAssetIds,
-      });
+      if (withdraw) presentation.publishEnabled({ phase: "loading" });
+    },
+    [presentation],
+  );
+
+  const load = useCallback(
+    async (force = false) => {
+      const presented = presentation.getSnapshot().enabled;
       if (
-        requestGeneration === generation.current &&
-        active &&
-        focused.current &&
-        AppState.currentState === "active"
-      ) {
-        setState((current) => ({
-          phase: "ready",
-          portfolio:
-            current.authorityEpoch === requestAuthorityEpoch &&
-            current.portfolio &&
-            sameEnabledPortfolioAuthority(current.portfolio, portfolio)
-              ? mergeEnabledPortfolioPages(current.portfolio, portfolio)
-              : portfolio,
-          authorityEpoch: requestAuthorityEpoch,
-        }));
-      }
-    } catch (error) {
-      if (
-        requestGeneration !== generation.current ||
-        !active ||
-        !focused.current ||
-        AppState.currentState !== "active" ||
-        (error instanceof EnabledAssetPortfoliosError &&
-          error.code === "cancelled")
+        presented?.phase === "ready" &&
+        !enabledPortfolioNeedsRefresh(
+          presented.portfolio,
+          requestedAssetIds,
+          force,
+        )
       ) {
         return;
       }
-      setState((current) => ({
-        phase: "error",
-        ...(current.authorityEpoch === requestAuthorityEpoch &&
-        current.portfolio
-          ? { portfolio: current.portfolio }
-          : {}),
-        authorityEpoch: requestAuthorityEpoch,
-        message:
-          error instanceof EnabledAssetPortfoliosError &&
-          error.code === "authority-changed"
-            ? "Accounts or networks changed. Refresh assets."
-            : error instanceof EnabledAssetPortfoliosError &&
-                error.code === "capacity-exceeded"
-              ? "Disable some networks to load all assets."
-              : "Assets could not be loaded.",
-      }));
-    } finally {
-      clearTimeout(deadline);
-      if (requestGeneration === generation.current) {
+      const requestGeneration = ++generation.current;
+      controller.current?.abort();
+      const nextController = new AbortController();
+      controller.current = nextController;
+      if (!active || !focused.current || AppState.currentState !== "active") {
+        nextController.abort();
         controller.current = undefined;
+        return;
       }
-    }
-  }, [active, database, requestedAssetIds]);
+      const current = presentation.getSnapshot().enabled;
+      if (force || !current?.portfolio) {
+        presentation.publishEnabled(
+          current?.portfolio
+            ? {
+                phase: "loading",
+                portfolio: current.portfolio,
+              }
+            : { phase: "loading" },
+        );
+      }
+      const deadline = setTimeout(() => {
+        if (requestGeneration !== generation.current) return;
+        generation.current += 1;
+        nextController.abort();
+        controller.current = undefined;
+        const current = presentation.getSnapshot().enabled;
+        presentation.publishEnabled(
+          current?.portfolio
+            ? {
+                phase: "error",
+                portfolio: current.portfolio,
+                message: "Asset refresh timed out. Showing last known assets.",
+              }
+            : {
+                phase: "error",
+                message: "Assets could not be loaded.",
+              },
+        );
+      }, ENABLED_ASSET_PORTFOLIOS_HOOK_DEADLINE_MS);
+      try {
+        const portfolio = await readEnabledAssetPortfolios(database, {
+          signal: nextController.signal,
+          requestedAssetIds,
+        });
+        if (
+          requestGeneration === generation.current &&
+          active &&
+          focused.current &&
+          AppState.currentState === "active"
+        ) {
+          const current = presentation.getSnapshot().enabled;
+          const merged =
+            current?.portfolio &&
+            sameEnabledPortfolioAuthority(current.portfolio, portfolio)
+              ? mergeEnabledPortfolioPages(current.portfolio, portfolio)
+              : Object.freeze({ portfolio, stale: false });
+          presentation.publishEnabled({
+            phase: "ready",
+            portfolio: merged.portfolio,
+            stale: merged.stale,
+          });
+        }
+      } catch (error) {
+        if (
+          requestGeneration !== generation.current ||
+          !active ||
+          !focused.current ||
+          AppState.currentState !== "active" ||
+          (error instanceof EnabledAssetPortfoliosError &&
+            error.code === "cancelled")
+        ) {
+          return;
+        }
+        const current = presentation.getSnapshot().enabled;
+        presentation.publishEnabled({
+          phase: "error",
+          ...(current?.portfolio ? { portfolio: current.portfolio } : {}),
+          message:
+            error instanceof EnabledAssetPortfoliosError &&
+            error.code === "authority-changed"
+              ? "Accounts or networks changed. Refresh assets."
+              : error instanceof EnabledAssetPortfoliosError &&
+                  error.code === "capacity-exceeded"
+                ? "Disable some networks to load all assets."
+                : "Assets could not be loaded.",
+        });
+      } finally {
+        clearTimeout(deadline);
+        if (requestGeneration === generation.current) {
+          controller.current = undefined;
+        }
+      }
+    },
+    [active, database, presentation, requestedAssetIds],
+  );
 
   const refresh = useCallback(() => {
     if (active) setRevision((current) => current + 1);
@@ -182,30 +184,34 @@ export function useEnabledAssetPortfolios(
     // Unlike normal backgrounding, a registry notification invalidates the producing authority.
     // The subscription deliberately outlives route focus so stale aggregate rows cannot revive.
     authorityEpoch.current += 1;
-    cancel(true);
+    cancel(false);
     if (focused.current && active && AppState.currentState === "active") {
-      void load();
+      void load(true);
     }
   }, [active, cancel, load]);
 
   useEffect(() => {
     const unsubscribeAccount = subscribeToAccountRegistry(invalidateAuthority);
     const unsubscribeChain = subscribeToChainRegistry(invalidateAuthority);
+    const unsubscribeTokens =
+      subscribeToAssetPortfolioRegistry(invalidateAuthority);
     return () => {
       unsubscribeAccount();
       unsubscribeChain();
+      unsubscribeTokens();
     };
   }, [invalidateAuthority]);
 
   useFocusEffect(
     useCallback(() => {
-      void revision;
       focused.current = true;
+      let force = revision !== handledRevision.current;
+      handledRevision.current = revision;
       if (!active) {
-        cancel(true);
+        cancel(false);
         return () => {
           focused.current = false;
-          cancel(true);
+          cancel(false);
         };
       }
       const lifecycle = installAssetPortfolioLifecycle(
@@ -218,7 +224,8 @@ export function useEnabledAssetPortfolios(
         },
         {
           onActive: () => {
-            if (focused.current) void load();
+            if (focused.current) void load(force);
+            force = false;
           },
           // Same-authority aggregate rows remain useful on return; registry notifications below
           // still withdraw them synchronously if their producing authority changes.
@@ -235,10 +242,7 @@ export function useEnabledAssetPortfolios(
   );
 
   const visible: EnabledAssetPortfoliosViewState = active
-    ? (() => {
-        const { authorityEpoch: _authorityEpoch, ...presentation } = state;
-        return presentation;
-      })()
+    ? state
     : { phase: "loading" };
   return Object.freeze({ ...visible, refresh, requestVisibleAssetIds });
 }
@@ -301,52 +305,4 @@ function sameEnabledPortfolioAuthority(
       JSON.stringify(accountIdentity(right)) &&
     JSON.stringify(chainIdentity(left)) === JSON.stringify(chainIdentity(right))
   );
-}
-
-/** Same authority pages may enrich balances, but cannot erase ready rows. */
-function mergeEnabledPortfolioPages(
-  previous: EnabledAssetPortfoliosSnapshot,
-  next: EnabledAssetPortfoliosSnapshot,
-): EnabledAssetPortfoliosSnapshot {
-  const previousByChain = new Map(
-    previous.chains.map((chain) => [chain.chain.id, chain]),
-  );
-  return Object.freeze({
-    ...next,
-    chains: Object.freeze(
-      next.chains.map((nextChain) => {
-        const previousChain = previousByChain.get(nextChain.chain.id);
-        if (!previousChain) return nextChain;
-        const nextTokens = new Map(
-          nextChain.tokens.map((token) => [
-            assetPortfolioTokenDefinition(token).assetId,
-            token,
-          ]),
-        );
-        const tokens = previousChain.tokens.map((previousToken) => {
-          const nextToken = nextTokens.get(
-            assetPortfolioTokenDefinition(previousToken).assetId,
-          );
-          return !nextToken || nextToken.balance.phase !== "ready"
-            ? previousToken
-            : nextToken;
-        });
-        const present = new Set(
-          tokens.map((token) => assetPortfolioTokenDefinition(token).assetId),
-        );
-        for (const nextToken of nextChain.tokens) {
-          const assetId = assetPortfolioTokenDefinition(nextToken).assetId;
-          if (!present.has(assetId)) tokens.push(nextToken);
-        }
-        return Object.freeze({
-          ...nextChain,
-          nativeBalance:
-            nextChain.nativeBalance.phase === "ready"
-              ? nextChain.nativeBalance
-              : previousChain.nativeBalance,
-          tokens: Object.freeze(tokens),
-        });
-      }),
-    ),
-  });
 }

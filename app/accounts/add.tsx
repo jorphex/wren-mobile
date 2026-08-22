@@ -1,27 +1,39 @@
-import { useRouter } from "expo-router";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState, StyleSheet, View } from "react-native";
 
+import {
+  AccountSelectionSettlementPendingError,
+  selectCurrentAccount,
+} from "../../src/application/accountRegistry";
 import {
   createPrivateKeyAccount,
   createSeedAccount,
   importKeystoreAccount,
   importMnemonicAccount,
   importPrivateKeyAccount,
+  nativeAuthorityCoordinator,
+  NativeSecretAccountSettlementPendingError,
+  PendingAccountActivationRequiredError,
+  refreshNativeSecretAccountAuthority,
   recoverInterruptedSecretAccount,
 } from "../../src/application/nativeSecretAccounts";
+import { readPendingAccountActivation } from "../../src/adapters/sqlite/pendingAccountActivation";
 import { nativeSecretFlowFailureMessage } from "../../src/application/nativeSecretFlowPresentation";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import {
   AccountSetupGroup,
   AccountSetupOption,
 } from "../../src/components/accounts/AccountSetupOptions";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import { wrenSpace } from "../../src/design/wren";
+import type { Account } from "../../src/domain/account";
 
 type NativeAccountFlow =
   | "create-seed"
@@ -33,12 +45,26 @@ type NativeAccountFlow =
 
 export default function AddAccountScreen() {
   const database = useSQLiteContext();
+  const navigation = useNavigation();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const vault = useVaultLifecycle(database);
+  const walletConnect = useWalletConnectContext().controller;
   const operationPending = useRef(false);
+  const allowNavigation = useRef(false);
+  const mounted = useRef(false);
+  const pendingReadGeneration = useRef(0);
   const [activeFlow, setActiveFlow] = useState<NativeAccountFlow>();
+  const [activationPending, setActivationPending] = useState(false);
+  const [navigationPending, setNavigationPending] = useState(false);
   const [error, setError] = useState<string>();
+  const [pendingActivation, setPendingActivation] = useState<
+    Readonly<{
+      accountId: Account["id"];
+      reconcileFirst: boolean;
+      selectionCommitted: boolean;
+    }>
+  >();
   const localSecretsAvailable =
     vault.phase === "ready" && vault.status.canStoreSecrets;
   const keystoreImportAvailable =
@@ -46,9 +72,106 @@ export default function AddAccountScreen() {
   const recoverableVaultId =
     vault.phase === "ready" ? vault.recoverableVaultIds[0] : undefined;
 
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      const generation = ++pendingReadGeneration.current;
+      void readPendingAccountActivation(database)
+        .then((accountId) => {
+          if (
+            accountId &&
+            mounted.current &&
+            generation === pendingReadGeneration.current
+          ) {
+            setPendingActivation({
+              accountId,
+              reconcileFirst: false,
+              selectionCommitted: false,
+            });
+            setError(
+              "Finish selecting the saved account before adding another.",
+            );
+          }
+        })
+        .catch(() => {
+          // Startup and the next focused read retain the durable retry authority.
+        });
+      return () => {
+        pendingReadGeneration.current += 1;
+      };
+    }, [database]),
+  );
+
+  useEffect(
+    () =>
+      navigation.addListener("beforeRemove", (event) => {
+        if (
+          (activeFlow !== undefined || activationPending) &&
+          !allowNavigation.current
+        ) {
+          event.preventDefault();
+        }
+      }),
+    [activeFlow, activationPending, navigation],
+  );
+
   const leave = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/accounts");
+  };
+
+  const finishActivationNavigation = useCallback(() => {
+    if (!mounted.current || AppState.currentState !== "active") return false;
+    allowNavigation.current = true;
+    setNavigationPending(false);
+    router.dismissTo("/");
+    return true;
+  }, [router]);
+
+  useEffect(() => {
+    if (!navigationPending) return;
+    const resume = () => {
+      finishActivationNavigation();
+    };
+    resume();
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") resume();
+    });
+    return () => subscription.remove();
+  }, [finishActivationNavigation, navigationPending]);
+
+  const activateAndOpenWallet = async (
+    accountId: Account["id"],
+    reconcileFirst = false,
+  ) => {
+    if (mounted.current) {
+      setActivationPending(true);
+      setPendingActivation(undefined);
+    }
+    if (reconcileFirst) await refreshNativeSecretAccountAuthority(database);
+    await nativeAuthorityCoordinator.waitForLifecycleLock();
+    if (AppState.currentState !== "active") {
+      throw new Error("Account selection needs a foreground retry");
+    }
+    const registry = await selectCurrentAccount(
+      database,
+      nativeAuthorityCoordinator,
+      walletConnect.withdrawAllSessionsForCurrentAccount,
+      walletConnect.restoreCurrentAccount,
+      accountId,
+    );
+    if (registry.selected?.id !== accountId) {
+      throw new Error("The new account did not remain selected");
+    }
+    if (!finishActivationNavigation() && mounted.current) {
+      setNavigationPending(true);
+    }
   };
 
   const beginNativeFlow = async (flow: NativeAccountFlow) => {
@@ -59,12 +182,17 @@ export default function AddAccountScreen() {
     operationPending.current = true;
     setActiveFlow(flow);
     setError(undefined);
+    setPendingActivation(undefined);
+    let admittedAccountId: Account["id"] | undefined;
     try {
       if (flow === "recover-interrupted") {
         const vaultId = recoverableVaultId;
         if (!vaultId) return;
         const result = await recoverInterruptedSecretAccount(database, vaultId);
-        if (result.outcome === "admitted") router.replace("/accounts");
+        if (result.outcome === "admitted") {
+          admittedAccountId = result.account.id;
+          await activateAndOpenWallet(result.account.id);
+        }
         return;
       }
       const result =
@@ -77,26 +205,129 @@ export default function AddAccountScreen() {
               : flow === "import-key"
                 ? await importPrivateKeyAccount(database)
                 : await importKeystoreAccount(database);
-      if (result.outcome === "admitted") router.replace("/accounts");
+      if (result.outcome === "admitted") {
+        admittedAccountId = result.account.id;
+        await activateAndOpenWallet(result.account.id);
+      }
     } catch (cause) {
-      setError(nativeSecretFlowFailureMessage(cause));
+      if (!mounted.current) return;
+      if (cause instanceof NativeSecretAccountSettlementPendingError) {
+        admittedAccountId = cause.account.id;
+        setPendingActivation({
+          accountId: cause.account.id,
+          reconcileFirst: true,
+          selectionCommitted: false,
+        });
+        setError("The account was saved. Finish secure setup to select it.");
+        return;
+      }
+      if (cause instanceof AccountSelectionSettlementPendingError) {
+        setPendingActivation({
+          accountId: cause.accountId,
+          reconcileFirst: false,
+          selectionCommitted: true,
+        });
+        setError("Account selected. Finish secure access to continue.");
+        return;
+      }
+      if (cause instanceof PendingAccountActivationRequiredError) {
+        setPendingActivation({
+          accountId: cause.accountId,
+          reconcileFirst: false,
+          selectionCommitted: false,
+        });
+        setError("Finish selecting the saved account before adding another.");
+        return;
+      }
+      if (admittedAccountId) {
+        setPendingActivation({
+          accountId: admittedAccountId,
+          reconcileFirst: false,
+          selectionCommitted: false,
+        });
+        setError(
+          "The account was added, but Wren could not select it. Try again.",
+        );
+      } else {
+        setError(nativeSecretFlowFailureMessage(cause));
+      }
     } finally {
       operationPending.current = false;
-      setActiveFlow(undefined);
+      if (mounted.current) {
+        setActiveFlow(undefined);
+        setActivationPending(false);
+      }
     }
+  };
+
+  const retryPendingActivation = () => {
+    if (operationPending.current || !pendingActivation) return;
+    operationPending.current = true;
+    setError(undefined);
+    void activateAndOpenWallet(
+      pendingActivation.accountId,
+      pendingActivation.reconcileFirst,
+    )
+      .catch((cause) => {
+        if (mounted.current) {
+          if (cause instanceof AccountSelectionSettlementPendingError) {
+            setPendingActivation({
+              accountId: cause.accountId,
+              reconcileFirst: false,
+              selectionCommitted: true,
+            });
+            setError("Account selected. Finish secure access to continue.");
+          } else {
+            setPendingActivation(pendingActivation);
+            setError("Wren still could not select this account. Try again.");
+          }
+        }
+      })
+      .finally(() => {
+        operationPending.current = false;
+        if (mounted.current) setActivationPending(false);
+      });
   };
 
   return (
     <WrenScreen
-      backDisabled={activeFlow !== undefined}
+      actionShelf={
+        pendingActivation ? (
+          <WrenActionShelf>
+            <WrenButton
+              busy={activationPending}
+              busyLabel={
+                pendingActivation.selectionCommitted
+                  ? "Finishing secure access…"
+                  : "Finishing account setup…"
+              }
+              label={
+                pendingActivation.selectionCommitted
+                  ? "Finish secure access"
+                  : pendingActivation.reconcileFirst
+                    ? "Finish secure setup"
+                    : "Select new account"
+              }
+              onPress={retryPendingActivation}
+            />
+          </WrenActionShelf>
+        ) : undefined
+      }
+      backDisabled={activeFlow !== undefined || activationPending}
       backLabel="Accounts"
       onBack={leave}
       title="Add account"
     >
-      {recoverableVaultId ? (
+      {navigationPending ? (
+        <WrenNotice
+          message="Account selected. Wallet will open when Wren is active."
+          tone="pending"
+          title="Opening Wallet"
+        />
+      ) : pendingActivation ? null : recoverableVaultId ? (
         <View style={styles.retry}>
           <WrenNotice
-            message="A wallet was saved securely, but setup stopped. Continue its protected setup before adding another account."
+            message="A wallet was saved securely, but setup stopped. Continue its secure setup to avoid creating another wallet."
             tone="warning"
             title="Finish wallet setup"
           />

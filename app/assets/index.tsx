@@ -148,6 +148,11 @@ export default function AssetsScreen() {
       ? prices.cached
       : false,
   );
+  const refreshFailureKind = assetPortfolioCachedEvidenceKind(
+    assets.phase === "ready" && assets.refreshFailed === true,
+    (prices.phase === "ready" || prices.phase === "loading") &&
+      prices.refreshFailed === true,
+  );
   const priceSnapshot =
     prices.phase === "ready" || prices.phase === "loading"
       ? prices.snapshot
@@ -621,7 +626,7 @@ export default function AssetsScreen() {
       allAssets.phase === "loading" && !allPortfolio ? (
         <WrenStateView
           kind="loading"
-          message="Loading balances for enabled networks. Home is unchanged."
+          message="Loading balances for enabled networks. Home balances are unchanged."
           title="Reading all networks…"
         />
       ) : allAssets.phase === "error" && !allPortfolio ? (
@@ -721,12 +726,15 @@ export default function AssetsScreen() {
                 </Text>
               ) : null}
               {scope === "home" && cachedEvidenceKind !== "none" ? (
-                <Text style={styles.cachedNote}>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={styles.cachedNote}
+                >
                   {cachedEvidenceKind === "balances"
-                    ? "Showing last known balances while Wren refreshes."
+                    ? `Showing last known balances.${refreshFailureKind === "balances" || refreshFailureKind === "both" ? " Refresh failed." : ""}`
                     : cachedEvidenceKind === "prices"
-                      ? "Showing last known prices while Wren refreshes."
-                      : "Showing last known data while Wren refreshes."}
+                      ? `Showing last known prices.${refreshFailureKind === "prices" || refreshFailureKind === "both" ? " Refresh failed." : ""}`
+                      : `Showing last known data.${refreshFailureKind !== "none" ? " Refresh failed." : ""}`}
                 </Text>
               ) : null}
               {scope === "home" &&
@@ -734,17 +742,37 @@ export default function AssetsScreen() {
               assets.refreshing &&
               cachedEvidenceKind === "none" ? (
                 <Text accessibilityLiveRegion="polite" style={styles.cachedNote}>
-                  Loading more balances…
+                  Refreshing balances…
                 </Text>
               ) : null}
               {scope === "all" && allAssets.phase === "loading" ? (
                 <Text accessibilityLiveRegion="polite" style={styles.cachedNote}>
-                  Loading more balances…
+                  Refreshing balances…
                 </Text>
               ) : null}
               {scope === "all" && allAssets.phase === "error" ? (
                 <Text accessibilityRole="alert" style={styles.balanceUnavailable}>
                   Couldn’t refresh. Balances may be out of date.
+                </Text>
+              ) : null}
+              {scope === "all" &&
+              allAssets.phase === "ready" &&
+              allAssets.stale ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={styles.cachedNote}
+                >
+                  Some balances are last known. Refresh did not cover them.
+                </Text>
+              ) : null}
+              {scope === "all" &&
+              allPrices.phase === "ready" &&
+              allPrices.stale ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={styles.cachedNote}
+                >
+                  Showing last known prices. Refresh failed.
                 </Text>
               ) : null}
               <Text style={styles.footnote}>

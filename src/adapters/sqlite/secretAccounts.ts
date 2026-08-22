@@ -3,6 +3,7 @@ import { getAddress } from "ethers";
 
 import {
   createSecretAccount,
+  type Account,
   type SecretAccount,
   type SecretAccountType,
 } from "../../domain/account";
@@ -11,6 +12,10 @@ import {
   reselectBeforeRemovalInTransaction,
   selectFirstAccountIfUnsetInTransaction,
 } from "./accountRegistry";
+import {
+  cancelPendingAccountActivationInTransaction,
+  persistPendingAccountActivationInTransaction,
+} from "./pendingAccountActivation";
 
 interface SecretAccountRow {
   readonly id: string;
@@ -135,6 +140,7 @@ export async function admitSecretAccount(
       throw new Error("Secret account admission conflict");
     }
     await selectFirstAccountIfUnsetInTransaction(transaction, account.id);
+    await persistPendingAccountActivationInTransaction(transaction, account.id);
   });
 }
 
@@ -408,6 +414,7 @@ export async function admitDerivedSeedAccount(
       throw new Error("Derived seed account admission conflict");
     }
     await selectFirstAccountIfUnsetInTransaction(transaction, account.id);
+    await persistPendingAccountActivationInTransaction(transaction, account.id);
   });
 }
 
@@ -479,6 +486,9 @@ export async function removeSeedDerivedSigner(
       );
     }
 
+    await cancelPendingAccountActivationInTransaction(transaction, [
+      account.id,
+    ]);
     await reselectBeforeRemovalInTransaction(transaction, {
       excludeAccountIds: [account.id],
     });
@@ -521,6 +531,16 @@ export async function requestVaultDeletion(
       result = Object.freeze({ outcome: "already-requested", vault: existing });
       return;
     }
+
+    const accountIds = await transaction.getAllAsync<{
+      readonly id: Account["id"];
+    }>("SELECT id FROM accounts WHERE vault_id = $vaultId", {
+      $vaultId: vaultId,
+    });
+    await cancelPendingAccountActivationInTransaction(
+      transaction,
+      accountIds.map(({ id }) => id),
+    );
 
     await reselectBeforeRemovalInTransaction(transaction, {
       excludeVaultId: vaultId,

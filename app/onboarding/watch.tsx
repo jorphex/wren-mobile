@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -30,7 +30,9 @@ import {
 
 export default function OnboardingWatchScreen() {
   const database = useSQLiteContext();
+  const navigation = useNavigation();
   const router = useRouter();
+  const allowNavigation = useRef(false);
   const vault = useVaultLifecycle(database);
   const [onboardingSettlement] = useState(
     () =>
@@ -75,6 +77,18 @@ export default function OnboardingWatchScreen() {
     [],
   );
 
+  useEffect(
+    () =>
+      navigation.addListener("beforeRemove", (event) => {
+        if ((pending.current || busy) && !allowNavigation.current) {
+          event.preventDefault();
+          return;
+        }
+        resolver.current?.abort();
+      }),
+    [busy, navigation],
+  );
+
   useEffect(() => {
     if (vault.phase === "ready" && vault.recoverableVaultIds.length > 0) {
       router.replace("/onboarding/start");
@@ -99,6 +113,7 @@ export default function OnboardingWatchScreen() {
     try {
       if (onboardingSettlement.pendingCompletion) {
         const outcome = await onboardingSettlement.retryCompletion();
+        if (outcome === "completed") allowNavigation.current = true;
         if (outcome === "pending-completion") {
           setNotice("Account is ready. Finish setup to continue.");
         }
@@ -142,6 +157,7 @@ export default function OnboardingWatchScreen() {
         );
         return true;
       });
+      if (outcome === "completed") allowNavigation.current = true;
       if (outcome === "pending-completion") {
         setNotice("Account is ready. Finish setup to continue.");
       }
@@ -167,7 +183,7 @@ export default function OnboardingWatchScreen() {
         title="Watch account"
       >
         <WrenNotice
-          message="Setup stopped after a wallet was saved securely. Continue that protected setup before adding another account."
+          message="Setup stopped after a wallet was saved securely. Continue that secure setup before adding another account."
           tone="warning"
           title="Finish wallet setup"
         />

@@ -79,6 +79,7 @@ export function HomeAssetSection({
   networkName,
   onOpenAll,
   onOpenToken,
+  refreshFailed,
   requestedPriceAssetIds,
   tokenPrices,
 }: Readonly<{
@@ -96,6 +97,7 @@ export function HomeAssetSection({
   networkName: string;
   onOpenAll: () => void;
   onOpenToken: (contractAddress: string, chainId: string) => void;
+  refreshFailed: boolean;
   requestedPriceAssetIds: ReadonlySet<string>;
   tokenPrices: ReadonlyMap<string, NativeAssetPricePresentation>;
 }>) {
@@ -116,7 +118,9 @@ export function HomeAssetSection({
     >
       {cached ? (
         <Text accessibilityLiveRegion="polite" style={styles.cached}>
-          Showing last known balances while Wren refreshes.
+          {refreshFailed
+            ? "Showing last known data. Refresh failed."
+            : "Showing last known data."}
         </Text>
       ) : null}
       {items.map((item) => {

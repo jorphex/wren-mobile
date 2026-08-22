@@ -8,6 +8,7 @@ import {
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { readPendingAccountActivation } from "../adapters/sqlite/pendingAccountActivation";
 import { buildVaultReconciliationSnapshot } from "../adapters/nativeVault/secretFlow";
 import { createSecretAccount, type SecretAccount } from "../domain/account";
 import type {
@@ -15,19 +16,40 @@ import type {
   VaultReconciliationSnapshot,
   VaultReconciliationResult,
 } from "../ports/vault";
-import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
+import {
+  NativeAuthorityCoordinator,
+  NativeAuthorityTransition,
+} from "./nativeAuthorityCoordinator";
 import { notifyAccountRegistryChanged } from "./accountRegistryEvents";
 import {
   withAccountMutationGate,
   type AccountMutationLease,
 } from "./accountMutationGate";
+import { PendingAccountActivationRequiredError } from "./pendingAccountActivationError";
 
 export type SecretAccountAdmissionResult =
   | { readonly outcome: "admitted"; readonly account: SecretAccount }
   | { readonly outcome: "cancelled" };
 
+/** Public metadata committed, but native authority has not yet confirmed the committed snapshot. */
+export class NativeSecretAccountSettlementPendingError extends Error {
+  readonly code = "account-settlement-pending" as const;
+
+  constructor(
+    readonly account: SecretAccount,
+    options?: ErrorOptions,
+  ) {
+    super(
+      "The account was saved, but secure setup still needs to finish",
+      options,
+    );
+    this.name = "NativeSecretAccountSettlementPendingError";
+  }
+}
+
 type Reconciler =
   | NativeAuthorityCoordinator
+  | NativeAuthorityTransition
   | ((
       snapshot: VaultReconciliationSnapshot,
     ) => Promise<VaultReconciliationResult>);
@@ -63,19 +85,136 @@ export async function admitNativeCreatedAccountAndRefresh(
   lease?: AccountMutationLease,
 ): Promise<SecretAccountAdmissionResult> {
   return withAccountMutationGate(async (activeLease) => {
-    const admission = await admitNativeCreatedAccount(
-      database,
-      result,
-      activeLease,
-    );
-    if (admission.outcome !== "admitted") return admission;
+    let committedAccount: SecretAccount | undefined;
     try {
+      const admission =
+        coordinator instanceof NativeAuthorityTransition
+          ? await coordinator.mutate(async () => {
+              const committed = await admitNativeCreatedAccount(
+                database,
+                result,
+                activeLease,
+              );
+              if (committed.outcome === "admitted") {
+                committedAccount = committed.account;
+              }
+              return committed;
+            })
+          : await admitNativeCreatedAccount(database, result, activeLease);
+      if (admission.outcome !== "admitted") return admission;
+      committedAccount = admission.account;
       await refreshNativeAdmissions(database, coordinator);
       return admission;
+    } catch (cause) {
+      if (committedAccount) {
+        throw new NativeSecretAccountSettlementPendingError(committedAccount, {
+          cause,
+        });
+      }
+      throw cause;
     } finally {
-      notifyAccountRegistryChanged();
+      if (committedAccount) notifyAccountRegistryChanged();
     }
   }, lease);
+}
+
+/**
+ * Runs one secret-account flow while its native authority remains exclusively locked.
+ *
+ * Android may suspend the flow for authentication or a document picker. The transition fences
+ * lifecycle reconciliation until the native outcome, public admission, and committed snapshot
+ * have all settled.
+ */
+export async function runNativeSecretAccountMutation(
+  database: SQLiteDatabase,
+  operation: "create-or-import" | "recover-interrupted",
+  flow: (
+    transition: NativeAuthorityTransition,
+  ) => Promise<NativeSecretFlowResult>,
+  coordinator: NativeAuthorityCoordinator,
+  assertNoRecoverableVault: (reconciliation: VaultReconciliationResult) => void,
+): Promise<SecretAccountAdmissionResult> {
+  return withAccountMutationGate(async (lease) => {
+    let admittedAccount: SecretAccount | undefined;
+    const pendingActivation = await readPendingAccountActivation(database);
+    if (pendingActivation !== null) {
+      throw new PendingAccountActivationRequiredError(pendingActivation);
+    }
+    const transition = await coordinator.beginLockedTransition();
+    try {
+      const reconciliation = await transition.reconcileCommitted(() =>
+        readPersistedVaultReconciliationSnapshot(database),
+      );
+      if (operation === "create-or-import") {
+        assertNoRecoverableVault(reconciliation);
+      }
+      const admission = await admitNativeCreatedAccountAndRefresh(
+        database,
+        await flow(transition),
+        transition,
+        lease,
+      );
+      if (admission.outcome === "admitted") {
+        admittedAccount = admission.account;
+      }
+      // A cancellation can preserve (or intentionally discard) a native recovery candidate.
+      // Reconcile that terminal state before allowing lifecycle readers back in.
+      if (admission.outcome === "cancelled") {
+        await transition.reconcileCommitted(() =>
+          readPersistedVaultReconciliationSnapshot(database),
+        );
+      }
+      await transition.finish();
+      return admission;
+    } catch (error) {
+      try {
+        await transition.abort();
+      } catch {
+        // The triggering error remains authoritative; the coordinator has already invalidated.
+      }
+      if (
+        admittedAccount &&
+        !(error instanceof NativeSecretAccountSettlementPendingError)
+      ) {
+        throw new NativeSecretAccountSettlementPendingError(admittedAccount, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  });
+}
+
+/**
+ * Keeps a native UI operation bound to the exact public authority snapshot it preflighted.
+ *
+ * The operation itself can suspend for Android authentication. Lifecycle readers stay fenced
+ * until the terminal native outcome has been followed by one committed reconciliation.
+ */
+export async function runNativeAuthoritySnapshotOperation<Result>(
+  database: SQLiteDatabase,
+  coordinator: NativeAuthorityCoordinator,
+  operation: (transition: NativeAuthorityTransition) => Promise<Result>,
+): Promise<Result> {
+  const transition = await coordinator.beginLockedTransition();
+  try {
+    await transition.reconcileCommitted(() =>
+      readPersistedVaultReconciliationSnapshot(database),
+    );
+    const result = await operation(transition);
+    await transition.reconcileCommitted(() =>
+      readPersistedVaultReconciliationSnapshot(database),
+    );
+    await transition.finish();
+    return result;
+  } catch (error) {
+    try {
+      await transition.abort();
+    } catch {
+      // The operation failure remains authoritative; the coordinator invalidated first.
+    }
+    throw error;
+  }
 }
 
 export async function verifyNativeSeedBackupAndRefresh(
@@ -106,6 +245,11 @@ async function refreshNativeAdmissions(
   database: SQLiteDatabase,
   coordinator: Reconciler,
 ) {
+  if (coordinator instanceof NativeAuthorityTransition) {
+    return coordinator.reconcileCommitted(() =>
+      readPersistedVaultReconciliationSnapshot(database),
+    );
+  }
   if (!(coordinator instanceof NativeAuthorityCoordinator)) {
     return coordinator(
       await readPersistedVaultReconciliationSnapshot(database),

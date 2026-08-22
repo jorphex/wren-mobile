@@ -241,6 +241,32 @@ function dropV26PhaseOnePersistenceFixture(database: DatabaseSync): void {
 }
 
 describe("public database migrations", () => {
+  test("upgrades v27 with one strict empty public-only activation intent", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    database.exec(
+      "DROP TABLE pending_account_activation; PRAGMA user_version = 27;",
+    );
+    await migratePublicDatabase(adapter);
+    assert.equal(
+      database.prepare("PRAGMA user_version").get()?.user_version,
+      PUBLIC_DATABASE_SCHEMA_VERSION,
+    );
+    assert.equal(
+      database
+        .prepare("SELECT count(*) AS count FROM pending_account_activation")
+        .get()?.count,
+      0,
+    );
+    database.exec(`
+      CREATE TRIGGER pending_activation_spoof
+      AFTER INSERT ON pending_account_activation BEGIN SELECT 1; END;
+    `);
+    await assert.rejects(() => migratePublicDatabase(adapter));
+    database.close();
+  });
+
   test("upgrades v24 with empty privacy-bounded Activity projection tables", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);

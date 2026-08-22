@@ -52,7 +52,7 @@ function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
   return adapter as unknown as SQLiteDatabase;
 }
 
-test("watch admission serializes concurrent persistence and publishes only commits", async () => {
+test("watch admission serializes and blocks a second admission until activation settles", async () => {
   const sqlite = new DatabaseSync(":memory:");
   const database = sqliteAdapter(sqlite);
   await migratePublicDatabase(database);
@@ -68,7 +68,7 @@ test("watch admission serializes concurrent persistence and publishes only commi
   });
 
   try {
-    await Promise.all([
+    const results = await Promise.allSettled([
       admitWatchOnlyAccount(
         database,
         first,
@@ -84,12 +84,14 @@ test("watch admission serializes concurrent persistence and publishes only commi
         allowWatchAdmission,
       ),
     ]);
+    assert.equal(results[0]?.status, "fulfilled");
+    assert.equal(results[1]?.status, "rejected");
   } finally {
     unsubscribe();
   }
 
-  assert.deepEqual(await listWatchOnlyAccounts(database), [first, second]);
-  assert.equal(notifications, 2);
+  assert.deepEqual(await listWatchOnlyAccounts(database), [first]);
+  assert.equal(notifications, 1);
   sqlite.close();
 });
 
@@ -136,8 +138,18 @@ test("watch admission checks native recovery before any SQLite write", async () 
   );
   let wrote = false;
   const database = {
-    async withExclusiveTransactionAsync() {
-      wrote = true;
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      await operation({
+        async getAllAsync() {
+          return [];
+        },
+        async runAsync() {
+          wrote = true;
+          return { changes: 1 };
+        },
+      } as unknown as SQLiteDatabase);
     },
   } as unknown as SQLiteDatabase;
 

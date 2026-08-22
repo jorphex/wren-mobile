@@ -7,6 +7,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { clearPendingAccountActivation } from "../adapters/sqlite/pendingAccountActivation";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { createSecretAccount } from "../domain/account";
 import { BASE_GAS_PRICE_ORACLE } from "../domain/contractCallPreflight";
@@ -153,6 +154,7 @@ async function fixture() {
     derivationPath: "m/44'/60'/0'/0/0",
   });
   await admitSecretAccount(database as never, signer);
+  await clearPendingAccountActivation(database as never, signer.id);
   return { sqlite, database, signer };
 }
 

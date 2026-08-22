@@ -10,9 +10,19 @@ import { AppState, StyleSheet, Text, View } from "react-native";
 
 import WrenVaultModule from "../../modules/wren-vault";
 import {
+  AccountSelectionSettlementPendingError,
+  selectCurrentAccount,
+} from "../../src/application/accountRegistry";
+import { readPendingAccountActivation } from "../../src/adapters/sqlite/pendingAccountActivation";
+import {
   canDeriveSeedAccounts,
+  DerivedSeedAccountSettlementPendingError,
   deriveSeedAccount as deriveSeedAccountInVault,
 } from "../../src/application/nativeSeedAccountDerivation";
+import {
+  nativeAuthorityCoordinator,
+  refreshNativeSecretAccountAuthority,
+} from "../../src/application/nativeSecretAccounts";
 import { readActiveSeedVaultDerivationSnapshot } from "../../src/adapters/sqlite/secretAccounts";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
@@ -25,6 +35,7 @@ import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import {
   defaultSeedAccountNumber,
@@ -39,6 +50,8 @@ import {
   wrenSpace,
   wrenTextStyles,
 } from "../../src/design/wren";
+import type { Account } from "../../src/domain/account";
+import { PendingAccountActivationRequiredError } from "../../src/application/pendingAccountActivation";
 
 const VAULT_ID = /^[0-9a-f]{32}$/;
 
@@ -97,6 +110,7 @@ function EnabledDeriveAccountScreen() {
   const params = useLocalSearchParams<{ vaultId?: string | string[] }>();
   const router = useRouter();
   const deriveFlight = useSingleAction();
+  const { controller: walletConnect } = useWalletConnectContext();
   const vaultLifecycle = useVaultLifecycle(database);
   const vaultReady = vaultLifecycle.phase === "ready";
   const canStoreSecrets =
@@ -115,13 +129,47 @@ function EnabledDeriveAccountScreen() {
   const [state, setState] = useState<RouteState>({ phase: "loading" });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState(false);
+  const [activationError, setActivationError] = useState(false);
+  const [reconciliationPending, setReconciliationPending] = useState(false);
+  const [selectionCommitted, setSelectionCommitted] = useState(false);
+  const [navigationPending, setNavigationPending] = useState(false);
+  const [pendingActivationId, setPendingActivationId] =
+    useState<Account["id"]>();
   const mounted = useRef(false);
-  const operationGeneration = useRef(0);
+  const loadGeneration = useRef(0);
+  const mutationPending = useRef(false);
   const allowNavigation = useRef(false);
 
   const load = useCallback(async () => {
-    const request = ++operationGeneration.current;
+    const request = ++loadGeneration.current;
     setFailure(false);
+    try {
+      const pendingAccountId = await readPendingAccountActivation(database);
+      if (
+        pendingAccountId &&
+        mounted.current &&
+        AppState.currentState === "active" &&
+        request === loadGeneration.current
+      ) {
+        setPendingActivationId(pendingAccountId);
+        setReconciliationPending(false);
+        setSelectionCommitted(false);
+        setActivationError(true);
+        return;
+      }
+    } catch {
+      if (
+        mounted.current &&
+        AppState.currentState === "active" &&
+        request === loadGeneration.current
+      ) {
+        setState({
+          phase: "unavailable",
+          message: "Saved account setup could not be checked.",
+        });
+      }
+      return;
+    }
     if (!nativeAvailable || !derivationAvailable) {
       if (!vaultReady) {
         setState({ phase: "loading" });
@@ -160,7 +208,7 @@ function EnabledDeriveAccountScreen() {
       if (
         mounted.current &&
         AppState.currentState === "active" &&
-        request === operationGeneration.current
+        request === loadGeneration.current
       ) {
         setState({
           phase: "ready",
@@ -173,7 +221,7 @@ function EnabledDeriveAccountScreen() {
       if (
         mounted.current &&
         AppState.currentState === "active" &&
-        request === operationGeneration.current
+        request === loadGeneration.current
       ) {
         setState({
           phase: "unavailable",
@@ -190,19 +238,14 @@ function EnabledDeriveAccountScreen() {
       const appState = AppState.addEventListener("change", (nextState) => {
         if (nextState === "active") {
           void load();
-          return;
         }
-        operationGeneration.current += 1;
-        setBusy(false);
-        deriveFlight.release();
       });
       return () => {
         mounted.current = false;
-        operationGeneration.current += 1;
+        loadGeneration.current += 1;
         appState.remove();
-        deriveFlight.release();
       };
-    }, [deriveFlight, load]),
+    }, [load]),
   );
 
   useEffect(
@@ -218,18 +261,93 @@ function EnabledDeriveAccountScreen() {
     else router.replace("/accounts");
   };
 
+  const finishActivationNavigation = useCallback(() => {
+    if (!mounted.current || AppState.currentState !== "active") return false;
+    allowNavigation.current = true;
+    setNavigationPending(false);
+    router.dismissTo("/");
+    return true;
+  }, [router]);
+
+  useEffect(() => {
+    if (!navigationPending) return;
+    const resume = () => {
+      finishActivationNavigation();
+    };
+    resume();
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") resume();
+    });
+    return () => subscription.remove();
+  }, [finishActivationNavigation, navigationPending]);
+
+  const activateSavedAccount = async (
+    accountId: Account["id"],
+    reconcileFirst = false,
+  ) => {
+    if (reconcileFirst) {
+      await refreshNativeSecretAccountAuthority(database);
+      if (mounted.current && AppState.currentState === "active") {
+        setReconciliationPending(false);
+      }
+    }
+    await nativeAuthorityCoordinator.waitForLifecycleLock();
+    if (AppState.currentState !== "active") {
+      throw new Error("Account selection needs a foreground retry");
+    }
+    const selected = await selectCurrentAccount(
+      database,
+      nativeAuthorityCoordinator,
+      walletConnect.withdrawAllSessionsForCurrentAccount,
+      walletConnect.restoreCurrentAccount,
+      accountId,
+    );
+    if (selected.selected?.id !== accountId) {
+      throw new Error("Saved account did not become primary");
+    }
+    setPendingActivationId(undefined);
+    setSelectionCommitted(false);
+    if (!finishActivationNavigation() && mounted.current) {
+      setNavigationPending(true);
+    }
+  };
+
+  const retryActivation = () => {
+    if (!pendingActivationId || busy || mutationPending.current) return;
+    deriveFlight.run(async () => {
+      mutationPending.current = true;
+      setBusy(true);
+      setActivationError(false);
+      try {
+        await activateSavedAccount(pendingActivationId, reconciliationPending);
+      } catch (cause) {
+        if (mounted.current) {
+          setActivationError(true);
+          setSelectionCommitted(
+            cause instanceof AccountSelectionSettlementPendingError,
+          );
+        }
+      } finally {
+        mutationPending.current = false;
+        if (mounted.current) setBusy(false);
+      }
+    });
+  };
+
   const derive = () => {
     if (
       state.phase !== "ready" ||
       !vaultId ||
       busy ||
+      mutationPending.current ||
       !nativeAvailable ||
       state.usedAccountNumbers.includes(state.accountNumber)
     ) {
       return;
     }
     deriveFlight.run(async () => {
-      const request = ++operationGeneration.current;
+      if (mutationPending.current) return;
+      mutationPending.current = true;
       setBusy(true);
       setFailure(false);
       try {
@@ -237,37 +355,43 @@ function EnabledDeriveAccountScreen() {
           vaultId,
           accountNumber: state.accountNumber,
         });
-        if (
-          !mounted.current ||
-          AppState.currentState !== "active" ||
-          request !== operationGeneration.current
-        ) {
-          return;
-        }
+        if (!mounted.current) return;
         if (result.outcome === "cancelled") {
           return;
         }
-        allowNavigation.current = true;
-        router.replace({
-          pathname: "/accounts/[id]",
-          params: { added: "1", id: result.account.id },
-        });
-      } catch {
-        if (
-          mounted.current &&
-          AppState.currentState === "active" &&
-          request === operationGeneration.current
-        ) {
+        setPendingActivationId(result.account.id);
+        setReconciliationPending(false);
+        setSelectionCommitted(false);
+        setActivationError(false);
+        if (AppState.currentState !== "active") return;
+        try {
+          await activateSavedAccount(result.account.id);
+        } catch (cause) {
+          if (mounted.current) {
+            setActivationError(true);
+            setSelectionCommitted(
+              cause instanceof AccountSelectionSettlementPendingError,
+            );
+          }
+        }
+      } catch (cause) {
+        if (!mounted.current) return;
+        if (cause instanceof DerivedSeedAccountSettlementPendingError) {
+          setPendingActivationId(cause.account.id);
+          setReconciliationPending(true);
+          setSelectionCommitted(false);
+          setActivationError(true);
+        } else if (cause instanceof PendingAccountActivationRequiredError) {
+          setPendingActivationId(cause.accountId);
+          setReconciliationPending(false);
+          setSelectionCommitted(false);
+          setActivationError(true);
+        } else if (AppState.currentState === "active") {
           setFailure(true);
         }
       } finally {
-        if (
-          mounted.current &&
-          AppState.currentState === "active" &&
-          request === operationGeneration.current
-        ) {
-          setBusy(false);
-        }
+        mutationPending.current = false;
+        if (mounted.current) setBusy(false);
       }
     });
   };
@@ -293,14 +417,34 @@ function EnabledDeriveAccountScreen() {
   return (
     <WrenScreen
       actionShelf={
-        state.phase === "ready" ? (
+        navigationPending ? undefined : pendingActivationId ||
+          state.phase === "ready" ? (
           <WrenActionShelf>
             <WrenButton
               busy={busy}
-              busyLabel="Adding account…"
-              disabled={accountNumberAlreadyAdded || !nativeAvailable}
-              label="Add account"
-              onPress={derive}
+              busyLabel={
+                selectionCommitted
+                  ? "Finishing secure access…"
+                  : reconciliationPending
+                    ? "Finishing secure setup…"
+                    : pendingActivationId
+                      ? "Selecting account…"
+                      : "Adding account…"
+              }
+              disabled={
+                !pendingActivationId &&
+                (accountNumberAlreadyAdded || !nativeAvailable)
+              }
+              label={
+                pendingActivationId
+                  ? selectionCommitted
+                    ? "Finish secure access"
+                    : reconciliationPending
+                      ? "Finish secure setup"
+                      : "Try selecting the account"
+                  : "Add account"
+              }
+              onPress={pendingActivationId ? retryActivation : derive}
             />
           </WrenActionShelf>
         ) : undefined
@@ -311,7 +455,27 @@ function EnabledDeriveAccountScreen() {
       subtitle="Add another address from this recovery phrase."
       title="Add another account"
     >
-      {state.phase === "loading" ? (
+      {navigationPending ? (
+        <WrenNotice
+          message="Account selected. Wallet will open when Wren is active."
+          tone="pending"
+          title="Opening Wallet"
+        />
+      ) : pendingActivationId ? (
+        <WrenNotice
+          message={
+            activationError
+              ? selectionCommitted
+                ? "Account selected. Finish secure access to continue."
+                : reconciliationPending
+                  ? "The account is saved, but secure setup did not finish. Try again."
+                  : "The account is saved, but it could not be selected. Try again."
+              : "The account is saved. Wren is selecting it now."
+          }
+          tone={activationError ? "warning" : "pending"}
+          title={selectionCommitted ? "Account selected" : "Account saved"}
+        />
+      ) : state.phase === "loading" ? (
         <WrenStateView
           kind="loading"
           message="Checking this recovery phrase vault."

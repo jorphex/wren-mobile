@@ -17,10 +17,12 @@ import WrenVaultModule from "../modules/wren-vault";
 import { readProductState } from "../src/adapters/sqlite/productState";
 import { BOOTSTRAP_WATCHDOG_MS } from "../src/application/bootstrapWatchdog";
 import { bootstrapProductForProvider } from "../src/application/productBootstrap";
+import { AssetPortfolioPresentationProvider } from "../src/application/assetPortfolioPresentation";
 import { subscribeToProductState } from "../src/application/productOnboarding";
 import { WrenScreen } from "../src/components/WrenScreen";
 import { WrenStateView } from "../src/components/WrenStateView";
 import { TransactionNotificationMonitor } from "../src/components/TransactionNotificationMonitor";
+import { PendingAccountActivationMonitor } from "../src/components/PendingAccountActivationMonitor";
 import { AppPrivacyCover } from "../src/components/privacy/AppPrivacyCover";
 import { EarnWorkflowRecoveryMonitor } from "../src/components/earn/EarnWorkflowRecoveryMonitor";
 import { WalletConnectProvider } from "../src/components/walletConnect/WalletConnectProvider";
@@ -275,16 +277,21 @@ function ProductStack({
     </Stack>
   );
   return (
-    <AppPrivacyCover database={database}>
-      {returning ? <TransactionNotificationMonitor /> : null}
-      {returning ? <EarnWorkflowRecoveryMonitor /> : null}
-      {returning && qualificationBuild ? <SweepRecoveryMonitor /> : null}
-      {returning ? (
-        <WalletConnectProvider>{productStack}</WalletConnectProvider>
-      ) : (
-        productStack
-      )}
-    </AppPrivacyCover>
+    <AssetPortfolioPresentationProvider>
+      <AppPrivacyCover database={database}>
+        {returning ? <TransactionNotificationMonitor /> : null}
+        {returning ? <EarnWorkflowRecoveryMonitor /> : null}
+        {returning && qualificationBuild ? <SweepRecoveryMonitor /> : null}
+        {returning ? (
+          <WalletConnectProvider>
+            <PendingAccountActivationMonitor />
+            {productStack}
+          </WalletConnectProvider>
+        ) : (
+          productStack
+        )}
+      </AppPrivacyCover>
+    </AssetPortfolioPresentationProvider>
   );
 }
 

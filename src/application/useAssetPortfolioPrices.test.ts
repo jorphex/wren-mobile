@@ -20,11 +20,12 @@ test("portfolio quote polling stays activation-aware, account-free and foregroun
   assert.match(source, /5 \* 60 \* 1_000/u);
   assert.match(source, /active = true/u);
   assert.match(source, /if \(!active\) \{/u);
-  assert.match(source, /state\.identity === identity/u);
+  assert.match(source, /shared\.selectedPrices\.get\(identity\)/u);
+  assert.match(source, /publishSelectedPrices\(requestIdentity/u);
   assert.match(source, /phase: "loading" as const/u);
   assert.match(source, /onInactive: \(\) => cancel\(false\)/u);
   assert.match(source, /return \(\) => \{[\s\S]*cancel\(false\)/u);
-  assert.match(source, /current\.identity === requestIdentity/u);
+  assert.match(source, /selectedPrices\.get\(requestIdentity\)/u);
   assert.match(source, /batchedAssetPortfolioPriceIdentity/u);
   assert.match(source, /batchedAssetPortfolioRequestedAssetIds/u);
   assert.match(source, /onProgress: publishProgress/u);
@@ -33,7 +34,7 @@ test("portfolio quote polling stays activation-aware, account-free and foregroun
   assert.doesNotMatch(source, /AsyncStorage|accountAddress/u);
 });
 
-test("selected portfolio reads can withdraw when an aggregate scope owns the route", async () => {
+test("selected portfolio reads retain shared evidence while another scope owns the route", async () => {
   const source = await readFile(
     new URL("./useAssetPortfolio.ts", import.meta.url),
     "utf8",
@@ -41,6 +42,7 @@ test("selected portfolio reads can withdraw when an aggregate scope owns the rou
 
   assert.match(source, /active = true/u);
   assert.match(source, /if \(!active\) \{/u);
+  assert.match(source, /if \(!active\) \{[\s\S]*?cancel\(false\)/u);
   assert.match(source, /const visible = active \? state/u);
   assert.match(source, /onInactive: \(\) => cancel\(false\)/u);
   assert.match(source, /readCachedAssetPortfolio/u);
@@ -54,10 +56,12 @@ test("selected portfolio reads can withdraw when an aggregate scope owns the rou
   assert.match(source, /subscribeToAccountRegistry\(invalidateAuthority\)/u);
   assert.match(
     source,
-    /cancel\(true\);[\s\S]*AppState\.currentState === "active"/u,
+    /cancel\(false\);[\s\S]*AppState\.currentState === "active"/u,
   );
-  assert.match(
-    source,
-    /if \(!cachedPublished\)[\s\S]*?\} else \{[\s\S]*?current\.phase === "ready" && current\.refreshing[\s\S]*?refreshing: false/u,
-  );
+  assert.match(source, /current\?\.phase === "ready"/u);
+  assert.match(source, /cached: true,[\s\S]*refreshing: false/u);
+  assert.match(source, /selectedPortfolioNeedsRefresh/u);
+  assert.match(source, /setRevision\(\(current\) => current \+ 1\)/u);
+  assert.match(source, /revision !== handledRevision\.current/u);
+  assert.match(source, /if \(focused\.current\) void load\(force\)/u);
 });

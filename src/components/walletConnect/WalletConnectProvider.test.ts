@@ -16,7 +16,7 @@ test("the returning product stack owns one route-independent WalletConnect coord
   assert.match(home, /useWalletConnectContext\(\)/u);
   assert.match(
     layout,
-    /returning \? \(\s*<WalletConnectProvider>\{productStack\}<\/WalletConnectProvider>/u,
+    /returning \? \(\s*<WalletConnectProvider>\s*<PendingAccountActivationMonitor \/>\s*\{productStack\}\s*<\/WalletConnectProvider>/u,
   );
   assert.match(layout, /<Stack\.Protected guard=\{returning\}>/u);
 });

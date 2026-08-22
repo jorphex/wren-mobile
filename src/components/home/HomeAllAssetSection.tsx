@@ -28,6 +28,7 @@ export type HomeAllAssetPreviewItem = Readonly<{
 /** Preview rows retain their source network because symbol collisions are normal. */
 export function HomeAllAssetSection({
   balancesVisible,
+  balancesStale,
   cached,
   count,
   error,
@@ -37,8 +38,10 @@ export function HomeAllAssetSection({
   loading,
   onOpenAll,
   onOpenToken,
+  pricesStale,
 }: Readonly<{
   balancesVisible: boolean;
+  balancesStale: boolean;
   cached: boolean;
   count: number;
   error: string | undefined;
@@ -48,6 +51,7 @@ export function HomeAllAssetSection({
   loading: boolean;
   onOpenAll: () => void;
   onOpenToken: (contractAddress: string, chainId: string) => void;
+  pricesStale: boolean;
 }>) {
   return (
     <WrenLedgerSection
@@ -69,6 +73,11 @@ export function HomeAllAssetSection({
           Showing last known balances while Wren refreshes.
         </Text>
       ) : null}
+      {balancesStale && !cached ? (
+        <Text accessibilityLiveRegion="polite" style={styles.cached}>
+          Some balances are last known. Refresh did not cover them.
+        </Text>
+      ) : null}
       {loading && !cached ? (
         <Text accessibilityLiveRegion="polite" style={styles.cached}>
           Loading balances for enabled networks…
@@ -77,6 +86,11 @@ export function HomeAllAssetSection({
       {error ? (
         <Text accessibilityRole="alert" style={styles.warning}>
           {error}
+        </Text>
+      ) : null}
+      {pricesStale ? (
+        <Text accessibilityLiveRegion="polite" style={styles.cached}>
+          Showing last known prices. Refresh failed.
         </Text>
       ) : null}
       {items.map((item) => (

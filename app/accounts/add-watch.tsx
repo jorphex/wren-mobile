@@ -1,8 +1,14 @@
-import { useRouter } from "expo-router";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState, StyleSheet, Text } from "react-native";
 
+import {
+  AccountSelectionSettlementPendingError,
+  selectCurrentAccount,
+} from "../../src/application/accountRegistry";
+import { readPendingAccountActivation } from "../../src/adapters/sqlite/pendingAccountActivation";
+import { PendingAccountActivationRequiredError } from "../../src/application/pendingAccountActivation";
 import { admitWatchOnlyAccount } from "../../src/application/watchAccountAdmission";
 import {
   reResolveEnsObservation,
@@ -10,6 +16,7 @@ import {
   type EnsResolutionObservation,
 } from "../../src/application/ensResolution";
 import { useLiveEnsResolution } from "../../src/application/useLiveEnsResolution";
+import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { resolveWatchAccountInput } from "../../src/application/watchAccountInput";
 import { EnsResolutionFeedback } from "../../src/components/EnsResolutionFeedback";
@@ -18,7 +25,9 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import { wrenColors, wrenTextStyles } from "../../src/design/wren";
+import type { Account } from "../../src/domain/account";
 import {
   canonicalizeAccountLabel,
   MAX_ACCOUNT_LABEL_LENGTH,
@@ -26,14 +35,23 @@ import {
 
 export default function AddWatchAccountScreen() {
   const database = useSQLiteContext();
+  const navigation = useNavigation();
   const router = useRouter();
+  const { controller: walletConnect } = useWalletConnectContext();
   const vault = useVaultLifecycle(database);
   const operationPending = useRef(false);
+  const allowNavigation = useRef(false);
+  const mounted = useRef(false);
+  const pendingReadGeneration = useRef(0);
   const [address, setAddress] = useState("");
   const [label, setLabel] = useState("");
   const [adding, setAdding] = useState(false);
+  const [navigationPending, setNavigationPending] = useState(false);
   const [fieldError, setFieldError] = useState<string>();
   const [message, setMessage] = useState<string>();
+  const [pendingActivationId, setPendingActivationId] =
+    useState<Account["id"]>();
+  const [selectionCommitted, setSelectionCommitted] = useState(false);
   const [reviewEns, setReviewEns] = useState<EnsResolutionObservation>();
   const resolver = useRef<AbortController | undefined>(undefined);
   const labelEdited = useRef(false);
@@ -64,13 +82,120 @@ export default function AddWatchAccountScreen() {
     [],
   );
 
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      const generation = ++pendingReadGeneration.current;
+      void readPendingAccountActivation(database)
+        .then((accountId) => {
+          if (accountId && generation === pendingReadGeneration.current) {
+            setPendingActivationId(accountId);
+            setSelectionCommitted(false);
+            setMessage(
+              "Finish selecting the saved account before adding another.",
+            );
+          }
+        })
+        .catch(() => {
+          // The durable intent remains available to startup or the next retry.
+        });
+      return () => {
+        pendingReadGeneration.current += 1;
+      };
+    }, [database]),
+  );
+
+  useEffect(
+    () =>
+      navigation.addListener("beforeRemove", (event) => {
+        if (adding && !allowNavigation.current) event.preventDefault();
+      }),
+    [adding, navigation],
+  );
+
   const leave = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/accounts/add");
   };
 
+  const finishActivationNavigation = useCallback(() => {
+    if (!mounted.current || AppState.currentState !== "active") return false;
+    allowNavigation.current = true;
+    setNavigationPending(false);
+    router.dismissTo("/");
+    return true;
+  }, [router]);
+
+  useEffect(() => {
+    if (!navigationPending) return;
+    const resume = () => {
+      finishActivationNavigation();
+    };
+    resume();
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") resume();
+    });
+    return () => subscription.remove();
+  }, [finishActivationNavigation, navigationPending]);
+
+  const activateSavedAccount = async (accountId: Account["id"]) => {
+    await nativeAuthorityCoordinator.waitForLifecycleLock();
+    if (AppState.currentState !== "active") {
+      throw new Error("Account selection needs a foreground retry");
+    }
+    const selected = await selectCurrentAccount(
+      database,
+      nativeAuthorityCoordinator,
+      walletConnect.withdrawAllSessionsForCurrentAccount,
+      walletConnect.restoreCurrentAccount,
+      accountId,
+    );
+    if (selected.selected?.id !== accountId) {
+      throw new Error("Saved account did not become primary");
+    }
+    setPendingActivationId(undefined);
+    setSelectionCommitted(false);
+    if (!finishActivationNavigation() && mounted.current) {
+      setNavigationPending(true);
+      setMessage("Account selected. Wallet will open when Wren is active.");
+    }
+  };
+
+  const retryActivation = async () => {
+    if (operationPending.current || !pendingActivationId) return;
+    operationPending.current = true;
+    setAdding(true);
+    setMessage(undefined);
+    try {
+      await activateSavedAccount(pendingActivationId);
+    } catch (cause) {
+      if (cause instanceof AccountSelectionSettlementPendingError) {
+        setSelectionCommitted(true);
+        setMessage("Account selected. Finish secure access to continue.");
+      } else {
+        setMessage(
+          "The watch account was saved, but it could not be selected. Try again.",
+        );
+      }
+    } finally {
+      operationPending.current = false;
+      setAdding(false);
+    }
+  };
+
   const addWatchAccount = async () => {
-    if (operationPending.current || vault.phase !== "ready" || recoveryRequired)
+    if (
+      operationPending.current ||
+      navigationPending ||
+      vault.phase !== "ready" ||
+      recoveryRequired
+    )
       return;
     if (displayedEns.phase === "resolved") {
       setReviewEns(displayedEns.observation);
@@ -115,8 +240,27 @@ export default function AddWatchAccountScreen() {
           label.trim() || resolved.ens?.name || "Watch account",
         ),
       );
-      router.replace("/accounts");
-    } catch {
+      setPendingActivationId(resolved.account.id);
+      setSelectionCommitted(false);
+      try {
+        await activateSavedAccount(resolved.account.id);
+      } catch (cause) {
+        if (cause instanceof AccountSelectionSettlementPendingError) {
+          setSelectionCommitted(true);
+          setMessage("Account selected. Finish secure access to continue.");
+        } else {
+          setMessage(
+            "The watch account was saved, but it could not be selected. Try again.",
+          );
+        }
+      }
+    } catch (cause) {
+      if (cause instanceof PendingAccountActivationRequiredError) {
+        setPendingActivationId(cause.accountId);
+        setSelectionCommitted(false);
+        setMessage("Finish selecting the saved account before adding another.");
+        return;
+      }
       if (inputResolved) {
         setMessage("Watch account could not be saved. Nothing was added.");
       } else {
@@ -138,7 +282,7 @@ export default function AddWatchAccountScreen() {
         title="Watch account"
       >
         <WrenNotice
-          message="Setup stopped after a wallet was saved securely. Continue that protected setup before adding another account."
+          message="Setup stopped after a wallet was saved securely. Continue that secure setup before adding another account."
           tone="warning"
           title="Finish wallet setup"
         />
@@ -156,10 +300,30 @@ export default function AddWatchAccountScreen() {
         <WrenActionShelf>
           <WrenButton
             busy={adding}
-            busyLabel="Adding Watch account…"
-            disabled={liveEns.phase === "resolving" || vault.phase !== "ready"}
-            label="Add Watch account"
-            onPress={() => void addWatchAccount()}
+            busyLabel={
+              selectionCommitted
+                ? "Finishing secure access…"
+                : pendingActivationId
+                  ? "Selecting Watch account…"
+                  : "Adding Watch account…"
+            }
+            disabled={
+              navigationPending ||
+              (!pendingActivationId &&
+                (liveEns.phase === "resolving" || vault.phase !== "ready"))
+            }
+            label={
+              navigationPending
+                ? "Opening Wallet"
+                : selectionCommitted
+                  ? "Finish secure access"
+                  : pendingActivationId
+                    ? "Try selecting the account"
+                    : "Add Watch account"
+            }
+            onPress={() =>
+              void (pendingActivationId ? retryActivation() : addWatchAccount())
+            }
           />
         </WrenActionShelf>
       }
@@ -192,7 +356,12 @@ export default function AddWatchAccountScreen() {
       <WrenInput
         autoCapitalize="none"
         autoCorrect={false}
-        editable={!adding && vault.phase === "ready"}
+        editable={
+          !adding &&
+          !navigationPending &&
+          !pendingActivationId &&
+          vault.phase === "ready"
+        }
         {...(fieldError === undefined ? {} : { error: fieldError })}
         label="EVM address"
         onChangeText={(value) => {
@@ -212,7 +381,12 @@ export default function AddWatchAccountScreen() {
       <WrenInput
         autoCapitalize="words"
         autoCorrect
-        editable={!adding && vault.phase === "ready"}
+        editable={
+          !adding &&
+          !navigationPending &&
+          !pendingActivationId &&
+          vault.phase === "ready"
+        }
         label="Label (optional)"
         maxLength={MAX_ACCOUNT_LABEL_LENGTH}
         onChangeText={(value) => {
@@ -232,8 +406,20 @@ export default function AddWatchAccountScreen() {
       {message ? (
         <WrenNotice
           message={message}
-          tone="danger"
-          title="Watch account not added"
+          tone={
+            navigationPending
+              ? "pending"
+              : pendingActivationId
+                ? "warning"
+                : "danger"
+          }
+          title={
+            navigationPending
+              ? "Opening Wallet"
+              : pendingActivationId
+                ? "Watch account saved"
+                : "Watch account not added"
+          }
         />
       ) : null}
       <Text style={styles.note}>This account cannot sign transactions.</Text>

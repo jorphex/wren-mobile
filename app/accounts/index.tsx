@@ -118,8 +118,10 @@ export default function AccountsScreen() {
         />
       ) : registry.phase === "error" ? (
         <WrenStateView
+          actionLabel="Try again"
           kind="error"
           message={registry.message}
+          onAction={registry.refresh}
           title="Accounts unavailable"
         />
       ) : (
@@ -129,6 +131,7 @@ export default function AccountsScreen() {
               {accounts.map((account, index) => (
                 <WrenListRow
                   key={account.id}
+                  accessibilityHint="Opens account details and controls"
                   accessibilityLabel={`${accountLabel(labels, account)}, ${account.address}${registry.snapshot.selected?.id === account.id ? ", selected" : ""}`}
                   divided={index < accounts.length - 1}
                   leading={

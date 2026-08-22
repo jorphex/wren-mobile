@@ -82,7 +82,7 @@ export function useVaultLifecycle(database: SQLiteDatabase) {
       foreground = false;
       const lockGeneration = ++generation;
       setState({ phase: "starting" });
-      const lock = nativeAuthorityCoordinator.lockAndInvalidate();
+      const lock = nativeAuthorityCoordinator.lockForLifecycle();
       void lock.catch(() => {
         if (mounted && !foreground && lockGeneration === generation) {
           setState({ phase: "error" });

@@ -46,4 +46,16 @@ describe("onboarding route parameters", () => {
     assert.match(start, /completeOnboardingAfterVaultReconciliation/u);
     assert.match(welcome, /useVaultLifecycle/u);
   });
+
+  test("Android back cannot leave an in-flight onboarding mutation", () => {
+    const start = readFileSync("app/onboarding/start.tsx", "utf8");
+    const watch = readFileSync("app/onboarding/watch.tsx", "utf8");
+    for (const route of [start, watch]) {
+      assert.match(route, /navigation\.addListener\("beforeRemove"/u);
+      assert.match(route, /pending\.current \|\| busy/u);
+      assert.match(route, /event\.preventDefault\(\)/u);
+      assert.match(route, /allowNavigation\.current/u);
+    }
+    assert.match(watch, /resolver\.current\?\.abort\(\)/u);
+  });
 });

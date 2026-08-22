@@ -177,7 +177,7 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(addAccount, /onPress=\{vault\.refresh\}/u);
   assert.match(addWatch, /admitWatchOnlyAccount/u);
   assert.doesNotMatch(addWatch, /saveWatchOnlyAccount/u);
-  assert.match(addWatch, /label="Add Watch account"/u);
+  assert.match(addWatch, /: "Add Watch account"/u);
   assert.match(addWatch, /Track an EVM address without signing/u);
   assert.match(wallet, /navigateOnce\("\/accounts"\)/u);
   assert.match(control, /navigateOnce\("\/accounts"\)/u);

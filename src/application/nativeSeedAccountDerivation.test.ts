@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { getAddress } from "ethers";
@@ -7,8 +8,10 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import type { ManagedVaultAccountSnapshot } from "../adapters/sqlite/secretAccounts";
 import { createSecretAccount } from "../domain/account";
+import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
 import {
   DERIVED_SEED_ACCOUNT_DERIVATION_ENABLED,
+  DerivedSeedAccountSettlementPendingError,
   deriveAdmittedSeedAccount,
   deriveSeedAccount,
   selectSeedAccountDerivation,
@@ -39,6 +42,19 @@ function snapshot(
 }
 
 describe("native seed account derivation", () => {
+  test("production derivation uses the shared locked authority operation", () => {
+    const source = readFileSync(
+      "src/application/nativeSeedAccountDerivation.ts",
+      "utf8",
+    );
+    assert.match(source, /runWithNativeAuthority: <Result>/u);
+    assert.match(source, /runNativeAuthoritySnapshotOperation\(/u);
+    assert.match(
+      source,
+      /transition\.mutate\(\(\) => runtime\.native\.deriveSeedAccount/u,
+    );
+  });
+
   test("the production false gate touches neither database nor native", async () => {
     let accessed = false;
     const database = new Proxy(
@@ -245,11 +261,108 @@ describe("native seed account derivation", () => {
       },
     };
 
-    await assert.rejects(() =>
-      deriveAdmittedSeedAccount(runtime, { vaultId, accountNumber: 1 }),
+    await assert.rejects(
+      () => deriveAdmittedSeedAccount(runtime, { vaultId, accountNumber: 1 }),
+      (error) => {
+        assert.ok(error instanceof DerivedSeedAccountSettlementPendingError);
+        assert.equal(error.account.id.includes(address.toLowerCase()), false);
+        assert.equal(error.account.type, "seed");
+        return true;
+      },
     );
     assert.equal(admitted, true);
     assert.equal(notified, true);
+  });
+
+  test("reports a locked post-commit settlement failure without repeating derivation", async () => {
+    let nativeCalls = 0;
+    let admissions = 0;
+    let notifications = 0;
+    const runtime: AdmittedSeedAccountDerivationRuntime = {
+      native: {
+        async deriveSeedAccount(request) {
+          nativeCalls += 1;
+          return {
+            outcome: "derived",
+            vaultId: request.vaultId,
+            index: request.index,
+            derivationPath: `m/44'/60'/0'/0/${request.index}`,
+            address: getAddress(`0x${"ef".repeat(20)}`),
+          };
+        },
+      },
+      async readActiveSeedVault() {
+        return snapshot([]);
+      },
+      async admitDerivedSeedAccount() {
+        admissions += 1;
+      },
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async runWithNativeAuthority(operation) {
+        const coordinator = new NativeAuthorityCoordinator({
+          async lock() {},
+          async reconcile() {
+            return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+          },
+          async getStatus() {
+            throw new Error("status unavailable");
+          },
+        });
+        const transition = await coordinator.beginLockedTransition();
+        await operation(transition);
+        await transition.abort();
+        throw new Error("post-commit settlement failed");
+      },
+      notifyAccountRegistryChanged() {
+        notifications += 1;
+      },
+    };
+
+    let committedAccountId: string | undefined;
+    await assert.rejects(
+      deriveAdmittedSeedAccount(runtime, { vaultId, accountNumber: 1 }),
+      (error) => {
+        assert.ok(error instanceof DerivedSeedAccountSettlementPendingError);
+        committedAccountId = error.account.id;
+        return true;
+      },
+    );
+    assert.match(committedAccountId ?? "", /^local:/u);
+    assert.equal(nativeCalls, 1);
+    assert.equal(admissions, 1);
+    assert.equal(notifications, 1);
+  });
+
+  test("rejects an unresolved activation before native derivation", async () => {
+    let nativeCalls = 0;
+    const runtime: AdmittedSeedAccountDerivationRuntime = {
+      native: {
+        async deriveSeedAccount() {
+          nativeCalls += 1;
+          return { outcome: "cancelled" };
+        },
+      },
+      async readActiveSeedVault() {
+        throw new Error("must not read");
+      },
+      async admitDerivedSeedAccount() {
+        throw new Error("must not admit");
+      },
+      async reconcile() {
+        throw new Error("must not reconcile");
+      },
+      async requireNoPendingActivation() {
+        throw new Error("activation pending");
+      },
+      notifyAccountRegistryChanged() {},
+    };
+    await assert.rejects(
+      deriveAdmittedSeedAccount(runtime, { vaultId }),
+      /activation pending/u,
+    );
+    assert.equal(nativeCalls, 0);
   });
 
   test("fails closed for malformed native output, duplicate commands, and authority drift", async () => {

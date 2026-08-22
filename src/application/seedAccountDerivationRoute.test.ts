@@ -30,7 +30,7 @@ test("disabled derived-account route returns its boundary before mounting vault/
   assert.doesNotMatch(route, /deriveAdmittedSeedAccount/u);
 });
 
-test("derived-account route waits for live vault capability and clears its action flight", () => {
+test("derived-account route waits for live vault capability and retains its durable mutation flight", () => {
   assert.ok(
     route.indexOf("if (!nativeAvailable || !derivationAvailable)") <
       route.indexOf(
@@ -44,7 +44,10 @@ test("derived-account route waits for live vault capability and clears its actio
     /subtitle="Add another address from this recovery phrase\."/u,
   );
   assert.match(route, /leaveFlight\.run/u);
-  assert.match(route, /deriveFlight\.release\(\)/u);
+  assert.match(route, /mutationPending\.current = true/u);
+  assert.match(route, /mutationPending\.current = false/u);
+  assert.doesNotMatch(route, /deriveFlight\.release\(\)/u);
+  assert.match(route, /AppState\.currentState !== "active"\) return/u);
   assert.match(rootLayout, /<Stack\.Protected guard=\{returning\}>/u);
   assert.match(rootLayout, /<Stack\.Screen name="accounts"/u);
 });
@@ -82,7 +85,10 @@ test("derived-account route keeps the bounded picker and reviewed copy", () => {
   assert.match(route, /Nothing was changed\./u);
   assert.match(route, /usedAccountNumbers/u);
   assert.match(route, /Already added/u);
-  assert.match(route, /disabled=\{\s*accountNumberAlreadyAdded/u);
+  assert.match(
+    route,
+    /disabled=\{\s*!pendingActivationId &&\s*\(accountNumberAlreadyAdded/u,
+  );
   assert.doesNotMatch(route, /mnemonic|private key/u);
 });
 
