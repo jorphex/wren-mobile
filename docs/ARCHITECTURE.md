@@ -35,9 +35,12 @@ Schema v13 stores a singleton public `product_state` row. A newly created databa
 onboarding; every intact pre-v13 database migrates as returning, including a wallet whose last
 account was deliberately removed. Completing onboarding is a durable write performed only after
 the selected account path has settled. The isolated Android qualification variant offers native
-12-word creation, native CSPRNG private-key creation, mnemonic import, private-key import, a dedicated Watch form, or account-free
-entry according to exact native capabilities. A restart after account admission but before product
-completion offers only the idempotent completion step, never another secret-creation flow. Ordinary
+12-word creation, native CSPRNG private-key creation, mnemonic import, private-key import, a
+dedicated Watch form, or account-free entry according to exact native capabilities after an
+explicit Welcome route. A restart after account admission but before product completion offers only
+the idempotent completion step, never another secret-creation flow. If native durability committed
+first, reconciliation instead offers only the matching protected recovery flow until its public
+account admission settles. Ordinary
 distribution and current iOS secret capabilities remain false. The root owns the post-commit route
 replacement so protected route admission cannot race an unmounting onboarding screen.
 
@@ -197,6 +200,11 @@ pairing URI before WalletKit, processes only one scan at a time, and retains no 
 or persistence; bounded secure paste remains the fallback. Successful pairing moves to a waiting
 state until WalletKit supplies a separate proposal, whose account/chain/method authority is still
 reviewed through the request path above.
+
+Pairing waits at most 45 seconds for the matching proposal topic. Timeout, relay authentication,
+subscription, offline, and expired-or-duplicate failures collapse to bounded user-safe categories;
+closing, blurring, or backgrounding cancels the exact pairing generation. A failed shared WalletKit
+initialization is evicted so Scan again or Paste URI can create a fresh transport attempt.
 
 Active-session presentation is derived from one bounded EIP-155-only projection. Networks include
 canonical chains carried by CAIP-10 account grants even when WalletKit omits the optional `chains`
@@ -418,8 +426,9 @@ content, foreground alert, sound, badge, or signing/broadcast authority. Revoked
 prevents the background observer from starting.
 
 The production Assets route reads the durable selected account for either the Home network or a
-route-local All-networks view over enabled chains; All never changes Home and exposes no aggregate
-total. Native balance and each accepted custom ERC-20 use block-hash-anchored evidence; a failed
+route-local All-networks view over enabled chains; All never changes Home. Wallet may show a
+fiat-only total over available priced balances and explicitly states that native units vary by
+network; it never combines unlike native quantities. Native balance and each accepted custom ERC-20 use block-hash-anchored evidence; a failed
 token read stays unavailable rather than becoming zero or poisoning peers. ERC-20 identity is the canonical
 chain plus contract, metadata is always local and unverified, and `balanceOf` is executed against an
 EIP-1898 block-hash selector in one pinned session. The same session rereads the numbered block and
@@ -589,6 +598,25 @@ vault-kind and exact `vault ID + account type + address + derivation path` signe
 requires matching vault-kind membership; signing requires the complete signer tuple, including each
 separately admitted seed child. Neither platform exposes plaintext to JavaScript. Explicit admitted-
 vault deletion is likewise serialized and always removes the envelope before its wrapping key.
+Android imports expose a native-only Paste action; a dedicated secret field blocks platform context
+menus, insertion menus, hardware clipboard shortcuts, autofill, and accessibility clipboard or
+selection actions. Private-key reveal alone exposes an explicit secondary native Copy action with
+visible and spoken settlement. Its session-labelled sensitive clipboard entry is marked sensitive
+and Wren clears it after 60 seconds, settlement, or lifecycle withdrawal only while exact label and
+digest ownership can be verified. If Android hides clipboard identity after focus loss, ownership
+and the timer survive the dialog and retry on foreground; a newer or unverifiable clip is never
+cleared. Copy warnings therefore tell the user that the key may remain and to replace or clear the
+system clipboard when finished. Recovery phrases remain non-copyable. A lifecycle or
+presentation failure after a new seed commit returns the already-durable public outcome for
+admission, while process death leaves the vault discoverable through the recoverable-vault
+reconciliation set. Any recoverable vault excludes every new create/import request at both native
+and application boundaries. Native create/import admission also requires a successfully published
+reconciliation from the current foreground lifecycle epoch; cold start, background, failed work,
+and stale publication remain fail-closed instead of treating unknown inventory as empty. If
+authenticated recovery proves its exact wrapping key invalidated or
+its ciphertext integrity irrecoverable, Wren offers an explicit device-authenticated discard of
+that unadmitted artifact; reconciliation never deletes it automatically, and discard retains
+envelope-before-key ordering.
 The derived-account extension admits only child indexes 0 through 99 for an already-managed
 active seed vault, mapping to `m/44'/60'/0'/0/<index>`. Reconciliation now binds the complete public
 managed-vault/child inventory, including active empty seed vaults and deleting children, while
@@ -753,16 +781,16 @@ enable an ordinary distribution. Emulator and host checks are necessary but insu
 parity is dormant and uncompiled/untested on the required Apple toolchain, so it is a risk rather
 than qualification evidence.
 
-| Capability                        | Required retained evidence                                                                                                                                                                                                                                          | Status                                         |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| Android secret lifecycle          | API 30+ physical devices; strong biometric and device credential; create/import/recover/reveal/backup/delete/derived child; capture, rotation, background, lock, biometric-set change, process death, storage artifacts, duplicate paths, and accessibility timeout | Pending; qualification-only capability         |
-| Android personal-sign and EIP-712 | SIWE time transitions, permit deadlines, full disclosure, biometric cancellation/retry, selected-account or reconciliation mutation during authentication, WalletConnect disconnect/expiry, TalkBack and large text                                                 | Pending; qualification-only capabilities       |
-| Android native transfer           | Ethereum mainnet and Sepolia profiles; selected chain/config mutation during authentication; exact outbox persistence/restart; offline, timeout, wrong hash, reconcile, and identical-byte retry                                                                    | Pending; qualification-only capability         |
-| Android ERC-20 transfer           | Exact token provenance/decimals/calldata; token and native-fee balances; signer/chain/config mutation; biometric cancellation; outbox/restart/submission; TalkBack and large text                                                                                   | Pending; qualification-only capability         |
-| Android contract/wallet calls     | Full calldata/code and non-atomic bundle review; configured-RPC advisory labeling; signer/chain/config mutation; auth cancellation; exact signed-byte persistence, ordered settlement, and uncertain recovery                                                       | Pending; qualification-only capabilities       |
-| Android fixed-policy Earn         | Approval reset/exact/action ordering, locked receipt handoff, lifecycle cancellation, restart recovery, one-shot submission, TalkBack and large text                                                                                                                | Pending; qualification-only capability         |
-| Android release                   | Signed qualification install and cold start; backup-exclusion/restore behavior; no secrets in logs, screenshots, recents, clipboard, or JavaScript; supported API/device matrix                                                                                     | Pending; distribution gates stay false         |
-| iOS shared boundaries             | Xcode/CocoaPods compile plus device Keychain/LocalAuthentication, lifecycle/capture, VoiceOver, storage, signing-admission, and transaction tests                                                                                                                   | Deferred to the macOS/device lane; gates false |
+| Capability                        | Required retained evidence                                                                                                                                                                                                                                                                      | Status                                         |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Android secret lifecycle          | API 30+ physical devices; strong biometric and device credential; create/import/recover/reveal/backup/delete/derived child; capture, rotation, background, lock, biometric-set change, process death, storage artifacts, duplicate paths, and accessibility timeout                             | Pending; qualification-only capability         |
+| Android personal-sign and EIP-712 | SIWE time transitions, permit deadlines, full disclosure, biometric cancellation/retry, selected-account or reconciliation mutation during authentication, WalletConnect disconnect/expiry, TalkBack and large text                                                                             | Pending; qualification-only capabilities       |
+| Android native transfer           | Ethereum mainnet and Sepolia profiles; selected chain/config mutation during authentication; exact outbox persistence/restart; offline, timeout, wrong hash, reconcile, and identical-byte retry                                                                                                | Pending; qualification-only capability         |
+| Android ERC-20 transfer           | Exact token provenance/decimals/calldata; token and native-fee balances; signer/chain/config mutation; biometric cancellation; outbox/restart/submission; TalkBack and large text                                                                                                               | Pending; qualification-only capability         |
+| Android contract/wallet calls     | Full calldata/code and non-atomic bundle review; configured-RPC advisory labeling; signer/chain/config mutation; auth cancellation; exact signed-byte persistence, ordered settlement, and uncertain recovery                                                                                   | Pending; qualification-only capabilities       |
+| Android fixed-policy Earn         | Approval reset/exact/action ordering, locked receipt handoff, lifecycle cancellation, restart recovery, one-shot submission, TalkBack and large text                                                                                                                                            | Pending; qualification-only capability         |
+| Android release                   | Signed qualification install and cold start; backup-exclusion/restore behavior; no secrets in logs, screenshots, recents, or JavaScript; native-only private-key clipboard disclosure/sensitive marking/owned-entry clearing; recovery phrases remain non-copyable; supported API/device matrix | Pending; distribution gates stay false         |
+| iOS shared boundaries             | Xcode/CocoaPods compile plus device Keychain/LocalAuthentication, lifecycle/capture, VoiceOver, storage, signing-admission, and transaction tests                                                                                                                                               | Deferred to the macOS/device lane; gates false |
 
 ## External signer boundary
 

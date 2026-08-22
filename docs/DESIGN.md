@@ -19,6 +19,8 @@ and tactile details, never in euphemisms for risk or authority.
 ## Phone layout
 
 - Design portrait-first with safe areas on every edge. One surface owns scroll.
+  A short horizontal choice strip may scroll on its own axis when its options
+  cannot reflow without losing meaning; it never replaces the vertical owner.
 - Keep route headers compact. A route has one visible title hierarchy and, when
   needed, one short consequence-oriented subtitle.
 - Use flat ledger rows and spacing for repeated information. Avoid ornamental
@@ -47,6 +49,13 @@ Gold means action/focus; moss and mist are supporting information; straw is a
 warning; clay is failure or danger. Color never carries state alone. Token and
 network marks are selected only by canonical identity. Unknown assets retain a
 deterministic local fallback and a visible unverified label.
+
+Mutually exclusive choices use the shared flat selection row: a 5 dp control
+radius, moss surface and border when checked, and a visible check mark so color
+is never the only cue. Compact filters keep a 48 dp semantic target even when
+their visible row is 40 dp. Boolean controls use the shared 44 × 24 dp ledger
+switch with a square 18 dp thumb; its travel is derived from the geometry, not
+hard-coded. These controls are deliberately rectilinear rather than pills.
 
 ## Motion and feedback
 
