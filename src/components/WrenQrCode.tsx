@@ -1,6 +1,8 @@
 import { useMemo } from "react";
+import { PixelRatio } from "react-native";
 import Svg, { Path, Rect } from "react-native-svg";
-import { createQrMatrix } from "./qrCode";
+
+import { createQrMatrix, qrDisplaySizeForPixelRatio } from "./qrCode";
 
 function matrixPath(data: readonly (readonly boolean[])[]): string {
   return data
@@ -23,15 +25,16 @@ function matrixPath(data: readonly (readonly boolean[])[]): string {
 
 export function WrenQrCode({
   label,
-  size,
+  maxSize,
   value,
 }: {
   readonly label: string;
-  readonly size: number;
+  readonly maxSize: number;
   readonly value: string;
 }) {
   const qr = useMemo(() => createQrMatrix(value), [value]);
   const path = useMemo(() => matrixPath(qr.data), [qr.data]);
+  const size = qrDisplaySizeForPixelRatio(qr.size, maxSize, PixelRatio.get());
   return (
     <Svg
       accessibilityLabel={label}

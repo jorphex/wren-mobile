@@ -18,16 +18,12 @@ import { useChainRegistry } from "../../src/application/useChainRegistry";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenInput } from "../../src/components/WrenInput";
-import {
-  WrenFactRow,
-  WrenLedgerSection,
-} from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenQrCode } from "../../src/components/WrenQrCode";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
-import { wrenColors, wrenSpace } from "../../src/design/wren";
+import { wrenColors, wrenFonts, wrenSpace } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import {
   createReceivePaymentUri,
@@ -53,6 +49,7 @@ export default function ReceiveScreen() {
   const [amountOpen, setAmountOpen] = useState(false);
   const [amount, setAmount] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string>();
   const [shareError, setShareError] = useState<string>();
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
@@ -76,15 +73,19 @@ export default function ReceiveScreen() {
         : {},
     [account, accounts, profiles],
   );
+  const hasRequestedChain = requestedChainId !== undefined;
   const requestedChain =
     typeof requestedChainId === "string" ? requestedChainId : undefined;
   const chain =
     chains.phase !== "ready"
       ? undefined
-      : requestedChain
-        ? chains.snapshot.chains.find(
-            (candidate) => candidate.enabled && candidate.id === requestedChain,
-          )
+      : hasRequestedChain
+        ? requestedChain
+          ? chains.snapshot.chains.find(
+              (candidate) =>
+                candidate.enabled && candidate.id === requestedChain,
+            )
+          : undefined
         : chains.snapshot.selected;
   const networkName = chain
     ? networkPresentationName(chain.id, chain.name)
@@ -114,10 +115,19 @@ export default function ReceiveScreen() {
       return undefined;
     }
   }, [account, amountState.amount, amountState.error, chain]);
+  const qrLabel =
+    account && chain
+      ? `Payment request for ${account.address} on ${networkName}${
+          amountState.amount === undefined
+            ? ""
+            : ` requesting ${amount.trim()} ${chain.nativeCurrency.symbol}`
+        }`
+      : "Payment request";
 
   const copyAddress = () => {
     if (!account) return;
     systemAction.run(async () => {
+      setCopyError(undefined);
       try {
         await Clipboard.setStringAsync(account.address);
         setCopied(true);
@@ -125,6 +135,9 @@ export default function ReceiveScreen() {
         if (copyTimer.current) clearTimeout(copyTimer.current);
         copyTimer.current = setTimeout(() => setCopied(false), 1_800);
       } catch {
+        setCopyError(
+          "Wren could not copy the address. Select the address below and copy it manually.",
+        );
         AccessibilityInfo.announceForAccessibility(
           "Address could not be copied",
         );
@@ -143,7 +156,7 @@ export default function ReceiveScreen() {
         });
       } catch {
         setShareError(
-          "The payment request could not be shared. You can still copy the raw address.",
+          "The payment request could not be shared. You can still copy the full address.",
         );
       }
     });
@@ -151,7 +164,7 @@ export default function ReceiveScreen() {
 
   const loading = accounts.phase === "loading" || chains.phase === "loading";
   const requestedNetworkUnavailable =
-    chains.phase === "ready" && requestedChain !== undefined && !chain;
+    chains.phase === "ready" && hasRequestedChain && !chain;
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/");
@@ -163,13 +176,14 @@ export default function ReceiveScreen() {
         account && chain ? (
           <WrenActionShelf>
             <WrenButton
+              accessibilityLabel="Share payment request"
               accessibilityHint={
                 paymentUri
                   ? "Shares the exact payment request shown in the QR code"
-                  : "Enter a valid requested amount before sharing the payment request"
+                  : "Enter a valid amount or remove it before sharing the payment request"
               }
               disabled={!paymentUri}
-              label="Share payment request"
+              label="Share request"
               onPress={sharePaymentRequest}
               style={styles.shelfAction}
               variant="secondary"
@@ -183,8 +197,8 @@ export default function ReceiveScreen() {
           </WrenActionShelf>
         ) : undefined
       }
+      contentStyle={styles.content}
       onBack={goBack}
-      subtitle="Show the exact account and network before sharing."
       title="Receive"
     >
       {loading ? (
@@ -197,7 +211,7 @@ export default function ReceiveScreen() {
         <WrenStateView
           actionLabel="Go back"
           kind="error"
-          message="The saved account registry could not be read. No receive address is shown."
+          message="Wren could not read the saved account. No receive address is shown."
           onAction={goBack}
           title="Accounts unavailable"
         />
@@ -205,7 +219,7 @@ export default function ReceiveScreen() {
         <WrenStateView
           actionLabel="Try again"
           kind="error"
-          message="The saved network registry could not be read."
+          message="Wren could not read the saved networks."
           onAction={chains.refresh}
           title="Networks unavailable"
         />
@@ -221,51 +235,53 @@ export default function ReceiveScreen() {
         <WrenStateView
           actionLabel="Go back"
           kind="error"
-          message="The requested network is not enabled. Wren did not substitute a different network."
+          message="The requested network is not enabled. Wren did not use a different network."
           onAction={goBack}
           title="Network unavailable"
         />
       ) : chain ? (
         <>
-          <View style={styles.identity}>
-            <Text style={styles.eyebrow}>RECEIVING TO</Text>
+          <View style={styles.destination}>
             <Text style={styles.accountName}>
               {labels[account.id] ??
                 (account.type === "watch" ? "Watch account" : "Local wallet")}
             </Text>
-            <Text style={styles.network}>{networkName}</Text>
+            <Text style={styles.network}>on {networkName}</Text>
           </View>
 
           {paymentUri ? (
-            <View style={styles.qrFrame}>
+            <View style={styles.qr}>
               <WrenQrCode
-                label={`Receive QR code for ${account.address} on ${networkName}`}
-                size={Math.max(128, Math.min(224, width - wrenSpace[12]))}
+                label={qrLabel}
+                maxSize={Math.max(128, Math.min(192, width - wrenSpace[12]))}
                 value={paymentUri}
               />
             </View>
           ) : null}
 
-          <WrenLedgerSection title="Receive details">
-            <WrenFactRow
-              label="Account"
-              value={
-                labels[account.id] ??
-                (account.type === "watch" ? "Watch account" : "Local wallet")
-              }
+          <View style={styles.addressBlock}>
+            <Text style={styles.addressLabel}>Address</Text>
+            <Text
+              accessibilityLabel={`Full address ${account.address}`}
+              selectable
+              style={styles.address}
+            >
+              {account.address}
+            </Text>
+          </View>
+
+          {copyError ? (
+            <WrenNotice
+              message={copyError}
+              title="Copy unavailable"
+              tone="danger"
             />
-            <WrenFactRow label="Network" value={networkName} />
-            <WrenFactRow
-              label="Full address"
-              value={account.address}
-              valueRole="technical"
-            />
-          </WrenLedgerSection>
+          ) : null}
 
           {shareError ? (
             <WrenNotice
               message={shareError}
-              title="Payment-request sharing unavailable"
+              title="Payment request not shared"
               tone="danger"
             />
           ) : null}
@@ -303,7 +319,7 @@ export default function ReceiveScreen() {
           )}
 
           <WrenNotice
-            message={`Only send ${chain.nativeCurrency.symbol} on ${networkName} to this address. Wren does not verify who controls a copied address.`}
+            message={`Use this address only on ${networkName}. Confirm the asset is supported before sending. Wren does not verify who controls a copied address.`}
             title="Check the network"
             tone="warning"
           />
@@ -321,19 +337,44 @@ export default function ReceiveScreen() {
 }
 
 const styles = StyleSheet.create({
-  identity: { gap: wrenSpace[1] },
-  eyebrow: {
-    color: wrenColors.gold,
-    fontSize: 12,
-    letterSpacing: 0.8,
-    lineHeight: 16,
+  content: { gap: wrenSpace[4] },
+  destination: { alignItems: "center", gap: wrenSpace[1] },
+  accountName: {
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiMedium,
+    fontSize: 20,
+    lineHeight: 26,
   },
-  accountName: { color: wrenColors.textPrimary, fontSize: 20, lineHeight: 26 },
-  network: { color: wrenColors.textTertiary, fontSize: 13, lineHeight: 18 },
-  qrFrame: {
+  network: {
+    color: wrenColors.textTertiary,
+    fontFamily: wrenFonts.uiRegular,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  qr: {
     alignItems: "center",
-    backgroundColor: "#F2F4EF",
-    padding: wrenSpace[4],
+  },
+  addressBlock: {
+    alignItems: "center",
+    gap: wrenSpace[2],
+  },
+  addressLabel: {
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiMedium,
+    fontSize: 12,
+    letterSpacing: 0.2,
+    lineHeight: 16,
+    textTransform: "uppercase",
+  },
+  address: {
+    alignSelf: "stretch",
+    color: wrenColors.textPrimary,
+    flexShrink: 1,
+    fontFamily: wrenFonts.monoRegular,
+    fontSize: 13,
+    lineHeight: 20,
+    minWidth: 0,
+    textAlign: "center",
   },
   amountBlock: { gap: wrenSpace[3] },
   shelfAction: { flex: 1 },

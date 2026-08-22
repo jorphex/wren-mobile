@@ -9,7 +9,7 @@ test("Receive keeps one exact, chain-bound payment request for its QR and share 
   assert.match(receive, /value=\{paymentUri\}/u);
   assert.match(
     receive,
-    /size=\{Math\.max\(128, Math\.min\(224, width - wrenSpace\[12\]\)\)\}/u,
+    /maxSize=\{Math\.max\(128, Math\.min\(192, width - wrenSpace\[12\]\)\)\}/u,
   );
   assert.match(receive, /\{networkName\}/u);
   assert.match(
@@ -20,7 +20,7 @@ test("Receive keeps one exact, chain-bound payment request for its QR and share 
     receive,
     /requestedChain\s*\?[\s\S]*candidate\.id === requestedChain/u,
   );
-  assert.match(receive, /Wren did not substitute a different network/u);
+  assert.match(receive, /Wren did not use a different network/u);
   assert.match(
     receive,
     /label=\{copied \? "Address copied" : "Copy address"\}/u,
@@ -30,8 +30,13 @@ test("Receive keeps one exact, chain-bound payment request for its QR and share 
   assert.match(receive, /message: paymentUri/u);
   assert.match(receive, /title: "Wren payment request"/u);
   assert.match(receive, /disabled=\{!paymentUri\}/u);
-  assert.match(receive, /label="Share payment request"/u);
+  assert.match(receive, /label="Share request"/u);
+  assert.match(receive, /accessibilityLabel="Share payment request"/u);
   assert.match(receive, /Clipboard\.setStringAsync\(account\.address\)/u);
+  assert.match(receive, /setCopyError\(/u);
+  assert.match(receive, /Select the address below and copy it manually/u);
+  assert.match(receive, /hasRequestedChain && !chain/u);
+  assert.match(receive, /requesting \$\{amount\.trim\(\)\}/u);
   assert.doesNotMatch(receive, /message: account\.address/u);
   assert.doesNotMatch(receive, /paymentUri:/u);
 });

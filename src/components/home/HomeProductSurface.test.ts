@@ -122,7 +122,17 @@ test("Home All networks uses enabled portfolio evidence without changing Home", 
     /hasUnavailable \|\| hasUnpriced \? undefined : totalUsdMicros/u,
   );
   assert.match(allAssets, /showNetwork/u);
+  assert.match(
+    allAssets,
+    /Some balances are last known\. Refresh did not cover them\./u,
+  );
+  assert.match(home, /enabledAssetPortfolios\.stale/u);
+  assert.match(allAssets, /Showing last known prices\. Refresh failed\./u);
+  assert.match(home, /enabledAssetPortfolioPrices\.stale === true/u);
   assert.match(allBalance, /Native units vary by network/u);
+  const selectedAssets = source("src/components/home/HomeAssetSection.tsx");
+  assert.match(selectedAssets, /Showing last known data\. Refresh failed\./u);
+  assert.match(home, /assetPortfolio\.refreshFailed === true/u);
   assert.doesNotMatch(allBalance, /onToggleUnit/u);
   const accountHeader = source("src/components/home/HomeAccountHeader.tsx");
   assert.match(accountHeader, /Network scope, \$\{networkName\}/u);
@@ -156,8 +166,11 @@ test("Receive preserves exact account and requested-network authority", () => {
     receive,
     /candidate\.enabled && candidate\.id === requestedChain/u,
   );
-  assert.match(receive, /Wren did not substitute a different network/u);
+  assert.match(receive, /Wren did not use a different network/u);
   assert.match(receive, /!account \|\| !chain \|\| amountState\.error/u);
-  assert.match(receive, /<WrenFactRow[\s\S]*label="Full address"/u);
+  assert.match(
+    receive,
+    /accessibilityLabel=\{`Full address \$\{account\.address\}`\}/u,
+  );
   assert.match(receive, /<WrenActionShelf/u);
 });
