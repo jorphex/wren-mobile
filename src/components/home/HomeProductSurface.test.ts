@@ -54,13 +54,17 @@ test("connected-app and local-token decisions use Wren review overlays", () => {
   assert.doesNotMatch(token, /Alert\.alert|\bAlert\b/u);
 });
 
-test("Home account and network choices keep compact visual rows with radio semantics", () => {
+test("Home account and network choices use the shared verified radio control", () => {
   const home = source("app/(tabs)/index.tsx");
+  const selection = source("src/components/WrenSelection.tsx");
   assert.match(home, /function HomeRadioRow/u);
-  assert.match(home, /accessibilityRole="radio"/u);
-  assert.match(home, /accessibilityState=\{\{ busy, checked, disabled \}\}/u);
+  assert.match(home, /<WrenSelectionOption/u);
+  assert.match(selection, /accessibilityRole="radio"/u);
+  assert.match(selection, /name="verified"/u);
+  assert.doesNotMatch(home, />Selected</u);
   assert.match(home, /borderRadius: wrenRadii\.control/u);
   assert.doesNotMatch(home, /borderRadius: wrenRadii\.md/u);
+  assert.match(home, /Connected apps keep their approved network access\./u);
 });
 
 test("Home authority and asset rows retain readable technical captions", () => {
@@ -86,17 +90,63 @@ test("Home authority and asset rows retain readable technical captions", () => {
   }
 });
 
-test("Home pull to refresh settles after cached portfolio work finishes", () => {
+test("Home pull to refresh settles after the active scope finishes", () => {
   const home = source("app/(tabs)/index.tsx");
   assert.match(
     home,
-    /const assetPortfolioRefreshing =\s*assetPortfolio\.phase === "ready" && assetPortfolio\.refreshing/u,
+    /homeAssetScope === "all"\s*\? enabledAssetPortfolios\.phase === "loading"/u,
   );
   assert.match(
     home,
-    /const loading =\s*assetPortfolio\.phase === "loading" \|\|\s*assetPortfolioRefreshing \|\|\s*assetPortfolioPrices\.phase === "loading"/u,
+    /const loading = activePortfolioLoading \|\| activePriceLoading/u,
   );
   assert.match(home, /setWalletRefreshing\(false\)/u);
+});
+
+test("Home All networks uses enabled portfolio evidence without changing Home", () => {
+  const home = source("app/(tabs)/index.tsx");
+  const allAssets = source("src/components/home/HomeAllAssetSection.tsx");
+  const allBalance = source("src/components/home/HomeAllBalanceSummary.tsx");
+  assert.match(home, /type HomeAssetScope = "home" \| "all"/u);
+  assert.match(
+    home,
+    /useEnabledAssetPortfolios\(\s*database,\s*homeAssetScope === "all"/u,
+  );
+  assert.match(home, /useEnabledAssetPortfolioPrices\(/u);
+  assert.match(home, /setHomeAssetScope\("all"\)/u);
+  assert.match(home, /setHomeAssetScope\("home"\)/u);
+  assert.doesNotMatch(home, /selectHomeChain/u);
+  assert.match(home, /homeAssetScope === "all"\s*\? "All networks"/u);
+  assert.match(
+    home,
+    /hasUnavailable \|\| hasUnpriced \? undefined : totalUsdMicros/u,
+  );
+  assert.match(allAssets, /showNetwork/u);
+  assert.match(allBalance, /Native units vary by network/u);
+  assert.doesNotMatch(allBalance, /onToggleUnit/u);
+  const accountHeader = source("src/components/home/HomeAccountHeader.tsx");
+  assert.match(accountHeader, /Network scope, \$\{networkName\}/u);
+  assert.match(accountHeader, /Choose which networks Wallet shows/u);
+});
+
+test("Home closes and recovers WalletConnect pairing from its lifecycle", () => {
+  const home = source("app/(tabs)/index.tsx");
+  assert.match(
+    home,
+    /const cancelWalletConnectPairing = walletConnect\.cancelPairing/u,
+  );
+  assert.match(home, /cancelWalletConnectPairing\(\)/u);
+  assert.match(home, /const pairingModeFromLifecycle/u);
+  assert.match(home, /milestone === "awaiting-proposal"/u);
+  assert.doesNotMatch(
+    home.slice(
+      home.indexOf("const pairingModeFromLifecycle"),
+      home.indexOf("const approveProposal"),
+    ),
+    /milestone === "proposal-timeout"|milestone === "failed"/u,
+  );
+  assert.doesNotMatch(home, /useFocusEffect\([\s\S]*?walletConnect\]\)/u);
+  assert.match(home, /pairingMode=\{pairingModeFromLifecycle\}/u);
 });
 
 test("Receive preserves exact account and requested-network authority", () => {

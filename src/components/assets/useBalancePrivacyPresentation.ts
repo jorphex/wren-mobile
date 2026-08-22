@@ -15,6 +15,13 @@ import type {
 import { revalidateBalancePrivacyScope } from "../../domain/balancePrivacy";
 
 export const MASKED_BALANCE_VALUE = "••••";
+const EMPTY_HIDDEN_ASSET_IDS: ReadonlySet<string> = new Set();
+
+type BalancePrivacyEvidence = Readonly<{
+  scopeSignature: string;
+  preference: BalancePrivacyPreference;
+  hiddenAssetIds: ReadonlySet<string>;
+}>;
 
 export function maskBalanceValue(
   value: string,
@@ -31,10 +38,7 @@ export function useBalancePrivacyPresentation(
   database: SQLiteDatabase,
   scopes: readonly BalancePrivacyScope[],
 ) {
-  const [preference, setPreference] = useState<BalancePrivacyPreference>();
-  const [hiddenAssetIds, setHiddenAssetIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [evidence, setEvidence] = useState<BalancePrivacyEvidence>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const generation = useRef(0);
@@ -68,23 +72,25 @@ export function useBalancePrivacyPresentation(
       const requestedAssets = new Set(
         stableScopes.map((scope) => scope.assetId),
       );
-      setPreference(nextPreference);
-      setHiddenAssetIds(
-        new Set(
+      setEvidence(
+        Object.freeze({
+          scopeSignature,
+          preference: nextPreference,
+          hiddenAssetIds: new Set(
           hidden
             .filter((scope) => requestedAssets.has(scope.assetId))
             .map((scope) => scope.assetId),
-        ),
+          ),
+        }),
       );
       setError(undefined);
     } catch {
       if (current !== generation.current) return;
       // A failed preference read must never expose account-derived presentation.
-      setPreference(undefined);
-      setHiddenAssetIds(new Set());
+      setEvidence(undefined);
       setError("Privacy settings could not be read. Values stay hidden.");
     }
-  }, [database, stableScopes]);
+  }, [database, scopeSignature, stableScopes]);
 
   useEffect(() => {
     queueMicrotask(() => void refresh());
@@ -100,7 +106,11 @@ export function useBalancePrivacyPresentation(
           database,
           hidden ? "hidden" : "visible",
         );
-        setPreference(next);
+        setEvidence((current) =>
+          current?.scopeSignature === scopeSignature
+            ? Object.freeze({ ...current, preference: next })
+            : current,
+        );
         setError(undefined);
       } catch {
         setError("Could not save privacy preference.");
@@ -108,7 +118,7 @@ export function useBalancePrivacyPresentation(
         setSaving(false);
       }
     },
-    [database, saving],
+    [database, saving, scopeSignature],
   );
 
   const setAssetHidden = useCallback(
@@ -117,11 +127,12 @@ export function useBalancePrivacyPresentation(
       setSaving(true);
       try {
         const persisted = await setBalanceAssetHidden(database, scope, hidden);
-        setHiddenAssetIds((current) => {
-          const next = new Set(current);
-          if (persisted) next.add(scope.assetId);
-          else next.delete(scope.assetId);
-          return next;
+        setEvidence((current) => {
+          if (current?.scopeSignature !== scopeSignature) return current;
+          const hiddenAssetIds = new Set(current.hiddenAssetIds);
+          if (persisted) hiddenAssetIds.add(scope.assetId);
+          else hiddenAssetIds.delete(scope.assetId);
+          return Object.freeze({ ...current, hiddenAssetIds });
         });
         setError(undefined);
       } catch {
@@ -130,13 +141,16 @@ export function useBalancePrivacyPresentation(
         setSaving(false);
       }
     },
-    [database, saving],
+    [database, saving, scopeSignature],
   );
 
+  const currentEvidence =
+    evidence?.scopeSignature === scopeSignature ? evidence : undefined;
+
   return Object.freeze({
-    accountValuesHidden: preference !== "visible",
+    accountValuesHidden: currentEvidence?.preference !== "visible",
     error,
-    hiddenAssetIds,
+    hiddenAssetIds: currentEvidence?.hiddenAssetIds ?? EMPTY_HIDDEN_ASSET_IDS,
     saving,
     setAssetHidden,
     setGlobalHidden,

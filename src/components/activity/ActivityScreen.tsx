@@ -22,14 +22,16 @@ import {
 import {
   useWrenLargeTextLayout,
   wrenColors,
+  wrenRadii,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
 } from "../../design/wren";
-import { WrenIcon } from "../WrenIcon";
+import { WrenHeaderAction } from "../WrenHeaderAction";
 import { WrenInput } from "../WrenInput";
 import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
+import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
 import { WrenStateView } from "../WrenStateView";
 import { ActivityTimelineRow } from "./ActivityTimelineList";
 import { activityNetworkLabel } from "./activityNetworkPresentation";
@@ -105,20 +107,13 @@ export function ActivityScreen({
       backgroundMotionSeed={1}
       contentStyle={styles.screenContent}
       headerAction={
-        <Pressable
+        <WrenHeaderAction
           accessibilityLabel="Refresh activity"
-          accessibilityRole="button"
-          accessibilityState={{ busy: loading, disabled: loading }}
+          busy={loading}
           disabled={loading}
-          hitSlop={8}
+          icon="refresh"
           onPress={onRefresh}
-          style={({ pressed }) => [
-            styles.headerAction,
-            pressed && styles.pressed,
-          ]}
-        >
-          <WrenIcon color={wrenColors.gold} name="refresh" size={18} />
-        </Pressable>
+        />
       }
       {...(onBack ? { onBack } : {})}
       presentation={onBack ? "route" : "tab"}
@@ -412,38 +407,35 @@ function FilterRow<T extends string>({
       {options.map(([value, text]) => {
         const active = value === selected;
         return (
-          <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{ checked: active }}
+          <WrenSelectionOption
+            compact
             key={value}
+            label={text}
             onPress={() => onSelect(value)}
-            style={({ pressed }) => [
-              styles.filter,
-              active && styles.filterActive,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text
-              style={[styles.filterText, active && styles.filterTextActive]}
-            >
-              {text}
-            </Text>
-          </Pressable>
+            selected={active}
+            style={[styles.filter]}
+          />
         );
       })}
     </View>
   );
   return (
-    <View accessibilityRole="radiogroup" style={styles.filterLine}>
+    <WrenSelectionGroup
+      style={[styles.filterLine, largeText && styles.filterLineLarge]}
+    >
       <Text style={styles.filterLabel}>{label}</Text>
       {largeText ? (
         choices
       ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.filterScroller}
+        >
           {choices}
         </ScrollView>
       )}
-    </View>
+    </WrenSelectionGroup>
   );
 }
 
@@ -462,12 +454,6 @@ const styles = StyleSheet.create({
     gap: 0,
     paddingBottom: 0,
   },
-  headerAction: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: wrenTargets.action,
-    width: wrenTargets.action,
-  },
   content: {
     flexGrow: 1,
     paddingBottom: wrenSpace[12],
@@ -475,31 +461,28 @@ const styles = StyleSheet.create({
   },
   noticeBlock: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
   controls: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
-  filterLine: { alignItems: "flex-start", gap: wrenSpace[1] },
+  filterLine: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[2],
+  },
+  filterLineLarge: { alignItems: "flex-start", flexDirection: "column" },
   filterLabel: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
+    minWidth: 52,
   },
+  filterScroller: { flex: 1 },
   filterOptions: {
     flexDirection: "row",
     gap: wrenSpace[2],
     paddingRight: wrenSpace[2],
+    paddingVertical: wrenSpace[1],
   },
   filterOptionsLarge: { flexWrap: "wrap", paddingRight: 0 },
   filter: {
-    borderColor: wrenColors.border,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    justifyContent: "center",
-    minHeight: wrenTargets.action,
-    paddingHorizontal: wrenSpace[3],
+    flexGrow: 1,
   },
-  filterActive: {
-    backgroundColor: wrenColors.gold,
-    borderColor: wrenColors.gold,
-  },
-  filterText: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
-  filterTextActive: { color: wrenColors.walletCanvas },
   refreshing: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
@@ -529,7 +512,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     alignSelf: "stretch",
     borderColor: wrenColors.danger,
-    borderRadius: 10,
+    borderRadius: wrenRadii.control,
     borderWidth: StyleSheet.hairlineWidth,
     justifyContent: "center",
     marginTop: wrenSpace[6],

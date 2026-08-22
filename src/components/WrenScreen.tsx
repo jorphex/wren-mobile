@@ -66,6 +66,9 @@ export function WrenScreen({
   const tabRoot = presentation === "tab";
   const largeText = useWrenLargeTextLayout();
   const fixedShelf = actionShelf ?? footer;
+  const hasRouteHeader = !tabRoot && (onBack !== undefined || headerAction);
+  const twoRowRouteHeader =
+    largeText && onBack !== undefined && headerAction !== undefined;
   const content = (
     <View style={[styles.content, tabRoot && styles.tabContent, contentStyle]}>
       {hero ?? (
@@ -96,8 +99,10 @@ export function WrenScreen({
       variant="dashboard"
     >
       <SafeAreaView style={styles.safeArea}>
-        {!tabRoot ? (
-          <View style={[styles.header, largeText && styles.headerLargeText]}>
+        {hasRouteHeader ? (
+          <View
+            style={[styles.header, twoRowRouteHeader && styles.headerLargeText]}
+          >
             {onBack ? (
               <Pressable
                 accessibilityLabel={backLabel}
@@ -126,7 +131,7 @@ export function WrenScreen({
             <View
               style={[
                 styles.headerAction,
-                largeText && styles.headerActionLargeText,
+                twoRowRouteHeader && styles.headerActionLargeText,
               ]}
             >
               {headerAction}
@@ -139,9 +144,11 @@ export function WrenScreen({
         >
           {scroll ? (
             <ScrollView
+              alwaysBounceVertical={false}
               automaticallyAdjustKeyboardInsets
               contentContainerStyle={styles.scrollContent}
               keyboardShouldPersistTaps={keyboardShouldPersistTaps}
+              overScrollMode="never"
               refreshControl={refreshControl}
               showsVerticalScrollIndicator={false}
             >
@@ -204,7 +211,7 @@ const styles = StyleSheet.create({
   staticContent: { flex: 1 },
   content: {
     gap: wrenSpace[6],
-    paddingBottom: wrenSpace[12],
+    paddingBottom: wrenSpace[6],
     paddingHorizontal: wrenSpace[5],
     paddingTop: wrenSpace[2],
   },

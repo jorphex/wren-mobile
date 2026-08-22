@@ -263,14 +263,14 @@ export function HomeWalletConnectPresenter({
             ) : null}
             {!proposal.compatibleWithCurrentCapabilities ? (
               <WrenNotice
-                message="This request needs capabilities that are unavailable."
+                message="This request asks for capabilities that are not available."
                 title="Cannot connect"
                 tone="warning"
               />
             ) : null}
             {!canApprove && !controller.busy ? (
               <Text style={styles.blocked}>
-                Connect stays unavailable until every blocking check passes.
+                Connect remains unavailable until all blocking checks pass.
               </Text>
             ) : null}
             {controller.state.message ? (
@@ -348,7 +348,7 @@ function ConnectedSessions({
     return (
       <WrenStateView
         kind="loading"
-        message="Starting WalletConnect."
+        message="Starting WalletConnect…"
         title="Starting…"
       />
     );
@@ -367,7 +367,7 @@ function ConnectedSessions({
       <WrenStateView
         actionLabel="Try again"
         kind="error"
-        message="Connected apps could not be loaded."
+        message="Could not load connected apps."
         onAction={controller.retryStart}
         title="WalletConnect unavailable"
       />
@@ -449,16 +449,27 @@ function PairingContent({
     return (
       <WrenStateView
         kind="loading"
-        message="Starting WalletConnect."
+        message="Starting WalletConnect…"
         title="Starting…"
       />
     );
   }
-  if (controller.state.status !== "ready") {
+  if (controller.state.status === "disabled") {
     return (
       <WrenStateView
+        kind="empty"
+        message="WalletConnect is not configured in this build."
+        title="Not configured"
+      />
+    );
+  }
+  if (controller.state.status === "error") {
+    return (
+      <WrenStateView
+        actionLabel="Try again"
         kind="error"
-        message="WalletConnect is unavailable in this build."
+        message="Could not start WalletConnect."
+        onAction={controller.retryStart}
         title="Cannot connect"
       />
     );
@@ -479,6 +490,7 @@ function PairingContent({
           focused={focused}
           onCancel={onClose}
           onPaired={() => onSetPairingMode("waiting")}
+          onPairingFailed={() => onSetPairingMode("waiting")}
           onPairingUri={onPairScannedUri}
           visible
         />
@@ -491,14 +503,36 @@ function PairingContent({
     );
   }
   if (pairingMode === "waiting") {
+    const recoverable =
+      controller.state.pairing.milestone === "proposal-timeout" ||
+      controller.state.pairing.milestone === "failed";
     return (
-      <WrenStateView
-        actionLabel="Close"
-        kind="pending"
-        message="Waiting for the app to send a connection request."
-        onAction={onClose}
-        title="Pairing ready"
-      />
+      <View style={styles.pairingFlow}>
+        <WrenNotice
+          message={
+            controller.state.message ??
+            "Keep Wren open while the app sends its connection request."
+          }
+          tone={recoverable ? "warning" : "pending"}
+          title={recoverable ? "No request arrived" : "Waiting for request"}
+        />
+        <View style={styles.pairingRecoveryActions}>
+          {recoverable ? (
+            <>
+              <WrenButton
+                label="Scan again"
+                onPress={() => onSetPairingMode("scanner")}
+              />
+              <WrenButton
+                label="Paste URI"
+                onPress={() => onSetPairingMode("paste")}
+                variant="secondary"
+              />
+            </>
+          ) : null}
+          <WrenButton label="Close" onPress={onClose} variant="secondary" />
+        </View>
+      </View>
     );
   }
   return (
@@ -597,6 +631,7 @@ const styles = StyleSheet.create({
   reviewFlow: { gap: wrenSpace[4] },
   sessionFlow: { gap: wrenSpace[5] },
   pairingFlow: { gap: wrenSpace[3] },
+  pairingRecoveryActions: { gap: wrenSpace[2] },
   origin: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   blocked: { ...wrenTextStyles.small, color: wrenColors.warning },

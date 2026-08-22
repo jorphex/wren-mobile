@@ -98,6 +98,8 @@ const EVM_ADDRESS_PARAM = /^0x[0-9a-fA-F]{40}$/;
 const MAX_DEFERRED_REQUESTS = 256;
 const SETTLEMENT_RETRY_DELAY_MS = 2_000;
 const MAX_SAFE_JOURNAL_BYTES = 64 * 1_024;
+/** A paired relay must promptly deliver a proposal or the user can recover. */
+export const WALLETCONNECT_PROPOSAL_TIMEOUT_MS = 45_000;
 
 type Client = Awaited<ReturnType<typeof WalletKit.init>>;
 type QualifiedChainResolution = Readonly<{
@@ -261,6 +263,14 @@ export type WalletConnectTransportEvent =
   | { readonly type: "proposal"; readonly proposal: WalletConnectProposalView }
   | { readonly type: "proposal-closed"; readonly id: number }
   | {
+      /**
+       * Local-only pairing progress. It intentionally excludes URI, pairing
+       * topic, peer metadata, and raw relay errors.
+       */
+      readonly type: "pairing";
+      readonly pairing: WalletConnectPairingState;
+    }
+  | {
       readonly type: "sessions-changed";
       readonly count: number;
       readonly sessions: readonly WalletConnectSessionView[];
@@ -302,6 +312,23 @@ export type WalletConnectTransportEvent =
       readonly type: "guardrail-warning-closed";
       readonly reviewId: string;
     };
+
+export type WalletConnectPairingFailureCategory =
+  "offline" | "relay-auth" | "expired-or-duplicate" | "subscribe" | "unknown";
+
+export type WalletConnectPairingMilestone =
+  | "idle"
+  | "pairing"
+  | "awaiting-proposal"
+  | "proposal-received"
+  | "proposal-timeout"
+  | "failed";
+
+export type WalletConnectPairingState = Readonly<{
+  readonly generation: number;
+  readonly milestone: WalletConnectPairingMilestone;
+  readonly failure: WalletConnectPairingFailureCategory | undefined;
+}>;
 
 type TransportListener = (event: WalletConnectTransportEvent) => void;
 
@@ -559,11 +586,32 @@ function validatePairingUri(candidate: string) {
     ) {
       throw new Error("Invalid WalletConnect URI");
     }
+    return Object.freeze({ uri, pairingTopic: parsed.topic });
   } catch {
     throw new Error("Invalid WalletConnect URI");
   }
+}
 
-  return uri;
+/** Categorizes only fixed, local-safe diagnostics; raw relay text is discarded. */
+function pairingFailureCategory(
+  error: unknown,
+): WalletConnectPairingFailureCategory {
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  if (/offline|network|internet|fetch|socket|timeout/u.test(message)) {
+    return "offline";
+  }
+  if (
+    /allowlist|allow.?list|project.?id|unauthori[sz]ed|forbidden|\b40[13]\b/u.test(
+      message,
+    )
+  ) {
+    return "relay-auth";
+  }
+  if (/expired|duplicate|already.*pair|pairing.*exist/u.test(message)) {
+    return "expired-or-duplicate";
+  }
+  if (/subscri/u.test(message)) return "subscribe";
+  return "unknown";
 }
 
 export class WalletConnectTransport {
@@ -641,6 +689,18 @@ export class WalletConnectTransport {
   private readonly attemptedRemoteDisconnects = new Set<string>();
   private readonly failedRemoteDisconnects = new Set<string>();
   private withdrawalTransition: Promise<void> = Promise.resolve();
+  private pairingGeneration = 0;
+  private pairingTimeout: ReturnType<typeof setTimeout> | undefined;
+  private activePairingGeneration: number | undefined;
+  private activePairingCompletion:
+    | {
+        readonly generation: number;
+        readonly promise: Promise<WalletConnectPairingMilestone>;
+        readonly resolve: (milestone: WalletConnectPairingMilestone) => void;
+      }
+    | undefined;
+  /** Retained only while matching this exact pending relay proposal. */
+  private activePairingTopic: string | undefined;
   private activeSigning:
     | {
         readonly identity: string;
@@ -659,6 +719,7 @@ export class WalletConnectTransport {
     private readonly revocationStore: WalletConnectRevocationStore,
     revokedTopics: readonly string[],
     private readonly qualificationBuild = false,
+    private readonly proposalTimeoutMs = WALLETCONNECT_PROPOSAL_TIMEOUT_MS,
   ) {
     this.revokedTopics = new Set(revokedTopics);
     client.on("session_proposal", (event) => {
@@ -669,6 +730,7 @@ export class WalletConnectTransport {
         type: "proposal",
         proposal: inspectProposal(event, grantable),
       });
+      this.completePairingWithProposal(event.params.pairingTopic);
     });
     client.on("proposal_expire", ({ id }) => {
       this.proposals.delete(id);
@@ -919,8 +981,117 @@ export class WalletConnectTransport {
   }
 
   async pair(candidate: string) {
-    const uri = validatePairingUri(candidate);
-    await this.client.pair({ uri });
+    const { uri, pairingTopic } = validatePairingUri(candidate);
+    const { generation, completion } = this.beginPairing(pairingTopic);
+    const result = await Promise.race([
+      this.client.pair({ uri }).then(
+        () => ({ kind: "paired" as const }),
+        (error: unknown) => ({ kind: "failed" as const, error }),
+      ),
+      completion.then((milestone) => ({
+        kind: "lifecycle" as const,
+        milestone,
+      })),
+    ]);
+    if (result.kind === "lifecycle") {
+      if (result.milestone === "proposal-received") return;
+      throw new Error(
+        result.milestone === "proposal-timeout"
+          ? "WalletConnect pairing timed out"
+          : "WalletConnect pairing cancelled",
+      );
+    }
+    if (result.kind === "failed") {
+      if (this.activePairingGeneration === generation) {
+        this.finishPairing(
+          generation,
+          "failed",
+          pairingFailureCategory(result.error),
+        );
+      }
+      throw result.error;
+    }
+    if (this.activePairingGeneration !== generation) return;
+    this.emitPairing(generation, "awaiting-proposal");
+  }
+
+  /** Invalidates a pending relay wait on close, backgrounding, or replacement. */
+  cancelPairing(): void {
+    const generation = this.activePairingGeneration;
+    if (generation === undefined) return;
+    this.clearPairingTimeout();
+    this.activePairingGeneration = undefined;
+    this.activePairingTopic = undefined;
+    const completion = this.activePairingCompletion;
+    this.activePairingCompletion = undefined;
+    this.emitPairing(generation, "idle");
+    completion?.resolve("idle");
+  }
+
+  private beginPairing(pairingTopic: string) {
+    this.cancelPairing();
+    const generation = ++this.pairingGeneration;
+    let resolveCompletion:
+      ((milestone: WalletConnectPairingMilestone) => void) | undefined;
+    const completion = new Promise<WalletConnectPairingMilestone>((resolve) => {
+      resolveCompletion = resolve;
+    });
+    this.activePairingGeneration = generation;
+    this.activePairingTopic = pairingTopic;
+    this.activePairingCompletion = {
+      generation,
+      promise: completion,
+      resolve: (milestone) => resolveCompletion?.(milestone),
+    };
+    this.emitPairing(generation, "pairing");
+    this.pairingTimeout = setTimeout(() => {
+      if (this.activePairingGeneration !== generation) return;
+      this.finishPairing(generation, "proposal-timeout");
+    }, this.proposalTimeoutMs);
+    return { generation, completion };
+  }
+
+  private completePairingWithProposal(pairingTopic: unknown) {
+    const generation = this.activePairingGeneration;
+    if (generation === undefined || pairingTopic !== this.activePairingTopic) {
+      return;
+    }
+    this.finishPairing(generation, "proposal-received");
+  }
+
+  private finishPairing(
+    generation: number,
+    milestone: Exclude<
+      WalletConnectPairingMilestone,
+      "idle" | "pairing" | "awaiting-proposal"
+    >,
+    failure?: WalletConnectPairingFailureCategory,
+  ) {
+    if (this.activePairingGeneration !== generation) return;
+    this.clearPairingTimeout();
+    this.activePairingGeneration = undefined;
+    this.activePairingTopic = undefined;
+    const completion = this.activePairingCompletion;
+    this.activePairingCompletion = undefined;
+    this.emitPairing(generation, milestone, failure);
+    completion?.resolve(milestone);
+  }
+
+  private clearPairingTimeout() {
+    if (!this.pairingTimeout) return;
+    clearTimeout(this.pairingTimeout);
+    this.pairingTimeout = undefined;
+  }
+
+  private emitPairing(
+    generation: number,
+    milestone: WalletConnectPairingMilestone,
+    failure?: WalletConnectPairingFailureCategory,
+  ) {
+    this.emit({
+      type: "pairing",
+      pairing: Object.freeze({ generation, milestone, failure }),
+    });
   }
 
   /** Pause admission synchronously while public account/chain authority reloads. */
@@ -3443,6 +3614,13 @@ export function getWalletConnectTransport(
   if (!transport) {
     transport = WalletConnectTransport.create(projectId, qualificationBuild);
     sharedTransports.set(key, transport);
+    // Keep successful concurrent initialization single-flight, but never pin a
+    // rejected promise: Retry must make a fresh SDK/Core initialization.
+    void transport.catch(() => {
+      if (sharedTransports.get(key) === transport) {
+        sharedTransports.delete(key);
+      }
+    });
   }
   return transport;
 }

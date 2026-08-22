@@ -32,6 +32,10 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import {
+  WrenSelectionGroup,
+  WrenSelectionOption,
+} from "../../src/components/WrenSelection";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -414,11 +418,10 @@ export default function AddAssetScreen() {
             title="Choose network"
             visible={networkPickerOpen}
           >
-            <View style={styles.networkSheetContent}>
+            <WrenSelectionGroup style={styles.networkSheetContent}>
               {enabledChains.map((candidate) => (
-                <WrenButton
+                <WrenSelectionOption
                   key={candidate.id}
-                  accessibilityLabel={`${candidate.name}${candidate.id === chain?.id ? ", selected" : ""}`}
                   label={candidate.name}
                   onPress={() => {
                     cancelReview();
@@ -427,10 +430,9 @@ export default function AddAssetScreen() {
                     setMessage(undefined);
                   }}
                   selected={candidate.id === chain?.id}
-                  variant={candidate.id === chain?.id ? "primary" : "secondary"}
                 />
               ))}
-            </View>
+            </WrenSelectionGroup>
           </WrenSheet>
         </View>
       ) : evidence ? (

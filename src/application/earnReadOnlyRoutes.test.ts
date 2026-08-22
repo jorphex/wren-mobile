@@ -64,6 +64,7 @@ test("Earn uses the shared Wren-native screen, list, state, and evidence system"
   assert.doesNotMatch(primitives, /borderTopWidth/u);
   assert.match(primitives, /fontFamily: wrenFonts\.uiMedium/u);
   assert.match(primitives, /fontFamily: wrenFonts\.uiRegular/u);
+  assert.match(primitives, /heroEyebrow: \{[\s\S]*fontSize: 12/u);
   assert.match(primitives, /minHeight: 64/u);
   assert.match(primitives, /paddingVertical: wrenSpace\[2\]/u);
   assert.match(yearnLogo, /viewBox="0 0 929\.7 256\.1"/u);
@@ -104,6 +105,11 @@ test("Earn detail distinguishes catalog authority from an empty account book", (
   assert.match(detail, /smart-contract and strategy risk/u);
   assert.match(detail, /useSingleNavigation/u);
   assert.match(detail, /Choose how to earn/u);
+  assert.match(detail, /const description = earnVariantDescription\(/u);
+  assert.match(
+    detail,
+    /accessibilityLabel=\{`\$\{earnVariantTitle[\s\S]*\$\{description\}`\}/u,
+  );
   assert.match(detail, /Deposits finish staked as ysyBOLD/u);
 });
 
@@ -117,8 +123,8 @@ test("position reads are one-vault, focus-scoped, and cancelled on blur or backg
   assert.match(positionHook, /useLayoutEffect/u);
   assert.match(catalogHook, /readEarnReadAuthoritySnapshot/u);
   assert.match(catalogHook, /startEarnReadLifecycle/u);
-  assert.match(detail, /Your public address is sent to your configured/u);
-  assert.match(detail, /This position request sent your public address/u);
+  assert.match(detail, /Sending your public address to your configured/u);
+  assert.match(detail, /Your public address was sent to your configured/u);
   assert.match(detail, /Position data is over five minutes old/u);
 });
 
@@ -144,7 +150,10 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
     workflowActions,
     /`On-chain checks use your configured \$\{vault\.chainName\} RPC\.`/u,
   );
-  assert.match(detail, /`Built-in \$\{vault\.chainName\} vault rules apply\./u);
+  assert.match(
+    detail,
+    /`The built-in \$\{vault\.chainName\} vault rules apply\./u,
+  );
   assert.doesNotMatch(detail, /View only · no approvals/u);
   assert.doesNotMatch(workflowActions, /error\.message\.length/u);
   assert.doesNotMatch(

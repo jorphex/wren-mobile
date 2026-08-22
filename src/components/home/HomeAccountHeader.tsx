@@ -29,6 +29,7 @@ export function HomeAccountHeader({
   networkColor,
   networkLauncherRef,
   networkName,
+  networkScope,
   onCopyAddress,
   onOpenAccount,
   onOpenNetwork,
@@ -41,6 +42,7 @@ export function HomeAccountHeader({
   networkColor: string;
   networkLauncherRef: LauncherRef;
   networkName: string;
+  networkScope: "all" | "home";
   onCopyAddress: () => void;
   onOpenAccount: () => void;
   onOpenNetwork: () => void;
@@ -102,8 +104,8 @@ export function HomeAccountHeader({
         </Pressable>
         <Pressable
           ref={networkLauncherRef}
-          accessibilityHint="Choose the Home network"
-          accessibilityLabel={`Home network, ${networkName}`}
+          accessibilityHint="Choose which networks Wallet shows"
+          accessibilityLabel={`Network scope, ${networkName}${networkScope === "home" ? ", Home network" : ""}`}
           accessibilityRole="button"
           onPress={onOpenNetwork}
           style={({ pressed }) => [

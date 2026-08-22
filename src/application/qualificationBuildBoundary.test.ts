@@ -105,7 +105,8 @@ test("qualification requires both an explicit config environment and Gradle prop
 
 test("qualification is permanently distinguished and Android backup is excluded", () => {
   assert.match(androidModule, /Constant\("qualificationBuild"\)/u);
-  assert.match(root, /QUALIFICATION BUILD · TEST FUNDS ONLY/u);
+  assert.match(root, /Qualification build\. Test funds only\./u);
+  assert.match(root, />\s*TEST FUNDS\s*</u);
   assert.match(root, /WrenVaultModule\.qualificationBuild === true/u);
   assert.match(plugin, /android:allowBackup/u);
   assert.match(plugin, /android:dataExtractionRules/u);

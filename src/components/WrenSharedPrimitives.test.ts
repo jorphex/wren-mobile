@@ -17,6 +17,14 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
 
   assert.match(screen, /actionShelf\?: ReactNode/u);
   assert.match(screen, /const fixedShelf = actionShelf \?\? footer/u);
+  assert.match(
+    screen,
+    /const hasRouteHeader = !tabRoot && \(onBack !== undefined \|\| headerAction\)/u,
+  );
+  assert.match(
+    screen,
+    /const twoRowRouteHeader =\s+largeText && onBack !== undefined && headerAction !== undefined/u,
+  );
   assert.match(screen, /scroll \? \(/u);
   assert.match(shelf, /useWrenLargeTextLayout\(\)/u);
   assert.match(shelf, /flexDirection: "column"/u);
@@ -43,7 +51,10 @@ test("status, sheets, and non-native review overlays make state and focus explic
 
   assert.match(notice, /"pending" \| "uncertain"/u);
   assert.match(notice, /icon: "pending"/u);
-  assert.match(notice, /accessibilityLiveRegion=\{tone === "pending"/u);
+  assert.match(
+    notice,
+    /accessibilityLiveRegion=\{[\s\S]*tone === "pending" \|\| tone === "success"/u,
+  );
   assert.match(state, /\| "pending"[\s\S]*\| "uncertain"[\s\S]*\| "success"/u);
   assert.match(state, /kind === "success"/u);
   assert.match(state, /type WrenStateAction/u);
@@ -87,8 +98,8 @@ test("status, sheets, and non-native review overlays make state and focus explic
   assert.match(review, /if \(nextState !== "active"\) return/u);
   assert.match(button, /forwardRef<\s*ComponentRef<typeof Pressable>/u);
   assert.match(button, /ref=\{ref\}/u);
-  assert.match(button, /selected \? \(/u);
-  assert.match(button, />\s*Selected\s*</u);
+  assert.doesNotMatch(button, /selected\?: boolean/u);
+  assert.doesNotMatch(button, />\s*Selected\s*</u);
   assert.match(button, /busyLabel = "Please wait"/u);
 });
 

@@ -4,6 +4,7 @@ import { keccak256 } from "ethers";
 
 import { createSecretAccount } from "../../domain/account";
 import {
+  getWalletConnectTransport,
   WalletConnectTransport,
   type WalletConnectSigningHandler,
   type WalletConnectTransactionHandler,
@@ -17,6 +18,7 @@ import {
 import { WalletConnectRevocationStore } from "./revocationStore";
 
 const topic = "a".repeat(64);
+const pairingUri = `wc:${"c".repeat(64)}@2?relay-protocol=irn&symKey=${"d".repeat(64)}`;
 const account = createSecretAccount({
   type: "seed",
   address: "0x000000000000000000000000000000000000dEaD",
@@ -85,17 +87,21 @@ class FakeWalletKitClient {
   readonly responses: { topic: string; response: unknown }[] = [];
   readonly disconnects: string[] = [];
   readonly approvals: unknown[] = [];
+  readonly pairs: string[] = [];
   pendingProposals: Record<number, unknown> = {};
   failResponses = 0;
   failDisconnects = false;
   holdDisconnects = false;
   holdApprovals = false;
+  holdPairs = false;
+  pairFailure: Error | undefined;
   pendingRequests: ReturnType<typeof personalSignEvent>[] = [];
   private readonly handlers = new Map<string, Handler[]>();
   private readonly approvedSessions = new Map<string, typeof this.session>();
   private disconnectRelease: (() => void) | undefined;
   private approvalRelease: ((session: typeof this.session) => void) | undefined;
   private approvalStartedResolve: (() => void) | undefined;
+  private pairRelease: (() => void) | undefined;
   readonly approvalStarted = new Promise<void>((resolve) => {
     this.approvalStartedResolve = resolve;
   });
@@ -166,6 +172,20 @@ class FakeWalletKitClient {
     return undefined;
   }
 
+  async pair(input: { uri: string }) {
+    this.pairs.push(input.uri);
+    if (this.pairFailure) throw this.pairFailure;
+    if (this.holdPairs) {
+      await new Promise<void>((resolve) => {
+        this.pairRelease = resolve;
+      });
+    }
+  }
+
+  releasePair() {
+    this.pairRelease?.();
+  }
+
   async respondSessionRequest(input: { topic: string; response: unknown }) {
     this.responses.push(input);
     if (this.failResponses > 0) {
@@ -196,6 +216,7 @@ function createTransport(
   revocations = new WalletConnectRevocationStore(new MemoryStore()),
   revokedTopics: readonly string[] = [],
   qualificationBuild = false,
+  proposalTimeoutMs?: number,
 ) {
   const Constructor = WalletConnectTransport as unknown as new (
     client: FakeWalletKitClient,
@@ -203,6 +224,7 @@ function createTransport(
     revocations: WalletConnectRevocationStore,
     revokedTopics: readonly string[],
     qualificationBuild: boolean,
+    proposalTimeoutMs?: number,
   ) => WalletConnectTransport;
   return new Constructor(
     client,
@@ -210,6 +232,7 @@ function createTransport(
     revocations,
     revokedTopics,
     qualificationBuild,
+    proposalTimeoutMs,
   );
 }
 
@@ -320,6 +343,7 @@ function proposalEvent(id = 81) {
   return {
     id,
     params: {
+      pairingTopic: "c".repeat(64),
       expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
       proposer: {
         metadata: {
@@ -531,6 +555,193 @@ async function waitFor(predicate: () => boolean) {
   }
   assert.fail("Timed out waiting for WalletConnect transport state");
 }
+
+describe("WalletConnect transport initialization and pairing lifecycle", () => {
+  test("evicts a failed shared initialization while preserving concurrent single-flight success", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      WalletConnectTransport,
+      "create",
+    );
+    assert.ok(descriptor);
+    const expected = createTransport(new FakeWalletKitClient());
+    let attempts = 0;
+    Object.defineProperty(WalletConnectTransport, "create", {
+      configurable: true,
+      value: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("offline relay");
+        return expected;
+      },
+    });
+    const projectId = `retry-${Date.now()}-${Math.random()}`;
+    try {
+      const failedFirst = getWalletConnectTransport(projectId);
+      assert.strictEqual(failedFirst, getWalletConnectTransport(projectId));
+      await assert.rejects(failedFirst, /offline relay/u);
+
+      const retried = getWalletConnectTransport(projectId);
+      assert.strictEqual(retried, getWalletConnectTransport(projectId));
+      assert.strictEqual(await retried, expected);
+      assert.equal(attempts, 2);
+    } finally {
+      Object.defineProperty(WalletConnectTransport, "create", descriptor);
+    }
+  });
+
+  test("moves from pair to proposal without retaining pairing material in events", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      25,
+    );
+    const states: unknown[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "pairing") states.push(event.pairing);
+    });
+
+    await transport.pair(pairingUri);
+    const unrelated = proposalEvent(80);
+    unrelated.params.pairingTopic = "e".repeat(64);
+    client.emit("session_proposal", unrelated);
+    assert.equal(
+      (states.at(-1) as { milestone: string }).milestone,
+      "awaiting-proposal",
+    );
+    client.emit("session_proposal", proposalEvent());
+
+    assert.deepEqual(states, [
+      { generation: 1, milestone: "pairing", failure: undefined },
+      { generation: 1, milestone: "awaiting-proposal", failure: undefined },
+      { generation: 1, milestone: "proposal-received", failure: undefined },
+    ]);
+    assert.doesNotMatch(JSON.stringify(states), /wc:|symKey|Example app/u);
+  });
+
+  test("times out a paired relay wait and permits a fresh retry", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      1,
+    );
+    const states: { generation: number; milestone: string }[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "pairing") states.push(event.pairing);
+    });
+
+    await transport.pair(pairingUri);
+    await waitFor(() =>
+      states.some((state) => state.milestone === "proposal-timeout"),
+    );
+    await transport.pair(pairingUri);
+
+    assert.deepEqual(
+      states.map((state) => [state.generation, state.milestone]),
+      [
+        [1, "pairing"],
+        [1, "awaiting-proposal"],
+        [1, "proposal-timeout"],
+        [2, "pairing"],
+        [2, "awaiting-proposal"],
+      ],
+    );
+  });
+
+  test("bounds and cancels a WalletKit pair call that never settles", async () => {
+    const timeoutClient = new FakeWalletKitClient();
+    timeoutClient.holdPairs = true;
+    const timeoutTransport = createTransport(
+      timeoutClient,
+      undefined,
+      undefined,
+      [],
+      false,
+      1,
+    );
+    await assert.rejects(
+      timeoutTransport.pair(pairingUri),
+      /pairing timed out/u,
+    );
+
+    const cancelClient = new FakeWalletKitClient();
+    cancelClient.holdPairs = true;
+    const cancelTransport = createTransport(cancelClient);
+    const cancelled = cancelTransport.pair(pairingUri);
+    await waitFor(() => cancelClient.pairs.length === 1);
+    cancelTransport.cancelPairing();
+    await assert.rejects(cancelled, /pairing cancelled/u);
+  });
+
+  test("projects relay failures into fixed safe categories", async () => {
+    const cases = [
+      ["network unavailable", "offline"],
+      ["project id is not allowlisted", "relay-auth"],
+      ["pairing already exists", "expired-or-duplicate"],
+      ["subscription rejected", "subscribe"],
+      ["opaque remote failure", "unknown"],
+    ] as const;
+    for (const [failure, category] of cases) {
+      const client = new FakeWalletKitClient();
+      client.pairFailure = new Error(failure);
+      const transport = createTransport(client);
+      const states: unknown[] = [];
+      transport.subscribe((event) => {
+        if (event.type === "pairing") states.push(event.pairing);
+      });
+      await assert.rejects(transport.pair(pairingUri));
+      assert.deepEqual(states.at(-1), {
+        generation: 1,
+        milestone: "failed",
+        failure: category,
+      });
+      assert.doesNotMatch(JSON.stringify(states), /opaque remote failure/u);
+    }
+  });
+
+  test("invalidates stale pair completion on close and handles a proposal race", async () => {
+    const client = new FakeWalletKitClient();
+    client.holdPairs = true;
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      25,
+    );
+    const states: { generation: number; milestone: string }[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "pairing") states.push(event.pairing);
+    });
+
+    const cancelledPair = transport.pair(pairingUri);
+    await waitFor(() => states.length === 1);
+    transport.cancelPairing();
+    await assert.rejects(cancelledPair, /pairing cancelled/u);
+    client.releasePair();
+    assert.deepEqual(
+      states.map((state) => state.milestone),
+      ["pairing", "idle"],
+    );
+
+    const racedPair = transport.pair(pairingUri);
+    await waitFor(() => states.at(-1)?.milestone === "pairing");
+    client.emit("session_proposal", proposalEvent(82));
+    client.releasePair();
+    await racedPair;
+    assert.deepEqual(
+      states.slice(-2).map((state) => state.milestone),
+      ["pairing", "proposal-received"],
+    );
+  });
+});
 
 describe("WalletConnect transport settlement", () => {
   test("keeps compatible sessions when another chain is enabled", async () => {

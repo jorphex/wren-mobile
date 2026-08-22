@@ -8,7 +8,7 @@ import {
 } from "../../src/components/earn/EarnPrimitives";
 import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
-import { WrenButton } from "../../src/components/WrenButton";
+import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -39,10 +39,12 @@ export default function EarnOverviewScreen() {
   return (
     <WrenScreen
       headerAction={
-        <WrenButton
-          label="Refresh"
+        <WrenHeaderAction
+          accessibilityLabel="Refresh Earn vaults"
+          busy={refreshing}
+          disabled={refreshing}
+          icon="refresh"
           onPress={catalog.refresh}
-          variant="secondary"
         />
       }
       onBack={leaveEarn}

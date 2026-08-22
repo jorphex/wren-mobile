@@ -60,7 +60,9 @@ export function WrenNotice({
   const alert = tone === "danger" || tone === "warning" || tone === "uncertain";
   return (
     <View
-      accessibilityLiveRegion={tone === "pending" ? "polite" : undefined}
+      accessibilityLiveRegion={
+        tone === "pending" || tone === "success" ? "polite" : undefined
+      }
       accessibilityRole={alert ? "alert" : undefined}
       style={[styles.root, { backgroundColor: current.surface }, style]}
     >

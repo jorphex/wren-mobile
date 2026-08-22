@@ -300,7 +300,7 @@ const styles = StyleSheet.create({
   heroEyebrow: {
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.monoRegular,
-    fontSize: 10,
+    fontSize: 12,
     letterSpacing: 1.2,
     lineHeight: 15,
   },
@@ -408,6 +408,6 @@ const styles = StyleSheet.create({
     color: wrenColors.textSecondary,
     marginTop: 3,
   },
-  noticeFlow: { gap: wrenSpace[2] },
+  noticeFlow: { gap: wrenSpace[2], marginVertical: wrenSpace[2] },
   pressed: { opacity: 0.64 },
 });

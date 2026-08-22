@@ -34,11 +34,8 @@ import {
 } from "../../src/application/assetInventoryPresentation";
 import { createAssetPricePresentation } from "../../src/application/assetPricePresentation";
 import {
-  readChainRegistry,
-  selectHomeChain,
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
-import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import {
   assetPortfolioCachedEvidenceKind,
   useAssetPortfolio,
@@ -55,12 +52,16 @@ import { AssetSectionLabel } from "../../src/components/assets/AssetFacts";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
+import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import {
+  WrenSelectionGroup,
+  WrenSelectionOption,
+} from "../../src/components/WrenSelection";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenStateView } from "../../src/components/WrenStateView";
-import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
@@ -73,7 +74,6 @@ import {
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import { compactAddress } from "../../src/design/addressPresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
-import type { EvmChainConfig } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 
 const emptyBalancesImage =
@@ -120,14 +120,11 @@ export default function AssetsScreen() {
   const stacked = fontScale >= 1.35 || width < 360;
   const scope: AssetScope = scopeParameter === "all" ? "all" : "home";
   const [networkSelectorOpen, setNetworkSelectorOpen] = useState(false);
-  const [networkSelectionBusy, setNetworkSelectionBusy] = useState<string>();
-  const [networkFeedback, setNetworkFeedback] = useState<string>();
   const [query, setQuery] = useState("");
   const accountLauncher = useRef<ElementRef<typeof Pressable>>(null);
   const networkLauncher = useRef<ElementRef<typeof Pressable>>(null);
   const accountFocusPending = useRef(false);
   const focusRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const networkMutationPending = useRef(false);
   const visibleAssetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const visibleAssetGeneration = useRef(0);
   const chainRegistry = useChainRegistry(database);
@@ -269,71 +266,21 @@ export default function AssetsScreen() {
   }, [navigateOnce]);
 
   const closeNetworkSelector = useCallback(() => {
-    if (networkMutationPending.current) return;
     networkSelectorFlight.release();
     setNetworkSelectorOpen(false);
   }, [networkSelectorFlight]);
 
   const chooseAllNetworks = useCallback(() => {
-    if (networkMutationPending.current) return;
-    setNetworkFeedback(undefined);
     router.setParams({ scope: "all" });
     networkSelectorFlight.release();
     setNetworkSelectorOpen(false);
   }, [networkSelectorFlight, router]);
 
-  const chooseHomeNetwork = useCallback(
-    async (chain: EvmChainConfig) => {
-      if (networkMutationPending.current) return;
-      setNetworkFeedback(undefined);
-      if (chainSnapshot?.selected.id === chain.id) {
-        router.setParams({ scope: "" });
-        networkSelectorFlight.release();
-        setNetworkSelectorOpen(false);
-        return;
-      }
-
-      networkMutationPending.current = true;
-      setNetworkSelectionBusy(chain.id);
-      let mutationRejected = false;
-      try {
-        await selectHomeChain(database, nativeAuthorityCoordinator, chain.id);
-      } catch {
-        mutationRejected = true;
-      }
-      let authoritative: ChainRegistrySnapshot | undefined;
-      try {
-        authoritative = await readChainRegistry(database);
-      } catch {
-        // The selector reports that committed truth could not be reread.
-      }
-      networkMutationPending.current = false;
-      setNetworkSelectionBusy(undefined);
-
-      if (authoritative?.selected.id === chain.id) {
-        router.setParams({ scope: "" });
-        networkSelectorFlight.release();
-        setNetworkSelectorOpen(false);
-        if (mutationRejected) {
-          setNetworkFeedback(
-            "Home changed, but Wren could not finish syncing. Balances are refreshing.",
-          );
-        }
-        return;
-      }
-      setNetworkFeedback(
-        mutationRejected
-          ? "Home network did not change. Check the current selection and try again."
-          : "Home changed, but the network list could not be reread. Try again before relying on balances.",
-      );
-    },
-    [
-      chainSnapshot?.selected.id,
-      database,
-      networkSelectorFlight,
-      router,
-    ],
-  );
+  const chooseHomeScope = useCallback(() => {
+    router.setParams({ scope: "" });
+    networkSelectorFlight.release();
+    setNetworkSelectorOpen(false);
+  }, [networkSelectorFlight, router]);
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace("/");
@@ -674,7 +621,7 @@ export default function AssetsScreen() {
       allAssets.phase === "loading" && !allPortfolio ? (
         <WrenStateView
           kind="loading"
-          message="Reading enabled networks without changing Home."
+          message="Loading balances for enabled networks. Home is unchanged."
           title="Reading all networks…"
         />
       ) : allAssets.phase === "error" && !allPortfolio ? (
@@ -738,20 +685,11 @@ export default function AssetsScreen() {
     <WrenScreen
       contentStyle={styles.screenContent}
       headerAction={
-        <Pressable
-          accessibilityHint={
-            "Choose an enabled network before checking a token"
-          }
+        <WrenHeaderAction
           accessibilityLabel="Add token"
-          accessibilityRole="button"
+          label="Add token"
           onPress={addToken}
-          style={({ pressed }) => [
-            styles.headerAction,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={styles.headerActionText}>Add token</Text>
-        </Pressable>
+        />
       }
       onBack={goBack}
       scroll={false}
@@ -865,7 +803,6 @@ export default function AssetsScreen() {
                 accessibilityState={{
                   busy: chainRegistry.phase === "loading",
                 }}
-                disabled={networkSelectionBusy !== undefined}
                 onPress={() =>
                   networkSelectorFlight.run(() => {
                     setNetworkSelectorOpen(true);
@@ -893,11 +830,6 @@ export default function AssetsScreen() {
                 />
               </Pressable>
             </View>
-            {networkFeedback ? (
-              <Text accessibilityLiveRegion="polite" style={styles.feedback}>
-                {networkFeedback}
-              </Text>
-            ) : null}
             <View style={styles.searchRow}>
               <View style={styles.searchInput}>
                 <WrenInput
@@ -982,22 +914,19 @@ export default function AssetsScreen() {
       />
 
       <NetworkScopeModal
-        busyChainId={networkSelectionBusy}
         error={
           chainRegistry.phase === "error" ? chainRegistry.message : undefined
         }
         onChooseAll={chooseAllNetworks}
-        onChooseHome={(chain) => void chooseHomeNetwork(chain)}
+        onChooseHome={chooseHomeScope}
         onClose={closeNetworkSelector}
         onShown={networkSelectorFlight.release}
         onManage={() => {
-          if (networkMutationPending.current) return;
           networkSelectorFlight.release();
           setNetworkSelectorOpen(false);
           navigateOnce("/networks");
         }}
         onRetry={() => void chainRegistry.refresh()}
-        feedback={networkFeedback}
         restoreFocusRef={networkLauncher}
         scope={scope}
         snapshot={chainSnapshot}
@@ -1055,9 +984,7 @@ function quoteFromEntries(
 }
 
 function NetworkScopeModal({
-  busyChainId,
   error,
-  feedback,
   onChooseAll,
   onChooseHome,
   onClose,
@@ -1069,11 +996,9 @@ function NetworkScopeModal({
   snapshot,
   visible,
 }: Readonly<{
-  busyChainId: string | undefined;
   error: string | undefined;
-  feedback: string | undefined;
   onChooseAll: () => void;
-  onChooseHome: (chain: EvmChainConfig) => void;
+  onChooseHome: () => void;
   onClose: () => void;
   onManage: () => void;
   onRetry: () => void;
@@ -1083,121 +1008,69 @@ function NetworkScopeModal({
   snapshot: ChainRegistrySnapshot | undefined;
   visible: boolean;
 }>) {
-  const enabled = useMemo(
-    () => snapshot?.chains.filter((chain) => chain.enabled) ?? [],
-    [snapshot],
-  );
-  const mainnets = enabled.filter((chain) => !chain.testnet);
-  const testnets = enabled.filter((chain) => chain.testnet);
-  const mutationBusy = busyChainId !== undefined;
-  const renderChain = (chain: EvmChainConfig) => {
-    const home = snapshot?.selected.id === chain.id;
-    const selected = scope === "home" && home;
-    const name = networkPresentationName(chain.id, chain.name);
-    const saving = busyChainId === chain.id;
-    return (
-      <Pressable
-        key={chain.id}
-        accessibilityLabel={`${name}, ${home ? "Home network" : "set as Home network"}${selected ? ", selected scope" : ""}${saving ? ", saving" : ""}`}
-        accessibilityRole="radio"
-        accessibilityState={{
-          busy: saving,
-          checked: selected,
-          disabled: mutationBusy,
-        }}
-        disabled={mutationBusy}
-        onPress={() => onChooseHome(chain)}
-        style={({ pressed }) => [
-          styles.networkOption,
-          pressed && styles.pressed,
-          mutationBusy && !saving && styles.disabled,
-        ]}
-      >
-        <NetworkMark chainId={chain.id} size={26} testnet={chain.testnet} />
-        <View style={styles.networkOptionCopy}>
-          <Text style={styles.networkOptionTitle}>{name}</Text>
-          <Text style={styles.networkOptionDetail}>
-            {home ? "Home" : "Set as Home"}
-          </Text>
-        </View>
-        {home ? (
-          <WrenIcon color={wrenColors.gold} name="verified" size={18} />
-        ) : null}
-      </Pressable>
-    );
-  };
+  const homeName = snapshot
+    ? networkPresentationName(snapshot.selected.id, snapshot.selected.name)
+    : "Home network";
 
   return (
     <WrenSheet
-      dismissDisabled={mutationBusy}
       onClose={onClose}
       onShown={onShown}
       restoreFocusRef={restoreFocusRef}
       title="Network scope"
       visible={visible}
     >
-      <View accessibilityRole="radiogroup" style={styles.networkGroups}>
-              <Pressable
-                accessibilityHint="Does not change the Home network"
-                accessibilityLabel="All enabled networks"
-                accessibilityRole="radio"
-                accessibilityState={{
-                  checked: scope === "all",
-                  disabled: mutationBusy,
-                }}
-                disabled={mutationBusy}
-                onPress={onChooseAll}
-                style={({ pressed }) => [
-                  styles.networkOption,
-                  pressed && styles.pressed,
-                  mutationBusy && styles.disabled,
-                ]}
-              >
-                <View style={styles.allNetworkMark}>
-                  <WrenIcon color={wrenColors.gold} name="network" size={20} />
-                </View>
-                <View style={styles.networkOptionCopy}>
-                  <Text style={styles.networkOptionTitle}>All networks</Text>
-                  <Text style={styles.networkOptionDetail}>
-                    Enabled networks · Home unchanged
-                  </Text>
-                </View>
-                {scope === "all" ? (
-                  <WrenIcon color={wrenColors.gold} name="verified" size={18} />
-                ) : null}
-              </Pressable>
-
-              {!snapshot ? (
-                <WrenStateView
-                  {...(error
-                    ? { actionLabel: "Try again", onAction: onRetry }
-                    : {})}
-                  icon="network"
-                  kind={error ? "error" : "loading"}
-                  message={error ?? "Reading enabled networks on this device."}
-                  title={error ? "Networks unavailable" : "Loading networks…"}
-                />
-              ) : (
-                <View style={styles.networkGroup}>
-                  {mainnets.map(renderChain)}
-                </View>
-              )}
-              {snapshot && testnets.length > 0 ? (
-                <View style={styles.networkGroupBlock}>
-                  <AssetSectionLabel>Testnets</AssetSectionLabel>
-                  <View style={styles.networkGroup}>
-                    {testnets.map(renderChain)}
-                  </View>
-                </View>
-              ) : null}
-      </View>
-      {feedback ? (
-        <Text accessibilityRole="alert" style={styles.sheetFeedback}>
-          {feedback}
-        </Text>
-      ) : null}
+      <Text style={styles.networkScopeCopy}>
+        Changes only what Assets shows. Sending stays on the Home network.
+        Connected apps keep their approved network access.
+      </Text>
+      {snapshot ? (
+        <WrenSelectionGroup style={styles.networkGroups}>
+          <WrenSelectionOption
+            accessibilityHint="Shows balances from every enabled network"
+            label="All networks"
+            onPress={onChooseAll}
+            selected={scope === "all"}
+          >
+            <View style={styles.networkOptionContent}>
+              <View style={styles.allNetworkMark}>
+                <WrenIcon color={wrenColors.gold} name="network" size={20} />
+              </View>
+              <View style={styles.networkOptionCopy}>
+                <Text style={styles.networkOptionTitle}>All networks</Text>
+                <Text style={styles.networkOptionDetail}>
+                  Every enabled network
+                </Text>
+              </View>
+            </View>
+          </WrenSelectionOption>
+          <WrenSelectionOption
+            accessibilityHint={`Shows balances only on ${homeName}`}
+            label={homeName}
+            onPress={onChooseHome}
+            selected={scope === "home"}
+          >
+            <View style={styles.networkOptionContent}>
+              <View style={styles.allNetworkMark}>
+                <WrenIcon color={wrenColors.gold} name="wallet" size={20} />
+              </View>
+              <View style={styles.networkOptionCopy}>
+                <Text style={styles.networkOptionTitle}>{homeName}</Text>
+                <Text style={styles.networkOptionDetail}>Home network only</Text>
+              </View>
+            </View>
+          </WrenSelectionOption>
+        </WrenSelectionGroup>
+      ) : (
+        <WrenStateView
+          {...(error ? { actionLabel: "Try again", onAction: onRetry } : {})}
+          icon="network"
+          kind={error ? "error" : "loading"}
+          message={error ?? "Loading enabled networks on this device…"}
+          title={error ? "Networks unavailable" : "Loading networks…"}
+        />
+      )}
       <WrenButton
-        disabled={mutationBusy}
         label="Manage networks"
         onPress={onManage}
         variant="secondary"
@@ -1210,18 +1083,6 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.62 },
   disabled: { opacity: 0.48 },
   screenContent: { flex: 1, paddingBottom: 0 },
-  headerAction: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 72,
-    paddingHorizontal: wrenSpace[2],
-  },
-  headerActionText: {
-    color: wrenColors.gold,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 13,
-  },
   listContent: {
     flexGrow: 1,
     paddingBottom: wrenSpace[12],
@@ -1328,17 +1189,12 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
   },
-  networkGroups: { gap: wrenSpace[4] },
-  networkGroupBlock: { gap: wrenSpace[2] },
-  networkGroup: { gap: wrenSpace[1] },
-  networkOption: {
+  networkScopeCopy: { ...wrenTextStyles.small, color: wrenColors.textMuted },
+  networkGroups: { gap: wrenSpace[2] },
+  networkOptionContent: {
     alignItems: "center",
-    borderRadius: wrenRadii.sm,
     flexDirection: "row",
     gap: wrenSpace[3],
-    minHeight: 56,
-    paddingHorizontal: wrenSpace[2],
-    paddingVertical: wrenSpace[1],
   },
   networkOptionCopy: { flex: 1, minWidth: 0 },
   networkOptionTitle: {
@@ -1355,9 +1211,5 @@ const styles = StyleSheet.create({
     height: 28,
     justifyContent: "center",
     width: 28,
-  },
-  sheetFeedback: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.warning,
   },
 });

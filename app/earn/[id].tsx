@@ -30,8 +30,12 @@ import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { useEarnPosition } from "../../src/components/earn/useEarnPosition";
 import { EarnWorkflowActions } from "../../src/components/earn/EarnWorkflowActions";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
-import { WrenButton } from "../../src/components/WrenButton";
+import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import {
+  WrenSelectionGroup,
+  WrenSelectionOption,
+} from "../../src/components/WrenSelection";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -134,13 +138,18 @@ export default function EarnVaultDetailScreen() {
     <WrenScreen
       backLabel="Earn"
       headerAction={
-        <WrenButton
-          label="Refresh"
+        <WrenHeaderAction
+          accessibilityLabel="Refresh Earn vault and position"
+          busy={
+            catalog.phase === "loading" ||
+            catalog.metadataPhase === "loading" ||
+            position.phase === "loading"
+          }
+          icon="refresh"
           onPress={() => {
             catalog.refresh();
             position.refresh();
           }}
-          variant="secondary"
         />
       }
       onBack={leaveDetail}
@@ -180,7 +189,7 @@ export default function EarnVaultDetailScreen() {
 
         <EarnSection label="Yearn data">
           {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
-            <View accessibilityRole="radiogroup" style={styles.variantChoices}>
+            <WrenSelectionGroup style={styles.variantChoices}>
               <Text style={styles.variantHeading}>Choose how to earn</Text>
               {variants.map((variant) => {
                 const selected = selectedVariant === variant.id;
@@ -188,18 +197,19 @@ export default function EarnVaultDetailScreen() {
                   item,
                   variant.id,
                 );
+                const description = earnVariantDescription(
+                  vault.kind,
+                  variant.id,
+                  lockedCooldown,
+                );
                 return (
-                  <Pressable
-                    accessibilityLabel={`${earnVariantTitle(vault.kind, variant.id)}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}`}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: selected }}
+                  <WrenSelectionOption
+                    accessibilityLabel={`${earnVariantTitle(vault.kind, variant.id)}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}. ${description}`}
                     key={variant.id}
+                    label={earnVariantTitle(vault.kind, variant.id)}
                     onPress={() => setRequestedVariant(variant.id)}
-                    style={({ pressed }) => [
-                      styles.variantChoice,
-                      selected && styles.variantChoiceSelected,
-                      pressed && styles.pressed,
-                    ]}
+                    selected={selected}
+                    style={[styles.variantChoice]}
                   >
                     <Text style={styles.variantChoiceTitle}>
                       {earnVariantTitle(vault.kind, variant.id)}
@@ -210,16 +220,12 @@ export default function EarnVaultDetailScreen() {
                       )}
                     </Text>
                     <Text style={styles.variantChoiceDescription}>
-                      {earnVariantDescription(
-                        vault.kind,
-                        variant.id,
-                        lockedCooldown,
-                      )}
+                      {description}
                     </Text>
-                  </Pressable>
+                  </WrenSelectionOption>
                 );
               })}
-            </View>
+            </WrenSelectionGroup>
           ) : null}
           {observation ? (
             <>
@@ -284,11 +290,11 @@ export default function EarnVaultDetailScreen() {
               {position.phase === "loading" ? (
                 <EarnNotice
                   busy
-                  text={`Your public address is sent to your configured ${vault.chainName} RPC.`}
+                  text={`Sending your public address to your configured ${vault.chainName} RPC.`}
                 />
               ) : position.phase === "ready" || position.phase === "error" ? (
                 <EarnNotice
-                  text={`This position request sent your public address to your configured ${vault.chainName} RPC.`}
+                  text={`Your public address was sent to your configured ${vault.chainName} RPC for this position request.`}
                 />
               ) : null}
               <PositionState
@@ -371,7 +377,7 @@ export default function EarnVaultDetailScreen() {
         </EarnSection>
 
         <EarnNotice
-          text={`Built-in ${vault.chainName} vault rules apply. Every transaction opens a separate secure review.`}
+          text={`The built-in ${vault.chainName} vault rules apply. Each transaction opens a separate secure review.`}
         />
       </View>
     </WrenScreen>
@@ -654,15 +660,9 @@ const styles = StyleSheet.create({
     color: wrenColors.textSecondary,
   },
   variantChoice: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 3,
     minHeight: 64,
     paddingVertical: wrenSpace[3],
-  },
-  variantChoiceSelected: {
-    borderBottomColor: wrenColors.gold,
-    borderBottomWidth: 2,
   },
   variantChoiceTitle: {
     ...wrenTextStyles.small,

@@ -29,7 +29,8 @@ import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice, type WrenNoticeTone } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
 import { WrenScreen } from "../WrenScreen";
-import { wrenColors, wrenTextStyles } from "../../design/wren";
+import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 
 type PendingRestore = Readonly<{
   readonly mode: MobileSettingsRestoreMode;
@@ -297,9 +298,9 @@ export function SettingsDataScreen({
           RPC endpoints, contacts, accounts, keys, and connected apps stay.
         </Text>
         <Text style={styles.modeLabel}>Built-in networks</Text>
-        <WrenActionShelf>
+        <WrenSelectionGroup style={styles.restoreMode}>
           {(["merge", "replace"] as const).map((candidate) => (
-            <WrenButton
+            <WrenSelectionOption
               key={candidate}
               label={
                 candidate === "merge" ? "Merge networks" : "Replace networks"
@@ -310,10 +311,9 @@ export function SettingsDataScreen({
               }}
               selected={mode === candidate}
               disabled={busy}
-              variant="secondary"
             />
           ))}
-        </WrenActionShelf>
+        </WrenSelectionGroup>
         <WrenButton
           busy={busy}
           busyLabel="Reading export…"
@@ -456,6 +456,7 @@ function RestorePreview({
 }
 
 const styles = StyleSheet.create({
+  restoreMode: { gap: wrenSpace[2] },
   note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   modeLabel: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
 });

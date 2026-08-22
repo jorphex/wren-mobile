@@ -6,8 +6,7 @@ import { WrenButton } from "../WrenButton";
 import { WrenCameraScanner } from "../WrenCameraScanner";
 import { createWalletConnectQrScanGate } from "./walletConnectQrScanGate";
 
-type ScanState =
-  "idle" | "pairing" | "invalid" | "pairing-error" | "camera-error";
+type ScanState = "idle" | "pairing" | "invalid" | "camera-error";
 
 export type WalletConnectQrScannerProps = Readonly<{
   /** Whether the scanner surface is presented. */
@@ -16,6 +15,8 @@ export type WalletConnectQrScannerProps = Readonly<{
   focused: boolean;
   /** Receives one validated, trimmed WalletConnect v2 URI at a time. */
   onPairingUri: (uri: string) => Promise<void>;
+  /** Lets the controller present its category-specific pairing failure. */
+  onPairingFailed: () => void;
   onCancel: () => void;
   onPaired: () => void;
 }>;
@@ -24,6 +25,7 @@ export function WalletConnectQrScanner({
   focused,
   onCancel,
   onPaired,
+  onPairingFailed,
   onPairingUri,
   visible,
 }: WalletConnectQrScannerProps) {
@@ -32,6 +34,7 @@ export function WalletConnectQrScanner({
       focused={focused}
       onCancel={onCancel}
       onPaired={onPaired}
+      onPairingFailed={onPairingFailed}
       onPairingUri={onPairingUri}
       visible={visible}
     />
@@ -42,11 +45,17 @@ function ActiveWalletConnectQrScanner({
   focused,
   onCancel,
   onPaired,
+  onPairingFailed,
   onPairingUri,
   visible,
 }: Pick<
   WalletConnectQrScannerProps,
-  "focused" | "onCancel" | "onPaired" | "onPairingUri" | "visible"
+  | "focused"
+  | "onCancel"
+  | "onPaired"
+  | "onPairingFailed"
+  | "onPairingUri"
+  | "visible"
 >) {
   const [scanState, setScanState] = useState<ScanState>("idle");
   const scanGate = useRef(createWalletConnectQrScanGate());
@@ -82,21 +91,19 @@ function ActiveWalletConnectQrScanner({
         () => {
           if (!scanGate.current.isCurrent(admission.token)) return;
           scanGate.current.reset();
-          setScanState("pairing-error");
+          onPairingFailed();
         },
       );
     },
-    [onPaired, onPairingUri],
+    [onPaired, onPairingFailed, onPairingUri],
   );
 
   const errorMessage =
     scanState === "invalid"
       ? "This is not a WalletConnect QR code."
-      : scanState === "pairing-error"
-        ? "Couldn't connect. Check the code and try again."
-        : scanState === "camera-error"
-          ? "Camera couldn't start. Close the scanner and try again."
-          : undefined;
+      : scanState === "camera-error"
+        ? "Camera couldn't start. Close the scanner and try again."
+        : undefined;
   const cameraActive = scanState === "idle";
 
   return (
@@ -121,7 +128,7 @@ function ActiveWalletConnectQrScanner({
       ) : null}
 
       <View style={styles.actions}>
-        {errorMessage && scanState !== "camera-error" ? (
+        {scanState === "invalid" ? (
           <WrenButton
             label="Scan again"
             onPress={resetScan}

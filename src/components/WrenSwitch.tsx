@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type Ref,
+} from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -6,11 +12,23 @@ import {
   useWrenReducedMotion,
   wrenColors,
   wrenMotion,
-  wrenRadii,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
+
+export const WREN_SWITCH_GEOMETRY = Object.freeze({
+  borderWidth: 1,
+  height: 24,
+  padding: 2,
+  thumb: 18,
+  width: 44,
+});
+
+export function wrenSwitchThumbTravel(): number {
+  const { borderWidth, padding, thumb, width } = WREN_SWITCH_GEOMETRY;
+  return width - thumb - 2 * (padding + borderWidth);
+}
 
 export type WrenSwitchProps = Readonly<{
   checked: boolean;
@@ -20,6 +38,7 @@ export type WrenSwitchProps = Readonly<{
   description?: string;
   disabled?: boolean;
   accessibilityHint?: string;
+  controlRef?: Ref<ComponentRef<typeof Pressable>>;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }>;
@@ -29,6 +48,7 @@ export function WrenSwitch({
   accessibilityHint,
   checked,
   compact = false,
+  controlRef,
   description,
   disabled = false,
   label,
@@ -85,8 +105,10 @@ export function WrenSwitch({
       accessibilityState={{ checked, disabled }}
       disabled={disabled}
       onPress={requestChange}
+      ref={controlRef}
       style={({ pressed }) => [
         styles.control,
+        compact && styles.controlCompact,
         disabled && styles.disabled,
         pressed && !disabled && styles.pressed,
         style,
@@ -113,7 +135,7 @@ export function WrenSwitch({
                 {
                   translateX: progress.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [0, 18],
+                    outputRange: [0, wrenSwitchThumbTravel()],
                   }),
                 },
               ],
@@ -135,28 +157,35 @@ const styles = StyleSheet.create({
     minHeight: 64,
     paddingVertical: wrenSpace[3],
   },
+  controlCompact: {
+    borderBottomWidth: 0,
+    justifyContent: "center",
+    minHeight: wrenTargets.action,
+    minWidth: wrenTargets.action,
+    paddingVertical: 0,
+  },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
   label: wrenTextStyles.body,
   description: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   track: {
     backgroundColor: wrenColors.inset,
     borderColor: wrenColors.borderStrong,
-    borderRadius: wrenRadii.pill,
+    borderRadius: 2,
     borderWidth: 1,
-    height: 26,
+    height: WREN_SWITCH_GEOMETRY.height,
     justifyContent: "center",
-    paddingHorizontal: 3,
-    width: wrenTargets.action,
+    paddingHorizontal: WREN_SWITCH_GEOMETRY.padding,
+    width: WREN_SWITCH_GEOMETRY.width,
   },
   trackChecked: {
-    backgroundColor: wrenColors.gold,
-    borderColor: wrenColors.gold,
+    backgroundColor: wrenColors.moss,
+    borderColor: wrenColors.moss,
   },
   thumb: {
     backgroundColor: wrenColors.textPrimary,
-    borderRadius: wrenRadii.pill,
-    height: 18,
-    width: 18,
+    borderRadius: 0,
+    height: WREN_SWITCH_GEOMETRY.thumb,
+    width: WREN_SWITCH_GEOMETRY.thumb,
   },
   pressed: { backgroundColor: wrenColors.hover },
   disabled: { opacity: 0.48 },

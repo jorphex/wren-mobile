@@ -68,6 +68,7 @@ test("review overlays restore focus to an exact launcher or stable editor target
   assert.match(activity, /restoreFocusRef=\{retryLauncherRef\}/u);
   assert.match(activity, /restoreFocusRef=\{clearLauncherRef\}/u);
   assert.match(screen, /clearLauncherRef\.current/u);
+  assert.match(screen, /borderRadius: wrenRadii\.control/u);
   assert.match(timeline, /retryLauncherRef\.current/u);
   assert.match(
     endpoints,
@@ -92,6 +93,7 @@ test("Earn presentation composes shared ledgers, notices, and controls", () => {
   assert.match(primitives, /Full address \$\{selected\.address\}/u);
   assert.match(primitives, /accountAddress: \{\s*\.\.\.wrenTextStyles\.mono/u);
   assert.match(actions, /<WrenButton/u);
-  assert.match(actions, /accessibilityRole="radiogroup"/u);
+  assert.match(actions, /<WrenSelectionGroup/u);
+  assert.match(actions, /<WrenSelectionOption/u);
   assert.match(actions, /additional L1 fee evidence/u);
 });

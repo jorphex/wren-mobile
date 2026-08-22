@@ -12,6 +12,10 @@ const cameraSource = readFileSync(
 );
 const buttonSource = readFileSync("src/components/WrenButton.tsx", "utf8");
 const designSource = readFileSync("src/design/wren.ts", "utf8");
+const presenterSource = readFileSync(
+  "src/components/home/HomeWalletConnectPresenter.tsx",
+  "utf8",
+);
 
 test("scanner delegates one QR-only back camera to the shared focused foreground shell", () => {
   assert.match(source, /<WrenCameraScanner/u);
@@ -49,5 +53,22 @@ test("scanner has explicit permission, failure, and accessible action states", (
   assert.match(designSource, /action: 48/u);
   assert.doesNotMatch(source, /console\./u);
   assert.doesNotMatch(source, /AsyncStorage|SecureStore/u);
-  assert.match(source, /Couldn't connect\. Check the code and try again\./u);
+  assert.match(source, /onPairingFailed\(\);/u);
+  assert.doesNotMatch(source, /pairing-error|Couldn't connect/u);
+  assert.match(
+    presenterSource,
+    /onPairingFailed=\{\(\) => onSetPairingMode\("waiting"\)\}/u,
+  );
+  const waitingPresentation = presenterSource.slice(
+    presenterSource.indexOf('if (pairingMode === "waiting")'),
+    presenterSource.indexOf("function SessionPermissionRow"),
+  );
+  assert.match(
+    waitingPresentation,
+    /message=\{\s*controller\.state\.message \?\?/u,
+  );
+  assert.equal(
+    (waitingPresentation.match(/label="Scan again"/gu) ?? []).length,
+    1,
+  );
 });

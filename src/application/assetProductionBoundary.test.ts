@@ -175,6 +175,7 @@ describe("Assets production boundary", () => {
 
   test("keeps Home authority singular while All remains a local read scope", () => {
     const index = source("../../app/assets/index.tsx");
+    const networks = source("../../app/networks/index.tsx");
 
     assert.match(index, /useChainRegistry\(database\)/u);
     assert.match(index, /useAssetPortfolio\(database, scope === "home"\)/u);
@@ -182,8 +183,18 @@ describe("Assets production boundary", () => {
       index,
       /useEnabledAssetPortfolios\(database, scope === "all"\)/u,
     );
-    assert.match(index, /await selectHomeChain\(/u);
-    assert.match(index, /authoritative = await readChainRegistry\(database\)/u);
+    assert.doesNotMatch(index, /selectHomeChain|readChainRegistry/u);
+    assert.match(networks, /selectHomeChain\(database/u);
+    assert.match(networks, /Set as Home/u);
+    assert.match(
+      networks,
+      /const canSelectHome = !selected && chain\.enabled/u,
+    );
+    assert.match(
+      networks,
+      /const hasSecondaryActions = canSelectHome \|\| canDelete/u,
+    );
+    assert.match(networks, /Home network/u);
     assert.match(
       index,
       /const chooseAllNetworks[\s\S]*router\.setParams\(\{ scope: "all" \}\)[\s\S]*setNetworkSelectorOpen\(false\)/u,
@@ -194,10 +205,34 @@ describe("Assets production boundary", () => {
     );
   });
 
+  test("masks values until privacy evidence matches the exact account and scope", () => {
+    const privacy = source(
+      "../components/assets/useBalancePrivacyPresentation.ts",
+    );
+    const assets = source("../../app/assets/index.tsx");
+    assert.match(privacy, /scopeSignature: string/u);
+    assert.match(
+      privacy,
+      /evidence\?\.scopeSignature === scopeSignature \? evidence : undefined/u,
+    );
+    assert.match(
+      privacy,
+      /accountValuesHidden: currentEvidence\?\.preference !== "visible"/u,
+    );
+    assert.match(
+      privacy,
+      /hiddenAssetIds: currentEvidence\?\.hiddenAssetIds \?\?/u,
+    );
+    assert.match(
+      assets,
+      /Connected apps keep their approved network access\./u,
+    );
+  });
+
   test("keeps route scope synchronized without duplicate quote refreshes", () => {
     const index = source("../../app/assets/index.tsx");
     const selection = index.slice(
-      index.indexOf("const chooseHomeNetwork"),
+      index.indexOf("const chooseHomeScope"),
       index.indexOf("const goBack"),
     );
 
@@ -248,7 +283,7 @@ describe("Assets production boundary", () => {
     assert.doesNotMatch(index, /getItemLayout/u);
     assert.match(
       index,
-      /headerAction=\{[\s\S]*onPress=\{addToken\}[\s\S]*>Add token</u,
+      /headerAction=\{[\s\S]*<WrenHeaderAction[\s\S]*label="Add token"[\s\S]*onPress=\{addToken\}/u,
     );
     assert.match(
       index,
@@ -289,18 +324,17 @@ describe("Assets production boundary", () => {
   test("exposes checked radio state and recovery controls outside portfolio RPC state", () => {
     const index = source("../../app/assets/index.tsx");
     const selectorPosition = index.indexOf("styles.selectorRow");
-    const portfolioBranchPosition = index.indexOf(
-      'scope === "all" ? (',
+    const scopeModalPosition = index.indexOf(
+      "<NetworkScopeModal",
       selectorPosition,
     );
 
     assert.ok(selectorPosition >= 0);
-    assert.ok(portfolioBranchPosition > selectorPosition);
-    assert.match(index, /accessibilityRole="radiogroup"/u);
-    assert.match(index, /checked: scope === "all"/u);
-    assert.match(index, /checked: selected/u);
-    assert.match(index, /const home = snapshot\?\.selected\.id === chain\.id/u);
-    assert.match(index, /\{home \? "Home" : "Set as Home"\}/u);
+    assert.ok(scopeModalPosition > selectorPosition);
+    assert.match(index, /<WrenSelectionGroup/u);
+    assert.match(index, /selected=\{scope === "all"\}/u);
+    assert.match(index, /selected=\{scope === "home"\}/u);
+    assert.doesNotMatch(index, /Set as Home/u);
     assert.match(index, /title=\{error \? "Networks unavailable"/u);
   });
 

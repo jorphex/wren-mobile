@@ -3,7 +3,7 @@ import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { formatUnits, parseUnits } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, StyleSheet, Text, View } from "react-native";
 
 import {
   listEarnLockedExitHandoffs,
@@ -22,7 +22,6 @@ import type { EarnVaultPositionSnapshot } from "../../domain/earnPosition";
 import {
   useWrenLargeTextLayout,
   wrenColors,
-  wrenRadii,
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
@@ -30,6 +29,7 @@ import { useSingleAction } from "../useSingleAction";
 import { useSingleNavigation } from "../useSingleNavigation";
 import { WrenButton } from "../WrenButton";
 import { WrenInput } from "../WrenInput";
+import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
 import { EarnNotice, EarnSection } from "./EarnPrimitives";
 
 type AvailableAction =
@@ -454,27 +454,27 @@ export function EarnWorkflowActions({
   const amountSymbol = amountAsset.symbol;
   return (
     <EarnSection label="Actions" aside="Secure review">
-      <EarnNotice text="Built-in vault rules determine each action. Every confirmation is a separate transaction; APY is not used to prepare it." />
-      <EarnNotice text="When an approval is needed, Wren requests only the exact amount. If a nonzero allowance already exists, Wren first opens a separate reset-to-zero transaction." />
-      <View accessibilityRole="radiogroup" style={styles.choices}>
+      <EarnNotice text="A built-in vault rule controls each action. Each confirmation is a separate transaction. APY does not prepare transactions." />
+      <EarnNotice text="When approval is needed, Wren requests the exact amount. If a nonzero allowance exists, Wren first asks you to reset it to zero in a separate transaction." />
+      <WrenSelectionGroup style={styles.choices}>
         {allowed.map((action) => (
-          <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{ checked: currentAction === action }}
+          <WrenSelectionOption
+            compact
             key={action}
+            label={
+              vault.id === "ethereum-yvusd" &&
+              variantId === "locked" &&
+              action === "withdraw"
+                ? childExit
+                  ? "Complete exit"
+                  : "Start exit"
+                : actionLabel(action)
+            }
             onPress={() => setSelectedAction(action)}
-            style={[
-              styles.choice,
-              largeText && styles.choiceLargeText,
-              currentAction === action && styles.choiceSelected,
-            ]}
+            selected={currentAction === action}
+            style={[styles.choice, largeText && styles.choiceLargeText]}
           >
-            <Text
-              style={[
-                styles.choiceText,
-                currentAction === action && styles.choiceTextSelected,
-              ]}
-            >
+            <Text style={styles.choiceText}>
               {vault.id === "ethereum-yvusd" &&
               variantId === "locked" &&
               action === "withdraw"
@@ -483,11 +483,11 @@ export function EarnWorkflowActions({
                   : "Start exit"
                 : actionLabel(action)}
             </Text>
-          </Pressable>
+          </WrenSelectionOption>
         ))}
-      </View>
+      </WrenSelectionGroup>
       {childExit ? (
-        <EarnNotice text="A prior locked exit is confirmed. Wren will refresh an independent network quote before this final withdrawal." />
+        <EarnNotice text="A prior locked exit is confirmed. Wren will fetch a fresh network quote before the final withdrawal." />
       ) : null}
       {hasAmbiguousLockedExitHandoffs && currentAction === "withdraw" ? (
         <EarnNotice
@@ -571,21 +571,16 @@ export function EarnWorkflowActions({
 }
 
 const styles = StyleSheet.create({
-  choices: { flexDirection: "row", flexWrap: "wrap", gap: wrenSpace[2] },
-  choice: {
-    borderColor: wrenColors.border,
-    borderRadius: wrenRadii.input,
-    borderWidth: StyleSheet.hairlineWidth,
-    minHeight: 48,
-    justifyContent: "center",
-    paddingHorizontal: wrenSpace[3],
+  choices: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: wrenSpace[2],
+    paddingVertical: wrenSpace[1],
   },
-  choiceSelected: {
-    backgroundColor: wrenColors.goldSoft,
-    borderColor: wrenColors.gold,
+  choice: {
+    flexGrow: 1,
   },
   choiceLargeText: { width: "100%" },
   choiceText: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  choiceTextSelected: { color: wrenColors.textPrimary, fontWeight: "700" },
   amountRow: { gap: wrenSpace[1] },
 });

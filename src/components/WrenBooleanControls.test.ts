@@ -10,7 +10,9 @@ test("shared boolean controls expose native roles, checked state, and action tar
 
   assert.match(switchSource, /accessibilityRole="switch"/u);
   assert.match(switchSource, /accessibilityState=\{\{ checked, disabled \}\}/u);
-  assert.match(switchSource, /width: wrenTargets\.action/u);
+  assert.match(switchSource, /width: WREN_SWITCH_GEOMETRY\.width/u);
+  assert.match(switchSource, /wrenSwitchThumbTravel\(\)/u);
+  assert.match(switchSource, /backgroundColor: wrenColors\.moss/u);
   assert.match(switchSource, /useWrenReducedMotion\(\)/u);
   assert.match(switchSource, /progress\.setValue\(checked \? 1 : 0\)/u);
   assert.match(switchSource, /actionInFlight\.current/u);
@@ -48,6 +50,10 @@ test("settings use true switches and give a blocked notification permission a sy
   assert.match(about, /Use test funds only/u);
   assert.match(about, /accessibilityRole="link"/u);
   assert.match(about, /https:\/\/github\.com\/jorphex\/wren-mobile/u);
-  assert.match(rootLayout, /<SafeAreaView edges=\{\["top"\]\}/u);
-  assert.match(rootLayout, /qualificationSafeArea/u);
+  assert.match(rootLayout, /<QualificationStatusMarker \/>/u);
+  assert.match(rootLayout, /\{ height: insets\.top \}/u);
+  assert.match(rootLayout, /position: "absolute"/u);
+  assert.match(rootLayout, />\s*TEST FUNDS\s*</u);
+  assert.match(rootLayout, /fontSize: 12/u);
+  assert.doesNotMatch(rootLayout, /qualificationSafeArea/u);
 });

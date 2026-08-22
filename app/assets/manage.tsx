@@ -30,6 +30,7 @@ import { AssetBalanceRow } from "../../src/components/assets/AssetBalanceRow";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
+import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -329,17 +330,11 @@ export default function ManageLocalTokensScreen() {
     <WrenScreen
       contentStyle={styles.screenContent}
       headerAction={
-        <Pressable
+        <WrenHeaderAction
           accessibilityLabel="Add token"
-          accessibilityRole="button"
+          label="Add token"
           onPress={addToken}
-          style={({ pressed }) => [
-            styles.headerAction,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={styles.headerActionText}>Add token</Text>
-        </Pressable>
+        />
       }
       onBack={goBack}
       scroll={false}
@@ -445,18 +440,6 @@ export default function ManageLocalTokensScreen() {
 
 const styles = StyleSheet.create({
   screenContent: { flex: 1, paddingBottom: 0 },
-  headerAction: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 72,
-    paddingHorizontal: wrenSpace[2],
-  },
-  headerActionText: {
-    color: wrenColors.gold,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 13,
-  },
   searchRow: {
     alignItems: "flex-end",
     flexDirection: "row",

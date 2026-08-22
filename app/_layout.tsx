@@ -2,6 +2,7 @@ import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { SQLiteProvider, useSQLiteContext } from "expo-sqlite";
+import { StatusBar } from "expo-status-bar";
 import {
   Component,
   type ReactNode,
@@ -10,7 +11,7 @@ import {
   useState,
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import WrenVaultModule from "../modules/wren-vault";
 import { readProductState } from "../src/adapters/sqlite/productState";
@@ -93,19 +94,7 @@ export default function RootLayout() {
 
   return (
     <View style={styles.root}>
-      {qualificationBuild ? (
-        <SafeAreaView edges={["top"]} style={styles.qualificationSafeArea}>
-          <View
-            accessible
-            accessibilityRole="alert"
-            style={styles.qualification}
-          >
-            <Text style={styles.qualificationText}>
-              QUALIFICATION BUILD · TEST FUNDS ONLY
-            </Text>
-          </View>
-        </SafeAreaView>
-      ) : null}
+      <StatusBar style={qualificationBuild ? "dark" : "light"} />
       <BootstrapBoundary
         key={databaseAttempt}
         onRetry={retryDatabase}
@@ -124,6 +113,29 @@ export default function RootLayout() {
           <BootstrapPending />
         ) : null}
       </BootstrapBoundary>
+      {qualificationBuild ? <QualificationStatusMarker /> : null}
+    </View>
+  );
+}
+
+/**
+ * Qualification identity occupies the status-bar inset already reserved by
+ * each route. It must never become another layout row above the app.
+ */
+function QualificationStatusMarker() {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      accessibilityLabel="Qualification build. Test funds only."
+      accessibilityRole="alert"
+      pointerEvents="none"
+      style={[styles.qualificationStatus, { height: insets.top }]}
+    >
+      {insets.top >= 20 ? (
+        <Text numberOfLines={1} style={styles.qualificationText}>
+          TEST FUNDS
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -215,7 +227,7 @@ function BootstrapGate({
   if (state.phase === "error") {
     return (
       <BootstrapProblem
-        message="Wren could not verify local setup. Your wallet did not open."
+        message="Wren could not verify local setup, so your wallet did not open."
         onRetry={() => void load(true)}
       />
     );
@@ -316,7 +328,7 @@ class BootstrapBoundary extends Component<
     if (this.state.failed) {
       return (
         <BootstrapProblem
-          message="Wren could not open local data. Your wallet did not open."
+          message="Wren could not open local data, so your wallet did not open."
           onRetry={this.props.onRetry}
           onVisible={this.props.onVisible}
         />
@@ -328,20 +340,22 @@ class BootstrapBoundary extends Component<
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  qualificationSafeArea: { backgroundColor: wrenColors.danger },
-  qualification: {
+  qualificationStatus: {
     alignItems: "center",
     backgroundColor: wrenColors.danger,
+    left: 0,
     justifyContent: "center",
-    minHeight: 28,
-    paddingHorizontal: wrenSpace[3],
-    paddingVertical: wrenSpace[1],
+    position: "absolute",
+    right: 0,
+    top: 0,
+    zIndex: 100,
   },
   qualificationText: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.walletCanvas,
+    color: wrenColors.textInverse,
     fontFamily: wrenFonts.uiBold,
-    letterSpacing: 0.4,
+    fontSize: 12,
+    letterSpacing: 0.6,
+    lineHeight: 16,
     textAlign: "center",
   },
   systemPending: {

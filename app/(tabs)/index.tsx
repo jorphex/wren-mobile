@@ -26,7 +26,6 @@ import { selectCurrentAccount } from "../../src/application/accountRegistry";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
 import {
   readChainRegistry,
-  selectHomeChain,
   subscribeToChainRegistry,
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
@@ -38,6 +37,8 @@ import {
 } from "../../src/application/assetPortfolio";
 import { useAssetPortfolio } from "../../src/application/useAssetPortfolio";
 import { useAssetPortfolioPrices } from "../../src/application/useAssetPortfolioPrices";
+import { useEnabledAssetPortfolioPrices } from "../../src/application/useEnabledAssetPortfolioPrices";
+import { useEnabledAssetPortfolios } from "../../src/application/useEnabledAssetPortfolios";
 import {
   nativeAuthorityCoordinator,
   recoverInterruptedSecretAccount,
@@ -54,6 +55,7 @@ import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPr
 import type { Eip155ChainId } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 import { WrenButton } from "../../src/components/WrenButton";
+import type { AssetBalanceQuote } from "../../src/components/assets/AssetBalanceRow";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -62,6 +64,10 @@ import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
+import {
+  WrenSelectionGroup,
+  WrenSelectionOption,
+} from "../../src/components/WrenSelection";
 import { assetChainColorFor } from "../../src/components/assets/AssetMark";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import {
@@ -71,6 +77,11 @@ import {
 } from "../../src/components/home/HomeAssetSection";
 import { HomeAccountHeader } from "../../src/components/home/HomeAccountHeader";
 import { HomeBalanceSummary } from "../../src/components/home/HomeBalanceSummary";
+import { HomeAllBalanceSummary } from "../../src/components/home/HomeAllBalanceSummary";
+import {
+  HomeAllAssetSection,
+  type HomeAllAssetPreviewItem,
+} from "../../src/components/home/HomeAllAssetSection";
 import { HomeQuickActions } from "../../src/components/home/HomeQuickActions";
 import { HomeVaultNotice } from "../../src/components/home/HomeVaultNotice";
 import {
@@ -102,6 +113,7 @@ type HomeSheet =
   | "walletconnect"
   | null;
 type BalanceDisplayUnit = "fiat" | "native";
+type HomeAssetScope = "home" | "all";
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
 type DisconnectReview =
   | Readonly<{ kind: "all"; launcher: RefObject<unknown> }>
@@ -175,8 +187,6 @@ export default function HomeScreen() {
   const [chainSnapshot, setChainSnapshot] = useState<ChainRegistrySnapshot>();
   const [chainStateReady, setChainStateReady] = useState(false);
   const [chainLoadError, setChainLoadError] = useState(false);
-  const [selectingChainId, setSelectingChainId] = useState<Eip155ChainId>();
-  const [chainSelectionError, setChainSelectionError] = useState<string>();
   const chainRefreshGeneration = useRef(0);
   const [backupError, setBackupError] = useState<string>();
   const [backupInProgress, setBackupInProgress] = useState(false);
@@ -185,6 +195,7 @@ export default function HomeScreen() {
   const [copyFeedback, setCopyFeedback] = useState<"address" | undefined>();
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
+  const [homeAssetScope, setHomeAssetScope] = useState<HomeAssetScope>("home");
   const [walletRefreshing, setWalletRefreshing] = useState(false);
   const pullRefreshSawLoading = useRef(false);
   const [activeSheet, setActiveSheet] = useState<HomeSheet>(null);
@@ -251,10 +262,18 @@ export default function HomeScreen() {
     [sheetFlight],
   );
 
+  const {
+    authority: walletConnectAuthority,
+    controller: walletConnect,
+    vault,
+  } = useWalletConnectContext();
+  const cancelWalletConnectPairing = walletConnect.cancelPairing;
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (nextState !== "active") {
+        cancelWalletConnectPairing();
         setPairingUri("");
+        setPairingMode("scanner");
         disconnectReviewOpen.current = false;
         setDisconnectReview(undefined);
         systemActionFlight.release();
@@ -265,12 +284,7 @@ export default function HomeScreen() {
       }
     });
     return () => subscription.remove();
-  }, [restoreSheetFocus, systemActionFlight]);
-  const {
-    authority: walletConnectAuthority,
-    controller: walletConnect,
-    vault,
-  } = useWalletConnectContext();
+  }, [cancelWalletConnectPairing, restoreSheetFocus, systemActionFlight]);
   const walletCallStatus = walletConnect.state.walletCallStatus;
   const chainSwitchRequest = walletConnect.state.chainSwitch;
   useFocusEffect(
@@ -286,11 +300,19 @@ export default function HomeScreen() {
       }
       return () => {
         setRouteFocused(false);
+        cancelWalletConnectPairing();
+        setPairingUri("");
+        setPairingMode("scanner");
         disconnectReviewOpen.current = false;
         setDisconnectReview(undefined);
         systemActionFlight.release();
       };
-    }, [sheet, systemActionFlight, walletCallStatus]),
+    }, [
+      cancelWalletConnectPairing,
+      sheet,
+      systemActionFlight,
+      walletCallStatus,
+    ]),
   );
   useEffect(() => {
     if (chainSwitchRequest) {
@@ -327,6 +349,18 @@ export default function HomeScreen() {
     walletCallStatus,
   ]);
   const assetPortfolio = useAssetPortfolio(database);
+  const enabledAssetPortfolios = useEnabledAssetPortfolios(
+    database,
+    homeAssetScope === "all",
+  );
+  const enabledPortfolio =
+    "portfolio" in enabledAssetPortfolios
+      ? enabledAssetPortfolios.portfolio
+      : undefined;
+  const enabledAssetPortfolioPrices = useEnabledAssetPortfolioPrices(
+    enabledPortfolio?.account ? enabledPortfolio.chains : undefined,
+    homeAssetScope === "all",
+  );
 
   const refreshChains = useCallback(async () => {
     const generation = ++chainRefreshGeneration.current;
@@ -394,20 +428,6 @@ export default function HomeScreen() {
     }
   };
 
-  const chooseNetwork = async (chainId: Eip155ChainId) => {
-    if (selectingChainId || chainSnapshot?.selected.id === chainId) return;
-    setSelectingChainId(chainId);
-    setChainSelectionError(undefined);
-    try {
-      await selectHomeChain(database, nativeAuthorityCoordinator, chainId);
-      setActiveSheet(null);
-    } catch {
-      setChainSelectionError("This network could not be selected. Try again.");
-    } finally {
-      setSelectingChainId(undefined);
-    }
-  };
-
   const pair = async () => {
     try {
       await walletConnect.pair(pairingUri);
@@ -425,6 +445,13 @@ export default function HomeScreen() {
     },
     [walletConnect],
   );
+
+  const pairingModeFromLifecycle =
+    activeSheet === "walletconnect" &&
+    (walletConnect.state.pairing.milestone === "pairing" ||
+      walletConnect.state.pairing.milestone === "awaiting-proposal")
+      ? "waiting"
+      : pairingMode;
 
   const approveProposal = async (
     proposalId: number,
@@ -580,10 +607,23 @@ export default function HomeScreen() {
       ? visiblePortfolio.nativeBalance.snapshot.balance
       : undefined;
   const visibleTokens = visiblePortfolio?.tokens ?? EMPTY_PORTFOLIO_TOKENS;
+  const enabledTokens = useMemo(
+    () =>
+      enabledPortfolio?.chains.flatMap((chainPortfolio) =>
+        chainPortfolio.tokens.map((token) => ({
+          chainId: chainPortfolio.chain.id,
+          token,
+        })),
+      ) ?? [],
+    [enabledPortfolio],
+  );
   const privacyScopes = useMemo<readonly BalancePrivacyScope[]>(
     () =>
       activeAccount
-        ? visibleTokens.map((token) => {
+        ? (homeAssetScope === "all"
+            ? enabledTokens.map(({ token }) => token)
+            : visibleTokens
+          ).map((token) => {
             const definition = assetPortfolioTokenDefinition(token);
             return Object.freeze({
               accountId: activeAccount.id,
@@ -592,7 +632,7 @@ export default function HomeScreen() {
             });
           })
         : [],
-    [activeAccount, visibleTokens],
+    [activeAccount, enabledTokens, homeAssetScope, visibleTokens],
   );
   const privacy = useBalancePrivacyPresentation(database, privacyScopes);
   const balancesVisible = !privacy.accountValuesHidden;
@@ -603,28 +643,29 @@ export default function HomeScreen() {
   const onWalletRefresh = useCallback(() => {
     pullRefreshSawLoading.current = false;
     setWalletRefreshing(true);
-    assetPortfolio.refresh();
-  }, [assetPortfolio]);
+    if (homeAssetScope === "all") enabledAssetPortfolios.refresh();
+    else assetPortfolio.refresh();
+  }, [assetPortfolio, enabledAssetPortfolios, homeAssetScope]);
   const assetPortfolioRefreshing =
     assetPortfolio.phase === "ready" && assetPortfolio.refreshing;
+  const activePortfolioLoading =
+    homeAssetScope === "all"
+      ? enabledAssetPortfolios.phase === "loading"
+      : assetPortfolio.phase === "loading" || assetPortfolioRefreshing;
+  const activePriceLoading =
+    homeAssetScope === "all"
+      ? enabledAssetPortfolioPrices.phase === "loading"
+      : assetPortfolioPrices.phase === "loading";
   useEffect(() => {
     if (!walletRefreshing) return;
-    const loading =
-      assetPortfolio.phase === "loading" ||
-      assetPortfolioRefreshing ||
-      assetPortfolioPrices.phase === "loading";
+    const loading = activePortfolioLoading || activePriceLoading;
     if (loading) {
       pullRefreshSawLoading.current = true;
     } else if (pullRefreshSawLoading.current) {
       pullRefreshSawLoading.current = false;
       setWalletRefreshing(false);
     }
-  }, [
-    assetPortfolio.phase,
-    assetPortfolioPrices.phase,
-    assetPortfolioRefreshing,
-    walletRefreshing,
-  ]);
+  }, [activePortfolioLoading, activePriceLoading, walletRefreshing]);
   const nativeBalancePhase = !activeAccount
     ? "idle"
     : assetPortfolio.phase === "loading" || !visiblePortfolio
@@ -664,6 +705,34 @@ export default function HomeScreen() {
     }
     return [...entries.values()];
   }, [assetPortfolioPrices]);
+  const enabledPriceEntriesByChain = useMemo(() => {
+    const entriesByChain = new Map<
+      string,
+      ReadonlyMap<string, AssetPortfolioPriceEntry>
+    >();
+    const chains =
+      enabledAssetPortfolioPrices.phase === "ready" ||
+      enabledAssetPortfolioPrices.phase === "loading"
+        ? enabledAssetPortfolioPrices.chains
+        : undefined;
+    if (!chains) return entriesByChain;
+    for (const chain of chains) {
+      entriesByChain.set(
+        chain.chainId,
+        new Map([
+          ...(chain.nativeEntry
+            ? ([[chain.nativeEntry.assetId, chain.nativeEntry]] as const)
+            : []),
+          ...chain.assets.flatMap((asset) =>
+            asset.phase === "observed"
+              ? ([[asset.assetId, asset.entry]] as const)
+              : [],
+          ),
+        ]),
+      );
+    }
+    return entriesByChain;
+  }, [enabledAssetPortfolioPrices]);
   const requestedPriceAssetIds = useMemo(
     () =>
       new Set(
@@ -713,6 +782,15 @@ export default function HomeScreen() {
     }
     return presentations;
   }, [priceEntries, visibleTokens]);
+  const enabledRequestedPriceAssetIds = useMemo(
+    () =>
+      new Set(
+        enabledAssetPortfolioPrices.phase === "loading"
+          ? enabledAssetPortfolioPrices.requestedAssetIds
+          : [],
+      ),
+    [enabledAssetPortfolioPrices],
+  );
   const walletAssetInventory = useMemo<
     readonly HomeWalletAssetInventoryItem[]
   >(() => {
@@ -809,6 +887,157 @@ export default function HomeScreen() {
     visibleTokens,
     privacy.hiddenAssetIds,
   ]);
+  const allPortfolioPresentation = useMemo(() => {
+    if (!enabledPortfolio?.account) {
+      return Object.freeze({
+        count: 0,
+        hasUnavailable: false,
+        hasUnpriced: false,
+        items: [] as readonly HomeAllAssetPreviewItem[],
+        totalUsdMicros: undefined as bigint | undefined,
+      });
+    }
+    let totalUsdMicros = 0n;
+    let hasUnavailable = false;
+    let hasUnpriced = false;
+    const items: (HomeAllAssetPreviewItem &
+      Readonly<{
+        balanceBaseUnits: bigint | undefined;
+        decimals: number;
+        totalUsdMicros: bigint | undefined;
+      }>)[] = [];
+    for (const chainPortfolio of enabledPortfolio.chains) {
+      const chain = chainPortfolio.chain;
+      const network = networkPresentationName(chain.id, chain.name);
+      const entries = enabledPriceEntriesByChain.get(chain.id);
+      const nativeBalance =
+        chainPortfolio.nativeBalance.phase === "ready"
+          ? chainPortfolio.nativeBalance.snapshot.balance
+          : undefined;
+      const nativeEntry = entries?.get(`${chain.id}/native`);
+      const nativePrice =
+        nativeBalance && nativeEntry?.phase === "priced"
+          ? createAssetPricePresentation({
+              balanceBaseUnits: nativeBalance.baseUnits,
+              currentPriceUsdMicros: nativeEntry.currentUsdMicrodollars,
+              decimals: nativeBalance.currencyDecimals,
+              previousPriceUsdMicros: nativeEntry.previousUsdMicrodollars,
+            })
+          : undefined;
+      if (!nativeBalance) hasUnavailable = true;
+      else if (nativeBalance.baseUnits > 0n) {
+        if (nativePrice) {
+          totalUsdMicros += nativePrice.totalUsdMicros;
+        } else hasUnpriced = true;
+      }
+      items.push({
+        amount: nativeBalance
+          ? formatAssetAmount(
+              nativeBalance.baseUnits,
+              nativeBalance.currencyDecimals,
+              nativeBalance.currencySymbol,
+              4,
+            )
+          : "Unavailable",
+        assetId: `${chain.id}/native`,
+        balanceBaseUnits: nativeBalance?.baseUnits,
+        chainId: chain.id,
+        decimals: chain.nativeCurrency.decimals,
+        name: chain.nativeCurrency.name,
+        native: true,
+        network,
+        quote: homeAllAssetQuote(
+          nativePrice,
+          enabledRequestedPriceAssetIds.has(`${chain.id}/native`),
+        ),
+        symbol: chain.nativeCurrency.symbol,
+        totalUsdMicros: nativePrice?.totalUsdMicros,
+        unverified: false,
+      });
+      for (const token of chainPortfolio.tokens) {
+        const definition = assetPortfolioTokenDefinition(token);
+        if (privacy.hiddenAssetIds.has(definition.assetId)) continue;
+        const balance =
+          token.balance.phase === "ready" ? token.balance.snapshot : undefined;
+        const entry = entries?.get(definition.assetId);
+        const price =
+          balance && entry?.phase === "priced"
+            ? createAssetPricePresentation({
+                balanceBaseUnits: balance.baseUnits,
+                currentPriceUsdMicros: entry.currentUsdMicrodollars,
+                decimals: definition.decimals,
+                previousPriceUsdMicros: entry.previousUsdMicrodollars,
+              })
+            : undefined;
+        if (!balance) hasUnavailable = true;
+        else if (balance.baseUnits > 0n) {
+          if (price) {
+            totalUsdMicros += price.totalUsdMicros;
+          } else hasUnpriced = true;
+        }
+        items.push({
+          amount: balance
+            ? formatAssetAmount(
+                balance.baseUnits,
+                definition.decimals,
+                definition.symbol,
+                4,
+              )
+            : "Unavailable",
+          assetId: definition.assetId,
+          balanceBaseUnits: balance?.baseUnits,
+          chainId: definition.chainId,
+          contractAddress: definition.contractAddress,
+          decimals: definition.decimals,
+          name: definition.name,
+          native: false,
+          network,
+          quote: homeAllAssetQuote(
+            price,
+            enabledRequestedPriceAssetIds.has(definition.assetId),
+          ),
+          symbol: definition.symbol,
+          totalUsdMicros: price?.totalUsdMicros,
+          unverified: token.record !== undefined,
+        });
+      }
+    }
+    items.sort((left, right) => {
+      const leftUsd = left.totalUsdMicros ?? 0n;
+      const rightUsd = right.totalUsdMicros ?? 0n;
+      if (leftUsd > rightUsd) return -1;
+      if (leftUsd < rightUsd) return 1;
+      const difference = left.decimals - right.decimals;
+      const leftBalance =
+        difference < 0
+          ? (left.balanceBaseUnits ?? 0n) * 10n ** BigInt(-difference)
+          : (left.balanceBaseUnits ?? 0n);
+      const rightBalance =
+        difference > 0
+          ? (right.balanceBaseUnits ?? 0n) * 10n ** BigInt(difference)
+          : (right.balanceBaseUnits ?? 0n);
+      return (
+        (leftBalance > rightBalance
+          ? -1
+          : leftBalance < rightBalance
+            ? 1
+            : 0) || left.assetId.localeCompare(right.assetId)
+      );
+    });
+    return Object.freeze({
+      count: items.length,
+      hasUnavailable,
+      hasUnpriced,
+      items: items.slice(0, MAX_WALLET_ASSET_PREVIEW),
+      totalUsdMicros:
+        hasUnavailable || hasUnpriced ? undefined : totalUsdMicros,
+    });
+  }, [
+    enabledPortfolio,
+    enabledPriceEntriesByChain,
+    enabledRequestedPriceAssetIds,
+    privacy.hiddenAssetIds,
+  ]);
   const portfolioTotalUsdMicros = portfolioValuation.totalUsdMicros;
   const nativeCurrencySymbol =
     chainSnapshot?.selected.nativeCurrency.symbol ?? "native";
@@ -838,22 +1067,31 @@ export default function HomeScreen() {
       : formatUsdMicros(portfolioTotalUsdMicros);
   const totalBalanceText =
     balanceDisplayUnit === "fiat" ? fiatTotalText : nativeTotalText;
+  const allFiatTotalText =
+    allPortfolioPresentation.totalUsdMicros === undefined
+      ? enabledAssetPortfolioPrices.phase === "loading"
+        ? "$ …"
+        : "$ —"
+      : formatUsdMicros(allPortfolioPresentation.totalUsdMicros);
   const displayAccount = activeAccount;
   const accountRegistryReady = accountRegistry.phase === "ready";
   const accountRegistryFailed = accountRegistry.phase === "error";
   const selectedChainColor = assetChainColorFor(
-    chainSnapshot?.selected.id ?? "",
+    homeAssetScope === "all" ? "" : (chainSnapshot?.selected.id ?? ""),
   );
   const displayAccountName = activeAccount
     ? (accountSheetLabels[activeAccount.id] ??
       (activeAccount.type === "watch" ? "Watch account" : "Local wallet"))
     : "No account";
-  const selectedNetworkName = chainSnapshot
-    ? networkPresentationName(
-        chainSnapshot.selected.id,
-        chainSnapshot.selected.name,
-      )
-    : "Network";
+  const selectedNetworkName =
+    homeAssetScope === "all"
+      ? "All networks"
+      : chainSnapshot
+        ? networkPresentationName(
+            chainSnapshot.selected.id,
+            chainSnapshot.selected.name,
+          )
+        : "Network";
   let walletCallStatusMessage: string | undefined;
   if (walletCallStatus) {
     let decimalChainId: string | undefined;
@@ -914,7 +1152,7 @@ export default function HomeScreen() {
       const result = await verifySeedBackup(database, vaultId);
       if (result.outcome === "verified") vault.refresh();
     } catch {
-      setBackupError("Backup verification could not be completed. Try again.");
+      setBackupError("Could not verify the backup. Try again.");
     } finally {
       setBackupInProgress(false);
     }
@@ -936,11 +1174,7 @@ export default function HomeScreen() {
   };
 
   const closeSheet = () => {
-    if (
-      walletConnect.busy &&
-      (activeSheet === "connections" || activeSheet === "walletconnect")
-    )
-      return;
+    if (walletConnect.busy && activeSheet === "connections") return;
     if (activeSheet === "wallet-call-status") {
       walletConnect.dismissWalletCallStatus();
     }
@@ -948,6 +1182,7 @@ export default function HomeScreen() {
       walletConnect.resolveChainSwitch(false);
     }
     sheetFlight.release();
+    if (activeSheet === "walletconnect") cancelWalletConnectPairing();
     setPairingUri("");
     setPairingMode("scanner");
     setActiveSheet(null);
@@ -982,6 +1217,7 @@ export default function HomeScreen() {
               networkColor={selectedChainColor}
               networkLauncherRef={networkSheetLauncher}
               networkName={selectedNetworkName}
+              networkScope={homeAssetScope}
               onCopyAddress={() => void copyDisplayAddress()}
               onOpenAccount={() =>
                 openSheet("accounts", accountSheetLauncher.current)
@@ -1086,33 +1322,46 @@ export default function HomeScreen() {
             kind={chainLoadError ? "error" : "loading"}
             message={
               chainLoadError
-                ? "The saved network registry could not be loaded."
-                : "Reading the saved network registry."
+                ? "Could not load the saved network registry."
+                : "Loading the saved network registry…"
             }
             title={chainLoadError ? "Networks unavailable" : "Loading network"}
           />
         ) : displayAccount ? (
           <>
-            <HomeBalanceSummary
-              balanceError={
-                nativeBalancePhase === "error" &&
-                balanceDisplayUnit === "native"
-              }
-              balanceText={totalBalanceText}
-              balancesVisible={balancesVisible}
-              displayUnit={balanceDisplayUnit}
-              nativeSymbol={nativeCurrencySymbol}
-              onTogglePrivacy={() =>
-                void privacy.setGlobalHidden(balancesVisible)
-              }
-              onToggleUnit={() =>
-                setBalanceDisplayUnit((unit) =>
-                  unit === "fiat" ? "native" : "fiat",
-                )
-              }
-              privacyError={privacy.error}
-              privacySaving={privacy.saving}
-            />
+            {homeAssetScope === "all" ? (
+              <HomeAllBalanceSummary
+                balanceError={enabledAssetPortfolios.phase === "error"}
+                balanceText={allFiatTotalText}
+                balancesVisible={balancesVisible}
+                onTogglePrivacy={() =>
+                  void privacy.setGlobalHidden(balancesVisible)
+                }
+                privacyError={privacy.error}
+                privacySaving={privacy.saving}
+              />
+            ) : (
+              <HomeBalanceSummary
+                balanceError={
+                  nativeBalancePhase === "error" &&
+                  balanceDisplayUnit === "native"
+                }
+                balanceText={totalBalanceText}
+                balancesVisible={balancesVisible}
+                displayUnit={balanceDisplayUnit}
+                nativeSymbol={nativeCurrencySymbol}
+                onTogglePrivacy={() =>
+                  void privacy.setGlobalHidden(balancesVisible)
+                }
+                onToggleUnit={() =>
+                  setBalanceDisplayUnit((unit) =>
+                    unit === "fiat" ? "native" : "fiat",
+                  )
+                }
+                privacyError={privacy.error}
+                privacySaving={privacy.saving}
+              />
+            )}
 
             <HomeQuickActions
               canConnect={Boolean(activeAccount)}
@@ -1126,50 +1375,80 @@ export default function HomeScreen() {
               onSend={() => navigateOnce("/send")}
             />
 
-            <HomeAssetSection
-              balancesVisible={balancesVisible}
-              cached={
-                (assetPortfolio.phase === "ready" &&
-                  assetPortfolio.cached === true) ||
-                ((assetPortfolioPrices.phase === "ready" ||
-                  assetPortfolioPrices.phase === "loading") &&
-                  assetPortfolioPrices.cached === true)
-              }
-              chainId={chainSnapshot?.selected.id ?? "eip155:1"}
-              count={walletAssetInventory.length}
-              hasUnpriced={portfolioValuation.hasUnpriced}
-              items={walletAssetPreview}
-              nativeBalanceText={nativeBalanceText}
-              nativeBalanceUnavailable={nativeBalancePhase === "error"}
-              nativeName={
-                chainSnapshot?.selected.nativeCurrency.name ?? "Ethereum"
-              }
-              nativePrice={nativePricePresentation}
-              nativeSymbol={
-                chainSnapshot?.selected.nativeCurrency.symbol ?? "ETH"
-              }
-              networkName={selectedNetworkName}
-              onOpenAll={() => navigateOnce("/assets")}
-              onOpenToken={(contractAddress, chainId) =>
-                navigateOnce({
-                  pathname: "/assets/[contractAddress]",
-                  params: { contractAddress, chainId },
-                })
-              }
-              requestedPriceAssetIds={requestedPriceAssetIds}
-              tokenPrices={tokenPricePresentations}
-            />
+            {homeAssetScope === "all" ? (
+              <HomeAllAssetSection
+                balancesVisible={balancesVisible}
+                cached={
+                  enabledAssetPortfolios.phase === "loading" &&
+                  enabledPortfolio !== undefined
+                }
+                count={allPortfolioPresentation.count}
+                error={
+                  enabledAssetPortfolios.phase === "error"
+                    ? enabledAssetPortfolios.message
+                    : undefined
+                }
+                hasUnavailable={allPortfolioPresentation.hasUnavailable}
+                hasUnpriced={allPortfolioPresentation.hasUnpriced}
+                items={allPortfolioPresentation.items}
+                loading={
+                  enabledAssetPortfolios.phase === "loading" &&
+                  enabledPortfolio === undefined
+                }
+                onOpenAll={() => navigateOnce("/assets?scope=all")}
+                onOpenToken={(contractAddress, chainId) =>
+                  navigateOnce({
+                    pathname: "/assets/[contractAddress]",
+                    params: { contractAddress, chainId },
+                  })
+                }
+              />
+            ) : (
+              <HomeAssetSection
+                balancesVisible={balancesVisible}
+                cached={
+                  (assetPortfolio.phase === "ready" &&
+                    assetPortfolio.cached === true) ||
+                  ((assetPortfolioPrices.phase === "ready" ||
+                    assetPortfolioPrices.phase === "loading") &&
+                    assetPortfolioPrices.cached === true)
+                }
+                chainId={chainSnapshot?.selected.id ?? "eip155:1"}
+                count={walletAssetInventory.length}
+                hasUnpriced={portfolioValuation.hasUnpriced}
+                items={walletAssetPreview}
+                nativeBalanceText={nativeBalanceText}
+                nativeBalanceUnavailable={nativeBalancePhase === "error"}
+                nativeName={
+                  chainSnapshot?.selected.nativeCurrency.name ?? "Ethereum"
+                }
+                nativePrice={nativePricePresentation}
+                nativeSymbol={
+                  chainSnapshot?.selected.nativeCurrency.symbol ?? "ETH"
+                }
+                networkName={selectedNetworkName}
+                onOpenAll={() => navigateOnce("/assets")}
+                onOpenToken={(contractAddress, chainId) =>
+                  navigateOnce({
+                    pathname: "/assets/[contractAddress]",
+                    params: { contractAddress, chainId },
+                  })
+                }
+                requestedPriceAssetIds={requestedPriceAssetIds}
+                tokenPrices={tokenPricePresentations}
+              />
+            )}
           </>
         ) : !accountRegistryReady ? (
           <WrenStateView
             kind="loading"
-            message="Reading the saved account registry."
+            message="Loading the saved account registry…"
             title="Loading accounts"
           />
         ) : accountRegistryFailed ? (
           <WrenStateView
             kind="error"
-            message="The saved account registry could not be loaded."
+            message="Could not load the saved account registry."
             title="Accounts unavailable"
           />
         ) : (
@@ -1197,9 +1476,7 @@ export default function HomeScreen() {
               announcement: `${walletCallStatusCopy(walletCallStatus?.status ?? 0).title}. ${walletCallStatusMessage}`,
             }
           : {})}
-        dismissDisabled={
-          selectingAccountId !== undefined || selectingChainId !== undefined
-        }
+        dismissDisabled={selectingAccountId !== undefined}
         onClose={closeSheet}
         onShown={() => {
           sheetFlight.release();
@@ -1211,7 +1488,7 @@ export default function HomeScreen() {
           activeSheet === "accounts"
             ? "Accounts"
             : activeSheet === "network"
-              ? "Choose network"
+              ? "Network scope"
               : activeSheet === "wallet-call-status"
                 ? "Request status"
                 : "Wallet"
@@ -1236,8 +1513,7 @@ export default function HomeScreen() {
               </Text>
             ) : accountRegistryFailed ? (
               <Text accessibilityRole="alert" style={styles.error}>
-                Some saved accounts could not be loaded. Empty results may be
-                incomplete.
+                Could not load some saved accounts. The list may be incomplete.
               </Text>
             ) : null}
             {walletConnect.state.sessions > 0 ? (
@@ -1303,51 +1579,66 @@ export default function HomeScreen() {
         ) : activeSheet === "network" ? (
           <>
             <Text style={styles.sheetBody}>
-              Choose the network shown in Wallet. Enabled networks remain
-              available to connected apps.
+              Changes only what Wallet shows. Sending stays on the Home network.
+              Connected apps keep their approved network access.
             </Text>
             {chainSnapshot ? (
-              <View accessibilityRole="radiogroup">
-                {chainSnapshot.chains
-                  .filter((chain) => chain.enabled)
-                  .map((chain) => {
-                    const selected = chain.id === chainSnapshot.selected.id;
-                    const busy = selectingChainId !== undefined;
-                    const name = networkPresentationName(chain.id, chain.name);
-                    return (
-                      <HomeRadioRow
-                        accessibilityLabel={`${name}, ${chain.id}${selected ? ", selected" : ""}`}
-                        busy={selectingChainId === chain.id}
-                        checked={selected}
-                        disabled={busy}
-                        key={chain.id}
-                        onPress={() => void chooseNetwork(chain.id)}
-                        leading={
-                          <View style={styles.networkChoiceMark}>
-                            <View
-                              style={[
-                                styles.networkChoiceIndicator,
-                                {
-                                  backgroundColor: assetChainColorFor(chain.id),
-                                },
-                              ]}
-                            />
-                          </View>
-                        }
-                        subtitle={chain.id}
-                        title={name}
+              <WrenSelectionGroup>
+                <HomeRadioRow
+                  accessibilityLabel="All enabled networks"
+                  checked={homeAssetScope === "all"}
+                  leading={
+                    <View style={styles.networkChoiceMark}>
+                      <WrenIcon
+                        color={wrenColors.gold}
+                        name="network"
+                        size={18}
                       />
-                    );
-                  })}
-              </View>
+                    </View>
+                  }
+                  onPress={() => {
+                    setHomeAssetScope("all");
+                    closeSheet();
+                  }}
+                  subtitle="Show balances from every enabled network"
+                  title="All networks"
+                />
+                <HomeRadioRow
+                  accessibilityLabel={`${networkPresentationName(chainSnapshot.selected.id, chainSnapshot.selected.name)}, Home network`}
+                  checked={homeAssetScope === "home"}
+                  leading={
+                    <View style={styles.networkChoiceMark}>
+                      <View
+                        style={[
+                          styles.networkChoiceIndicator,
+                          {
+                            backgroundColor: assetChainColorFor(
+                              chainSnapshot.selected.id,
+                            ),
+                          },
+                        ]}
+                      />
+                    </View>
+                  }
+                  onPress={() => {
+                    setHomeAssetScope("home");
+                    closeSheet();
+                  }}
+                  subtitle="Home network only"
+                  title={networkPresentationName(
+                    chainSnapshot.selected.id,
+                    chainSnapshot.selected.name,
+                  )}
+                />
+              </WrenSelectionGroup>
             ) : (
               <WrenStateView
                 actionLabel="Try again"
                 kind={chainLoadError ? "error" : "loading"}
                 message={
                   chainLoadError
-                    ? "Enabled networks could not be loaded."
-                    : "Reading enabled networks."
+                    ? "Could not load enabled networks."
+                    : "Loading enabled networks…"
                 }
                 onAction={() => void refreshChains()}
                 title={
@@ -1355,11 +1646,6 @@ export default function HomeScreen() {
                 }
               />
             )}
-            {chainSelectionError ? (
-              <Text accessibilityRole="alert" style={styles.error}>
-                {chainSelectionError}
-              </Text>
-            ) : null}
             <WrenButton
               label="Manage networks"
               onPress={() => {
@@ -1421,7 +1707,7 @@ export default function HomeScreen() {
         onSetPairingUri={setPairingUri}
         onSetSurface={setActiveSheet}
         onShown={sheetFlight.release}
-        pairingMode={pairingMode}
+        pairingMode={pairingModeFromLifecycle}
         pairingUri={pairingUri}
         routeFocused={routeFocused}
         proposalAuthority={walletConnectAuthority}
@@ -1458,43 +1744,70 @@ export default function HomeScreen() {
 
 function HomeRadioRow({
   accessibilityLabel,
-  busy,
+  busy = false,
   checked,
-  disabled,
+  disabled = false,
   leading,
   onPress,
   subtitle,
   title,
 }: Readonly<{
   accessibilityLabel: string;
-  busy: boolean;
+  busy?: boolean;
   checked: boolean;
-  disabled: boolean;
+  disabled?: boolean;
   leading: ReactNode;
   onPress: () => void;
   subtitle: string;
   title: string;
 }>) {
   return (
-    <Pressable
-      accessibilityLabel={accessibilityLabel}
-      accessibilityRole="radio"
-      accessibilityState={{ busy, checked, disabled }}
+    <WrenSelectionOption
+      {...(busy ? { accessibilityHint: "Selection in progress" } : {})}
       disabled={disabled}
+      label={accessibilityLabel}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.selectionRow,
-        pressed && !disabled && styles.selectionRowPressed,
-      ]}
+      selected={checked}
+      style={styles.selectionRow}
     >
-      {leading}
-      <View style={styles.selectionRowCopy}>
-        <Text style={styles.selectionRowTitle}>{title}</Text>
-        <Text style={styles.selectionRowSubtitle}>{subtitle}</Text>
+      <View style={styles.selectionRowContent}>
+        {leading}
+        <View style={styles.selectionRowCopy}>
+          <Text style={styles.selectionRowTitle}>{title}</Text>
+          <Text style={styles.selectionRowSubtitle}>{subtitle}</Text>
+        </View>
       </View>
-      {checked ? <Text style={styles.activeTag}>Selected</Text> : null}
-    </Pressable>
+    </WrenSelectionOption>
   );
+}
+
+function homeAllAssetQuote(
+  presentation: ReturnType<typeof createAssetPricePresentation> | undefined,
+  loading: boolean,
+): AssetBalanceQuote {
+  if (!presentation) {
+    return Object.freeze({
+      accessibilityLabel: loading ? "Price loading" : "Price unavailable",
+      changePercent: loading ? "…" : "—%",
+      changeTone: "neutral" as const,
+      positionValue: loading ? "$ …" : "$ —",
+      unitPrice: loading ? "$ …" : "$ —",
+    });
+  }
+  const changeTone =
+    presentation.changeBasisPoints === null ||
+    presentation.changeBasisPoints === 0n
+      ? "neutral"
+      : presentation.changeBasisPoints > 0n
+        ? "positive"
+        : "negative";
+  return Object.freeze({
+    accessibilityLabel: `${presentation.unitPrice} unit price, ${presentation.changePercent} over 24 hours, ${presentation.holdingValue} holding value`,
+    changePercent: presentation.changePercent,
+    changeTone,
+    positionValue: presentation.holdingValue,
+    unitPrice: presentation.unitPrice,
+  });
 }
 
 const styles = StyleSheet.create({
@@ -1541,7 +1854,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     minHeight: 62,
   },
-  selectionRowPressed: { backgroundColor: wrenColors.hover },
+  selectionRowContent: {
+    alignItems: "center",
+    flexDirection: "row",
+    minWidth: 0,
+  },
   sheetAccountMark: {
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
@@ -1574,11 +1891,6 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     height: 12,
     width: 12,
-  },
-  activeTag: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.moss,
-    fontFamily: wrenFonts.uiMedium,
   },
   sheetBody: {
     color: wrenColors.textTertiary,

@@ -27,7 +27,6 @@ export type WrenButtonProps = Readonly<{
   disabled?: boolean;
   busy?: boolean;
   busyLabel?: string;
-  selected?: boolean;
   accessibilityHint?: string;
   accessibilityLabel?: string;
   icon?: ReactNode;
@@ -48,7 +47,6 @@ export const WrenButton = forwardRef<
     icon,
     label,
     onPress,
-    selected = false,
     style,
     testID,
     variant = "primary",
@@ -82,7 +80,7 @@ export const WrenButton = forwardRef<
       accessibilityHint={accessibilityHint}
       accessibilityLabel={busy ? busyLabel : (accessibilityLabel ?? label)}
       accessibilityRole="button"
-      accessibilityState={{ busy, disabled: unavailable, selected }}
+      accessibilityState={{ busy, disabled: unavailable }}
       disabled={unavailable}
       onPress={onPress}
       onPressIn={() => animatePress(0)}
@@ -117,11 +115,6 @@ export const WrenButton = forwardRef<
           <Text style={[styles.label, styles[`${variant}Label`]]}>
             {busy ? busyLabel : label}
           </Text>
-          {selected ? (
-            <Text accessibilityElementsHidden style={styles.selectedCue}>
-              Selected
-            </Text>
-          ) : null}
         </Animated.View>
       )}
     </Pressable>
@@ -168,13 +161,6 @@ const styles = StyleSheet.create({
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },
   dangerLabel: { color: wrenColors.danger },
-  selectedCue: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: wrenType.caption,
-    lineHeight: wrenLineHeights.caption,
-    textDecorationLine: "underline",
-  },
   disabled: { opacity: 0.52 },
   primaryPressed: { backgroundColor: wrenColors.goldActive },
   secondaryPressed: { backgroundColor: wrenColors.active },

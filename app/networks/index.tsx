@@ -14,6 +14,7 @@ import {
   deleteCustomChain,
   peekChainRegistryPresentationSnapshot,
   readChainRegistry,
+  selectHomeChain,
   setChainEnabled,
   subscribeToChainRegistry,
   type ChainRegistrySnapshot,
@@ -62,15 +63,22 @@ export default function NetworksScreen() {
     peekChainRegistryPresentationSnapshot,
   );
   const [busy, setBusy] =
-    useState<Readonly<{ id: string; action: "toggle" | "delete" }>>();
+    useState<
+      Readonly<{ id: string; action: "toggle" | "delete" | "select" }>
+    >();
   const [loadError, setLoadError] = useState<string>();
   const [loadingVisible, setLoadingVisible] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [feedback, setFeedback] =
     useState<Readonly<{ tone: "error" | "status"; text: string }>>();
   const [deleteCandidate, setDeleteCandidate] = useState<EvmChainConfig>();
+  const [disableCandidate, setDisableCandidate] = useState<EvmChainConfig>();
   const mutationInFlight = useRef(false);
   const deleteLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const disableLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const disableLauncherRefs = useRef(
+    new Map<string, ComponentRef<typeof Pressable>>(),
+  );
   const deleteLauncherRefs = useRef(
     new Map<string, ComponentRef<typeof Pressable>>(),
   );
@@ -141,7 +149,7 @@ export default function NetworksScreen() {
     } catch {
       if (generation !== refreshGeneration.current) return;
       setSnapshot(undefined);
-      setLoadError("Networks could not be loaded.");
+      setLoadError("Could not load networks.");
       return false;
     }
   }, [database]);
@@ -187,7 +195,7 @@ export default function NetworksScreen() {
 
   const runMutation = async (
     id: string,
-    action: "toggle" | "delete",
+    action: "toggle" | "delete" | "select",
     operation: () => Promise<void>,
     successMessage?: string,
   ) => {
@@ -204,7 +212,7 @@ export default function NetworksScreen() {
       await refresh();
       setFeedback({
         tone: "error",
-        text: "Wren could not finish that network change. Check the current state before retrying.",
+        text: "Could not finish that network change. Check the current state before trying again.",
       });
     } finally {
       mutationInFlight.current = false;
@@ -212,7 +220,7 @@ export default function NetworksScreen() {
     }
   };
 
-  const toggle = (chain: EvmChainConfig) => {
+  const commitToggle = (chain: EvmChainConfig) => {
     void runMutation(chain.id, "toggle", () =>
       setChainEnabled(
         database,
@@ -220,6 +228,32 @@ export default function NetworksScreen() {
         chain.id,
         !chain.enabled,
       ),
+    );
+  };
+
+  const toggle = (chain: EvmChainConfig) => {
+    if (chain.enabled) {
+      disableLauncherRef.current =
+        disableLauncherRefs.current.get(chain.id) ?? null;
+      setDisableCandidate(chain);
+      return;
+    }
+    commitToggle(chain);
+  };
+
+  const confirmDisable = () => {
+    if (!disableCandidate || mutationInFlight.current) return;
+    const chain = disableCandidate;
+    setDisableCandidate(undefined);
+    commitToggle(chain);
+  };
+
+  const selectHome = (chain: EvmChainConfig) => {
+    void runMutation(
+      chain.id,
+      "select",
+      () => selectHomeChain(database, nativeAuthorityCoordinator, chain.id),
+      `${displayNameFor(chain)} is now the Home network.`,
     );
   };
 
@@ -253,7 +287,9 @@ export default function NetworksScreen() {
     const chainBusy = busy?.id === chain.id;
     const mutationBusy = busy !== undefined;
     const name = displayNameFor(chain);
-    const hasSecondaryActions = chain.source === "custom" && !selected;
+    const canSelectHome = !selected && chain.enabled;
+    const canDelete = chain.source === "custom" && !selected;
+    const hasSecondaryActions = canSelectHome || canDelete;
     const health = healthByChain.get(chain.id);
     const healthLabel = health
       ? health.state === "degraded"
@@ -274,7 +310,7 @@ export default function NetworksScreen() {
         >
           <Pressable
             accessibilityHint="Edit RPC endpoints"
-            accessibilityLabel={`${name}, Chain ID ${chain.id.slice("eip155:".length)}`}
+            accessibilityLabel={`${name}${selected ? ", Home network" : ""}, Chain ID ${chain.id.slice("eip155:".length)}`}
             accessibilityRole="button"
             disabled={mutationBusy}
             onPress={() =>
@@ -299,6 +335,14 @@ export default function NetworksScreen() {
                   ? "Custom network"
                   : "Built into Wren"}
               </Text>
+              {selected ? (
+                <Text
+                  accessibilityLabel="Home network"
+                  style={styles.homeNetwork}
+                >
+                  Home network
+                </Text>
+              ) : null}
               {healthLabel ? (
                 <Text accessibilityLabel={healthLabel} style={styles.health}>
                   {`● ${healthLabel}`}
@@ -307,16 +351,50 @@ export default function NetworksScreen() {
             </View>
           </Pressable>
           <WrenSwitch
+            accessibilityHint={
+              selected
+                ? "Set another Home network before disabling this one"
+                : chain.enabled
+                  ? "Reviews the app disconnection before disabling"
+                  : "Makes this network available in Wren"
+            }
             checked={chain.enabled}
             compact
-            disabled={mutationBusy}
+            controlRef={(node) => {
+              if (node) disableLauncherRefs.current.set(chain.id, node);
+              else disableLauncherRefs.current.delete(chain.id);
+            }}
+            disabled={mutationBusy || selected}
             label={`${chain.enabled ? "Disable" : "Enable"} ${name}${chainBusy && busy?.action === "toggle" ? ", saving" : ""}`}
             onCheckedChange={() => toggle(chain)}
           />
         </View>
         {hasSecondaryActions ? (
           <View style={styles.secondaryActions}>
-            {chain.source === "custom" && !selected ? (
+            {canSelectHome ? (
+              <Pressable
+                accessibilityLabel={`Set ${name} as Home network${chainBusy && busy?.action === "select" ? ", saving" : ""}`}
+                accessibilityRole="button"
+                accessibilityState={{
+                  busy: chainBusy && busy?.action === "select",
+                  disabled: mutationBusy,
+                }}
+                disabled={mutationBusy}
+                onPress={() => selectHome(chain)}
+                style={({ pressed }) => [
+                  styles.inlineAction,
+                  pressed && styles.pressed,
+                  mutationBusy && styles.disabled,
+                ]}
+              >
+                <Text style={styles.inlineActionText}>
+                  {chainBusy && busy?.action === "select"
+                    ? "Setting Home…"
+                    : "Set as Home"}
+                </Text>
+              </Pressable>
+            ) : null}
+            {canDelete ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{
@@ -380,7 +458,7 @@ export default function NetworksScreen() {
             kind={loadError ? "error" : "loading"}
             message={
               loadError ??
-              "Reading the validated network registry on this device."
+              "Loading the validated network registry on this device…"
             }
             title={loadError ? "Networks unavailable" : "Loading networks…"}
           />
@@ -405,6 +483,21 @@ export default function NetworksScreen() {
           </View>
         )}
       </WrenScreen>
+      <WrenReviewOverlay
+        confirmLabel="Disable network"
+        consequence="Apps using this network will disconnect. Re-enabling the network later does not reconnect them."
+        kind="destructive"
+        onCancel={() => setDisableCandidate(undefined)}
+        onConfirm={confirmDisable}
+        restoreFocusRef={disableLauncherRef}
+        title={`Disable ${disableCandidate ? displayNameFor(disableCandidate) : "network"}?`}
+        visible={disableCandidate !== undefined}
+      >
+        <WrenNotice
+          message="Your accounts and on-chain assets are not changed. Set another Home network first if this is your current Home network."
+          title="Local access only"
+        />
+      </WrenReviewOverlay>
       <WrenReviewOverlay
         confirmLabel="Delete network"
         consequence="This permanently removes the custom network, its configured RPC endpoints, and locally added token definitions for this chain from this device. Apps using the network will disconnect."
@@ -449,6 +542,7 @@ const styles = StyleSheet.create({
   name: wrenTextStyles.body,
   id: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
   source: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
+  homeNetwork: { ...wrenTextStyles.small, color: wrenColors.gold },
   health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   secondaryActions: {
     alignItems: "center",
@@ -464,6 +558,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: wrenSpace[2],
   },
+  inlineActionText: { ...wrenTextStyles.small, color: wrenColors.gold },
   deleteActionText: { ...wrenTextStyles.small, color: wrenColors.danger },
   addNetwork: { marginTop: wrenSpace[1], minHeight: 48 },
   pressed: { opacity: 0.7 },

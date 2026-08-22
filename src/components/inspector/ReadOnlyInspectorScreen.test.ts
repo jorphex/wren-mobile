@@ -17,6 +17,12 @@ test("Inspector remains local-first, bounded, and lifecycle-cancelled", async ()
   assert.match(source, /WrenLedgerSection/u);
   assert.match(source, /WrenFactRow/u);
   assert.match(source, /WrenNotice/u);
+  assert.match(source, /const invalidateResult = useCallback/u);
+  assert.match(
+    source,
+    /invalidateResult\(\);[\s\S]*setTypedDataVersion\(candidate\)/u,
+  );
+  assert.ok((source.match(/invalidateResult\(\);/gu)?.length ?? 0) >= 7);
 });
 
 test("configured Inspector RPC accepts only a current configured gas estimate", async () => {

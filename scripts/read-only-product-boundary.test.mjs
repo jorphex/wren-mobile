@@ -313,7 +313,12 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
     presenter,
     /onPaired=\{\(\) => onSetPairingMode\("waiting"\)\}/u,
   );
-  assert.match(presenter, /title="Pairing ready"/u);
+  assert.match(
+    presenter,
+    /title=\{recoverable \? "No request arrived" : "Waiting for request"\}/u,
+  );
+  assert.match(presenter, /label="Scan again"/u);
+  assert.match(presenter, /label="Paste URI"/u);
   assert.match(walletConnect, /restoreCurrentAccount/u);
   assert.match(
     walletConnect,

@@ -15,6 +15,7 @@ import { WrenActionShelf } from "../WrenActionShelf";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
+import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 
 type InspectorMode = "transaction" | "calldata" | "typed-data" | "json-rpc";
@@ -85,30 +86,36 @@ export function ReadOnlyInspectorScreen({
     setBusy(false);
   }, []);
 
+  const invalidateResult = useCallback(() => {
+    cancel();
+    setResult(undefined);
+    setError(undefined);
+  }, [cancel]);
+
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
       return () => {
         focused.current = false;
-        cancel();
+        invalidateResult();
       };
-    }, [cancel]),
+    }, [invalidateResult]),
   );
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (next) => {
       foreground.current = next === "active";
-      if (!foreground.current) cancel();
+      if (!foreground.current) invalidateResult();
     });
     return () => subscription.remove();
-  }, [cancel]);
+  }, [invalidateResult]);
 
   useEffect(
     () =>
       subscribeToChainRegistry(() => {
-        cancel();
+        invalidateResult();
       }),
-    [cancel],
+    [invalidateResult],
   );
 
   const inspect = useCallback(async () => {
@@ -182,9 +189,10 @@ export function ReadOnlyInspectorScreen({
       subtitle="Parse locally. Your configured RPC may add context."
       title="Inspector"
     >
-      <View style={styles.modeRow}>
+      <WrenSelectionGroup style={styles.modeRow}>
         {(Object.keys(MODE_COPY) as InspectorMode[]).map((candidate) => (
-          <WrenButton
+          <WrenSelectionOption
+            compact
             key={candidate}
             label={modeLabel(candidate)}
             onPress={() => {
@@ -195,10 +203,9 @@ export function ReadOnlyInspectorScreen({
             }}
             selected={mode === candidate}
             style={styles.modeButton}
-            variant="secondary"
           />
         ))}
-      </View>
+      </WrenSelectionGroup>
       <Text style={styles.note}>{MODE_COPY[mode]}</Text>
       <WrenInput
         autoCapitalize="none"
@@ -206,7 +213,10 @@ export function ReadOnlyInspectorScreen({
         label={mode === "calldata" ? "Calldata" : "Pasted JSON"}
         maxLength={65_536}
         multiline
-        onChangeText={setInput}
+        onChangeText={(next) => {
+          invalidateResult();
+          setInput(next);
+        }}
         placeholder={mode === "calldata" ? "0x…" : "{ … }"}
         style={styles.input}
         value={input}
@@ -218,7 +228,10 @@ export function ReadOnlyInspectorScreen({
             autoCapitalize="none"
             autoCorrect={false}
             label="Chain ID (optional)"
-            onChangeText={setChainId}
+            onChangeText={(next) => {
+              invalidateResult();
+              setChainId(next);
+            }}
             placeholder="eip155:1"
             value={chainId}
             valueRole="technical"
@@ -227,7 +240,10 @@ export function ReadOnlyInspectorScreen({
             autoCapitalize="none"
             autoCorrect={false}
             label="From address (optional)"
-            onChangeText={setFrom}
+            onChangeText={(next) => {
+              invalidateResult();
+              setFrom(next);
+            }}
             placeholder="0x…"
             value={from}
             valueRole="technical"
@@ -236,7 +252,10 @@ export function ReadOnlyInspectorScreen({
             autoCapitalize="none"
             autoCorrect={false}
             label="To address (optional)"
-            onChangeText={setTo}
+            onChangeText={(next) => {
+              invalidateResult();
+              setTo(next);
+            }}
             placeholder="0x…"
             value={to}
             valueRole="technical"
@@ -245,7 +264,10 @@ export function ReadOnlyInspectorScreen({
             autoCapitalize="none"
             autoCorrect={false}
             label="Value (optional)"
-            onChangeText={setValue}
+            onChangeText={(next) => {
+              invalidateResult();
+              setValue(next);
+            }}
             placeholder="0x0"
             value={value}
             valueRole="technical"
@@ -257,7 +279,10 @@ export function ReadOnlyInspectorScreen({
           autoCapitalize="none"
           autoCorrect={false}
           label="Chain ID (optional)"
-          onChangeText={setChainId}
+          onChangeText={(next) => {
+            invalidateResult();
+            setChainId(next);
+          }}
           placeholder="eip155:1"
           value={chainId}
           valueRole="technical"
@@ -266,18 +291,21 @@ export function ReadOnlyInspectorScreen({
       {mode === "typed-data" ? (
         <View style={styles.versionRow}>
           <Text style={styles.label}>Typed-data version</Text>
-          <View style={styles.versionButtons}>
+          <WrenSelectionGroup style={styles.versionButtons}>
             {(["V4", "V3"] as const).map((candidate) => (
-              <WrenButton
+              <WrenSelectionOption
+                compact
                 key={candidate}
                 label={candidate}
-                onPress={() => setTypedDataVersion(candidate)}
+                onPress={() => {
+                  invalidateResult();
+                  setTypedDataVersion(candidate);
+                }}
                 selected={typedDataVersion === candidate}
                 style={styles.versionButton}
-                variant="secondary"
               />
             ))}
-          </View>
+          </WrenSelectionGroup>
         </View>
       ) : null}
       <WrenActionShelf>
@@ -471,14 +499,23 @@ function modeLabel(mode: InspectorMode): string {
 }
 
 const styles = StyleSheet.create({
-  modeRow: { flexDirection: "row", flexWrap: "wrap", gap: wrenSpace[2] },
+  modeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: wrenSpace[2],
+    paddingVertical: wrenSpace[1],
+  },
   modeButton: { flexGrow: 1 },
   note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   input: { minHeight: 132, textAlignVertical: "top" },
   context: { gap: wrenSpace[3] },
   versionRow: { gap: wrenSpace[2] },
   label: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
-  versionButtons: { flexDirection: "row", gap: wrenSpace[2] },
+  versionButtons: {
+    flexDirection: "row",
+    gap: wrenSpace[2],
+    paddingVertical: wrenSpace[1],
+  },
   versionButton: { flex: 1 },
   result: {
     borderTopColor: wrenColors.border,

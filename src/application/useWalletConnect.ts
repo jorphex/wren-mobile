@@ -12,6 +12,7 @@ import {
   type WalletConnectChainHandler,
   type WalletConnectTransport,
   type WalletConnectAuthorityWithdrawal,
+  type WalletConnectPairingState,
 } from "../adapters/walletConnect/client";
 import { nativeVault } from "../adapters/nativeVault/vault";
 import type { Account, SecretAccount } from "../domain/account";
@@ -44,11 +45,32 @@ const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
 
 type TransportStatus = "disabled" | "starting" | "ready" | "error";
 
+function pairingRecoveryMessage(pairing: WalletConnectPairingState) {
+  if (pairing.milestone === "proposal-timeout") {
+    return "No connection request arrived. Scan again or paste a new URI.";
+  }
+  if (pairing.milestone !== "failed") return;
+  switch (pairing.failure) {
+    case "offline":
+      return "WalletConnect could not reach the relay. Check your connection, then try again.";
+    case "relay-auth":
+      return "This build cannot use the WalletConnect relay. Check its project configuration.";
+    case "expired-or-duplicate":
+      return "This WalletConnect URI expired or was already used. Scan a new code or paste a new URI.";
+    case "subscribe":
+      return "WalletConnect could not listen for the connection request. Try again with a new URI.";
+    default:
+      return "WalletConnect could not start this connection. Scan again or paste a new URI.";
+  }
+}
+
 export interface WalletConnectState {
   readonly status: TransportStatus;
   readonly sessions: number;
   readonly sessionViews: readonly WalletConnectSessionView[];
   readonly proposals: readonly WalletConnectProposalView[];
+  /** Local-only pairing lifecycle; it never retains the pairing URI. */
+  readonly pairing: WalletConnectPairingState;
   readonly message: string | undefined;
   readonly walletCallStatus: WalletCallOperationStatusResult | undefined;
   readonly chainSwitch:
@@ -240,6 +262,11 @@ export function useWalletConnect(
     sessions: 0,
     sessionViews: [],
     proposals: [],
+    pairing: Object.freeze({
+      generation: 0,
+      milestone: "idle" as const,
+      failure: undefined,
+    }),
     message: undefined,
     walletCallStatus: undefined,
     chainSwitch: undefined,
@@ -345,6 +372,12 @@ export function useWalletConnect(
                 event.proposal,
               ],
             }));
+          } else if (event.type === "pairing") {
+            setState((current) => ({
+              ...current,
+              pairing: event.pairing,
+              message: pairingRecoveryMessage(event.pairing),
+            }));
           } else if (event.type === "proposal-closed") {
             setState((current) => ({
               ...current,
@@ -426,6 +459,11 @@ export function useWalletConnect(
             sessions: 0,
             sessionViews: [],
             proposals: [],
+            pairing: Object.freeze({
+              generation: 0,
+              milestone: "idle" as const,
+              failure: undefined,
+            }),
             message: "WalletConnect could not start.",
             walletCallStatus: undefined,
             chainSwitch: undefined,
@@ -450,6 +488,7 @@ export function useWalletConnect(
         guardrailWarning: undefined,
       }));
       void initializedTransport?.withdrawLifecycleAuthority();
+      initializedTransport?.cancelPairing();
       unsubscribe?.();
       if (transport.current === initializedTransport) {
         transport.current = undefined;
@@ -640,12 +679,14 @@ export function useWalletConnect(
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") return;
       interruptPresentation();
+      transport.current?.cancelPairing();
       transport.current?.cancelActiveSigningReview();
       void walletCallHandler.current?.cancel().catch(() => undefined);
     });
     return () => {
       subscription.remove();
       interruptPresentation();
+      transport.current?.cancelPairing();
       transport.current?.cancelActiveSigningReview();
       void walletCallHandler.current?.cancel().catch(() => undefined);
     };
@@ -675,7 +716,8 @@ export function useWalletConnect(
       } catch {
         setState((current) => ({
           ...current,
-          message: failureMessage,
+          // A transport pairing event may have supplied more useful safe copy.
+          message: current.message ?? failureMessage,
         }));
         throw new Error(failureMessage);
       } finally {
@@ -773,6 +815,9 @@ export function useWalletConnect(
   const suspendAuthorityAdmission = useCallback((origin?: unknown) => {
     transport.current?.suspendAuthorityAdmission(origin);
   }, []);
+  const cancelPairing = useCallback(() => {
+    transport.current?.cancelPairing();
+  }, []);
 
   return {
     busy,
@@ -785,6 +830,7 @@ export function useWalletConnect(
     approveGuardrailWarning,
     rejectGuardrailWarning,
     suspendAuthorityAdmission,
+    cancelPairing,
     retryStart: () => {
       if (!projectId || state.status === "starting") return;
       setState((current) => ({
