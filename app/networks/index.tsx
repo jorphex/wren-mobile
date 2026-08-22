@@ -370,7 +370,12 @@ export default function NetworksScreen() {
           />
         </View>
         {hasSecondaryActions ? (
-          <View style={styles.secondaryActions}>
+          <View
+            style={[
+              styles.secondaryActions,
+              largeText && styles.secondaryActionsLarge,
+            ]}
+          >
             {canSelectHome ? (
               <Pressable
                 accessibilityLabel={`Set ${name} as Home network${chainBusy && busy?.action === "select" ? ", saving" : ""}`}
@@ -545,15 +550,16 @@ const styles = StyleSheet.create({
   homeNetwork: { ...wrenTextStyles.small, color: wrenColors.gold },
   health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   secondaryActions: {
-    alignItems: "center",
     flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
-    minHeight: 48,
-    paddingLeft: 36,
+    gap: wrenSpace[2],
+    paddingTop: wrenSpace[1],
   },
+  secondaryActionsLarge: { flexDirection: "column" },
   inlineAction: {
     alignItems: "center",
+    borderColor: wrenColors.borderSubtle,
+    borderWidth: 1,
+    flex: 1,
     justifyContent: "center",
     minHeight: 48,
     paddingHorizontal: wrenSpace[2],

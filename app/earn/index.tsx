@@ -2,7 +2,6 @@ import { useRouter } from "expo-router";
 import { RefreshControl, StyleSheet, View } from "react-native";
 
 import {
-  EarnHero,
   EarnSection,
   EarnVaultRow,
 } from "../../src/components/earn/EarnPrimitives";
@@ -56,7 +55,6 @@ export default function EarnOverviewScreen() {
           tintColor={wrenColors.gold}
         />
       }
-      hero={<EarnHero />}
       subtitle="A focused selection of established vaults."
       title="Earn"
     >

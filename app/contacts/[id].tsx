@@ -276,7 +276,6 @@ export default function ContactDetailScreen() {
               initialLabel={contact.label}
               initialAddress={contact.address}
               initialCheckedOutsideWren={Boolean(contact.checkedOutsideWrenAt)}
-              initialCheckedOutsideWrenAt={contact.checkedOutsideWrenAt}
               initialNote={contact.note}
               addressEditable={false}
               busy={busy}

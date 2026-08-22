@@ -1,13 +1,11 @@
 import type { PropsWithChildren, ReactNode } from "react";
 import {
-  ImageBackground,
   Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 
 import type { EarnReadOnlyCatalogItem } from "../../application/earnReadOnlyCatalog";
 import {
@@ -30,59 +28,6 @@ import { AssetMark } from "../assets/AssetMark";
 import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
-import { YearnLogo } from "./YearnLogo";
-
-const earnGarden =
-  require("../../../assets/ui/earn-garden-header-v1.png") as number;
-
-export function EarnHero() {
-  const { fontScale } = useWindowDimensions();
-  return (
-    <ImageBackground
-      accessible
-      accessibilityLabel="Earn. A focused selection of established Yearn vaults."
-      accessibilityRole="header"
-      resizeMode="cover"
-      source={earnGarden}
-      style={[
-        styles.earnHero,
-        fontScale >= wrenTextScale.large && styles.earnHeroLarge,
-      ]}
-    >
-      <LinearGradient
-        colors={[
-          "rgba(7, 9, 7, 0.98)",
-          "rgba(7, 9, 7, 0.92)",
-          "rgba(7, 9, 7, 0.20)",
-          "rgba(7, 9, 7, 0.08)",
-        ]}
-        end={{ x: 1, y: 0.5 }}
-        locations={[0, 0.42, 0.68, 1]}
-        pointerEvents="none"
-        start={{ x: 0, y: 0.5 }}
-        style={StyleSheet.absoluteFill}
-      />
-      <View
-        accessibilityElementsHidden
-        style={[
-          styles.heroCopy,
-          fontScale >= wrenTextScale.large && styles.heroCopyLarge,
-        ]}
-      >
-        <View style={styles.heroProvider}>
-          <Text style={styles.heroEyebrow}>VAULTS BY</Text>
-          <View style={styles.yearnLogo}>
-            <YearnLogo width={fontScale >= wrenTextScale.large ? 88 : 85} />
-          </View>
-        </View>
-        <Text style={styles.heroTitle}>Earn</Text>
-        <Text style={styles.heroSubtitle}>
-          A focused selection of established vaults.
-        </Text>
-      </View>
-    </ImageBackground>
-  );
-}
 
 export function EarnSection({
   children,
@@ -329,6 +274,8 @@ const styles = StyleSheet.create({
   },
   vaultRow: {
     alignItems: "flex-start",
+    borderBottomColor: wrenColors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 64,
@@ -408,6 +355,6 @@ const styles = StyleSheet.create({
     color: wrenColors.textSecondary,
     marginTop: 3,
   },
-  noticeFlow: { gap: wrenSpace[2], marginVertical: wrenSpace[2] },
+  noticeFlow: { gap: wrenSpace[2] },
   pressed: { opacity: 0.64 },
 });

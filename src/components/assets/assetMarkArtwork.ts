@@ -151,7 +151,7 @@ export function resolveAssetMarkArtwork({
  */
 export function createAssetIdentityMark(
   contractAddress: string | undefined,
-  symbol: string,
+  _symbol: string,
 ): AssetIdentityMark | undefined {
   if (
     typeof contractAddress !== "string" ||
@@ -167,12 +167,10 @@ export function createAssetIdentityMark(
       0;
   }
   const palette = IDENTITY_PALETTES[fingerprint % IDENTITY_PALETTES.length]!;
-  const glyph =
-    Array.from(symbol.trim())
-      .filter((character) => /[0-9A-Za-z]/.test(character))
-      .slice(0, 2)
-      .join("")
-      .toUpperCase() || "?";
+  // Contract metadata is untrusted presentation data. The local fallback is
+  // therefore derived only from the exact contract identity, never its name
+  // or symbol, so a token cannot visually borrow another token's mark.
+  const glyph = hex.slice(0, 2).toUpperCase();
   return Object.freeze({
     ...palette,
     glyph,

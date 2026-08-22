@@ -6,7 +6,7 @@ const tabs = readFileSync("app/(tabs)/_layout.tsx", "utf8");
 const control = readFileSync("app/(tabs)/control.tsx", "utf8");
 const settings = readFileSync("app/settings/index.tsx", "utf8");
 
-test("the wallet tab shell owns bottom insets, text scaling, and reduced motion", () => {
+test("the wallet tab shell owns bottom insets, text scaling, and immediate tab changes", () => {
   assert.match(
     tabs,
     /const tabLabelLineHeight = Math\.ceil\(16 \* Math\.max\(fontScale, 1\)\)/u,
@@ -22,7 +22,7 @@ test("the wallet tab shell owns bottom insets, text scaling, and reduced motion"
   assert.match(tabs, /paddingBottom: insets\.bottom \+ 4/u);
   assert.match(tabs, /tabBarAllowFontScaling: true/u);
   assert.match(tabs, /tabBarHideOnKeyboard: true/u);
-  assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
+  assert.match(tabs, /animation: "none"/u);
   for (const label of ["Wallet", "Activity", "Control"]) {
     assert.match(
       tabs,
@@ -55,7 +55,7 @@ test("Control is a flat mobile ledger with every live management destination", (
     );
   }
   assert.match(control, /Inspect requests locally without signing\./u);
-  assert.match(control, /!largeText/u);
+  assert.doesNotMatch(control, /<Image|headerAction=/u);
 });
 
 test("Settings uses the shared ledger and identifies the plaintext data boundary", () => {

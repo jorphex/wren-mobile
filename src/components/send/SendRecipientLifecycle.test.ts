@@ -53,6 +53,28 @@ test("recipient scanner restores accessibility focus to its launcher", async () 
   );
 });
 
+test("native sending keeps the editable choices compact without removing recipient evidence", async () => {
+  const source = await readFile(sendComposer, "utf8");
+  assert.match(source, /function ResolvedRecipient/u);
+  assert.match(source, /accessibilityLiveRegion="polite"/u);
+  assert.match(source, /label="Max"/u);
+  assert.doesNotMatch(source, /label="Use Max"/u);
+  assert.match(source, /recipientActions: \{ flexDirection: "row"/u);
+  assert.match(
+    source,
+    /recipientActionsLargeText: \{ flexDirection: "column"/u,
+  );
+  assert.match(source, /<Field label="Sending with">/u);
+  assert.match(
+    source,
+    /<Text selectable style=\{styles\.authorityAddress\}>[\s\S]*props\.signer\.address/u,
+  );
+  assert.doesNotMatch(
+    source,
+    /<Text numberOfLines=\{1\} style=\{styles\.authorityAddress\}>/u,
+  );
+});
+
 test("recent recipient choices keep the shared action target", async () => {
   const source = await readFile(recentSuggestions, "utf8");
   assert.match(source, /minHeight: wrenTargets\.action/u);

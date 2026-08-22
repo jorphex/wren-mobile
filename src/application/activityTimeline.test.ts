@@ -635,10 +635,7 @@ describe("production activity timeline", () => {
     );
     assert.match(screenSource, /freshness === "fresh"/u);
     assert.match(screenSource, /freshness === "stale"/u);
-    assert.match(
-      screenSource,
-      /Network status comes from your configured RPC endpoints/u,
-    );
+    assert.match(screenSource, /Network status may be incomplete/u);
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
     assert.match(rowSource, /label: "Confirmed"/u);
     assert.match(rowSource, /label: "Reorg detected"/u);

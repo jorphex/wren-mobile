@@ -68,7 +68,8 @@ test("review overlays restore focus to an exact launcher or stable editor target
   assert.match(activity, /restoreFocusRef=\{retryLauncherRef\}/u);
   assert.match(activity, /restoreFocusRef=\{clearLauncherRef\}/u);
   assert.match(screen, /clearLauncherRef\.current/u);
-  assert.match(screen, /borderRadius: wrenRadii\.control/u);
+  assert.match(screen, /WrenSelectionOption/u);
+  assert.doesNotMatch(screen, /borderRadius: wrenRadii\.control/u);
   assert.match(timeline, /retryLauncherRef\.current/u);
   assert.match(
     endpoints,

@@ -3,9 +3,12 @@ import { describe, test } from "node:test";
 
 import type { NativeTransferActivityTimelineEntry } from "./activityTimeline";
 import {
+  activityStatusChoice,
+  availableActivityStatusChoices,
   canClearActivityEntry,
   DEFAULT_ACTIVITY_LIST_FILTERS,
   filterActivityEntries,
+  normalizeActivityListFilters,
 } from "./activityListControls";
 
 const operationId = `txop:${"1".repeat(32)}` as const;
@@ -34,6 +37,26 @@ function entry(
 }
 
 describe("bounded local Activity controls", () => {
+  test("only exposes status filters that can change the result", () => {
+    assert.equal(activityStatusChoice("signed"), "in-progress");
+    assert.equal(activityStatusChoice("approved"), "complete");
+    assert.equal(activityStatusChoice("reorged"), "needs-attention");
+    assert.deepEqual(
+      availableActivityStatusChoices([
+        entry({ status: "confirmed" }),
+        entry({
+          operationId: `txop:${"6".repeat(32)}`,
+          status: "failed",
+        }),
+      ]),
+      ["complete", "needs-attention"],
+    );
+    assert.deepEqual(
+      availableActivityStatusChoices([entry({ status: "confirmed" })]),
+      ["complete"],
+    );
+  });
+
   test("filters only declared durable fields and local archive state", () => {
     const archived = entry({ operationId: `txop:${"5".repeat(32)}` });
     const current = entry({ status: "submitted" });
@@ -58,6 +81,41 @@ describe("bounded local Activity controls", () => {
       }),
       [],
     );
+  });
+
+  test("clears a stale hidden filter after Activity changes", () => {
+    const archived = entry({ operationId: `txop:${"5".repeat(32)}` });
+    const normalized = normalizeActivityListFilters(
+      {
+        ...DEFAULT_ACTIVITY_LIST_FILTERS,
+        chainId: "eip155:10",
+        kind: "contract-call",
+        query: "0xabc",
+        status: "needs-attention",
+        visibility: "archived",
+      },
+      [entry({ status: "confirmed" })],
+      new Set([archived.operationId]),
+    );
+    assert.deepEqual(normalized, DEFAULT_ACTIVITY_LIST_FILTERS);
+  });
+
+  test("normalizes choices against the selected archive view", () => {
+    const archived = entry({
+      operationId: `txop:${"7".repeat(32)}`,
+      status: "failed",
+    });
+    const normalized = normalizeActivityListFilters(
+      {
+        ...DEFAULT_ACTIVITY_LIST_FILTERS,
+        status: "complete",
+        visibility: "archived",
+      },
+      [entry({ status: "confirmed" }), archived],
+      new Set([archived.operationId]),
+    );
+    assert.equal(normalized.visibility, "archived");
+    assert.equal(normalized.status, "all");
   });
 
   test("never offers destructive clearing for live recovery or Earn rows", () => {

@@ -13,7 +13,8 @@ test("shared selections are flat radios with a non-color selected cue", async ()
     selection,
     /accessibilityState=\{\{ checked: selected, disabled \}\}/u,
   );
-  assert.match(selection, /name="verified"/u);
+  assert.match(selection, /name="check"/u);
+  assert.doesNotMatch(selection, /name="verified"/u);
   assert.match(selection, /borderRadius: wrenRadii\.control/u);
   assert.match(selection, /hitSlop=\{compact \? 4 : undefined\}/u);
   assert.doesNotMatch(selection, /borderRadius: 999/u);
@@ -38,7 +39,7 @@ test("switch and header actions preserve compact native geometry", async () => {
   assert.match(headerAction, /readonly label: string/u);
   assert.match(screen, /alwaysBounceVertical=\{false\}/u);
   assert.match(screen, /overScrollMode="never"/u);
-  assert.match(screen, /paddingBottom: wrenSpace\[6\]/u);
+  assert.match(screen, /paddingBottom: wrenSpace\[4\]/u);
 });
 
 test("assigned routes consume shared selection and header action primitives", async () => {

@@ -22,7 +22,6 @@ import {
   wrenLineHeights,
   wrenMotion,
   wrenRadii,
-  wrenShadows,
   wrenSpace,
   wrenTextStyles,
   wrenType,
@@ -189,7 +188,6 @@ const styles = StyleSheet.create({
     opacity: 0.78,
   },
   sheet: {
-    ...wrenShadows.raised,
     backgroundColor: wrenColors.panel,
     borderTopColor: wrenColors.borderSubtle,
     borderTopLeftRadius: wrenRadii.emphasized,
@@ -204,7 +202,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     minHeight: 54,
-    paddingHorizontal: wrenSpace[5],
+    paddingHorizontal: wrenSpace[4],
   },
   headerLargeText: {
     alignItems: "flex-start",
@@ -234,13 +232,13 @@ const styles = StyleSheet.create({
   },
   content: {
     gap: wrenSpace[3],
-    padding: wrenSpace[5],
-    paddingBottom: wrenSpace[8],
+    padding: wrenSpace[4],
+    paddingBottom: wrenSpace[4],
   },
   staticContent: {
     flexShrink: 1,
     minHeight: 0,
-    padding: wrenSpace[5],
+    padding: wrenSpace[4],
     paddingBottom: wrenSpace[4],
   },
   pressed: { opacity: 0.68 },

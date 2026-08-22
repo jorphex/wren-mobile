@@ -26,7 +26,7 @@ export type WrenSelectionOptionProps = PropsWithChildren<{
 
 /**
  * Flat native selection control shared by mutually-exclusive choices.
- * The verified mark makes the selected state legible without relying on color.
+ * A neutral check makes the selected state legible without implying security.
  */
 export function WrenSelectionOption({
   accessibilityHint,
@@ -59,12 +59,19 @@ export function WrenSelectionOption({
       ]}
       testID={testID}
     >
-      <View style={styles.copy}>
+      <View
+        style={[
+          styles.copy,
+          compact && styles.copyCompact,
+          children === undefined && styles.labelCopy,
+          children === undefined && compact && styles.labelCopyCompact,
+        ]}
+      >
         {children ?? <Text style={styles.label}>{label}</Text>}
       </View>
       <View accessibilityElementsHidden style={styles.indicator}>
         {selected ? (
-          <WrenIcon color={wrenColors.moss} name="verified" size={16} />
+          <WrenIcon color={wrenColors.moss} name="check" size={16} />
         ) : null}
       </View>
     </Pressable>
@@ -101,7 +108,7 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[2],
   },
   optionCompact: {
-    minHeight: 40,
+    minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[2],
     paddingVertical: wrenSpace[1],
   },
@@ -109,9 +116,24 @@ const styles = StyleSheet.create({
     backgroundColor: wrenColors.mossSoft,
     borderColor: wrenColors.mossBorder,
   },
-  copy: { flex: 1, minWidth: 0 },
-  label: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  indicator: { alignItems: "center", justifyContent: "center", width: 16 },
+  copy: { flex: 1, minWidth: 0, paddingRight: 24 },
+  copyCompact: { paddingRight: 20 },
+  labelCopy: { alignItems: "center", paddingLeft: 24 },
+  labelCopyCompact: { paddingLeft: 20 },
+  label: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+    includeFontPadding: false,
+    textAlign: "center",
+    textAlignVertical: "center",
+  },
+  indicator: {
+    alignItems: "center",
+    justifyContent: "center",
+    position: "absolute",
+    right: wrenSpace[2],
+    width: 16,
+  },
   pressed: { backgroundColor: wrenColors.active },
   disabled: { opacity: 0.5 },
 });

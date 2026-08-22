@@ -81,10 +81,10 @@ export function AssetMark({
 }) {
   const geometry =
     size === "hero"
-      ? { outer: 48, glyph: 46, artwork: 35, ethereum: 27 }
+      ? { outer: 48, glyph: 46, artwork: 35, ethereum: 27, identity: 35 }
       : size === "card"
-        ? { outer: 34, glyph: 32, artwork: 24, ethereum: 19 }
-        : { outer: 32, glyph: 30, artwork: 22, ethereum: 18 };
+        ? { outer: 34, glyph: 32, artwork: 24, ethereum: 19, identity: 24 }
+        : { outer: 32, glyph: 30, artwork: 22, ethereum: 18, identity: 22 };
   const artwork = resolveAssetMarkArtwork({
     chainId,
     ...(contractAddress ? { contractAddress } : {}),
@@ -165,8 +165,8 @@ export function AssetMark({
               styles.identityMark,
               {
                 backgroundColor: identityMark.background,
-                height: geometry.glyph,
-                width: geometry.glyph,
+                height: geometry.identity,
+                width: geometry.identity,
               },
             ]}
           >

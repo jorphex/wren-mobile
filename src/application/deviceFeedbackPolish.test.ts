@@ -26,10 +26,15 @@ test("Receive keeps one exact, chain-bound payment request for its QR and share 
     /label=\{copied \? "Address copied" : "Copy address"\}/u,
   );
   assert.match(receive, /const sharePaymentRequest = \(\) =>/u);
-  assert.match(receive, /if \(!paymentUri\) return;/u);
+  assert.match(receive, /if \(!paymentUri \|\| amountState\.error\) return;/u);
   assert.match(receive, /message: paymentUri/u);
   assert.match(receive, /title: "Wren payment request"/u);
-  assert.match(receive, /disabled=\{!paymentUri\}/u);
+  assert.match(
+    receive,
+    /const canSharePaymentRequest = Boolean\(paymentUri && !amountState\.error\)/u,
+  );
+  assert.match(receive, /disabled=\{!canSharePaymentRequest\}/u);
+  assert.match(receive, /Address-only QR/u);
   assert.match(receive, /label="Share request"/u);
   assert.match(receive, /accessibilityLabel="Share payment request"/u);
   assert.match(receive, /Clipboard\.setStringAsync\(account\.address\)/u);

@@ -84,7 +84,6 @@ import {
 } from "../../src/components/home/HomeAssetSection";
 import { HomeAccountHeader } from "../../src/components/home/HomeAccountHeader";
 import { HomeBalanceSummary } from "../../src/components/home/HomeBalanceSummary";
-import { HomeAllBalanceSummary } from "../../src/components/home/HomeAllBalanceSummary";
 import {
   HomeAllAssetSection,
   type HomeAllAssetPreviewItem,
@@ -1105,6 +1104,33 @@ export default function HomeScreen() {
         ? "$ …"
         : "$ —"
       : formatUsdMicros(allPortfolioPresentation.totalUsdMicros);
+  const allNativeTotalText =
+    allPortfolioPresentation.totalUsdMicros === 0n
+      ? `≈ ${nativeCurrencySymbol} 0`
+      : allPortfolioPresentation.totalUsdMicros !== undefined &&
+          nativePriceEntry?.phase === "priced"
+        ? `≈ ${nativeCurrencySymbol} ${formatAssetAmount(
+            convertUsdMicrosToNativeBaseUnits({
+              totalUsdMicros: allPortfolioPresentation.totalUsdMicros,
+              nativePriceUsdMicros: nativePriceEntry.currentUsdMicrodollars,
+              nativeDecimals: nativeBalanceSnapshot?.currencyDecimals ?? 18,
+            }),
+            nativeBalanceSnapshot?.currencyDecimals ?? 18,
+            "",
+            4,
+          ).trim()}`
+        : enabledAssetPortfolioPrices.phase === "loading"
+          ? `${nativeCurrencySymbol} …`
+          : `${nativeCurrencySymbol} —`;
+  const displayedTotalBalanceText =
+    homeAssetScope === "all"
+      ? balanceDisplayUnit === "fiat"
+        ? allFiatTotalText
+        : allNativeTotalText
+      : totalBalanceText;
+  const allNetworkNativeEquivalentUnavailable =
+    allPortfolioPresentation.totalUsdMicros !== 0n &&
+    nativePriceEntry?.phase !== "priced";
   const displayAccount = activeAccount;
   const accountRegistryReady = accountRegistry.phase === "ready";
   const accountRegistryFailed = accountRegistry.phase === "error";
@@ -1439,39 +1465,31 @@ export default function HomeScreen() {
           />
         ) : displayAccount ? (
           <>
-            {homeAssetScope === "all" ? (
-              <HomeAllBalanceSummary
-                balanceError={enabledAssetPortfolios.phase === "error"}
-                balanceText={allFiatTotalText}
-                balancesVisible={balancesVisible}
-                onTogglePrivacy={() =>
-                  void privacy.setGlobalHidden(balancesVisible)
-                }
-                privacyError={privacy.error}
-                privacySaving={privacy.saving}
-              />
-            ) : (
-              <HomeBalanceSummary
-                balanceError={
-                  nativeBalancePhase === "error" &&
-                  balanceDisplayUnit === "native"
-                }
-                balanceText={totalBalanceText}
-                balancesVisible={balancesVisible}
-                displayUnit={balanceDisplayUnit}
-                nativeSymbol={nativeCurrencySymbol}
-                onTogglePrivacy={() =>
-                  void privacy.setGlobalHidden(balancesVisible)
-                }
-                onToggleUnit={() =>
-                  setBalanceDisplayUnit((unit) =>
-                    unit === "fiat" ? "native" : "fiat",
-                  )
-                }
-                privacyError={privacy.error}
-                privacySaving={privacy.saving}
-              />
-            )}
+            <HomeBalanceSummary
+              allNetworkNativeEquivalent={homeAssetScope === "all"}
+              balanceError={
+                homeAssetScope === "all"
+                  ? enabledAssetPortfolios.phase === "error" ||
+                    (balanceDisplayUnit === "native" &&
+                      allNetworkNativeEquivalentUnavailable)
+                  : nativeBalancePhase === "error" &&
+                    balanceDisplayUnit === "native"
+              }
+              balanceText={displayedTotalBalanceText}
+              balancesVisible={balancesVisible}
+              displayUnit={balanceDisplayUnit}
+              nativeSymbol={nativeCurrencySymbol}
+              onTogglePrivacy={() =>
+                void privacy.setGlobalHidden(balancesVisible)
+              }
+              onToggleUnit={() =>
+                setBalanceDisplayUnit((unit) =>
+                  unit === "fiat" ? "native" : "fiat",
+                )
+              }
+              privacyError={privacy.error}
+              privacySaving={privacy.saving}
+            />
 
             <HomeQuickActions
               canConnect={Boolean(activeAccount)}

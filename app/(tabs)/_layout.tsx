@@ -1,11 +1,10 @@
 import { Tabs } from "expo-router";
 import type { ColorValue } from "react-native";
-import { Image, StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import {
-  useWrenReducedMotion,
   wrenColors,
   wrenFonts,
   wrenTargets,
@@ -20,7 +19,6 @@ const tabIcon = (name: WrenIconName) =>
 export default function WalletTabsLayout() {
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
-  const reduceMotion = useWrenReducedMotion();
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const tabLabelLineHeight = Math.ceil(16 * Math.max(fontScale, 1));
   const tabBarContentHeight = Math.max(
@@ -33,7 +31,7 @@ export default function WalletTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        animation: reduceMotion ? "none" : "fade",
+        animation: "none",
         sceneStyle: { backgroundColor: wrenColors.walletCanvas },
         tabBarActiveTintColor: wrenColors.gold,
         tabBarInactiveTintColor: wrenColors.textMuted,
@@ -85,19 +83,8 @@ export default function WalletTabsLayout() {
 }
 
 function TabBarBackground() {
-  return (
-    <View style={styles.background}>
-      <Image
-        accessibilityElementsHidden
-        resizeMode="repeat"
-        source={grainSource}
-        style={styles.grain}
-      />
-    </View>
-  );
+  return <View style={styles.background} />;
 }
-
-const grainSource = require("../../assets/wren-grain.png") as number;
 
 const styles = StyleSheet.create({
   background: {
@@ -109,7 +96,6 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
   },
-  grain: { height: "100%", opacity: 0.24, width: "100%" },
   icon: { marginTop: 1 },
   item: { minHeight: wrenTargets.action },
   itemLarge: { minHeight: 64 },

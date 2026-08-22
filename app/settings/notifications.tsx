@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Linking, StyleSheet, View } from "react-native";
+import { AppState, Linking, StyleSheet, Text, View } from "react-native";
 
 import {
   readTransactionNotificationPreference,
@@ -18,7 +18,7 @@ import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
 import { useSingleAction } from "../../src/components/useSingleAction";
-import { wrenSpace } from "../../src/design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import type { TransactionNotificationPreference } from "../../src/domain/transactionNotificationPreference";
 
 export default function NotificationSettingsScreen() {
@@ -141,14 +141,12 @@ export default function NotificationSettingsScreen() {
             label="Transaction status updates"
             onCheckedChange={toggle}
           />
-          <WrenNotice
-            message="Local and best effort. Wren checks only while it can run in the background. Alerts contain no app, account, network, address, amount, calldata, or transaction hash, and use no sound or badge. Wren does not show a system alert while the app is open."
-            title="Privacy-preserving status only"
-          />
-          <WrenNotice
-            message="After you opt in, Wren can notify once for a confirmed receipt, failed receipt, observed reorganization, 24-hour pending transaction, or the 30-day stopped-monitoring outcome. Earlier outcomes are not replayed."
-            title="Bounded local evidence"
-          />
+          <Text style={styles.supportingCopy}>
+            On-device and best effort: alerts have no wallet details, sound, or
+            badge; Wren checks only while it can run in the background, never
+            alerts while open, and may send one final status, including
+            monitoring ending after 30 days.
+          </Text>
           {permissionMessage ? (
             <WrenNotice
               message={permissionMessage}
@@ -177,4 +175,8 @@ export default function NotificationSettingsScreen() {
 }
 const styles = StyleSheet.create({
   section: { gap: wrenSpace[3] },
+  supportingCopy: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+  },
 });

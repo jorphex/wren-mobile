@@ -63,6 +63,12 @@ test("contact archive UI bounds reads, serializes confirmation, and cleans cache
   );
   assert.match(source, /isCurrent\(\)/u);
   assert.match(source, /<FlatList/u);
+  assert.match(
+    source,
+    /const listOwnsScroll = !loading && !error && contacts\.length > 0/u,
+  );
+  assert.match(source, /scroll=\{!listOwnsScroll\}/u);
+  assert.equal(source.match(/<FlatList/u)?.length, 1);
 });
 
 test("contact detail exposes an explicit exact-address copy action", async () => {

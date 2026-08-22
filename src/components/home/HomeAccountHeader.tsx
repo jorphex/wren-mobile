@@ -51,35 +51,35 @@ export function HomeAccountHeader({
   const largeText = fontScale >= wrenTextScale.extraLarge;
   return (
     <View style={[styles.root, largeText && styles.rootLargeText]}>
-      <Pressable
-        ref={accountLauncherRef}
-        accessibilityHint="Open the primary account overview"
-        accessibilityLabel={`${accountName}, ${accountAddress}`}
-        accessibilityRole="button"
-        onPress={onOpenAccount}
-        style={({ pressed }) => [
-          styles.account,
-          largeText && styles.accountLargeText,
-          pressed && styles.pressed,
-        ]}
-      >
-        <View accessibilityElementsHidden style={styles.accountMark}>
-          <WrenIcon
-            color={wrenColors.gold}
-            name={accountType === "watch" ? "account" : "wallet"}
-            size={18}
-          />
-        </View>
-        <View style={styles.identity}>
-          <Text accessibilityRole="header" style={styles.name}>
-            {accountName}
-          </Text>
-          <Text style={styles.address}>
-            {compactAddress(accountAddress, largeText)}
-          </Text>
-        </View>
-      </Pressable>
-      <View style={[styles.actions, largeText && styles.actionsLargeText]}>
+      <View style={styles.accountGroup}>
+        <Pressable
+          ref={accountLauncherRef}
+          accessibilityHint="Open the primary account overview"
+          accessibilityLabel={`${accountName}, ${accountAddress}`}
+          accessibilityRole="button"
+          onPress={onOpenAccount}
+          style={({ pressed }) => [styles.account, pressed && styles.pressed]}
+        >
+          <View accessibilityElementsHidden style={styles.accountMark}>
+            <WrenIcon
+              color={wrenColors.gold}
+              name={accountType === "watch" ? "account" : "wallet"}
+              size={18}
+            />
+          </View>
+          <View style={styles.identity}>
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={styles.name}
+            >
+              {accountName}
+            </Text>
+            <Text numberOfLines={1} style={styles.address}>
+              {compactAddress(accountAddress, largeText)}
+            </Text>
+          </View>
+        </Pressable>
         <Pressable
           accessibilityHint="Copies the complete account address"
           accessibilityLabel={
@@ -98,10 +98,12 @@ export function HomeAccountHeader({
             color={
               addressCopied ? wrenColors.success : wrenColors.textSecondary
             }
-            name={addressCopied ? "verified" : "copy"}
-            size={18}
+            name={addressCopied ? "check" : "copy"}
+            size={16}
           />
         </Pressable>
+      </View>
+      <View style={[styles.actions, largeText && styles.actionsLargeText]}>
         <Pressable
           ref={networkLauncherRef}
           accessibilityHint="Choose which networks Wallet shows"
@@ -118,7 +120,9 @@ export function HomeAccountHeader({
             accessibilityElementsHidden
             style={[styles.networkIndicator, { backgroundColor: networkColor }]}
           />
-          <Text style={styles.networkName}>{networkName}</Text>
+          <Text numberOfLines={1} style={styles.networkName}>
+            {networkName}
+          </Text>
           <WrenIcon
             color={wrenColors.textMuted}
             name="chevron-down"
@@ -134,28 +138,33 @@ const styles = StyleSheet.create({
   root: {
     alignItems: "center",
     flexDirection: "row",
-    gap: wrenSpace[2],
+    gap: wrenSpace[1],
     minHeight: 48,
   },
   rootLargeText: { alignItems: "stretch", flexDirection: "column" },
+  accountGroup: {
+    alignItems: "center",
+    flex: 1,
+    flexDirection: "row",
+    minWidth: 0,
+  },
   account: {
     alignItems: "center",
     borderRadius: wrenRadii.control,
     flex: 1,
     flexDirection: "row",
-    gap: wrenSpace[2],
+    gap: wrenSpace[1],
     minHeight: 48,
     minWidth: 0,
-    paddingRight: wrenSpace[2],
+    paddingRight: wrenSpace[1],
   },
-  accountLargeText: { flex: 0, width: "100%" },
   accountMark: {
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
     borderRadius: wrenRadii.sm,
-    height: 32,
+    height: 28,
     justifyContent: "center",
-    width: 32,
+    width: 28,
   },
   identity: { flex: 1, minWidth: 0 },
   name: {
@@ -168,24 +177,25 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
   },
-  actions: { alignItems: "center", flexDirection: "row", gap: wrenSpace[1] },
+  actions: { alignItems: "center", flexDirection: "row", flexShrink: 0 },
   actionsLargeText: { alignSelf: "stretch" },
   iconAction: {
     alignItems: "center",
     borderRadius: wrenRadii.control,
     justifyContent: "center",
-    minHeight: 48,
-    minWidth: 48,
+    height: 48,
+    width: 48,
   },
   network: {
     alignItems: "center",
     borderRadius: wrenRadii.control,
+    flexShrink: 0,
     flexDirection: "row",
-    gap: wrenSpace[2],
+    gap: wrenSpace[1],
     justifyContent: "center",
-    maxWidth: 136,
+    maxWidth: 122,
     minHeight: 48,
-    paddingHorizontal: wrenSpace[2],
+    paddingHorizontal: wrenSpace[1],
   },
   networkLargeText: { flex: 1, maxWidth: undefined },
   networkIndicator: { borderRadius: 4, height: 8, width: 8 },

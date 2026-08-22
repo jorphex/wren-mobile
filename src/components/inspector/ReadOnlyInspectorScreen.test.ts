@@ -17,7 +17,16 @@ test("Inspector remains local-first, bounded, and lifecycle-cancelled", async ()
   assert.match(source, /WrenLedgerSection/u);
   assert.match(source, /WrenFactRow/u);
   assert.match(source, /WrenNotice/u);
+  assert.match(source, /function CanonicalJson/u);
+  assert.match(source, /numberOfLines=\{expanded \? undefined : 6\}/u);
+  assert.match(source, /selectable/u);
+  assert.match(source, /canonicalBlock:[\s\S]*width: "100%"/u);
   assert.match(source, /const invalidateResult = useCallback/u);
+  assert.match(source, /const stackModeChoices = largeText;/u);
+  assert.match(
+    source,
+    /modeButtonStacked: \{ flexBasis: "100%", minWidth: 0 \}/u,
+  );
   assert.match(
     source,
     /invalidateResult\(\);[\s\S]*setTypedDataVersion\(candidate\)/u,

@@ -1,7 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
-  useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
   wrenRadii,
@@ -12,6 +11,7 @@ import { WrenIcon } from "../WrenIcon";
 import { WrenNotice } from "../WrenNotice";
 
 export function HomeBalanceSummary({
+  allNetworkNativeEquivalent = false,
   balanceError,
   balanceText,
   balancesVisible,
@@ -22,6 +22,8 @@ export function HomeBalanceSummary({
   privacyError,
   privacySaving,
 }: Readonly<{
+  /** All-network native is a display conversion, never a sum of unlike units. */
+  allNetworkNativeEquivalent?: boolean;
   balanceError: boolean;
   balanceText: string;
   balancesVisible: boolean;
@@ -32,10 +34,12 @@ export function HomeBalanceSummary({
   privacyError: string | undefined;
   privacySaving: boolean;
 }>) {
-  const largeText = useWrenLargeTextLayout();
+  const nativeUnitLabel = allNetworkNativeEquivalent
+    ? `${nativeSymbol} equivalent`
+    : nativeSymbol;
   return (
     <View style={styles.root}>
-      <View style={[styles.heading, largeText && styles.headingLargeText]}>
+      <View style={styles.heading}>
         <Text style={styles.label}>Total balance</Text>
         <Pressable
           accessibilityHint={
@@ -69,10 +73,10 @@ export function HomeBalanceSummary({
         />
       ) : null}
       <Pressable
-        accessibilityHint={`Switch between US dollars and ${nativeSymbol}`}
+        accessibilityHint={`Switch between US dollars and ${nativeUnitLabel}`}
         accessibilityLabel={
           balancesVisible
-            ? `Total balance ${balanceText}. Showing ${displayUnit === "fiat" ? "US dollars" : nativeSymbol}`
+            ? `Total balance ${balanceText}. Showing ${displayUnit === "fiat" ? "US dollars" : nativeUnitLabel}${displayUnit === "native" && allNetworkNativeEquivalent ? ". This converts the all-network dollar total and is not a sum of native units." : ""}`
             : "Total balance hidden"
         }
         accessibilityRole="button"
@@ -80,13 +84,13 @@ export function HomeBalanceSummary({
         style={({ pressed }) => [styles.valueAction, pressed && styles.pressed]}
       >
         <Text
+          adjustsFontSizeToFit
+          minimumFontScale={0.6}
+          numberOfLines={1}
           selectable={balancesVisible}
           style={[styles.value, balanceError && styles.errorValue]}
         >
           {balancesVisible ? balanceText : "••••"}
-        </Text>
-        <Text style={styles.unitHint}>
-          {displayUnit === "fiat" ? "USD" : nativeSymbol} · Tap to switch
         </Text>
       </Pressable>
     </View>
@@ -94,14 +98,13 @@ export function HomeBalanceSummary({
 }
 
 const styles = StyleSheet.create({
-  root: { alignItems: "center", gap: wrenSpace[1] },
+  root: { alignItems: "center" },
   heading: {
     alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[1],
     justifyContent: "center",
   },
-  headingLargeText: { flexWrap: "wrap" },
   label: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
@@ -118,12 +121,13 @@ const styles = StyleSheet.create({
   },
   valueAction: {
     alignItems: "center",
+    alignSelf: "stretch",
     borderRadius: wrenRadii.control,
     justifyContent: "center",
-    minHeight: 64,
-    minWidth: 180,
+    minHeight: 48,
+    minWidth: 0,
     paddingHorizontal: wrenSpace[3],
-    paddingVertical: wrenSpace[1],
+    paddingVertical: 0,
   },
   value: {
     color: wrenColors.textPrimary,
@@ -134,7 +138,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   errorValue: { color: wrenColors.danger, fontSize: 16, letterSpacing: 0 },
-  unitHint: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   pressed: { backgroundColor: wrenColors.hover },
   disabled: { opacity: 0.52 },
 });

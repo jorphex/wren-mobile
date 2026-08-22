@@ -46,7 +46,6 @@ export default function ReceiveScreen() {
   const profiles = useAccountProfiles(database);
   const chains = useChainRegistry(database);
   const systemAction = useSingleAction();
-  const [amountOpen, setAmountOpen] = useState(false);
   const [amount, setAmount] = useState("");
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string>();
@@ -104,21 +103,23 @@ export default function ReceiveScreen() {
     }
   }, [amount, chain]);
   const paymentUri = useMemo(() => {
-    if (!account || !chain || amountState.error) return undefined;
+    if (!account || !chain) return undefined;
     try {
       return createReceivePaymentUri(
         account.address,
         chain.id,
-        amountState.amount,
+        amountState.error ? undefined : amountState.amount,
       );
     } catch {
       return undefined;
     }
   }, [account, amountState.amount, amountState.error, chain]);
+  const canSharePaymentRequest = Boolean(paymentUri && !amountState.error);
+  const qrIsAddressOnly = amountState.amount === undefined;
   const qrLabel =
     account && chain
-      ? `Payment request for ${account.address} on ${networkName}${
-          amountState.amount === undefined
+      ? `${qrIsAddressOnly ? "Address-only QR" : "Payment request"} for ${account.address} on ${networkName}${
+          qrIsAddressOnly
             ? ""
             : ` requesting ${amount.trim()} ${chain.nativeCurrency.symbol}`
         }`
@@ -146,7 +147,7 @@ export default function ReceiveScreen() {
   };
 
   const sharePaymentRequest = () => {
-    if (!paymentUri) return;
+    if (!paymentUri || amountState.error) return;
     systemAction.run(async () => {
       setShareError(undefined);
       try {
@@ -178,11 +179,11 @@ export default function ReceiveScreen() {
             <WrenButton
               accessibilityLabel="Share payment request"
               accessibilityHint={
-                paymentUri
+                canSharePaymentRequest
                   ? "Shares the exact payment request shown in the QR code"
                   : "Enter a valid amount or remove it before sharing the payment request"
               }
-              disabled={!paymentUri}
+              disabled={!canSharePaymentRequest}
               label="Share request"
               onPress={sharePaymentRequest}
               style={styles.shelfAction}
@@ -256,6 +257,9 @@ export default function ReceiveScreen() {
                 maxSize={Math.max(128, Math.min(192, width - wrenSpace[12]))}
                 value={paymentUri}
               />
+              {amountState.error ? (
+                <Text style={styles.addressOnlyCue}>Address-only QR</Text>
+              ) : null}
             </View>
           ) : null}
 
@@ -286,50 +290,26 @@ export default function ReceiveScreen() {
             />
           ) : null}
 
-          {amountOpen ? (
-            <View style={styles.amountBlock}>
-              <WrenInput
-                accessibilityHint="The sender can change or remove this requested amount"
-                autoCapitalize="none"
-                autoCorrect={false}
-                {...(amountState.error ? { error: amountState.error } : {})}
-                keyboardType="decimal-pad"
-                label={`Requested amount (${chain.nativeCurrency.symbol})`}
-                onChangeText={setAmount}
-                placeholder="0.00"
-                supportingText="The sender can change or remove this amount."
-                value={amount}
-                valueRole="technical"
-              />
-              <WrenButton
-                label="Remove requested amount"
-                onPress={() => {
-                  setAmount("");
-                  setAmountOpen(false);
-                }}
-                variant="secondary"
-              />
-            </View>
-          ) : (
-            <WrenButton
-              label="Request an amount"
-              onPress={() => setAmountOpen(true)}
-              variant="secondary"
+          <View style={styles.amountBlock}>
+            <WrenInput
+              accessibilityHint="Optional. The sender can change or remove this requested amount."
+              autoCapitalize="none"
+              autoCorrect={false}
+              {...(amountState.error ? { error: amountState.error } : {})}
+              keyboardType="decimal-pad"
+              label={`Amount in ${chain.nativeCurrency.symbol} (optional)`}
+              onChangeText={setAmount}
+              placeholder="0.00"
+              value={amount}
+              valueRole="technical"
             />
-          )}
+          </View>
 
           <WrenNotice
-            message={`Use this address only on ${networkName}. Confirm the asset is supported before sending. Wren does not verify who controls a copied address.`}
-            title="Check the network"
+            message={`Send only assets supported on ${networkName}.`}
+            title="Network"
             tone="warning"
           />
-          {!paymentUri ? (
-            <WrenNotice
-              message="You can still copy the full address."
-              title="QR code unavailable"
-              tone="uncertain"
-            />
-          ) : null}
         </>
       ) : null}
     </WrenScreen>
@@ -353,6 +333,13 @@ const styles = StyleSheet.create({
   },
   qr: {
     alignItems: "center",
+    gap: wrenSpace[1],
+  },
+  addressOnlyCue: {
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiMedium,
+    fontSize: 12,
+    lineHeight: 16,
   },
   addressBlock: {
     alignItems: "center",

@@ -114,6 +114,7 @@ export function HomeAssetSection({
           <Text style={styles.actionLabel}>{count} assets</Text>
         </Pressable>
       }
+      style={styles.section}
       title="Assets"
     >
       {cached ? (
@@ -215,6 +216,7 @@ function homeAssetQuote(
 }
 
 const styles = StyleSheet.create({
+  section: { gap: wrenSpace[1] },
   action: {
     alignItems: "center",
     borderRadius: wrenRadii.control,

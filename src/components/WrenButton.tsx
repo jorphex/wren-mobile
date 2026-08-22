@@ -6,7 +6,14 @@ import {
   type ReactNode,
 } from "react";
 import type { PressableProps, StyleProp, ViewStyle } from "react-native";
-import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Animated,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
 import {
   useWrenReducedMotion,
@@ -111,9 +118,36 @@ export const WrenButton = forwardRef<
             },
           ]}
         >
-          {icon ? <View accessibilityElementsHidden>{icon}</View> : null}
-          <Text style={[styles.label, styles[`${variant}Label`]]}>
-            {busy ? busyLabel : label}
+          {icon ? (
+            <View
+              accessibilityElementsHidden
+              style={busy ? styles.busyHiddenIcon : undefined}
+            >
+              {icon}
+            </View>
+          ) : null}
+          {busy ? (
+            <View accessibilityElementsHidden style={styles.busyIndicator}>
+              <ActivityIndicator
+                color={
+                  variant === "primary"
+                    ? wrenColors.textInverse
+                    : variant === "danger"
+                      ? wrenColors.danger
+                      : wrenColors.textPrimary
+                }
+                size="small"
+              />
+            </View>
+          ) : null}
+          <Text
+            style={[
+              styles.label,
+              styles[`${variant}Label`],
+              busy && styles.busyHiddenLabel,
+            ]}
+          >
+            {label}
           </Text>
         </Animated.View>
       )}
@@ -156,12 +190,25 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiSemibold,
     fontSize: wrenType.control,
     lineHeight: wrenLineHeights.control,
+    includeFontPadding: false,
     textAlign: "center",
+    textAlignVertical: "center",
   },
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },
   dangerLabel: { color: wrenColors.danger },
   disabled: { opacity: 0.52 },
+  busyHiddenIcon: { opacity: 0 },
+  busyHiddenLabel: { opacity: 0 },
+  busyIndicator: {
+    alignItems: "center",
+    bottom: 0,
+    justifyContent: "center",
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
   primaryPressed: { backgroundColor: wrenColors.goldActive },
   secondaryPressed: { backgroundColor: wrenColors.active },
   dangerPressed: { backgroundColor: wrenColors.dangerActive },

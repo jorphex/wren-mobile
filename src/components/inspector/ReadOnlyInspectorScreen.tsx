@@ -16,7 +16,12 @@ import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
+import {
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../design/wren";
 
 type InspectorMode = "transaction" | "calldata" | "typed-data" | "json-rpc";
 
@@ -60,6 +65,8 @@ export function ReadOnlyInspectorScreen({
   database,
 }: Readonly<{ database: SQLiteDatabase }>) {
   const router = useRouter();
+  const largeText = useWrenLargeTextLayout();
+  const stackModeChoices = largeText;
   const configuredRpc = useMemo(
     () => createReadOnlyInspectorConfiguredRpcPort(database),
     [database],
@@ -182,6 +189,26 @@ export function ReadOnlyInspectorScreen({
 
   return (
     <WrenScreen
+      actionShelf={
+        <WrenActionShelf>
+          <WrenButton
+            busy={busy}
+            busyLabel="Inspecting…"
+            disabled={!input.trim()}
+            label="Inspect"
+            onPress={() => void inspect()}
+            style={styles.action}
+          />
+          {(result || error) && !busy ? (
+            <WrenButton
+              label="Clear"
+              onPress={clear}
+              style={styles.action}
+              variant="secondary"
+            />
+          ) : null}
+        </WrenActionShelf>
+      }
       backLabel="Control"
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/control")
@@ -189,39 +216,44 @@ export function ReadOnlyInspectorScreen({
       subtitle="Parse locally. Your configured RPC may add context."
       title="Inspector"
     >
-      <WrenSelectionGroup style={styles.modeRow}>
-        {(Object.keys(MODE_COPY) as InspectorMode[]).map((candidate) => (
-          <WrenSelectionOption
-            compact
-            key={candidate}
-            label={modeLabel(candidate)}
-            onPress={() => {
-              cancel();
-              setMode(candidate);
-              setResult(undefined);
-              setError(undefined);
-            }}
-            selected={mode === candidate}
-            style={styles.modeButton}
-          />
-        ))}
-      </WrenSelectionGroup>
-      <Text style={styles.note}>{MODE_COPY[mode]}</Text>
-      <WrenInput
-        autoCapitalize="none"
-        autoCorrect={false}
-        label={mode === "calldata" ? "Calldata" : "Pasted JSON"}
-        maxLength={65_536}
-        multiline
-        onChangeText={(next) => {
-          invalidateResult();
-          setInput(next);
-        }}
-        placeholder={mode === "calldata" ? "0x…" : "{ … }"}
-        style={styles.input}
-        value={input}
-        valueRole="technical"
-      />
+      <View style={styles.subject}>
+        <WrenSelectionGroup style={styles.modeRow}>
+          {(Object.keys(MODE_COPY) as InspectorMode[]).map((candidate) => (
+            <WrenSelectionOption
+              compact
+              key={candidate}
+              label={modeLabel(candidate)}
+              onPress={() => {
+                cancel();
+                setMode(candidate);
+                setResult(undefined);
+                setError(undefined);
+              }}
+              selected={mode === candidate}
+              style={[
+                styles.modeButton,
+                stackModeChoices && styles.modeButtonStacked,
+              ]}
+            />
+          ))}
+        </WrenSelectionGroup>
+        <Text style={styles.note}>{MODE_COPY[mode]}</Text>
+        <WrenInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          label={mode === "calldata" ? "Calldata" : "Pasted JSON"}
+          maxLength={65_536}
+          multiline
+          onChangeText={(next) => {
+            invalidateResult();
+            setInput(next);
+          }}
+          placeholder={mode === "calldata" ? "0x…" : "{ … }"}
+          style={styles.input}
+          value={input}
+          valueRole="technical"
+        />
+      </View>
       {mode === "calldata" ? (
         <View style={styles.context}>
           <WrenInput
@@ -308,18 +340,6 @@ export function ReadOnlyInspectorScreen({
           </WrenSelectionGroup>
         </View>
       ) : null}
-      <WrenActionShelf>
-        <WrenButton
-          busy={busy}
-          busyLabel="Inspecting…"
-          disabled={!input.trim()}
-          label="Inspect"
-          onPress={() => void inspect()}
-        />
-        {(result || error) && !busy ? (
-          <WrenButton label="Clear" onPress={clear} variant="secondary" />
-        ) : null}
-      </WrenActionShelf>
       {error ? (
         <WrenNotice
           message={error}
@@ -458,16 +478,31 @@ function TypedDataFacts({
       {typedData.risks.length ? (
         <Fact label="Domain risks" value={typedData.risks.join(", ")} />
       ) : null}
-      <WrenFactRow
-        divided={false}
-        label="Canonical JSON"
-        value={
-          <Text selectable style={styles.canonical}>
-            {typedData.canonicalJson}
-          </Text>
-        }
-      />
+      <CanonicalJson value={typedData.canonicalJson} />
     </>
+  );
+}
+
+function CanonicalJson({ value }: Readonly<{ value: string }>) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View style={styles.canonicalBlock}>
+      <Text style={styles.canonicalLabel}>Canonical JSON</Text>
+      <Text
+        accessibilityLabel="Canonical typed-data JSON"
+        numberOfLines={expanded ? undefined : 6}
+        selectable
+        style={styles.canonical}
+      >
+        {value}
+      </Text>
+      <WrenButton
+        label={expanded ? "Show less" : "Show full JSON"}
+        onPress={() => setExpanded((current) => !current)}
+        style={styles.canonicalToggle}
+        variant="secondary"
+      />
+    </View>
   );
 }
 
@@ -503,9 +538,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: wrenSpace[2],
-    paddingVertical: wrenSpace[1],
   },
-  modeButton: { flexGrow: 1 },
+  modeButton: { flexBasis: "47%", flexGrow: 1 },
+  modeButtonStacked: { flexBasis: "100%", minWidth: 0 },
+  subject: { gap: wrenSpace[2] },
   note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   input: { minHeight: 132, textAlignVertical: "top" },
   context: { gap: wrenSpace[3] },
@@ -517,6 +553,7 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[1],
   },
   versionButton: { flex: 1 },
+  action: { flex: 1 },
   result: {
     borderTopColor: wrenColors.border,
     borderTopWidth: 1,
@@ -529,4 +566,17 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
     padding: wrenSpace[3],
   },
+  canonicalBlock: {
+    alignSelf: "stretch",
+    borderBottomColor: wrenColors.border,
+    borderBottomWidth: 1,
+    gap: wrenSpace[2],
+    paddingVertical: wrenSpace[3],
+    width: "100%",
+  },
+  canonicalLabel: {
+    ...wrenTextStyles.body,
+    color: wrenColors.textSecondary,
+  },
+  canonicalToggle: { alignSelf: "flex-start" },
 });

@@ -81,7 +81,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.doesNotMatch(wallet, /accessibilityLabel="Refresh balance"/u);
   assert.doesNotMatch(wallet, /priceDisclosure|>DefiLlama</u);
   assert.match(wallet, /Clipboard\.setStringAsync\(displayAccount\.address\)/u);
-  assert.match(accountHeader, /addressCopied \? "verified" : "copy"/u);
+  assert.match(accountHeader, /addressCopied \? "check" : "copy"/u);
   assert.match(wallet, /imageStyle=\{styles\.emptyArtworkShift\}/u);
   assert.match(wallet, /<WrenScreen/u);
   assert.match(wallet, /<HomeAccountHeader/u);
@@ -105,22 +105,24 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(balanceSummary, />Total balance<\/Text>/u);
   assert.doesNotMatch(wallet, /totalBalanceVisibilityButton/u);
   assert.match(balanceSummary, /minHeight: 48/u);
-  assert.doesNotMatch(balanceSummary, /adjustsFontSizeToFit|numberOfLines/u);
+  assert.match(balanceSummary, /adjustsFontSizeToFit/u);
+  assert.match(balanceSummary, /minimumFontScale=\{0\.6\}/u);
+  assert.match(balanceSummary, /numberOfLines=\{1\}/u);
   assert.match(
     balanceSummary,
     /fontFamily: wrenFonts\.monoRegular[\s\S]*?fontSize: 28/u,
   );
   assert.doesNotMatch(wallet, /marginTop: -16/u);
   assert.match(quickActions, /rootLargeText: \{ flexWrap: "wrap" \}/u);
-  assert.match(quickActions, /minHeight: 58/u);
-  assert.match(quickActions, /name=\{icon\} size=\{22\}/u);
+  assert.match(quickActions, /minHeight: 48/u);
+  assert.match(quickActions, /name=\{icon\} size=\{18\}/u);
   assert.match(
     accountHeader,
     /color: wrenColors\.textPrimary[\s\S]*?fontFamily: wrenFonts\.uiSemibold[\s\S]*?fontSize: 16/u,
   );
   assert.match(
     accountHeader,
-    /network: \{[\s\S]*?minHeight: 48[\s\S]*?paddingHorizontal: wrenSpace\[2\]/u,
+    /network: \{[\s\S]*?minHeight: 48[\s\S]*?paddingHorizontal: wrenSpace\[1\]/u,
   );
   assert.doesNotMatch(
     accountHeader.slice(
@@ -170,7 +172,7 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(addAccount, /vault\.status\.canStoreSecrets/u);
   assert.match(
     addAccount,
-    /activeFlow !== undefined \|\| !localSecretsAvailable/u,
+    /activeFlow !== undefined \|\|\s*!localSecretsAvailable \|\|\s*Boolean\(recoverableVaultId\)/u,
   );
   assert.match(addAccount, /Watch address remains available/u);
   assert.match(addAccount, /Secure storage status could not be checked/u);
@@ -254,15 +256,16 @@ test("management routes use the shared Wren screen language", async () => {
   }
 });
 
-test("empty Contacts keeps one emphasized add action", async () => {
+test("Contacts keeps one fixed add action and compact archive actions", async () => {
   const contacts = await source("app/contacts/index.tsx");
   const start = contacts.indexOf("contacts.length === 0");
   const emptyBranch = contacts.slice(start, contacts.indexOf(") : (", start));
-  assert.equal(emptyBranch.match(/label="Add contact"/gu)?.length, 1);
+  assert.match(contacts, /actionShelf=\{[\s\S]*label="Add contact"/u);
   assert.match(
     emptyBranch,
-    /label="Import Wren contacts"[\s\S]*variant="secondary"/u,
+    /accessibilityLabel="Import Wren contacts"[\s\S]*label="Import"[\s\S]*variant="secondary"/u,
   );
+  assert.match(emptyBranch, /label="Export"/u);
 });
 
 test("Home keeps WalletConnect pairing, review, and session management distinct", async () => {
@@ -359,7 +362,7 @@ test("pushed routes optically align only the back glyph", async () => {
   assert.match(screen, /back:[\s\S]*minHeight: wrenTargets\.action/u);
 });
 
-test("shared route motion is brief and respects Reduce Motion", async () => {
+test("shared route motion stays native and respects Reduce Motion", async () => {
   const [background, design, assets, sendRoute, sendComposer, sheet] =
     await Promise.all([
       source("src/components/WrenBackground.tsx"),
@@ -372,17 +375,7 @@ test("shared route motion is brief and respects Reduce Motion", async () => {
 
   assert.match(design, /AccessibilityInfo\.isReduceMotionEnabled/u);
   assert.match(design, /reduceMotionChanged/u);
-  assert.match(background, /useWrenReducedMotion/u);
-  assert.match(background, /contentTransition\.setValue\(0\.08\)/u);
-  assert.match(background, /duration: wrenMotion\.standard/u);
-  assert.match(
-    background,
-    /opacity: contentTransition,[\s\S]*?translateY: contentTransition\.interpolate/u,
-  );
-  assert.match(
-    background,
-    /if \(reduceMotion\)[\s\S]*contentTransition\.setValue\(1\)/u,
-  );
+  assert.doesNotMatch(background, /useFocusEffect|Animated\.timing/u);
   assert.match(assets, /<WrenSheet/u);
   assert.match(sendRoute, /<WrenScreen/u);
   assert.match(sendComposer, /<WrenSheet/u);

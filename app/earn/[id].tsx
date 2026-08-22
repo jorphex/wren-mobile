@@ -637,7 +637,7 @@ function formatObservationTime(value: number | null): string {
 }
 
 const styles = StyleSheet.create({
-  content: { gap: wrenSpace[6] },
+  content: { gap: wrenSpace[5] },
   hero: {
     alignItems: "center",
     flexDirection: "row",
@@ -654,7 +654,7 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textTertiary,
   },
-  variantChoices: { gap: wrenSpace[2], marginBottom: wrenSpace[2] },
+  variantChoices: { gap: wrenSpace[2] },
   variantHeading: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,

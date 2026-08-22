@@ -101,6 +101,8 @@ test("status, sheets, and non-native review overlays make state and focus explic
   assert.doesNotMatch(button, /selected\?: boolean/u);
   assert.doesNotMatch(button, />\s*Selected\s*</u);
   assert.match(button, /busyLabel = "Please wait"/u);
+  assert.match(button, /busyHiddenLabel/u);
+  assert.match(button, /busyIndicator:[\s\S]*position: "absolute"/u);
 });
 
 test("technical inputs disable text correction without weakening caller input options", async () => {

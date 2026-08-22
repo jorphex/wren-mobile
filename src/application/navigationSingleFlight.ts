@@ -24,7 +24,23 @@ export interface NavigationSingleFlightOptions {
   readonly recoveryMs?: number;
 }
 
-const DEFAULT_RECOVERY_MS = 5_000;
+/**
+ * The route pathname alone deliberately excludes search and dynamic parameter state. Keep a
+ * stable, public location key so an admitted parameter-only route does not wait for fallback.
+ */
+export function navigationLocationKey(
+  pathname: string,
+  params: Readonly<Record<string, unknown>>,
+): string {
+  return JSON.stringify([
+    pathname,
+    Object.entries(params).sort(([left], [right]) => left.localeCompare(right)),
+  ]);
+}
+
+// Router location changes normally release the fence in the same rendered transition. This is
+// only a short no-op safeguard, never a multi-second path-only input lock.
+const DEFAULT_RECOVERY_MS = 450;
 
 /**
  * Serializes forward navigation and sheet launches. This is deliberately not

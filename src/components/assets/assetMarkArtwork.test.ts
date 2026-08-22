@@ -120,7 +120,7 @@ test("creates stable local identity marks for exact contracts without artwork", 
   const first = createAssetIdentityMark(address, "USDC");
   const second = createAssetIdentityMark(address.toLowerCase(), "USDC");
   assert.deepEqual(first, second);
-  assert.equal(first?.glyph, "US");
+  assert.equal(first?.glyph, "A0");
   assert.equal(createAssetIdentityMark(undefined, "USDC"), undefined);
   assert.equal(createAssetIdentityMark("0x1234", "USDC"), undefined);
 });

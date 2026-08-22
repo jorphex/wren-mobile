@@ -38,7 +38,7 @@ export function WrenStateView({
     (kind === "pending" || kind === "loading"
       ? "pending"
       : kind === "success"
-        ? "verified"
+        ? "check"
         : kind === "error"
           ? "failed"
           : kind === "uncertain" || kind === "offline"

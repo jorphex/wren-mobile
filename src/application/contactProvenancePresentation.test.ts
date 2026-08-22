@@ -22,11 +22,13 @@ test("contact provenance is a 48dp user-attestation control, not verification", 
   assert.match(editor, /<WrenCheckbox/u);
   assert.match(checkbox, /accessibilityRole="checkbox"/u);
   assert.match(checkbox, /minHeight: wrenTargets\.action/u);
-  assert.match(editor, /I checked this address outside Wren/u);
+  assert.match(editor, /I compared this full address with my own source/u);
   assert.match(
     editor,
-    /Wren records only your statement\. It does not verify this address\./u,
+    /This records your own check only\. Wren does not verify the source, address, identity, recipient, or network\./u,
   );
+  assert.doesNotMatch(editor, /Optional note for you/u);
+  assert.doesNotMatch(editor, /initialCheckedOutsideWrenAt/u);
   assert.doesNotMatch(editor, /trusted|safe/iu);
 });
 
@@ -62,10 +64,8 @@ test("contact review, list, and Send preserve conditional local provenance", () 
   assert.match(sendComposer, /contactProvenance\(props\.contact\)/u);
   assert.match(sendComposer, /contactProvenance\(item\)/u);
   assert.match(sendComposer, /compactContactOutsideWrenStatus\(/u);
-  assert.match(
-    sendComposer,
-    /<SendAddress value=\{props\.contact\.address\} \/>/u,
-  );
+  assert.match(sendComposer, /<ResolvedRecipient/u);
+  assert.match(sendComposer, /address=\{props\.contact\.address\}/u);
 });
 
 test("add contact resolves ENS while typing and seeds only an untouched name", () => {
@@ -83,4 +83,25 @@ test("add contact resolves ENS while typing and seeds only an untouched name", (
     addContact,
     /label: value\.label\.trim\(\) \|\| resolvedName \|\| ""/u,
   );
+});
+
+test("contact editing leads with the address and has an explicit comparison purpose", () => {
+  assert.ok(
+    editor.indexOf('label="Wallet address"') < editor.indexOf('label="Name"'),
+  );
+  assert.match(
+    editor,
+    /onSubmitEditing=\{\(\) => labelRef\.current\?\.focus\(\)\}/u,
+  );
+  assert.ok(
+    addContact.indexOf("Address to save") <
+      addContact.indexOf("Name · {candidate.label}"),
+  );
+});
+
+test("contact lists stay compact at large text without losing address provenance", () => {
+  assert.match(contactList, /divided=\{index < visibleContacts\.length - 1\}/u);
+  assert.match(contactList, /Array\.from\(contact\.note\)\.length <= 48/u);
+  assert.match(contactList, /compactAddress\(contact\.address\)/u);
+  assert.match(contactList, /contactProvenance\(contact\)/u);
 });

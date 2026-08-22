@@ -7,7 +7,6 @@ import {
   wrenSpace,
   wrenTextStyles,
 } from "../design/wren";
-import { contactOutsideWrenStatus } from "../application/contactProvenancePresentation";
 import {
   MAX_CONTACT_LABEL_LENGTH,
   MAX_CONTACT_NOTE_LENGTH,
@@ -21,7 +20,6 @@ interface ContactEditorProps {
   readonly initialAddress?: string;
   readonly initialNote?: string | undefined;
   readonly initialCheckedOutsideWren?: boolean;
-  readonly initialCheckedOutsideWrenAt?: number | undefined;
   readonly addressEditable: boolean;
   readonly actionLabel?: string;
   readonly busyLabel?: string;
@@ -48,12 +46,8 @@ export function ContactEditor(props: ContactEditorProps) {
   );
   const labelWasEdited = useRef(Boolean(props.initialLabel?.trim()));
   const addressRef = useRef<TextInput>(null);
+  const labelRef = useRef<TextInput>(null);
   const noteRef = useRef<TextInput>(null);
-  const outsideCheckStatus = checkedOutsideWren
-    ? props.initialCheckedOutsideWrenAt
-      ? contactOutsideWrenStatus(props.initialCheckedOutsideWrenAt)
-      : "This will be recorded when you save this contact."
-    : contactOutsideWrenStatus(undefined);
   useEffect(() => {
     if (!props.suggestedLabel || labelWasEdited.current) return;
     setLabel(props.suggestedLabel);
@@ -73,21 +67,6 @@ export function ContactEditor(props: ContactEditorProps) {
   };
   return (
     <View style={styles.form}>
-      <WrenInput
-        label="Name"
-        editable={!props.busy}
-        value={label}
-        onChangeText={changeLabel}
-        maxLength={MAX_CONTACT_LABEL_LENGTH * 4}
-        placeholder="Alice"
-        returnKeyType="next"
-        supportingText={`${Array.from(label).length}/${MAX_CONTACT_LABEL_LENGTH} characters`}
-        onSubmitEditing={() =>
-          props.addressEditable
-            ? addressRef.current?.focus()
-            : noteRef.current?.focus()
-        }
-      />
       {props.addressEditable ? (
         <WrenInput
           ref={addressRef}
@@ -102,12 +81,12 @@ export function ContactEditor(props: ContactEditorProps) {
           maxLength={255}
           placeholder="0x… or name.eth"
           returnKeyType="next"
-          onSubmitEditing={() => noteRef.current?.focus()}
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}
           valueRole="technical"
           style={styles.monoInput}
+          onSubmitEditing={() => labelRef.current?.focus()}
         />
       ) : (
         <View style={styles.field}>
@@ -122,6 +101,18 @@ export function ContactEditor(props: ContactEditorProps) {
         </View>
       )}
       <WrenInput
+        ref={labelRef}
+        label="Name"
+        editable={!props.busy}
+        value={label}
+        onChangeText={changeLabel}
+        maxLength={MAX_CONTACT_LABEL_LENGTH * 4}
+        placeholder="Alice"
+        returnKeyType="next"
+        supportingText={`${Array.from(label).length}/${MAX_CONTACT_LABEL_LENGTH} characters`}
+        onSubmitEditing={() => noteRef.current?.focus()}
+      />
+      <WrenInput
         ref={noteRef}
         label="Note · optional"
         editable={!props.busy}
@@ -135,9 +126,9 @@ export function ContactEditor(props: ContactEditorProps) {
       />
       <WrenCheckbox
         checked={checkedOutsideWren}
-        description={`Wren records only your statement. It does not verify this address.${!props.addressEditable ? ` ${outsideCheckStatus}` : ""}`}
+        description="This records your own check only. Wren does not verify the source, address, identity, recipient, or network."
         disabled={props.busy}
-        label="I checked this address outside Wren"
+        label="I compared this full address with my own source"
         onCheckedChange={(checked) => {
           setCheckedOutsideWren(checked);
           props.onChange?.();

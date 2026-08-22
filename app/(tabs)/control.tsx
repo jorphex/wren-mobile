@@ -1,11 +1,9 @@
-import { Image, StyleSheet } from "react-native";
-
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenLedgerSection } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { useWrenLargeTextLayout, wrenColors } from "../../src/design/wren";
+import { wrenColors } from "../../src/design/wren";
 
 type ControlRow = Readonly<{
   title: string;
@@ -16,7 +14,6 @@ type ControlRow = Readonly<{
 
 export default function ControlScreen() {
   const navigateOnce = useSingleNavigation();
-  const largeText = useWrenLargeTextLayout();
   const walletRows: readonly ControlRow[] = [
     {
       title: "Accounts",
@@ -74,18 +71,6 @@ export default function ControlScreen() {
   return (
     <WrenScreen
       backgroundMotionSeed={2}
-      headerAction={
-        !largeText ? (
-          <Image
-            accessible={false}
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            resizeMode="contain"
-            source={controlCenterWren}
-            style={styles.wren}
-          />
-        ) : null
-      }
       presentation="tab"
       subtitle="Accounts, app access, networks, and wallet tools."
       title="Control"
@@ -108,7 +93,6 @@ function ControlSection({
       {rows.map((row, index) => (
         <WrenListRow
           key={row.title}
-          accessibilityHint={`Opens ${row.title}`}
           divided={index < rows.length - 1}
           leading={
             <WrenIcon color={wrenColors.gold} name={row.icon} size={20} />
@@ -122,10 +106,3 @@ function ControlSection({
     </WrenLedgerSection>
   );
 }
-
-const styles = StyleSheet.create({
-  wren: { height: 60, width: 60 },
-});
-
-const controlCenterWren =
-  require("../../assets/ui/wren-control-center-v1.png") as number;

@@ -66,10 +66,8 @@ test("shared primitives respect system motion, text scale, and accessible contro
   assert.match(tokens, /reduceMotionSubscription\?\.remove\(\)/u);
   assert.match(tokens, /useSyncExternalStore\(/u);
   assert.match(tokens, /page: 260,/u);
-  assert.match(background, /const reduceMotion = useWrenReducedMotion\(\)/u);
-  assert.match(background, /duration: wrenMotion\.page/u);
-  assert.match(background, /duration: wrenMotion\.standard/u);
-  assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
+  assert.doesNotMatch(background, /useFocusEffect|Animated\.timing/u);
+  assert.match(tabs, /animation: "none"/u);
   assert.match(tabs, /tabBarAllowFontScaling: true/u);
   assert.match(tabs, /fontScale >= wrenTextScale\.extraLarge/u);
   assert.match(button, /accessibilityRole="button"/u);
@@ -107,6 +105,7 @@ test("Networks retain desktop grouping and marks without duplicating Wallet sele
   assert.doesNotMatch(networks, / · Home|Set Home|Selecting…/u);
   assert.match(networks, /disabled=\{mutationBusy\}/u);
   assert.match(networks, /variant="secondary"/u);
+  assert.match(networks, /inlineAction: \{[\s\S]*?minHeight: 48,/u);
   assert.doesNotMatch(networks, /footer=\{/u);
   assert.doesNotMatch(networks, /borderBottomWidth/u);
   assert.match(networkMark, /"eip155:1": "ethereum"/u);

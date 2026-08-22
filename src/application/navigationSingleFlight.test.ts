@@ -3,7 +3,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createNavigationSingleFlight } from "./navigationSingleFlight";
+import {
+  createNavigationSingleFlight,
+  navigationLocationKey,
+} from "./navigationSingleFlight";
 
 test("blocks rapid double taps from one launcher", () => {
   const gate = createNavigationSingleFlight();
@@ -84,7 +87,7 @@ test("reopens after a synchronous navigation failure", () => {
   gate.reset();
 });
 
-test("keeps a delayed flight fenced until the explicit recovery deadline", async () => {
+test("keeps a delayed flight fenced only for the short no-op recovery deadline", async () => {
   const gate = createNavigationSingleFlight({ recoveryMs: 25 });
   const firstOwner = {};
   const secondOwner = {};
@@ -134,13 +137,22 @@ test("recovers after a no-op action and an app-background reset", async () => {
   gate.reset();
 });
 
-test("forward route launchers use the shared path-admission fence", () => {
+test("forward route launchers use the shared location-admission fence", () => {
   const navigationHook = readFileSync(
     "src/components/useSingleNavigation.ts",
     "utf8",
   );
   assert.match(navigationHook, /usePathname/u);
-  assert.match(navigationHook, /launchedFromPath\.current !== pathname/u);
+  assert.match(navigationHook, /useGlobalSearchParams/u);
+  assert.match(
+    navigationHook,
+    /launchedFromLocation\.current !== locationKey/u,
+  );
+  const navigationFlight = readFileSync(
+    "src/application/navigationSingleFlight.ts",
+    "utf8",
+  );
+  assert.match(navigationFlight, /const DEFAULT_RECOVERY_MS = 450/u);
   assert.doesNotMatch(navigationHook, /useFocusEffect/u);
 
   const routeSources = readdirSync("app", {
@@ -152,4 +164,21 @@ test("forward route launchers use the shared path-admission fence", () => {
     .join("\n");
   assert.doesNotMatch(routeSources, /router\.(?:push|navigate)\(/u);
   assert.doesNotMatch(routeSources, /<Link\s+href=/u);
+});
+
+test("a parameter-only route transition releases a location fence", () => {
+  const source = navigationLocationKey("/", {
+    sheet: "connections",
+    accountId: "first",
+  });
+  const destination = navigationLocationKey("/", {
+    accountId: "second",
+    sheet: "connections",
+  });
+
+  assert.notEqual(source, destination);
+  assert.equal(
+    navigationLocationKey("/accounts/0xabc", { tab: ["activity"] }),
+    navigationLocationKey("/accounts/0xabc", { tab: ["activity"] }),
+  );
 });

@@ -101,7 +101,7 @@ function HomeQuickAction({
         pressed && !disabled && styles.pressed,
       ]}
     >
-      <WrenIcon color={wrenColors.gold} name={icon} size={22} />
+      <WrenIcon color={wrenColors.gold} name={icon} size={18} />
       <Text style={styles.actionLabel}>{label}</Text>
     </Pressable>
   );
@@ -114,9 +114,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: wrenRadii.control,
     flex: 1,
-    gap: wrenSpace[1],
+    gap: 2,
     justifyContent: "center",
-    minHeight: 58,
+    minHeight: 48,
     minWidth: 0,
     paddingHorizontal: wrenSpace[1],
   },
@@ -124,8 +124,8 @@ const styles = StyleSheet.create({
   actionLabel: {
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 16,
   },
   pressed: { backgroundColor: wrenColors.hover },
   disabled: { opacity: 0.42 },

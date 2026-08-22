@@ -454,8 +454,7 @@ export function EarnWorkflowActions({
   const amountSymbol = amountAsset.symbol;
   return (
     <EarnSection label="Actions" aside="Secure review">
-      <EarnNotice text="A built-in vault rule controls each action. Each confirmation is a separate transaction. APY does not prepare transactions." />
-      <EarnNotice text="When approval is needed, Wren requests the exact amount. If a nonzero allowance exists, Wren first asks you to reset it to zero in a separate transaction." />
+      <EarnNotice text="A built-in vault rule controls each action. Each confirmation is a separate transaction; APY does not prepare one. When approval is needed, Wren requests the exact amount. A nonzero allowance first needs a separate reset to zero." />
       <WrenSelectionGroup style={styles.choices}>
         {allowed.map((action) => (
           <WrenSelectionOption

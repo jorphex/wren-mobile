@@ -1,18 +1,9 @@
-import { useCallback, useState } from "react";
 import type { PropsWithChildren } from "react";
-import { useFocusEffect } from "expo-router";
 import type { StyleProp, ViewStyle } from "react-native";
-import {
-  Animated,
-  Easing,
-  Image,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Image, StyleSheet, useWindowDimensions, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 
-import { useWrenReducedMotion, wrenColors, wrenMotion } from "../design/wren";
+import { wrenColors } from "../design/wren";
 
 export type WrenBackgroundProps = PropsWithChildren<{
   style?: StyleProp<ViewStyle>;
@@ -38,9 +29,6 @@ export function WrenBackground({
   variant = "account",
 }: WrenBackgroundProps) {
   const { height, width } = useWindowDimensions();
-  const [transition] = useState(() => new Animated.Value(1));
-  const [contentTransition] = useState(() => new Animated.Value(1));
-  const reduceMotion = useWrenReducedMotion();
   const dashboard = variant === "dashboard";
   const horizontalShift = ((Math.abs(motionSeed) % 3) - 1) * width * 0.1;
   const verticalShift = ((Math.abs(motionSeed + 1) % 3) - 1) * height * 0.045;
@@ -50,66 +38,9 @@ export function WrenBackground({
   const mossY = height * -0.08;
   const brassY = height * 0.54 + verticalShift;
   const violetY = height * 1.04 - verticalShift;
-  const entryY = motionSeed % 2 === 0 ? 4 : -4;
-
-  useFocusEffect(
-    useCallback(() => {
-      transition.stopAnimation();
-      contentTransition.stopAnimation();
-      if (reduceMotion) {
-        transition.setValue(1);
-        contentTransition.setValue(1);
-        return;
-      }
-      transition.setValue(0);
-      contentTransition.setValue(0.08);
-      const animation = Animated.parallel([
-        Animated.timing(transition, {
-          duration: wrenMotion.page,
-          easing: Easing.out(Easing.cubic),
-          toValue: 1,
-          useNativeDriver: true,
-        }),
-        Animated.timing(contentTransition, {
-          duration: wrenMotion.standard,
-          easing: Easing.out(Easing.quad),
-          toValue: 1,
-          useNativeDriver: true,
-        }),
-      ]);
-      animation.start();
-      return () => animation.stop();
-    }, [contentTransition, reduceMotion, transition]),
-  );
-
   return (
     <View style={[styles.root, style]} testID={testID}>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            opacity: transition.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.42, 1],
-            }),
-            transform: [
-              {
-                translateY: transition.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [entryY, 0],
-                }),
-              },
-              {
-                scale: transition.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [1.006, 1],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Svg
           height="100%"
           preserveAspectRatio="none"
@@ -161,29 +92,11 @@ export function WrenBackground({
           <Rect fill="url(#wren-brass-wash)" height={height} width={width} />
           <Rect fill="url(#wren-violet-wash)" height={height} width={width} />
         </Svg>
-      </Animated.View>
+      </View>
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Image resizeMode="repeat" source={grainSource} style={styles.grain} />
       </View>
-      <Animated.View
-        style={[
-          styles.content,
-          contentStyle,
-          {
-            opacity: contentTransition,
-            transform: [
-              {
-                translateY: contentTransition.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [4, 0],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        {children}
-      </Animated.View>
+      <View style={[styles.content, contentStyle]}>{children}</View>
     </View>
   );
 }

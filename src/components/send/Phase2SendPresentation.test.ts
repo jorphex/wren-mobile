@@ -38,6 +38,24 @@ test("native and token final checks share ledger and notice language", async () 
   assert.match(outcome, /Transaction hash/u);
 });
 
+test("token composer puts recipient and amount before concise sending authority", async () => {
+  const token = await read("src/components/send/Erc20SendPresentation.tsx");
+  const recipient = token.indexOf('<WrenLedgerSection title="Recipient">');
+  const amount = token.indexOf('<WrenLedgerSection title="Amount">');
+  const authority = token.indexOf('<WrenLedgerSection title="Sending with">');
+  assert.ok(recipient >= 0 && recipient < amount && amount < authority);
+  assert.doesNotMatch(
+    token,
+    /Only the qualification build can open the native token review/u,
+  );
+  assert.match(token, /recipientActions: \{ flexDirection: "row"/u);
+  assert.match(token, /recipientActionsLargeText: \{ flexDirection: "column"/u);
+  assert.match(
+    token,
+    /<Text selectable style=\{styles\.authorityAddress\}>[\s\S]*props\.signer\.address/u,
+  );
+});
+
 test("admitted-only fee and Sweep seams remain absent from product routes", async () => {
   const route = await read("app/send/index.tsx");
   assert.doesNotMatch(

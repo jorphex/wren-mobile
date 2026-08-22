@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -14,20 +14,22 @@ import {
   type ActivityTimelineSnapshot,
 } from "../../application/activityTimeline";
 import {
+  availableActivityStatusChoices,
   canClearActivityEntry,
   DEFAULT_ACTIVITY_LIST_FILTERS,
   filterActivityEntries,
+  normalizeActivityListFilters,
   type ActivityListFilters,
 } from "../../application/activityListControls";
 import {
   useWrenLargeTextLayout,
   wrenColors,
-  wrenRadii,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenHeaderAction } from "../WrenHeaderAction";
+import { WrenButton } from "../WrenButton";
 import { WrenInput } from "../WrenInput";
 import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
@@ -118,7 +120,6 @@ export function ActivityScreen({
       {...(onBack ? { onBack } : {})}
       presentation={onBack ? "route" : "tab"}
       scroll={false}
-      subtitle="Recent activity, not complete history."
       title="Activity"
     >
       <FlatList
@@ -161,6 +162,7 @@ export function ActivityScreen({
             ) : null}
             {canControl ? (
               <ActivityControls
+                archivedOperationIds={archivedOperationIds}
                 entries={snapshot.entries}
                 filters={filters}
                 onChange={setFilters}
@@ -198,21 +200,18 @@ export function ActivityScreen({
         }
         ListFooterComponent={
           <>
-            {hasNetworkEvidence ? (
-              <Text style={styles.evidenceNote}>
-                Network status comes from your configured RPC endpoints and may
-                be incomplete.
-              </Text>
-            ) : null}
             <Text style={styles.evidenceNote}>
               Shows local records and recent token transfers from your
-              configured networks. Not a complete history.
+              configured networks.
+              {hasNetworkEvidence
+                ? " Network status may be incomplete; this is not complete history."
+                : " This is not complete history."}
             </Text>
             {onClear && snapshot.entries.some(canClearActivityEntry) ? (
-              <Pressable
+              <WrenButton
                 accessibilityHint="Removes eligible recent records, all settled connected-app and incoming-token presentation records, and saved recent recipients. Older transaction records not shown stay on this device."
                 accessibilityLabel="Clear eligible recent Activity records"
-                accessibilityRole="button"
+                label="Clear eligible recent records"
                 onPress={() =>
                   onClear(
                     snapshot.entries.filter(canClearActivityEntry),
@@ -220,15 +219,9 @@ export function ActivityScreen({
                   )
                 }
                 ref={clearLauncherRef}
-                style={({ pressed }) => [
-                  styles.clear,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.clearText}>
-                  Clear eligible recent records
-                </Text>
-              </Pressable>
+                style={styles.clear}
+                variant="danger"
+              />
             ) : null}
           </>
         }
@@ -279,7 +272,7 @@ function EmptyState({
         actionLabel="Try again"
         icon="alert"
         kind="error"
-        message="Could not refresh activity. Nothing changed. Try again."
+        message="Activity could not refresh. Nothing changed. Try again."
         onAction={onRefresh}
         title="Activity unavailable"
       />
@@ -307,59 +300,106 @@ function EmptyState({
 }
 
 function ActivityControls({
+  archivedOperationIds,
   entries,
   filters,
   onChange,
 }: Readonly<{
+  archivedOperationIds: ReadonlySet<string>;
   entries: ActivityTimelineSnapshot["entries"];
   filters: ActivityListFilters;
   onChange: (next: ActivityListFilters) => void;
 }>) {
+  const visibleEntries = useMemo(
+    () =>
+      entries.filter(
+        (entry) =>
+          archivedOperationIds.has(entry.operationId) ===
+          (filters.visibility === "archived"),
+      ),
+    [archivedOperationIds, entries, filters.visibility],
+  );
   const chains = useMemo(
-    () => [...new Set(entries.map((entry) => entry.chainId))].sort(),
-    [entries],
+    () => [...new Set(visibleEntries.map((entry) => entry.chainId))].sort(),
+    [visibleEntries],
   );
   const kinds = useMemo(
-    () => [...new Set(entries.map((entry) => entry.kind))].sort(),
-    [entries],
+    () => [...new Set(visibleEntries.map((entry) => entry.kind))].sort(),
+    [visibleEntries],
   );
+  const statusChoices = useMemo(
+    () => availableActivityStatusChoices(visibleEntries),
+    [visibleEntries],
+  );
+  const archivedCount = useMemo(
+    () =>
+      entries.filter((entry) => archivedOperationIds.has(entry.operationId))
+        .length,
+    [archivedOperationIds, entries],
+  );
+
+  useEffect(() => {
+    const next = normalizeActivityListFilters(
+      filters,
+      entries,
+      archivedOperationIds,
+    );
+    if (next !== filters) onChange(next);
+  }, [archivedOperationIds, entries, filters, onChange]);
+
+  if (entries.length === 0) return null;
+
   return (
     <View style={styles.controls}>
-      <WrenInput
-        autoCapitalize="none"
-        autoCorrect={false}
-        label="Search Activity"
-        maxLength={160}
-        onChangeText={(query) => onChange({ ...filters, query })}
-        placeholder="Address or transaction hash"
-        returnKeyType="search"
-        valueRole="technical"
-        value={filters.query}
-      />
-      <FilterRow
-        label="View"
-        onSelect={(visibility) => onChange({ ...filters, visibility })}
-        options={
-          [
-            ["current", "Current"],
-            ["archived", "Archived"],
-          ] as const
-        }
-        selected={filters.visibility}
-      />
-      <FilterRow
-        label="Status"
-        onSelect={(status) => onChange({ ...filters, status })}
-        options={
-          [
+      {visibleEntries.length > 1 ? (
+        <WrenInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          label="Search Activity"
+          maxLength={160}
+          onChangeText={(query) => onChange({ ...filters, query })}
+          placeholder="Address or transaction hash"
+          returnKeyType="search"
+          valueRole="technical"
+          value={filters.query}
+        />
+      ) : null}
+      {archivedCount > 0 ? (
+        <WrenButton
+          accessibilityHint={
+            filters.visibility === "archived"
+              ? "Shows current Activity records."
+              : "Shows locally archived Activity records."
+          }
+          label={
+            filters.visibility === "archived"
+              ? "Show current Activity"
+              : `Show archived Activity (${archivedCount})`
+          }
+          onPress={() =>
+            onChange({
+              ...filters,
+              visibility:
+                filters.visibility === "archived" ? "current" : "archived",
+            })
+          }
+          style={styles.archiveControl}
+          variant="secondary"
+        />
+      ) : null}
+      {statusChoices.length > 1 ? (
+        <FilterRow
+          label="Status"
+          onSelect={(status) => onChange({ ...filters, status })}
+          options={[
             ["all", "All"],
-            ["in-progress", "In progress"],
-            ["complete", "Complete"],
-            ["needs-attention", "Needs attention"],
-          ] as const
-        }
-        selected={filters.status}
-      />
+            ...statusChoices.map(
+              (status) => [status, statusLabel(status)] as const,
+            ),
+          ]}
+          selected={filters.status}
+        />
+      ) : null}
       {kinds.length > 1 ? (
         <FilterRow
           label="Type"
@@ -400,10 +440,10 @@ function FilterRow<T extends string>({
   selected: T;
 }>) {
   const largeText = useWrenLargeTextLayout();
+  const { width } = useWindowDimensions();
+  const stacked = largeText || width <= 360;
   const choices = (
-    <View
-      style={[styles.filterOptions, largeText && styles.filterOptionsLarge]}
-    >
+    <View style={styles.filterOptions}>
       {options.map(([value, text]) => {
         const active = value === selected;
         return (
@@ -413,7 +453,7 @@ function FilterRow<T extends string>({
             label={text}
             onPress={() => onSelect(value)}
             selected={active}
-            style={[styles.filter]}
+            style={[styles.filter, stacked && styles.filterStacked]}
           />
         );
       })}
@@ -421,22 +461,18 @@ function FilterRow<T extends string>({
   );
   return (
     <WrenSelectionGroup
-      style={[styles.filterLine, largeText && styles.filterLineLarge]}
+      style={[styles.filterLine, stacked && styles.filterLineStacked]}
     >
       <Text style={styles.filterLabel}>{label}</Text>
-      {largeText ? (
-        choices
-      ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.filterScroller}
-        >
-          {choices}
-        </ScrollView>
-      )}
+      {choices}
     </WrenSelectionGroup>
   );
+}
+
+function statusLabel(status: Exclude<ActivityListFilters["status"], "all">) {
+  if (status === "in-progress") return "In progress";
+  if (status === "needs-attention") return "Needs attention";
+  return "Complete";
 }
 
 function kindLabel(kind: ActivityListFilters["kind"]): string {
@@ -445,6 +481,8 @@ function kindLabel(kind: ActivityListFilters["kind"]): string {
   if (kind === "contract-call") return "Calls";
   if (kind === "earn-workflow-step") return "Earn";
   if (kind === "eip7702-revocation") return "Delegation";
+  if (kind === "walletconnect-request") return "Connected apps";
+  if (kind === "incoming-erc20") return "Received tokens";
   return "All";
 }
 
@@ -460,29 +498,30 @@ const styles = StyleSheet.create({
     paddingTop: wrenSpace[4],
   },
   noticeBlock: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
-  controls: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
+  controls: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
+  archiveControl: { alignSelf: "flex-start", minWidth: 188 },
   filterLine: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[2],
+    alignItems: "stretch",
+    gap: wrenSpace[1],
   },
-  filterLineLarge: { alignItems: "flex-start", flexDirection: "column" },
+  filterLineStacked: { alignItems: "stretch" },
   filterLabel: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    minWidth: 52,
+    paddingBottom: wrenSpace[1],
   },
-  filterScroller: { flex: 1 },
   filterOptions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: wrenSpace[2],
-    paddingRight: wrenSpace[2],
-    paddingVertical: wrenSpace[1],
   },
-  filterOptionsLarge: { flexWrap: "wrap", paddingRight: 0 },
   filter: {
+    flexBasis: "47%",
     flexGrow: 1,
+    minHeight: wrenTargets.action,
+    minWidth: 136,
   },
+  filterStacked: { flexBasis: "100%", minWidth: 0 },
   refreshing: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
@@ -509,15 +548,7 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: 0.62 },
   clear: {
-    alignItems: "center",
     alignSelf: "stretch",
-    borderColor: wrenColors.danger,
-    borderRadius: wrenRadii.control,
-    borderWidth: StyleSheet.hairlineWidth,
-    justifyContent: "center",
     marginTop: wrenSpace[6],
-    minHeight: wrenTargets.action,
-    paddingHorizontal: wrenSpace[4],
   },
-  clearText: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

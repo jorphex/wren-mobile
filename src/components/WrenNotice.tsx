@@ -33,7 +33,7 @@ const presentation: Record<
   },
   success: {
     color: wrenColors.success,
-    icon: "verified",
+    icon: "check",
     surface: wrenColors.successSoft,
   },
   uncertain: {

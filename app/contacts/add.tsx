@@ -287,7 +287,6 @@ export default function AddContactScreen() {
             >
               Contact details
             </Text>
-            <Text style={styles.reviewMetadata}>Name · {candidate.label}</Text>
             <Text
               accessibilityLabel={`Address to save: ${candidate.address}`}
               selectable
@@ -295,6 +294,7 @@ export default function AddContactScreen() {
             >
               {candidate.address}
             </Text>
+            <Text style={styles.reviewMetadata}>Name · {candidate.label}</Text>
             {candidate.note ? (
               <Text style={styles.reviewMetadata}>Note · {candidate.note}</Text>
             ) : null}
@@ -303,8 +303,7 @@ export default function AddContactScreen() {
             </Text>
           </View>
           <Text style={styles.warning}>
-            A saved name is a local label. It does not verify identity,
-            recipient, or network.
+            This is only a local label. Check the full address before sending.
           </Text>
           {error ? (
             <Text accessibilityRole="alert" style={styles.error}>

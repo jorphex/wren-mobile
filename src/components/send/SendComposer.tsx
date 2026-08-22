@@ -23,6 +23,7 @@ import type {
   AddressQrChainMatch,
 } from "../../domain/addressQr";
 import {
+  useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
   wrenRadii,
@@ -104,6 +105,7 @@ export const NativeTransferComposer = forwardRef<
   const scannerWasOpen = useRef(false);
   const [amountTouched, setAmountTouched] = useState(false);
   const [recipientTouched, setRecipientTouched] = useState(false);
+  const largeText = useWrenLargeTextLayout();
 
   useEffect(() => {
     if (props.contactPickerOpen) {
@@ -141,47 +143,15 @@ export const NativeTransferComposer = forwardRef<
       <Text style={styles.body}>
         Prepare a transfer. Nothing is signed or sent here.
       </Text>
-      <Field label="Network">
-        <SendNetworkIdentity
-          chainId={props.chain.id}
-          name={props.chain.name}
-          symbol={props.chain.nativeCurrency.symbol}
-          testnet={props.chain.testnet}
-        />
-      </Field>
-      <Field label="From">
-        <SendAddress value={props.signer.address} />
-        <Text style={styles.hint}>
-          {props.signer.type === "seed"
-            ? "Recovery phrase account"
-            : "Private-key account"}
-        </Text>
-      </Field>
       <Field label="Send to">
         {props.contact ? (
           <>
-            <SendAddress value={props.contact.address} />
-            <Text style={styles.unverified}>
-              {props.contact.label} · local label · not verified by Wren
-            </Text>
-            <Text style={styles.unverified}>
-              {contactProvenance(props.contact)}
-            </Text>
-            <WrenButton
-              label={
-                props.recipientCopied
-                  ? "Full address copied"
-                  : "Copy full address"
-              }
-              onPress={props.onCopyRecipient}
-              style={styles.copyRecipientButton}
-              variant="secondary"
+            <ResolvedRecipient
+              address={props.contact.address}
+              copied={props.recipientCopied}
+              detail={`${props.contact.label} · Local label · ${contactProvenance(props.contact)}`}
+              onCopy={props.onCopyRecipient}
             />
-            {props.recipientCopied ? (
-              <Text accessibilityLiveRegion="polite" style={styles.hint}>
-                Full address copied.
-              </Text>
-            ) : null}
             <Pressable
               ref={recipientActionRef}
               accessibilityRole="button"
@@ -209,54 +179,45 @@ export const NativeTransferComposer = forwardRef<
               valueRole="technical"
               value={props.manualAddress}
             />
-            <Text style={styles.unverified}>
-              Enter a full address or an ENS name.
-            </Text>
             {props.manualCanonicalAddress ? (
-              <>
-                <Text style={styles.unverified}>
-                  {props.manualRecipientProvenance === "ens"
-                    ? `ENS ${props.manualAddress.trim()} · resolved on Ethereum Mainnet`
+              <ResolvedRecipient
+                address={props.manualCanonicalAddress}
+                copied={props.recipientCopied}
+                detail={
+                  props.manualRecipientProvenance === "ens"
+                    ? `ENS ${props.manualAddress.trim()} · Resolved on Ethereum Mainnet`
                     : props.manualRecipientProvenance === "scanned"
                       ? props.scannedFormat === "ethereum-uri"
                         ? "Scanned address-only Ethereum URI"
                         : "Scanned bare address"
-                      : "Manual address"}
-                </Text>
-                <SendAddress value={props.manualCanonicalAddress} />
-                <WrenButton
-                  label={
-                    props.recipientCopied
-                      ? "Full address copied"
-                      : "Copy full address"
-                  }
-                  onPress={props.onCopyRecipient}
-                  style={styles.copyRecipientButton}
-                  variant="secondary"
-                />
-                {props.recipientCopied ? (
-                  <Text accessibilityLiveRegion="polite" style={styles.hint}>
-                    Full address copied.
-                  </Text>
-                ) : null}
-              </>
+                      : "Manual address"
+                }
+                onCopy={props.onCopyRecipient}
+              />
             ) : null}
-            <View style={styles.recipientActions}>
+            <View
+              style={[
+                styles.recipientActions,
+                largeText && styles.recipientActionsLargeText,
+              ]}
+            >
               <Pressable
                 ref={recipientActionRef}
+                accessibilityLabel="Choose a saved contact"
                 accessibilityRole="button"
                 onPress={props.onOpenContacts}
                 style={styles.secondaryButton}
               >
-                <Text style={styles.secondaryText}>Choose saved contact</Text>
+                <Text style={styles.secondaryText}>Saved contact</Text>
               </Pressable>
               <Pressable
                 ref={scannerActionRef}
+                accessibilityLabel="Scan a recipient address"
                 accessibilityRole="button"
                 onPress={props.onOpenScanner}
                 style={styles.secondaryButton}
               >
-                <Text style={styles.secondaryText}>Scan address</Text>
+                <Text style={styles.secondaryText}>Scan</Text>
               </Pressable>
             </View>
             {props.recentRecipientSuggestions}
@@ -301,19 +262,26 @@ export const NativeTransferComposer = forwardRef<
           valueRole="technical"
           value={props.amountDecimal}
         />
-        <Text accessibilityLiveRegion="polite" style={styles.hint}>
-          Available:{" "}
-          {props.amountsHidden ? MASKED_BALANCE_VALUE : props.balanceText}
-        </Text>
-        <WrenButton
-          busy={props.usingMax}
-          busyLabel="Calculating Max…"
-          disabled={!props.canUseMax}
-          label="Use Max"
-          onPress={props.onUseMax}
-          style={styles.maxButton}
-          variant="secondary"
-        />
+        <View
+          style={[
+            styles.availableRow,
+            largeText && styles.availableRowLargeText,
+          ]}
+        >
+          <Text accessibilityLiveRegion="polite" style={styles.availableText}>
+            Available:{" "}
+            {props.amountsHidden ? MASKED_BALANCE_VALUE : props.balanceText}
+          </Text>
+          <WrenButton
+            busy={props.usingMax}
+            busyLabel="Calculating Max…"
+            disabled={!props.canUseMax}
+            label="Max"
+            onPress={props.onUseMax}
+            style={styles.maxButton}
+            variant="secondary"
+          />
+        </View>
         <Text
           accessibilityLiveRegion={props.maxQuote ? "polite" : undefined}
           style={styles.hint}
@@ -362,9 +330,64 @@ export const NativeTransferComposer = forwardRef<
           </>
         ) : null}
       </Field>
+      <Field label="Sending with">
+        <View style={styles.authoritySummary}>
+          <SendNetworkIdentity
+            chainId={props.chain.id}
+            name={props.chain.name}
+            symbol={props.chain.nativeCurrency.symbol}
+            testnet={props.chain.testnet}
+          />
+          <Text style={styles.authorityLabel}>From</Text>
+          <Text selectable style={styles.authorityAddress}>
+            {props.signer.address}
+          </Text>
+        </View>
+      </Field>
     </>
   );
 });
+
+function ResolvedRecipient({
+  address,
+  copied,
+  detail,
+  onCopy,
+}: {
+  readonly address: string;
+  readonly copied: boolean;
+  readonly detail: string;
+  readonly onCopy: () => void;
+}) {
+  return (
+    <View style={styles.resolvedRecipient}>
+      <View style={styles.resolvedRecipientCopy}>
+        <Text style={styles.unverified}>{detail}</Text>
+        <Text selectable style={styles.resolvedAddress}>
+          {address}
+        </Text>
+      </View>
+      <Pressable
+        accessibilityLabel={
+          copied ? "Full address copied" : "Copy full address"
+        }
+        accessibilityRole="button"
+        onPress={onCopy}
+        style={({ pressed }) => [
+          styles.copyRecipientButton,
+          pressed && styles.pressed,
+        ]}
+      >
+        <Text style={styles.copyRecipientText}>
+          {copied ? "Copied" : "Copy"}
+        </Text>
+      </Pressable>
+      <Text accessibilityLiveRegion="polite" style={styles.visuallyHidden}>
+        {copied ? "Full address copied." : ""}
+      </Text>
+    </View>
+  );
+}
 
 export function SendContactPicker({
   contacts,
@@ -623,15 +646,57 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
     marginTop: wrenSpace[2],
   },
-  maxButton: { alignSelf: "flex-start", marginTop: wrenSpace[2] },
-  copyRecipientButton: { alignSelf: "flex-start", marginTop: wrenSpace[2] },
+  availableRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[3],
+    justifyContent: "space-between",
+  },
+  availableRowLargeText: { alignItems: "flex-start", flexDirection: "column" },
+  availableText: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textTertiary,
+    flex: 1,
+  },
+  maxButton: { alignSelf: "center", minWidth: 72 },
+  resolvedRecipient: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[3],
+    minHeight: 48,
+  },
+  resolvedRecipientCopy: { flex: 1, minWidth: 0 },
+  resolvedAddress: {
+    ...wrenTextStyles.mono,
+    color: wrenColors.textPrimary,
+    marginTop: wrenSpace[1],
+  },
+  copyRecipientButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    minWidth: 56,
+    paddingHorizontal: wrenSpace[2],
+  },
+  copyRecipientText: {
+    ...wrenTextStyles.small,
+    color: wrenColors.gold,
+    fontFamily: wrenFonts.uiSemibold,
+  },
+  visuallyHidden: {
+    height: 1,
+    opacity: 0,
+    overflow: "hidden",
+    position: "absolute",
+    width: 1,
+  },
   secondaryButton: {
     alignItems: "center",
     borderColor: wrenColors.borderStrong,
     borderRadius: wrenRadii.control,
     borderWidth: 1,
     justifyContent: "center",
-    marginTop: wrenSpace[2],
+    flex: 1,
     minHeight: 48,
     paddingHorizontal: wrenSpace[4],
   },
@@ -640,7 +705,8 @@ const styles = StyleSheet.create({
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiSemibold,
   },
-  recipientActions: { gap: wrenSpace[2] },
+  recipientActions: { flexDirection: "row", gap: wrenSpace[2] },
+  recipientActionsLargeText: { flexDirection: "column" },
   inlineButton: {
     alignSelf: "flex-start",
     justifyContent: "center",
@@ -664,6 +730,16 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     marginTop: 2,
+  },
+  authoritySummary: { gap: wrenSpace[1], paddingVertical: wrenSpace[1] },
+  authorityAddress: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.monoRegular,
+  },
+  authorityLabel: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
   },
   modalBody: {
     ...wrenTextStyles.small,

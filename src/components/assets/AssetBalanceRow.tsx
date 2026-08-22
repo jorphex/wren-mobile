@@ -16,6 +16,9 @@ import {
 import { AssetMark, assetChainColorFor } from "./AssetMark";
 import { MASKED_BALANCE_VALUE, maskBalanceValue } from "./useBalancePrivacyPresentation";
 
+const ASSET_MARK_WIDTH = 32;
+const ASSET_ROW_GAP = wrenSpace[2];
+
 export interface AssetBalanceQuote {
   readonly unitPrice: string;
   readonly changePercent: string;
@@ -81,7 +84,16 @@ export function AssetBalanceRow({
     .filter(Boolean)
     .join(", ");
   const content = (
-    <>
+    <View style={styles.rowContent}>
+      <View accessibilityElementsHidden style={styles.mark}>
+        <AssetMark
+          chainId={chainId}
+          {...(contractAddress ? { contractAddress } : {})}
+          native={native}
+          symbol={symbol}
+        />
+      </View>
+      <View style={styles.contentColumn}>
       <View
         style={[
           styles.primaryRow,
@@ -89,14 +101,6 @@ export function AssetBalanceRow({
           stacked && styles.primaryRowStacked,
         ]}
       >
-        <View accessibilityElementsHidden style={styles.mark}>
-          <AssetMark
-            chainId={chainId}
-            {...(contractAddress ? { contractAddress } : {})}
-            native={native}
-            symbol={symbol}
-          />
-        </View>
         <View style={styles.identity}>
           <Text style={styles.name}>{name}</Text>
           {identityDetail ? (
@@ -125,34 +129,35 @@ export function AssetBalanceRow({
           </View>
         )}
       </View>
-      {quote ? (
-        <View
-          accessibilityElementsHidden
-          style={[styles.quoteRow, stacked && styles.quoteRowStacked]}
-        >
-          <Text style={styles.quoteText}>
-            {quote.unitPrice}{" "}
+        {quote ? (
+          <View
+            accessibilityElementsHidden
+            style={[styles.quoteRow, stacked && styles.quoteRowStacked]}
+          >
+            <Text style={styles.quoteText}>
+              {quote.unitPrice}{" "}
+              <Text
+                style={[
+                  styles.quoteChange,
+                  quote.changeTone === "positive" && styles.quotePositive,
+                  quote.changeTone === "negative" && styles.quoteNegative,
+                ]}
+              >
+                ({masked ? MASKED_BALANCE_VALUE : quote.changePercent})
+              </Text>
+            </Text>
             <Text
               style={[
-                styles.quoteChange,
-                quote.changeTone === "positive" && styles.quotePositive,
-                quote.changeTone === "negative" && styles.quoteNegative,
+                styles.positionValue,
+                stacked && styles.positionValueStacked,
               ]}
             >
-              ({masked ? MASKED_BALANCE_VALUE : quote.changePercent})
+              {maskBalanceValue(quote.positionValue, masked)}
             </Text>
-          </Text>
-          <Text
-            style={[
-              styles.positionValue,
-              stacked && styles.positionValueStacked,
-            ]}
-          >
-            {maskBalanceValue(quote.positionValue, masked)}
-          </Text>
-        </View>
-      ) : null}
-    </>
+          </View>
+        ) : null}
+      </View>
+    </View>
   );
 
   if (!onPress) {
@@ -186,20 +191,36 @@ export function AssetBalanceRow({
 
 const styles = StyleSheet.create({
   row: { minHeight: 60 },
+  rowContent: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: ASSET_ROW_GAP,
+    minHeight: 60,
+    paddingVertical: wrenSpace[1],
+  },
+  contentColumn: { flex: 1, minWidth: 0 },
   primaryRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: wrenSpace[3],
-    minHeight: 60,
-    paddingVertical: wrenSpace[2],
+    gap: ASSET_ROW_GAP,
+    minHeight: 52,
+    paddingVertical: 0,
   },
   primaryRowWithQuote: {
     minHeight: 42,
     paddingBottom: 0,
     paddingTop: wrenSpace[1],
   },
-  primaryRowStacked: { alignItems: "flex-start", flexWrap: "wrap" },
-  mark: { alignItems: "center", justifyContent: "center", width: 32 },
+  primaryRowStacked: {
+    alignItems: "flex-start",
+    flexDirection: "column",
+    gap: wrenSpace[1],
+  },
+  mark: {
+    alignItems: "center",
+    justifyContent: "center",
+    width: ASSET_MARK_WIDTH,
+  },
   identity: { flex: 1, minWidth: 0 },
   name: {
     color: wrenColors.textPrimary,
@@ -227,7 +248,6 @@ const styles = StyleSheet.create({
   },
   amountStacked: {
     alignItems: "flex-start",
-    marginLeft: 44,
     maxWidth: undefined,
     width: "100%",
   },
@@ -257,7 +277,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     minHeight: 18,
     paddingBottom: 2,
-    paddingLeft: 44,
   },
   quoteRowStacked: {
     alignItems: "flex-start",

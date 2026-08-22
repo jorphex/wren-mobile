@@ -9,6 +9,7 @@ import type { Contact } from "../../domain/contact";
 import type { Erc20TransferPreflight } from "../../domain/erc20TransferPreflight";
 import { formatBaseUnits } from "../../domain/balance";
 import {
+  useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
   wrenSpace,
@@ -173,38 +174,12 @@ export const Erc20TransferComposer = forwardRef<
     signer: SecretAccount;
   }>
 >(function Erc20TransferComposer(props, headingRef) {
+  const largeText = useWrenLargeTextLayout();
   return (
     <>
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
         Send token
       </Text>
-      <WrenNotice
-        message="Only the qualification build can open the native token review. Nothing is signed while you fill this form."
-        title="Draft only"
-      />
-      <WrenLedgerSection title="Authority">
-        <WrenFactRow
-          detail={`${props.chain.nativeCurrency.symbol} · ${props.chain.id}${props.chain.testnet ? " · Test network" : ""}`}
-          label="Network"
-          value={props.chain.name}
-        />
-        <WrenFactRow
-          detail={props.definition.symbol}
-          label="Token"
-          value={props.definition.name}
-        />
-        <WrenFactRow
-          detail="Confirm this exact contract in native review"
-          label="Token contract"
-          value={props.definition.contractAddress}
-          valueRole="technical"
-        />
-        <WrenFactRow
-          label="From"
-          value={props.signer.address}
-          valueRole="technical"
-        />
-      </WrenLedgerSection>
       <WrenLedgerSection title="Recipient">
         <View style={styles.formSection}>
           {props.selectedContact ? (
@@ -240,18 +215,16 @@ export const Erc20TransferComposer = forwardRef<
                 />
               ) : null}
               {props.resolvedRecipientAddress ? (
-                <WrenFactRow
-                  detail={
-                    props.recipientSource === "ens"
-                      ? "Resolved on Ethereum Mainnet"
+                <View style={styles.resolvedRecipient}>
+                  <Text style={styles.resolvedLabel}>
+                    {props.recipientSource === "ens"
+                      ? "ENS resolved on Ethereum Mainnet"
                       : props.recipientSource === "scanned"
                         ? "Scanned address"
-                        : "Manual address"
-                  }
-                  label="Resolved address"
-                  value={props.resolvedRecipientAddress}
-                  valueRole="technical"
-                />
+                        : "Manual address"}
+                  </Text>
+                  <SendAddress value={props.resolvedRecipientAddress} />
+                </View>
               ) : null}
               {props.recipientStatus === "error" ? (
                 <WrenNotice
@@ -266,15 +239,22 @@ export const Erc20TransferComposer = forwardRef<
                   tone="danger"
                 />
               ) : null}
-              <View style={styles.recipientActions}>
+              <View
+                style={[
+                  styles.recipientActions,
+                  largeText && styles.recipientActionsLargeText,
+                ]}
+              >
                 <WrenButton
-                  label="Choose saved contact"
+                  label="Saved contact"
                   onPress={props.onChooseContact}
+                  style={styles.recipientAction}
                   variant="secondary"
                 />
                 <WrenButton
-                  label="Scan address"
+                  label="Scan"
                   onPress={props.onScan}
+                  style={styles.recipientAction}
                   variant="secondary"
                 />
               </View>
@@ -306,19 +286,49 @@ export const Erc20TransferComposer = forwardRef<
           ) : null}
         </View>
       </WrenLedgerSection>
+      <WrenLedgerSection title="Sending with">
+        <View style={styles.authoritySummary}>
+          <Text style={styles.authorityPrimary}>
+            {props.definition.symbol} · {props.chain.name}
+          </Text>
+          <Text style={styles.authorityLabel}>From</Text>
+          <Text selectable style={styles.authorityAddress}>
+            {props.signer.address}
+          </Text>
+        </View>
+      </WrenLedgerSection>
     </>
   );
 });
 
 const styles = StyleSheet.create({
   title: wrenTextStyles.title,
-  formSection: { gap: wrenSpace[3], paddingVertical: wrenSpace[3] },
+  formSection: { gap: wrenSpace[3], paddingVertical: wrenSpace[2] },
   value: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiMedium,
   },
   unverified: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  recipientActions: { gap: wrenSpace[2] },
+  recipientActions: { flexDirection: "row", gap: wrenSpace[2] },
+  recipientActionsLargeText: { flexDirection: "column" },
+  recipientAction: { flex: 1 },
+  resolvedRecipient: { gap: wrenSpace[1] },
+  resolvedLabel: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
+  authoritySummary: { gap: wrenSpace[1], paddingVertical: wrenSpace[1] },
+  authorityPrimary: {
+    ...wrenTextStyles.body,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiMedium,
+  },
+  authorityAddress: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.monoRegular,
+  },
+  authorityLabel: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+  },
   hint: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
 });

@@ -1,7 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
-  useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
   wrenRadii,
@@ -12,7 +11,10 @@ import {
 import { WrenIcon } from "../WrenIcon";
 import { WrenNotice } from "../WrenNotice";
 
-/** A fiat-only total: enabled networks can have different native currencies. */
+/**
+ * Legacy standalone all-network presentation. Home now uses the selected Home
+ * network as the native equivalent when a user switches the total's unit.
+ */
 export function HomeAllBalanceSummary({
   balanceError,
   balanceText,
@@ -28,11 +30,10 @@ export function HomeAllBalanceSummary({
   privacyError: string | undefined;
   privacySaving: boolean;
 }>) {
-  const largeText = useWrenLargeTextLayout();
   return (
     <View style={styles.root}>
-      <View style={[styles.heading, largeText && styles.headingLargeText]}>
-        <Text style={styles.label}>Total balance · All networks</Text>
+      <View style={styles.heading}>
+        <Text style={styles.label}>Total balance</Text>
         <Pressable
           accessibilityHint={
             balancesVisible ? "Hide balance amounts" : "Show balance amounts"
@@ -79,21 +80,19 @@ export function HomeAllBalanceSummary({
         >
           {balancesVisible ? balanceText : "••••"}
         </Text>
-        <Text style={styles.unitHint}>USD · Native units vary by network</Text>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { alignItems: "center", gap: wrenSpace[1] },
+  root: { alignItems: "center" },
   heading: {
     alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[1],
     justifyContent: "center",
   },
-  headingLargeText: { flexWrap: "wrap" },
   label: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
@@ -110,11 +109,12 @@ const styles = StyleSheet.create({
   },
   valueAction: {
     alignItems: "center",
+    alignSelf: "stretch",
     borderRadius: wrenRadii.control,
-    minHeight: 64,
-    minWidth: 180,
+    minHeight: 48,
+    minWidth: 0,
     paddingHorizontal: wrenSpace[3],
-    paddingVertical: wrenSpace[1],
+    paddingVertical: 0,
   },
   value: {
     color: wrenColors.textPrimary,
@@ -125,7 +125,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   errorValue: { color: wrenColors.danger, fontSize: 16, letterSpacing: 0 },
-  unitHint: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   pressed: { backgroundColor: wrenColors.hover },
   disabled: { opacity: 0.52 },
 });

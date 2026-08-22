@@ -75,6 +75,12 @@ describe("Assets production boundary", () => {
     assert.match(row, /assetChainColorFor\(chainId\)/u);
     assert.match(row, /textTransform: "uppercase"/u);
     assert.match(row, /styles\.amountSymbol/u);
+    assert.match(row, /styles\.rowContent/u);
+    assert.match(row, /styles\.contentColumn/u);
+    assert.match(
+      row,
+      /<View accessibilityElementsHidden style=\{styles\.mark\}>[\s\S]*?<View style=\{styles\.contentColumn\}>/u,
+    );
     assert.match(row, /width: "100%"/);
     assert.match(row, /accessibilityRole="button"/);
     assert.match(row, /amount: \{[\s\S]*?color: wrenColors\.textPrimary/u);

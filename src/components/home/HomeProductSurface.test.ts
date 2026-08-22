@@ -54,13 +54,14 @@ test("connected-app and local-token decisions use Wren review overlays", () => {
   assert.doesNotMatch(token, /Alert\.alert|\bAlert\b/u);
 });
 
-test("Home account and network choices use the shared verified radio control", () => {
+test("Home account and network choices use the shared neutral radio control", () => {
   const home = source("app/(tabs)/index.tsx");
   const selection = source("src/components/WrenSelection.tsx");
   assert.match(home, /function HomeRadioRow/u);
   assert.match(home, /<WrenSelectionOption/u);
   assert.match(selection, /accessibilityRole="radio"/u);
-  assert.match(selection, /name="verified"/u);
+  assert.match(selection, /name="check"/u);
+  assert.doesNotMatch(selection, /name="verified"/u);
   assert.doesNotMatch(home, />Selected</u);
   assert.match(home, /borderRadius: wrenRadii\.control/u);
   assert.doesNotMatch(home, /borderRadius: wrenRadii\.md/u);
@@ -88,6 +89,38 @@ test("Home authority and asset rows retain readable technical captions", () => {
       ),
     );
   }
+  assert.match(
+    accountHeader,
+    /<Text numberOfLines=\{1\} style=\{styles\.networkName\}/u,
+  );
+  assert.doesNotMatch(accountHeader, /hitSlop=\{4\}/u);
+  assert.match(
+    accountHeader,
+    /iconAction: \{[\s\S]*height: 48,[\s\S]*width: 48/u,
+  );
+  assert.match(assetRow, /rowContent:[\s\S]*flexDirection: "row"/u);
+  assert.match(assetRow, /contentColumn: \{ flex: 1, minWidth: 0 \}/u);
+  assert.doesNotMatch(assetRow, /paddingLeft: ASSET_QUOTE_INDENT/u);
+});
+
+test("Home keeps the total stable and names all-network native units honestly to assistive technology", () => {
+  const home = source("app/(tabs)/index.tsx");
+  const balance = source("src/components/home/HomeBalanceSummary.tsx");
+  assert.match(
+    home,
+    /allNetworkNativeEquivalent=\{homeAssetScope === "all"\}/u,
+  );
+  assert.match(balance, /adjustsFontSizeToFit/u);
+  assert.match(balance, /minimumFontScale=\{0\.6\}/u);
+  assert.match(balance, /numberOfLines=\{1\}/u);
+  assert.match(balance, /not a sum of native units/u);
+  assert.match(home, /`≈ \$\{nativeCurrencySymbol\} /u);
+  assert.doesNotMatch(balance, /nativeEquivalentCue/u);
+  assert.match(home, /allNetworkNativeEquivalentUnavailable/u);
+  assert.match(
+    home,
+    /allPortfolioPresentation\.totalUsdMicros !== 0n[\s\S]*nativePriceEntry\?\.phase !== "priced"/u,
+  );
 });
 
 test("Home pull to refresh settles after the active scope finishes", () => {
@@ -129,11 +162,13 @@ test("Home All networks uses enabled portfolio evidence without changing Home", 
   assert.match(home, /enabledAssetPortfolios\.stale/u);
   assert.match(allAssets, /Showing last known prices\. Refresh failed\./u);
   assert.match(home, /enabledAssetPortfolioPrices\.stale === true/u);
-  assert.match(allBalance, /Native units vary by network/u);
+  assert.doesNotMatch(allBalance, /Native units vary by network/u);
   const selectedAssets = source("src/components/home/HomeAssetSection.tsx");
   assert.match(selectedAssets, /Showing last known data\. Refresh failed\./u);
   assert.match(home, /assetPortfolio\.refreshFailed === true/u);
-  assert.doesNotMatch(allBalance, /onToggleUnit/u);
+  assert.match(home, /const allNativeTotalText/u);
+  assert.match(home, /balanceDisplayUnit === "fiat"/u);
+  assert.doesNotMatch(allBalance, /Native units vary by network/u);
   const accountHeader = source("src/components/home/HomeAccountHeader.tsx");
   assert.match(accountHeader, /Network scope, \$\{networkName\}/u);
   assert.match(accountHeader, /Choose which networks Wallet shows/u);
@@ -167,7 +202,12 @@ test("Receive preserves exact account and requested-network authority", () => {
     /candidate\.enabled && candidate\.id === requestedChain/u,
   );
   assert.match(receive, /Wren did not use a different network/u);
-  assert.match(receive, /!account \|\| !chain \|\| amountState\.error/u);
+  assert.match(receive, /if \(!account \|\| !chain\) return undefined/u);
+  assert.match(
+    receive,
+    /amountState\.error \? undefined : amountState\.amount/u,
+  );
+  assert.doesNotMatch(receive, /title="QR code unavailable"/u);
   assert.match(
     receive,
     /accessibilityLabel=\{`Full address \$\{account\.address\}`\}/u,

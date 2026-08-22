@@ -25,6 +25,7 @@ import {
 import { compactContactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
 import { searchContacts } from "../../src/application/contactSearch";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
@@ -58,6 +59,7 @@ export default function ContactsScreen() {
   const [exportGeneration, setExportGeneration] = useState<number>();
   const [pendingImport, setPendingImport] =
     useState<Readonly<{ generation: number; preview: ContactImportPreview }>>();
+  const listOwnsScroll = !loading && !error && contacts.length > 0;
   const refreshGeneration = useRef(0);
   const archiveFlight = useRef(false);
   const archiveGeneration = useRef(0);
@@ -285,10 +287,20 @@ export default function ContactsScreen() {
   return (
     <>
       <WrenScreen
+        actionShelf={
+          !loading && !error ? (
+            <WrenActionShelf>
+              <WrenButton
+                label="Add contact"
+                onPress={() => void navigateOnce("/contacts/add")}
+              />
+            </WrenActionShelf>
+          ) : undefined
+        }
         backLabel="Control"
         contentStyle={styles.screenContent}
         onBack={leaveContacts}
-        scroll={false}
+        scroll={!listOwnsScroll}
         subtitle="Saved names for wallet addresses."
         title="Contacts"
       >
@@ -310,18 +322,32 @@ export default function ContactsScreen() {
         ) : contacts.length === 0 ? (
           <WrenEmptyState
             action={
-              <View style={styles.archiveActions}>
-                <WrenButton
-                  label="Add contact"
-                  onPress={() => void navigateOnce("/contacts/add")}
-                />
-                <WrenButton
-                  disabled={archiveBusy}
-                  label="Import Wren contacts"
-                  onPress={() => void importContacts()}
-                  ref={importLauncherRef}
-                  variant="secondary"
-                />
+              <View style={styles.emptyActions}>
+                <View
+                  style={[
+                    styles.archiveActions,
+                    largeText && styles.archiveActionsLarge,
+                  ]}
+                >
+                  <WrenButton
+                    accessibilityLabel="Import Wren contacts"
+                    disabled={archiveBusy}
+                    label="Import"
+                    onPress={() => void importContacts()}
+                    ref={importLauncherRef}
+                    style={styles.archiveButton}
+                    variant="secondary"
+                  />
+                  <WrenButton
+                    accessibilityLabel="Export Wren contacts"
+                    disabled={archiveBusy}
+                    label="Export"
+                    onPress={() => void exportContacts()}
+                    ref={exportLauncherRef}
+                    style={styles.archiveButton}
+                    variant="secondary"
+                  />
+                </View>
                 {archiveStatus ? (
                   <WrenNotice message={archiveStatus} title="Contact archive" />
                 ) : null}
@@ -356,6 +382,34 @@ export default function ContactsScreen() {
                   {visibleContacts.length}{" "}
                   {visibleContacts.length === 1 ? "contact" : "contacts"}
                 </Text>
+                <View
+                  style={[
+                    styles.archiveActions,
+                    largeText && styles.archiveActionsLarge,
+                  ]}
+                >
+                  <WrenButton
+                    accessibilityLabel="Import Wren contacts"
+                    disabled={archiveBusy}
+                    label="Import"
+                    onPress={() => void importContacts()}
+                    ref={importLauncherRef}
+                    style={styles.archiveButton}
+                    variant="secondary"
+                  />
+                  <WrenButton
+                    accessibilityLabel="Export Wren contacts"
+                    disabled={archiveBusy}
+                    label="Export"
+                    onPress={() => void exportContacts()}
+                    ref={exportLauncherRef}
+                    style={styles.archiveButton}
+                    variant="secondary"
+                  />
+                </View>
+                {archiveStatus ? (
+                  <WrenNotice message={archiveStatus} title="Contact archive" />
+                ) : null}
               </View>
             }
             ListEmptyComponent={
@@ -367,34 +421,7 @@ export default function ContactsScreen() {
                 title="No matching contacts"
               />
             }
-            ListFooterComponent={
-              <View style={styles.footerActions}>
-                {archiveStatus ? (
-                  <WrenNotice message={archiveStatus} title="Contact archive" />
-                ) : null}
-                <View style={styles.archiveActions}>
-                  <WrenButton
-                    disabled={archiveBusy}
-                    label="Import Wren contacts"
-                    onPress={() => void importContacts()}
-                    ref={importLauncherRef}
-                    variant="secondary"
-                  />
-                  <WrenButton
-                    disabled={archiveBusy}
-                    label="Export contacts"
-                    onPress={() => void exportContacts()}
-                    ref={exportLauncherRef}
-                    variant="secondary"
-                  />
-                </View>
-                <WrenButton
-                  label="Add contact"
-                  onPress={() => void navigateOnce("/contacts/add")}
-                />
-              </View>
-            }
-            renderItem={({ item: contact }) => (
+            renderItem={({ index, item: contact }) => (
               <WrenListRow
                 accessibilityHint="View or edit this saved contact"
                 accessibilityLabel={`${contact.label}, full address ${contact.address}, ${contactProvenance(contact)}, not verified by Wren`}
@@ -405,6 +432,7 @@ export default function ContactsScreen() {
                     size={20}
                   />
                 }
+                divided={index < visibleContacts.length - 1}
                 onPress={() =>
                   navigateOnce({
                     pathname: "/contacts/[id]",
@@ -415,7 +443,11 @@ export default function ContactsScreen() {
                 subtitle={[
                   compactAddress(contact.address),
                   contactProvenance(contact),
-                  ...(largeText && contact.note ? [contact.note] : []),
+                  ...(largeText &&
+                  contact.note &&
+                  Array.from(contact.note).length <= 48
+                    ? [contact.note]
+                    : []),
                 ].join("\n")}
                 title={contact.label}
               />
@@ -471,10 +503,12 @@ export default function ContactsScreen() {
 const styles = StyleSheet.create({
   screenContent: { flex: 1, gap: 0, paddingBottom: 0 },
   content: { gap: 0 },
-  footerActions: { gap: 20 },
   search: { gap: 6 },
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  archiveActions: { gap: 10 },
+  emptyActions: { gap: 10 },
+  archiveActions: { flexDirection: "row", gap: 10 },
+  archiveActionsLarge: { flexDirection: "column" },
+  archiveButton: { flex: 1 },
 });
 
 function contactProvenance(contact: Contact): string {

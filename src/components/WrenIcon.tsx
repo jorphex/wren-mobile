@@ -13,6 +13,7 @@ const iconNames = [
   "chevron-left",
   "chevron-right",
   "chevron-up",
+  "check",
   "contacts",
   "copy",
   "earn",
@@ -96,6 +97,7 @@ const glyphs: Readonly<
   "chevron-left": line(<Path d="m15 6.5-5.5 5.5 5.5 5.5" />),
   "chevron-right": line(<Path d="m9 6.5 5.5 5.5L9 17.5" />),
   "chevron-up": line(<Path d="m6.5 15 5.5-5.5 5.5 5.5" />),
+  check: line(<Path d="m5.5 12.5 4 4L18.5 7" />),
   contacts: line(
     <>
       <Circle cx={9} cy={8} r={2.7} />

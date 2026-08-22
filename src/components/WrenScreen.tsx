@@ -210,13 +210,13 @@ const styles = StyleSheet.create({
   scrollContent: { flexGrow: 1 },
   staticContent: { flex: 1 },
   content: {
-    gap: wrenSpace[6],
-    paddingBottom: wrenSpace[6],
+    gap: wrenSpace[4],
+    paddingBottom: wrenSpace[4],
     paddingHorizontal: wrenSpace[5],
     paddingTop: wrenSpace[2],
   },
   tabContent: {
-    gap: wrenSpace[5],
+    gap: wrenSpace[4],
     paddingTop: wrenSpace[2],
   },
   tabTitleRow: {
@@ -244,7 +244,7 @@ const styles = StyleSheet.create({
   actionShelf: {
     borderTopColor: wrenColors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
-    padding: wrenSpace[5],
+    padding: wrenSpace[4],
   },
   pressed: { opacity: 0.68 },
   disabled: { opacity: 0.42 },

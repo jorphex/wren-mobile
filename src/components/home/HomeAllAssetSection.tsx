@@ -66,7 +66,8 @@ export function HomeAllAssetSection({
           <Text style={styles.actionLabel}>{count} assets</Text>
         </Pressable>
       }
-      title="Assets · All networks"
+      style={styles.section}
+      title="Assets"
     >
       {cached ? (
         <Text accessibilityLiveRegion="polite" style={styles.cached}>
@@ -127,6 +128,7 @@ export function HomeAllAssetSection({
 }
 
 const styles = StyleSheet.create({
+  section: { gap: wrenSpace[1] },
   action: {
     alignItems: "center",
     borderRadius: wrenRadii.control,
