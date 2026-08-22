@@ -53,7 +53,7 @@ test("the safety sheets use shared review primitives and show every bounded auth
   assert.match(presenter, /WrenNotice/u);
   assert.match(presenter, /warningPhaseLabel/u);
   assert.match(presenter, /violationLabel/u);
-  assert.match(presenter, /Bounded request facts/u);
+  assert.match(presenter, /Request details/u);
   assert.match(presenter, /Endpoint verification required/u);
   assert.match(presenter, /AuthorityAddressFacts/u);
   assert.match(presenter, /TokenAmountFacts/u);

@@ -142,7 +142,6 @@ function ActiveWalletConnectQrScanner({
           />
         ) : null}
         <WrenButton
-          disabled={scanState === "pairing"}
           label="Cancel"
           onPress={close}
           style={styles.action}

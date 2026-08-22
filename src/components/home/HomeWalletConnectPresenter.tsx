@@ -12,6 +12,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
+import { WrenActionShelf } from "../WrenActionShelf";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
@@ -147,6 +148,56 @@ export function HomeWalletConnectPresenter({
         return chain ? networkPresentationName(chain.id, chain.name) : chainId;
       })
       .join(", ") || "None";
+  const notGranted = [
+    ...ungrantedChains.map((value) =>
+      value.startsWith("eip155:") ? presentChains([value]) : value,
+    ),
+    ...ungrantedMethods.map((value) => presentWalletConnectMethods([value])),
+  ];
+  const notGrantedText =
+    notGranted.length > 0 ? ` Not granted: ${notGranted.join(", ")}.` : "";
+  const proposalNotice = !proposal
+    ? undefined
+    : proposal.flaggedAsScam
+      ? {
+          message: `WalletConnect flagged this domain as a scam.${notGrantedText}`,
+          title: "Blocked request",
+          tone: "danger" as const,
+        }
+      : proposal.verification === "INVALID"
+        ? {
+            message: `The request does not match the claimed domain.${notGrantedText}`,
+            title: "Domain mismatch",
+            tone: "danger" as const,
+          }
+        : proposalExpired
+          ? {
+              message: `Decline it and scan a new request.${notGrantedText}`,
+              title: "Request expired",
+              tone: "danger" as const,
+            }
+          : !proposal.compatibleWithCurrentCapabilities
+            ? {
+                message: `Wren cannot grant all requested permissions. Decline this request.${notGrantedText}`,
+                title: "Unsupported request",
+                tone: "warning" as const,
+              }
+            : proposal.verification === "UNKNOWN"
+              ? {
+                  message: `Review the full origin before connecting.${notGrantedText}`,
+                  title: "Origin not verified",
+                  tone: "uncertain" as const,
+                }
+              : notGranted.length > 0
+                ? {
+                    message: notGranted.join(", "),
+                    title: "Not granted",
+                    tone: "warning" as const,
+                  }
+                : undefined;
+  const pairingCanBeCancelled =
+    controller.state.pairing.milestone === "pairing" ||
+    controller.state.pairing.milestone === "awaiting-proposal";
 
   return (
     <>
@@ -224,53 +275,11 @@ export function HomeWalletConnectPresenter({
                 value={formatWalletConnectSessionExpiry(proposal.expiresAt)}
               />
             </WrenLedgerSection>
-            {ungrantedChains.length > 0 || ungrantedMethods.length > 0 ? (
+            {proposalNotice ? (
               <WrenNotice
-                message={[
-                  ...ungrantedChains.map((value) =>
-                    value.startsWith("eip155:")
-                      ? presentChains([value])
-                      : value,
-                  ),
-                  ...ungrantedMethods.map((value) =>
-                    presentWalletConnectMethods([value]),
-                  ),
-                ].join(", ")}
-                title="Not granted"
-                tone="warning"
-              />
-            ) : null}
-            {proposal.flaggedAsScam ? (
-              <WrenNotice
-                message="WalletConnect flagged this domain as a scam. Blocked."
-                title="Blocked request"
-                tone="danger"
-              />
-            ) : proposal.verification === "INVALID" ? (
-              <WrenNotice
-                message="The request does not match the claimed domain. Blocked."
-                title="Domain mismatch"
-                tone="danger"
-              />
-            ) : proposal.verification === "UNKNOWN" ? (
-              <WrenNotice
-                message="Review the full origin before connecting."
-                title="Origin not verified"
-                tone="uncertain"
-              />
-            ) : null}
-            {proposalExpired ? (
-              <WrenNotice
-                message="Reject it and scan a new request."
-                title="Request expired"
-                tone="danger"
-              />
-            ) : null}
-            {!proposal.compatibleWithCurrentCapabilities ? (
-              <WrenNotice
-                message="This request includes permissions Wren cannot grant. Review Not granted above, then decline and try again with a compatible request."
-                title="Unsupported request"
-                tone="warning"
+                message={proposalNotice.message}
+                title={proposalNotice.title}
+                tone={proposalNotice.tone}
               />
             ) : null}
             {controller.state.message ? (
@@ -283,7 +292,7 @@ export function HomeWalletConnectPresenter({
       </WrenReviewOverlay>
 
       <WrenSheet
-        dismissDisabled={controller.busy}
+        dismissDisabled={controller.busy && !pairingCanBeCancelled}
         onClose={onClose}
         onShown={onShown}
         title={
@@ -347,6 +356,7 @@ function ConnectedSessions({
   if (controller.state.status === "starting") {
     return (
       <WrenStateView
+        compact
         kind="loading"
         message="Starting WalletConnect…"
         title="Starting…"
@@ -356,6 +366,7 @@ function ConnectedSessions({
   if (controller.state.status === "disabled") {
     return (
       <WrenStateView
+        compact
         kind="empty"
         message="WalletConnect is not configured in this build."
         title="Not configured"
@@ -365,6 +376,7 @@ function ConnectedSessions({
   if (controller.state.status === "error") {
     return (
       <WrenStateView
+        compact
         actionLabel="Try again"
         kind="error"
         message="Could not load connected apps."
@@ -377,6 +389,7 @@ function ConnectedSessions({
     <View style={styles.sessionFlow}>
       {controller.state.sessions === 0 ? (
         <WrenStateView
+          compact
           actionLabel="Connect an app"
           kind="empty"
           message="Scan a WalletConnect QR code or paste its URI."
@@ -401,14 +414,22 @@ function ConnectedSessions({
               session={session}
             />
           ))}
-          <WrenButton
-            ref={disconnectAllLauncher}
-            accessibilityHint="Opens a review before disconnecting every app"
-            disabled={controller.busy}
-            label="Disconnect all"
-            onPress={() => onDisconnectAll(disconnectAllLauncher)}
-            variant="secondary"
-          />
+          <WrenActionShelf>
+            <WrenButton
+              disabled={controller.busy}
+              label="Connect another"
+              onPress={onConnect}
+              variant="secondary"
+            />
+            <WrenButton
+              ref={disconnectAllLauncher}
+              accessibilityHint="Opens a review before disconnecting every app"
+              disabled={controller.busy}
+              label="Disconnect all"
+              onPress={() => onDisconnectAll(disconnectAllLauncher)}
+              variant="secondary"
+            />
+          </WrenActionShelf>
         </>
       )}
       {controller.state.message ? (
@@ -449,6 +470,7 @@ function PairingContent({
   if (controller.state.status === "starting") {
     return (
       <WrenStateView
+        compact
         kind="loading"
         message="Starting WalletConnect…"
         title="Starting…"
@@ -458,6 +480,7 @@ function PairingContent({
   if (controller.state.status === "disabled") {
     return (
       <WrenStateView
+        compact
         kind="empty"
         message="WalletConnect is not configured in this build."
         title="Not configured"
@@ -467,6 +490,7 @@ function PairingContent({
   if (controller.state.status === "error") {
     return (
       <WrenStateView
+        compact
         actionLabel="Try again"
         kind="error"
         message="Could not start WalletConnect."
@@ -478,6 +502,7 @@ function PairingContent({
   if (!activeAccountPresent) {
     return (
       <WrenStateView
+        compact
         kind="empty"
         message="Add an account before connecting."
         title="No account"
@@ -496,7 +521,7 @@ function PairingContent({
           visible
         />
         <WrenButton
-          label="Paste URI instead"
+          label="Paste a link instead"
           onPress={() => onSetPairingMode("paste")}
           variant="secondary"
         />
@@ -511,45 +536,31 @@ function PairingContent({
       <View style={styles.pairingFlow}>
         <WrenNotice
           message={
-            controller.state.message ??
-            "Keep Wren open while the app sends its connection request."
+            controller.state.message ?? "Keep Wren open while the app connects."
           }
           tone={recoverable ? "warning" : "pending"}
           title={recoverable ? "No request arrived" : "Waiting for request"}
         />
-        <View
-          style={[
-            styles.pairingRecoveryActions,
-            largeText && styles.pairingRecoveryActionsLargeText,
-          ]}
-        >
-          {recoverable ? (
-            <>
-              <WrenButton
-                label="Scan again"
-                onPress={() => onSetPairingMode("scanner")}
-                style={styles.pairingRecoveryAction}
-              />
-              <WrenButton
-                label="Paste URI"
-                onPress={() => onSetPairingMode("paste")}
-                style={styles.pairingRecoveryAction}
-                variant="secondary"
-              />
-            </>
-          ) : null}
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          hitSlop={8}
-          onPress={onClose}
-          style={({ pressed }) => [
-            styles.pairingClose,
-            pressed && styles.pairingClosePressed,
-          ]}
-        >
-          <Text style={styles.pairingCloseText}>Close</Text>
-        </Pressable>
+        {recoverable ? (
+          <View
+            style={[
+              styles.pairingRecoveryActions,
+              largeText && styles.pairingRecoveryActionsLargeText,
+            ]}
+          >
+            <WrenButton
+              label="Scan again"
+              onPress={() => onSetPairingMode("scanner")}
+              style={styles.pairingRecoveryAction}
+            />
+            <WrenButton
+              label="Paste URI"
+              onPress={() => onSetPairingMode("paste")}
+              style={styles.pairingRecoveryAction}
+              variant="secondary"
+            />
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -557,7 +568,7 @@ function PairingContent({
     <View style={styles.pairingFlow}>
       <WrenInput
         editable={!controller.busy}
-        label="WalletConnect URI"
+        label="WalletConnect link"
         onChangeText={onSetPairingUri}
         placeholder="wc:…"
         value={pairingUri}
@@ -606,7 +617,19 @@ function SessionPermissionRow({
     url: session.url,
   });
   return (
-    <WrenLedgerSection title={requester.label}>
+    <WrenLedgerSection
+      footer={
+        <WrenButton
+          ref={disconnectLauncher}
+          accessibilityLabel={`Disconnect ${requester.label}`}
+          disabled={disconnectBusy}
+          label="Disconnect"
+          onPress={() => onDisconnect(disconnectLauncher)}
+          variant="secondary"
+        />
+      }
+      title={requester.label}
+    >
       <WrenFactRow
         label="Origin"
         value={requester.url || "Not provided"}
@@ -634,13 +657,6 @@ function SessionPermissionRow({
         />
       )}
       <WrenFactRow label="Expires" value={permissions.expires} />
-      <WrenButton
-        ref={disconnectLauncher}
-        disabled={disconnectBusy}
-        label={`Disconnect ${requester.label}`}
-        onPress={() => onDisconnect(disconnectLauncher)}
-        variant="secondary"
-      />
     </WrenLedgerSection>
   );
 }
@@ -652,15 +668,6 @@ const styles = StyleSheet.create({
   pairingRecoveryActions: { flexDirection: "row", gap: wrenSpace[2] },
   pairingRecoveryActionsLargeText: { flexDirection: "column" },
   pairingRecoveryAction: { flex: 1 },
-  pairingClose: {
-    alignItems: "center",
-    alignSelf: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 72,
-  },
-  pairingClosePressed: { opacity: 0.68 },
-  pairingCloseText: { ...wrenTextStyles.small, color: wrenColors.gold },
   origin: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },

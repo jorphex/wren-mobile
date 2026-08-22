@@ -16,6 +16,9 @@ const presenterSource = readFileSync(
   "src/components/home/HomeWalletConnectPresenter.tsx",
   "utf8",
 );
+const sheetSource = readFileSync("src/components/WrenSheet.tsx", "utf8");
+const homeSource = readFileSync("app/(tabs)/index.tsx", "utf8");
+const hookSource = readFileSync("src/application/useWalletConnect.ts", "utf8");
 
 test("scanner delegates one QR-only back camera to the shared focused foreground shell", () => {
   assert.match(source, /<WrenCameraScanner/u);
@@ -73,5 +76,53 @@ test("scanner has explicit permission, failure, and accessible action states", (
   assert.equal(
     (waitingPresentation.match(/label="Scan again"/gu) ?? []).length,
     1,
+  );
+});
+
+test("a stalled QR pairing can be cancelled without weakening other busy dismissals", () => {
+  assert.match(
+    source,
+    /<WrenButton\s+label="Cancel"\s+onPress=\{close\}\s+style=\{styles\.action\}\s+variant="secondary"/u,
+  );
+  assert.doesNotMatch(source, /disabled=\{scanState === "pairing"\}/u);
+  assert.match(
+    presenterSource,
+    /const pairingCanBeCancelled =\s*controller\.state\.pairing\.milestone === "pairing" \|\|\s*controller\.state\.pairing\.milestone === "awaiting-proposal"/u,
+  );
+  assert.match(
+    presenterSource,
+    /dismissDisabled=\{controller\.busy && !pairingCanBeCancelled\}/u,
+  );
+  assert.match(
+    sheetSource,
+    /onRequestClose=\{\(\) => \{\s*if \(!dismissDisabled\) onClose\(\);/u,
+  );
+  assert.match(
+    sheetSource,
+    /<Pressable[\s\S]*?disabled=\{dismissDisabled\}[\s\S]*?onPress=\{onClose\}/u,
+  );
+  assert.match(
+    homeSource,
+    /if \(activeSheet === "walletconnect"\) cancelWalletConnectPairing\(\);/u,
+  );
+  assert.match(
+    hookSource,
+    /const cancelPairing = useCallback\(\(\) => \{\s*transport\.current\?\.cancelPairing\(\);/u,
+  );
+});
+
+test("a stalled pasted pairing also keeps Close available and cancels its transport wait", () => {
+  const pasteAndWaiting = presenterSource.slice(
+    presenterSource.indexOf('if (pairingMode === "waiting")'),
+    presenterSource.indexOf("function SessionPermissionRow"),
+  );
+  assert.match(pasteAndWaiting, /Keep Wren open while the app connects\./u);
+  assert.match(
+    homeSource,
+    /const pairingModeFromLifecycle =[\s\S]*?milestone === "pairing"[\s\S]*?milestone === "awaiting-proposal"/u,
+  );
+  assert.match(
+    homeSource,
+    /const closeSheet = \(\) => \{[\s\S]*?if \(activeSheet === "walletconnect"\) cancelWalletConnectPairing\(\);/u,
   );
 });

@@ -6,6 +6,7 @@ import { createSecretAccount } from "../../domain/account";
 import {
   getWalletConnectTransport,
   WalletConnectApprovalFailure,
+  WalletConnectPairingCleanupStore,
   WalletConnectTransport,
   type WalletConnectSigningHandler,
   type WalletConnectTransactionHandler,
@@ -23,7 +24,11 @@ import {
 } from "./approvalDenialStore";
 
 const topic = "a".repeat(64);
-const pairingUri = `wc:${"c".repeat(64)}@2?relay-protocol=irn&symKey=${"d".repeat(64)}`;
+function pairingUriFor(pairingTopic: string) {
+  return `wc:${pairingTopic}@2?relay-protocol=irn&symKey=${"d".repeat(64)}`;
+}
+
+const pairingUri = pairingUriFor("c".repeat(64));
 const account = createSecretAccount({
   type: "seed",
   address: "0x000000000000000000000000000000000000dEaD",
@@ -91,11 +96,14 @@ class BlockingWriteStore extends MemoryStore {
 class FakeWalletKitClient {
   readonly responses: { topic: string; response: unknown }[] = [];
   readonly disconnects: string[] = [];
+  readonly pairingDisconnects: string[] = [];
   readonly approvals: unknown[] = [];
+  readonly rejections: unknown[] = [];
   readonly pairs: string[] = [];
   pendingProposals: Record<number, unknown> = {};
   failResponses = 0;
   failDisconnects = false;
+  failPairingDisconnects = false;
   holdDisconnects = false;
   holdApprovals = false;
   holdRejections = false;
@@ -106,8 +114,10 @@ class FakeWalletKitClient {
   holdPairs = false;
   pairFailure: Error | undefined;
   pendingRequests: ReturnType<typeof personalSignEvent>[] = [];
+  private baseSessionActive = true;
   private readonly handlers = new Map<string, Handler[]>();
   private readonly approvedSessions = new Map<string, typeof this.session>();
+  private readonly activePairings = new Set(["c".repeat(64)]);
   private disconnectRelease: (() => void) | undefined;
   private approvalRelease: ((session: typeof this.session) => void) | undefined;
   private rejectionRelease: (() => void) | undefined;
@@ -116,6 +126,21 @@ class FakeWalletKitClient {
   readonly approvalStarted = new Promise<void>((resolve) => {
     this.approvalStartedResolve = resolve;
   });
+  readonly core = {
+    pairing: {
+      disconnect: async ({ topic: pairingTopic }: { topic: string }) => {
+        this.pairingDisconnects.push(pairingTopic);
+        if (this.failPairingDisconnects) {
+          throw new Error("pairing disconnect failed");
+        }
+        this.activePairings.delete(pairingTopic);
+      },
+      getPairings: () =>
+        [...this.activePairings].map((pairingTopic) => ({
+          topic: pairingTopic,
+        })),
+    },
+  };
 
   readonly session = {
     topic,
@@ -151,7 +176,7 @@ class FakeWalletKitClient {
 
   getActiveSessions() {
     return Object.fromEntries([
-      [topic, this.session],
+      ...(this.baseSessionActive ? [[topic, this.session] as const] : []),
       ...this.approvedSessions.entries(),
     ]);
   }
@@ -161,7 +186,8 @@ class FakeWalletKitClient {
   }
 
   getPendingSessionProposals() {
-    return this.pendingProposals;
+    // WalletKit returns a list, not an object keyed by the JSON-RPC id.
+    return Object.values(this.pendingProposals);
   }
 
   async approveSession(input: unknown) {
@@ -193,9 +219,16 @@ class FakeWalletKitClient {
 
   installSession(session: typeof this.session) {
     this.approvedSessions.set(session.topic, session);
+    this.activePairings.add(session.pairingTopic);
   }
 
-  async rejectSession() {
+  removeSession(sessionTopic: string) {
+    if (sessionTopic === topic) this.baseSessionActive = false;
+    this.approvedSessions.delete(sessionTopic);
+  }
+
+  async rejectSession(input: unknown) {
+    this.rejections.push(input);
     if (this.holdRejections) {
       await new Promise<void>((resolve) => {
         this.rejectionRelease = resolve;
@@ -232,13 +265,14 @@ class FakeWalletKitClient {
 
   async disconnectSession(input: { topic: string }) {
     this.disconnects.push(input.topic);
-    this.approvedSessions.delete(input.topic);
     if (this.failDisconnects) throw new Error("disconnect failed");
     if (this.holdDisconnects) {
       await new Promise<void>((resolve) => {
         this.disconnectRelease = resolve;
       });
     }
+    if (input.topic === topic) this.baseSessionActive = false;
+    this.approvedSessions.delete(input.topic);
   }
 
   releaseDisconnects() {
@@ -256,14 +290,18 @@ function createTransport(
   approvalTimeoutMs?: number,
   approvalDenialStore = new WalletConnectApprovalDenialStore(new MemoryStore()),
   approvalDenials: readonly WalletConnectApprovalDenial[] = [],
+  pairingCleanupStore = new WalletConnectPairingCleanupStore(new MemoryStore()),
+  pairingCleanupTopics: readonly string[] = [],
 ) {
   const Constructor = WalletConnectTransport as unknown as new (
     client: FakeWalletKitClient,
     journal: WalletConnectRequestJournal,
     revocations: WalletConnectRevocationStore,
     approvalDenialStore: WalletConnectApprovalDenialStore,
+    pairingCleanupStore: WalletConnectPairingCleanupStore,
     revokedTopics: readonly string[],
     approvalDenials: readonly WalletConnectApprovalDenial[],
+    pairingCleanupTopics: readonly string[],
     qualificationBuild: boolean,
     proposalTimeoutMs?: number,
     approvalTimeoutMs?: number,
@@ -273,8 +311,10 @@ function createTransport(
     journal,
     revocations,
     approvalDenialStore,
+    pairingCleanupStore,
     revokedTopics,
     approvalDenials,
+    pairingCleanupTopics,
     qualificationBuild,
     proposalTimeoutMs,
     approvalTimeoutMs,
@@ -388,6 +428,9 @@ function proposalEvent(id = 81) {
   return {
     id,
     params: {
+      // WalletKit's proposal store includes the JSON-RPC id in the stored
+      // params object returned by getPendingSessionProposals().
+      id,
       pairingTopic: "c".repeat(64),
       expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
       proposer: {
@@ -710,10 +753,24 @@ describe("WalletConnect transport initialization and pairing lifecycle", () => {
       false,
       1,
     );
+    const lateProposalIds: number[] = [];
+    timeoutTransport.subscribe((event) => {
+      if (event.type === "proposal") lateProposalIds.push(event.proposal.id);
+    });
     await assert.rejects(
       timeoutTransport.pair(pairingUri),
       /pairing timed out/u,
     );
+    await waitFor(() => timeoutClient.pairingDisconnects.length === 1);
+    assert.deepEqual(timeoutClient.pairingDisconnects, ["c".repeat(64)]);
+    timeoutClient.emit("session_proposal", proposalEvent(83));
+    await waitFor(() => timeoutClient.rejections.length === 1);
+    assert.deepEqual(timeoutClient.rejections, [
+      { id: 83, reason: { code: 5000, message: "User rejected." } },
+    ]);
+    assert.deepEqual(lateProposalIds, []);
+    timeoutClient.releasePair();
+    await waitFor(() => timeoutClient.pairingDisconnects.length === 2);
 
     const cancelClient = new FakeWalletKitClient();
     cancelClient.holdPairs = true;
@@ -722,6 +779,70 @@ describe("WalletConnect transport initialization and pairing lifecycle", () => {
     await waitFor(() => cancelClient.pairs.length === 1);
     cancelTransport.cancelPairing();
     await assert.rejects(cancelled, /pairing cancelled/u);
+    await waitFor(() => cancelClient.pairingDisconnects.length === 1);
+    cancelClient.emit("session_proposal", proposalEvent(84));
+    await waitFor(() => cancelClient.rejections.length === 1);
+    cancelClient.releasePair();
+    await waitFor(() => cancelClient.pairingDisconnects.length === 2);
+  });
+
+  test("bounds cancelled pair cleanup and blocks same-topic reuse until it settles", async () => {
+    const client = new FakeWalletKitClient();
+    client.holdPairs = true;
+    const transport = createTransport(client);
+    const first = transport.pair(pairingUri);
+    await waitFor(() => client.pairs.length === 1);
+    transport.cancelPairing();
+    await assert.rejects(first, /pairing cancelled/u);
+    await assert.rejects(
+      transport.pair(pairingUri),
+      /pairing cleanup is still pending/u,
+    );
+    assert.equal(client.pairs.length, 1);
+
+    for (let index = 0; index < 15; index += 1) {
+      const pairingTopic = index.toString(16).padStart(2, "0").repeat(32);
+      const pairing = transport.pair(pairingUriFor(pairingTopic));
+      await waitFor(() => client.pairs.length === index + 2);
+      transport.cancelPairing();
+      await assert.rejects(pairing, /pairing cancelled/u);
+    }
+    await assert.rejects(
+      transport.pair(pairingUriFor("ff".repeat(32))),
+      /Too many WalletConnect pairing cleanups are pending/u,
+    );
+    assert.equal(client.pairs.length, 16);
+  });
+
+  test("keeps a cancelled pairing inadmissible when Core cleanup is offline", async () => {
+    const client = new FakeWalletKitClient();
+    client.holdPairs = true;
+    client.failPairingDisconnects = true;
+    const transport = createTransport(client);
+    const pairing = transport.pair(pairingUri);
+    await waitFor(() => client.pairs.length === 1);
+
+    transport.cancelPairing();
+    await assert.rejects(pairing, /pairing cancelled/u);
+    await waitFor(() => client.pairingDisconnects.length === 1);
+    client.emit("session_proposal", proposalEvent(88));
+    await waitFor(() => client.rejections.length === 1);
+  });
+
+  test("restores a pending proposal without deleting its no-session pairing", () => {
+    const client = new FakeWalletKitClient();
+    void client.disconnectSession({ topic });
+    client.pendingProposals = { 86: proposalEvent(86).params };
+    const proposals: number[] = [];
+    const transport = createTransport(client);
+    transport.subscribe((event) => {
+      if (event.type === "proposal") proposals.push(event.proposal.id);
+    });
+
+    transport.setAccount(account, signingHandler());
+
+    assert.deepEqual(client.pairingDisconnects, []);
+    assert.deepEqual(proposals, [86]);
   });
 
   test("projects relay failures into fixed safe categories", async () => {
@@ -771,6 +892,7 @@ describe("WalletConnect transport initialization and pairing lifecycle", () => {
     transport.cancelPairing();
     await assert.rejects(cancelledPair, /pairing cancelled/u);
     client.releasePair();
+    await waitFor(() => client.pairingDisconnects.length === 1);
     assert.deepEqual(
       states.map((state) => state.milestone),
       ["pairing", "idle"],
@@ -893,6 +1015,8 @@ describe("WalletConnect transport settlement", () => {
     await transport.disconnectSession(topic);
 
     assert.deepEqual(client.disconnects, [topic]);
+    await waitFor(() => client.pairingDisconnects.length === 1);
+    assert.deepEqual(client.pairingDisconnects, ["c".repeat(64)]);
     assert.equal(transport.sessionCount(), 0);
     assert.deepEqual(transport.sessionViews(), []);
     assert.ok(
@@ -904,7 +1028,103 @@ describe("WalletConnect transport settlement", () => {
           event.type === "sessions-changed",
       ),
     );
+    client.emit("session_proposal", proposalEvent(85));
+    await waitFor(() => client.rejections.length === 1);
+    assert.equal(
+      events.some(
+        (event) =>
+          typeof event === "object" &&
+          event !== null &&
+          "type" in event &&
+          event.type === "proposal",
+      ),
+      false,
+    );
     await assert.rejects(transport.disconnectSession("not-a-topic"));
+  });
+
+  test("deduplicates pairing teardown when disconnecting all sessions", async () => {
+    const client = new FakeWalletKitClient();
+    const secondTopic = "e".repeat(64);
+    client.installSession({ ...client.session, topic: secondTopic });
+    const transport = createTransport(client);
+
+    await transport.disconnectAllSessions();
+
+    assert.deepEqual(client.disconnects, [topic, secondTopic]);
+    await waitFor(() => client.pairingDisconnects.length === 1);
+    assert.deepEqual(client.pairingDisconnects, ["c".repeat(64)]);
+  });
+
+  test("reports pairing teardown failure and retries it after restart", async () => {
+    const storage = new MemoryStore();
+    const revocations = new WalletConnectRevocationStore(storage);
+    const pairingCleanup = new WalletConnectPairingCleanupStore(storage);
+    const client = new FakeWalletKitClient();
+    client.failPairingDisconnects = true;
+    const first = createTransport(
+      client,
+      new WalletConnectRequestJournal({ storage }),
+      revocations,
+      [],
+      false,
+      undefined,
+      undefined,
+      new WalletConnectApprovalDenialStore(new MemoryStore()),
+      [],
+      pairingCleanup,
+    );
+
+    await assert.rejects(
+      first.disconnectSession(topic),
+      /session could not disconnect/u,
+    );
+    assert.deepEqual(client.pairingDisconnects, ["c".repeat(64)]);
+    assert.deepEqual(await revocations.list(), [topic]);
+    client.emit("session_proposal", proposalEvent(87));
+    await waitFor(() => client.rejections.length === 1);
+
+    const restarted = createTransport(
+      client,
+      new WalletConnectRequestJournal({ storage }),
+      revocations,
+      (await revocations.list()) ?? [],
+      false,
+      undefined,
+      undefined,
+      new WalletConnectApprovalDenialStore(new MemoryStore()),
+      [],
+      pairingCleanup,
+      (await pairingCleanup.list()) ?? [],
+    );
+    await assert.rejects(
+      restarted.disconnectSession(topic),
+      /session is no longer available/u,
+    );
+    await waitFor(() => client.pairingDisconnects.length === 2);
+    client.emit("session_proposal", proposalEvent(89));
+    await waitFor(() => client.rejections.length >= 3);
+
+    client.failPairingDisconnects = false;
+    restarted.setAccount(account, signingHandler());
+    await waitFor(() => client.pairingDisconnects.length === 3);
+    assert.deepEqual(client.pairingDisconnects, [
+      "c".repeat(64),
+      "c".repeat(64),
+      "c".repeat(64),
+    ]);
+  });
+
+  test("tears down the exact unshared pairing after a peer session delete", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+
+    client.removeSession(topic);
+    client.emit("session_delete", { topic });
+
+    await waitFor(() => client.pairingDisconnects.length === 1);
+    assert.deepEqual(client.pairingDisconnects, ["c".repeat(64)]);
+    assert.equal(transport.sessionCount(), 0);
   });
 
   test("fails closed on ambiguous session accounts", () => {
@@ -2391,7 +2611,7 @@ describe("WalletConnect transport settlement", () => {
     const second = await transport.withdrawAllSessionsForCurrentAccount();
 
     assert.deepEqual(first.topics, [topic]);
-    assert.deepEqual(second.topics, [topic]);
+    assert.deepEqual(second.topics, []);
     assert.equal(second.localAuthorityDenied, true);
     assert.deepEqual(client.disconnects, [topic]);
   });

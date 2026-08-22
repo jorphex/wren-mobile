@@ -65,6 +65,7 @@ import {
   WalletConnectRequestJournal,
   type JsonRpcResponse,
   type WalletConnectRequestIdentity,
+  type AsyncStringKeyValueStore,
 } from "./requestJournal";
 import { WalletConnectRevocationStore } from "./revocationStore";
 import {
@@ -101,6 +102,10 @@ const MAX_SESSION_ACCOUNTS = 64;
 const MAX_SESSION_ACCOUNT_LENGTH = 160;
 const EVM_ADDRESS_PARAM = /^0x[0-9a-fA-F]{40}$/;
 const MAX_DEFERRED_REQUESTS = 256;
+/** Bound locally retained pairing-cancellation evidence. */
+const MAX_PENDING_PAIRING_CLEANUPS = 16;
+/** Core deletion is authoritative; this only covers in-flight event delivery. */
+const PAIRING_CANCELLATION_FENCE_MS = 60_000;
 const SETTLEMENT_RETRY_DELAY_MS = 2_000;
 const MAX_SAFE_JOURNAL_BYTES = 64 * 1_024;
 /** A denial write must not leave a timed-out approval waiting indefinitely. */
@@ -111,6 +116,98 @@ const APPROVAL_DENIAL_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 export const WALLETCONNECT_PROPOSAL_TIMEOUT_MS = 45_000;
 /** Approval must settle or return control; a late session is revoked locally. */
 export const WALLETCONNECT_APPROVAL_TIMEOUT_MS = 30_000;
+
+const PAIRING_CLEANUP_STORAGE_KEY =
+  "wren.walletconnect.pairing-cleanup-topics.v1";
+
+export class WalletConnectPairingCleanupStore {
+  private topics: string[] | undefined;
+  private unavailable = false;
+  private transition: Promise<void> = Promise.resolve();
+
+  constructor(private readonly storage: AsyncStringKeyValueStore) {}
+
+  private run<T>(operation: () => Promise<T>) {
+    const next = this.transition.then(operation, operation);
+    this.transition = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private async load() {
+    if (this.unavailable) return undefined;
+    try {
+      const value = await this.storage.getItem(PAIRING_CLEANUP_STORAGE_KEY);
+      const parsed: unknown = value === null ? [] : JSON.parse(value);
+      if (
+        !Array.isArray(parsed) ||
+        parsed.length > MAX_PENDING_PAIRING_CLEANUPS ||
+        parsed.some(
+          (topic) => typeof topic !== "string" || !TOPIC.test(topic),
+        ) ||
+        new Set(parsed).size !== parsed.length
+      ) {
+        this.unavailable = true;
+        return undefined;
+      }
+      this.topics = [...parsed].sort();
+      return this.topics;
+    } catch {
+      this.unavailable = true;
+      return undefined;
+    }
+  }
+
+  private async replace(topics: readonly string[]) {
+    try {
+      await this.storage.setItem(
+        PAIRING_CLEANUP_STORAGE_KEY,
+        JSON.stringify([...topics].sort()),
+      );
+      this.topics = [...topics].sort();
+      return true;
+    } catch {
+      this.unavailable = true;
+      return false;
+    }
+  }
+
+  list() {
+    return this.run(async () => {
+      const topics = this.topics ?? (await this.load());
+      return topics ? Object.freeze([...topics]) : undefined;
+    });
+  }
+
+  record(topic: string) {
+    if (!TOPIC.test(topic)) return Promise.resolve(false);
+    return this.run(async () => {
+      const topics = this.topics ?? (await this.load());
+      if (
+        !topics ||
+        (topics.length >= MAX_PENDING_PAIRING_CLEANUPS &&
+          !topics.includes(topic))
+      ) {
+        return false;
+      }
+      return topics.includes(topic) ? true : this.replace([...topics, topic]);
+    });
+  }
+
+  retire(topic: string) {
+    if (!TOPIC.test(topic)) return Promise.resolve(false);
+    return this.run(async () => {
+      const topics = this.topics ?? (await this.load());
+      if (!topics) return false;
+      return (
+        !topics.includes(topic) ||
+        this.replace(topics.filter((candidate) => candidate !== topic))
+      );
+    });
+  }
+}
 
 export type WalletConnectApprovalFailureCategory =
   | "request-expired"
@@ -777,6 +874,8 @@ export class WalletConnectTransport {
   /** A failed durable denial write permanently pauses this transport instance. */
   private approvalDenialStorageUnavailable = false;
   private readonly activeRequests = new Set<string>();
+  /** Retains validated pairing evidence across SDK session_delete ordering. */
+  private readonly sessionPairingTopics = new Map<string, string>();
   private account: Account | undefined;
   private accountConfigured = false;
   /** A transient provider refresh pauses admission without deleting sessions. */
@@ -835,6 +934,8 @@ export class WalletConnectTransport {
   private settlementRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private settlementRetryRunning = false;
   private readonly remoteDisconnects = new Map<string, Promise<void>>();
+  /** Prevent concurrent session teardown paths from deleting one pairing twice. */
+  private readonly remotePairingDisconnects = new Map<string, Promise<void>>();
   private readonly attemptedRemoteDisconnects = new Set<string>();
   private readonly failedRemoteDisconnects = new Set<string>();
   private withdrawalTransition: Promise<void> = Promise.resolve();
@@ -850,6 +951,26 @@ export class WalletConnectTransport {
     | undefined;
   /** Retained only while matching this exact pending relay proposal. */
   private activePairingTopic: string | undefined;
+  /**
+   * Topics cancelled locally stay fenced until an intentional new pairing
+   * attempt reuses that exact URI. A Core disconnect is best-effort, so this
+   * local fence is what prevents a relay race from reaching the UI.
+   */
+  private readonly cancelledPairingTopics = new Map<string, number>();
+  /** Durable cleanup obligations survive Core session removal and restart. */
+  private readonly pairingCleanupTopics = new Set<string>();
+  private pairingCleanupStorageUnavailable = false;
+  /** Saturation rejects all proposals until expired fences free capacity. */
+  private pairingAdmissionFenced = false;
+  /**
+   * A WalletKit pair() can resolve after its lifecycle has been cancelled.
+   * Retain the exact validated topic by generation so that completion gets a
+   * second Core cleanup attempt even when a later generation has started.
+   */
+  private readonly cancelledPendingPairings = new Map<number, string>();
+  private activePairingOperation:
+    | { readonly generation: number; readonly topic: string; settled: boolean }
+    | undefined;
   private activeSigning:
     | {
         readonly identity: string;
@@ -867,8 +988,10 @@ export class WalletConnectTransport {
     private readonly requestJournal: WalletConnectRequestJournal,
     private readonly revocationStore: WalletConnectRevocationStore,
     private readonly approvalDenialStore: WalletConnectApprovalDenialStore,
+    private readonly pairingCleanupStore: WalletConnectPairingCleanupStore,
     revokedTopics: readonly string[],
     approvalDenials: readonly WalletConnectApprovalDenial[],
+    pairingCleanupTopics: readonly string[],
     private readonly qualificationBuild = false,
     private readonly proposalTimeoutMs = WALLETCONNECT_PROPOSAL_TIMEOUT_MS,
     private readonly approvalTimeoutMs = WALLETCONNECT_APPROVAL_TIMEOUT_MS,
@@ -877,16 +1000,11 @@ export class WalletConnectTransport {
     for (const denial of approvalDenials) {
       this.approvalDenials.set(this.approvalDenialKey(denial), denial);
     }
-    client.on("session_proposal", (event) => {
-      this.proposals.set(event.id, event);
-      const grantable = this.currentProposalGrant(event.params);
-      this.proposalGrants.set(event.id, grantable);
-      this.emit({
-        type: "proposal",
-        proposal: inspectProposal(event, grantable),
-      });
-      this.completePairingWithProposal(event.params.pairingTopic);
-    });
+    pairingCleanupTopics.forEach((topic) =>
+      this.pairingCleanupTopics.add(topic),
+    );
+    this.rememberSessionPairings(this.client.getActiveSessions());
+    client.on("session_proposal", (event) => this.receiveProposal(event));
     client.on("proposal_expire", ({ id }) => {
       this.proposals.delete(id);
       this.proposalGrants.delete(id);
@@ -894,6 +1012,10 @@ export class WalletConnectTransport {
     });
     client.on("session_delete", ({ topic }) => {
       if (!TOPIC.test(topic)) return;
+      const pairingTopic =
+        this.sessionPairingTopics.get(topic) ??
+        this.client.getActiveSessions()[topic]?.pairingTopic;
+      this.sessionPairingTopics.delete(topic);
       this.fenceTopics([topic]);
       void this.serializeWithdrawal(() =>
         this.prepareTopicRevocations([topic]),
@@ -905,6 +1027,13 @@ export class WalletConnectTransport {
           this.emitSessionCount();
         });
       }
+      if (
+        typeof pairingTopic === "string" &&
+        TOPIC.test(pairingTopic) &&
+        !this.pairingHasLiveReference(pairingTopic, topic)
+      ) {
+        void this.teardownUnusedSessionPairings([pairingTopic]);
+      }
       this.emitSessionCount();
     });
     client.on("session_request", (event) => {
@@ -915,6 +1044,7 @@ export class WalletConnectTransport {
       this.cancelActiveSigning(undefined, id);
     });
     this.observeTimedOutApprovalSessions();
+    this.retryPairingCleanups();
   }
 
   static async create(projectId: string, qualificationBuild = false) {
@@ -949,6 +1079,9 @@ export class WalletConnectTransport {
     const approvalDenialStore = new WalletConnectApprovalDenialStore(
       AsyncStorage,
     );
+    const pairingCleanupStore = new WalletConnectPairingCleanupStore(
+      AsyncStorage,
+    );
     let revokedTopics = await revocationStore.list();
     if (!revokedTopics) {
       throw new Error("WalletConnect revocation state is unavailable");
@@ -969,13 +1102,19 @@ export class WalletConnectTransport {
     if (!approvalDenials) {
       throw new Error("WalletConnect approval-denial state is unavailable");
     }
+    const pairingCleanupTopics = await pairingCleanupStore.list();
+    if (!pairingCleanupTopics) {
+      throw new Error("WalletConnect pairing cleanup state is unavailable");
+    }
     return new WalletConnectTransport(
       client,
       requestJournal,
       revocationStore,
       approvalDenialStore,
+      pairingCleanupStore,
       revokedTopics,
       approvalDenials,
+      pairingCleanupTopics,
       qualificationBuild,
     );
   }
@@ -1131,14 +1270,9 @@ export class WalletConnectTransport {
             verified: { origin: "", validation: "UNKNOWN", verifyUrl: "" },
           },
         } as WalletKitTypes.SessionProposal);
-      const grantable = this.currentProposalGrant(event.params);
-      this.proposals.set(event.id, event);
-      this.proposalGrants.set(event.id, grantable);
-      this.emit({
-        type: "proposal",
-        proposal: inspectProposal(event, grantable),
-      });
+      this.receiveProposal(event);
     }
+    this.retryPairingCleanups();
   }
 
   subscribe(listener: TransportListener) {
@@ -1152,9 +1286,48 @@ export class WalletConnectTransport {
 
   async pair(candidate: string) {
     const { uri, pairingTopic } = validatePairingUri(candidate);
+    this.pruneCancelledPairingTopics();
+    if (this.pairingAdmissionFenced || this.pairingCleanupStorageUnavailable) {
+      throw new Error("WalletConnect pairing cleanup capacity is exhausted");
+    }
+    if (this.hasCancelledPendingPairing(pairingTopic)) {
+      throw new Error("WalletConnect pairing cleanup is still pending");
+    }
+    if (
+      !this.cancelledPairingTopics.has(pairingTopic) &&
+      this.cancelledPairingTopics.size >= MAX_PENDING_PAIRING_CLEANUPS
+    ) {
+      throw new Error("Too many WalletConnect pairing cleanups are pending");
+    }
+    if (this.cancelledPendingPairings.size >= MAX_PENDING_PAIRING_CLEANUPS) {
+      throw new Error("Too many WalletConnect pairing cleanups are pending");
+    }
     const { generation, completion } = this.beginPairing(pairingTopic);
+    const operation = { generation, topic: pairingTopic, settled: false };
+    this.activePairingOperation = operation;
+    const pairing = this.client.pair({ uri });
+    void pairing.then(
+      () => {
+        operation.settled = true;
+        if (this.activePairingOperation === operation) {
+          this.activePairingOperation = undefined;
+        }
+        if (this.cancelledPendingPairings.get(generation) !== pairingTopic) {
+          return;
+        }
+        this.cancelledPendingPairings.delete(generation);
+        void this.schedulePairingCleanup(pairingTopic).catch(() => undefined);
+      },
+      () => {
+        operation.settled = true;
+        if (this.activePairingOperation === operation) {
+          this.activePairingOperation = undefined;
+        }
+        this.cancelledPendingPairings.delete(generation);
+      },
+    );
     const result = await Promise.race([
-      this.client.pair({ uri }).then(
+      pairing.then(
         () => ({ kind: "paired" as const }),
         (error: unknown) => ({ kind: "failed" as const, error }),
       ),
@@ -1189,17 +1362,23 @@ export class WalletConnectTransport {
   cancelPairing(): void {
     const generation = this.activePairingGeneration;
     if (generation === undefined) return;
+    const pairingTopic = this.activePairingTopic;
     this.clearPairingTimeout();
     this.activePairingGeneration = undefined;
     this.activePairingTopic = undefined;
     const completion = this.activePairingCompletion;
     this.activePairingCompletion = undefined;
+    this.cancelPairingTopic(generation, pairingTopic);
     this.emitPairing(generation, "idle");
     completion?.resolve("idle");
   }
 
   private beginPairing(pairingTopic: string) {
     this.cancelPairing();
+    // A deliberate new scan of the same pairing URI supersedes its previous
+    // local fence. The older operation, if still pending, retains its own
+    // generation-scoped cleanup obligation above.
+    this.cancelledPairingTopics.delete(pairingTopic);
     const generation = ++this.pairingGeneration;
     let resolveCompletion:
       ((milestone: WalletConnectPairingMilestone) => void) | undefined;
@@ -1238,13 +1417,96 @@ export class WalletConnectTransport {
     failure?: WalletConnectPairingFailureCategory,
   ) {
     if (this.activePairingGeneration !== generation) return;
+    const pairingTopic = this.activePairingTopic;
     this.clearPairingTimeout();
     this.activePairingGeneration = undefined;
     this.activePairingTopic = undefined;
     const completion = this.activePairingCompletion;
     this.activePairingCompletion = undefined;
+    if (milestone === "proposal-timeout") {
+      this.cancelPairingTopic(generation, pairingTopic);
+    }
     this.emitPairing(generation, milestone, failure);
     completion?.resolve(milestone);
+  }
+
+  private receiveProposal(event: WalletKitTypes.SessionProposal) {
+    const pairingTopic = event.params.pairingTopic;
+    if (
+      this.pairingAdmissionFenced ||
+      this.pairingCleanupStorageUnavailable ||
+      this.pairingCleanupTopics.has(pairingTopic) ||
+      (typeof pairingTopic === "string" &&
+        this.isCancelledPairingTopic(pairingTopic))
+    ) {
+      // Do not retain or display a proposal from a pairing the user has
+      // already cancelled. Reject asynchronously because event delivery is
+      // synchronous and recovery must never wait on a relay round-trip.
+      void this.client
+        .rejectSession({ id: event.id, reason: getSdkError("USER_REJECTED") })
+        .catch(() => undefined);
+      return;
+    }
+    this.proposals.set(event.id, event);
+    const grantable = this.currentProposalGrant(event.params);
+    this.proposalGrants.set(event.id, grantable);
+    this.emit({
+      type: "proposal",
+      proposal: inspectProposal(event, grantable),
+    });
+    this.completePairingWithProposal(pairingTopic);
+  }
+
+  private cancelPairingTopic(generation: number, pairingTopic: unknown) {
+    if (typeof pairingTopic !== "string" || !TOPIC.test(pairingTopic)) return;
+    this.fenceCancelledPairingTopic(pairingTopic);
+    if (
+      this.activePairingOperation?.generation === generation &&
+      !this.activePairingOperation.settled
+    ) {
+      this.cancelledPendingPairings.set(generation, pairingTopic);
+    }
+    void this.schedulePairingCleanup(pairingTopic).catch(() => undefined);
+  }
+
+  private hasCancelledPendingPairing(pairingTopic: string) {
+    return [...this.cancelledPendingPairings.values()].some(
+      (topic) => topic === pairingTopic,
+    );
+  }
+
+  private isCancelledPairingTopic(pairingTopic: string) {
+    this.pruneCancelledPairingTopics();
+    return (
+      this.cancelledPairingTopics.has(pairingTopic) ||
+      this.hasCancelledPendingPairing(pairingTopic)
+    );
+  }
+
+  private pruneCancelledPairingTopics() {
+    const now = Date.now();
+    for (const [topic, expiresAt] of this.cancelledPairingTopics) {
+      if (expiresAt <= now) this.cancelledPairingTopics.delete(topic);
+    }
+    if (this.cancelledPairingTopics.size < MAX_PENDING_PAIRING_CLEANUPS) {
+      this.pairingAdmissionFenced = false;
+    }
+  }
+
+  private fenceCancelledPairingTopic(pairingTopic: string) {
+    this.pruneCancelledPairingTopics();
+    if (
+      !this.cancelledPairingTopics.has(pairingTopic) &&
+      this.cancelledPairingTopics.size >= MAX_PENDING_PAIRING_CLEANUPS
+    ) {
+      this.pairingAdmissionFenced = true;
+      return false;
+    }
+    this.cancelledPairingTopics.set(
+      pairingTopic,
+      Date.now() + PAIRING_CANCELLATION_FENCE_MS,
+    );
+    return true;
   }
 
   private clearPairingTimeout() {
@@ -1314,7 +1576,12 @@ export class WalletConnectTransport {
   }
 
   async approveProposal(id: number, expectedAccountId: string) {
-    const proposal = this.client.getPendingSessionProposals()[id];
+    // WalletKit 1.5.6 returns an array at runtime even though its declaration
+    // still describes an id-keyed record. Object.values is correct for both
+    // representations and avoids treating a JSON-RPC id as an array offset.
+    const proposal = Object.values(
+      this.client.getPendingSessionProposals(),
+    ).find((candidate) => candidate.id === id);
     const displayedProposal = this.proposals.get(id);
     if (!proposal) {
       throw new WalletConnectApprovalFailure("request-expired");
@@ -3252,8 +3519,19 @@ export class WalletConnectTransport {
   /** Reads active sessions through the failed-approval fence before exposing any of them. */
   private observedActiveSessions() {
     const sessions = this.client.getActiveSessions();
+    this.rememberSessionPairings(sessions);
     this.fenceTimedOutApprovalSessions(sessions);
     return sessions;
+  }
+
+  private rememberSessionPairings(
+    sessions: ReturnType<Client["getActiveSessions"]>,
+  ) {
+    for (const [topic, session] of Object.entries(sessions)) {
+      if (TOPIC.test(topic) && TOPIC.test(session.pairingTopic)) {
+        this.sessionPairingTopics.set(topic, session.pairingTopic);
+      }
+    }
   }
 
   private observeTimedOutApprovalSessions(
@@ -3463,6 +3741,109 @@ export class WalletConnectTransport {
     return tracked;
   }
 
+  private schedulePairingCleanup(pairingTopic: string) {
+    const inFlight = this.remotePairingDisconnects.get(pairingTopic);
+    if (inFlight) return inFlight;
+    const cleanup = (async () => {
+      if (!this.pairingCleanupTopics.has(pairingTopic)) {
+        this.pairingCleanupTopics.add(pairingTopic);
+        if (!(await this.pairingCleanupStore.record(pairingTopic))) {
+          this.pairingCleanupStorageUnavailable = true;
+          throw new Error(
+            "WalletConnect pairing cleanup could not be persisted",
+          );
+        }
+      }
+      await this.client.core.pairing.disconnect({ topic: pairingTopic });
+      if (!(await this.pairingCleanupStore.retire(pairingTopic))) {
+        this.pairingCleanupStorageUnavailable = true;
+        throw new Error("WalletConnect pairing cleanup could not be retired");
+      }
+      this.pairingCleanupTopics.delete(pairingTopic);
+      this.fenceCancelledPairingTopic(pairingTopic);
+    })();
+    const tracked = cleanup.finally(() => {
+      if (this.remotePairingDisconnects.get(pairingTopic) === tracked) {
+        this.remotePairingDisconnects.delete(pairingTopic);
+      }
+    });
+    this.remotePairingDisconnects.set(pairingTopic, tracked);
+    return tracked;
+  }
+
+  private retryPairingCleanups() {
+    for (const pairingTopic of this.pairingCleanupTopics) {
+      void this.schedulePairingCleanup(pairingTopic).catch(() => undefined);
+    }
+  }
+
+  private pairingTopicsForSessions(topics: readonly string[]) {
+    const sessions = this.client.getActiveSessions();
+    return Object.freeze(
+      [
+        ...new Set(
+          topics.flatMap((topic) => {
+            const pairingTopic = sessions[topic]?.pairingTopic;
+            return typeof pairingTopic === "string" && TOPIC.test(pairingTopic)
+              ? [pairingTopic]
+              : [];
+          }),
+        ),
+      ].sort(),
+    );
+  }
+
+  private pairingTopicsWithoutLiveSessions(
+    pairingTopics: readonly string[],
+    disconnectedTopics: ReadonlySet<string>,
+  ) {
+    const sessions = this.client.getActiveSessions();
+    return pairingTopics.filter(
+      (pairingTopic) =>
+        !Object.entries(sessions).some(
+          ([topic, session]) =>
+            !disconnectedTopics.has(topic) &&
+            (!this.attemptedRemoteDisconnects.has(topic) ||
+              this.failedRemoteDisconnects.has(topic)) &&
+            session.pairingTopic === pairingTopic,
+        ) &&
+        !Object.values(this.client.getPendingSessionProposals()).some(
+          (proposal) => proposal.pairingTopic === pairingTopic,
+        ),
+    );
+  }
+
+  private pairingHasLiveReference(
+    pairingTopic: string,
+    excludedTopic?: string,
+  ) {
+    const sessionReference = Object.entries(
+      this.client.getActiveSessions(),
+    ).some(
+      ([topic, session]) =>
+        topic !== excludedTopic && session.pairingTopic === pairingTopic,
+    );
+    if (sessionReference) return true;
+    return Object.values(this.client.getPendingSessionProposals()).some(
+      (proposal) => proposal.pairingTopic === pairingTopic,
+    );
+  }
+
+  private async teardownUnusedSessionPairings(
+    pairingTopics: readonly string[],
+  ) {
+    for (const pairingTopic of pairingTopics) {
+      // The relay session is gone, but an in-flight proposal on the same Core
+      // pairing can still be delivered. Fence it before requesting deletion.
+      this.fenceCancelledPairingTopic(pairingTopic);
+    }
+    return Promise.allSettled(
+      pairingTopics.map((pairingTopic) =>
+        this.schedulePairingCleanup(pairingTopic),
+      ),
+    );
+  }
+
   private async disconnectTopics(
     topics: readonly string[],
     runtime: WalletConnectSafeGuardrailRuntime | undefined = this.safetyRuntime,
@@ -3476,6 +3857,7 @@ export class WalletConnectTransport {
         },
       ];
     }
+    const pairingTopics = this.pairingTopicsForSessions(uniqueTopics);
     this.fenceTopics(uniqueTopics, runtime);
     try {
       await this.serializeWithdrawal(() =>
@@ -3484,9 +3866,16 @@ export class WalletConnectTransport {
     } catch (error) {
       return [{ status: "rejected" as const, reason: error }];
     }
-    return Promise.allSettled(
+    const results = await Promise.allSettled(
       uniqueTopics.map((topic) => this.scheduleRemoteDisconnect(topic)),
     );
+    const disconnectedTopics = new Set(
+      uniqueTopics.filter((_, index) => results[index]?.status === "fulfilled"),
+    );
+    const pairingResults = await this.teardownUnusedSessionPairings(
+      this.pairingTopicsWithoutLiveSessions(pairingTopics, disconnectedTopics),
+    );
+    return [...pairingResults, ...results];
   }
 }
 

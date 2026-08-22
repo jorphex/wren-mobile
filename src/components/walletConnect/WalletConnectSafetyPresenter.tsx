@@ -104,8 +104,16 @@ function SafeMethodFacts({
         />
       ) : null}
       <WrenNotice
-        message={safeDescription(review.kind)}
-        title="Connected-app request"
+        message={
+          "chainName" in review.request
+            ? "Wren checks each suggested network URL before saving. It saves only the listed explorer URL."
+            : safeDescription(review.kind)
+        }
+        title={
+          "chainName" in review.request
+            ? "Check network details"
+            : "Connected-app request"
+        }
         tone="warning"
       />
       <WrenLedgerSection title="Review authority">
@@ -144,11 +152,6 @@ function SafeMethodFacts({
           </>
         ) : "chainName" in review.request ? (
           <>
-            <WrenNotice
-              message="Every app-suggested RPC URL is checked before Wren saves this network. Only the listed explorer URL is saved."
-              title="Verify before save"
-              tone="warning"
-            />
             <WrenFactRow label="Network" value={review.request.chainName} />
             <WrenFactRow
               label="Chain"
@@ -157,7 +160,7 @@ function SafeMethodFacts({
             />
             <WrenFactRow
               divided={false}
-              label="Disposition"
+              label="Network status"
               value={
                 review.chainDisposition === "already-configured"
                   ? "Already configured"
@@ -229,7 +232,7 @@ function GuardrailWarningFacts({
   return (
     <View style={styles.content}>
       <WrenNotice
-        message="This request exceeds or cannot prove a policy for this session."
+        message="This request is outside this session’s safety limits or cannot be checked."
         title="Policy warning"
         tone="warning"
       />
@@ -257,7 +260,7 @@ function GuardrailWarningFacts({
           value={warning.review.violations.map(violationLabel).join(", ")}
         />
       </WrenLedgerSection>
-      <WrenLedgerSection title="Bounded request facts">
+      <WrenLedgerSection title="Request details">
         <AuthorityAddressFacts
           label="Target"
           values={intent.targets}

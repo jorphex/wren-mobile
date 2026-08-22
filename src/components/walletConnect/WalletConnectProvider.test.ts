@@ -8,6 +8,16 @@ const provider = readFileSync(
 );
 const layout = readFileSync("app/_layout.tsx", "utf8");
 const home = readFileSync("app/(tabs)/index.tsx", "utf8");
+const entry = readFileSync("index.ts", "utf8");
+
+test("the custom entry installs WalletConnect native shims before Expo Router", () => {
+  const compatibility = entry.indexOf(
+    'import "@walletconnect/react-native-compat";',
+  );
+  const router = entry.indexOf('import "expo-router/entry";');
+  assert.ok(compatibility >= 0);
+  assert.ok(router > compatibility);
+});
 
 test("the returning product stack owns one route-independent WalletConnect coordinator", () => {
   assert.equal((provider.match(/useWalletConnect\(/gu) ?? []).length, 1);
