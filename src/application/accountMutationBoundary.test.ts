@@ -27,13 +27,19 @@ test("account admissions share the application mutation boundary", () => {
   assert.match(watchAdmission, /withAccountMutationGate/u);
   assert.match(watchAdmission, /saveWatchOnlyAccount/u);
 
-  for (const route of [
-    "app/accounts/add-watch.tsx",
-    "app/onboarding/watch.tsx",
-  ]) {
+  for (const route of ["app/accounts/add-watch.tsx"]) {
     const source = readFileSync(route, "utf8");
     assert.match(source, /admitWatchOnlyAccount/u);
     assert.doesNotMatch(source, /saveWatchOnlyAccount/u);
     assert.doesNotMatch(source, /notifyAccountRegistryChanged/u);
   }
+  const onboardingWatch = readFileSync("app/onboarding/watch.tsx", "utf8");
+  const onboardingGuard = readFileSync(
+    "src/application/onboardingVaultGuard.ts",
+    "utf8",
+  );
+  assert.match(onboardingWatch, /admitOnboardingWatchAccount/u);
+  assert.match(onboardingGuard, /withAccountMutationGate/u);
+  assert.match(onboardingGuard, /admitWatchOnlyAccount/u);
+  assert.match(onboardingGuard, /recoverableVaultIds\.length > 0/u);
 });

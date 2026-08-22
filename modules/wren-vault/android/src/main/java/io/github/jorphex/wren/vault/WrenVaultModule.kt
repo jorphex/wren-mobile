@@ -8,6 +8,26 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.Collections
 
+internal enum class AndroidSecretFlowCreateAdmission {
+  ALLOW,
+  RECONCILIATION_REQUIRED,
+  MAINTENANCE_REQUIRED,
+  RECOVERY_REQUIRED,
+}
+
+internal object AndroidSecretFlowCreateAdmissionPolicy {
+  fun evaluate(
+    reconciled: Boolean,
+    maintenanceRequired: Boolean,
+    recoverableVaultIds: Set<String>,
+  ): AndroidSecretFlowCreateAdmission = when {
+    !reconciled -> AndroidSecretFlowCreateAdmission.RECONCILIATION_REQUIRED
+    maintenanceRequired -> AndroidSecretFlowCreateAdmission.MAINTENANCE_REQUIRED
+    recoverableVaultIds.isNotEmpty() -> AndroidSecretFlowCreateAdmission.RECOVERY_REQUIRED
+    else -> AndroidSecretFlowCreateAdmission.ALLOW
+  }
+}
+
 class WrenVaultModule : Module() {
   private var coordinator: AndroidVaultCoordinator? = null
   private var backupMarkers: AndroidVaultBackupMarkerStore? = null
@@ -32,6 +52,10 @@ class WrenVaultModule : Module() {
     }
 
     OnActivityEntersBackground {
+      // OnUserLeavesActivity normally clears while clipboard reads are still permitted. This
+      // generation-owned fallback handles non-user background transitions without trusting a
+      // focus-restricted clipboard read.
+      AndroidPrivateKeyClipboardOwner.clearAtBackground()
       val preserveSystemPicker = secretFlow?.isKeystoreDocumentPickerInFlight() == true
       AndroidSweepContinuationRegistry.clear()
       interruptWalletCallSigningFlow()
@@ -54,6 +78,13 @@ class WrenVaultModule : Module() {
 
     OnActivityEntersForeground {
       vaultSnapshots.enterForeground()
+      AndroidPrivateKeyClipboardOwner.retryClear()
+    }
+
+    OnUserLeavesActivity {
+      // Clipboard ownership outlives the dialog that exposed the key. Clear through the
+      // process-wide owner even when timeout or settlement has already released secretFlow.
+      AndroidPrivateKeyClipboardOwner.clearBeforeUserLeaves()
     }
 
     OnDestroy {
@@ -145,6 +176,7 @@ class WrenVaultModule : Module() {
             .filterNot(markerStore::isVerified)
             .sorted()
           val nextSnapshot = VaultSnapshot(
+            reconciled = true,
             recoverableVaultIds = Collections.unmodifiableSet(candidates.toSet()),
             admittedVaultKinds = admitted.operationalVaultKinds,
             admittedSigners = admitted.operationalSigners,
@@ -205,7 +237,43 @@ class WrenVaultModule : Module() {
             val admittedVaultKinds = snapshot.admittedVaultKinds
             val pendingBackupVaultIds = snapshot.pendingBackupVaultIds
             val deletingVaultIds = snapshot.deletingVaultIds
-            if (
+            val createsOrImports = when (parsed) {
+              is AndroidSecretFlowRequest.CreateSeed,
+              AndroidSecretFlowRequest.CreatePrivateKey,
+              AndroidSecretFlowRequest.ImportMnemonic,
+              AndroidSecretFlowRequest.ImportPrivateKey,
+              AndroidSecretFlowRequest.ImportKeystore -> true
+              else -> false
+            }
+            val createAdmission = if (createsOrImports) {
+              AndroidSecretFlowCreateAdmissionPolicy.evaluate(
+                snapshot.reconciled,
+                activeCoordinator.maintenanceRequired(),
+                recoverableVaultIds,
+              )
+            } else {
+              AndroidSecretFlowCreateAdmission.ALLOW
+            }
+            if (createAdmission != AndroidSecretFlowCreateAdmission.ALLOW) {
+              when (createAdmission) {
+                AndroidSecretFlowCreateAdmission.RECONCILIATION_REQUIRED -> promise.reject(
+                  "E_SECRET_FLOW_RECONCILIATION_REQUIRED",
+                  "Secure wallet status must refresh before another wallet can be added.",
+                  null,
+                )
+                AndroidSecretFlowCreateAdmission.MAINTENANCE_REQUIRED -> promise.reject(
+                  "E_SECRET_FLOW_MAINTENANCE_REQUIRED",
+                  "Secure storage cleanup must finish before another wallet can be added.",
+                  null,
+                )
+                AndroidSecretFlowCreateAdmission.RECOVERY_REQUIRED -> promise.reject(
+                  "E_SECRET_FLOW_RECOVERY_REQUIRED",
+                  "Finish the wallet already saved on this device before adding another.",
+                  null,
+                )
+                AndroidSecretFlowCreateAdmission.ALLOW -> Unit
+              }
+            } else if (
               parsed == null ||
               (parsed === AndroidSecretFlowRequest.ImportKeystore &&
                 snapshot.selectedChainAuthority == null) ||
@@ -239,9 +307,17 @@ class WrenVaultModule : Module() {
                 ::authorizeVaultDeletion,
                 { address ->
                   when {
-                    vaultSnapshots.current() !== snapshot -> AndroidKeystoreAdmissionState.STALE
-                    address in snapshot.occupiedAddresses -> AndroidKeystoreAdmissionState.DUPLICATE
-                    else -> AndroidKeystoreAdmissionState.AVAILABLE
+                    vaultSnapshots.current() !== snapshot -> AndroidVaultAddressAdmissionState.STALE
+                    address in snapshot.occupiedAddresses -> AndroidVaultAddressAdmissionState.DUPLICATE
+                    else -> AndroidVaultAddressAdmissionState.AVAILABLE
+                  }
+                },
+                { address ->
+                  when {
+                    vaultSnapshots.current() !== snapshot -> AndroidVaultAddressAdmissionState.STALE
+                    AndroidSeedChildDerivationPublicAddress.checksummed(address).lowercase() in snapshot.occupiedAddresses ->
+                      AndroidVaultAddressAdmissionState.DUPLICATE
+                    else -> AndroidVaultAddressAdmissionState.AVAILABLE
                   }
                 },
               ).also {
@@ -1325,6 +1401,7 @@ class WrenVaultModule : Module() {
     )
 
   private data class VaultSnapshot(
+    val reconciled: Boolean = false,
     val recoverableVaultIds: Set<String> = emptySet(),
     val admittedVaultKinds: Map<String, String> = emptyMap(),
     val admittedSigners: Set<AndroidAdmittedSigner> = emptySet(),

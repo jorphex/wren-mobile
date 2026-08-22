@@ -30,6 +30,15 @@ export class OnboardingSettlement {
     return this.retryCompletion();
   }
 
+  /** Recovery must run even when another durable admission already awaits product completion. */
+  async recoverBeforeCompletion(
+    recover: () => Promise<boolean>,
+  ): Promise<OnboardingSettlementOutcome> {
+    if (!(await recover())) return "cancelled";
+    this.admissionPendingCompletion = true;
+    return this.retryCompletion();
+  }
+
   async retryCompletion(): Promise<OnboardingSettlementOutcome> {
     if (!this.admissionPendingCompletion) {
       throw new Error("No admitted onboarding account needs completion");

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import type { SQLiteDatabase } from "expo-sqlite";
@@ -59,6 +60,27 @@ function persistedChainRows(query: string): readonly unknown[] | undefined {
 }
 
 describe("native secret account admission", () => {
+  test("blocks every create/import boundary while preserving the exact recovery operation", () => {
+    const source = readFileSync(
+      "src/application/nativeSecretAccounts.ts",
+      "utf8",
+    );
+
+    assert.match(source, /NativeSecretAccountRecoveryRequiredError/u);
+    assert.match(source, /code: NativeSecretAccountRecoveryRequiredErrorCode/u);
+    assert.match(source, /"recovery-required"/u);
+    assert.match(source, /requireNoRecoverableNativeVault\(reconciliation\)/u);
+    assert.equal(
+      source.match(/database,\n    "create-or-import"/gu)?.length,
+      5,
+      "each native create/import entry must use the recovery boundary",
+    );
+    assert.match(
+      source,
+      /recoverInterruptedSecretAccount[\s\S]*?"recover-interrupted"/u,
+    );
+  });
+
   test("classifies only reviewed native secret-flow failures", () => {
     assert.equal(
       classifyNativeSecretFlowFailure({
@@ -70,6 +92,18 @@ describe("native secret account admission", () => {
       classifyNativeSecretFlowFailure({ code: "E_SECRET_FLOW_BUSY" }),
       "busy",
     );
+    for (const code of ["E_SECRET_FLOW_DUPLICATE", "E_KEYSTORE_DUPLICATE"]) {
+      assert.equal(classifyNativeSecretFlowFailure({ code }), "duplicate");
+    }
+    for (const code of [
+      "E_SECRET_FLOW_RECOVERY_REQUIRED",
+      "recovery-required",
+    ]) {
+      assert.equal(
+        classifyNativeSecretFlowFailure({ code }),
+        "recovery-required",
+      );
+    }
     for (const code of [
       "E_SECRET_FLOW_AUTHENTICATION",
       "E_SECRET_FLOW_CAPTURED",

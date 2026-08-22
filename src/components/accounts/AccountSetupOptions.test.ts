@@ -15,4 +15,11 @@ test("account setup uses one flat shared option language", () => {
   assert.match(add, /importKeystoreAccount/u);
   assert.match(add, /vault\.status\.canImportKeystore/u);
   assert.match(add, /Encrypted keystore/u);
+  assert.match(add, /recoverInterruptedSecretAccount/u);
+  assert.match(add, /vault\.recoverableVaultIds\[0\]/u);
+  assert.match(add, /Continue wallet setup/u);
+  assert.match(add, /recoverableVaultId \? \(/u);
+  assert.ok(
+    add.indexOf("recoverableVaultId ? (") < add.indexOf('title="Create new"'),
+  );
 });

@@ -11,6 +11,8 @@ import { subscribeToAccountRegistry } from "./accountRegistryEvents";
 import { withAccountMutationGate } from "./accountMutationGate";
 import { admitWatchOnlyAccount } from "./watchAccountAdmission";
 
+const allowWatchAdmission = async () => {};
+
 function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
   const adapter = {
     async execAsync(sql: string) {
@@ -67,8 +69,20 @@ test("watch admission serializes concurrent persistence and publishes only commi
 
   try {
     await Promise.all([
-      admitWatchOnlyAccount(database, first, "First"),
-      admitWatchOnlyAccount(database, second, "Second"),
+      admitWatchOnlyAccount(
+        database,
+        first,
+        "First",
+        undefined,
+        allowWatchAdmission,
+      ),
+      admitWatchOnlyAccount(
+        database,
+        second,
+        "Second",
+        undefined,
+        allowWatchAdmission,
+      ),
     ]);
   } finally {
     unsubscribe();
@@ -95,7 +109,13 @@ test("a failed watch admission does not publish and releases the shared gate", a
 
   try {
     await assert.rejects(
-      admitWatchOnlyAccount(database, account),
+      admitWatchOnlyAccount(
+        database,
+        account,
+        undefined,
+        undefined,
+        allowWatchAdmission,
+      ),
       /cancelled/u,
     );
   } finally {
@@ -108,4 +128,24 @@ test("a failed watch admission does not publish and releases the shared gate", a
     laterMutationRan = true;
   });
   assert.equal(laterMutationRan, true);
+});
+
+test("watch admission checks native recovery before any SQLite write", async () => {
+  const account = createWatchOnlyAccount(
+    "0x000000000000000000000000000000000000dEaD",
+  );
+  let wrote = false;
+  const database = {
+    async withExclusiveTransactionAsync() {
+      wrote = true;
+    },
+  } as unknown as SQLiteDatabase;
+
+  await assert.rejects(
+    admitWatchOnlyAccount(database, account, undefined, undefined, async () => {
+      throw new Error("recovery-required");
+    }),
+    /recovery-required/u,
+  );
+  assert.equal(wrote, false);
 });

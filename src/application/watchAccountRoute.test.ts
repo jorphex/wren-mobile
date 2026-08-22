@@ -17,9 +17,24 @@ test("both Watch routes provide live ENS feedback and one-action admission", () 
     assert.match(source, /reResolveEnsObservation/u);
     assert.match(source, /comparison\.kind === "changed"/u);
     assert.match(source, /ENS resolved differently/u);
-    assert.match(source, /admitWatchOnlyAccount/u);
+    assert.match(
+      source,
+      route.includes("onboarding")
+        ? /admitOnboardingWatchAccount/u
+        : /admitWatchOnlyAccount/u,
+    );
     assert.doesNotMatch(source, /saveWatchOnlyAccount/u);
     assert.doesNotMatch(source, /setAddress\(observation\.address\)/u);
     assert.doesNotMatch(source, /Review the exact address, then add it/u);
   }
+  const onboarding = readFileSync("app/onboarding/watch.tsx", "utf8");
+  assert.match(onboarding, /useVaultLifecycle/u);
+  assert.match(onboarding, /vault\.recoverableVaultIds\.length > 0/u);
+  assert.match(onboarding, /router\.replace\("\/onboarding\/start"\)/u);
+  const admission = readFileSync(
+    "src/application/watchAccountAdmission.ts",
+    "utf8",
+  );
+  assert.match(admission, /requireNoRecoverableNativeVault/u);
+  assert.match(admission, /await recoveryGuard\(database\)/u);
 });

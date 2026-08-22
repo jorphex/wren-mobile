@@ -9,8 +9,9 @@ import {
   importKeystoreAccount,
   importMnemonicAccount,
   importPrivateKeyAccount,
+  recoverInterruptedSecretAccount,
 } from "../../src/application/nativeSecretAccounts";
-import { completeProductOnboarding } from "../../src/application/productOnboarding";
+import { completeOnboardingAfterVaultReconciliation } from "../../src/application/onboardingVaultGuard";
 import { OnboardingSettlement } from "../../src/application/onboardingSettlement";
 import { readAccountRegistry } from "../../src/application/accountRegistry";
 import { nativeSecretFlowFailureMessage } from "../../src/application/nativeSecretFlowPresentation";
@@ -20,7 +21,6 @@ import {
   AccountSetupOption,
 } from "../../src/components/accounts/AccountSetupOptions";
 import { WrenButton } from "../../src/components/WrenButton";
-import { WrenMark } from "../../src/components/WrenMark";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -33,9 +33,7 @@ type NativeAccountFlow =
   | "import-key"
   | "import-keystore";
 
-export default function OnboardingStartScreen({
-  welcome = false,
-}: Readonly<{ welcome?: boolean }>) {
+export default function OnboardingStartScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
@@ -44,7 +42,7 @@ export default function OnboardingStartScreen({
   const [onboardingSettlement] = useState(
     () =>
       new OnboardingSettlement(() =>
-        completeProductOnboarding(database).then(() => undefined),
+        completeOnboardingAfterVaultReconciliation(database),
       ),
   );
   const [busy, setBusy] = useState(false);
@@ -61,6 +59,8 @@ export default function OnboardingStartScreen({
     localSecretsAvailable && vault.status.canImportKeystore;
   const admissionPending =
     existingAdmission === "present" || onboardingSettlement.pendingCompletion;
+  const recoverableVaultId =
+    vault.phase === "ready" ? vault.recoverableVaultIds[0] : undefined;
 
   const checkExistingAdmission = useCallback(() => {
     registryGeneration.current += 1;
@@ -99,9 +99,9 @@ export default function OnboardingStartScreen({
     setError(undefined);
     setNotice(undefined);
     try {
-      await completeProductOnboarding(database);
+      await completeOnboardingAfterVaultReconciliation(database);
     } catch {
-      setError("Setup could not be completed. Try again.");
+      setError("Could not finish setup. Try again.");
     } finally {
       pending.current = false;
       setBusy(false);
@@ -159,29 +159,44 @@ export default function OnboardingStartScreen({
     }
   };
 
+  const finishRecoverableAccount = async () => {
+    if (pending.current || !recoverableVaultId) return;
+    pending.current = true;
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const outcome = await onboardingSettlement.recoverBeforeCompletion(
+        async () => {
+          const result = await recoverInterruptedSecretAccount(
+            database,
+            recoverableVaultId,
+          );
+          return result.outcome === "admitted";
+        },
+      );
+      if (outcome === "pending-completion") {
+        setNotice("Account is ready. Finish setup to continue.");
+      }
+    } catch (cause) {
+      setError(nativeSecretFlowFailureMessage(cause));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
   return (
     <WrenScreen
       backDisabled={busy}
-      {...(welcome
-        ? {}
-        : {
-            backLabel: "Welcome",
-            onBack: () => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/onboarding");
-            },
-          })}
-      subtitle="Create, import, or watch. Add more accounts later."
-      title="Start with Wren"
+      backLabel="Welcome"
+      onBack={() => {
+        if (router.canGoBack()) router.back();
+        else router.replace("/onboarding");
+      }}
+      subtitle="Choose how to begin. You can add more accounts later."
+      title="Add your first account"
     >
-      {welcome ? (
-        <View style={styles.intro}>
-          <WrenMark size={48} />
-          <Text style={styles.introCopy}>
-            Self-custody with clear review on this device.
-          </Text>
-        </View>
-      ) : null}
       {existingAdmission === "checking" ? (
         <Text accessibilityLiveRegion="polite" style={styles.unavailable}>
           Checking saved accounts…
@@ -189,7 +204,7 @@ export default function OnboardingStartScreen({
       ) : existingAdmission === "error" ? (
         <View style={styles.retry}>
           <Text accessibilityRole="alert" style={styles.unavailable}>
-            Existing accounts could not be checked.
+            Could not check existing accounts.
           </Text>
           <WrenButton
             label="Try again"
@@ -198,7 +213,21 @@ export default function OnboardingStartScreen({
           />
         </View>
       ) : null}
-      {admissionPending ? (
+      {recoverableVaultId ? (
+        <View style={styles.retry}>
+          <WrenNotice
+            message="A wallet was saved securely, but setup stopped. Continue its protected setup to avoid creating another wallet."
+            tone="warning"
+            title="Finish wallet setup"
+          />
+          <WrenButton
+            busy={busy}
+            busyLabel="Opening secure setup…"
+            label="Continue wallet setup"
+            onPress={() => void finishRecoverableAccount()}
+          />
+        </View>
+      ) : admissionPending ? (
         <WrenButton
           busy={busy}
           busyLabel="Finishing setup…"
@@ -210,16 +239,16 @@ export default function OnboardingStartScreen({
           <View style={styles.localStatus}>
             {vault.phase === "starting" ? (
               <WrenNotice
-                message="Checking secure storage."
+                message="Checking secure storage…"
                 tone="pending"
                 title="Checking local wallet support"
               />
             ) : vault.phase === "error" ? (
               <View style={styles.retry}>
                 <WrenNotice
-                  message="You can still add a Watch account or continue without one."
+                  message="Try the secure storage check again before choosing how to continue."
                   tone="warning"
-                  title="Local wallets could not be checked"
+                  title="Could not check local wallet support"
                 />
                 <WrenButton
                   label="Try again"
@@ -229,9 +258,9 @@ export default function OnboardingStartScreen({
               </View>
             ) : !localSecretsAvailable ? (
               <WrenNotice
-                message="You can still add a Watch account or continue without one."
+                message="You can still add a watch account or continue without one."
                 tone="warning"
-                title="Local wallets are unavailable"
+                title="Local wallets are not available"
               />
             ) : null}
           </View>
@@ -290,8 +319,8 @@ export default function OnboardingStartScreen({
               onPress={() => void finishWithLocalAccount("import-keystore")}
               subtitle={
                 keystoreImportAvailable
-                  ? "Choose an encrypted Web3 V3 JSON file in a protected native flow."
-                  : "Encrypted JSON import is unavailable in this build."
+                  ? "Choose an encrypted Web3 V3 JSON file. Wren imports it in a secure system flow."
+                  : "Encrypted JSON import is not available in this build."
               }
               title="Encrypted keystore"
               working={activeFlow === "import-keystore"}
@@ -300,7 +329,9 @@ export default function OnboardingStartScreen({
 
           <AccountSetupGroup title="Watch-only">
             <AccountSetupOption
-              disabled={busy || existingAdmission !== "none"}
+              disabled={
+                busy || existingAdmission !== "none" || vault.phase !== "ready"
+              }
               icon="eye"
               last
               onPress={() => navigateOnce("/onboarding/watch")}
@@ -311,7 +342,9 @@ export default function OnboardingStartScreen({
 
           <View style={styles.withoutAccount}>
             <WrenButton
-              disabled={busy || existingAdmission !== "none"}
+              disabled={
+                busy || existingAdmission !== "none" || vault.phase !== "ready"
+              }
               label="Continue without an account"
               onPress={() => void finishWithoutAccount()}
               variant="secondary"
@@ -326,14 +359,14 @@ export default function OnboardingStartScreen({
         <WrenNotice
           message={notice}
           tone="pending"
-          title="Setup is not finished"
+          title="Setup is still in progress"
         />
       ) : null}
       {error ? (
         <WrenNotice
           message={error}
           tone="danger"
-          title="Account setup stopped"
+          title="Could not finish account setup"
         />
       ) : null}
     </WrenScreen>
@@ -341,16 +374,6 @@ export default function OnboardingStartScreen({
 }
 
 const styles = StyleSheet.create({
-  intro: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[3],
-  },
-  introCopy: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textTertiary,
-    flex: 1,
-  },
   localStatus: { gap: wrenSpace[2] },
   retry: { gap: wrenSpace[2] },
   unavailable: { ...wrenTextStyles.small, color: wrenColors.warning },

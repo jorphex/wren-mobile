@@ -43,6 +43,9 @@ internal sealed interface AndroidVaultCommitResult {
 internal sealed interface AndroidVaultCreateWithAddressResult {
   data class Stored(val vaultId: String, val address: ByteBuffer) : AndroidVaultCreateWithAddressResult
 
+  /** The public address was rejected before its encrypted vault envelope was committed. */
+  data class Rejected(val admission: AndroidVaultAddressAdmissionState) : AndroidVaultCreateWithAddressResult
+
   data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultCreateWithAddressResult
 }
 
@@ -93,6 +96,31 @@ internal sealed interface AndroidVaultReconciliationResult {
   data class Reconciled(val report: AndroidVaultReconciliationReport) : AndroidVaultReconciliationResult
 
   data class Failed(val reason: AndroidVaultReconciliationFailure) : AndroidVaultReconciliationResult
+}
+
+/** Testable fail-closed latch for cleanup that can outlive the operation which discovered it. */
+internal class AndroidVaultMaintenanceState {
+  private val required = AtomicBoolean(false)
+
+  fun isRequired(): Boolean = required.get()
+
+  fun blockAdmission() {
+    required.set(true)
+  }
+
+  fun recordReconciliation(result: AndroidVaultReconciliationResult): AndroidVaultReconciliationResult =
+    result.also {
+      required.set(it !is AndroidVaultReconciliationResult.Reconciled)
+    }
+
+  fun recordDeletion(result: AndroidVaultDeleteResult): AndroidVaultDeleteResult = result.also {
+    if (
+      it is AndroidVaultDeleteResult.Failed &&
+      it.reason is AndroidVaultCoordinatorFailure.Crypto
+    ) {
+      required.set(true)
+    }
+  }
 }
 
 internal sealed interface AndroidVaultOpenResult<out T> {
@@ -177,11 +205,14 @@ internal class AndroidVaultOpenAuthorization internal constructor(
 internal class AndroidVaultCoordinator(private val context: Context) {
   private val store = AndroidVaultEnvelopeStore(context)
   private val monitor = Any()
+  private val maintenance = AndroidVaultMaintenanceState()
   private var state: State = State.Idle
+
+  fun maintenanceRequired(): Boolean = maintenance.isRequired()
 
   fun beginCreate(): AndroidVaultCreateStart =
     synchronized(monitor) {
-      if (state !== State.Idle) {
+      if (state !== State.Idle || maintenance.isRequired()) {
         return@synchronized AndroidVaultCreateStart.Failed(AndroidVaultCoordinatorFailure.Busy)
       }
 
@@ -194,6 +225,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
             is VaultEncryptionPreparation.Failed -> {
               val cleanup = AndroidVaultCryptography.deleteKey(creation.vaultId)
               val failure = if (cleanup is VaultKeyDeletion.Failed) {
+                maintenance.blockAdmission()
                 AndroidVaultCoordinatorFailure.CleanupFailed
               } else {
                 AndroidVaultCoordinatorFailure.Crypto(preparation.reason)
@@ -229,6 +261,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     operation: AndroidVaultCreateAuthorization,
     plaintext: AndroidVaultPlaintext,
     path: ByteBuffer,
+    preCommitAdmission: ((ByteBuffer) -> AndroidVaultAddressAdmissionState)? = null,
   ): AndroidVaultCreateWithAddressResult = plaintext.consume { secret ->
     val accepted = claimCreateOperation(operation)
     if (!accepted) {
@@ -265,6 +298,20 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         }
       } finally {
         wipeRejectedPlaintext(derivationInput)
+      }
+
+      val admission = preCommitAdmission?.invoke(address) ?: AndroidVaultAddressAdmissionState.AVAILABLE
+      if (admission != AndroidVaultAddressAdmissionState.AVAILABLE) {
+        wipeRejectedPlaintext(address)
+        val cleanup = failCreate(operation, AndroidVaultCoordinatorFailure.InvalidOperation)
+        return@consume if (
+          cleanup is AndroidVaultCommitResult.Failed &&
+          cleanup.reason == AndroidVaultCoordinatorFailure.CleanupFailed
+        ) {
+          AndroidVaultCreateWithAddressResult.Failed(cleanup.reason)
+        } else {
+          AndroidVaultCreateWithAddressResult.Rejected(admission)
+        }
       }
 
       when (val commit = finishClaimedCreateBuffer(operation, secret)) {
@@ -736,7 +783,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         AndroidVaultCryptography::inventoryKeys,
         store::read,
         AndroidVaultCryptography::deleteKey,
-      )
+      ).let(maintenance::recordReconciliation)
     } finally {
       synchronized(monitor) {
         val current = state
@@ -789,7 +836,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         vaultId,
         store::delete,
         AndroidVaultCryptography::deleteKey,
-      )
+      ).let(maintenance::recordDeletion)
     } finally {
       synchronized(monitor) {
         val current = state
@@ -1736,6 +1783,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       cancelState == CancelState.CLEAN_NOW &&
       AndroidVaultCryptography.deleteKey(operation.vaultId) is VaultKeyDeletion.Failed
     ) {
+      maintenance.blockAdmission()
       AndroidVaultCommitResult.Failed(AndroidVaultCoordinatorFailure.CleanupFailed)
     } else {
       AndroidVaultCommitResult.Failed(AndroidVaultCoordinatorFailure.Cancelled)
@@ -1799,7 +1847,11 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         State.Idle -> null
       }
     }
-    createToClean?.let { AndroidVaultCryptography.deleteKey(it.vaultId) }
+    createToClean?.let {
+      if (AndroidVaultCryptography.deleteKey(it.vaultId) is VaultKeyDeletion.Failed) {
+        maintenance.blockAdmission()
+      }
+    }
   }
 
   private fun failCreate(
@@ -1811,10 +1863,12 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       removeEnvelope &&
       store.delete(operation.vaultId) is VaultEnvelopeDeletion.Failed
     ) {
+      maintenance.blockAdmission()
       AndroidVaultCommitResult.Failed(AndroidVaultCoordinatorFailure.CleanupFailed)
     } else if (
       AndroidVaultCryptography.deleteKey(operation.vaultId) is VaultKeyDeletion.Failed
     ) {
+      maintenance.blockAdmission()
       AndroidVaultCommitResult.Failed(AndroidVaultCoordinatorFailure.CleanupFailed)
     } else {
       AndroidVaultCommitResult.Failed(reason)

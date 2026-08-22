@@ -16,8 +16,12 @@ describe("onboarding route parameters", () => {
     const start = readFileSync("app/onboarding/start.tsx", "utf8");
     const watch = readFileSync("app/onboarding/watch.tsx", "utf8");
 
-    assert.match(welcome, /<OnboardingStartScreen welcome/u);
-    assert.doesNotMatch(welcome, /Get started/u);
+    assert.match(welcome, /label="Set up Wren"/u);
+    assert.match(welcome, /navigateOnce\("\/onboarding\/start"\)/u);
+    assert.match(welcome, /label="Watch an address"/u);
+    assert.doesNotMatch(welcome, /OnboardingStartScreen/u);
+    assert.doesNotMatch(welcome, /scroll=\{false\}/u);
+    assert.match(welcome, /actionShelf=/u);
     assert.doesNotMatch(start, /setTimeout/u);
     assert.doesNotMatch(start, /router\.(?:push|navigate)/u);
     assert.match(start, /router\.replace\("\/onboarding"\)/u);
@@ -25,11 +29,21 @@ describe("onboarding route parameters", () => {
     assert.match(start, /createPrivateKeyAccount/u);
     assert.match(start, /importPrivateKeyAccount/u);
     assert.match(start, /importKeystoreAccount/u);
+    assert.match(start, /recoverInterruptedSecretAccount/u);
+    assert.match(start, /vault\.recoverableVaultIds\[0\]/u);
+    assert.match(start, /Continue wallet setup/u);
+    assert.ok(
+      start.indexOf("{recoverableVaultId ? (") <
+        start.indexOf(") : admissionPending ? ("),
+    );
     assert.match(start, /vault\.status\.canImportKeystore/u);
     assert.match(start, /Continue without an account/u);
     assert.doesNotMatch(start, /entryTarget/u);
-    assert.match(watch, /admitWatchOnlyAccount/u);
+    assert.match(watch, /admitOnboardingWatchAccount/u);
     assert.doesNotMatch(watch, /saveWatchOnlyAccount/u);
-    assert.match(watch, /completeProductOnboarding/u);
+    assert.match(watch, /completeOnboardingAfterVaultReconciliation/u);
+    assert.match(watch, /if \(recoveryRequired\)/u);
+    assert.match(start, /completeOnboardingAfterVaultReconciliation/u);
+    assert.match(welcome, /useVaultLifecycle/u);
   });
 });

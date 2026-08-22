@@ -76,4 +76,38 @@ describe("onboarding settlement", () => {
     assert.equal(admissions, 0);
     assert.equal(completions, 1);
   });
+
+  test("runs recovery before completing an already pending public admission", async () => {
+    let recoveries = 0;
+    let completions = 0;
+    const settlement = new OnboardingSettlement(async () => {
+      completions += 1;
+    });
+    settlement.resumePendingAdmission();
+
+    assert.equal(
+      await settlement.recoverBeforeCompletion(async () => {
+        recoveries += 1;
+        return true;
+      }),
+      "completed",
+    );
+    assert.equal(recoveries, 1);
+    assert.equal(completions, 1);
+  });
+
+  test("does not complete or erase a pending admission when recovery is cancelled", async () => {
+    let completions = 0;
+    const settlement = new OnboardingSettlement(async () => {
+      completions += 1;
+    });
+    settlement.resumePendingAdmission();
+
+    assert.equal(
+      await settlement.recoverBeforeCompletion(async () => false),
+      "cancelled",
+    );
+    assert.equal(completions, 0);
+    assert.equal(settlement.pendingCompletion, true);
+  });
 });

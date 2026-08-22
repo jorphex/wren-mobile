@@ -10,6 +10,7 @@ import {
   type EnsResolutionObservation,
 } from "../../src/application/ensResolution";
 import { useLiveEnsResolution } from "../../src/application/useLiveEnsResolution";
+import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { resolveWatchAccountInput } from "../../src/application/watchAccountInput";
 import { EnsResolutionFeedback } from "../../src/components/EnsResolutionFeedback";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
@@ -26,6 +27,7 @@ import {
 export default function AddWatchAccountScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const vault = useVaultLifecycle(database);
   const operationPending = useRef(false);
   const [address, setAddress] = useState("");
   const [label, setLabel] = useState("");
@@ -35,7 +37,13 @@ export default function AddWatchAccountScreen() {
   const [reviewEns, setReviewEns] = useState<EnsResolutionObservation>();
   const resolver = useRef<AbortController | undefined>(undefined);
   const labelEdited = useRef(false);
-  const liveEns = useLiveEnsResolution(database, address, !adding);
+  const recoveryRequired =
+    vault.phase === "ready" && vault.recoverableVaultIds.length > 0;
+  const liveEns = useLiveEnsResolution(
+    database,
+    address,
+    !adding && vault.phase === "ready" && !recoveryRequired,
+  );
   const displayedEns = useMemo(
     () =>
       reviewEns
@@ -62,7 +70,8 @@ export default function AddWatchAccountScreen() {
   };
 
   const addWatchAccount = async () => {
-    if (operationPending.current) return;
+    if (operationPending.current || vault.phase !== "ready" || recoveryRequired)
+      return;
     if (displayedEns.phase === "resolved") {
       setReviewEns(displayedEns.observation);
     }
@@ -120,6 +129,27 @@ export default function AddWatchAccountScreen() {
     }
   };
 
+  if (recoveryRequired) {
+    return (
+      <WrenScreen
+        backLabel="Add account"
+        onBack={leave}
+        subtitle="Finish the wallet already saved on this device first."
+        title="Watch account"
+      >
+        <WrenNotice
+          message="Setup stopped after a wallet was saved securely. Continue that protected setup before adding another account."
+          tone="warning"
+          title="Finish wallet setup"
+        />
+        <WrenButton
+          label="Continue wallet setup"
+          onPress={() => router.replace("/accounts/add")}
+        />
+      </WrenScreen>
+    );
+  }
+
   return (
     <WrenScreen
       actionShelf={
@@ -127,7 +157,7 @@ export default function AddWatchAccountScreen() {
           <WrenButton
             busy={adding}
             busyLabel="Adding Watch account…"
-            disabled={liveEns.phase === "resolving"}
+            disabled={liveEns.phase === "resolving" || vault.phase !== "ready"}
             label="Add Watch account"
             onPress={() => void addWatchAccount()}
           />
@@ -140,10 +170,29 @@ export default function AddWatchAccountScreen() {
       subtitle="Track an EVM address without signing."
       title="Watch account"
     >
+      {vault.phase === "starting" ? (
+        <WrenNotice
+          message="Checking for unfinished wallet setup…"
+          tone="pending"
+          title="Checking secure storage"
+        />
+      ) : vault.phase === "error" ? (
+        <WrenNotice
+          message="Try the secure storage check again before adding a watch account."
+          tone="warning"
+          title="Secure storage unavailable"
+        >
+          <WrenButton
+            label="Try again"
+            onPress={vault.refresh}
+            variant="secondary"
+          />
+        </WrenNotice>
+      ) : null}
       <WrenInput
         autoCapitalize="none"
         autoCorrect={false}
-        editable={!adding}
+        editable={!adding && vault.phase === "ready"}
         {...(fieldError === undefined ? {} : { error: fieldError })}
         label="EVM address"
         onChangeText={(value) => {
@@ -163,7 +212,7 @@ export default function AddWatchAccountScreen() {
       <WrenInput
         autoCapitalize="words"
         autoCorrect
-        editable={!adding}
+        editable={!adding && vault.phase === "ready"}
         label="Label (optional)"
         maxLength={MAX_ACCOUNT_LABEL_LENGTH}
         onChangeText={(value) => {

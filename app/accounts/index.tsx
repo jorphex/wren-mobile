@@ -149,7 +149,11 @@ export default function AccountsScreen() {
                   title={accountLabel(labels, account)}
                   trailing={
                     registry.snapshot.selected?.id === account.id ? (
-                      <Text style={styles.selected}>Selected</Text>
+                      <WrenIcon
+                        color={wrenColors.moss}
+                        name="verified"
+                        size={18}
+                      />
                     ) : undefined
                   }
                 />
@@ -255,10 +259,6 @@ const styles = StyleSheet.create({
   notice: { ...wrenTextStyles.small, color: wrenColors.success },
   content: { gap: wrenSpace[5] },
   section: { gap: wrenSpace[2] },
-  selected: {
-    ...wrenTextStyles.small,
-    color: wrenColors.moss,
-  },
   emptyVaultMessage: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,

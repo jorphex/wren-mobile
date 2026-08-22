@@ -1,17 +1,20 @@
 import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
-import { admitWatchOnlyAccount } from "../../src/application/watchAccountAdmission";
+import {
+  admitOnboardingWatchAccount,
+  completeOnboardingAfterVaultReconciliation,
+} from "../../src/application/onboardingVaultGuard";
 import { OnboardingSettlement } from "../../src/application/onboardingSettlement";
-import { completeProductOnboarding } from "../../src/application/productOnboarding";
 import {
   reResolveEnsObservation,
   resolveEnsName,
   type EnsResolutionObservation,
 } from "../../src/application/ensResolution";
 import { useLiveEnsResolution } from "../../src/application/useLiveEnsResolution";
+import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { resolveWatchAccountInput } from "../../src/application/watchAccountInput";
 import { EnsResolutionFeedback } from "../../src/components/EnsResolutionFeedback";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
@@ -19,7 +22,7 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import { wrenColors, wrenTextStyles } from "../../src/design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import {
   canonicalizeAccountLabel,
   MAX_ACCOUNT_LABEL_LENGTH,
@@ -28,10 +31,11 @@ import {
 export default function OnboardingWatchScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const vault = useVaultLifecycle(database);
   const [onboardingSettlement] = useState(
     () =>
       new OnboardingSettlement(() =>
-        completeProductOnboarding(database).then(() => undefined),
+        completeOnboardingAfterVaultReconciliation(database),
       ),
   );
   const pending = useRef(false);
@@ -56,6 +60,8 @@ export default function OnboardingWatchScreen() {
         : liveEns,
     [liveEns, reviewEns],
   );
+  const recoveryRequired =
+    vault.phase === "ready" && vault.recoverableVaultIds.length > 0;
 
   useEffect(() => {
     if (displayedEns.phase !== "resolved" || labelEdited.current) return;
@@ -69,8 +75,18 @@ export default function OnboardingWatchScreen() {
     [],
   );
 
+  useEffect(() => {
+    if (vault.phase === "ready" && vault.recoverableVaultIds.length > 0) {
+      router.replace("/onboarding/start");
+    }
+  }, [router, vault]);
+
   const finish = async () => {
     if (pending.current) return;
+    if (vault.phase !== "ready" || vault.recoverableVaultIds.length > 0) {
+      setMessage("Secure wallet status is not ready. Try again.");
+      return;
+    }
     if (displayedEns.phase === "resolved") {
       setReviewEns(displayedEns.observation);
     }
@@ -119,7 +135,11 @@ export default function OnboardingWatchScreen() {
         label.trim() || resolved.ens?.name || "Watch account",
       );
       const outcome = await onboardingSettlement.begin(async () => {
-        await admitWatchOnlyAccount(database, resolved.account, canonicalLabel);
+        await admitOnboardingWatchAccount(
+          database,
+          resolved.account,
+          canonicalLabel,
+        );
         return true;
       });
       if (outcome === "pending-completion") {
@@ -127,7 +147,7 @@ export default function OnboardingWatchScreen() {
       }
     } catch {
       if (inputResolved) {
-        setMessage("Watch account could not be saved. Try again.");
+        setMessage("Could not save the watch account. Try again.");
       } else {
         setFieldError("Enter a valid EVM address or resolvable ENS name.");
       }
@@ -138,25 +158,46 @@ export default function OnboardingWatchScreen() {
     }
   };
 
+  if (recoveryRequired) {
+    return (
+      <WrenScreen
+        backLabel="Back"
+        onBack={() => router.replace("/onboarding/start")}
+        subtitle="Finish the wallet already saved on this device first."
+        title="Watch account"
+      >
+        <WrenNotice
+          message="Setup stopped after a wallet was saved securely. Continue that protected setup before adding another account."
+          tone="warning"
+          title="Finish wallet setup"
+        />
+        <WrenButton
+          label="Continue wallet setup"
+          onPress={() => router.replace("/onboarding/start")}
+        />
+      </WrenScreen>
+    );
+  }
+
   return (
     <WrenScreen
       actionShelf={
         <WrenActionShelf>
           <WrenButton
             busy={busy}
-            busyLabel="Adding Watch account…"
-            disabled={liveEns.phase === "resolving"}
+            busyLabel="Adding watch account…"
+            disabled={liveEns.phase === "resolving" || vault.phase !== "ready"}
             label={
               onboardingSettlement.pendingCompletion
-                ? "Finish Watch setup"
-                : "Add Watch account"
+                ? "Finish watch setup"
+                : "Add watch account"
             }
             onPress={() => void finish()}
           />
         </WrenActionShelf>
       }
       backDisabled={busy}
-      backLabel="Start with Wren"
+      backLabel="Back"
       keyboardShouldPersistTaps="handled"
       onBack={() => {
         if (router.canGoBack()) router.back();
@@ -165,10 +206,34 @@ export default function OnboardingWatchScreen() {
       subtitle="Track an EVM address without signing."
       title="Watch account"
     >
+      {vault.phase === "starting" ? (
+        <WrenNotice
+          message="Checking for unfinished wallet setup…"
+          tone="pending"
+          title="Checking secure storage"
+        />
+      ) : vault.phase === "error" ? (
+        <View style={styles.status}>
+          <WrenNotice
+            message="Wren must check secure storage before adding a watch account."
+            tone="warning"
+            title="Secure storage unavailable"
+          />
+          <WrenButton
+            label="Try again"
+            onPress={vault.refresh}
+            variant="secondary"
+          />
+        </View>
+      ) : null}
       <WrenInput
         autoCapitalize="none"
         autoCorrect={false}
-        editable={!busy && !onboardingSettlement.pendingCompletion}
+        editable={
+          !busy &&
+          vault.phase === "ready" &&
+          !onboardingSettlement.pendingCompletion
+        }
         {...(fieldError === undefined ? {} : { error: fieldError })}
         label="EVM address"
         maxLength={255}
@@ -188,7 +253,11 @@ export default function OnboardingWatchScreen() {
       <WrenInput
         autoCapitalize="words"
         autoCorrect
-        editable={!busy && !onboardingSettlement.pendingCompletion}
+        editable={
+          !busy &&
+          vault.phase === "ready" &&
+          !onboardingSettlement.pendingCompletion
+        }
         label="Label (optional)"
         maxLength={MAX_ACCOUNT_LABEL_LENGTH}
         onChangeText={(value) => {
@@ -209,14 +278,14 @@ export default function OnboardingWatchScreen() {
         <WrenNotice
           message={notice}
           tone="pending"
-          title="Setup is not finished"
+          title="Setup is still in progress"
         />
       ) : null}
       {message ? (
         <WrenNotice
           message={message}
           tone="danger"
-          title="Watch account not added"
+          title="Watch account was not added"
         />
       ) : null}
       <Text style={styles.note}>This account cannot sign transactions.</Text>
@@ -226,4 +295,5 @@ export default function OnboardingWatchScreen() {
 
 const styles = StyleSheet.create({
   note: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
+  status: { gap: wrenSpace[2] },
 });

@@ -1,5 +1,11 @@
 export type NativeSecretFlowFailure =
-  "device-lock-required" | "busy" | "interrupted" | "failed";
+  | "device-lock-required"
+  | "busy"
+  | "duplicate"
+  | "recovery-required"
+  | "refresh-required"
+  | "interrupted"
+  | "failed";
 
 /**
  * Deliberately coarse route-facing classification. Native cancellation remains
@@ -22,6 +28,14 @@ export function classifyNativeSecretFlowFailure(
       return "device-lock-required";
     case "E_SECRET_FLOW_BUSY":
       return "busy";
+    case "E_SECRET_FLOW_DUPLICATE":
+    case "E_KEYSTORE_DUPLICATE":
+      return "duplicate";
+    case "E_SECRET_FLOW_RECOVERY_REQUIRED":
+    case "recovery-required":
+      return "recovery-required";
+    case "E_SECRET_FLOW_RECONCILIATION_REQUIRED":
+      return "refresh-required";
     case "E_SECRET_FLOW_AUTHENTICATION":
     case "E_SECRET_FLOW_CAPTURED":
     case "E_SECRET_FLOW_INTERRUPTED":

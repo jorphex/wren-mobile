@@ -9,6 +9,7 @@ import {
   importKeystoreAccount,
   importMnemonicAccount,
   importPrivateKeyAccount,
+  recoverInterruptedSecretAccount,
 } from "../../src/application/nativeSecretAccounts";
 import { nativeSecretFlowFailureMessage } from "../../src/application/nativeSecretFlowPresentation";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
@@ -27,7 +28,8 @@ type NativeAccountFlow =
   | "create-key"
   | "import-seed"
   | "import-key"
-  | "import-keystore";
+  | "import-keystore"
+  | "recover-interrupted";
 
 export default function AddAccountScreen() {
   const database = useSQLiteContext();
@@ -41,6 +43,8 @@ export default function AddAccountScreen() {
     vault.phase === "ready" && vault.status.canStoreSecrets;
   const keystoreImportAvailable =
     localSecretsAvailable && vault.status.canImportKeystore;
+  const recoverableVaultId =
+    vault.phase === "ready" ? vault.recoverableVaultIds[0] : undefined;
 
   const leave = () => {
     if (router.canGoBack()) router.back();
@@ -48,11 +52,21 @@ export default function AddAccountScreen() {
   };
 
   const beginNativeFlow = async (flow: NativeAccountFlow) => {
-    if (operationPending.current || !localSecretsAvailable) return;
+    if (operationPending.current) return;
+    if (flow === "recover-interrupted") {
+      if (!recoverableVaultId) return;
+    } else if (!localSecretsAvailable) return;
     operationPending.current = true;
     setActiveFlow(flow);
     setError(undefined);
     try {
+      if (flow === "recover-interrupted") {
+        const vaultId = recoverableVaultId;
+        if (!vaultId) return;
+        const result = await recoverInterruptedSecretAccount(database, vaultId);
+        if (result.outcome === "admitted") router.replace("/accounts");
+        return;
+      }
       const result =
         flow === "create-seed"
           ? await createSeedAccount(database, 12)
@@ -79,97 +93,115 @@ export default function AddAccountScreen() {
       onBack={leave}
       title="Add account"
     >
-      <View style={styles.localStatus}>
-        {vault.phase === "starting" ? (
+      {recoverableVaultId ? (
+        <View style={styles.retry}>
           <WrenNotice
-            message="Checking secure storage and authentication."
-            tone="pending"
-            title="Checking local wallet support"
-          />
-        ) : vault.phase === "error" ? (
-          <View style={styles.retry}>
-            <WrenNotice
-              message="Watch address remains available."
-              tone="warning"
-              title="Secure storage status could not be checked"
-            />
-            <WrenButton
-              label="Try again"
-              onPress={vault.refresh}
-              variant="secondary"
-            />
-          </View>
-        ) : !localSecretsAvailable ? (
-          <WrenNotice
-            message="Watch address remains available."
+            message="A wallet was saved securely, but setup stopped. Continue its protected setup before adding another account."
             tone="warning"
-            title="Local wallets are unavailable"
+            title="Finish wallet setup"
           />
-        ) : null}
-      </View>
+          <WrenButton
+            busy={activeFlow === "recover-interrupted"}
+            busyLabel="Opening secure setup…"
+            label="Continue wallet setup"
+            onPress={() => void beginNativeFlow("recover-interrupted")}
+          />
+        </View>
+      ) : (
+        <>
+          <View style={styles.localStatus}>
+            {vault.phase === "starting" ? (
+              <WrenNotice
+                message="Checking secure storage and authentication."
+                tone="pending"
+                title="Checking local wallet support"
+              />
+            ) : vault.phase === "error" ? (
+              <View style={styles.retry}>
+                <WrenNotice
+                  message="Watch address remains available."
+                  tone="warning"
+                  title="Secure storage status could not be checked"
+                />
+                <WrenButton
+                  label="Try again"
+                  onPress={vault.refresh}
+                  variant="secondary"
+                />
+              </View>
+            ) : !localSecretsAvailable ? (
+              <WrenNotice
+                message="Watch address remains available."
+                tone="warning"
+                title="Local wallets are unavailable"
+              />
+            ) : null}
+          </View>
 
-      <AccountSetupGroup title="Create new">
-        <AccountSetupOption
-          disabled={activeFlow !== undefined || !localSecretsAvailable}
-          icon="wallet"
-          onPress={() => void beginNativeFlow("create-seed")}
-          subtitle="Create a new 12-word wallet on this device."
-          title="Recovery phrase"
-          working={activeFlow === "create-seed"}
-        />
-        <AccountSetupOption
-          disabled={activeFlow !== undefined || !localSecretsAvailable}
-          icon="key"
-          last
-          onPress={() => void beginNativeFlow("create-key")}
-          subtitle="Create one standalone account on this device."
-          title="Private key"
-          working={activeFlow === "create-key"}
-        />
-      </AccountSetupGroup>
+          <AccountSetupGroup title="Create new">
+            <AccountSetupOption
+              disabled={activeFlow !== undefined || !localSecretsAvailable}
+              icon="wallet"
+              onPress={() => void beginNativeFlow("create-seed")}
+              subtitle="Create a new 12-word wallet on this device."
+              title="Recovery phrase"
+              working={activeFlow === "create-seed"}
+            />
+            <AccountSetupOption
+              disabled={activeFlow !== undefined || !localSecretsAvailable}
+              icon="key"
+              last
+              onPress={() => void beginNativeFlow("create-key")}
+              subtitle="Create one standalone account on this device."
+              title="Private key"
+              working={activeFlow === "create-key"}
+            />
+          </AccountSetupGroup>
 
-      <AccountSetupGroup title="Import existing">
-        <AccountSetupOption
-          disabled={activeFlow !== undefined || !localSecretsAvailable}
-          icon="receive"
-          onPress={() => void beginNativeFlow("import-seed")}
-          subtitle="Use an existing recovery phrase."
-          title="Recovery phrase"
-          working={activeFlow === "import-seed"}
-        />
-        <AccountSetupOption
-          disabled={activeFlow !== undefined || !localSecretsAvailable}
-          icon="key"
-          onPress={() => void beginNativeFlow("import-key")}
-          subtitle="Import one private key."
-          title="Private key"
-          working={activeFlow === "import-key"}
-        />
-        <AccountSetupOption
-          disabled={activeFlow !== undefined || !keystoreImportAvailable}
-          icon="receive"
-          last
-          onPress={() => void beginNativeFlow("import-keystore")}
-          subtitle={
-            keystoreImportAvailable
-              ? "Choose an encrypted Web3 V3 JSON file in a protected native flow."
-              : "Encrypted JSON import is unavailable in this build."
-          }
-          title="Encrypted keystore"
-          working={activeFlow === "import-keystore"}
-        />
-      </AccountSetupGroup>
+          <AccountSetupGroup title="Import existing">
+            <AccountSetupOption
+              disabled={activeFlow !== undefined || !localSecretsAvailable}
+              icon="receive"
+              onPress={() => void beginNativeFlow("import-seed")}
+              subtitle="Use an existing recovery phrase."
+              title="Recovery phrase"
+              working={activeFlow === "import-seed"}
+            />
+            <AccountSetupOption
+              disabled={activeFlow !== undefined || !localSecretsAvailable}
+              icon="key"
+              onPress={() => void beginNativeFlow("import-key")}
+              subtitle="Import one private key."
+              title="Private key"
+              working={activeFlow === "import-key"}
+            />
+            <AccountSetupOption
+              disabled={activeFlow !== undefined || !keystoreImportAvailable}
+              icon="receive"
+              last
+              onPress={() => void beginNativeFlow("import-keystore")}
+              subtitle={
+                keystoreImportAvailable
+                  ? "Choose an encrypted Web3 V3 JSON file in a protected native flow."
+                  : "Encrypted JSON import is unavailable in this build."
+              }
+              title="Encrypted keystore"
+              working={activeFlow === "import-keystore"}
+            />
+          </AccountSetupGroup>
 
-      <AccountSetupGroup title="Watch-only">
-        <AccountSetupOption
-          disabled={activeFlow !== undefined}
-          icon="eye"
-          last
-          onPress={() => navigateOnce("/accounts/add-watch")}
-          subtitle="Track balances and activity without signing."
-          title="Watch account"
-        />
-      </AccountSetupGroup>
+          <AccountSetupGroup title="Watch-only">
+            <AccountSetupOption
+              disabled={activeFlow !== undefined}
+              icon="eye"
+              last
+              onPress={() => navigateOnce("/accounts/add-watch")}
+              subtitle="Track balances and activity without signing."
+              title="Watch account"
+            />
+          </AccountSetupGroup>
+        </>
+      )}
 
       {error ? (
         <WrenNotice

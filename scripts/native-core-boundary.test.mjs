@@ -596,7 +596,7 @@ describe("native core boundary", () => {
     assert.match(flow, /pendingSecretInput\?\.let\(::wipeNativeSecret\)/);
     assert.match(flow, /ColorStateList/);
     assert.match(flow, /DISABLED_BACKGROUND/);
-    assert.match(flow, /Backup could not be verified/);
+    assert.match(flow, /Could not verify backup/);
     assert.match(flow, /Your wallet is unchanged/);
     assert.match(flow, /ACCESSIBLE_RECOVERY_TIMEOUT_MILLIS = 120_000L/);
     assert.match(flow, /This screen will close in 30 seconds/);
@@ -1260,7 +1260,7 @@ describe("native core boundary", () => {
     assert.ok(
       flow.indexOf("backupMarkers.markVerified") <
         flow.indexOf(
-          'resolve(mapOf("outcome" to "completed"))',
+          'resolve(createdSeedOutcome ?: mapOf("outcome" to "completed"))',
           flow.indexOf("backupMarkers.markVerified"),
         ),
     );

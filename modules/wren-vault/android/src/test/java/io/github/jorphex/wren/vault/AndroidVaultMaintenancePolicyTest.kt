@@ -6,6 +6,64 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidVaultMaintenancePolicyTest {
+  @Test fun `create admission requires a current published reconciliation and preserves recovery priority`() {
+    assertEquals(
+      AndroidSecretFlowCreateAdmission.RECONCILIATION_REQUIRED,
+      AndroidSecretFlowCreateAdmissionPolicy.evaluate(false, false, emptySet()),
+    )
+    assertEquals(
+      AndroidSecretFlowCreateAdmission.RECONCILIATION_REQUIRED,
+      AndroidSecretFlowCreateAdmissionPolicy.evaluate(false, true, setOf(id(1))),
+    )
+    assertEquals(
+      AndroidSecretFlowCreateAdmission.MAINTENANCE_REQUIRED,
+      AndroidSecretFlowCreateAdmissionPolicy.evaluate(true, true, emptySet()),
+    )
+    assertEquals(
+      AndroidSecretFlowCreateAdmission.RECOVERY_REQUIRED,
+      AndroidSecretFlowCreateAdmissionPolicy.evaluate(true, false, setOf(id(1))),
+    )
+    assertEquals(
+      AndroidSecretFlowCreateAdmission.ALLOW,
+      AndroidSecretFlowCreateAdmissionPolicy.evaluate(true, false, emptySet()),
+    )
+  }
+
+  @Test fun `maintenance state blocks until successful reconciliation and relatches on key deletion failure`() {
+    val maintenance = AndroidVaultMaintenanceState()
+    val failed = AndroidVaultReconciliationResult.Failed(
+      AndroidVaultReconciliationFailure.KeyDeletion(
+        id(1),
+        VaultCryptoFailure.CRYPTO_FAILURE,
+      ),
+    )
+    maintenance.recordReconciliation(failed)
+    assertTrue(maintenance.isRequired())
+
+    maintenance.recordReconciliation(
+      AndroidVaultReconciliationResult.Reconciled(
+        AndroidVaultReconciliationReport(
+          admittedVaultIds = emptySet(),
+          envelopeArtifactVaultIds = setOf(id(1)),
+          keyVaultIds = setOf(id(1)),
+          deletedKeyOnlyVaultIds = emptySet(),
+          preservedArtifactBackedUnadmittedVaultIds = setOf(id(1)),
+          recoverableCompleteUnadmittedVaultIds = setOf(id(1)),
+          preservedEnvelopeOnlyVaultIds = emptySet(),
+          preservedAdmittedKeyOnlyVaultIds = emptySet(),
+        ),
+      ),
+    )
+    assertTrue(!maintenance.isRequired())
+
+    maintenance.recordDeletion(
+      AndroidVaultDeleteResult.Failed(
+        AndroidVaultCoordinatorFailure.Crypto(VaultCryptoFailure.CRYPTO_FAILURE),
+      ),
+    )
+    assertTrue(maintenance.isRequired())
+  }
+
   @Test fun `artifact inventory retains vault backup and new atomic artifacts`() {
     val inventory = inventory(
       listOf(

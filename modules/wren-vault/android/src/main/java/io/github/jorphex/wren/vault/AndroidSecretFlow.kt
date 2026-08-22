@@ -2,6 +2,8 @@ package io.github.jorphex.wren.vault
 
 import android.app.KeyguardManager
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContentResolver
 import android.content.Intent
@@ -14,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.text.Spannable
 import android.text.SpannableString
@@ -24,6 +27,11 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.TypefaceSpan
 import android.view.Gravity
+import android.view.ActionMode
+import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.WindowManager
 import android.widget.Button
@@ -33,6 +41,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.biometric.BiometricPrompt
 import androidx.biometric.BiometricManager
 import androidx.annotation.RequiresApi
@@ -48,11 +57,242 @@ import java.nio.charset.StandardCharsets
 import android.os.ParcelFileDescriptor
 import java.util.UUID
 import java.util.Locale
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val WREN_STATE_MOTION_MILLIS = 120L
+
+/**
+ * Secret entry deliberately keeps ordinary typing but rejects every platform-owned clipboard,
+ * selection, sharing, and shortcut path. Wren's explicit native Paste button is the sole paste
+ * authority and calls [replaceFromWrenPaste] directly.
+ */
+internal class AndroidSecretEditText(context: Context) : EditText(context) {
+  private var collapsingSelection = false
+  private val blockedActionModeCallback = object : ActionMode.Callback {
+    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?) = false
+    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?) = false
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?) = false
+    override fun onDestroyActionMode(mode: ActionMode?) = Unit
+  }
+
+  init {
+    isLongClickable = false
+    setTextIsSelectable(false)
+    customSelectionActionModeCallback = blockedActionModeCallback
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      customInsertionActionModeCallback = blockedActionModeCallback
+    }
+  }
+
+  fun replaceFromWrenPaste(value: CharSequence) {
+    setText(value)
+    setSelection(length())
+  }
+
+  override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+    super.onSelectionChanged(selStart, selEnd)
+    if (collapsingSelection || selStart == selEnd) return
+    collapsingSelection = true
+    setSelection(maxOf(selStart, selEnd).coerceIn(0, length()))
+    collapsingSelection = false
+  }
+
+  override fun onTextContextMenuItem(id: Int): Boolean = when (id) {
+    android.R.id.copy,
+    android.R.id.cut,
+    android.R.id.paste,
+    android.R.id.pasteAsPlainText,
+    android.R.id.selectAll,
+    android.R.id.shareText -> false
+    else -> super.onTextContextMenuItem(id)
+  }
+
+  override fun startActionMode(callback: ActionMode.Callback?): ActionMode? = null
+
+  override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? = null
+
+  override fun onKeyShortcut(keyCode: Int, event: KeyEvent?): Boolean =
+    if (isBlockedShortcut(keyCode, event)) true else super.onKeyShortcut(keyCode, event)
+
+  override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean =
+    if (isBlockedShortcut(keyCode, event)) true else super.onKeyDown(keyCode, event)
+
+  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean = when (action) {
+    AccessibilityNodeInfo.ACTION_COPY,
+    AccessibilityNodeInfo.ACTION_CUT,
+    AccessibilityNodeInfo.ACTION_PASTE,
+    AccessibilityNodeInfo.ACTION_SET_SELECTION -> false
+    else -> super.performAccessibilityAction(action, arguments)
+  }
+
+  private fun isBlockedShortcut(keyCode: Int, event: KeyEvent?): Boolean {
+    if (event == null) return false
+    val controlClipboard = event.isCtrlPressed && keyCode in setOf(
+      KeyEvent.KEYCODE_A,
+      KeyEvent.KEYCODE_C,
+      KeyEvent.KEYCODE_V,
+      KeyEvent.KEYCODE_X,
+    )
+    val insertClipboard = keyCode == KeyEvent.KEYCODE_INSERT &&
+      (event.isShiftPressed || event.isCtrlPressed)
+    return controlClipboard || insertClipboard
+  }
+}
+
+/**
+ * Clipboard ownership outlives a dismissed secret dialog. Android may hide clipboard metadata
+ * after focus loss, so an unverifiable clear retains ownership and retries when Wren foregrounds.
+ * A newer, differently labelled clip is never disturbed.
+ */
+internal object AndroidPrivateKeyClipboardOwner {
+  private const val RETRY_MILLIS = 5_000L
+  private val handler = Handler(Looper.getMainLooper())
+  private var context: Context? = null
+  private var label: String? = null
+  private var contentDigest: ByteArray? = null
+  private var clearRunnable: Runnable? = null
+  private var listening = false
+  private var ownershipUncertain = false
+  private val listener = ClipboardManager.OnPrimaryClipChangedListener { inspectReplacement() }
+
+  @Synchronized
+  fun claim(context: Context, label: String, clip: ClipData, timeoutMillis: Long): Boolean {
+    relinquish()
+    val claimedText = clip.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text ?: return false
+    val claimedDigest = digest(claimedText)
+    val appContext = context.applicationContext
+    val clipboard = appContext.getSystemService(ClipboardManager::class.java) ?: run {
+      claimedDigest.fill(0)
+      return false
+    }
+    this.context = appContext
+    this.label = label
+    this.contentDigest = claimedDigest
+    if (!listening) {
+      clipboard.addPrimaryClipChangedListener(listener)
+      listening = true
+    }
+    return try {
+      clipboard.setPrimaryClip(clip)
+      inspectReplacement()
+      schedule(timeoutMillis)
+      true
+    } catch (_: RuntimeException) {
+      relinquish()
+      false
+    }
+  }
+
+  @Synchronized
+  fun requestClear(expectedLabel: String?) {
+    if (expectedLabel == null || expectedLabel != label) return
+    clearIfOwned()
+  }
+
+  @Synchronized
+  fun retryClear() {
+    if (label != null) clearIfOwned()
+  }
+
+  /** Clears while user-leave still permits an exact label and digest ownership check. */
+  @Synchronized
+  fun clearBeforeUserLeaves() {
+    if (label != null) clearIfOwned()
+  }
+
+  /** Never trade a newer user clip for an unverifiable clear after focus loss. */
+  @Synchronized
+  fun clearAtBackground() {
+    if (label != null) clearIfOwned()
+  }
+
+  @Synchronized
+  private fun inspectReplacement() {
+    val owned = label ?: return
+    val digest = contentDigest ?: return relinquish()
+    val clipboard = context?.getSystemService(ClipboardManager::class.java) ?: return
+    val current = readIdentity(clipboard)
+    if (current == null) {
+      ownershipUncertain = true
+      return
+    }
+    ownershipUncertain = false
+    if (current.first != owned || !MessageDigest.isEqual(current.second, digest)) relinquish()
+  }
+
+  private fun clearIfOwned() {
+    val owned = label ?: return
+    val digest = contentDigest ?: return relinquish()
+    val clipboard = context?.getSystemService(ClipboardManager::class.java) ?: run {
+      schedule(RETRY_MILLIS)
+      return
+    }
+    val current = readIdentity(clipboard)
+    if (current == null) {
+      ownershipUncertain = true
+      schedule(RETRY_MILLIS)
+      return
+    }
+    ownershipUncertain = false
+    if (current.first != owned || !MessageDigest.isEqual(current.second, digest)) {
+      relinquish()
+      return
+    }
+    try {
+      clearClipboard(clipboard)
+      relinquish()
+    } catch (_: RuntimeException) {
+      schedule(RETRY_MILLIS)
+    }
+  }
+
+  private fun schedule(delayMillis: Long) {
+    clearRunnable?.let(handler::removeCallbacks)
+    val retry = Runnable { retryClear() }
+    clearRunnable = retry
+    handler.postDelayed(retry, delayMillis)
+  }
+
+  private fun relinquish() {
+    clearRunnable?.let(handler::removeCallbacks)
+    clearRunnable = null
+    val clipboard = context?.getSystemService(ClipboardManager::class.java)
+    if (listening) runCatching { clipboard?.removePrimaryClipChangedListener(listener) }
+    listening = false
+    label = null
+    contentDigest?.fill(0)
+    contentDigest = null
+    ownershipUncertain = false
+    context = null
+  }
+
+  private fun readIdentity(clipboard: ClipboardManager): Pair<String, ByteArray>? = runCatching {
+    val description = clipboard.primaryClipDescription ?: return@runCatching null
+    val clip = clipboard.primaryClip?.takeIf { it.itemCount == 1 } ?: return@runCatching null
+    val text = clip.getItemAt(0).text ?: return@runCatching null
+    description.label?.toString()?.let { it to digest(text) }
+  }.getOrNull()
+
+  private fun clearClipboard(clipboard: ClipboardManager) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      clipboard.clearPrimaryClip()
+    } else {
+      clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+    }
+  }
+
+  private fun digest(value: CharSequence): ByteArray {
+    val bytes = value.toString().toByteArray(StandardCharsets.UTF_8)
+    return try {
+      MessageDigest.getInstance("SHA-256").digest(bytes)
+    } finally {
+      bytes.fill(0)
+    }
+  }
+}
 
 /**
  * A generated key stays in one wipe-on-close direct buffer until native backup
@@ -187,7 +427,8 @@ internal object AndroidSecretFlowRequestParser {
   }
 }
 
-internal enum class AndroidKeystoreAdmissionState { AVAILABLE, DUPLICATE, STALE }
+/** A public-address admission result; no secret material participates in this decision. */
+internal enum class AndroidVaultAddressAdmissionState { AVAILABLE, DUPLICATE, STALE }
 
 private sealed interface AndroidKeystoreFileResult {
   data class Ready(val bytes: ByteBuffer) : AndroidKeystoreFileResult
@@ -197,7 +438,9 @@ private sealed interface AndroidKeystoreFileResult {
 
 /**
  * The fragment is recreated with only [sessionId] in its Bundle. Secret inputs and decrypted
- * recovery bytes never enter a Bundle, Intent, saved state, JavaScript, clipboard, or logging.
+ * recovery bytes never enter a Bundle, Intent, saved state, JavaScript, or logging. Clipboard
+ * access is native-only and limited to deliberate Paste plus explicitly revealed private-key Copy;
+ * recovery phrases never receive a copy action.
  */
 internal class AndroidSecretFlowFragment : DialogFragment() {
   private var controller: AndroidSecretFlowController? = null
@@ -304,7 +547,8 @@ internal class AndroidSecretFlowController(
   private val promise: Promise,
   private val onSettled: () -> Unit,
   private val onDeleteAuthorized: (String) -> Unit,
-  private val keystoreAdmission: (String) -> AndroidKeystoreAdmissionState,
+  private val addressAdmission: (String) -> AndroidVaultAddressAdmissionState,
+  private val importedAddressAdmission: (ByteBuffer) -> AndroidVaultAddressAdmissionState,
 ) {
   val sessionId: String = UUID.randomUUID().toString()
   private val settled = AtomicBoolean(false)
@@ -325,12 +569,14 @@ internal class AndroidSecretFlowController(
   private val recoveryWordViews = mutableListOf<TextView>()
   private var backupAcknowledged = false
   private var backupVaultId: String? = null
+  private var createdSeedOutcome: Map<String, Any?>? = null
   private var sampledWordPositions: IntArray? = null
   private var verificationInputs: List<EditText> = emptyList()
   private var verificationFailures = 0
   private val mainHandler = Handler(Looper.getMainLooper())
   private var recoveryWarning: Runnable? = null
   private var recoveryTimeout: Runnable? = null
+  private var ownedClipboardLabel: String? = null
 
   fun present() {
     if (!isDeviceSecure(activity)) {
@@ -410,17 +656,29 @@ internal class AndroidSecretFlowController(
   }
 
   fun cancelByUser() {
-    clearUiSecrets()
-    createAuthorization?.let(coordinator::cancel)
+    if (createdSeedOutcome == null && !cancelPendingCreate()) {
+      reject(Failure.FAILED)
+      return
+    }
     openAuthorization?.let(coordinator::cancel)
-    resolve(mapOf("outcome" to "cancelled"))
+    // A created seed is already durable even if its backup step is cancelled. Report that public
+    // result so JavaScript can reconcile and later resume the native pending-backup flow.
+    resolve(createdSeedOutcome ?: mapOf("outcome" to "cancelled"))
   }
 
   fun dismissedUnexpectedly() {
-    if (!settled.get()) interrupt(Failure.INTERRUPTED)
+    if (!settled.get()) settleLifecycleInterruption()
   }
 
-  fun interruptForLifecycle() = interrupt(Failure.INTERRUPTED)
+  fun interruptForLifecycle() = settleLifecycleInterruption()
+
+  fun clearClipboardBeforeUserLeaves() = clearOwnedPrivateKeyClipboard()
+
+  private fun settleLifecycleInterruption() {
+    // Native durability wins over presentation lifecycle. Once a seed exists, return its public
+    // outcome so JavaScript can admit it; a process death can recover the same vault by ID later.
+    createdSeedOutcome?.let(::resolve) ?: interrupt(Failure.INTERRUPTED)
+  }
 
   private fun actionScreen(
     context: Context,
@@ -454,14 +712,18 @@ internal class AndroidSecretFlowController(
       labelFor = field.id
     })
     addView(field)
+    addView(button(context, "Paste from clipboard", { pasteSecretInput(field) }, secondary = true))
     addView(button(context, "Import", {
       if (privateKey) startImportPrivateKey() else startImportMnemonic()
     }))
     addView(button(context, "Cancel", ::cancelByUser, secondary = true))
   }
 
-  private fun backupWarningScreen(context: Context): android.view.View = root(context) {
-    addView(label(context, "Back up your recovery phrase", 26))
+  private fun backupWarningScreen(
+    context: Context,
+    createdDuringThisFlow: Boolean = false,
+  ): android.view.View = root(context) {
+    addView(label(context, if (createdDuringThisFlow) "Wallet created — back it up" else "Back up your recovery phrase", 26))
     addView(label(
       context,
       "Your recovery phrase controls your funds. Anyone who sees it can take them. Wren never sees it and cannot recover it.",
@@ -491,7 +753,7 @@ internal class AndroidSecretFlowController(
     }
     addView(acknowledgement)
     addView(show)
-    addView(button(context, "Cancel", ::cancelByUser, secondary = true))
+    addView(button(context, if (createdDuringThisFlow) "Finish backup later" else "Cancel", ::cancelByUser, secondary = true))
   }
 
   private fun deleteWarningScreen(context: Context): android.view.View = root(context) {
@@ -589,7 +851,7 @@ internal class AndroidSecretFlowController(
   private fun evidenceLabel(context: Context, text: String): TextView = TextView(context).apply {
     this.text = text
     setTextColor(WREN_GOLD)
-    textSize = 11f
+    textSize = 12f
     typeface = AndroidWrenSigningUi.uiMediumTypeface
     letterSpacing = 0.08f
     layoutParams = LinearLayout.LayoutParams(
@@ -651,7 +913,7 @@ internal class AndroidSecretFlowController(
     ).apply { bottomMargin = dp(12) }
   }
 
-  private fun hardenedSecretInput(context: Context, privateKey: Boolean): EditText = EditText(context).apply {
+  private fun hardenedSecretInput(context: Context, privateKey: Boolean): EditText = AndroidSecretEditText(context).apply {
     id = android.view.View.generateViewId()
     hint = if (privateKey) "Private key" else "Recovery phrase"
     setHintTextColor(WREN_TEXT_MUTED)
@@ -683,18 +945,84 @@ internal class AndroidSecretFlowController(
         0
       }
     setPrivateImeOptions("nm")
-    isLongClickable = false
-    setTextIsSelectable(false)
-    customSelectionActionModeCallback = object : android.view.ActionMode.Callback {
-      override fun onCreateActionMode(mode: android.view.ActionMode?, menu: android.view.Menu?) = false
-      override fun onPrepareActionMode(mode: android.view.ActionMode?, menu: android.view.Menu?) = false
-      override fun onActionItemClicked(mode: android.view.ActionMode?, item: android.view.MenuItem?) = false
-      override fun onDestroyActionMode(mode: android.view.ActionMode?) = Unit
-    }
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
     ).apply { bottomMargin = dp(16) }
+  }
+
+  /**
+   * A deliberate native paste affordance keeps secret entry usable after selection, copy, cut,
+   * and autofill are disabled. Only plain clipboard text is accepted; Intent/URI clips are not
+   * coerced into the field.
+   */
+  private fun pasteSecretInput(field: EditText) {
+    val clipboard = activity.getSystemService(ClipboardManager::class.java) ?: run {
+      announceSecretInputResult("Clipboard has no text to paste.")
+      return
+    }
+    val text = runCatching { clipboard.primaryClip }.getOrNull()
+      ?.takeIf { it.itemCount == 1 }
+      ?.getItemAt(0)
+      ?.text
+    if (text.isNullOrEmpty()) {
+      announceSecretInputResult("Clipboard has no text to paste.")
+      return
+    }
+    val secretField = field as? AndroidSecretEditText ?: run {
+      announceSecretInputResult("Clipboard text could not be pasted.")
+      return
+    }
+    secretField.replaceFromWrenPaste(text)
+    announceSecretInputResult("Pasted from clipboard.")
+  }
+
+  /** Native-only clipboard ownership is scoped to this dialog session and never persisted. */
+  private fun copyPrivateKeyToClipboard(privateKey: String) {
+    if (privateKey == CONCEALED_PRIVATE_KEY || !secureWindowActive()) {
+      announceClipboardResult("Private key could not be copied.")
+      return
+    }
+    clearOwnedPrivateKeyClipboard()
+    val label = "wren-private-key-$sessionId"
+    val clip = ClipData.newPlainText(label, privateKey).apply {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        description.extras = PersistableBundle().apply {
+          putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+      }
+    }
+    if (AndroidPrivateKeyClipboardOwner.claim(
+        activity,
+        label,
+        clip,
+        PRIVATE_KEY_CLIPBOARD_TIMEOUT_MILLIS,
+      )) {
+      ownedClipboardLabel = label
+      announceClipboardResult(
+        "Private key copied to the system clipboard. It may remain after you leave Wren. " +
+          "Please replace or clear it when you are done.",
+      )
+    } else {
+      announceClipboardResult("Private key could not be copied.")
+    }
+  }
+
+  /** Do not disturb a newer clipboard entry: only Wren's session-labelled clip is cleared. */
+  private fun clearOwnedPrivateKeyClipboard() {
+    val label = ownedClipboardLabel ?: return
+    ownedClipboardLabel = null
+    AndroidPrivateKeyClipboardOwner.requestClear(label)
+  }
+
+  private fun announceClipboardResult(message: String) {
+    Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+    fragment?.view?.announceForAccessibility(message)
+  }
+
+  private fun announceSecretInputResult(message: String) {
+    Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+    input?.announceForAccessibility(message) ?: fragment?.view?.announceForAccessibility(message)
   }
 
   private fun startCreateSeed() {
@@ -775,6 +1103,9 @@ internal class AndroidSecretFlowController(
         "I've written it down",
         ::showGeneratedPrivateKeyVerification,
       ).apply { isEnabled = false }
+      val copyButton = button(activity, "Copy private key", {
+        copyPrivateKeyToClipboard(keyValue.text.toString())
+      }, secondary = true).apply { isEnabled = false }
       val revealButton = button(activity, "Show private key", {}, secondary = true)
       var visible = false
       revealButton.setOnClickListener {
@@ -785,6 +1116,8 @@ internal class AndroidSecretFlowController(
           recoveryText = null
           visible = false
           revealButton.text = "Show private key"
+          copyButton.isEnabled = false
+          clearOwnedPrivateKeyClipboard()
           keyValue.announceForAccessibility("Private key hidden")
         } else {
           if (!secureWindowActive()) {
@@ -798,11 +1131,19 @@ internal class AndroidSecretFlowController(
           visible = true
           revealButton.text = "Hide private key"
           continueButton.isEnabled = true
+          copyButton.isEnabled = true
           keyValue.announceForAccessibility("Private key shown. Keep this screen private.")
           scheduleRecoveryTimeout()
         }
       }
+      addView(label(
+        activity,
+        "This will copy your private key to the system clipboard. It may remain after you leave Wren. " +
+          "Please replace or clear it when you are done.",
+        16,
+      ))
       addView(revealButton)
+      addView(copyButton)
       addView(continueButton)
       addView(button(activity, "Cancel", ::cancelByUser, secondary = true))
     }
@@ -826,6 +1167,7 @@ internal class AndroidSecretFlowController(
       input = field
       addView(label(activity, "Private key", 16).apply { labelFor = field.id })
       addView(field)
+      addView(button(activity, "Paste from clipboard", { pasteSecretInput(field) }, secondary = true))
       val submit = button(
         activity,
         "Verify and create account",
@@ -1008,16 +1350,16 @@ internal class AndroidSecretFlowController(
       is AndroidWeb3KeystoreImportResult.Ready -> {
         val address = addressString(imported.address)
         wipeNativeSecret(imported.address)
-        when (keystoreAdmission(address)) {
-          AndroidKeystoreAdmissionState.DUPLICATE -> {
+        when (addressAdmission(address)) {
+          AndroidVaultAddressAdmissionState.DUPLICATE -> {
             imported.plaintext.close()
             reject(Failure.KEYSTORE_DUPLICATE)
           }
-          AndroidKeystoreAdmissionState.STALE -> {
+          AndroidVaultAddressAdmissionState.STALE -> {
             imported.plaintext.close()
             reject(Failure.INTERRUPTED)
           }
-          AndroidKeystoreAdmissionState.AVAILABLE -> {
+          AndroidVaultAddressAdmissionState.AVAILABLE -> {
             pendingImportedPlaintext = imported.plaintext
             pendingImportedAddress = address
             authenticateCreate("Authorize keystore import", keystoreCommit@{
@@ -1031,20 +1373,21 @@ internal class AndroidSecretFlowController(
                 reject(Failure.INTERRUPTED)
                 return@keystoreCommit
               }
-              when (keystoreAdmission(pendingAddress)) {
-                AndroidKeystoreAdmissionState.DUPLICATE -> {
+              when (addressAdmission(pendingAddress)) {
+                AndroidVaultAddressAdmissionState.DUPLICATE -> {
                   clearPendingKeystore()
-                  createAuthorization?.let(coordinator::cancel)
-                  createAuthorization = null
-                  reject(Failure.KEYSTORE_DUPLICATE)
+                  if (!cancelPendingCreate()) {
+                    reject(Failure.FAILED)
+                  } else {
+                    reject(Failure.KEYSTORE_DUPLICATE)
+                  }
                 }
-                AndroidKeystoreAdmissionState.STALE -> {
+                AndroidVaultAddressAdmissionState.STALE -> {
                   clearPendingKeystore()
-                  createAuthorization?.let(coordinator::cancel)
-                  createAuthorization = null
-                  reject(Failure.INTERRUPTED)
+                  if (!cancelPendingCreate()) reject(Failure.FAILED)
+                  else reject(Failure.INTERRUPTED)
                 }
-                AndroidKeystoreAdmissionState.AVAILABLE -> {
+                AndroidVaultAddressAdmissionState.AVAILABLE -> {
                   val operation = createAuthorization ?: run {
                     clearPendingKeystore()
                     reject(Failure.INTERRUPTED)
@@ -1145,12 +1488,16 @@ internal class AndroidSecretFlowController(
       pendingSecretInput = null
       when (val encoded = AndroidVaultSecretOperations.encodeMnemonic(secretInput)) {
         is AndroidVaultPlaintextResult.Failed -> {
-          abandonInvalidCreate()
-          showInputError("That recovery phrase is invalid.")
+          if (abandonInvalidCreate()) showInputError("That recovery phrase is invalid.")
         }
         is AndroidVaultPlaintextResult.Ready -> {
           input?.text?.clear()
-          commitCreated(encoded.plaintext, "seed", CANONICAL_PATH)
+          commitCreated(
+            encoded.plaintext,
+            "seed",
+            CANONICAL_PATH,
+            preCommitAdmission = importedAddressAdmission,
+          )
         }
       }
     })
@@ -1171,12 +1518,16 @@ internal class AndroidSecretFlowController(
       pendingSecretInput = null
       when (val encoded = AndroidVaultSecretOperations.encodePrivateKey(secretInput)) {
         is AndroidVaultPlaintextResult.Failed -> {
-          abandonInvalidCreate()
-          showInputError("That private key is invalid.")
+          if (abandonInvalidCreate()) showInputError("That private key is invalid.")
         }
         is AndroidVaultPlaintextResult.Ready -> {
           input?.text?.clear()
-          commitCreated(encoded.plaintext, "private-key", null)
+          commitCreated(
+            encoded.plaintext,
+            "private-key",
+            null,
+            preCommitAdmission = importedAddressAdmission,
+          )
         }
       }
     })
@@ -1191,12 +1542,11 @@ internal class AndroidSecretFlowController(
           reason,
           started.operation.cipher,
           onUserCancellation = {
-            createAuthorization?.let(coordinator::cancel)
-            createAuthorization = null
             pendingSecretInput?.let(::wipeNativeSecret)
             pendingSecretInput = null
             clearPendingKeystore()
-            showAuthenticationCancelled()
+            if (!cancelPendingCreate()) reject(Failure.FAILED)
+            else showAuthenticationCancelled()
           },
           completed = afterAuthentication,
         )
@@ -1204,26 +1554,48 @@ internal class AndroidSecretFlowController(
     }
   }
 
-  private fun commitCreated(plaintext: AndroidVaultPlaintext, accountType: String, path: String?) {
+  private fun commitCreated(
+    plaintext: AndroidVaultPlaintext,
+    accountType: String,
+    path: String?,
+    preCommitAdmission: ((ByteBuffer) -> AndroidVaultAddressAdmissionState)? = null,
+  ) {
     val operation = createAuthorization ?: run {
       plaintext.close()
       reject(Failure.INTERRUPTED)
       return
     }
     val pathBuffer = directPublic(path.orEmpty())
-    when (val committed = coordinator.finishCreateWithDerivedAddress(operation, plaintext, pathBuffer)) {
+    when (val committed = coordinator.finishCreateWithDerivedAddress(
+      operation,
+      plaintext,
+      pathBuffer,
+      preCommitAdmission,
+    )) {
       is AndroidVaultCreateWithAddressResult.Failed -> reject(mapFailure(committed.reason))
+      is AndroidVaultCreateWithAddressResult.Rejected -> when (committed.admission) {
+        AndroidVaultAddressAdmissionState.DUPLICATE -> reject(Failure.IMPORT_DUPLICATE)
+        AndroidVaultAddressAdmissionState.STALE -> reject(Failure.INTERRUPTED)
+        AndroidVaultAddressAdmissionState.AVAILABLE -> reject(Failure.FAILED)
+      }
       is AndroidVaultCreateWithAddressResult.Stored -> {
         val address = addressString(committed.address)
-        resolve(
-          mapOf(
-            "outcome" to "created",
-            "vaultId" to committed.vaultId,
-            "accountType" to accountType,
-            "address" to address,
-            "derivationPath" to path,
-          ),
+        val outcome = mapOf(
+          "outcome" to "created",
+          "vaultId" to committed.vaultId,
+          "accountType" to accountType,
+          "address" to address,
+          "derivationPath" to path,
         )
+        if (accountType == "seed" && request is AndroidSecretFlowRequest.CreateSeed) {
+          // The vault is durable first. Keep the native flow open on the existing backup marker
+          // path so a cancelled setup can be safely resumed after reconciliation.
+          createdSeedOutcome = outcome
+          backupVaultId = committed.vaultId
+          dialogView(backupWarningScreen(activity, createdDuringThisFlow = true))
+        } else {
+          resolve(outcome)
+        }
       }
     }
   }
@@ -1249,7 +1621,7 @@ internal class AndroidSecretFlowController(
   }
 
   private fun startBackupReveal() {
-    val vaultId = (request as? AndroidSecretFlowRequest.VerifySeedBackup)?.vaultId ?: return
+    val vaultId = backupVaultId ?: (request as? AndroidSecretFlowRequest.VerifySeedBackup)?.vaultId ?: return
     if (!backupAcknowledged) return
     authenticateOpen(vaultId, "Authorize backup verification") { operation ->
       when (val result = coordinator.finishExportMnemonic(operation)) {
@@ -1261,24 +1633,94 @@ internal class AndroidSecretFlowController(
 
   private fun startRecoverInterrupted() {
     val vaultId = (request as? AndroidSecretFlowRequest.RecoverInterrupted)?.vaultId ?: return
-    authenticateOpen(vaultId, "Authorize wallet setup") { operation ->
-      when (val result = coordinator.finishIdentifyAndDerive(operation)) {
-        is AndroidVaultOpenResult.Failed -> reject(mapFailure(result.reason))
-        is AndroidVaultOpenResult.Opened -> {
-          val account = result.value
-          resolve(
-            mapOf(
-              "outcome" to "created",
-              "vaultId" to vaultId,
-              "accountType" to account.accountType,
-              "address" to addressString(account.address),
-              "derivationPath" to account.derivationPath,
-            ),
-          )
+    when (val started = coordinator.beginOpen(vaultId)) {
+      is AndroidVaultOpenStart.Failed -> handleInterruptedRecoveryFailure(vaultId, started.reason)
+      is AndroidVaultOpenStart.Authorize -> {
+        openAuthorization = started.operation
+        authenticate(
+          "Authorize wallet setup",
+          started.operation.cipher,
+          onUserCancellation = {
+            openAuthorization?.let(coordinator::cancel)
+            openAuthorization = null
+            showAuthenticationCancelled()
+          },
+        ) {
+          when (val result = coordinator.finishIdentifyAndDerive(started.operation)) {
+            is AndroidVaultOpenResult.Failed -> {
+              openAuthorization = null
+              handleInterruptedRecoveryFailure(vaultId, result.reason)
+            }
+            is AndroidVaultOpenResult.Opened -> {
+              openAuthorization = null
+              val account = result.value
+              resolve(
+                mapOf(
+                  "outcome" to "created",
+                  "vaultId" to vaultId,
+                  "accountType" to account.accountType,
+                  "address" to addressString(account.address),
+                  "derivationPath" to account.derivationPath,
+                ),
+              )
+            }
+          }
         }
       }
     }
   }
+
+  /**
+   * Authentication succeeded before a tag failure reaches this branch. A missing/invalidated key
+   * cannot be opened at all. Neither condition can be repaired, so the exact unadmitted vault gets
+   * an explicit authenticated discard path; no reconciliation path deletes it automatically.
+   */
+  private fun handleInterruptedRecoveryFailure(
+    vaultId: String,
+    failure: AndroidVaultCoordinatorFailure,
+  ) {
+    if (!isIrrecoverableRecoveryFailure(failure)) {
+      reject(mapFailure(failure))
+      return
+    }
+    dialogView(root(activity) {
+      addView(label(activity, "This wallet cannot be recovered", 26))
+      addView(label(
+        activity,
+        "Its protected data or device key is damaged. Wren cannot open it. You can discard this unusable local wallet, then add another account.",
+        17,
+      ))
+      addView(button(
+        activity,
+        "Discard unusable wallet",
+        { discardInterruptedVault(vaultId) },
+        destructive = true,
+      ))
+      addView(button(activity, "Keep it", ::cancelByUser, secondary = true))
+    })
+  }
+
+  private fun discardInterruptedVault(vaultId: String) {
+    authenticateDeviceOwner("Authorize unusable wallet removal") {
+      if (settled.get()) return@authenticateDeviceOwner
+      when (coordinator.deleteVault(vaultId)) {
+        AndroidVaultDeleteResult.Deleted,
+        AndroidVaultDeleteResult.Missing -> {
+          backupMarkers.delete(vaultId)
+          Toast.makeText(activity, "Unusable wallet removed.", Toast.LENGTH_SHORT).show()
+          resolve(mapOf("outcome" to "cancelled"))
+        }
+        is AndroidVaultDeleteResult.Failed -> reject(Failure.FAILED)
+      }
+    }
+  }
+
+  private fun isIrrecoverableRecoveryFailure(failure: AndroidVaultCoordinatorFailure): Boolean =
+    failure is AndroidVaultCoordinatorFailure.Crypto && failure.reason in setOf(
+      VaultCryptoFailure.KEY_UNAVAILABLE,
+      VaultCryptoFailure.KEY_INVALIDATED,
+      VaultCryptoFailure.AUTHENTICATION_FAILED,
+    )
 
   private fun startDeleteVault() {
     val vaultId = (request as? AndroidSecretFlowRequest.DeleteVault)?.vaultId ?: return
@@ -1403,7 +1845,8 @@ internal class AndroidSecretFlowController(
       if (privateKey) "0x${bytesToHex(bytes)}" else bytesToUtf8(bytes)
     }
     // Android text rendering necessarily retains implementation-managed character copies while
-    // visible. We clear the widget on every exit; clipboard and share affordances are absent.
+    // visible. We clear the widget on every exit; only private keys receive the explicit bounded
+    // native clipboard action below, and no secret receives a share action.
     val view = root(activity) {
       addView(label(activity, title, 26))
       addView(label(activity, "Keep this private. Anyone who sees it can access your wallet.", 17))
@@ -1417,6 +1860,20 @@ internal class AndroidSecretFlowController(
         }
         recoveryText = visibleRecovery
         addView(visibleRecovery)
+        addView(label(
+          activity,
+          "This will copy your private key to the system clipboard. It may remain after you leave Wren. " +
+            "Please replace or clear it when you are done.",
+          16,
+        ))
+        // The native reveal already required fresh device authentication. Mnemonics deliberately
+        // never receive a clipboard action.
+        addView(button(
+          activity,
+          "Copy private key",
+          { copyPrivateKeyToClipboard(value) },
+          secondary = true,
+        ))
       } else {
         val grid = mnemonicGrid(activity, value)
         recoveryText = recoveryWordViews.firstOrNull()
@@ -1533,7 +1990,7 @@ internal class AndroidSecretFlowController(
       if (!backupMarkers.markVerified(backupVaultId ?: return reject(Failure.INTERRUPTED))) {
         reject(Failure.FAILED)
       } else {
-        resolve(mapOf("outcome" to "completed"))
+        resolve(createdSeedOutcome ?: mapOf("outcome" to "completed"))
       }
       return
     }
@@ -1566,9 +2023,19 @@ internal class AndroidSecretFlowController(
     sampledWordPositions = null
     backupVaultId = null
     dialogView(root(activity) {
-      addView(label(activity, "Backup could not be verified", 26))
-      addView(label(activity, "Your wallet is unchanged.", 17))
-      addView(button(activity, "Dismiss", { reject(Failure.FAILED) }))
+      addView(label(activity, "Could not verify backup", 26))
+      addView(label(
+        activity,
+        if (createdSeedOutcome != null) {
+          "Your wallet is stored securely. You can finish the backup later in Wren."
+        } else {
+          "Your wallet is unchanged."
+        },
+        17,
+      ))
+      addView(button(activity, "Dismiss", {
+        createdSeedOutcome?.let(::resolve) ?: reject(Failure.FAILED)
+      }))
     })
   }
 
@@ -1607,9 +2074,19 @@ internal class AndroidSecretFlowController(
     input?.requestFocus()
   }
 
-  private fun abandonInvalidCreate() {
-    createAuthorization?.let(coordinator::cancel)
+  private fun abandonInvalidCreate(): Boolean = if (cancelPendingCreate()) {
+    true
+  } else {
+    reject(Failure.FAILED)
+    false
+  }
+
+  private fun cancelPendingCreate(): Boolean {
+    val operation = createAuthorization ?: return true
     createAuthorization = null
+    val result = coordinator.cancel(operation)
+    return result !is AndroidVaultCommitResult.Failed ||
+      result.reason != AndroidVaultCoordinatorFailure.CleanupFailed
   }
 
   private fun resolve(value: Map<String, Any?>) {
@@ -1622,20 +2099,27 @@ internal class AndroidSecretFlowController(
   }
 
   private fun reject(failure: Failure) {
+    // The native vault is already durable. JavaScript must receive its exact public outcome so it
+    // can admit or recover the wallet; presentation/security teardown must never claim no change.
+    createdSeedOutcome?.let {
+      resolve(it)
+      return
+    }
+    val terminalFailure = if (cancelPendingCreate()) failure else Failure.FAILED
     if (!settled.compareAndSet(false, true)) return
     clearUiSecrets()
-    createAuthorization?.let(coordinator::cancel)
     openAuthorization?.let(coordinator::cancel)
     AndroidSecretFlowRegistry.remove(sessionId)
     fragment?.closeFromController()
     onSettled()
-    promise.reject(failure.code, failure.message, null)
+    promise.reject(terminalFailure.code, terminalFailure.message, null)
   }
 
   private fun interrupt(failure: Failure) = reject(failure)
 
   private fun clearUiSecrets() {
     cancelRecoveryTimeout()
+    clearOwnedPrivateKeyClipboard()
     unregisterCaptureProtection()
     biometricPrompt?.cancelAuthentication()
     biometricPrompt = null
@@ -1809,6 +2293,7 @@ internal class AndroidSecretFlowController(
     KEYSTORE_RESOURCE_LIMIT("E_KEYSTORE_RESOURCE_LIMIT", "The keystore exceeds a secure import limit."),
     KEYSTORE_UNSUPPORTED("E_KEYSTORE_UNSUPPORTED", "Only PBKDF2 Web3 V3 keystores are supported."),
     KEYSTORE_DUPLICATE("E_KEYSTORE_DUPLICATE", "That account already exists in Wren."),
+    IMPORT_DUPLICATE("E_SECRET_FLOW_DUPLICATE", "That account already exists in Wren."),
   }
 
   private fun buttonBackground(
@@ -1940,6 +2425,7 @@ internal class AndroidSecretFlowController(
     const val ACCESSIBLE_RECOVERY_TIMEOUT_MILLIS = 120_000L
     const val RECOVERY_WARNING_LEAD_MILLIS = 30_000L
     const val ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L
+    const val PRIVATE_KEY_CLIPBOARD_TIMEOUT_MILLIS = 60_000L
     const val MAX_BACKUP_COMPARISON_FAILURES = 3
     const val MAX_WEB3_KEYSTORE_LENGTH = 65_536
     const val MAX_WEB3_KEYSTORE_PASSWORD_LENGTH = 1_024
