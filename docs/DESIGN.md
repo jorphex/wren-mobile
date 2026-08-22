@@ -23,9 +23,13 @@ and tactile details, never in euphemisms for risk or authority.
   needed, one short consequence-oriented subtitle.
 - Use flat ledger rows and spacing for repeated information. Avoid ornamental
   cards, nested bordered boxes, and desktop-width forms.
-- Use sheets only for short, reversible choices. They size to content, have a
-  single Close action, isolate accessibility focus, restore launcher focus, and
-  never contain the final signing decision.
+- Use sheets only for short, reversible choices. They size to content, isolate
+  accessibility focus, restore launcher focus, and never contain an
+  authority-bearing decision.
+- Consequential app decisions use one full-screen review at a time. The review
+  leads with consequence and exact evidence, cancels on background, restores
+  the initiating control or documented editor fallback, and never substitutes
+  for native secret, signature, transaction, or WalletCall review.
 - Commit actions remain at least 48 dp; fields are at least 52 dp. Dense visual
   treatment must not shrink the semantic target.
 - Large text may reflow rows vertically. Never truncate an address, amount,
@@ -36,6 +40,8 @@ and tactile details, never in euphemisms for risk or authority.
 The canonical roles live in `src/design/wren.ts`. Use Recursive for human UI
 text and Fira Code only for addresses, hashes, paths, URLs, exact quantities,
 and bounded technical data. Functional text stays at or above 12 px.
+Controls use the compact 5 dp radius; emphasized cards and sheets use the
+desktop-aligned 8 dp radius.
 
 Gold means action/focus; moss and mist are supporting information; straw is a
 warning; clay is failure or danger. Color never carries state alone. Token and
@@ -52,6 +58,9 @@ deterministic local fallback and a visible unverified label.
   failure only. They never substitute for visible or spoken feedback.
 - Every async action exposes an honest busy, cancelled, failed, or settled state.
   Background, blur, and unmount withdraw stale presentation work.
+- Registry refresh may suspend connected-app admission while retaining the last
+  exact identity snapshot; a transient read is never presented as account
+  deletion or used to disconnect compatible sessions.
 
 ## Onboarding and accounts
 
@@ -83,4 +92,7 @@ take precedence over decoration.
 - Verify errors explain what changed and what did not change.
 - Verify public labels, ENS, RPC, token, and WalletConnect metadata never become
   signing authority through presentation.
+- Verify one recurring concept uses one shared component, selected state has a
+  visible non-color cue, functional text is at least 12 px, and every action is
+  at least 48 dp (52 dp for fields).
 - Keep physical Android/iOS qualification separate from visual source review.

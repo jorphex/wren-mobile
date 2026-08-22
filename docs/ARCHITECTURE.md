@@ -48,6 +48,12 @@ on dismissal or settlement. Backgrounding clears stale ownership and a bounded r
 prevents a failed launch from wedging navigation. Shared motion reads use one fail-closed native
 Reduce Motion subscription and disable nonessential fades when requested.
 
+Phase-2 presentation uses one `WrenScreen` scroll owner, flat ledger/fact rows, fixed action shelves,
+bounded short sheets, and full-screen app reviews. App reviews fail closed on background, restore the
+exact launcher or a documented editor fallback, and are never native signing or secret authority.
+Buttons and fields preserve 48/52 dp floors under caller styles, functional text stays at least 12
+px, and tab geometry grows with the actual accessibility font scale.
+
 The first signing-domain slice parses only `personal_sign` into an immutable, short-lived review
 snapshot. It accepts standard `[message, address]` and Wren-compatible legacy
 `[address, message]` ordering, preserves exact message bytes, bounds payload and requester metadata,
@@ -161,12 +167,28 @@ authoritative across restart until SDK session removal is confirmed. Response de
 the same terminal JSON-RPC value; the guarantee is no repeated wallet review/signing effect, not
 distributed exactly-once relay delivery.
 
-Session guardrails and WalletConnect safe-method handling are bounded foundations, not advertised
-session capabilities. They scope durable rules and EIP-2255-style permissions to a live session,
-recheck authority at request, queued-change, and immediately-before-native phases, and revoke local
-authority before remote settlement. Safe methods require a real wallet-owned review/warning
-presenter; because the product does not compose one yet, those methods and the guardrail runtime
-remain unadvertised.
+Session guardrails and WalletConnect safe-method handling scope durable rules and EIP-2255-style
+permissions to one live session. They recheck authority at request, queued-change, and
+immediately-before-native phases, and revoke local authority before remote settlement. The
+qualification runtime advertises a safe method only when the provider owns the route-independent
+review/warning presenter and the configured-chain, custom-token, permission, guardrail, revocation,
+and cached-asset ports are all composed. Ordinary builds and partial compositions remain
+unadvertised; there is no permissive or no-op presenter fallback.
+
+Safe-method reviews and guardrail warnings share one bounded FIFO, so only one authority surface can
+exist at a time and lifecycle withdrawal terminally rejects every queued or settling request before
+topic journals are cleared. Every review carries sanitized requester, exact account and chain, full
+bounded authority facts, and a complete fingerprint. Add-chain review shows every persisted RPC and
+currency/explorer fact. Its database notification carries one opaque commit origin: only that exact
+settling add-chain review survives its own synchronous registry refresh; absent or unrelated origins
+remain fail-closed.
+
+The provider exposes one revisioned account snapshot for proposal display and approval. Transport
+captures that revision plus a monotonic authority epoch, rechecks both after WalletKit approval, and
+durably fences/disconnects a returned stale topic. Account/chain registry refresh synchronously
+suspends new admission but retains the last ready transport identity; the refreshed snapshot resumes
+atomically and disconnects only sessions that are actually incompatible. True provider unmount
+withdraws the account and all handlers from the process-global transport.
 
 WalletConnect pairing is a Wallet-owned sheet. Its Expo Camera preview mounts only while the sheet
 is focused and the application is active, requests only QR decoding from the back camera, and
@@ -357,6 +379,13 @@ configuration before persistence. Clear removes those presentation rows but pres
 old logs do not reappear. These observations are neither an indexer nor comprehensive account
 history, and native transfers or older/arbitrary tokens can be absent.
 
+The Activity screen is capped to a recent 250-row projection. Its clear action therefore names the
+eligible completed transaction rows currently shown, while separately disclosing that every stored
+settled WalletConnect and incoming-token presentation row is removed. Older unshown transaction
+records, incoming cursors, active/protected transaction families, and Earn state remain. Incoming
+scans and recovery actions require focused foreground ownership and are aborted on lifecycle loss;
+late UI success is ignored while submission uncertainty remains durable.
+
 Each retained timeline row may open a strictly read-only local detail route. The route parameter is
 identity only: the application rereads and revalidates the exact operation, reconstructs bounded
 transaction facts without exposing serialized bytes or calldata, and keeps configured-RPC receipt
@@ -371,8 +400,10 @@ finality claim. Recovery actions remain exclusively on the Activity timeline.
 The separate read-only Inspector accepts bounded pasted transactions, calldata, typed data, and
 selected JSON-RPC request shapes. It canonicalizes only locally understood fields, decodes a small
 bundled standard ABI set when possible, labels missing context and untrusted configured-RPC evidence,
-and never writes state or reaches the vault, review queue, signing, or submission paths. It is not
-an arbitrary RPC, ABI, trace, deployment, verification, or transaction-execution tool.
+and never writes state or reaches the vault, review queue, signing, or submission paths. Its only
+optional network effect is normalized `eth_estimateGas` through the currently configured chain;
+pasted RPC URLs and arbitrary methods never become transport authority. It is not an arbitrary RPC,
+ABI, trace, deployment, verification, or transaction-execution tool.
 
 Schema v17 adds one default-off local transaction-notification preference plus at most 1,000 exact
 operation/hash/terminal-status delivery reservations. Enabling it explicitly requests OS alert
@@ -660,6 +691,10 @@ import validates the complete file before an all-or-nothing confirmed merge, and
 that addresses, labels, and notes are plaintext before creating a short-lived cache file. Archives
 never transfer local IDs, timestamps, or outside-Wren attestations.
 
+Contact import also carries a route-owned abort/generation lease through every awaited SQLite step
+and the final pre-commit boundary. Blur, background, cancellation, or a newer attempt expires that
+lease and rolls the transaction back; an old preview cannot regain mutation authority.
+
 The same schema stores a default-off recent-recipient preference and at most 50 confirmed native or
 ERC-20 recipients globally, scoped by selected local account and chain, retained for at most 365
 days. The shared Activity observer writes only after a fresh successful receipt for a submission
@@ -676,7 +711,8 @@ The settings export is a deterministic, size-bounded plaintext v1 interchange wi
 stale-target protection. It carries only balance/privacy-cover/notification preferences and enabled
 plus selected built-in chain IDs. It never exports accounts, contacts, activity, custom chains, RPC
 endpoints, WalletConnect state, vault material, or secrets; restore merges or replaces built-in
-enablement atomically after a preview.
+enablement atomically after a preview. Confirmation carries the exact preview target revision into
+the write seam, rejects drift with zero writes, and retains adapter CAS on that same revision.
 
 Schema v23 also stores a default-off presentation-cover preference. Once enabled through device
 authentication, the capture guard is mounted before lifecycle loss, native authority is locked on

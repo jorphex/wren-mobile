@@ -30,7 +30,10 @@ The current milestone includes Wallet, Activity, and Control destinations; produ
 fixed-catalog Earn routes; validated network/RPC editing, exact-authority balance and price caches,
 reviewed token discovery on five code-pinned EVM networks, ENS-assisted contacts/watch accounts, and
 searchable contact persistence with strict Wren JSON import/export; and
-production-plumbed transaction recovery. Watch-account details expose local labels, removal,
+production-plumbed transaction recovery. A shared native presentation system now covers onboarding,
+accounts, Home, Assets, Receive, Send, Earn, Activity, Inspector, Contacts, Networks, Settings, and
+consequence-oriented full-screen app reviews, with bounded motion, focus restoration, Dynamic Type,
+and 48 dp action targets. Watch-account details expose local labels, removal,
 full-address copy, and explicit read-only limits. Settings now contains persisted balance privacy,
 an optional authenticated presentation cover, sanitized copyable diagnostics, About, opt-in
 confirmed-recipient suggestions, and default-off best-effort local transaction alerts; there is no
@@ -50,7 +53,10 @@ weakening those distribution constants. A strict EIP-712 V4 path binds exact JSO
 signed and safe display trees and journals bounded WalletConnect requests; it is advertised only
 when that exact native capability is present.
 Active WalletConnect sessions show bounded granted account, EIP-155 network, method, and expiry
-facts without exposing opaque topics or expanding authority. Contacts may record only the user's
+facts without exposing opaque topics or expanding authority. Qualification-only safe methods and
+guardrail changes use one provider-owned, route-independent review queue with exact requester,
+account, chain, configuration, and authority evidence; partial compositions remain unadvertised.
+Contacts may record only the user's
 local statement that an address was checked outside Wren; this is never represented as verification
 or trust. A cross-platform child-account derivation boundary exists for exact recovery-phrase paths
 and is shown only when the native status reports that precise capability. The fixed
@@ -59,14 +65,18 @@ platform review, atomic workflow/outbox association, serial approval/action step
 submission, receipt-only crash recovery, and a receipt-bound independently refreshed locked-yvUSD
 exit. Ordinary Android and all iOS Earn gates remain false.
 Receive optionally encodes an exact native-asset amount as base units in its address-and-chain QR
-without adding token, function, memo, or invoice authority. Send accepts strict address-only QR input, resolves ENS through enabled configured Ethereum
+without adding token, function, memo, or invoice authority. The read-only Inspector parses bounded
+pasted transaction, calldata, typed-data, and selected JSON-RPC shapes and may estimate gas only
+through the currently configured chain; it cannot sign, submit, deploy, verify, or adopt pasted RPC
+authority. Send accepts strict address-only QR input, resolves ENS through enabled configured Ethereum
 mainnet RPC with fresh same-address checks, and derives a short-lived native Max from conservative
 fee evidence. The exact ERC-20 transfer profile, Rust/FFI analyzer, and durable outbox discriminator
 are joined by exact native review/signing and one-shot recovery-aware submission in qualification
 builds. Activity additionally retains privacy-minimal settled WalletConnect request outcomes and
 bounded recent incoming ERC-20 observations from configured RPCs; it explicitly does not claim
 complete account history. Distribution JavaScript and platform launchers remain independently
-false-gated.
+false-gated. Fee editing, replacement, and Sweep remain hidden product controls until their exact
+pre-terminal persistence and continuation evidence can be presented truthfully.
 
 The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node and npm are
 exact-pinned; application versions are lockfile-resolved within Expo-compatible ranges. A local
