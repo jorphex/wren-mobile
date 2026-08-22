@@ -4,6 +4,10 @@ import test from "node:test";
 
 const overview = readFileSync("app/earn/index.tsx", "utf8");
 const detail = readFileSync("app/earn/[id].tsx", "utf8");
+const earnPrimitives = readFileSync(
+  "src/components/earn/EarnPrimitives.tsx",
+  "utf8",
+);
 const catalogHook = readFileSync(
   "src/components/earn/useEarnCatalog.ts",
   "utf8",
@@ -39,6 +43,10 @@ test("Earn routes are normally navigable and catalog identities stay local", () 
   assert.match(overview, /router\.canGoBack\(\)/u);
   assert.match(overview, /router\.replace\("\/"\)/u);
   assert.match(detail, /getEarnVault\(vaultId\)/u);
+  assert.match(
+    earnPrimitives,
+    /subtitle=\{compactAddress\(selected\.address\)\}/u,
+  );
   assert.match(detail, /router\.replace\("\/earn"\)/u);
   assert.match(catalogHook, /createEarnReadOnlyCatalogView/u);
   assert.match(catalogHook, /readEarnReadAuthoritySnapshot/u);
@@ -46,10 +54,7 @@ test("Earn routes are normally navigable and catalog identities stay local", () 
 });
 
 test("Earn uses the shared Wren-native screen, list, state, and evidence system", () => {
-  const primitives = readFileSync(
-    "src/components/earn/EarnPrimitives.tsx",
-    "utf8",
-  );
+  const primitives = earnPrimitives;
   assert.match(overview, /WrenScreen/u);
   assert.match(overview, /WrenStateView/u);
   assert.match(overview, /WrenEvidenceText/u);
@@ -64,7 +69,7 @@ test("Earn uses the shared Wren-native screen, list, state, and evidence system"
   assert.doesNotMatch(primitives, /borderTopWidth/u);
   assert.match(primitives, /fontFamily: wrenFonts\.uiMedium/u);
   assert.match(primitives, /fontFamily: wrenFonts\.uiRegular/u);
-  assert.match(primitives, /minHeight: 64/u);
+  assert.match(primitives, /minHeight: 60/u);
   assert.match(primitives, /paddingVertical: wrenSpace\[2\]/u);
   assert.match(yearnLogo, /viewBox="0 0 929\.7 256\.1"/u);
   assert.match(yearnLogo, /Official Yearn landscape mark/u);
@@ -73,14 +78,10 @@ test("Earn uses the shared Wren-native screen, list, state, and evidence system"
   assert.match(primitives, /showChain=\{false\}/u);
   assert.doesNotMatch(primitives, /item\.vault\.asset\.symbol\} ·/u);
   assert.match(primitives, /vaultRow/u);
-  assert.match(
-    primitives,
-    /vaultRow: \{[\s\S]*?borderBottomWidth: StyleSheet\.hairlineWidth,/u,
-  );
+  assert.doesNotMatch(primitives, /borderBottomWidth/u);
   assert.match(primitives, /vaultApy: \{[^}]*color: wrenColors\.textPrimary/u);
   assert.doesNotMatch(primitives, /vaultApy: \{[^}]*color: wrenColors\.gold/u);
   assert.match(overview, /RefreshControl/u);
-  assert.doesNotMatch(primitives, /borderRadius/u);
 });
 
 test("Kong metadata remains account-free and optional", () => {
@@ -116,6 +117,23 @@ test("Earn detail distinguishes catalog authority from an empty account book", (
   assert.match(detail, /Deposits finish staked as ysyBOLD/u);
   assert.match(detail, /<EarnSection label="Position">/u);
   assert.doesNotMatch(detail, /<EarnSection flow label="Position">/u);
+});
+
+test("Earn account-derived values follow the fail-closed global privacy setting", () => {
+  assert.match(detail, /useBalancePrivacyPresentation\(database, \[\]\)/u);
+  assert.match(detail, /valuesHidden=\{privacy\.accountValuesHidden\}/u);
+  assert.match(detail, /valuesHidden = true/u);
+  assert.match(detail, /\? MASKED_BALANCE_VALUE/u);
+  assert.match(workflowActions, /valuesHidden = true/u);
+  assert.match(
+    workflowActions,
+    /const effectiveAmount = valuesHidden && amountUsesMax \? "" : amount/u,
+  );
+  assert.match(workflowActions, /amountBaseUnits\(effectiveAmount,/u);
+  assert.match(
+    workflowActions,
+    /\(currentAction === "deposit" \|\| currentAction === "stake"\) &&\s*!valuesHidden &&\s*snapshot\.assetBalanceBaseUnits > 0n/u,
+  );
 });
 
 test("position reads are one-vault, focus-scoped, and cancelled on blur or background", () => {

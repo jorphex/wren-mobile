@@ -1,6 +1,6 @@
 /** The public, read-only health view of a configured RPC endpoint. */
 export type RpcEndpointStatus =
-  "disabled" | "unknown" | "failed" | "active" | "standby";
+  "disabled" | "unknown" | "failed" | "wrong-network" | "active" | "standby";
 
 export interface RpcEndpointHealth {
   readonly id: string;

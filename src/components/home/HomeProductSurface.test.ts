@@ -11,13 +11,17 @@ test("Home delegates its visual hierarchy to shared native wallet components", (
   assert.match(home, /<HomeAccountHeader/u);
   assert.match(home, /<HomeBalanceSummary/u);
   assert.match(home, /<HomeQuickActions/u);
+  assert.match(home, /isSendSupportedChain\(chainSnapshot\.selected\.id\)/u);
+  assert.match(home, /selectedBackupVaultId \?\? pendingBackupVaultIds\[0\]/u);
+  assert.match(home, /Back up another wallet/u);
+  assert.match(home, /Another wallet’s recovery phrase backup/u);
   assert.match(home, /openSheet\(\s*"walletconnect"/u);
   const walletConnect = source(
     "src/components/home/HomeWalletConnectPresenter.tsx",
   );
   assert.match(walletConnect, /label="Connect another"/u);
   assert.match(home, /<HomeAssetSection/u);
-  assert.match(assets, /<WrenLedgerSection/u);
+  assert.match(assets, /<WrenListSection/u);
   assert.match(assets, /<AssetBalanceRow/u);
   assert.doesNotMatch(home, /function WalletAssetPreviewRow/u);
 });
@@ -71,7 +75,9 @@ test("Home account and network choices use the shared compact radio control", ()
   assert.match(home, /<NetworkScopeChooser/u);
   assert.match(scopeChooser, /<WrenSelectionOption/u);
   assert.match(selection, /accessibilityRole="radio"/u);
-  assert.match(selection, /styles\.selectedRail/u);
+  assert.doesNotMatch(selection, /selectedRail/u);
+  assert.match(selection, /borderWidth: 1/u);
+  assert.match(selection, /fontFamily: wrenFonts\.uiSemibold/u);
   assert.doesNotMatch(selection, /WrenIcon/u);
   assert.match(
     selection,

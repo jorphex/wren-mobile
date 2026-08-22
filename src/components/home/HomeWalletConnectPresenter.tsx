@@ -45,6 +45,8 @@ export function HomeWalletConnectPresenter({
   configuredChains,
   controller,
   currentTimeSeconds,
+  disconnectStatus,
+  disconnectStatusTarget,
   proposalAuthority,
   onApproveProposal,
   onClose,
@@ -67,6 +69,8 @@ export function HomeWalletConnectPresenter({
   configuredChains: readonly EvmChainConfig[];
   controller: Controller;
   currentTimeSeconds: number;
+  disconnectStatus: string | undefined;
+  disconnectStatusTarget: RefObject<unknown>;
   proposalAuthority: Readonly<{
     readonly revision: number;
     readonly account:
@@ -217,7 +221,7 @@ export function HomeWalletConnectPresenter({
         }}
         pending={controller.busy}
         pendingLabel="Connecting…"
-        title={`Connect ${proposalPresentation?.label ?? "app"}?`}
+        title={`Connect to ${proposalPresentation?.label ?? "this app"}?`}
         visible={activeSurface === "connections" && proposal !== undefined}
       >
         {proposal ? (
@@ -307,6 +311,8 @@ export function HomeWalletConnectPresenter({
           <ConnectedSessions
             configuredChains={configuredChains}
             controller={controller}
+            disconnectStatus={disconnectStatus}
+            disconnectStatusTarget={disconnectStatusTarget}
             onConnect={() => {
               onSetPairingMode("scanner");
               onSetSurface("walletconnect");
@@ -337,12 +343,16 @@ export function HomeWalletConnectPresenter({
 function ConnectedSessions({
   configuredChains,
   controller,
+  disconnectStatus,
+  disconnectStatusTarget,
   onConnect,
   onDisconnectAll,
   onDisconnectSession,
 }: Readonly<{
   configuredChains: readonly EvmChainConfig[];
   controller: Controller;
+  disconnectStatus: string | undefined;
+  disconnectStatusTarget: RefObject<unknown>;
   onConnect: () => void;
   onDisconnectAll: (launcher: HomeWalletConnectLauncherRef) => void;
   onDisconnectSession: (
@@ -386,7 +396,14 @@ function ConnectedSessions({
     );
   }
   return (
-    <View style={styles.sessionFlow}>
+    <View
+      accessibilityLiveRegion="polite"
+      ref={disconnectStatusTarget as RefObject<View>}
+      style={styles.sessionFlow}
+    >
+      {disconnectStatus ? (
+        <WrenNotice message={disconnectStatus} title="Connection updated" />
+      ) : null}
       {controller.state.sessions === 0 ? (
         <WrenStateView
           compact
@@ -493,7 +510,7 @@ function PairingContent({
         compact
         actionLabel="Try again"
         kind="error"
-        message="Could not start WalletConnect."
+        message="Could not start WalletConnect. Try again."
         onAction={controller.retryStart}
         title="WalletConnect unavailable"
       />
@@ -539,7 +556,7 @@ function PairingContent({
             controller.state.message ?? "Keep Wren open while the app connects."
           }
           tone={recoverable ? "warning" : "pending"}
-          title={recoverable ? "No request arrived" : "Waiting for request"}
+          title={recoverable ? "No request received" : "Waiting for request"}
         />
         {recoverable ? (
           <View
@@ -653,7 +670,7 @@ function SessionPermissionRow({
         <WrenFactRow
           emphasis="warning"
           label="Permissions"
-          value="Not reported"
+          value="Not provided"
         />
       )}
       <WrenFactRow label="Expires" value={permissions.expires} />

@@ -141,12 +141,14 @@ export function EarnWorkflowActions({
   account,
   onRefresh,
   snapshot,
+  valuesHidden = true,
   variantId,
   vault,
 }: Readonly<{
   readonly account: Account | undefined;
   readonly onRefresh: () => void;
   readonly snapshot: EarnVaultPositionSnapshot | undefined;
+  readonly valuesHidden?: boolean;
   readonly variantId: EarnVariantId;
   readonly vault: EarnCatalogDefinition;
 }>) {
@@ -166,6 +168,7 @@ export function EarnWorkflowActions({
     () => actionsFor(vault, variantId)[0] ?? "deposit",
   );
   const [amount, setAmount] = useState("");
+  const [amountUsesMax, setAmountUsesMax] = useState(false);
   const [message, setMessage] = useState<EarnActionMessage>();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(false);
@@ -177,6 +180,11 @@ export function EarnWorkflowActions({
       }>
     | undefined
   >(undefined);
+
+  // A Max-derived value must never be parsed or submitted while account values
+  // are hidden. It becomes available again only after the user explicitly
+  // reveals account values; manual input never carries Max provenance.
+  const effectiveAmount = valuesHidden && amountUsesMax ? "" : amount;
 
   const invalidateAttempt = useCallback(() => {
     viewGeneration.current += 1;
@@ -326,7 +334,7 @@ export function EarnWorkflowActions({
           const baseUnits = active
             ? active.workflow.request.amountBaseUnits
             : needsAmount
-              ? amountBaseUnits(amount, amountAsset.decimals)
+              ? amountBaseUnits(effectiveAmount, amountAsset.decimals)
               : "0";
           const request =
             active?.workflow.request ??
@@ -505,26 +513,31 @@ export function EarnWorkflowActions({
               inputMode="decimal"
               keyboardType="decimal-pad"
               label={`${amountSymbol} amount`}
-              onChangeText={setAmount}
+              onChangeText={(value) => {
+                setAmountUsesMax(false);
+                setAmount(value);
+              }}
               placeholder="0"
               valueRole="technical"
-              value={amount}
+              value={effectiveAmount}
             />
           </View>
           {(currentAction === "deposit" || currentAction === "stake") &&
+          !valuesHidden &&
           snapshot.assetBalanceBaseUnits > 0n ? (
             <WrenButton
               accessibilityLabel={`Use available ${amountSymbol}`}
               disabled={busy}
               label="Use max"
-              onPress={() =>
+              onPress={() => {
+                setAmountUsesMax(true);
                 setAmount(
                   formatUnits(
                     snapshot.assetBalanceBaseUnits,
                     amountAsset.decimals,
                   ),
-                )
-              }
+                );
+              }}
               variant="secondary"
             />
           ) : null}

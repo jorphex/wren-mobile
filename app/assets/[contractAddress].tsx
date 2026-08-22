@@ -43,13 +43,16 @@ import {
   useBalancePrivacyPresentation,
 } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { canonicalizeEip155ChainId } from "../../src/domain/chain";
 import type { Erc20AssetDefinition } from "../../src/domain/asset";
+import { isSendSupportedChain } from "../../src/domain/sendRouteAsset";
 import {
   revalidateBalancePrivacyScope,
   type BalancePrivacyScope,
@@ -69,6 +72,7 @@ type DetailState =
       networkName: string;
       networkEnabled: boolean;
       accountId: string | undefined;
+      canSend: boolean;
     }>
   | Readonly<{
       kind: "reviewed";
@@ -77,6 +81,7 @@ type DetailState =
       networkName: string;
       networkEnabled: boolean;
       accountId: string | undefined;
+      canSend: boolean;
     }>;
 
 function one(value: string | string[] | undefined): string | undefined {
@@ -87,6 +92,7 @@ export default function AssetDetailScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
+  const navigateOnce = useSingleNavigation();
   const removalAlert = useSingleAction();
   const hideAlert = useSingleAction();
   const params = useLocalSearchParams<{
@@ -179,6 +185,9 @@ export default function AssetDetailScreen() {
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
             accountId: accountRegistry.selected?.id,
+            canSend:
+              accountRegistry.selected != null &&
+              accountRegistry.selected.type !== "watch",
           });
         } else {
           setDetail({
@@ -188,6 +197,9 @@ export default function AssetDetailScreen() {
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
             accountId: accountRegistry.selected?.id,
+            canSend:
+              accountRegistry.selected != null &&
+              accountRegistry.selected.type !== "watch",
           });
         }
       } catch {
@@ -369,6 +381,27 @@ export default function AssetDetailScreen() {
   return (
     <>
       <WrenScreen
+      actionShelf={
+        detail?.canSend &&
+        selectedNetworkMatches &&
+        isSendSupportedChain(detail.definition.chainId) ? (
+          <WrenActionShelf>
+            <WrenButton
+              label={`Send ${detail.definition.symbol}`}
+              onPress={() =>
+                navigateOnce({
+                  pathname: "/send",
+                  params: {
+                    asset: "erc20",
+                    chainId: detail.definition.chainId,
+                    contractAddress: detail.definition.contractAddress,
+                  },
+                })
+              }
+            />
+          </WrenActionShelf>
+        ) : undefined
+      }
       backDisabled={removing}
       onBack={goBack}
       refreshControl={
@@ -625,7 +658,13 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
   },
   section: { gap: wrenSpace[3] },
-  facts: { borderTopColor: wrenColors.borderSubtle, borderTopWidth: 1 },
+  facts: {
+    backgroundColor: wrenColors.card,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: wrenSpace[3],
+  },
   sourceNote: { gap: wrenSpace[2] },
   visuallyHidden: {
     height: 1,

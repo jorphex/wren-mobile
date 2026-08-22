@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import {
+  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -16,6 +17,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
+import { useWrenPressFeedback } from "../useWrenPressFeedback";
 
 type LauncherRef = RefObject<React.ElementRef<typeof Pressable> | null>;
 
@@ -48,16 +50,25 @@ export function HomeAccountHeader({
 }>) {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.15;
+  const accountPress = useWrenPressFeedback();
+  const copyPress = useWrenPressFeedback();
+  const networkPress = useWrenPressFeedback();
   return (
     <View style={[styles.root, largeText && styles.rootLargeText]}>
       <View style={styles.accountGroup}>
-        <Pressable
+        <AnimatedPressable
           ref={accountLauncherRef}
           accessibilityHint="Choose the account Wallet uses"
           accessibilityLabel={`${accountName}, ${accountAddress}`}
           accessibilityRole="button"
           onPress={onOpenAccount}
-          style={({ pressed }) => [styles.account, pressed && styles.pressed]}
+          onPressIn={accountPress.onPressIn}
+          onPressOut={accountPress.onPressOut}
+          style={[
+            styles.account,
+            accountPress.style,
+            accountPress.pressed && styles.pressed,
+          ]}
         >
           <View accessibilityElementsHidden style={styles.accountMark}>
             <WrenIcon
@@ -78,8 +89,8 @@ export function HomeAccountHeader({
               {compactAddress(accountAddress)}
             </Text>
           </View>
-        </Pressable>
-        <Pressable
+        </AnimatedPressable>
+        <AnimatedPressable
           accessibilityHint="Copies the complete account address"
           accessibilityLabel={
             addressCopied
@@ -88,9 +99,12 @@ export function HomeAccountHeader({
           }
           accessibilityRole="button"
           onPress={onCopyAddress}
-          style={({ pressed }) => [
+          onPressIn={copyPress.onPressIn}
+          onPressOut={copyPress.onPressOut}
+          style={[
             styles.iconAction,
-            pressed && styles.pressed,
+            copyPress.style,
+            copyPress.pressed && styles.pressed,
           ]}
         >
           <WrenIcon
@@ -100,19 +114,22 @@ export function HomeAccountHeader({
             name={addressCopied ? "check" : "copy"}
             size={16}
           />
-        </Pressable>
+        </AnimatedPressable>
       </View>
       <View style={[styles.actions, largeText && styles.actionsLargeText]}>
-        <Pressable
+        <AnimatedPressable
           ref={networkLauncherRef}
           accessibilityHint="Choose which networks Wallet shows"
           accessibilityLabel={`Network scope, ${networkName}${networkScope === "home" ? ", Home network" : ""}`}
           accessibilityRole="button"
           onPress={onOpenNetwork}
-          style={({ pressed }) => [
+          onPressIn={networkPress.onPressIn}
+          onPressOut={networkPress.onPressOut}
+          style={[
             styles.network,
             largeText && styles.networkLargeText,
-            pressed && styles.pressed,
+            networkPress.style,
+            networkPress.pressed && styles.pressed,
           ]}
         >
           <View
@@ -127,11 +144,13 @@ export function HomeAccountHeader({
             name="chevron-down"
             size={14}
           />
-        </Pressable>
+        </AnimatedPressable>
       </View>
     </View>
   );
 }
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const styles = StyleSheet.create({
   root: {

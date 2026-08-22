@@ -80,7 +80,7 @@ export default function EarnOverviewScreen() {
       ) : catalog.phase === "loading" || !catalog.view ? (
         <WrenStateView
           kind="loading"
-          message="Reading Wren's fixed Yearn catalog."
+          message="Reading the fixed Yearn catalog."
           title="Loading vaults"
         />
       ) : (
@@ -98,7 +98,7 @@ export default function EarnOverviewScreen() {
             );
             if (!items || items.length === 0) return null;
             return (
-              <EarnSection key={chainId} label={chainLabel[chainId]}>
+              <EarnSection key={chainId} label={chainLabel[chainId]} list>
                 {items.map((item) => (
                   <EarnVaultRow
                     key={item.vault.id}

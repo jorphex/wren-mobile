@@ -25,6 +25,7 @@ import {
   supportedSessionMethods,
   type SupportedSessionMethod,
 } from "../../domain/walletConnect";
+import { isWalletCallNativeSupportedChain } from "../../domain/walletCallNative";
 import type { VaultStatus } from "../../ports/vault";
 import { WalletConnectSafetyPresenter } from "./WalletConnectSafetyPresenter";
 
@@ -177,8 +178,6 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
     qualifiedVault && vaultStatus.canExecuteWalletCalls === true;
   const canManageWalletChains =
     qualificationBuild && (canSignNativeTransfer || canSignContractCall);
-  const walletConnectAuthorityReady =
-    authority.phase === "ready" && (!qualificationBuild || qualifiedVault);
   const qualification = useMemo(
     () => ({
       database,
@@ -203,10 +202,26 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       qualificationBuild,
     ],
   );
-  const supportedChains =
+  const writeMethodsAdvertised =
+    authority.phase === "ready" &&
+    authority.account != null &&
+    authority.account?.type !== "watch" &&
+    (canExecuteWalletCalls || canSignNativeTransfer || canSignContractCall);
+  const admissibleChains =
     authority.phase === "ready"
-      ? authority.supportedChains
+      ? writeMethodsAdvertised
+        ? authority.supportedChains.filter(isWalletCallNativeSupportedChain)
+        : authority.supportedChains
       : DEFAULT_SUPPORTED_CHAINS;
+  const walletConnectAuthorityReady =
+    authority.phase === "ready" &&
+    (!qualificationBuild || qualifiedVault) &&
+    admissibleChains.length > 0;
+  // The transport requires a non-empty configuration even while authority is
+  // withdrawn. accountStateReady remains false, so this fallback advertises
+  // nothing until an honest account/chain intersection is available.
+  const supportedChains =
+    admissibleChains.length > 0 ? admissibleChains : DEFAULT_SUPPORTED_CHAINS;
   const supportedMethods = useMemo(
     () =>
       walletConnectAuthorityReady && authority.account

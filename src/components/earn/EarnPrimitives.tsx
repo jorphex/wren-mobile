@@ -1,5 +1,6 @@
 import type { PropsWithChildren, ReactNode } from "react";
 import {
+  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -15,6 +16,7 @@ import {
   formatUntrustedEarnUsd,
 } from "../../application/earnReadOnlyCatalog";
 import type { Account } from "../../domain/account";
+import { compactAddress } from "../../design/addressPresentation";
 import {
   wrenColors,
   wrenFonts,
@@ -24,10 +26,11 @@ import {
 } from "../../design/wren";
 import { AssetMark } from "../assets/AssetMark";
 import { WrenButton } from "../WrenButton";
-import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
+import { WrenFactRow, WrenLedgerSection, WrenListSection } from "../WrenLedger";
 import { WrenIcon } from "../WrenIcon";
 import { WrenListRow } from "../WrenListRow";
 import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
+import { useWrenPressFeedback } from "../useWrenPressFeedback";
 
 export function EarnSection({
   children,
@@ -35,14 +38,30 @@ export function EarnSection({
   aside,
   flow = false,
   footer,
+  list = false,
   separated = false,
 }: PropsWithChildren<{
   readonly label: string;
   readonly aside?: string;
   readonly flow?: boolean;
   readonly footer?: ReactNode;
+  readonly list?: boolean;
   readonly separated?: boolean;
 }>) {
+  if (list) {
+    return (
+      <WrenListSection
+        accessory={
+          aside ? <Text style={styles.sectionAside}>{aside}</Text> : null
+        }
+        footer={footer}
+        style={separated ? styles.sectionSeparated : undefined}
+        title={label}
+      >
+        {children}
+      </WrenListSection>
+    );
+  }
   return (
     <WrenLedgerSection
       accessory={
@@ -65,6 +84,7 @@ export function EarnVaultRow({
   readonly item: EarnReadOnlyCatalogItem;
   readonly onPress: () => void;
 }) {
+  const pressFeedback = useWrenPressFeedback();
   const { width } = useWindowDimensions();
   const stacked = useWrenLargeTextLayout() || width < 360;
   const observation = earnVariantObservation(item);
@@ -85,15 +105,18 @@ export function EarnVaultRow({
     ? `third-party unverified APY ${apy}, TVL ${tvl}, risk ${risk}`
     : "Yearn market data unavailable";
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityHint="Opens read-only vault details"
       accessibilityLabel={`${item.vault.name}, ${item.vault.asset.symbol}, ${item.vault.chainName}, ${networkStatus ? `${networkStatus}, ` : ""}${metadataLabel}`}
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => [
+      onPressIn={pressFeedback.onPressIn}
+      onPressOut={pressFeedback.onPressOut}
+      style={[
         styles.vaultRow,
         stacked && styles.vaultRowStacked,
-        pressed && styles.pressed,
+        pressFeedback.style,
+        pressFeedback.pressed && styles.pressed,
       ]}
     >
       <AssetMark
@@ -135,9 +158,11 @@ export function EarnVaultRow({
         size={18}
         style={styles.vaultChevron}
       />
-    </Pressable>
+    </AnimatedPressable>
   );
 }
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export function EarnAccountSelector({
   selected,
@@ -154,7 +179,7 @@ export function EarnAccountSelector({
       accessibilityHint="Opens the account selector"
       accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account. Full address ${selected.address}`}
       onPress={onManage}
-      subtitle={selected.address}
+      subtitle={compactAddress(selected.address)}
       title={selected.type === "watch" ? "Watch-only account" : "Local wallet"}
     />
   );
@@ -275,11 +300,10 @@ const styles = StyleSheet.create({
   },
   vaultRow: {
     alignItems: "flex-start",
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     gap: wrenSpace[3],
-    minHeight: 64,
+    minHeight: 60,
+    marginBottom: wrenSpace[1],
     paddingVertical: wrenSpace[2],
   },
   vaultRowStacked: { alignItems: "flex-start" },

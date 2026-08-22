@@ -40,7 +40,7 @@ test("Control has one connected-apps entry that opens the existing surface", () 
     control,
     /accessibilityHint=\{`Opens \$\{row\.title\}`\}/u,
   );
-  assert.match(control, /divided=\{index < rows\.length - 1\}/u);
+  assert.doesNotMatch(control, /divided=/u);
   assert.match(control, /showChevron/u);
 });
 
@@ -78,6 +78,14 @@ test("the coordinator activates V3 only through the route-independent safety com
   assert.match(provider, /Local wallet/u);
 });
 
+test("WalletConnect advertises write methods only on chains every handler supports", () => {
+  assert.match(
+    provider,
+    /writeMethodsAdvertised[\s\S]*authority\.supportedChains\.filter\(isWalletCallNativeSupportedChain\)/u,
+  );
+  assert.match(provider, /admissibleChains\.length > 0/u);
+});
+
 test("Home presents the provider-owned existing-chain switch grant", () => {
   assert.match(
     provider,
@@ -103,5 +111,8 @@ test("Home disconnect reviews retain the exact pressed control for focus restora
     /ref=\{disconnectLauncher\}[\s\S]*onPress=\{\(\) => onDisconnect\(disconnectLauncher\)\}/u,
   );
   assert.match(home, /setDisconnectReview\(\{ kind: "all", launcher \}\)/u);
-  assert.match(home, /restoreFocusRef: disconnectReview\.launcher/u);
+  assert.match(home, /restoreFocusRef=\{disconnectRestoreTarget\}/u);
+  assert.match(home, /dismissRestoreFocusRef: disconnectStatusTarget/u);
+  assert.match(home, /AccessibilityInfo\.announceForAccessibility\(status\)/u);
+  assert.match(homeWalletConnectPresenter, /Connection updated/u);
 });

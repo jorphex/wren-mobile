@@ -60,6 +60,7 @@ import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPr
 import type { Account } from "../../src/domain/account";
 import type { Eip155ChainId } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
+import { isSendSupportedChain } from "../../src/domain/sendRouteAsset";
 import { WrenButton } from "../../src/components/WrenButton";
 import type { AssetBalanceQuote } from "../../src/components/assets/AssetBalanceRow";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
@@ -215,7 +216,10 @@ export default function HomeScreen() {
   const pullRefreshSawLoading = useRef(false);
   const [activeSheet, setActiveSheet] = useState<HomeSheet>(null);
   const [disconnectReview, setDisconnectReview] = useState<DisconnectReview>();
+  const [disconnectStatus, setDisconnectStatus] = useState<string>();
   const disconnectReviewOpen = useRef(false);
+  const disconnectRestoreTarget = useRef<unknown>(null);
+  const disconnectStatusTarget = useRef<React.ElementRef<typeof View>>(null);
   const [currentTimeSeconds, setCurrentTimeSeconds] = useState(() =>
     Math.floor(Date.now() / 1_000),
   );
@@ -506,19 +510,23 @@ export default function HomeScreen() {
     }
   };
 
-  const disconnectAllSessions = async () => {
+  const disconnectAllSessions = async (): Promise<boolean> => {
     try {
       await walletConnect.disconnectAllSessions();
+      return true;
     } catch {
       // The hook owns the user-safe failure state.
+      return false;
     }
   };
 
-  const disconnectSession = async (id: string) => {
+  const disconnectSession = async (id: string): Promise<boolean> => {
     try {
       await walletConnect.disconnectSession(id);
+      return true;
     } catch {
       // The hook owns the user-safe failure state.
+      return false;
     }
   };
 
@@ -533,6 +541,8 @@ export default function HomeScreen() {
       return;
     systemActionFlight.run(() => {
       disconnectReviewOpen.current = true;
+      setDisconnectStatus(undefined);
+      disconnectRestoreTarget.current = launcher.current;
       setDisconnectReview({ kind: "all", launcher });
       systemActionFlight.release();
     });
@@ -551,6 +561,8 @@ export default function HomeScreen() {
     });
     systemActionFlight.run(() => {
       disconnectReviewOpen.current = true;
+      setDisconnectStatus(undefined);
+      disconnectRestoreTarget.current = launcher.current;
       setDisconnectReview({
         id,
         kind: "session",
@@ -572,8 +584,19 @@ export default function HomeScreen() {
   const confirmDisconnectReview = async () => {
     const review = disconnectReview;
     if (!review || walletConnect.busy) return;
-    if (review.kind === "all") await disconnectAllSessions();
-    else await disconnectSession(review.id);
+    const disconnected =
+      review.kind === "all"
+        ? await disconnectAllSessions()
+        : await disconnectSession(review.id);
+    if (disconnected) {
+      const status =
+        review.kind === "all"
+          ? "All apps disconnected."
+          : `${review.label} disconnected.`;
+      setDisconnectStatus(status);
+      disconnectRestoreTarget.current = disconnectStatusTarget.current;
+      AccessibilityInfo.announceForAccessibility(status);
+    }
     disconnectReviewOpen.current = false;
     setDisconnectReview(undefined);
     systemActionFlight.release();
@@ -620,10 +643,17 @@ export default function HomeScreen() {
   const canSend =
     activeAccount?.type !== "watch" &&
     Boolean(activeAccount) &&
+    Boolean(chainSnapshot && isSendSupportedChain(chainSnapshot.selected.id)) &&
     vault.phase === "ready" &&
     vault.status.canSignNativeTransfer === true;
   const pendingBackupVaultIds =
     vault.phase === "ready" ? vault.pendingBackupVaultIds : [];
+  const selectedBackupVaultId =
+    activeAccount?.type === "seed" &&
+    pendingBackupVaultIds.includes(activeAccount.vaultId)
+      ? activeAccount.vaultId
+      : undefined;
+  const nextBackupVaultId = selectedBackupVaultId ?? pendingBackupVaultIds[0];
   const recoverableVaultIds =
     vault.phase === "ready" ? vault.recoverableVaultIds : [];
   const visiblePortfolio: AssetPortfolioSnapshot | undefined =
@@ -1201,7 +1231,7 @@ export default function HomeScreen() {
     }
   };
   const backUpNextWallet = async () => {
-    const vaultId = pendingBackupVaultIds[0];
+    const vaultId = nextBackupVaultId;
     if (!vaultId || backupInProgress) return;
 
     setBackupError(undefined);
@@ -1311,6 +1341,7 @@ export default function HomeScreen() {
     if (activeSheet === "walletconnect") cancelWalletConnectPairing();
     setPairingUri("");
     setPairingMode("scanner");
+    setDisconnectStatus(undefined);
     setActiveSheet(null);
     if (sheet === "accounts" && (origin === "assets" || origin === "earn")) {
       if (router.canGoBack()) router.back();
@@ -1403,11 +1434,19 @@ export default function HomeScreen() {
             error={backupError}
             message={
               pendingBackupVaultIds.length === 1
-                ? "Your recovery phrase backup is not verified. You need it to restore this wallet if this device is lost."
+                ? selectedBackupVaultId
+                  ? "This recovery phrase backup is not verified. You need it to restore this wallet if this device is lost."
+                  : "Another wallet’s recovery phrase backup is not verified. You need it to restore that wallet if this device is lost."
                 : `${pendingBackupVaultIds.length} recovery phrase backups are not verified. You need them to restore these wallets if this device is lost.`
             }
             onPress={() => void backUpNextWallet()}
-            title="Back up your wallet"
+            title={
+              pendingBackupVaultIds.length === 1
+                ? selectedBackupVaultId
+                  ? "Back up this wallet"
+                  : "Back up another wallet"
+                : "Back up wallets"
+            }
           />
         ) : null}
 
@@ -1810,6 +1849,8 @@ export default function HomeScreen() {
         configuredChains={chainSnapshot?.chains ?? []}
         controller={walletConnect}
         currentTimeSeconds={currentTimeSeconds}
+        disconnectStatus={disconnectStatus}
+        disconnectStatusTarget={disconnectStatusTarget}
         onApproveProposal={(proposalId, expected) =>
           void approveProposal(proposalId, expected)
         }
@@ -1839,14 +1880,15 @@ export default function HomeScreen() {
               ? `This ends the WalletConnect session for ${disconnectReview.origin}.`
               : "This WalletConnect session will end."
         }
+        {...(disconnectStatus
+          ? { dismissRestoreFocusRef: disconnectStatusTarget }
+          : {})}
         kind="destructive"
         onCancel={cancelDisconnectReview}
         onConfirm={() => void confirmDisconnectReview()}
         pending={walletConnect.busy}
         pendingLabel="Disconnecting…"
-        {...(disconnectReview && {
-          restoreFocusRef: disconnectReview.launcher,
-        })}
+        restoreFocusRef={disconnectRestoreTarget}
         title={
           disconnectReview?.kind === "all"
             ? "Disconnect all apps?"
@@ -1889,7 +1931,14 @@ function HomeRadioRow({
       <View style={styles.selectionRowContent}>
         {leading}
         <View style={styles.selectionRowCopy}>
-          <Text style={styles.selectionRowTitle}>{title}</Text>
+          <Text
+            style={[
+              styles.selectionRowTitle,
+              checked && styles.selectionRowTitleSelected,
+            ]}
+          >
+            {title}
+          </Text>
           <Text style={styles.selectionRowSubtitle}>{subtitle}</Text>
         </View>
       </View>
@@ -1934,12 +1983,14 @@ const styles = StyleSheet.create({
   },
   requestBanner: {
     alignItems: "center",
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    backgroundColor: wrenColors.card,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: 8,
+    borderWidth: 1,
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 56,
-    paddingHorizontal: wrenSpace[2],
+    paddingHorizontal: wrenSpace[3],
   },
   requestIndicator: {
     backgroundColor: wrenColors.moss,
@@ -1986,6 +2037,9 @@ const styles = StyleSheet.create({
   selectionRowCopy: { flex: 1, minWidth: 0 },
   selectionRowTitle: {
     ...wrenTextStyles.body,
+    fontFamily: wrenFonts.uiRegular,
+  },
+  selectionRowTitleSelected: {
     fontFamily: wrenFonts.uiMedium,
   },
   selectionRowSubtitle: {

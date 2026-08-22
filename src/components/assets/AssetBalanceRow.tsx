@@ -1,4 +1,5 @@
 import {
+  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -15,6 +16,7 @@ import {
 } from "../../design/wren";
 import { AssetMark, assetChainColorFor } from "./AssetMark";
 import { MASKED_BALANCE_VALUE, maskBalanceValue } from "./useBalancePrivacyPresentation";
+import { useWrenPressFeedback } from "../useWrenPressFeedback";
 
 const ASSET_MARK_WIDTH = 32;
 const ASSET_ROW_GAP = wrenSpace[2];
@@ -32,6 +34,7 @@ export function AssetBalanceRow({
   name,
   network,
   amount,
+  accessibilityHint,
   identityDetail,
   detail,
   chainId,
@@ -47,6 +50,7 @@ export function AssetBalanceRow({
   readonly name: string;
   readonly network: string;
   readonly amount?: string;
+  readonly accessibilityHint?: string;
   readonly identityDetail?: string;
   readonly detail?: string;
   readonly chainId: string;
@@ -59,6 +63,7 @@ export function AssetBalanceRow({
   readonly onPress?: () => void;
   readonly quote?: AssetBalanceQuote;
 }) {
+  const pressFeedback = useWrenPressFeedback(!onPress);
   const { fontScale } = useWindowDimensions();
   const stacked = fontScale >= wrenTextScale.large;
   const amountSuffix = ` ${symbol}`;
@@ -176,34 +181,34 @@ export function AssetBalanceRow({
     );
   }
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityHint={
-        native ? "Opens Receive on this network" : "Opens token details"
+        accessibilityHint ??
+        (native ? "Opens this asset" : "Opens token details")
       }
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.row,
-        pressed && styles.pressed,
-      ]}
+      onPressIn={pressFeedback.onPressIn}
+      onPressOut={pressFeedback.onPressOut}
+      style={[styles.row, pressFeedback.style, pressFeedback.pressed && styles.pressed]}
     >
       {content}
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
 const styles = StyleSheet.create({
   row: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    minHeight: 60,
+    minHeight: 56,
   },
   rowContent: {
     alignItems: "center",
     flexDirection: "row",
     gap: ASSET_ROW_GAP,
-    minHeight: 60,
+    minHeight: 56,
     paddingVertical: wrenSpace[1],
   },
   contentColumn: { flex: 1, minWidth: 0 },

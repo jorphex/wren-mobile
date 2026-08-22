@@ -104,7 +104,7 @@ test("rejects a wrong chain and falls through sequentially", async () => {
   assert.deepEqual(
     health.map(({ id, status }) => ({ id, status })),
     [
-      { id: "primary", status: "failed" },
+      { id: "primary", status: "wrong-network" },
       { id: "backup", status: "active" },
     ],
   );
@@ -143,6 +143,42 @@ test("uses a verified fallback after transport failure", async () => {
   await rpc.probe();
   assert.equal(await rpc.request("eth_blockNumber", []), "0x2");
   assert.equal(rpc.getActiveEndpointId(), "backup");
+});
+
+test("never falls through to an endpoint already proven to serve another network", async () => {
+  const calls: string[] = [];
+  let primaryRequests = 0;
+  const rpc = router({
+    fetch: async (url, init) => {
+      calls.push(url);
+      const body = JSON.parse(String(init.body)) as {
+        readonly id: string | number;
+        readonly method: string;
+      };
+      if (body.method === "eth_chainId") {
+        return replyTo(init, url === endpointA.url ? "0x1" : "0x2");
+      }
+      if (url === endpointA.url) {
+        primaryRequests += 1;
+        throw new Error("primary unavailable");
+      }
+      return replyTo(init, "0xdead");
+    },
+  });
+
+  await rpc.probe();
+  assert.deepEqual(
+    rpc.getHealth().map(({ id, status }) => ({ id, status })),
+    [
+      { id: "primary", status: "active" },
+      { id: "backup", status: "wrong-network" },
+    ],
+  );
+  await assert.rejects(() =>
+    rpc.request("eth_getBalance", ["0xabc", "latest"]),
+  );
+  assert.equal(primaryRequests, 1);
+  assert.equal(calls.filter((url) => url === endpointB.url).length, 1);
 });
 
 test("rejects malformed JSON-RPC responses", async () => {

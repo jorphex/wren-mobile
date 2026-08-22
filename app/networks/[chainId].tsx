@@ -13,7 +13,14 @@ import {
   useState,
   type ComponentRef,
 } from "react";
-import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  AppState,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 
 import {
   computeRpcConfigFingerprint,
@@ -31,6 +38,7 @@ import {
 } from "../../src/application/chainRegistry";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenNotice } from "../../src/components/WrenNotice";
@@ -71,6 +79,7 @@ export default function NetworkEndpointEditorScreen() {
     Parameters<typeof navigation.dispatch>[0] | undefined
   >(undefined);
   const editorFocusRef = useRef<ComponentRef<typeof Text>>(null);
+  const endpointInputRefs = useRef(new Map<string, TextInput>());
   const [discardVisible, setDiscardVisible] = useState(false);
   const [healthClock, setHealthClock] = useState(() => ({ nowMs: Date.now() }));
   useEffect(
@@ -236,6 +245,19 @@ export default function NetworkEndpointEditorScreen() {
   return (
     <>
       <WrenScreen
+        actionShelf={
+          !loading && original ? (
+            <WrenActionShelf>
+              <WrenButton
+                busy={saving}
+                busyLabel="Verifying endpoints…"
+                disabled={!dirty}
+                label="Verify and save"
+                onPress={() => void save()}
+              />
+            </WrenActionShelf>
+          ) : undefined
+        }
         backDisabled={saving}
         backLabel="Networks"
         onBack={leave}
@@ -271,13 +293,25 @@ export default function NetworkEndpointEditorScreen() {
               </Text>
             </View>
             {endpoints.map((endpoint, index) => {
-              const activeEvidence =
-                !dirty && savedHealth?.activeEndpointId === endpoint.id;
-              const endpointHealth = activeEvidence
-                ? savedHealth?.state === "degraded"
-                  ? "● Recent local check: this endpoint responded; another failed"
-                  : "● Recent local check: endpoint responded"
-                : undefined;
+              const endpointStatus = !endpoint.enabled
+                ? "disabled"
+                : !dirty
+                  ? savedHealth?.endpointHealth.find(
+                      (candidate) => candidate.id === endpoint.id,
+                    )?.status
+                  : undefined;
+              const endpointHealth =
+                endpointStatus === "active"
+                  ? "Connected"
+                  : endpointStatus === "standby"
+                    ? "Standby"
+                    : endpointStatus === "failed"
+                      ? "Can't connect"
+                      : endpointStatus === "wrong-network"
+                        ? "Wrong network"
+                        : endpointStatus === "disabled"
+                          ? "Off"
+                          : undefined;
               return (
                 <View key={endpoint.id} style={styles.endpointCard}>
                   <View style={styles.endpointHeading}>
@@ -310,11 +344,19 @@ export default function NetworkEndpointEditorScreen() {
                         danger
                         disabled={saving || endpoints.length === 1}
                         icon="failed"
-                        onPress={() =>
+                        onPress={() => {
+                          const focusId =
+                            endpoints[index + 1]?.id ??
+                            endpoints[index - 1]?.id;
                           setEndpoints((current) =>
                             current.filter(({ id }) => id !== endpoint.id),
-                          )
-                        }
+                          );
+                          if (focusId) {
+                            requestAnimationFrame(() =>
+                              endpointInputRefs.current.get(focusId)?.focus(),
+                            );
+                          }
+                        }}
                       />
                       <WrenSwitch
                         checked={endpoint.enabled}
@@ -351,17 +393,17 @@ export default function NetworkEndpointEditorScreen() {
                       );
                     }}
                     placeholder="https://…"
+                    ref={(node) => {
+                      if (node)
+                        endpointInputRefs.current.set(endpoint.id, node);
+                      else endpointInputRefs.current.delete(endpoint.id);
+                    }}
                     spellCheck={false}
                     valueRole="technical"
                     value={endpoint.url}
                   />
                   {endpointHealth ? (
-                    <Text
-                      accessibilityLabel={endpointHealth.slice(2)}
-                      style={styles.health}
-                    >
-                      {endpointHealth}
-                    </Text>
+                    <Text style={styles.health}>{endpointHealth}</Text>
                   ) : null}
                 </View>
               );
@@ -399,13 +441,6 @@ export default function NetworkEndpointEditorScreen() {
                 tone="danger"
               />
             ) : null}
-            <WrenButton
-              busy={saving}
-              busyLabel="Verifying endpoints…"
-              disabled={!dirty}
-              label="Verify and save"
-              onPress={() => void save()}
-            />
           </View>
         )}
       </WrenScreen>
@@ -472,10 +507,12 @@ const styles = StyleSheet.create({
     marginTop: wrenSpace[1],
   },
   endpointCard: {
+    backgroundColor: wrenColors.card,
     borderColor: wrenColors.borderSubtle,
-    borderBottomWidth: 1,
+    borderRadius: 8,
+    borderWidth: 1,
     gap: wrenSpace[2],
-    paddingBottom: wrenSpace[3],
+    padding: wrenSpace[3],
   },
   endpointHeading: {
     alignItems: "center",

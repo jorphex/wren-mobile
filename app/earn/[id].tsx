@@ -1,4 +1,5 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useState } from "react";
 import {
   Linking,
@@ -41,6 +42,10 @@ import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import {
+  MASKED_BALANCE_VALUE,
+  useBalancePrivacyPresentation,
+} from "../../src/components/assets/useBalancePrivacyPresentation";
+import {
   EARN_CATALOG_VERSION,
   getEarnVariants,
   getEarnVault,
@@ -53,11 +58,13 @@ import type {
 import {
   useWrenLargeTextLayout,
   wrenColors,
+  wrenFonts,
   wrenSpace,
   wrenTextStyles,
 } from "../../src/design/wren";
 
 export default function EarnVaultDetailScreen() {
+  const database = useSQLiteContext();
   const router = useRouter();
   const externalLauncher = useSingleAction();
   const navigateOnce = useSingleNavigation();
@@ -79,6 +86,7 @@ export default function EarnVaultDetailScreen() {
     item?.chain ?? null,
     vault?.id ?? "",
   );
+  const privacy = useBalancePrivacyPresentation(database, []);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [requestedVariant, setRequestedVariant] = useState<EarnVariantId>();
   const [externalError, setExternalError] = useState<string>();
@@ -231,7 +239,12 @@ export default function EarnVaultDetailScreen() {
                           largeText && styles.variantChoiceTopLargeText,
                         ]}
                       >
-                        <Text style={styles.variantChoiceTitle}>
+                        <Text
+                          style={[
+                            styles.variantChoiceTitle,
+                            selected && styles.variantChoiceTitleSelected,
+                          ]}
+                        >
                           {earnVariantTitle(vault.kind, variant.id)}
                         </Text>
                         <Text style={styles.variantChoiceValue}>
@@ -328,6 +341,7 @@ export default function EarnVaultDetailScreen() {
                 state={position.phase}
                 vaultId={vault.id}
                 onManageNetworks={() => navigateOnce("/networks")}
+                valuesHidden={privacy.accountValuesHidden}
               />
             </>
           )}
@@ -340,6 +354,7 @@ export default function EarnVaultDetailScreen() {
             position.refresh();
           }}
           snapshot={position.phase === "ready" ? position.snapshot : undefined}
+          valuesHidden={privacy.accountValuesHidden}
           variantId={selectedVariant}
           vault={vault}
         />
@@ -409,6 +424,7 @@ function PositionState({
   vaultId,
   nowMs,
   onManageNetworks,
+  valuesHidden = true,
 }: {
   readonly state:
     | "no-account"
@@ -422,6 +438,7 @@ function PositionState({
   readonly vaultId: string;
   readonly nowMs: number;
   readonly onManageNetworks: () => void;
+  readonly valuesHidden?: boolean;
 }) {
   if (state === "no-account") {
     return (
@@ -486,10 +503,14 @@ function PositionState({
       <EarnFact
         label="Wallet balance"
         mono
-        value={`${formatEarnBaseUnits(
-          snapshot.assetBalanceBaseUnits,
-          vault?.asset.decimals ?? 0,
-        )} ${vault?.asset.symbol ?? ""}`}
+        value={
+          valuesHidden
+            ? MASKED_BALANCE_VALUE
+            : `${formatEarnBaseUnits(
+                snapshot.assetBalanceBaseUnits,
+                vault?.asset.decimals ?? 0,
+              )} ${vault?.asset.symbol ?? ""}`
+        }
       />
       {visibleVariants.length > 0
         ? visibleVariants.map((variant) => {
@@ -501,20 +522,28 @@ function PositionState({
                   <EarnFact
                     label={variantLabel(vaultId, variant.id, policy.name)}
                     mono
-                    value={`${formatEarnBaseUnits(
-                      variant.assetsBaseUnits,
-                      policy.asset.decimals,
-                    )} ${policy.asset.symbol}`}
+                    value={
+                      valuesHidden
+                        ? MASKED_BALANCE_VALUE
+                        : `${formatEarnBaseUnits(
+                            variant.assetsBaseUnits,
+                            policy.asset.decimals,
+                          )} ${policy.asset.symbol}`
+                    }
                   />
                 ) : null}
                 {variant.sharesBaseUnits !== 0n ? (
                   <EarnFact
                     label="Vault shares"
                     mono
-                    value={`${formatEarnBaseUnits(
-                      variant.sharesBaseUnits,
-                      policy.decimals,
-                    )} ${policy.symbol}`}
+                    value={
+                      valuesHidden
+                        ? MASKED_BALANCE_VALUE
+                        : `${formatEarnBaseUnits(
+                            variant.sharesBaseUnits,
+                            policy.decimals,
+                          )} ${policy.symbol}`
+                    }
                   />
                 ) : null}
                 {variant.cooldown ? (
@@ -522,6 +551,7 @@ function PositionState({
                     cooldown={variant.cooldown}
                     decimals={policy.decimals}
                     symbol={policy.symbol}
+                    valuesHidden={valuesHidden}
                   />
                 ) : null}
               </View>
@@ -551,10 +581,12 @@ function CooldownFacts({
   cooldown,
   decimals,
   symbol,
+  valuesHidden = true,
 }: {
   readonly cooldown: EarnPositionCooldown;
   readonly decimals: number;
   readonly symbol: string;
+  readonly valuesHidden?: boolean;
 }) {
   if (cooldown.status === "none") {
     return (
@@ -583,10 +615,14 @@ function CooldownFacts({
       <EarnFact
         label="Held shares"
         mono
-        value={`${formatEarnBaseUnits(
-          cooldown.sharesBaseUnits,
-          decimals,
-        )} ${symbol}`}
+        value={
+          valuesHidden
+            ? MASKED_BALANCE_VALUE
+            : `${formatEarnBaseUnits(
+                cooldown.sharesBaseUnits,
+                decimals,
+              )} ${symbol}`
+        }
       />
       <EarnFact
         label="Cooldown ends"
@@ -723,6 +759,7 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textPrimary,
   },
+  variantChoiceTitleSelected: { fontFamily: wrenFonts.uiMedium },
   variantChoiceValue: {
     ...wrenTextStyles.mono,
     color: wrenColors.textPrimary,

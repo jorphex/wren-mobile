@@ -26,6 +26,10 @@ test("health evidence is configuration-bound, coarse, and expires", () => {
       configFingerprint: "0x01",
       state: "degraded",
       activeEndpointId: "one",
+      endpointHealth: [
+        { id: "one", status: "active" },
+        { id: "two", status: "failed" },
+      ],
       evaluatedAtMs: 10,
       expiresAtMs: 300_010,
     },
@@ -41,6 +45,46 @@ test("health evidence is configuration-bound, coarse, and expires", () => {
   assert.equal(
     readRpcHealthEvidence("eip155:1", "0x01", ["one", "two"], 300_010),
     undefined,
+  );
+});
+
+test("health evidence retains only bounded endpoint status without transport details", () => {
+  recordRpcHealthEvidence({
+    chainId: "eip155:8453",
+    configFingerprint: "0xbase",
+    endpointIds: ["primary", "backup"],
+    health: [
+      { id: "primary", status: "failed" },
+      { id: "backup", status: "standby" },
+      { id: "not-configured", status: "active" },
+    ],
+    nowMs: 30,
+  });
+  const result = readRpcHealthEvidence(
+    "eip155:8453",
+    "0xbase",
+    ["primary", "backup"],
+    31,
+  );
+  assert.deepEqual(result?.endpointHealth, [
+    { id: "primary", status: "failed" },
+    { id: "backup", status: "standby" },
+  ]);
+  assert.equal(Object.isFrozen(result?.endpointHealth), true);
+  assert.equal(Object.isFrozen(result?.endpointHealth[0]), true);
+});
+
+test("wrong-network endpoints degrade or make aggregate health unavailable", () => {
+  recordRpcHealthEvidence({
+    chainId: "eip155:10",
+    configFingerprint: "0xwrong",
+    endpointIds: ["wrong"],
+    health: [{ id: "wrong", status: "wrong-network" }],
+    nowMs: 40,
+  });
+  assert.equal(
+    readRpcHealthEvidence("eip155:10", "0xwrong", ["wrong"], 41)?.state,
+    "unavailable",
   );
 });
 

@@ -123,7 +123,7 @@ function SafeMethodFacts({
         />
         <WrenFactRow
           label="Origin"
-          value={presentation.requester.url ?? "Not reported"}
+          value={presentation.requester.url ?? "Not provided"}
           valueRole="technical"
         />
         <WrenFactRow label="Account" value="Selected account" />
@@ -133,7 +133,6 @@ function SafeMethodFacts({
           valueRole="technical"
         />
         <WrenFactRow
-          divided={false}
           label="Session network"
           value={presentation.chainId}
           valueRole="technical"
@@ -144,7 +143,6 @@ function SafeMethodFacts({
           <>
             <WrenFactRow label="Scope" value="This account only" />
             <WrenFactRow
-              divided={false}
               label="Requested methods"
               value={review.request.requiredMethods.join(", ") || "None"}
               valueRole="technical"
@@ -159,7 +157,6 @@ function SafeMethodFacts({
               valueRole="technical"
             />
             <WrenFactRow
-              divided={false}
               label="Network status"
               value={
                 review.chainDisposition === "already-configured"
@@ -190,7 +187,6 @@ function SafeMethodFacts({
               />
             ))}
             <WrenFactRow
-              divided={false}
               label="Explorer saved"
               value={review.request.blockExplorerUrls[0] ?? "Not set"}
               valueRole="technical"
@@ -204,7 +200,6 @@ function SafeMethodFacts({
               valueRole="technical"
             />
             <WrenFactRow
-              divided={false}
               label="Token address"
               value={review.request.address}
               valueRole="technical"
@@ -214,7 +209,6 @@ function SafeMethodFacts({
       </WrenLedgerSection>
       <WrenLedgerSection title="Review proof">
         <WrenFactRow
-          divided={false}
           label="Fingerprint"
           value={review.fingerprint}
           valueRole="technical"
@@ -232,15 +226,15 @@ function GuardrailWarningFacts({
   return (
     <View style={styles.content}>
       <WrenNotice
-        message="This request is outside this session’s safety limits or cannot be checked."
+        message="This request exceeds the session policy or cannot be checked."
         title="Policy warning"
         tone="warning"
       />
-      <WrenLedgerSection title="Why Wren is warning">
+      <WrenLedgerSection title="Reason for warning">
         <WrenFactRow label="Connected app" value={warning.requester.label} />
         <WrenFactRow
           label="Origin"
-          value={warning.requester.url ?? "Not reported"}
+          value={warning.requester.url ?? "Not provided"}
           valueRole="technical"
         />
         <WrenFactRow
@@ -255,7 +249,6 @@ function GuardrailWarningFacts({
         />
         <WrenFactRow label="Phase" value={warningPhaseLabel(warning.phase)} />
         <WrenFactRow
-          divided={false}
           label="Findings"
           value={warning.review.violations.map(violationLabel).join(", ")}
         />
@@ -280,7 +273,6 @@ function GuardrailWarningFacts({
           unverifiable={unverifiable.has("token-amounts")}
         />
         <AuthorityAddressFacts
-          divided={false}
           label="Spender"
           values={intent.spenders}
           unverifiable={unverifiable.has("spenders")}
@@ -288,7 +280,6 @@ function GuardrailWarningFacts({
       </WrenLedgerSection>
       <WrenLedgerSection title="Review proof">
         <WrenFactRow
-          divided={false}
           label="Fingerprint"
           value={warning.fingerprint}
           valueRole="technical"
@@ -341,33 +332,24 @@ function violationLabel(
   return labels[violation.code];
 }
 function AuthorityAddressFacts({
-  divided = true,
   label,
   values,
   unverifiable,
 }: Readonly<{
-  divided?: boolean;
   label: string;
   values: readonly string[];
   unverifiable: boolean;
 }>) {
   if (unverifiable) {
-    return (
-      <WrenFactRow
-        divided={divided}
-        label={`${label}s`}
-        value="Cannot verify"
-      />
-    );
+    return <WrenFactRow label={`${label}s`} value="Cannot verify" />;
   }
   if (values.length === 0) {
-    return <WrenFactRow divided={divided} label={`${label}s`} value="None" />;
+    return <WrenFactRow label={`${label}s`} value="None" />;
   }
   return (
     <>
       {values.map((value, index) => (
         <WrenFactRow
-          divided={divided || index < values.length - 1}
           key={value}
           label={values.length === 1 ? label : `${label} ${index + 1}`}
           value={value}
@@ -393,7 +375,6 @@ function TokenAmountFacts({
     <>
       {values.map((value, index) => (
         <WrenFactRow
-          divided={index < values.length - 1}
           key={`${value.token}:${value.amount}`}
           label={
             values.length === 1 ? "Token amount" : `Token amount ${index + 1}`

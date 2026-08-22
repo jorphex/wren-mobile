@@ -75,6 +75,7 @@ import { networkPresentationName } from "../../src/design/networkPresentation";
 import { compactAddress } from "../../src/design/addressPresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
+import { isSendSupportedChain } from "../../src/domain/sendRouteAsset";
 
 const emptyBalancesImage =
   require("../../assets/ui/wren-empty-balances-v2.png") as number;
@@ -580,17 +581,39 @@ export default function AssetsScreen() {
     () => void navigateOnce("/assets/manage"),
     [navigateOnce],
   );
-  const receiveNative = useCallback(
+  const sendNative = useCallback(
     (chainId: string) =>
       void navigateOnce({
-        pathname: "/receive",
-        params: { chainId },
+        pathname: "/send",
+        params: { asset: "native", chainId },
       }),
     [navigateOnce],
   );
+  const receiveNative = useCallback(
+    (chainId: string) =>
+      void navigateOnce({ pathname: "/receive", params: { chainId } }),
+    [navigateOnce],
+  );
+  const homeChainId =
+    chainRegistry.phase === "ready"
+      ? chainRegistry.snapshot.selected.id
+      : undefined;
   const renderAsset = useCallback(
-    ({ item }: Readonly<{ item: AssetInventoryRow }>) => (
-      <AssetBalanceRow
+    ({ item }: Readonly<{ item: AssetInventoryRow }>) => {
+      const nativeIsHome =
+        item.native &&
+        visibleAccount?.type !== "watch" &&
+        item.chainId === homeChainId &&
+        isSendSupportedChain(item.chainId);
+      return (
+        <AssetBalanceRow
+          accessibilityHint={
+            item.native
+              ? nativeIsHome
+                ? "Opens Send on the Home network"
+                : "Opens Receive on this network"
+              : "Opens token details"
+          }
         amount={item.amount}
         chainId={item.chainId}
         {...(item.contractAddress
@@ -610,15 +633,27 @@ export default function AssetsScreen() {
                     chainId: item.chainId,
                   },
                 })
-            : () => receiveNative(item.chainId)
+            : () =>
+                nativeIsHome
+                  ? sendNative(item.chainId)
+                  : receiveNative(item.chainId)
         }
         quote={item.quote}
         symbol={item.symbol}
         masked={privacy.accountValuesHidden}
         unverified={item.unverified}
-      />
-    ),
-    [navigateOnce, privacy.accountValuesHidden, receiveNative, scope],
+        />
+      );
+    },
+    [
+      homeChainId,
+      navigateOnce,
+      privacy.accountValuesHidden,
+      receiveNative,
+      scope,
+      sendNative,
+      visibleAccount?.type,
+    ],
   );
 
   const listEmptyComponent =

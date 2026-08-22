@@ -179,7 +179,7 @@ test("account selection, account types, and watch admission stay distinct", asyn
     /activeFlow !== undefined \|\|\s*!localSecretsAvailable \|\|\s*Boolean\(recoverableVaultId\)/u,
   );
   assert.match(addAccount, /Watch address remains available/u);
-  assert.match(addAccount, /Secure storage status could not be checked/u);
+  assert.match(addAccount, /Could not check secure storage/u);
   assert.match(addAccount, /onPress=\{vault\.refresh\}/u);
   assert.match(addWatch, /admitWatchOnlyAccount/u);
   assert.doesNotMatch(addWatch, /saveWatchOnlyAccount/u);
@@ -207,7 +207,7 @@ test("account removal and pending vault recovery remain distinct", async () => {
   assert.match(vault, /this vault and its accounts/u);
   assert.match(vault, /not available right now/u);
   assert.match(vault, /build or device/u);
-  assert.match(vault, /Secure storage status could not be checked/u);
+  assert.match(vault, /Could not check secure storage/u);
   assert.match(vault, /onPress=\{vaultLifecycle\.refresh\}/u);
 });
 
@@ -326,7 +326,7 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   );
   assert.match(
     presenter,
-    /title=\{recoverable \? "No request arrived" : "Waiting for request"\}/u,
+    /title=\{recoverable \? "No request received" : "Waiting for request"\}/u,
   );
   assert.match(presenter, /label="Scan again"/u);
   assert.match(presenter, /label="Paste URI"/u);

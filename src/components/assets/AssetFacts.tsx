@@ -55,8 +55,6 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiMedium,
   },
   fact: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     gap: wrenSpace[4],
     minHeight: 44,

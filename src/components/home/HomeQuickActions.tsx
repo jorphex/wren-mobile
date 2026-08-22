@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   useWrenLargeTextLayout,
@@ -9,6 +9,7 @@ import {
   wrenSpace,
 } from "../../design/wren";
 import { WrenIcon, type WrenIconName } from "../WrenIcon";
+import { useWrenPressFeedback } from "../useWrenPressFeedback";
 
 type LauncherRef = RefObject<React.ElementRef<typeof Pressable> | null>;
 
@@ -85,27 +86,33 @@ function HomeQuickAction({
   ref?: LauncherRef;
   wide?: boolean;
 }>) {
+  const pressFeedback = useWrenPressFeedback(disabled);
   return (
-    <Pressable
-      ref={ref}
+    <AnimatedPressable
+      {...(ref ? { ref } : {})}
       accessibilityHint={accessibilityHint}
       accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
+      onPressIn={pressFeedback.onPressIn}
+      onPressOut={pressFeedback.onPressOut}
+      style={[
         styles.action,
         wide && styles.actionWide,
         disabled && styles.disabled,
-        pressed && !disabled && styles.pressed,
+        pressFeedback.style,
+        pressFeedback.pressed && !disabled && styles.pressed,
       ]}
     >
       <WrenIcon color={wrenColors.gold} name={icon} size={18} />
       <Text style={styles.actionLabel}>{label}</Text>
-    </Pressable>
+    </AnimatedPressable>
   );
 }
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const styles = StyleSheet.create({
   root: { flexDirection: "row", gap: wrenSpace[2] },

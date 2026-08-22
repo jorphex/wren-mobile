@@ -19,7 +19,7 @@ import {
   AssetBalanceRow,
   type AssetBalanceQuote,
 } from "../assets/AssetBalanceRow";
-import { WrenLedgerSection } from "../WrenLedger";
+import { WrenListSection } from "../WrenLedger";
 
 export type HomeWalletAssetInventoryItem =
   | Readonly<{
@@ -103,7 +103,7 @@ export function HomeAssetSection({
 }>) {
   const assetCountLabel = `${count} ${count === 1 ? "asset" : "assets"}`;
   return (
-    <WrenLedgerSection
+    <WrenListSection
       accessory={
         <Pressable
           accessibilityHint="View and manage the complete asset list"
@@ -190,7 +190,7 @@ export function HomeAssetSection({
           />
         );
       })}
-    </WrenLedgerSection>
+    </WrenListSection>
   );
 }
 

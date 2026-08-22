@@ -4,7 +4,7 @@ import {
   type AssetBalanceQuote,
   AssetBalanceRow,
 } from "../assets/AssetBalanceRow";
-import { WrenLedgerSection } from "../WrenLedger";
+import { WrenListSection } from "../WrenLedger";
 import {
   wrenColors,
   wrenRadii,
@@ -55,7 +55,7 @@ export function HomeAllAssetSection({
 }>) {
   const assetCountLabel = `${count} ${count === 1 ? "asset" : "assets"}`;
   return (
-    <WrenLedgerSection
+    <WrenListSection
       accessory={
         <Pressable
           accessibilityHint="View and manage the complete asset list"
@@ -137,7 +137,7 @@ export function HomeAllAssetSection({
           unverified={item.unverified}
         />
       ))}
-    </WrenLedgerSection>
+    </WrenListSection>
   );
 }
 

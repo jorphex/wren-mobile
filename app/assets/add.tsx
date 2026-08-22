@@ -527,7 +527,13 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
   },
   section: { gap: wrenSpace[3] },
-  facts: { borderTopColor: wrenColors.borderSubtle, borderTopWidth: 1 },
+  facts: {
+    backgroundColor: wrenColors.card,
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: wrenSpace[3],
+  },
   network: {
     ...wrenTextStyles.heading,
   },

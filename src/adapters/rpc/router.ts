@@ -409,12 +409,12 @@ function canonicalChainHex(value: unknown): bigint {
     !/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/.test(value) ||
     value === "0x0"
   ) {
-    throw new RpcAdapterError("wrong-chain");
+    throw new RpcAdapterError("malformed");
   }
   try {
     return BigInt(value);
   } catch {
-    throw new RpcAdapterError("wrong-chain");
+    throw new RpcAdapterError("malformed");
   }
 }
 
@@ -680,9 +680,14 @@ export class RpcRouter implements RpcPort {
         state.status = firstHealthy ? "standby" : "active";
         state.latencyMs = Math.max(0, Date.now() - startedAt);
         firstHealthy = true;
-      } catch {
+      } catch (error) {
         if (generation !== this.cancellationGeneration) break;
-        this.markFailure(state, startedAt);
+        if (error instanceof RpcAdapterError && error.code === "wrong-chain") {
+          state.status = "wrong-network";
+          state.latencyMs = Math.max(0, Date.now() - startedAt);
+        } else {
+          this.markFailure(state, startedAt);
+        }
       }
     }
     this.publishHealthEvidence();
@@ -725,7 +730,8 @@ export class RpcRouter implements RpcPort {
     const candidates = this.states
       .filter(
         (state) =>
-          state.endpoint.enabled !== false && state.status !== "failed",
+          state.endpoint.enabled !== false &&
+          (state.status === "active" || state.status === "standby"),
       )
       .sort(
         (left, right) =>

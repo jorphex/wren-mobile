@@ -60,7 +60,7 @@ test("the coordinator reads and invalidates complete public authority", () => {
   );
   assert.match(
     provider,
-    /authority\.phase === "ready" && \(!qualificationBuild \|\| qualifiedVault\)/u,
+    /const walletConnectAuthorityReady =\s*authority\.phase === "ready" &&\s*\(!qualificationBuild \|\| qualifiedVault\) &&\s*admissibleChains\.length > 0/u,
   );
   assert.match(
     provider,

@@ -8,7 +8,7 @@ function source(path: string): string {
 }
 
 describe("Assets production boundary", () => {
-  test("uses the shared Wren-native shell, controls, transparent ledger, and evidence copy", () => {
+  test("uses the shared Wren-native shell, controls, grouped ledger, and evidence copy", () => {
     const index = source("../../app/assets/index.tsx");
     const add = source("../../app/assets/add.tsx");
     const detail = source("../../app/assets/[contractAddress].tsx");
@@ -25,12 +25,16 @@ describe("Assets production boundary", () => {
     assert.match(index, /RefreshControl/);
     assert.match(index, /networkPresentationName/);
     assert.doesNotMatch(index, /Block \$\{/u);
-    assert.doesNotMatch(index, /backgroundColor: wrenColors\.card/);
     assert.match(row, /AssetMark/);
     assert.match(row, /contract-reported token labels, not verified/);
-    assert.match(row, /Opens Receive on this network/u);
+    assert.match(index, /Opens Send on the Home network/u);
+    assert.match(index, /Opens Receive on this network/u);
+    assert.match(
+      index,
+      /item\.native &&\s*visibleAccount\?\.type !== "watch" &&\s*item\.chainId === homeChainId/u,
+    );
     assert.doesNotMatch(row, /showChevron|chevron-right/);
-    assert.match(row, /borderBottomWidth: StyleSheet\.hairlineWidth/u);
+    assert.doesNotMatch(row, /borderBottomWidth/u);
   });
 
   test("requests only a debounced bounded viewport page and retains honest refresh evidence", () => {
@@ -69,7 +73,7 @@ describe("Assets production boundary", () => {
     const row = source("../components/assets/AssetBalanceRow.tsx");
 
     assert.match(manage, /<AssetBalanceRow/);
-    assert.match(row, /minHeight: 60/);
+    assert.match(row, /minHeight: 56/);
     assert.match(row, /fontScale >= wrenTextScale\.large/);
     assert.match(row, /styles\.primaryRowStacked/);
     assert.match(row, /styles\.quoteRowStacked/);
@@ -139,20 +143,27 @@ describe("Assets production boundary", () => {
     assert.doesNotMatch(add, /set(?:Name|Symbol|Decimals)|logoURI|tokenlist/u);
   });
 
-  test("deletes by exact stored evidence and does not expose asset actions", () => {
+  test("deletes by exact stored evidence and exposes exact asset-bound Send", () => {
     const detail = source("../../app/assets/[contractAddress].tsx");
     const index = source("../../app/assets/index.tsx");
     const manage = source("../../app/assets/manage.tsx");
     assert.match(detail, /evidenceFingerprint/);
     assert.match(detail, /expectedUpdatedAtMs/);
     assert.match(detail, /does not move or change on-chain assets/i);
-    assert.doesNotMatch(
-      `${detail}\n${manage}`,
-      /price|logoURI|eth_send|pathname:\s*"\/send"/iu,
+    assert.doesNotMatch(`${detail}\n${manage}`, /price|logoURI|eth_send/iu);
+    assert.doesNotMatch(index, /logoURI|eth_send/iu);
+    assert.match(
+      detail,
+      /pathname: "\/send",[\s\S]*asset: "erc20",[\s\S]*chainId: detail\.definition\.chainId,[\s\S]*contractAddress: detail\.definition\.contractAddress/u,
     );
-    assert.doesNotMatch(
+    assert.match(
+      detail,
+      /detail\?\.canSend &&[\s\S]*selectedNetworkMatches &&[\s\S]*isSendSupportedChain/u,
+    );
+    assert.match(index, /isSendSupportedChain\(item\.chainId\)/u);
+    assert.match(
       index,
-      /logoURI|eth_send|send token|pathname:\s*"\/send"/iu,
+      /pathname: "\/send",[\s\S]*params: \{ asset: "native", chainId \}/u,
     );
   });
 

@@ -7,7 +7,13 @@ export interface RpcHealthEvidenceInput {
   readonly endpointIds: readonly string[];
   readonly health: readonly Readonly<{
     id: string;
-    status: "disabled" | "unknown" | "failed" | "active" | "standby";
+    status:
+      | "disabled"
+      | "unknown"
+      | "failed"
+      | "wrong-network"
+      | "active"
+      | "standby";
   }>[];
   readonly nowMs?: number;
 }
@@ -17,6 +23,10 @@ export interface RpcNetworkHealthEvidence {
   readonly configFingerprint: string;
   readonly state: RpcNetworkHealthState;
   readonly activeEndpointId?: string;
+  readonly endpointHealth: readonly Readonly<{
+    id: string;
+    status: RpcHealthEvidenceInput["health"][number]["status"];
+  }>[];
   readonly evaluatedAtMs: number;
   readonly expiresAtMs: number;
 }
@@ -42,10 +52,20 @@ export function recordRpcHealthEvidence(input: RpcHealthEvidenceInput): void {
     if (candidate.expiresAtMs <= nowMs) evidence.delete(candidateKey);
   }
   const allowed = new Set(input.endpointIds);
-  const relevant = input.health.filter(({ id }) => allowed.has(id));
+  const healthById = new Map(
+    input.health
+      .filter(({ id }) => allowed.has(id))
+      .map(({ id, status }) => [id, status] as const),
+  );
+  const relevant = input.endpointIds.map((id) => ({
+    id,
+    status: healthById.get(id) ?? ("unknown" as const),
+  }));
   const active = relevant.find(({ status }) => status === "active");
   const standby = relevant.some(({ status }) => status === "standby");
-  const failed = relevant.some(({ status }) => status === "failed");
+  const failed = relevant.some(
+    ({ status }) => status === "failed" || status === "wrong-network",
+  );
   const state: RpcNetworkHealthState = active
     ? failed
       ? "degraded"
@@ -60,6 +80,9 @@ export function recordRpcHealthEvidence(input: RpcHealthEvidenceInput): void {
     configFingerprint: input.configFingerprint,
     state,
     ...(active ? { activeEndpointId: active.id } : {}),
+    endpointHealth: Object.freeze(
+      relevant.map(({ id, status }) => Object.freeze({ id, status })),
+    ),
     evaluatedAtMs: nowMs,
     expiresAtMs: nowMs + RPC_HEALTH_EVIDENCE_TTL_MS,
   });
@@ -91,6 +114,7 @@ export function readRpcHealthEvidence(
     !value ||
     !validNow(nowMs) ||
     value.expiresAtMs <= nowMs ||
+    value.endpointHealth.some(({ id }) => !endpointIds.includes(id)) ||
     (value.activeEndpointId !== undefined &&
       !endpointIds.includes(value.activeEndpointId))
   ) {

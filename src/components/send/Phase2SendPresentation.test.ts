@@ -18,6 +18,14 @@ test("Send uses one shared route scroll owner and fixed stage actions", async ()
   assert.match(route, /label="Check fee"/u);
   assert.match(route, /label="Open native review"/u);
   assert.match(route, /label="View Activity"/u);
+  assert.match(
+    route,
+    /routeAsset\.chainId !== publicState\.chain\.id[\s\S]*Set this token's network as Home before sending/u,
+  );
+  assert.match(
+    route,
+    /routeAsset\.kind === "native"[\s\S]*routeAsset\.chainId !== publicState\.chain\.id[\s\S]*Set this network as Home before sending/u,
+  );
 });
 
 test("native and token final checks share ledger and notice language", async () => {
@@ -70,4 +78,13 @@ test("admitted-only fee and Sweep seams remain absent from product routes", asyn
     route,
     /executeAdmittedSweepCall|createAdmittedSweepRuntime/u,
   );
+});
+
+test("recipient scanner remains vertically reachable on short and large-text screens", async () => {
+  const composer = await read("src/components/send/SendComposer.tsx");
+  const scanner = composer.slice(
+    composer.indexOf("export function SendAddressScanner"),
+  );
+  assert.match(scanner, /title="Scan recipient address"/u);
+  assert.doesNotMatch(scanner, /scroll=\{false\}/u);
 });

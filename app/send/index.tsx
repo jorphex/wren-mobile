@@ -71,6 +71,7 @@ import type { NativeTransferPreflight } from "../../src/domain/nativeTransferPre
 import type { Erc20TransferPreflight } from "../../src/domain/erc20TransferPreflight";
 import type { NativeMaxQuote } from "../../src/domain/nativeMaxQuote";
 import {
+  isSendSupportedChain,
   parseSendRouteAsset,
   type SendRouteAsset,
 } from "../../src/domain/sendRouteAsset";
@@ -1184,7 +1185,48 @@ export default function SendScreen() {
     );
   }
 
+  if (!isSendSupportedChain(publicState.chain.id)) {
+    return (
+      <WrenScreen
+        hero={<View />}
+        onBack={leaveSend}
+        scroll={false}
+        title="Send"
+      >
+        <View style={styles.centered}>
+          <WrenStateView
+            actionLabel="Manage networks"
+            kind="empty"
+            message="Sending is not available on this Home network. Nothing was signed or sent."
+            onAction={() => navigateOnce("/networks")}
+            title="Send unavailable"
+          />
+        </View>
+      </WrenScreen>
+    );
+  }
+
   if (routeAsset.kind === "erc20") {
+    if (routeAsset.chainId !== publicState.chain.id) {
+      return (
+        <WrenScreen
+          hero={<View />}
+          onBack={leaveSend}
+          scroll={false}
+          title="Send token"
+        >
+          <View style={styles.centered}>
+            <WrenStateView
+              actionLabel="Back to assets"
+              kind="empty"
+              message="Set this token's network as Home before sending. Nothing was signed or sent."
+              onAction={() => navigateOnce("/assets")}
+              title="Choose the token network"
+            />
+          </View>
+        </WrenScreen>
+      );
+    }
     if (
       vault.phase !== "ready" ||
       vault.status.qualificationBuild !== true ||
@@ -1218,6 +1260,31 @@ export default function SendScreen() {
         qualificationBuild={vault.status.qualificationBuild}
         route={routeAsset}
       />
+    );
+  }
+
+  if (
+    routeAsset.kind === "native" &&
+    routeAsset.chainId !== undefined &&
+    routeAsset.chainId !== publicState.chain.id
+  ) {
+    return (
+      <WrenScreen
+        hero={<View />}
+        onBack={leaveSend}
+        scroll={false}
+        title="Send"
+      >
+        <View style={styles.centered}>
+          <WrenStateView
+            actionLabel="Manage networks"
+            kind="empty"
+            message="Set this network as Home before sending. Nothing was signed or sent."
+            onAction={() => navigateOnce("/networks")}
+            title="Choose the sending network"
+          />
+        </View>
+      </WrenScreen>
     );
   }
 
@@ -1863,13 +1930,6 @@ function Erc20SendScreen({
       resolvedRecipientAddress={resolvedRecipient?.address}
       selectedContact={selectedContact}
       signer={publicState.signer}
-    />
-  ) : portfolio.phase === "ready" &&
-    portfolio.portfolio.chain.id !== route.chainId ? (
-    <WrenStateView
-      kind="empty"
-      message="The selected network changed. Return to Assets and choose this token on its network again."
-      title="Token network changed"
     />
   ) : portfolio.phase === "ready" ? (
     <WrenStateView

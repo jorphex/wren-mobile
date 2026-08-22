@@ -35,7 +35,7 @@ import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../WrenButton";
 import { WrenCameraScanner } from "../WrenCameraScanner";
 import { WrenInput } from "../WrenInput";
-import { WrenLedgerSection } from "../WrenLedger";
+import { WrenListSection } from "../WrenLedger";
 import { WrenSheet } from "../WrenSheet";
 
 export type ManualRecipientProvenance = "manual" | "scanned" | "ens";
@@ -502,7 +502,6 @@ export function SendAddressScanner({
     <WrenSheet
       onClose={onCancel}
       onShown={onShown}
-      scroll={false}
       title="Scan recipient address"
       visible={open}
     >
@@ -568,9 +567,9 @@ function Field({
   readonly label: string;
 }) {
   return (
-    <WrenLedgerSection title={label}>
+    <WrenListSection title={label}>
       <View style={styles.formSection}>{children}</View>
-    </WrenLedgerSection>
+    </WrenListSection>
   );
 }
 
@@ -744,7 +743,7 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
     marginTop: wrenSpace[2],
   },
-  contactList: { paddingTop: wrenSpace[3] },
+  contactList: { gap: wrenSpace[1], paddingTop: wrenSpace[3] },
   contactSearch: { marginTop: wrenSpace[3] },
   contactSearchStatus: {
     ...wrenTextStyles.caption,
@@ -753,10 +752,8 @@ const styles = StyleSheet.create({
   },
   scanFeedback: { gap: wrenSpace[3], marginTop: wrenSpace[3] },
   contactRow: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    minHeight: 64,
-    paddingVertical: wrenSpace[3],
+    minHeight: 56,
+    paddingVertical: wrenSpace[2],
   },
   contactLabel: {
     ...wrenTextStyles.body,
