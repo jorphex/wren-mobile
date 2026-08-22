@@ -7,17 +7,18 @@ const source = readFileSync(
   "utf8",
 );
 
-test("Activity visibility is a destination button, while narrow filters stack before labels crowd", () => {
+test("Activity visibility stays secondary while 360 dp filters remain two-up", () => {
   const controls = source.slice(
     source.indexOf("function ActivityControls"),
     source.indexOf("function FilterRow"),
   );
 
-  assert.match(controls, /<WrenButton/u);
-  assert.match(controls, /Show current Activity/u);
-  assert.match(controls, /Show archived Activity/u);
+  assert.match(controls, /<Pressable/u);
+  assert.match(controls, /Back to current/u);
+  assert.match(controls, /View archived/u);
+  assert.doesNotMatch(controls, /<WrenButton/u);
   assert.doesNotMatch(controls, /WrenSelectionGroup/u);
   assert.match(source, /useWindowDimensions/u);
-  assert.match(source, /const stacked = largeText \|\| width <= 360/u);
+  assert.match(source, /const stacked = largeText \|\| width < 360/u);
   assert.match(source, /filterStacked: \{ flexBasis: "100%", minWidth: 0 \}/u);
 });

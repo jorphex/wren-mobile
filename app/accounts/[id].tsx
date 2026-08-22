@@ -54,6 +54,7 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenListRow } from "../../src/components/WrenListRow";
 import {
   WrenFactRow,
   WrenLedgerSection,
@@ -70,7 +71,6 @@ import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
 import {
   wrenColors,
   wrenFonts,
-  wrenRadii,
   wrenSpace,
   wrenTextStyles,
 } from "../../src/design/wren";
@@ -121,6 +121,7 @@ export default function AccountDetailScreen() {
   const [error, setError] = useState<string>();
   const mounted = useRef(false);
   const generation = useRef(0);
+  const loadedAccountId = useRef<string | undefined>(undefined);
   const allowNavigation = useRef(false);
   const copyGeneration = useRef(0);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -135,7 +136,11 @@ export default function AccountDetailScreen() {
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
-    setLoading(true);
+    const identityChanged = loadedAccountId.current !== accountId;
+    if (identityChanged) {
+      setDetail(undefined);
+      setLoading(true);
+    }
     setError(undefined);
     try {
       if (!accountId) throw new Error("missing account");
@@ -145,6 +150,7 @@ export default function AccountDetailScreen() {
       );
       if (!account) {
         if (mounted.current && requestGeneration === generation.current) {
+          loadedAccountId.current = accountId;
           setDetail(undefined);
           setError("This account is not available.");
         }
@@ -163,6 +169,7 @@ export default function AccountDetailScreen() {
         vaultAccountCount = vault.accounts.length;
       }
       if (mounted.current && requestGeneration === generation.current) {
+        loadedAccountId.current = accountId;
         setDetail({
           account,
           label: profile?.label,
@@ -174,7 +181,7 @@ export default function AccountDetailScreen() {
       }
     } catch {
       if (mounted.current && requestGeneration === generation.current) {
-        setDetail(undefined);
+        if (identityChanged) setDetail(undefined);
         setError("Account details could not be loaded.");
       }
     } finally {
@@ -392,7 +399,7 @@ export default function AccountDetailScreen() {
       subtitle={
         detail
           ? accountTypeLabel(detail.account)
-          : "Public details and local controls."
+          : "Public address and on-device controls."
       }
       title={
         detail ? detail.label || defaultAccountLabel(detail.account) : "Account"
@@ -425,23 +432,6 @@ export default function AccountDetailScreen() {
             />
           ) : null}
           <View style={styles.identity}>
-            <View style={styles.identityHeading}>
-              <View style={styles.identityMark}>
-                <WrenIcon
-                  color={wrenColors.gold}
-                  name={detail.account.type === "watch" ? "eye" : "wallet"}
-                  size={22}
-                />
-              </View>
-              <View style={styles.identityCopy}>
-                <Text style={styles.identityLabel}>
-                  {detail.label || defaultAccountLabel(detail.account)}
-                </Text>
-                <Text style={styles.identityType}>
-                  {accountTypeLabel(detail.account)}
-                </Text>
-              </View>
-            </View>
             <Text selectable style={styles.identityAddress}>
               {detail.account.address}
             </Text>
@@ -453,14 +443,12 @@ export default function AccountDetailScreen() {
                 onPress={() => void copyAddress()}
                 variant="secondary"
               />
-              {!renaming ? (
-                <WrenButton
-                  disabled={busy}
-                  label="Rename"
-                  onPress={() => setRenaming(true)}
-                  variant="secondary"
-                />
-              ) : null}
+              <WrenButton
+                disabled={busy || renaming}
+                label="Rename"
+                onPress={() => setRenaming(true)}
+                variant="secondary"
+              />
             </WrenActionShelf>
             {renaming ? (
               <View style={styles.rename}>
@@ -499,39 +487,34 @@ export default function AccountDetailScreen() {
               </View>
             ) : null}
           </View>
-          {!detail.selected || selectionSettlementPending ? (
+          {selectionSettlementPending ? (
             <View style={styles.section}>
               <WrenNotice
-                message={
-                  selectionSettlementPending
-                    ? "The account is selected. Finish secure access before using it."
-                    : walletConnect.state.sessions > 0
-                      ? "Using this account disconnects connected apps."
-                      : "Use this account for Wallet, Assets, Send, and Receive."
-                }
+                message="The account is selected. Finish secure access before using it."
                 tone="info"
-                title={
-                  selectionSettlementPending
-                    ? "Secure access needs finishing"
-                    : "Not selected"
-                }
+                title="Secure access needs finishing"
               />
               <WrenButton
                 busy={selecting}
-                busyLabel={
-                  selectionSettlementPending
-                    ? "Finishing secure access…"
-                    : "Selecting account…"
-                }
+                busyLabel="Finishing secure access…"
                 disabled={busy && !selecting}
-                label={
-                  selectionSettlementPending
-                    ? "Finish secure access"
-                    : "Use this account"
-                }
+                label="Finish secure access"
                 onPress={() => void selectAccount()}
               />
             </View>
+          ) : !detail.selected ? (
+            <WrenListRow
+              accessibilityHint="Selects this account for Wallet, Assets, Send, and Receive"
+              disabled={busy}
+              divided={false}
+              onPress={() => void selectAccount()}
+              subtitle={
+                walletConnect.state.sessions > 0
+                  ? "Switches the wallet and disconnects connected apps"
+                  : "Use in Wallet, Assets, Send, and Receive"
+              }
+              title={selecting ? "Selecting account…" : "Use this account"}
+            />
           ) : null}
           {detail.account.type !== "watch" && detail.account.derivationPath ? (
             <WrenLedgerSection title="Account details">
@@ -626,7 +609,8 @@ export default function AccountDetailScreen() {
             ) : (
               <Text style={styles.note}>
                 This account cannot be removed on its own. Its secret belongs to
-                the vault.
+                the vault. Open Vault settings above to delete the vault and
+                this account together.
               </Text>
             )}
           </View>
@@ -927,7 +911,7 @@ function Eip7702RevocationAction({
       ) : null}
       <WrenReviewOverlay
         confirmLabel="Enter native review"
-        consequence="This enters Wren’s protected native review for two linked EIP-7702 signatures. Network fees apply."
+        consequence="Review two linked signatures. Network fees apply."
         kind="destructive"
         onCancel={() => setReviewVisible(false)}
         onConfirm={() => {
@@ -941,7 +925,7 @@ function Eip7702RevocationAction({
         visible={reviewVisible && !busy}
       >
         <WrenNotice
-          message="A receipt alone does not prove the account code was cleared."
+          message="A receipt alone does not confirm the delegation is cleared."
           tone="warning"
           title="Confirmation requires another check"
         />
@@ -982,7 +966,7 @@ function accountTypeLabel(account: Account): string {
 }
 
 const styles = StyleSheet.create({
-  content: { gap: wrenSpace[5] },
+  content: { gap: wrenSpace[4] },
   awareness: {
     backgroundColor: wrenColors.warningSoft,
     borderColor: wrenColors.borderSubtle,
@@ -994,28 +978,9 @@ const styles = StyleSheet.create({
   identity: {
     borderBottomColor: wrenColors.borderSubtle,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: wrenSpace[4],
-    paddingBottom: wrenSpace[5],
-  },
-  identityHeading: {
-    alignItems: "center",
-    flexDirection: "row",
     gap: wrenSpace[3],
+    paddingBottom: wrenSpace[4],
   },
-  identityMark: {
-    alignItems: "center",
-    backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.control,
-    height: 42,
-    justifyContent: "center",
-    width: 42,
-  },
-  identityCopy: { flex: 1, gap: wrenSpace[1] },
-  identityLabel: {
-    ...wrenTextStyles.heading,
-    fontFamily: wrenFonts.uiHeadingSemibold,
-  },
-  identityType: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   identityAddress: {
     ...wrenTextStyles.mono,
     color: wrenColors.textPrimary,

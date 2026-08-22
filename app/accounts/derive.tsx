@@ -457,7 +457,7 @@ function EnabledDeriveAccountScreen() {
     >
       {navigationPending ? (
         <WrenNotice
-          message="Account selected. Wallet will open when Wren is active."
+          message="Account selected. Wallet will open when Wren is ready."
           tone="pending"
           title="Opening Wallet"
         />
@@ -478,7 +478,7 @@ function EnabledDeriveAccountScreen() {
       ) : state.phase === "loading" ? (
         <WrenStateView
           kind="loading"
-          message="Checking this recovery phrase vault."
+          message="Checking this recovery phrase."
           title="Loading account options…"
         />
       ) : state.phase === "unavailable" ? (

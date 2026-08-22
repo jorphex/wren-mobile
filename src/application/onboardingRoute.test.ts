@@ -18,7 +18,10 @@ describe("onboarding route parameters", () => {
 
     assert.match(welcome, /label="Set up Wren"/u);
     assert.match(welcome, /navigateOnce\("\/onboarding\/start"\)/u);
-    assert.match(welcome, /label="Watch an address"/u);
+    assert.match(
+      welcome,
+      /label=\{recoverable \? "Continue setup" : "Watch an address"\}/u,
+    );
     assert.doesNotMatch(welcome, /OnboardingStartScreen/u);
     assert.doesNotMatch(welcome, /scroll=\{false\}/u);
     assert.match(welcome, /actionShelf=/u);

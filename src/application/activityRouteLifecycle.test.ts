@@ -47,20 +47,12 @@ test("Activity clear truthfully scopes its capped recent list and global settled
   assert.match(source, /entry\.kind !== "incoming-erc20"/u);
   assert.match(
     source,
-    /eligible completed transaction records from Wren's recent Activity list/u,
+    /Removes eligible completed Activity records, connected-app request history, incoming-token activity, and saved recent recipients/u,
   );
-  assert.match(source, /every settled WalletConnect request/u);
-  assert.match(
-    source,
-    /confirmed incoming token-transfer presentation record/u,
-  );
-  assert.match(
-    source,
-    /Older transaction records not shown stay on this device/u,
-  );
+  assert.match(source, /It does not remove on-chain history\./u);
   assert.match(source, /Older transaction records not shown remain/u);
   assert.match(source, /incoming-token discovery cursors stay available/u);
-  assert.match(screen, /Clear eligible recent Activity records/u);
+  assert.match(screen, /Clear recent Activity records/u);
   assert.match(screen, /variant="danger"/u);
   assert.match(screen, /walletconnect-request"\) return "Connected apps"/u);
   assert.match(screen, /incoming-erc20"\) return "Received tokens"/u);

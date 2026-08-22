@@ -155,11 +155,12 @@ export function ActivityScreen({
         )}
         ListHeaderComponent={
           <View>
-            {refreshing ? (
-              <Text accessibilityLiveRegion="polite" style={styles.refreshing}>
-                Refreshing Activity…
-              </Text>
-            ) : null}
+            <Text
+              accessibilityLiveRegion="polite"
+              style={styles.visuallyHidden}
+            >
+              {refreshing ? "Refreshing Activity…" : ""}
+            </Text>
             {canControl ? (
               <ActivityControls
                 archivedOperationIds={archivedOperationIds}
@@ -201,17 +202,16 @@ export function ActivityScreen({
         ListFooterComponent={
           <>
             <Text style={styles.evidenceNote}>
-              Shows local records and recent token transfers from your
-              configured networks.
+              Shows local records and recent token transfers.
               {hasNetworkEvidence
-                ? " Network status may be incomplete; this is not complete history."
-                : " This is not complete history."}
+                ? " Network data may be incomplete; this is not a full history."
+                : " This is not a full history."}
             </Text>
             {onClear && snapshot.entries.some(canClearActivityEntry) ? (
               <WrenButton
                 accessibilityHint="Removes eligible recent records, all settled connected-app and incoming-token presentation records, and saved recent recipients. Older transaction records not shown stay on this device."
-                accessibilityLabel="Clear eligible recent Activity records"
-                label="Clear eligible recent records"
+                accessibilityLabel="Clear recent Activity records"
+                label="Clear recent records"
                 onPress={() =>
                   onClear(
                     snapshot.entries.filter(canClearActivityEntry),
@@ -358,24 +358,20 @@ function ActivityControls({
           label="Search Activity"
           maxLength={160}
           onChangeText={(query) => onChange({ ...filters, query })}
-          placeholder="Address or transaction hash"
+          placeholder="Address or transaction ID (hash)"
           returnKeyType="search"
           valueRole="technical"
           value={filters.query}
         />
       ) : null}
       {archivedCount > 0 ? (
-        <WrenButton
+        <Pressable
           accessibilityHint={
             filters.visibility === "archived"
               ? "Shows current Activity records."
               : "Shows locally archived Activity records."
           }
-          label={
-            filters.visibility === "archived"
-              ? "Show current Activity"
-              : `Show archived Activity (${archivedCount})`
-          }
+          accessibilityRole="button"
           onPress={() =>
             onChange({
               ...filters,
@@ -383,9 +379,17 @@ function ActivityControls({
                 filters.visibility === "archived" ? "current" : "archived",
             })
           }
-          style={styles.archiveControl}
-          variant="secondary"
-        />
+          style={({ pressed }) => [
+            styles.archiveControl,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.archiveControlText}>
+            {filters.visibility === "archived"
+              ? "Back to current"
+              : `View archived (${archivedCount})`}
+          </Text>
+        </Pressable>
       ) : null}
       {statusChoices.length > 1 ? (
         <FilterRow
@@ -441,7 +445,7 @@ function FilterRow<T extends string>({
 }>) {
   const largeText = useWrenLargeTextLayout();
   const { width } = useWindowDimensions();
-  const stacked = largeText || width <= 360;
+  const stacked = largeText || width < 360;
   const choices = (
     <View style={styles.filterOptions}>
       {options.map(([value, text]) => {
@@ -497,9 +501,19 @@ const styles = StyleSheet.create({
     paddingBottom: wrenSpace[12],
     paddingTop: wrenSpace[4],
   },
-  noticeBlock: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
+  noticeBlock: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
   controls: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
-  archiveControl: { alignSelf: "flex-start", minWidth: 188 },
+  archiveControl: {
+    alignItems: "center",
+    alignSelf: "flex-start",
+    justifyContent: "center",
+    minHeight: wrenTargets.action,
+  },
+  archiveControlText: {
+    ...wrenTextStyles.small,
+    color: wrenColors.gold,
+    textDecorationLine: "underline",
+  },
   filterLine: {
     alignItems: "stretch",
     gap: wrenSpace[1],
@@ -522,11 +536,6 @@ const styles = StyleSheet.create({
     minWidth: 136,
   },
   filterStacked: { flexBasis: "100%", minWidth: 0 },
-  refreshing: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    paddingBottom: wrenSpace[2],
-  },
   evidenceNote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
@@ -550,5 +559,12 @@ const styles = StyleSheet.create({
   clear: {
     alignSelf: "stretch",
     marginTop: wrenSpace[6],
+  },
+  visuallyHidden: {
+    height: 1,
+    opacity: 0,
+    overflow: "hidden",
+    position: "absolute",
+    width: 1,
   },
 });

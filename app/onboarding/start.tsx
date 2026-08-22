@@ -282,7 +282,7 @@ export default function OnboardingStartScreen() {
       title="Add your first account"
     >
       {existingAdmission === "checking" ? (
-        <Text accessibilityLiveRegion="polite" style={styles.unavailable}>
+        <Text accessibilityLiveRegion="polite" style={styles.pending}>
           Checking saved accounts…
         </Text>
       ) : existingAdmission === "error" ? (
@@ -515,6 +515,7 @@ const styles = StyleSheet.create({
   retryActions: { flexDirection: "row", gap: wrenSpace[2] },
   retryActionsStacked: { flexDirection: "column" },
   unavailable: { ...wrenTextStyles.small, color: wrenColors.warning },
+  pending: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   withoutAccount: { gap: wrenSpace[2] },
   withoutAccountNote: {
     ...wrenTextStyles.caption,

@@ -106,10 +106,11 @@ test("vault settings keep protected recovery and account actions compact and dis
   assert.match(vaultDetail, /<WrenListRow/u);
   assert.match(
     vaultDetail,
-    /The secret stays in Wren’s protected native view/u,
+    /The protected native view closes when Wren leaves the foreground/u,
   );
   assert.match(vaultDetail, /Permanently delete vault/u);
-  assert.match(vaultDetail, /Wren\s+cannot recover the deleted secret\./u);
+  assert.match(vaultDetail, /Permanently deletes this vault and its accounts/u);
+  assert.match(vaultDetail, /Wren cannot\s+recover\s+the deleted secret/u);
   assert.doesNotMatch(vaultDetail, /recoverySection/u);
   assert.doesNotMatch(vaultDetail, /deriveSection/u);
 });

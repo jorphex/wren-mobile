@@ -53,47 +53,67 @@ export function HomeAllAssetSection({
   onOpenToken: (contractAddress: string, chainId: string) => void;
   pricesStale: boolean;
 }>) {
+  const assetCountLabel = `${count} ${count === 1 ? "asset" : "assets"}`;
   return (
     <WrenLedgerSection
       accessory={
         <Pressable
           accessibilityHint="View and manage the complete asset list"
-          accessibilityLabel={`View all ${count} assets across enabled networks`}
+          accessibilityLabel={`View all ${assetCountLabel} across enabled networks`}
           accessibilityRole="button"
           onPress={onOpenAll}
           style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
-          <Text style={styles.actionLabel}>{count} assets</Text>
+          <Text style={styles.actionLabel}>{assetCountLabel}</Text>
         </Pressable>
       }
-      style={styles.section}
+      footer={
+        cached ||
+        balancesStale ||
+        loading ||
+        error ||
+        pricesStale ||
+        hasUnavailable ||
+        hasUnpriced ? (
+          <>
+            {cached ? (
+              <Text accessibilityLiveRegion="polite" style={styles.cached}>
+                Showing last known balances while Wren refreshes.
+              </Text>
+            ) : null}
+            {balancesStale && !cached ? (
+              <Text accessibilityLiveRegion="polite" style={styles.cached}>
+                Some balances are last known. Refresh did not cover them.
+              </Text>
+            ) : null}
+            {loading && !cached ? (
+              <Text accessibilityLiveRegion="polite" style={styles.cached}>
+                Loading balances for enabled networks…
+              </Text>
+            ) : null}
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.warning}>
+                {error}
+              </Text>
+            ) : null}
+            {pricesStale ? (
+              <Text accessibilityLiveRegion="polite" style={styles.cached}>
+                Showing last known prices. Refresh failed.
+              </Text>
+            ) : null}
+            {hasUnavailable ? (
+              <Text style={styles.warning}>Some balances are unavailable.</Text>
+            ) : null}
+            {hasUnpriced ? (
+              <Text style={styles.note}>
+                Some assets have no current price.
+              </Text>
+            ) : null}
+          </>
+        ) : undefined
+      }
       title="Assets"
     >
-      {cached ? (
-        <Text accessibilityLiveRegion="polite" style={styles.cached}>
-          Showing last known balances while Wren refreshes.
-        </Text>
-      ) : null}
-      {balancesStale && !cached ? (
-        <Text accessibilityLiveRegion="polite" style={styles.cached}>
-          Some balances are last known. Refresh did not cover them.
-        </Text>
-      ) : null}
-      {loading && !cached ? (
-        <Text accessibilityLiveRegion="polite" style={styles.cached}>
-          Loading balances for enabled networks…
-        </Text>
-      ) : null}
-      {error ? (
-        <Text accessibilityRole="alert" style={styles.warning}>
-          {error}
-        </Text>
-      ) : null}
-      {pricesStale ? (
-        <Text accessibilityLiveRegion="polite" style={styles.cached}>
-          Showing last known prices. Refresh failed.
-        </Text>
-      ) : null}
       {items.map((item) => (
         <AssetBalanceRow
           amount={item.amount}
@@ -117,18 +137,11 @@ export function HomeAllAssetSection({
           unverified={item.unverified}
         />
       ))}
-      {hasUnavailable ? (
-        <Text style={styles.warning}>Some balances are unavailable.</Text>
-      ) : null}
-      {hasUnpriced ? (
-        <Text style={styles.note}>Some assets have no current price.</Text>
-      ) : null}
     </WrenLedgerSection>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: wrenSpace[1] },
   action: {
     alignItems: "center",
     borderRadius: wrenRadii.control,

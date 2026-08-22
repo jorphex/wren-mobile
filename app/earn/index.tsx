@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import { useEffect, useState } from "react";
 import { RefreshControl, StyleSheet, View } from "react-native";
 
 import {
@@ -16,7 +17,7 @@ import {
   EARN_SUPPORTED_CHAIN_IDS,
   type EarnChainId,
 } from "../../src/domain/earn";
-import { wrenColors } from "../../src/design/wren";
+import { wrenColors, wrenSpace } from "../../src/design/wren";
 
 const chainLabel: Readonly<Record<EarnChainId, string>> = Object.freeze({
   "eip155:1": "Ethereum",
@@ -30,6 +31,12 @@ export default function EarnOverviewScreen() {
   const catalog = useEarnCatalog();
   const refreshing =
     catalog.phase === "loading" || catalog.metadataPhase === "loading";
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  useEffect(() => {
+    if (refreshing || !pullRefreshing) return;
+    const frame = requestAnimationFrame(() => setPullRefreshing(false));
+    return () => cancelAnimationFrame(frame);
+  }, [pullRefreshing, refreshing]);
   const leaveEarn = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/");
@@ -50,12 +57,16 @@ export default function EarnOverviewScreen() {
       refreshControl={
         <RefreshControl
           colors={[wrenColors.gold]}
-          onRefresh={catalog.refresh}
-          refreshing={refreshing}
+          onRefresh={() => {
+            setPullRefreshing(true);
+            catalog.refresh();
+          }}
+          progressBackgroundColor={wrenColors.panel}
+          refreshing={pullRefreshing && refreshing}
           tintColor={wrenColors.gold}
         />
       }
-      subtitle="A focused selection of established vaults."
+      subtitle="A small selection of established earning options."
       title="Earn"
     >
       {catalog.phase === "error" ? (
@@ -81,17 +92,13 @@ export default function EarnOverviewScreen() {
               tone="warning"
             />
           ) : null}
-          {EARN_SUPPORTED_CHAIN_IDS.map((chainId, chainIndex) => {
+          {EARN_SUPPORTED_CHAIN_IDS.map((chainId) => {
             const items = catalog.view?.items.filter(
               ({ vault }) => vault.chainId === chainId,
             );
             if (!items || items.length === 0) return null;
             return (
-              <EarnSection
-                key={chainId}
-                label={chainLabel[chainId]}
-                separated={chainIndex > 0}
-              >
+              <EarnSection key={chainId} label={chainLabel[chainId]}>
                 {items.map((item) => (
                   <EarnVaultRow
                     key={item.vault.id}
@@ -135,7 +142,7 @@ export default function EarnOverviewScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { gap: 0 },
+  content: { gap: wrenSpace[4] },
 });
 
 function formatMetadataTime(value: number | null): string {

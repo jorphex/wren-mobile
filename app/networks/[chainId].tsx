@@ -239,7 +239,6 @@ export default function NetworkEndpointEditorScreen() {
         backDisabled={saving}
         backLabel="Networks"
         onBack={leave}
-        subtitle="Ordered HTTPS endpoints with verified chain identity."
         title={name}
       >
         {loading ? (
@@ -367,25 +366,27 @@ export default function NetworkEndpointEditorScreen() {
                 </View>
               );
             })}
-            <WrenButton
-              disabled={saving || endpoints.length >= MAX_CHAIN_ENDPOINTS}
-              label={
-                endpoints.length >= MAX_CHAIN_ENDPOINTS
-                  ? `Maximum of ${MAX_CHAIN_ENDPOINTS} RPC endpoints`
-                  : "Add RPC endpoint"
-              }
-              onPress={() =>
-                setEndpoints((current) => [
-                  ...current,
-                  {
-                    id: nextRpcEndpointId(current),
-                    url: "",
-                    enabled: true,
-                  },
-                ])
-              }
-              variant="secondary"
-            />
+            {endpoints.length >= MAX_CHAIN_ENDPOINTS ? (
+              <Text style={styles.endpointLimit}>
+                Maximum of {MAX_CHAIN_ENDPOINTS} network endpoints
+              </Text>
+            ) : (
+              <WrenButton
+                disabled={saving}
+                label="Add network endpoint"
+                onPress={() =>
+                  setEndpoints((current) => [
+                    ...current,
+                    {
+                      id: nextRpcEndpointId(current),
+                      url: "",
+                      enabled: true,
+                    },
+                  ])
+                }
+                variant="secondary"
+              />
+            )}
             <WrenNotice
               message="RPC URLs are public configuration stored on this device. Do not put secret API keys in them. Endpoints can see your IP address and account balance requests."
               title="RPC endpoint privacy"
@@ -491,7 +492,9 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
+  endpointLimit: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   smallAction: {
+    alignItems: "center",
     justifyContent: "center",
     minHeight: 48,
     minWidth: 48,

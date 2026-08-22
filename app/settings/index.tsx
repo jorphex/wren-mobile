@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useRef, useState, type ComponentRef } from "react";
+import { Pressable, StyleSheet, Text } from "react-native";
 
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useAppPrivacyCoverPreference } from "../../src/components/privacy/useAppPrivacyCoverPreference";
@@ -27,7 +27,8 @@ export default function SettingsScreen() {
     recentRecipientDeletionReviewVisible,
     setRecentRecipientDeletionReviewVisible,
   ] = useState(false);
-  const recentRecipientsLauncherRef = useRef<View>(null);
+  const recentRecipientsLauncherRef =
+    useRef<ComponentRef<typeof Pressable>>(null);
   const hidden = privacy.accountValuesHidden;
   const privacyCoverAuthenticationNotChanged =
     privacyCover.error === "Authenticate to turn on privacy cover.";
@@ -97,16 +98,15 @@ export default function SettingsScreen() {
           </Text>
         ) : null}
         {recentRecipients.loaded ? (
-          <View collapsable={false} ref={recentRecipientsLauncherRef}>
-            <WrenSwitch
-              accessibilityHint="Changes this device-only setting."
-              checked={recentRecipients.enabled}
-              disabled={recentRecipients.saving}
-              description="Show successful local send recipients. Turning this off deletes them."
-              label="Recent recipients"
-              onCheckedChange={(next) => void setRecentRecipients(next)}
-            />
-          </View>
+          <WrenSwitch
+            accessibilityHint="Changes this device-only setting."
+            checked={recentRecipients.enabled}
+            controlRef={recentRecipientsLauncherRef}
+            disabled={recentRecipients.saving}
+            description="Show successful local send recipients. Turning this off deletes them."
+            label="Recent recipients"
+            onCheckedChange={(next) => void setRecentRecipients(next)}
+          />
         ) : (
           <WrenListRow
             showChevron={false}

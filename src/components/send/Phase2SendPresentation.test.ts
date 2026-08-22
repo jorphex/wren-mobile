@@ -33,6 +33,10 @@ test("native and token final checks share ledger and notice language", async () 
   assert.match(token, /<WrenLedgerSection title="Authority">/u);
   assert.match(token, /<WrenLedgerSection title="Cost">/u);
   assert.match(token, /Token contract/u);
+  assert.match(
+    token,
+    /<Text accessibilityLiveRegion="polite" style=\{styles\.hint\}>[\s\S]*?Available: \{props\.availableAmount\}/u,
+  );
   assert.match(outcome, /Submission uncertain/u);
   assert.match(outcome, /signed-not-submitted/u);
   assert.match(outcome, /Transaction hash/u);

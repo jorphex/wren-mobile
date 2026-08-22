@@ -465,7 +465,6 @@ export default function AssetDetailScreen() {
                 mono
                 value={definition.contractAddress}
               />
-              <AssetFact label="Network" value={detail.networkName} />
               <AssetFact label="Decimals" value={String(definition.decimals)} />
             </View>
           </View>
@@ -475,7 +474,7 @@ export default function AssetDetailScreen() {
             variant="secondary"
           />
           {copyFeedback ? (
-            <Text accessibilityLiveRegion="polite" style={styles.note}>
+            <Text accessibilityLiveRegion="polite" style={styles.visuallyHidden}>
               Contract address copied.
             </Text>
           ) : null}
@@ -628,6 +627,12 @@ const styles = StyleSheet.create({
   section: { gap: wrenSpace[3] },
   facts: { borderTopColor: wrenColors.borderSubtle, borderTopWidth: 1 },
   sourceNote: { gap: wrenSpace[2] },
+  visuallyHidden: {
+    height: 1,
+    opacity: 0,
+    position: "absolute",
+    width: 1,
+  },
   note: {
     ...wrenTextStyles.small,
     color: wrenColors.textMuted,

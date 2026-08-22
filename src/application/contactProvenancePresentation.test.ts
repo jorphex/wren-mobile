@@ -22,10 +22,10 @@ test("contact provenance is a 48dp user-attestation control, not verification", 
   assert.match(editor, /<WrenCheckbox/u);
   assert.match(checkbox, /accessibilityRole="checkbox"/u);
   assert.match(checkbox, /minHeight: wrenTargets\.action/u);
-  assert.match(editor, /I compared this full address with my own source/u);
+  assert.match(editor, /I checked the full address using another source/u);
   assert.match(
     editor,
-    /This records your own check only\. Wren does not verify the source, address, identity, recipient, or network\./u,
+    /Records only your check\. Wren does not verify the source, address, identity, recipient, or network\./u,
   );
   assert.doesNotMatch(editor, /Optional note for you/u);
   assert.doesNotMatch(editor, /initialCheckedOutsideWrenAt/u);

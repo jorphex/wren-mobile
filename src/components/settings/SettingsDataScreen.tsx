@@ -30,7 +30,12 @@ import { WrenNotice, type WrenNoticeTone } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
 import { WrenScreen } from "../WrenScreen";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
+import {
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../design/wren";
 
 type PendingRestore = Readonly<{
   readonly mode: MobileSettingsRestoreMode;
@@ -51,6 +56,7 @@ export function SettingsDataScreen({
   database,
 }: Readonly<{ database: SQLiteDatabase }>) {
   const router = useRouter();
+  const largeText = useWrenLargeTextLayout();
   const [mode, setMode] = useState<MobileSettingsRestoreMode>("merge");
   const [pending, setPending] = useState<PendingRestore>();
   const [exportReviewVisible, setExportReviewVisible] = useState(false);
@@ -275,30 +281,38 @@ export function SettingsDataScreen({
       subtitle="Move selected local settings. Not wallet backup."
       title="Data"
     >
-      <WrenLedgerSection title="Export">
+      <WrenLedgerSection
+        footer={
+          <View style={styles.sectionFlow}>
+            <Text style={styles.note}>
+              Accounts, keys, contacts, custom networks, RPC URLs, and connected
+              apps stay in Wren.
+            </Text>
+            <WrenButton
+              disabled={busy}
+              label="Export settings"
+              onPress={requestExportReview}
+              ref={exportLauncherRef}
+            />
+          </View>
+        }
+        title="Export"
+      >
         <WrenFactRow
           detail="This is not a wallet backup."
           label="Includes"
           value="Local privacy, notification, and built-in network settings"
         />
-        <Text style={styles.note}>
-          Accounts, keys, contacts, custom networks, RPC URLs, and connected
-          apps stay in Wren.
-        </Text>
-        <WrenButton
-          disabled={busy}
-          label="Export settings"
-          onPress={requestExportReview}
-          ref={exportLauncherRef}
-        />
       </WrenLedgerSection>
-      <WrenLedgerSection title="Restore">
+      <WrenLedgerSection flow title="Restore">
         <Text style={styles.note}>
           Choose an export, review it, then restore. Existing custom networks,
           RPC endpoints, contacts, accounts, keys, and connected apps stay.
         </Text>
         <Text style={styles.modeLabel}>Built-in networks</Text>
-        <WrenSelectionGroup style={styles.restoreMode}>
+        <WrenSelectionGroup
+          style={[styles.restoreMode, largeText && styles.restoreModeLargeText]}
+        >
           {(["merge", "replace"] as const).map((candidate) => (
             <WrenSelectionOption
               key={candidate}
@@ -311,6 +325,7 @@ export function SettingsDataScreen({
               }}
               selected={mode === candidate}
               disabled={busy}
+              style={styles.restoreChoice}
             />
           ))}
         </WrenSelectionGroup>
@@ -409,7 +424,25 @@ function RestorePreview({
       : null,
   ].filter(Boolean);
   return (
-    <WrenLedgerSection title="Review restore">
+    <WrenLedgerSection
+      footer={
+        <WrenActionShelf>
+          <WrenButton
+            disabled={busy}
+            label="Discard"
+            onPress={onDiscard}
+            variant="secondary"
+          />
+          <WrenButton
+            busy={busy}
+            busyLabel="Restoring…"
+            label="Restore settings"
+            onPress={onApply}
+          />
+        </WrenActionShelf>
+      }
+      title="Review restore"
+    >
       <WrenFactRow
         label="Mode"
         value={
@@ -437,26 +470,15 @@ function RestorePreview({
             : "No local preference change"
         }
       />
-      <WrenActionShelf>
-        <WrenButton
-          disabled={busy}
-          label="Discard"
-          onPress={onDiscard}
-          variant="secondary"
-        />
-        <WrenButton
-          busy={busy}
-          busyLabel="Restoring…"
-          label="Restore settings"
-          onPress={onApply}
-        />
-      </WrenActionShelf>
     </WrenLedgerSection>
   );
 }
 
 const styles = StyleSheet.create({
-  restoreMode: { gap: wrenSpace[2] },
+  restoreMode: { flexDirection: "row", gap: wrenSpace[2] },
+  restoreModeLargeText: { flexDirection: "column" },
+  restoreChoice: { flex: 1 },
+  sectionFlow: { gap: wrenSpace[3] },
   note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   modeLabel: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
 });

@@ -12,7 +12,7 @@ test("Inspector remains local-first, bounded, and lifecycle-cancelled", async ()
   assert.match(source, /AbortController/u);
   assert.match(source, /subscribeToChainRegistry/u);
   assert.match(source, /AppState\.addEventListener\("change"/u);
-  assert.match(source, /Your configured RPC may add context/u);
+  assert.match(source, /Your network connection may add details/u);
   assert.match(source, /accessibilityLiveRegion="polite"/u);
   assert.match(source, /WrenLedgerSection/u);
   assert.match(source, /WrenFactRow/u);

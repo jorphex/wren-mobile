@@ -3,7 +3,7 @@ import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { formatUnits, parseUnits } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, StyleSheet, Text, View } from "react-native";
+import { AppState, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import {
   listEarnLockedExitHandoffs,
@@ -19,12 +19,7 @@ import type {
   EarnVariantId,
 } from "../../domain/earn";
 import type { EarnVaultPositionSnapshot } from "../../domain/earnPosition";
-import {
-  useWrenLargeTextLayout,
-  wrenColors,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../design/wren";
+import { useWrenLargeTextLayout, wrenSpace } from "../../design/wren";
 import { useSingleAction } from "../useSingleAction";
 import { useSingleNavigation } from "../useSingleNavigation";
 import { WrenButton } from "../WrenButton";
@@ -156,6 +151,8 @@ export function EarnWorkflowActions({
   readonly vault: EarnCatalogDefinition;
 }>) {
   const largeText = useWrenLargeTextLayout();
+  const { width } = useWindowDimensions();
+  const compactAmount = !largeText && width >= 360;
   const database = useSQLiteContext();
   const navigateOnce = useSingleNavigation();
   const actionGate = useSingleAction();
@@ -400,21 +397,21 @@ export function EarnWorkflowActions({
 
   if (!account || account.type === "watch") {
     return (
-      <EarnSection label="Actions">
+      <EarnSection flow label="Actions">
         <EarnNotice text="Choose a local account to use Earn." />
       </EarnSection>
     );
   }
   if (availability === "checking") {
     return (
-      <EarnSection aside="Secure review" label="Actions">
+      <EarnSection aside="Secure review" flow label="Actions">
         <EarnNotice busy text="Checking action availability…" />
       </EarnSection>
     );
   }
   if (availability === "error") {
     return (
-      <EarnSection aside="Secure review" label="Actions">
+      <EarnSection aside="Secure review" flow label="Actions">
         <EarnNotice
           text="Action availability could not be checked. Nothing was signed. Reopen this vault to try again."
           tone="error"
@@ -424,14 +421,14 @@ export function EarnWorkflowActions({
   }
   if (availability === "unavailable") {
     return (
-      <EarnSection aside="Unavailable" label="Actions">
+      <EarnSection aside="Unavailable" flow label="Actions">
         <EarnNotice text="This device cannot open secure Earn reviews. Position details remain available." />
       </EarnSection>
     );
   }
   if (!snapshot) {
     return (
-      <EarnSection aside="Secure review" label="Actions">
+      <EarnSection aside="Secure review" flow label="Actions">
         <EarnNotice
           busy
           text="Actions stay unavailable until Wren has a current position snapshot from the configured network."
@@ -452,9 +449,21 @@ export function EarnWorkflowActions({
       : actionLabel(currentAction);
   const amountAsset = amountAssetFor(vault, variantId, currentAction);
   const amountSymbol = amountAsset.symbol;
+  const actionContext = [
+    "One transaction per action. Exact approval may be required.",
+    ...(vault.chainId === "eip155:8453"
+      ? ["Before review, Wren verifies Base's extra Ethereum fee."]
+      : []),
+    ...(childExit
+      ? ["A confirmed earlier exit will use a fresh withdrawal quote."]
+      : currentAction === "withdraw" && variantId === "locked"
+        ? [
+            "Start exit converts the locked position. After it confirms, refresh to withdraw.",
+          ]
+        : []),
+  ].join(" ");
   return (
-    <EarnSection label="Actions" aside="Secure review">
-      <EarnNotice text="A built-in vault rule controls each action. Each confirmation is a separate transaction; APY does not prepare one. When approval is needed, Wren requests the exact amount. A nonzero allowance first needs a separate reset to zero." />
+    <EarnSection label="Actions" aside="Secure review" flow>
       <WrenSelectionGroup style={styles.choices}>
         {allowed.map((action) => (
           <WrenSelectionOption
@@ -472,48 +481,42 @@ export function EarnWorkflowActions({
             onPress={() => setSelectedAction(action)}
             selected={currentAction === action}
             style={[styles.choice, largeText && styles.choiceLargeText]}
-          >
-            <Text style={styles.choiceText}>
-              {vault.id === "ethereum-yvusd" &&
-              variantId === "locked" &&
-              action === "withdraw"
-                ? childExit
-                  ? "Complete exit"
-                  : "Start exit"
-                : actionLabel(action)}
-            </Text>
-          </WrenSelectionOption>
+          />
         ))}
       </WrenSelectionGroup>
-      {childExit ? (
-        <EarnNotice text="A prior locked exit is confirmed. Wren will fetch a fresh network quote before the final withdrawal." />
-      ) : null}
+      <EarnNotice text={actionContext} />
       {hasAmbiguousLockedExitHandoffs && currentAction === "withdraw" ? (
         <EarnNotice
-          text="More than one locked-exit receipt is pending. Wren will not choose one automatically."
+          action={{
+            label: "Open Activity",
+            onPress: () => navigateOnce("/activity"),
+          }}
+          text="More than one locked-exit receipt is pending. Check Activity before continuing."
           tone="warning"
         />
       ) : null}
-      {currentAction === "withdraw" && variantId === "locked" && !childExit ? (
-        <EarnNotice text="Start exit converts the locked position first. After it confirms, refresh here to withdraw from the receipt-backed yvUSD position." />
-      ) : null}
       {currentAction !== "cancel-cooldown" ? (
-        <View style={styles.amountRow}>
-          <WrenInput
-            autoCapitalize="none"
-            inputMode="decimal"
-            keyboardType="decimal-pad"
-            label={`${amountSymbol} amount`}
-            onChangeText={setAmount}
-            placeholder="0"
-            valueRole="technical"
-            value={amount}
-          />
+        <View
+          style={[styles.amountRow, compactAmount && styles.amountRowCompact]}
+        >
+          <View style={styles.amountInput}>
+            <WrenInput
+              autoCapitalize="none"
+              inputMode="decimal"
+              keyboardType="decimal-pad"
+              label={`${amountSymbol} amount`}
+              onChangeText={setAmount}
+              placeholder="0"
+              valueRole="technical"
+              value={amount}
+            />
+          </View>
           {(currentAction === "deposit" || currentAction === "stake") &&
           snapshot.assetBalanceBaseUnits > 0n ? (
             <WrenButton
+              accessibilityLabel={`Use available ${amountSymbol}`}
               disabled={busy}
-              label={`Use available ${amountSymbol}`}
+              label="Use max"
               onPress={() =>
                 setAmount(
                   formatUnits(
@@ -559,12 +562,6 @@ export function EarnWorkflowActions({
           tone={message.tone === "error" ? "error" : "neutral"}
         />
       ) : null}
-      {vault.chainId === "eip155:8453" ? (
-        <EarnNotice text="Before a Base review opens, Wren refreshes the additional L1 fee evidence. Missing or changed fee evidence stops review." />
-      ) : null}
-      <EarnNotice
-        text={`On-chain checks use your configured ${vault.chainName} RPC.`}
-      />
     </EarnSection>
   );
 }
@@ -577,9 +574,11 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[1],
   },
   choice: {
+    flexBasis: "47%",
     flexGrow: 1,
   },
   choiceLargeText: { width: "100%" },
-  choiceText: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  amountRow: { gap: wrenSpace[1] },
+  amountRow: { gap: wrenSpace[2] },
+  amountRowCompact: { alignItems: "flex-end", flexDirection: "row" },
+  amountInput: { flex: 1, minWidth: 0 },
 });

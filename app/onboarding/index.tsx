@@ -27,7 +27,7 @@ export default function OnboardingWelcomeScreen() {
           />
           <WrenButton
             disabled={vault.phase !== "ready"}
-            label="Watch an address"
+            label={recoverable ? "Continue setup" : "Watch an address"}
             onPress={() =>
               navigateOnce(
                 recoverable ? "/onboarding/start" : "/onboarding/watch",
@@ -60,7 +60,13 @@ export default function OnboardingWelcomeScreen() {
           Wren cannot recover a lost recovery phrase or private key.
         </Text>
       </View>
-      {vault.phase === "error" ? (
+      {vault.phase === "starting" ? (
+        <WrenNotice
+          message="Watch setup will be available when this check finishes."
+          tone="pending"
+          title="Checking secure storage"
+        />
+      ) : vault.phase === "error" ? (
         <WrenNotice
           message="Set up Wren to retry the secure-storage check."
           tone="warning"

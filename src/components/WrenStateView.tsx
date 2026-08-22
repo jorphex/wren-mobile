@@ -21,11 +21,14 @@ export type WrenStateViewProps = Readonly<{
     | "uncertain"
     | "success";
   icon?: WrenIconName;
+  /** Removes route-level height reservation when embedded in a sheet. */
+  compact?: boolean;
 }> &
   WrenStateAction;
 
 export function WrenStateView({
   actionLabel,
+  compact = false,
   icon,
   kind = "empty",
   message,
@@ -54,7 +57,7 @@ export function WrenStateView({
     <View
       accessibilityLiveRegion={kind === "loading" ? "polite" : undefined}
       accessibilityRole={alert ? "alert" : undefined}
-      style={styles.root}
+      style={[styles.root, compact && styles.compact]}
     >
       {kind === "loading" ? (
         <ActivityIndicator
@@ -92,6 +95,7 @@ const styles = StyleSheet.create({
     minHeight: 180,
     paddingVertical: wrenSpace[8],
   },
+  compact: { minHeight: 0, paddingVertical: wrenSpace[3] },
   title: wrenTextStyles.heading,
   message: {
     ...wrenTextStyles.body,

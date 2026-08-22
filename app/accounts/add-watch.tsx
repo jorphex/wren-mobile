@@ -163,7 +163,7 @@ export default function AddWatchAccountScreen() {
     setSelectionCommitted(false);
     if (!finishActivationNavigation() && mounted.current) {
       setNavigationPending(true);
-      setMessage("Account selected. Wallet will open when Wren is active.");
+      setMessage("Account selected. Wallet will open when Wren is ready.");
     }
   };
 
@@ -331,7 +331,7 @@ export default function AddWatchAccountScreen() {
       backLabel="Add account"
       keyboardShouldPersistTaps="handled"
       onBack={leave}
-      subtitle="Track an EVM address without signing."
+      subtitle="Track a wallet address without signing."
       title="Watch account"
     >
       {vault.phase === "starting" ? (
@@ -363,7 +363,7 @@ export default function AddWatchAccountScreen() {
           vault.phase === "ready"
         }
         {...(fieldError === undefined ? {} : { error: fieldError })}
-        label="EVM address"
+        label="Wallet address"
         onChangeText={(value) => {
           resolver.current?.abort();
           setReviewEns(undefined);

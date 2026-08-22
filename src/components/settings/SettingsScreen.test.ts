@@ -18,9 +18,6 @@ test("Recent recipients are enabled immediately but deletion requires a destruct
   assert.match(screen, /await recentRecipients\.setEnabled\(false\)/u);
   assert.match(screen, /pending=\{recentRecipients\.saving\}/u);
   assert.match(screen, /restoreFocusRef=\{recentRecipientsLauncherRef\}/u);
-  assert.match(
-    screen,
-    /collapsable=\{false\} ref=\{recentRecipientsLauncherRef\}/u,
-  );
+  assert.match(screen, /controlRef=\{recentRecipientsLauncherRef\}/u);
   assert.doesNotMatch(screen, /Alert\.alert/u);
 });

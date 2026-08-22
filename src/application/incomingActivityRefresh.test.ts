@@ -17,17 +17,19 @@ describe("incoming Activity refresh lifecycle", () => {
     assert.match(source, /incoming\.cancel\(\);/u);
     assert.match(
       source,
-      /const \[incomingRefreshing, setIncomingRefreshing\]/u,
+      /const \[refreshIndicatorVisible, setRefreshIndicatorVisible\]/u,
     );
-    assert.match(source, /setIncomingRefreshing\(true\);/u);
     assert.match(
       source,
       /if \(!\(await refreshIncoming\(\)\)\) return;\s+if \(generation !== refreshGeneration\.current \|\| !isInteractive\(\)\)\s+return;\s+await Promise\.all\(\[refreshTimeline\(\), loadArchives\(\)\]\);/u,
     );
     assert.match(
       source,
-      /refreshing=\{timeline\.refreshing \|\| incomingRefreshing\}/u,
+      /if \(resetUncertain\) \{[\s\S]*setRefreshIndicatorVisible\(true\)/u,
     );
+    assert.match(source, /refreshing=\{refreshIndicatorVisible\}/u);
+    assert.match(source, /refreshActivity\(false\)/u);
+    assert.doesNotMatch(source, /refreshing=\{timeline\.refreshing/u);
   });
 
   test("announces the complete Activity refresh while the incoming scan runs", async () => {

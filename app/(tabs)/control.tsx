@@ -17,7 +17,7 @@ export default function ControlScreen() {
   const walletRows: readonly ControlRow[] = [
     {
       title: "Accounts",
-      subtitle: "Manage signing and watch-only accounts.",
+      subtitle: "Manage wallets and watch-only addresses.",
       icon: "account",
       open: () => navigateOnce("/accounts"),
     },
@@ -29,7 +29,7 @@ export default function ControlScreen() {
     },
     {
       title: "Contacts",
-      subtitle: "Save labels; compare the full address before signing.",
+      subtitle: "Save labels; compare the full address before sending.",
       icon: "contacts",
       open: () => navigateOnce("/contacts"),
     },
@@ -44,7 +44,7 @@ export default function ControlScreen() {
   const toolRows: readonly ControlRow[] = [
     {
       title: "Networks",
-      subtitle: "Choose networks and manage RPC connections.",
+      subtitle: "Choose networks and manage network connections.",
       icon: "network",
       open: () => navigateOnce("/networks"),
     },

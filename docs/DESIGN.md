@@ -50,12 +50,13 @@ warning; clay is failure or danger. Color never carries state alone. Token and
 network marks are selected only by canonical identity. Unknown assets retain a
 deterministic local fallback and a visible unverified label.
 
-Mutually exclusive choices use the shared flat selection row: a 5 dp control
-radius, moss surface and border when checked, and a visible check mark so color
-is never the only cue. Compact filters keep a 48 dp semantic target even when
-their visible row is 40 dp. Boolean controls use the shared 44 × 24 dp ledger
-switch with a square 18 dp thumb; its travel is derived from the geometry, not
-hard-coded. These controls are deliberately rectilinear rather than pills.
+Mutually exclusive choices use the shared flat selection row: square edges, a
+quiet moss surface when checked, and a short leading rail as the non-color
+shape cue. Selection never borrows check, approval, or safety marks. Compact
+filters keep a 48 dp semantic target while avoiding reserved icon space.
+Boolean controls use the shared 44 × 24 dp ledger switch with a square 18 dp
+thumb; its travel is derived from the geometry, not hard-coded. These controls
+are deliberately rectilinear rather than pills.
 
 ## Motion and feedback
 

@@ -26,14 +26,44 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
     /const twoRowRouteHeader =\s+largeText && onBack !== undefined && headerAction !== undefined/u,
   );
   assert.match(screen, /scroll \? \(/u);
+  assert.match(
+    screen,
+    /tabRoot \? \{ edges: \["top", "left", "right"\] as const \} : \{\}/u,
+  );
   assert.match(shelf, /useWrenLargeTextLayout\(\)/u);
+  assert.match(shelf, /useWindowDimensions\(\)/u);
+  assert.match(shelf, /const stacked = largeText \|\| width < 360/u);
   assert.match(shelf, /flexDirection: "column"/u);
+  assert.match(shelf, /const actions = flattenActions\(children\)/u);
+  assert.match(shelf, /child\.type === Fragment/u);
+  assert.match(shelf, /flattenActions\(child\.props\.children\)/u);
+  assert.match(shelf, /actions\.map\(/u);
+  assert.match(shelf, /minHeight: wrenTargets\.action/u);
+  assert.match(shelf, /action: \{ flex: 1, minHeight: wrenTargets\.action \}/u);
   assert.match(ledger, /A flat, divided section/u);
+  assert.match(ledger, /readonly flow\?: boolean/u);
+  assert.match(ledger, /readonly footer\?: ReactNode/u);
   assert.match(ledger, /accessibilityRole="header"/u);
   assert.match(ledger, /valueRole\?: "text" \| "technical"/u);
   assert.match(ledger, /selectable=\{valueRole === "technical"\}/u);
+  assert.match(ledger, /largeText && styles\.valueLargeText/u);
+  assert.match(ledger, /valueLargeText: \{ textAlign: "left" \}/u);
   assert.match(listRow, /minHeight: 64/u);
   assert.match(listRow, /rowLargeText/u);
+  assert.match(listRow, /endSlotLargeText/u);
+  assert.doesNotMatch(listRow, /trailing: \{[^}]*flex: 1/u);
+  assert.match(
+    listRow,
+    /largeText && !trailing && styles\.endSlotLargeTextChevronOnly/u,
+  );
+  assert.match(
+    listRow,
+    /endSlotLargeTextChevronOnly: \{\s*justifyContent: "flex-end"/u,
+  );
+  assert.match(
+    listRow,
+    /largeText && Boolean\(leading\) && styles\.endSlotLargeTextLeading/u,
+  );
   assert.match(tokens, /export function useWrenLargeTextLayout\(\): boolean/u);
   assert.match(tokens, /return fontScale >= wrenTextScale\.large/u);
   assert.match(tokens, /emphasized: 8,/u);
@@ -103,6 +133,8 @@ test("status, sheets, and non-native review overlays make state and focus explic
   assert.match(button, /busyLabel = "Please wait"/u);
   assert.match(button, /busyHiddenLabel/u);
   assert.match(button, /busyIndicator:[\s\S]*position: "absolute"/u);
+  assert.match(button, /style=\{\[styles\.iconSlot/u);
+  assert.match(button, /labelWithIcon/u);
 });
 
 test("technical inputs disable text correction without weakening caller input options", async () => {

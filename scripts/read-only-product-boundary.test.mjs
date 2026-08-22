@@ -67,11 +67,15 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.doesNotMatch(wallet, /walletAssetOverflow|Assets · \+/u);
   assert.match(
     homeAssets,
-    /<Text style=\{styles\.actionLabel\}>\{count\} assets<\/Text>/u,
+    /const assetCountLabel = `\$\{count\} \$\{count === 1 \? "asset" : "assets"\}`/u,
   );
   assert.match(
     homeAssets,
-    /accessibilityLabel=\{`View all \$\{count\} assets`\}/u,
+    /<Text style=\{styles\.actionLabel\}>\{assetCountLabel\}<\/Text>/u,
+  );
+  assert.match(
+    homeAssets,
+    /accessibilityLabel=\{`View all \$\{assetCountLabel\}`\}/u,
   );
   assert.match(homeAssets, /if \(!presentation\) \{/u);
   assert.match(wallet, /balance\.snapshot\.baseUnits === 0n\) continue/u);
@@ -105,9 +109,9 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(balanceSummary, />Total balance<\/Text>/u);
   assert.doesNotMatch(wallet, /totalBalanceVisibilityButton/u);
   assert.match(balanceSummary, /minHeight: 48/u);
-  assert.match(balanceSummary, /adjustsFontSizeToFit/u);
-  assert.match(balanceSummary, /minimumFontScale=\{0\.6\}/u);
-  assert.match(balanceSummary, /numberOfLines=\{1\}/u);
+  assert.match(balanceSummary, /selectable=\{balancesVisible\}/u);
+  assert.match(balanceSummary, /minWidth: 0/u);
+  assert.match(balanceSummary, /lineHeight: 36/u);
   assert.match(
     balanceSummary,
     /fontFamily: wrenFonts\.monoRegular[\s\S]*?fontSize: 28/u,
@@ -180,7 +184,7 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(addWatch, /admitWatchOnlyAccount/u);
   assert.doesNotMatch(addWatch, /saveWatchOnlyAccount/u);
   assert.match(addWatch, /: "Add Watch account"/u);
-  assert.match(addWatch, /Track an EVM address without signing/u);
+  assert.match(addWatch, /Track a wallet address without signing/u);
   assert.match(wallet, /navigateOnce\("\/accounts"\)/u);
   assert.match(control, /navigateOnce\("\/accounts"\)/u);
 });
@@ -194,12 +198,13 @@ test("account removal and pending vault recovery remain distinct", async () => {
 
   assert.match(accounts, /useFocusEffect/u);
   assert.match(accounts, /listPendingVaultDeletions/u);
-  assert.match(accounts, /Vault deletion was interrupted/u);
+  assert.match(accounts, /Account removal paused/u);
+  assert.match(accounts, /accounts are disabled until removal finishes/u);
   assert.match(account, /Remove this account from Wren\?/u);
   assert.match(account, /does not delete the vault/u);
   assert.match(account, /If the account is still listed, try again/u);
   assert.match(vault, /Permanently delete vault/u);
-  assert.match(vault, /all accounts in it/u);
+  assert.match(vault, /this vault and its accounts/u);
   assert.match(vault, /not available right now/u);
   assert.match(vault, /build or device/u);
   assert.match(vault, /Secure storage status could not be checked/u);
@@ -238,7 +243,7 @@ test("Activity recovery uses durable exact-byte submission authority", async () 
   assert.match(activity, /It will not sign again/u);
   assert.match(timeline, /label="Submit signed transaction"/u);
   assert.match(timeline, /label="Check status"/u);
-  assert.match(timeline, /label="Retry with identical bytes"/u);
+  assert.match(timeline, /label="Retry same signed transaction"/u);
   assert.doesNotMatch(activity, /executeAndSubmitNativeTransfer/u);
   assert.doesNotMatch(activity, /executeAndSubmitContractCall/u);
 });
@@ -309,7 +314,10 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
     presenter,
     /formatWalletConnectSessionExpiry\(proposal\.expiresAt\)/u,
   );
-  assert.match(presenter, /dismissDisabled=\{controller\.busy\}/u);
+  assert.match(
+    presenter,
+    /dismissDisabled=\{controller\.busy && !pairingCanBeCancelled\}/u,
+  );
   assert.doesNotMatch(homeWalletConnect, /styles\.sheetHandle/u);
   assert.match(presenter, /onCancel=\{onClose\}/u);
   assert.match(

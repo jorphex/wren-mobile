@@ -20,10 +20,7 @@ test("consequential management choices use lifecycle-safe Wren review surfaces",
   const activity = readFileSync(consequentialRoutes[0], "utf8");
   assert.match(activity, /It will not sign again/u);
   assert.match(activity, /does not remove on-chain history/u);
-  assert.match(
-    activity,
-    /Older transaction records not shown stay on this device/u,
-  );
+  assert.match(activity, /Removes eligible completed Activity/u);
   const timeline = readFileSync(
     "src/components/activity/ActivityTimelineList.tsx",
     "utf8",
@@ -32,7 +29,7 @@ test("consequential management choices use lifecycle-safe Wren review surfaces",
   assert.match(timeline, /\.\.\.wrenTextStyles\.mono/u);
 
   const contacts = readFileSync(consequentialRoutes[1], "utf8");
-  assert.match(contacts, /Plaintext leaves Wren/u);
+  assert.match(contacts, /Plain-text export/u);
   assert.match(contacts, /Wren does not verify addresses/u);
 
   const endpoints = readFileSync(consequentialRoutes[4], "utf8");
@@ -92,9 +89,10 @@ test("Earn presentation composes shared ledgers, notices, and controls", () => {
   assert.match(primitives, /WrenFactRow/u);
   assert.match(primitives, /SharedWrenNotice/u);
   assert.match(primitives, /Full address \$\{selected\.address\}/u);
-  assert.match(primitives, /accountAddress: \{\s*\.\.\.wrenTextStyles\.mono/u);
+  assert.match(primitives, /<WrenListRow/u);
+  assert.match(primitives, /subtitle=\{selected\.address\}/u);
   assert.match(actions, /<WrenButton/u);
   assert.match(actions, /<WrenSelectionGroup/u);
   assert.match(actions, /<WrenSelectionOption/u);
-  assert.match(actions, /additional L1 fee evidence/u);
+  assert.match(actions, /Base's extra Ethereum fee/u);
 });

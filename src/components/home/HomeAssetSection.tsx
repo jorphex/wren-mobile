@@ -101,29 +101,45 @@ export function HomeAssetSection({
   requestedPriceAssetIds: ReadonlySet<string>;
   tokenPrices: ReadonlyMap<string, NativeAssetPricePresentation>;
 }>) {
+  const assetCountLabel = `${count} ${count === 1 ? "asset" : "assets"}`;
   return (
     <WrenLedgerSection
       accessory={
         <Pressable
           accessibilityHint="View and manage the complete asset list"
-          accessibilityLabel={`View all ${count} assets`}
+          accessibilityLabel={`View all ${assetCountLabel}`}
           accessibilityRole="button"
           onPress={onOpenAll}
           style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
-          <Text style={styles.actionLabel}>{count} assets</Text>
+          <Text style={styles.actionLabel}>{assetCountLabel}</Text>
         </Pressable>
       }
-      style={styles.section}
+      footer={
+        cached || nativeBalanceUnavailable || hasUnpriced ? (
+          <>
+            {cached ? (
+              <Text accessibilityLiveRegion="polite" style={styles.cached}>
+                {refreshFailed
+                  ? "Showing last known data. Refresh failed."
+                  : "Showing last known data."}
+              </Text>
+            ) : null}
+            {nativeBalanceUnavailable ? (
+              <Text style={styles.warning}>
+                The native balance is unavailable.
+              </Text>
+            ) : null}
+            {hasUnpriced ? (
+              <Text style={styles.note}>
+                Some assets do not have a current price.
+              </Text>
+            ) : null}
+          </>
+        ) : undefined
+      }
       title="Assets"
     >
-      {cached ? (
-        <Text accessibilityLiveRegion="polite" style={styles.cached}>
-          {refreshFailed
-            ? "Showing last known data. Refresh failed."
-            : "Showing last known data."}
-        </Text>
-      ) : null}
       {items.map((item) => {
         if (item.kind === "native") {
           return (
@@ -174,14 +190,6 @@ export function HomeAssetSection({
           />
         );
       })}
-      {nativeBalanceUnavailable ? (
-        <Text style={styles.warning}>The native balance is unavailable.</Text>
-      ) : null}
-      {hasUnpriced ? (
-        <Text style={styles.note}>
-          Some assets do not have a current price.
-        </Text>
-      ) : null}
     </WrenLedgerSection>
   );
 }
@@ -216,7 +224,6 @@ function homeAssetQuote(
 }
 
 const styles = StyleSheet.create({
-  section: { gap: wrenSpace[1] },
   action: {
     alignItems: "center",
     borderRadius: wrenRadii.control,

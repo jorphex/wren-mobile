@@ -2,7 +2,6 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -20,8 +19,8 @@ import {
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
-import { computeRpcConfigFingerprint } from "../../src/adapters/rpc/router";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -37,10 +36,6 @@ import {
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import type { EvmChainConfig } from "../../src/domain/chain";
-import {
-  readRpcHealthEvidence,
-  subscribeToRpcHealthEvidence,
-} from "../../src/domain/rpcHealthEvidence";
 
 const displayNameFor = (chain: EvmChainConfig) =>
   networkPresentationName(chain.id, chain.name);
@@ -82,7 +77,6 @@ export default function NetworksScreen() {
   const deleteLauncherRefs = useRef(
     new Map<string, ComponentRef<typeof Pressable>>(),
   );
-  const [healthClock, setHealthClock] = useState(() => ({ nowMs: Date.now() }));
   const refreshGeneration = useRef(0);
   const mainnets = useMemo(
     () =>
@@ -96,48 +90,6 @@ export default function NetworksScreen() {
       [],
     [snapshot],
   );
-  useEffect(
-    () =>
-      subscribeToRpcHealthEvidence(() => setHealthClock({ nowMs: Date.now() })),
-    [],
-  );
-  const healthByChain = useMemo(() => {
-    const values = new Map<
-      string,
-      NonNullable<ReturnType<typeof readRpcHealthEvidence>>
-    >();
-    for (const chain of snapshot?.chains ?? []) {
-      const health = readRpcHealthEvidence(
-        chain.id,
-        computeRpcConfigFingerprint({
-          chainId: chain.id,
-          endpoints: chain.rpcEndpoints,
-        }),
-        chain.rpcEndpoints.filter(({ enabled }) => enabled).map(({ id }) => id),
-        healthClock.nowMs,
-      );
-      if (health) values.set(chain.id, health);
-    }
-    return values;
-  }, [healthClock, snapshot]);
-  const nextHealthExpiry = useMemo(() => {
-    let next: number | undefined;
-    for (const health of healthByChain.values()) {
-      if (next === undefined || health.expiresAtMs < next) {
-        next = health.expiresAtMs;
-      }
-    }
-    return next;
-  }, [healthByChain]);
-  useEffect(() => {
-    if (nextHealthExpiry === undefined) return;
-    const task = setTimeout(
-      () => setHealthClock({ nowMs: Date.now() }),
-      Math.max(0, nextHealthExpiry - Date.now() + 1),
-    );
-    return () => clearTimeout(task);
-  }, [nextHealthExpiry]);
-
   const refresh = useCallback(async () => {
     const generation = ++refreshGeneration.current;
     try {
@@ -290,19 +242,6 @@ export default function NetworksScreen() {
     const canSelectHome = !selected && chain.enabled;
     const canDelete = chain.source === "custom" && !selected;
     const hasSecondaryActions = canSelectHome || canDelete;
-    const health = healthByChain.get(chain.id);
-    const healthLabel = health
-      ? health.state === "degraded"
-        ? "Recent check: one endpoint failed"
-        : health.state === "active"
-          ? "Recent check: endpoint responded"
-          : health.state === "standby"
-            ? "Recent check: standby endpoint"
-            : health.state === "unavailable"
-              ? "Recent check: no endpoint responded"
-              : "Recent check in progress"
-      : "Not checked on this device";
-
     return (
       <View key={chain.id} style={styles.chain}>
         <View
@@ -326,28 +265,23 @@ export default function NetworksScreen() {
           >
             <NetworkMark chainId={chain.id} size={28} testnet={chain.testnet} />
             <View style={styles.identity}>
-              <Text style={styles.name}>{name}</Text>
+              <Text style={styles.name}>
+                {name}
+                {selected ? (
+                  <Text style={styles.homeInline}> · Home</Text>
+                ) : null}
+              </Text>
               <Text style={styles.id}>
                 Chain ID {chain.id.slice("eip155:".length)}
+                {chain.source === "custom" ? " · Custom" : ""}
               </Text>
-              <Text style={styles.source}>
-                {chain.source === "custom"
-                  ? "Custom network"
-                  : "Built into Wren"}
-              </Text>
-              {selected ? (
-                <Text
-                  accessibilityLabel="Home network"
-                  style={styles.homeNetwork}
-                >
-                  Home network
-                </Text>
-              ) : null}
-              {healthLabel ? (
-                <Text accessibilityLabel={healthLabel} style={styles.health}>
-                  {`● ${healthLabel}`}
-                </Text>
-              ) : null}
+            </View>
+            <View accessibilityElementsHidden style={styles.editAffordance}>
+              <WrenIcon
+                color={wrenColors.textMuted}
+                name="chevron-right"
+                size={18}
+              />
             </View>
           </Pressable>
           <WrenSwitch
@@ -377,36 +311,23 @@ export default function NetworksScreen() {
             ]}
           >
             {canSelectHome ? (
-              <Pressable
+              <WrenButton
                 accessibilityLabel={`Set ${name} as Home network${chainBusy && busy?.action === "select" ? ", saving" : ""}`}
-                accessibilityRole="button"
-                accessibilityState={{
-                  busy: chainBusy && busy?.action === "select",
-                  disabled: mutationBusy,
-                }}
+                busy={chainBusy && busy?.action === "select"}
+                busyLabel="Setting Home…"
                 disabled={mutationBusy}
+                label="Set as Home"
                 onPress={() => selectHome(chain)}
-                style={({ pressed }) => [
-                  styles.inlineAction,
-                  pressed && styles.pressed,
-                  mutationBusy && styles.disabled,
-                ]}
-              >
-                <Text style={styles.inlineActionText}>
-                  {chainBusy && busy?.action === "select"
-                    ? "Setting Home…"
-                    : "Set as Home"}
-                </Text>
-              </Pressable>
+                style={styles.secondaryAction}
+                variant="secondary"
+              />
             ) : null}
             {canDelete ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{
-                  busy: chainBusy && busy?.action === "delete",
-                  disabled: mutationBusy,
-                }}
+              <WrenButton
+                busy={chainBusy && busy?.action === "delete"}
+                busyLabel="Deleting…"
                 disabled={mutationBusy}
+                label="Delete"
                 onPress={() => {
                   deleteLauncherRef.current =
                     deleteLauncherRefs.current.get(chain.id) ?? null;
@@ -416,18 +337,9 @@ export default function NetworksScreen() {
                   if (node) deleteLauncherRefs.current.set(chain.id, node);
                   else deleteLauncherRefs.current.delete(chain.id);
                 }}
-                style={({ pressed }) => [
-                  styles.inlineAction,
-                  pressed && styles.pressed,
-                  mutationBusy && styles.disabled,
-                ]}
-              >
-                <Text style={styles.deleteActionText}>
-                  {chainBusy && busy?.action === "delete"
-                    ? "Deleting…"
-                    : "Delete"}
-                </Text>
-              </Pressable>
+                style={styles.secondaryAction}
+                variant="danger"
+              />
             ) : null}
           </View>
         ) : null}
@@ -443,17 +355,6 @@ export default function NetworksScreen() {
         subtitle="Choose which networks are available in Wren."
         title="Networks"
       >
-        {snapshot && feedback ? (
-          <WrenNotice
-            message={feedback.text}
-            title={
-              feedback.tone === "error"
-                ? "Network did not change"
-                : "Network updated"
-            }
-            tone={feedback.tone === "error" ? "danger" : "success"}
-          />
-        ) : null}
         {!snapshot && (loadError || loadingVisible) ? (
           <WrenStateView
             {...(loadError
@@ -487,6 +388,17 @@ export default function NetworksScreen() {
             />
           </View>
         )}
+        {snapshot && feedback ? (
+          <WrenNotice
+            message={feedback.text}
+            title={
+              feedback.tone === "error"
+                ? "Network did not change"
+                : "Network updated"
+            }
+            tone={feedback.tone === "error" ? "danger" : "success"}
+          />
+        ) : null}
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Disable network"
@@ -527,7 +439,12 @@ const styles = StyleSheet.create({
   networkGroup: { gap: wrenSpace[2] },
   testnetSection: { gap: wrenSpace[2] },
   sectionLabel: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
-  chain: { minWidth: 0 },
+  chain: {
+    borderBottomColor: wrenColors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    minWidth: 0,
+    paddingBottom: wrenSpace[2],
+  },
   chainPrimary: {
     alignItems: "center",
     flexDirection: "row",
@@ -544,28 +461,21 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   identity: { flex: 1, gap: wrenSpace[1] },
+  editAffordance: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[1],
+  },
   name: wrenTextStyles.body,
   id: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
-  source: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  homeNetwork: { ...wrenTextStyles.small, color: wrenColors.gold },
-  health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
+  homeInline: { color: wrenColors.gold },
   secondaryActions: {
     flexDirection: "row",
     gap: wrenSpace[2],
     paddingTop: wrenSpace[1],
   },
   secondaryActionsLarge: { flexDirection: "column" },
-  inlineAction: {
-    alignItems: "center",
-    borderColor: wrenColors.borderSubtle,
-    borderWidth: 1,
-    flex: 1,
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[2],
-  },
-  inlineActionText: { ...wrenTextStyles.small, color: wrenColors.gold },
-  deleteActionText: { ...wrenTextStyles.small, color: wrenColors.danger },
+  secondaryAction: { flex: 1 },
   addNetwork: { marginTop: wrenSpace[1], minHeight: 48 },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.46 },

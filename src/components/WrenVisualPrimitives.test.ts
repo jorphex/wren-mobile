@@ -5,7 +5,7 @@ import test from "node:test";
 const source = (name: string) =>
   readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
-test("shared selections are flat radios with a non-color selected cue", async () => {
+test("shared selections use a compact rail without approval marks", async () => {
   const selection = await source("WrenSelection.tsx");
 
   assert.match(selection, /accessibilityRole="radio"/u);
@@ -13,9 +13,12 @@ test("shared selections are flat radios with a non-color selected cue", async ()
     selection,
     /accessibilityState=\{\{ checked: selected, disabled \}\}/u,
   );
-  assert.match(selection, /name="check"/u);
-  assert.doesNotMatch(selection, /name="verified"/u);
-  assert.match(selection, /borderRadius: wrenRadii\.control/u);
+  assert.match(selection, /selected && styles\.labelSelected/u);
+  assert.match(selection, /style=\{styles\.selectedRail\}/u);
+  assert.doesNotMatch(selection, /WrenIcon/u);
+  assert.doesNotMatch(selection, /name="(?:check|verified)"/u);
+  assert.match(selection, /borderRadius: 0/u);
+  assert.match(selection, /minHeight: wrenTargets\.action/u);
   assert.match(selection, /hitSlop=\{compact \? 4 : undefined\}/u);
   assert.doesNotMatch(selection, /borderRadius: 999/u);
   assert.doesNotMatch(selection, />\s*Selected\s*</u);

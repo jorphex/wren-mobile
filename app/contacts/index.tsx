@@ -5,13 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState, type ComponentRef } from "react";
-import {
-  FlatList,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { FlatList, StyleSheet, Text, View } from "react-native";
 
 import {
   listContacts,
@@ -35,7 +29,12 @@ import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { wrenColors, wrenTextStyles } from "../../src/design/wren";
+import {
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 import { compactAddress } from "../../src/design/addressPresentation";
 import type { Contact } from "../../src/domain/contact";
 import {
@@ -48,8 +47,7 @@ export default function ContactsScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
-  const { fontScale } = useWindowDimensions();
-  const largeText = fontScale >= 1.35;
+  const largeText = useWrenLargeTextLayout();
   const [contacts, setContacts] = useState<readonly Contact[]>([]);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -320,43 +318,38 @@ export default function ContactsScreen() {
             title="Contacts unavailable"
           />
         ) : contacts.length === 0 ? (
-          <WrenEmptyState
-            action={
+          <View style={styles.emptyContacts}>
+            <WrenEmptyState
+              image={require("../../assets/ui/empty-contacts-v5.png") as number}
+              message="Saved names and addresses will appear here."
+              title="No contacts yet"
+            />
+            <View style={styles.emptyArchive}>
               <View style={styles.emptyActions}>
-                <View
-                  style={[
-                    styles.archiveActions,
-                    largeText && styles.archiveActionsLarge,
-                  ]}
-                >
-                  <WrenButton
-                    accessibilityLabel="Import Wren contacts"
-                    disabled={archiveBusy}
-                    label="Import"
-                    onPress={() => void importContacts()}
-                    ref={importLauncherRef}
-                    style={styles.archiveButton}
-                    variant="secondary"
-                  />
-                  <WrenButton
-                    accessibilityLabel="Export Wren contacts"
-                    disabled={archiveBusy}
-                    label="Export"
-                    onPress={() => void exportContacts()}
-                    ref={exportLauncherRef}
-                    style={styles.archiveButton}
-                    variant="secondary"
-                  />
-                </View>
-                {archiveStatus ? (
-                  <WrenNotice message={archiveStatus} title="Contact archive" />
-                ) : null}
+                <WrenButton
+                  accessibilityLabel="Import Wren contacts"
+                  disabled={archiveBusy}
+                  label="Import"
+                  onPress={() => void importContacts()}
+                  ref={importLauncherRef}
+                  style={styles.archiveButton}
+                  variant="secondary"
+                />
+                <WrenButton
+                  accessibilityLabel="Export Wren contacts"
+                  disabled={archiveBusy}
+                  label="Export"
+                  onPress={() => void exportContacts()}
+                  ref={exportLauncherRef}
+                  style={styles.archiveButton}
+                  variant="secondary"
+                />
               </View>
-            }
-            image={require("../../assets/ui/empty-contacts-v5.png") as number}
-            message="Saved names and addresses will appear here."
-            title="No contacts yet"
-          />
+              {archiveStatus ? (
+                <WrenNotice message={archiveStatus} title="Contact archive" />
+              ) : null}
+            </View>
+          </View>
         ) : (
           <FlatList
             contentContainerStyle={styles.content}
@@ -458,7 +451,7 @@ export default function ContactsScreen() {
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Continue to share"
-        consequence="The export contains wallet addresses, local names, provenance, and notes in plaintext. It has no wallet secrets. The app or service you choose controls its copy."
+        consequence="The export includes addresses, names, notes, and source details as plain text. It has no wallet secrets."
         onCancel={() => {
           if (exportGeneration !== undefined) {
             finishArchive(exportGeneration);
@@ -471,7 +464,7 @@ export default function ContactsScreen() {
       >
         <WrenNotice
           message="Review the destination before sharing. Wren deletes its temporary cache copy after the share flow finishes."
-          title="Plaintext leaves Wren"
+          title="Plain-text export"
           tone="warning"
         />
       </WrenReviewOverlay>
@@ -492,7 +485,7 @@ export default function ContactsScreen() {
       >
         <WrenNotice
           message="Existing matching contacts are not overwritten. Check imported addresses outside Wren before sending."
-          title="Local labels are not verification"
+          title="Labels do not verify addresses"
           tone="warning"
         />
       </WrenReviewOverlay>
@@ -503,10 +496,12 @@ export default function ContactsScreen() {
 const styles = StyleSheet.create({
   screenContent: { flex: 1, gap: 0, paddingBottom: 0 },
   content: { gap: 0 },
-  search: { gap: 6 },
+  search: { gap: wrenSpace[2] },
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  emptyActions: { gap: 10 },
-  archiveActions: { flexDirection: "row", gap: 10 },
+  emptyContacts: { gap: wrenSpace[3] },
+  emptyArchive: { gap: wrenSpace[3] },
+  emptyActions: { flexDirection: "row", gap: wrenSpace[3] },
+  archiveActions: { flexDirection: "row", gap: wrenSpace[3] },
   archiveActionsLarge: { flexDirection: "column" },
   archiveButton: { flex: 1 },
 });

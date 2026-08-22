@@ -13,6 +13,10 @@ import {
 export type WrenLedgerSectionProps = PropsWithChildren<{
   readonly title?: string;
   readonly accessory?: ReactNode;
+  /** Use for notices and controls that need rhythm instead of row dividers. */
+  readonly flow?: boolean;
+  /** Actions or supporting copy that belongs after the divided facts. */
+  readonly footer?: ReactNode;
   readonly style?: StyleProp<ViewStyle>;
 }>;
 
@@ -20,6 +24,8 @@ export type WrenLedgerSectionProps = PropsWithChildren<{
 export function WrenLedgerSection({
   accessory,
   children,
+  flow = false,
+  footer,
   style,
   title,
 }: WrenLedgerSectionProps) {
@@ -40,7 +46,8 @@ export function WrenLedgerSection({
           {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
         </View>
       ) : null}
-      <View style={styles.rows}>{children}</View>
+      <View style={flow ? styles.flow : styles.rows}>{children}</View>
+      {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );
 }
@@ -87,6 +94,7 @@ export function WrenFactRow({
             selectable={valueRole === "technical"}
             style={[
               styles.value,
+              largeText && styles.valueLargeText,
               valueRole === "technical" && styles.technicalValue,
               emphasis !== "default" && styles[`${emphasis}Value`],
             ]}
@@ -123,6 +131,8 @@ const styles = StyleSheet.create({
     borderTopColor: wrenColors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
+  flow: { gap: wrenSpace[3] },
+  footer: { gap: wrenSpace[2], paddingTop: wrenSpace[2] },
   fact: {
     alignItems: "flex-start",
     flexDirection: "row",
@@ -146,6 +156,7 @@ const styles = StyleSheet.create({
     color: wrenColors.textPrimary,
     textAlign: "right",
   },
+  valueLargeText: { textAlign: "left" },
   technicalValue: { fontFamily: wrenFonts.monoRegular },
   positiveValue: { color: wrenColors.success },
   warningValue: { color: wrenColors.warning },

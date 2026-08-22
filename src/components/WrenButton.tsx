@@ -121,7 +121,7 @@ export const WrenButton = forwardRef<
           {icon ? (
             <View
               accessibilityElementsHidden
-              style={busy ? styles.busyHiddenIcon : undefined}
+              style={[styles.iconSlot, busy && styles.busyHiddenIcon]}
             >
               {icon}
             </View>
@@ -144,6 +144,7 @@ export const WrenButton = forwardRef<
             style={[
               styles.label,
               styles[`${variant}Label`],
+              icon ? styles.labelWithIcon : undefined,
               busy && styles.busyHiddenLabel,
             ]}
           >
@@ -186,6 +187,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   label: {
+    flexGrow: 1,
     flexShrink: 1,
     fontFamily: wrenFonts.uiSemibold,
     fontSize: wrenType.control,
@@ -193,6 +195,11 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
     textAlign: "center",
     textAlignVertical: "center",
+  },
+  labelWithIcon: { paddingHorizontal: wrenSpace[5] },
+  iconSlot: {
+    left: wrenSpace[4],
+    position: "absolute",
   },
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },

@@ -115,6 +115,7 @@ export default function ReceiveScreen() {
     }
   }, [account, amountState.amount, amountState.error, chain]);
   const canSharePaymentRequest = Boolean(paymentUri && !amountState.error);
+  const qrFrameSize = Math.max(128, Math.min(168, width - wrenSpace[12]));
   const qrIsAddressOnly = amountState.amount === undefined;
   const qrLabel =
     account && chain
@@ -205,7 +206,7 @@ export default function ReceiveScreen() {
       {loading ? (
         <WrenStateView
           kind="loading"
-          message="Reading the selected account and network."
+          message="Loading the selected account and network."
           title="Preparing receive details"
         />
       ) : accounts.phase === "error" ? (
@@ -230,7 +231,7 @@ export default function ReceiveScreen() {
           kind="empty"
           message="Add or select an account before receiving assets."
           onAction={() => router.replace("/accounts")}
-          title="No primary account"
+          title="No account selected"
         />
       ) : requestedNetworkUnavailable ? (
         <WrenStateView
@@ -246,25 +247,41 @@ export default function ReceiveScreen() {
             <Text style={styles.accountName}>
               {labels[account.id] ??
                 (account.type === "watch" ? "Watch account" : "Local wallet")}
+              {" · "}
+              {networkName}
             </Text>
-            <Text style={styles.network}>on {networkName}</Text>
           </View>
 
           {paymentUri ? (
             <View style={styles.qr}>
-              <WrenQrCode
-                label={qrLabel}
-                maxSize={Math.max(128, Math.min(192, width - wrenSpace[12]))}
-                value={paymentUri}
-              />
-              {amountState.error ? (
-                <Text style={styles.addressOnlyCue}>Address-only QR</Text>
-              ) : null}
+              <View
+                style={[
+                  styles.qrFrame,
+                  { height: qrFrameSize, width: qrFrameSize },
+                ]}
+              >
+                <WrenQrCode
+                  label={qrLabel}
+                  maxSize={qrFrameSize}
+                  value={paymentUri}
+                />
+              </View>
+              <Text
+                accessibilityElementsHidden={!amountState.error}
+                importantForAccessibility={
+                  amountState.error ? "auto" : "no-hide-descendants"
+                }
+                style={[
+                  styles.addressOnlyCue,
+                  !amountState.error && styles.reservedCue,
+                ]}
+              >
+                QR contains the address only
+              </Text>
             </View>
           ) : null}
 
           <View style={styles.addressBlock}>
-            <Text style={styles.addressLabel}>Address</Text>
             <Text
               accessibilityLabel={`Full address ${account.address}`}
               selectable
@@ -305,11 +322,9 @@ export default function ReceiveScreen() {
             />
           </View>
 
-          <WrenNotice
-            message={`Send only assets supported on ${networkName}.`}
-            title="Network"
-            tone="warning"
-          />
+          <Text style={styles.networkWarning}>
+            Only receive assets supported on {networkName}.
+          </Text>
         </>
       ) : null}
     </WrenScreen>
@@ -318,41 +333,30 @@ export default function ReceiveScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
-  destination: { alignItems: "center", gap: wrenSpace[1] },
+  destination: { alignItems: "center" },
   accountName: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 20,
-    lineHeight: 26,
-  },
-  network: {
-    color: wrenColors.textTertiary,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 17,
+    lineHeight: 22,
   },
   qr: {
     alignItems: "center",
     gap: wrenSpace[1],
+  },
+  qrFrame: {
+    alignItems: "center",
+    justifyContent: "center",
   },
   addressOnlyCue: {
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiMedium,
     fontSize: 12,
     lineHeight: 16,
+    minHeight: 16,
   },
-  addressBlock: {
-    alignItems: "center",
-    gap: wrenSpace[2],
-  },
-  addressLabel: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 12,
-    letterSpacing: 0.2,
-    lineHeight: 16,
-    textTransform: "uppercase",
-  },
+  reservedCue: { opacity: 0 },
+  addressBlock: { alignItems: "center" },
   address: {
     alignSelf: "stretch",
     color: wrenColors.textPrimary,
@@ -364,5 +368,12 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   amountBlock: { gap: wrenSpace[3] },
+  networkWarning: {
+    color: wrenColors.warning,
+    fontFamily: wrenFonts.uiRegular,
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: "center",
+  },
   shelfAction: { flex: 1 },
 });

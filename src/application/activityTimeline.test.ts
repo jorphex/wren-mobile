@@ -635,10 +635,10 @@ describe("production activity timeline", () => {
     );
     assert.match(screenSource, /freshness === "fresh"/u);
     assert.match(screenSource, /freshness === "stale"/u);
-    assert.match(screenSource, /Network status may be incomplete/u);
+    assert.match(screenSource, /Network data may be incomplete/u);
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
     assert.match(rowSource, /label: "Confirmed"/u);
-    assert.match(rowSource, /label: "Reorg detected"/u);
+    assert.match(rowSource, /label: "Network record changed"/u);
     assert.match(rowSource, /label: "Canceled"/u);
     assert.match(rowSource, /label: "Declined"/u);
     assert.match(rowSource, /return "Delegation revocation"/u);
@@ -657,7 +657,7 @@ describe("production activity timeline", () => {
     assert.match(rowSource, /Configured network reports a successful receipt/u);
     assert.match(rowSource, /does not prove finality/u);
     assert.match(rowSource, /label="Check status"/u);
-    assert.match(rowSource, /label="Retry with identical bytes"/u);
+    assert.match(rowSource, /label="Retry same signed transaction"/u);
     assert.match(rowSource, /label="Submit signed transaction"/u);
     assert.match(rowSource, /checkedAfterReconciliation/u);
     assert.match(

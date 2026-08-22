@@ -72,18 +72,25 @@ export function WrenListRow({
         <Text style={styles.title}>{title}</Text>
         {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
       </View>
-      {trailing ? (
-        <View style={[styles.trailing, largeText && styles.trailingLargeText]}>
-          {trailing}
+      {trailing || showChevron ? (
+        <View
+          style={[
+            styles.endSlot,
+            largeText && styles.endSlotLargeText,
+            largeText && Boolean(leading) && styles.endSlotLargeTextLeading,
+            largeText && !trailing && styles.endSlotLargeTextChevronOnly,
+          ]}
+        >
+          {trailing ? <View style={styles.trailing}>{trailing}</View> : null}
+          {showChevron ? (
+            <WrenIcon
+              accessibilityElementsHidden
+              color={wrenColors.textMuted}
+              name="chevron-right"
+              size={18}
+            />
+          ) : null}
         </View>
-      ) : null}
-      {showChevron ? (
-        <WrenIcon
-          accessibilityElementsHidden
-          color={wrenColors.textMuted}
-          name="chevron-right"
-          size={18}
-        />
       ) : null}
     </>
   );
@@ -167,12 +174,23 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textMuted,
   },
-  trailing: { alignItems: "flex-end", flexShrink: 1 },
-  trailingLargeText: {
-    alignItems: "flex-start",
+  endSlot: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 1,
+    gap: wrenSpace[2],
+  },
+  endSlotLargeText: {
     flexBasis: "100%",
+    justifyContent: "space-between",
+  },
+  endSlotLargeTextLeading: {
     paddingLeft: 44,
   },
+  endSlotLargeTextChevronOnly: {
+    justifyContent: "flex-end",
+  },
+  trailing: { alignItems: "flex-end", flexShrink: 1 },
   disabled: { opacity: 0.48 },
   pressed: {
     backgroundColor: wrenColors.hover,

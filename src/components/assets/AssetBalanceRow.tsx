@@ -94,41 +94,45 @@ export function AssetBalanceRow({
         />
       </View>
       <View style={styles.contentColumn}>
-      <View
-        style={[
-          styles.primaryRow,
-          quote && styles.primaryRowWithQuote,
-          stacked && styles.primaryRowStacked,
-        ]}
-      >
-        <View style={styles.identity}>
-          <Text style={styles.name}>{name}</Text>
-          {identityDetail ? (
-            <Text style={styles.network}>{identityDetail}</Text>
-          ) : null}
-          {unverified ? (
-            <Text style={styles.unverified}>Unverified token labels</Text>
-          ) : null}
-          {showNetwork ? (
-            <Text
-              style={[styles.network, { color: assetChainColorFor(chainId) }]}
-            >
-              {network}
-            </Text>
-          ) : null}
-        </View>
-        {amount === undefined ? null : (
-          <View style={[styles.amountColumn, stacked && styles.amountStacked]}>
-            <Text style={[styles.amount, stacked && styles.amountTextStacked]}>
-              {masked ? MASKED_BALANCE_VALUE : amountValue}
-              {amountHasSymbol ? (
-                <Text style={styles.amountSymbol}> {symbol}</Text>
-              ) : null}
-            </Text>
-            {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+        <View
+          style={[
+            styles.primaryRow,
+            quote && styles.primaryRowWithQuote,
+            stacked && styles.primaryRowStacked,
+          ]}
+        >
+          <View style={styles.identity}>
+            <Text style={styles.name}>{name}</Text>
+            {identityDetail ? (
+              <Text style={styles.network}>{identityDetail}</Text>
+            ) : null}
+            {unverified ? (
+              <Text style={styles.unverified}>Unverified token labels</Text>
+            ) : null}
+            {showNetwork ? (
+              <Text
+                style={[styles.network, { color: assetChainColorFor(chainId) }]}
+              >
+                {network}
+              </Text>
+            ) : null}
           </View>
-        )}
-      </View>
+          {amount === undefined ? null : (
+            <View
+              style={[styles.amountColumn, stacked && styles.amountStacked]}
+            >
+              <Text
+                style={[styles.amount, stacked && styles.amountTextStacked]}
+              >
+                {masked ? MASKED_BALANCE_VALUE : amountValue}
+                {amountHasSymbol ? (
+                  <Text style={styles.amountSymbol}> {symbol}</Text>
+                ) : null}
+              </Text>
+              {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+            </View>
+          )}
+        </View>
         {quote ? (
           <View
             accessibilityElementsHidden
@@ -174,7 +178,7 @@ export function AssetBalanceRow({
   return (
     <Pressable
       accessibilityHint={
-        native ? "View asset details" : "View token details"
+        native ? "Opens Receive on this network" : "Opens token details"
       }
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
@@ -190,7 +194,11 @@ export function AssetBalanceRow({
 }
 
 const styles = StyleSheet.create({
-  row: { minHeight: 60 },
+  row: {
+    borderBottomColor: wrenColors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 60,
+  },
   rowContent: {
     alignItems: "center",
     flexDirection: "row",

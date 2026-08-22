@@ -266,8 +266,8 @@ function ScannerState({
 }
 
 const styles = StyleSheet.create({
-  root: { gap: wrenSpace[4], width: "100%" },
-  heading: { gap: wrenSpace[2] },
+  root: { gap: wrenSpace[3], width: "100%" },
+  heading: { gap: wrenSpace[1] },
   title: wrenTextStyles.heading,
   message: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
   preview: {
@@ -309,5 +309,5 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   action: { flexGrow: 1, minWidth: 132 },
-  state: { gap: wrenSpace[4], minHeight: 240, width: "100%" },
+  state: { gap: wrenSpace[3], width: "100%" },
 });

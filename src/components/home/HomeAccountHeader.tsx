@@ -13,7 +13,6 @@ import {
   wrenFonts,
   wrenRadii,
   wrenSpace,
-  wrenTextScale,
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
@@ -48,13 +47,13 @@ export function HomeAccountHeader({
   onOpenNetwork: () => void;
 }>) {
   const { fontScale } = useWindowDimensions();
-  const largeText = fontScale >= wrenTextScale.extraLarge;
+  const largeText = fontScale >= 1.15;
   return (
     <View style={[styles.root, largeText && styles.rootLargeText]}>
       <View style={styles.accountGroup}>
         <Pressable
           ref={accountLauncherRef}
-          accessibilityHint="Open the primary account overview"
+          accessibilityHint="Choose the account Wallet uses"
           accessibilityLabel={`${accountName}, ${accountAddress}`}
           accessibilityRole="button"
           onPress={onOpenAccount}
@@ -76,7 +75,7 @@ export function HomeAccountHeader({
               {accountName}
             </Text>
             <Text numberOfLines={1} style={styles.address}>
-              {compactAddress(accountAddress, largeText)}
+              {compactAddress(accountAddress)}
             </Text>
           </View>
         </Pressable>

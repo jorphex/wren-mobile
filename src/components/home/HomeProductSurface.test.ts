@@ -11,6 +11,11 @@ test("Home delegates its visual hierarchy to shared native wallet components", (
   assert.match(home, /<HomeAccountHeader/u);
   assert.match(home, /<HomeBalanceSummary/u);
   assert.match(home, /<HomeQuickActions/u);
+  assert.match(home, /openSheet\(\s*"walletconnect"/u);
+  const walletConnect = source(
+    "src/components/home/HomeWalletConnectPresenter.tsx",
+  );
+  assert.match(walletConnect, /label="Connect another"/u);
   assert.match(home, /<HomeAssetSection/u);
   assert.match(assets, /<WrenLedgerSection/u);
   assert.match(assets, /<AssetBalanceRow/u);
@@ -54,18 +59,32 @@ test("connected-app and local-token decisions use Wren review overlays", () => {
   assert.doesNotMatch(token, /Alert\.alert|\bAlert\b/u);
 });
 
-test("Home account and network choices use the shared neutral radio control", () => {
+test("Home account and network choices use the shared compact radio control", () => {
   const home = source("app/(tabs)/index.tsx");
   const selection = source("src/components/WrenSelection.tsx");
+  const scopeChooser = source("src/components/assets/NetworkScopeChooser.tsx");
+  const scopePresentation = source(
+    "src/components/assets/networkScopePresentation.ts",
+  );
   assert.match(home, /function HomeRadioRow/u);
   assert.match(home, /<WrenSelectionOption/u);
+  assert.match(home, /<NetworkScopeChooser/u);
+  assert.match(scopeChooser, /<WrenSelectionOption/u);
   assert.match(selection, /accessibilityRole="radio"/u);
-  assert.match(selection, /name="check"/u);
-  assert.doesNotMatch(selection, /name="verified"/u);
+  assert.match(selection, /styles\.selectedRail/u);
+  assert.doesNotMatch(selection, /WrenIcon/u);
+  assert.match(
+    selection,
+    /optionCompact:\s*\{[\s\S]*minHeight: wrenTargets\.action/u,
+  );
+  assert.doesNotMatch(selection, /hitSlop=/u);
   assert.doesNotMatch(home, />Selected</u);
   assert.match(home, /borderRadius: wrenRadii\.control/u);
   assert.doesNotMatch(home, /borderRadius: wrenRadii\.md/u);
-  assert.match(home, /Connected apps keep their approved network access\./u);
+  assert.match(
+    scopePresentation,
+    /Connected apps keep approved network access\./u,
+  );
 });
 
 test("Home authority and asset rows retain readable technical captions", () => {
@@ -110,9 +129,10 @@ test("Home keeps the total stable and names all-network native units honestly to
     home,
     /allNetworkNativeEquivalent=\{homeAssetScope === "all"\}/u,
   );
-  assert.match(balance, /adjustsFontSizeToFit/u);
-  assert.match(balance, /minimumFontScale=\{0\.6\}/u);
-  assert.match(balance, /numberOfLines=\{1\}/u);
+  assert.doesNotMatch(balance, /adjustsFontSizeToFit/u);
+  assert.doesNotMatch(balance, /minimumFontScale/u);
+  assert.match(balance, /styles\.balanceRow/u);
+  assert.doesNotMatch(balance, /numberOfLines/u);
   assert.match(balance, /not a sum of native units/u);
   assert.match(home, /`≈ \$\{nativeCurrencySymbol\} /u);
   assert.doesNotMatch(balance, /nativeEquivalentCue/u);
@@ -140,7 +160,7 @@ test("Home All networks uses enabled portfolio evidence without changing Home", 
   const home = source("app/(tabs)/index.tsx");
   const allAssets = source("src/components/home/HomeAllAssetSection.tsx");
   const allBalance = source("src/components/home/HomeAllBalanceSummary.tsx");
-  assert.match(home, /type HomeAssetScope = "home" \| "all"/u);
+  assert.match(home, /type HomeAssetScope = NetworkScope/u);
   assert.match(
     home,
     /useEnabledAssetPortfolios\(\s*database,\s*homeAssetScope === "all"/u,

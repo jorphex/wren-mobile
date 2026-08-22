@@ -98,7 +98,10 @@ export function WrenScreen({
       {...(testID === undefined ? {} : { testID })}
       variant="dashboard"
     >
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView
+        {...(tabRoot ? { edges: ["top", "left", "right"] as const } : {})}
+        style={styles.safeArea}
+      >
         {hasRouteHeader ? (
           <View
             style={[styles.header, twoRowRouteHeader && styles.headerLargeText]}

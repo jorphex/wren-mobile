@@ -50,7 +50,12 @@ import type {
   EarnPositionCooldown,
   EarnVaultPositionSnapshot,
 } from "../../src/domain/earnPosition";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import {
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 
 export default function EarnVaultDetailScreen() {
   const router = useRouter();
@@ -77,6 +82,17 @@ export default function EarnVaultDetailScreen() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [requestedVariant, setRequestedVariant] = useState<EarnVariantId>();
   const [externalError, setExternalError] = useState<string>();
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const largeText = useWrenLargeTextLayout();
+  const refreshing =
+    catalog.phase === "loading" ||
+    catalog.metadataPhase === "loading" ||
+    position.phase === "loading";
+  useEffect(() => {
+    if (refreshing || !pullRefreshing) return;
+    const frame = requestAnimationFrame(() => setPullRefreshing(false));
+    return () => cancelAnimationFrame(frame);
+  }, [pullRefreshing, refreshing]);
   const positionObservedAt =
     position.phase === "ready" ? position.snapshot.retrievedAtMs : null;
   useEffect(() => {
@@ -157,18 +173,15 @@ export default function EarnVaultDetailScreen() {
         <RefreshControl
           colors={[wrenColors.gold]}
           onRefresh={() => {
+            setPullRefreshing(true);
             catalog.refresh();
             position.refresh();
           }}
-          refreshing={
-            catalog.phase === "loading" ||
-            catalog.metadataPhase === "loading" ||
-            position.phase === "loading"
-          }
+          progressBackgroundColor={wrenColors.panel}
+          refreshing={pullRefreshing && refreshing}
           tintColor={wrenColors.gold}
         />
       }
-      subtitle={`${vault.chainName} · position`}
       title={vault.name}
     >
       <View style={styles.content}>
@@ -187,7 +200,7 @@ export default function EarnVaultDetailScreen() {
         </View>
         <Text style={styles.description}>{vault.description}</Text>
 
-        <EarnSection label="Yearn data">
+        <EarnSection flow label="Yearn data">
           {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
             <WrenSelectionGroup style={styles.variantChoices}>
               <Text style={styles.variantHeading}>Choose how to earn</Text>
@@ -209,19 +222,28 @@ export default function EarnVaultDetailScreen() {
                     label={earnVariantTitle(vault.kind, variant.id)}
                     onPress={() => setRequestedVariant(variant.id)}
                     selected={selected}
-                    style={[styles.variantChoice]}
+                    style={styles.variantChoice}
                   >
-                    <Text style={styles.variantChoiceTitle}>
-                      {earnVariantTitle(vault.kind, variant.id)}
-                    </Text>
-                    <Text style={styles.variantChoiceValue}>
-                      {formatUntrustedEarnPercent(
-                        variantObservation?.apy.value ?? null,
-                      )}
-                    </Text>
-                    <Text style={styles.variantChoiceDescription}>
-                      {description}
-                    </Text>
+                    <View style={styles.variantChoiceCopy}>
+                      <View
+                        style={[
+                          styles.variantChoiceTop,
+                          largeText && styles.variantChoiceTopLargeText,
+                        ]}
+                      >
+                        <Text style={styles.variantChoiceTitle}>
+                          {earnVariantTitle(vault.kind, variant.id)}
+                        </Text>
+                        <Text style={styles.variantChoiceValue}>
+                          {formatUntrustedEarnPercent(
+                            variantObservation?.apy.value ?? null,
+                          )}
+                        </Text>
+                      </View>
+                      <Text style={styles.variantChoiceDescription}>
+                        {description}
+                      </Text>
+                    </View>
                   </WrenSelectionOption>
                 );
               })}
@@ -251,9 +273,6 @@ export default function EarnVaultDetailScreen() {
                     : `${formatUntrustedEarnRisk(observation.riskLevel)} · Yearn level ${observation.riskLevel}/5`
                 }
               />
-              <WrenEvidenceText trust="third-party">
-                {`Yearn Kong · updated ${formatObservationTime(catalog.view?.metadataFetchedAtMs ?? null)} · APY is not a return guarantee`}
-              </WrenEvidenceText>
             </>
           ) : catalog.metadataPhase === "loading" ? (
             <EarnNotice busy text="Fetching Yearn data…" />
@@ -262,20 +281,33 @@ export default function EarnVaultDetailScreen() {
           ) : (
             <EarnNotice text="APY, TVL, and risk are unavailable. Vault details remain local." />
           )}
-          {vault.kind === "yBOLD" ? (
-            <EarnNotice text="Deposits finish staked as ysyBOLD. Existing unstaked yBOLD is shown separately." />
+          {observation || vault.kind === "yBOLD" ? (
+            <View style={styles.yearnFooter}>
+              {observation ? (
+                <WrenEvidenceText trust="third-party">
+                  {`Yearn Kong · updated ${formatObservationTime(catalog.view?.metadataFetchedAtMs ?? null)} · APY is not a return guarantee`}
+                </WrenEvidenceText>
+              ) : null}
+              {vault.kind === "yBOLD" ? (
+                <EarnNotice text="Deposits finish staked as ysyBOLD. Existing unstaked yBOLD is shown separately." />
+              ) : null}
+            </View>
           ) : null}
         </EarnSection>
 
         <EarnSection label="Position">
           {catalog.phase === "loading" ? (
-            <EarnNotice busy text="Loading accounts and networks…" />
+            <View style={styles.inlineNotice}>
+              <EarnNotice busy text="Loading accounts and networks…" />
+            </View>
           ) : catalog.phase === "error" ? (
-            <EarnNotice
-              action={{ label: "Try again", onPress: catalog.refresh }}
-              text="Accounts and networks are unavailable."
-              tone="error"
-            />
+            <View style={styles.inlineNotice}>
+              <EarnNotice
+                action={{ label: "Try again", onPress: catalog.refresh }}
+                text="Accounts and networks are unavailable."
+                tone="error"
+              />
+            </View>
           ) : (
             <>
               <EarnAccountSelector
@@ -287,16 +319,6 @@ export default function EarnVaultDetailScreen() {
                 }
                 selected={catalog.selectedAccount}
               />
-              {position.phase === "loading" ? (
-                <EarnNotice
-                  busy
-                  text={`Sending your public address to your configured ${vault.chainName} RPC.`}
-                />
-              ) : position.phase === "ready" || position.phase === "error" ? (
-                <EarnNotice
-                  text={`Your public address was sent to your configured ${vault.chainName} RPC for this position request.`}
-                />
-              ) : null}
               <PositionState
                 nowMs={nowMs}
                 onRetry={position.refresh}
@@ -322,7 +344,7 @@ export default function EarnVaultDetailScreen() {
           vault={vault}
         />
 
-        <EarnSection label="Risk and external references">
+        <EarnSection flow label="Risk and links">
           <EarnNotice
             text="Yearn vaults involve smart-contract and strategy risk. APY and TVL are third-party observations, not guarantees."
             tone="warning"
@@ -375,10 +397,6 @@ export default function EarnVaultDetailScreen() {
             value={`Catalog version ${EARN_CATALOG_VERSION}`}
           />
         </EarnSection>
-
-        <EarnNotice
-          text={`The built-in ${vault.chainName} vault rules apply. Each transaction opens a separate secure review.`}
-        />
       </View>
     </WrenScreen>
   );
@@ -406,33 +424,48 @@ function PositionState({
   readonly onManageNetworks: () => void;
 }) {
   if (state === "no-account") {
-    return <EarnNotice text="Add an account to read this position." />;
+    return (
+      <View style={styles.inlineNotice}>
+        <EarnNotice text="Add an account to read this position." />
+      </View>
+    );
   }
   if (state === "network-unavailable") {
     return (
-      <EarnNotice
-        action={{ label: "Manage networks", onPress: onManageNetworks }}
-        text="This network is off. Position data was not requested."
-      />
+      <View style={styles.inlineNotice}>
+        <EarnNotice
+          action={{ label: "Manage networks", onPress: onManageNetworks }}
+          text="This network is off. Position data was not requested."
+        />
+      </View>
     );
   }
   if (state === "suspended") {
     return (
-      <EarnNotice text="Position reads pause while Wren is in the background." />
+      <View style={styles.inlineNotice}>
+        <EarnNotice text="Position reads pause while Wren is in the background." />
+      </View>
     );
   }
   if (state === "loading") {
     return (
-      <EarnNotice busy text="Reading this position from your configured RPC…" />
+      <View style={styles.inlineNotice}>
+        <EarnNotice
+          busy
+          text="Reading this position from your configured RPC…"
+        />
+      </View>
     );
   }
   if (state === "error" || !snapshot) {
     return (
-      <EarnNotice
-        action={{ label: "Try again", onPress: onRetry }}
-        text="Position data is unavailable. No partial RPC result is shown."
-        tone="error"
-      />
+      <View style={styles.inlineNotice}>
+        <EarnNotice
+          action={{ label: "Try again", onPress: onRetry }}
+          text="Position data is unavailable. No partial RPC result is shown."
+          tone="error"
+        />
+      </View>
     );
   }
 
@@ -443,10 +476,12 @@ function PositionState({
   return (
     <>
       {stale ? (
-        <EarnNotice
-          text="Position data is over five minutes old. Pull to refresh."
-          tone="warning"
-        />
+        <View style={styles.inlineNotice}>
+          <EarnNotice
+            text="Position data is over five minutes old. Pull to refresh."
+            tone="warning"
+          />
+        </View>
       ) : null}
       <EarnFact
         label="Wallet balance"
@@ -494,16 +529,20 @@ function PositionState({
           })
         : null}
       {visibleVariants.length === 0 ? (
-        <EarnNotice text="No vault shares were found for this account." />
+        <View style={styles.inlineNotice}>
+          <EarnNotice text="No vault shares were found for this account." />
+        </View>
       ) : null}
       <EarnFact label="Block" mono value={snapshot.anchor.number.toString()} />
       <EarnFact
         label="Observed"
         value={new Date(snapshot.retrievedAtMs).toLocaleString()}
       />
-      <WrenEvidenceText trust="configured-rpc">
-        Balance, position, and cooldown
-      </WrenEvidenceText>
+      <View style={styles.positionEvidence}>
+        <WrenEvidenceText trust="configured-rpc">
+          Balance, position, and cooldown
+        </WrenEvidenceText>
+      </View>
     </>
   );
 }
@@ -535,10 +574,12 @@ function CooldownFacts({
   return (
     <>
       <EarnFact label="Cooldown" value={cooldownLabel(cooldown.status)} />
-      <EarnNotice
-        text={cooldownExplanation(cooldown.status)}
-        tone={cooldown.status === "expired" ? "warning" : "neutral"}
-      />
+      <View style={styles.inlineNotice}>
+        <EarnNotice
+          text={cooldownExplanation(cooldown.status)}
+          tone={cooldown.status === "expired" ? "warning" : "neutral"}
+        />
+      </View>
       <EarnFact
         label="Held shares"
         mono
@@ -637,7 +678,7 @@ function formatObservationTime(value: number | null): string {
 }
 
 const styles = StyleSheet.create({
-  content: { gap: wrenSpace[5] },
+  content: { gap: wrenSpace[4] },
   hero: {
     alignItems: "center",
     flexDirection: "row",
@@ -654,15 +695,29 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textTertiary,
   },
-  variantChoices: { gap: wrenSpace[2] },
+  variantChoices: {
+    gap: 0,
+  },
+  yearnFooter: { gap: wrenSpace[2], paddingTop: wrenSpace[2] },
   variantHeading: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
+    width: "100%",
   },
   variantChoice: {
-    gap: 3,
-    minHeight: 64,
-    paddingVertical: wrenSpace[3],
+    alignSelf: "stretch",
+    minHeight: 72,
+  },
+  variantChoiceCopy: { gap: wrenSpace[1] },
+  variantChoiceTop: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[3],
+    justifyContent: "space-between",
+  },
+  variantChoiceTopLargeText: {
+    alignItems: "flex-start",
+    flexDirection: "column",
   },
   variantChoiceTitle: {
     ...wrenTextStyles.small,
@@ -689,4 +744,6 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: 0.72 },
   variantBlock: { marginTop: wrenSpace[2] },
+  inlineNotice: { paddingVertical: wrenSpace[2] },
+  positionEvidence: { paddingTop: wrenSpace[2] },
 });

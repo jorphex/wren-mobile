@@ -437,13 +437,6 @@ export default function AddAssetScreen() {
         </View>
       ) : evidence ? (
         <View style={styles.flow}>
-          <Text
-            ref={reviewHeading}
-            accessibilityRole="header"
-            style={styles.reviewHeading}
-          >
-            Review token
-          </Text>
           <View style={styles.tokenHero}>
             <AssetMark
               chainId={evidence.definition.chainId}
@@ -454,7 +447,13 @@ export default function AddAssetScreen() {
               <Text style={styles.tokenNetwork}>
                 {chain?.name ?? evidence.definition.chainId}
               </Text>
-              <Text style={styles.tokenName}>{evidence.definition.name}</Text>
+              <Text
+                ref={reviewHeading}
+                accessibilityRole="header"
+                style={styles.tokenName}
+              >
+                {evidence.definition.name}
+              </Text>
               <Text style={styles.tokenSymbol}>
                 {evidence.definition.symbol}
               </Text>
@@ -477,10 +476,6 @@ export default function AddAssetScreen() {
           <View style={styles.section}>
             <AssetSectionLabel>Observation</AssetSectionLabel>
             <View style={styles.facts}>
-              <AssetFact
-                label="Network"
-                value={chain?.name ?? evidence.definition.chainId}
-              />
               <AssetFact
                 label="Block"
                 value={String(evidence.anchor.number)}
@@ -526,14 +521,10 @@ export default function AddAssetScreen() {
 }
 
 const styles = StyleSheet.create({
-  flow: { gap: wrenSpace[6] },
+  flow: { gap: wrenSpace[4] },
   body: {
     ...wrenTextStyles.body,
     color: wrenColors.textMuted,
-  },
-  reviewHeading: {
-    ...wrenTextStyles.heading,
-    color: wrenColors.textPrimary,
   },
   section: { gap: wrenSpace[3] },
   facts: { borderTopColor: wrenColors.borderSubtle, borderTopWidth: 1 },

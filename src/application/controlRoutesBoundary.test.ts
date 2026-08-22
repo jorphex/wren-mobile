@@ -96,18 +96,19 @@ test("Network mutations and endpoint verification are synchronously fenced", () 
   assert.match(editNetwork, /probe\.current\?\.abort\(\)/u);
 });
 
-test("Networks retain desktop grouping and marks without duplicating Wallet selection", () => {
+test("Networks retain grouped marks and expose only bounded Home and delete actions", () => {
   assert.match(networks, /filter\(\(chain\) => !chain\.testnet\)/u);
   assert.match(networks, /filter\(\(chain\) => chain\.testnet\)/u);
   assert.match(networks, /left\.enabled !== right\.enabled/u);
   assert.match(networks, /BigInt\(left\.id\.slice/u);
   assert.match(networks, /Chain ID \{chain\.id\.slice/u);
-  assert.doesNotMatch(networks, / · Home|Set Home|Selecting…/u);
+  assert.match(networks, /Set as Home/u);
+  assert.match(networks, /Setting Home…/u);
   assert.match(networks, /disabled=\{mutationBusy\}/u);
   assert.match(networks, /variant="secondary"/u);
-  assert.match(networks, /inlineAction: \{[\s\S]*?minHeight: 48,/u);
+  assert.match(networks, /style=\{styles\.secondaryAction\}/u);
   assert.doesNotMatch(networks, /footer=\{/u);
-  assert.doesNotMatch(networks, /borderBottomWidth/u);
+  assert.match(networks, /borderBottomWidth: StyleSheet\.hairlineWidth/u);
   assert.match(networkMark, /"eip155:1": "ethereum"/u);
   assert.match(networkMark, /"eip155:42161": "arbitrum"/u);
   assert.match(networkMark, /testnet[\s\S]*wrenColors\.chainTestnet/u);

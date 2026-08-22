@@ -79,7 +79,7 @@ test("selection completed in background defers only terminal navigation", () => 
     );
     assert.match(
       route,
-      /Account selected\. Wallet will open when Wren is active\./u,
+      /Account selected\. Wallet will open when Wren is ready\./u,
     );
     const selectionStart = route.indexOf("await selectCurrentAccount(");
     const retryStart = route.indexOf("const retry", selectionStart);
@@ -120,11 +120,28 @@ test("Accounts retries reads and keeps detail separate from explicit authority s
   assert.match(detail, /withdrawAllSessionsForCurrentAccount/u);
   assert.match(detail, /restoreCurrentAccount/u);
   assert.match(detail, /: "Use this account"/u);
-  assert.match(detail, /Using this account disconnects connected apps\./u);
+  assert.match(detail, /Switches the wallet and disconnects connected apps/u);
   assert.match(detail, /PendingAccountActivationRequiredError/u);
   assert.match(
     detail,
     /Finish selecting the saved account before using another account\./u,
+  );
+});
+
+test("Account detail keeps its last exact account visible during same-route refresh", () => {
+  assert.match(detail, /const loadedAccountId = useRef/u);
+  assert.match(
+    detail,
+    /const identityChanged = loadedAccountId\.current !== accountId/u,
+  );
+  assert.match(
+    detail,
+    /if \(identityChanged\) \{\s*setDetail\(undefined\);\s*setLoading\(true\);/u,
+  );
+  assert.match(detail, /if \(identityChanged\) setDetail\(undefined\)/u);
+  assert.doesNotMatch(
+    detail,
+    /const load = useCallback\(async \(\) => \{\s*setDetail\(undefined\)/u,
   );
 });
 

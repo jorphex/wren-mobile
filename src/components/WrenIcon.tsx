@@ -19,6 +19,7 @@ const iconNames = [
   "earn",
   "eye",
   "eye-off",
+  "info",
   "key",
   "link",
   "menu",
@@ -128,6 +129,12 @@ const glyphs: Readonly<
     <>
       <Path d="M4.7 7.9C3.6 9 3 10.2 3 12c0 0 3 6 9 6 1.5 0 2.8-.4 3.9-1" />
       <Path d="M8.2 6.7A9.6 9.6 0 0 1 12 6c6 0 9 6 9 6a12 12 0 0 1-2 2.8M9.8 9.8a3.1 3.1 0 0 0 4.4 4.4M4 4l16 16" />
+    </>,
+  ),
+  info: line(
+    <>
+      <Circle cx={12} cy={12} r={9} />
+      <Path d="M12 10.5v6M12 7.5v.5" />
     </>,
   ),
   key: line(

@@ -140,9 +140,7 @@ export const NativeTransferComposer = forwardRef<
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
         New transfer
       </Text>
-      <Text style={styles.body}>
-        Prepare a transfer. Nothing is signed or sent here.
-      </Text>
+      <Text style={styles.body}>Review before anything is signed or sent.</Text>
       <Field label="Send to">
         {props.contact ? (
           <>
@@ -290,7 +288,7 @@ export const NativeTransferComposer = forwardRef<
             ? "Max details are hidden while balances are hidden."
             : props.maxQuote
               ? `Max reserves up to ${amountText(props.maxQuote.evidence.maximumFee, props.chain.nativeCurrency)} for network fees. A remainder may stay if the actual fee is lower. Quote expires ${dateText(props.maxQuote.evidence.expiresAtMs)}.`
-              : "Max reserves the worst-case network fee. A remainder may stay if the actual fee is lower. The quote expires before the final check."}
+              : "Max reserves the highest estimated fee. Any unused amount stays in your wallet."}
         </Text>
         {props.maxPrivacyHidden ? (
           <Text accessibilityLiveRegion="polite" style={styles.hint}>
@@ -630,7 +628,7 @@ const styles = StyleSheet.create({
     color: wrenColors.textPrimary,
     marginTop: wrenSpace[1],
   },
-  formSection: { gap: wrenSpace[3], paddingVertical: wrenSpace[3] },
+  formSection: { gap: wrenSpace[2], paddingVertical: wrenSpace[2] },
   hint: {
     ...wrenTextStyles.small,
     color: wrenColors.textTertiary,

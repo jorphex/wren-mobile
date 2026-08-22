@@ -63,7 +63,7 @@ export default function ActivityRoute() {
   );
   const refreshIncoming = incoming.refresh;
   const refreshGeneration = useRef(0);
-  const [incomingRefreshing, setIncomingRefreshing] = useState(false);
+  const [refreshIndicatorVisible, setRefreshIndicatorVisible] = useState(false);
   const [checkedUncertain, setCheckedUncertain] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -91,7 +91,7 @@ export default function ActivityRoute() {
     controllerRef.current?.abort();
     controllerRef.current = undefined;
     incoming.cancel();
-    setIncomingRefreshing(false);
+    setRefreshIndicatorVisible(false);
     setRecovery(undefined);
     setRetryCandidate(undefined);
     setClearCandidates(undefined);
@@ -127,16 +127,22 @@ export default function ActivityRoute() {
     async (resetUncertain: boolean) => {
       if (!isInteractive()) return;
       const generation = ++refreshGeneration.current;
-      if (resetUncertain) setCheckedUncertain(new Set());
-      setIncomingRefreshing(true);
+      if (resetUncertain) {
+        setCheckedUncertain(new Set());
+        setRefreshIndicatorVisible(true);
+      }
       try {
         if (!(await refreshIncoming())) return;
         if (generation !== refreshGeneration.current || !isInteractive())
           return;
         await Promise.all([refreshTimeline(), loadArchives()]);
       } finally {
-        if (generation === refreshGeneration.current && isInteractive()) {
-          setIncomingRefreshing(false);
+        if (
+          resetUncertain &&
+          generation === refreshGeneration.current &&
+          isInteractive()
+        ) {
+          setRefreshIndicatorVisible(false);
         }
       }
     },
@@ -439,7 +445,7 @@ export default function ActivityRoute() {
         }
         {...(notice ? { notice } : {})}
         {...(recovery ? { recovery } : {})}
-        refreshing={timeline.refreshing || incomingRefreshing}
+        refreshing={refreshIndicatorVisible}
         snapshot={timeline}
         valuesHidden={privacy.accountValuesHidden}
       />
@@ -461,7 +467,7 @@ export default function ActivityRoute() {
       </WrenReviewOverlay>
       <WrenReviewOverlay
         confirmLabel="Clear local records"
-        consequence="This permanently removes eligible completed transaction records from Wren's recent Activity list, every settled WalletConnect request and confirmed incoming token-transfer presentation record stored on this device, and saved recent recipients. Older transaction records not shown stay on this device. It does not remove on-chain history."
+        consequence="Removes eligible completed Activity records, connected-app request history, incoming-token activity, and saved recent recipients from this device. Older transaction records not shown stay. It does not remove on-chain history."
         kind="destructive"
         onCancel={() => setClearCandidates(undefined)}
         onConfirm={confirmClear}

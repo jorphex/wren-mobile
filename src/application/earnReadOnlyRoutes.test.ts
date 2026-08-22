@@ -114,6 +114,8 @@ test("Earn detail distinguishes catalog authority from an empty account book", (
     /accessibilityLabel=\{`\$\{earnVariantTitle[\s\S]*\$\{description\}`\}/u,
   );
   assert.match(detail, /Deposits finish staked as ysyBOLD/u);
+  assert.match(detail, /<EarnSection label="Position">/u);
+  assert.doesNotMatch(detail, /<EarnSection flow label="Position">/u);
 });
 
 test("position reads are one-vault, focus-scoped, and cancelled on blur or background", () => {
@@ -126,8 +128,8 @@ test("position reads are one-vault, focus-scoped, and cancelled on blur or backg
   assert.match(positionHook, /useLayoutEffect/u);
   assert.match(catalogHook, /readEarnReadAuthoritySnapshot/u);
   assert.match(catalogHook, /startEarnReadLifecycle/u);
-  assert.match(detail, /Sending your public address to your configured/u);
-  assert.match(detail, /Your public address was sent to your configured/u);
+  assert.match(detail, /Reading this position from your configured RPC/u);
+  assert.match(detail, /WrenEvidenceText trust="configured-rpc"/u);
   assert.match(detail, /Position data is over five minutes old/u);
 });
 
@@ -151,11 +153,11 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
   assert.doesNotMatch(workflowActions, /vault\.chainId !== "eip155:1"/u);
   assert.match(
     workflowActions,
-    /`On-chain checks use your configured \$\{vault\.chainName\} RPC\.`/u,
+    /One transaction per action\. Exact approval may be required\./u,
   );
   assert.match(
-    detail,
-    /`The built-in \$\{vault\.chainName\} vault rules apply\./u,
+    workflowActions,
+    /Before review, Wren verifies Base's extra Ethereum fee\./u,
   );
   assert.doesNotMatch(detail, /View only · no approvals/u);
   assert.doesNotMatch(workflowActions, /error\.message\.length/u);
@@ -237,4 +239,18 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
   assert.match(foregroundPass, /candidate\.chainId/u);
   assert.doesNotMatch(foregroundPass, /registry\.selected/u);
   assert.match(workflowRuntime, /notifyEarnWorkflowChanged\(\)/u);
+});
+
+test("Vault detail keeps its exact snapshot visible during same-route refresh", () => {
+  const vaultDetail = readFileSync("app/vaults/[vaultId].tsx", "utf8");
+  assert.match(vaultDetail, /const loadedVaultId = useRef/u);
+  assert.match(
+    vaultDetail,
+    /const identityChanged = loadedVaultId\.current !== vaultId/u,
+  );
+  assert.match(
+    vaultDetail,
+    /if \(identityChanged\) \{\s*setSnapshot\(undefined\);\s*setResolved\(false\);/u,
+  );
+  assert.match(vaultDetail, /if \(identityChanged\) setSnapshot\(undefined\)/u);
 });

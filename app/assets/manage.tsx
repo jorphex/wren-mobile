@@ -308,7 +308,7 @@ export default function ManageLocalTokensScreen() {
                   }
                 : {})}
               symbol={item.symbol}
-              unverified
+              unverified={item.record !== undefined}
             />
             {item.hidden ? (
               <WrenButton
@@ -408,7 +408,6 @@ export default function ManageLocalTokensScreen() {
                   style={styles.emptyAction}
                 />
               }
-              expanded
               image={emptyTokensImage}
               message="Tokens you add or hide appear here."
               title="No tokens to manage"
@@ -475,6 +474,6 @@ const styles = StyleSheet.create({
   },
   rowGroup: { gap: wrenSpace[2] },
   emptyAction: { minWidth: 128 },
-  pressed: { opacity: 0.62 },
   disabled: { opacity: 0.42 },
+  pressed: { opacity: 0.62 },
 });

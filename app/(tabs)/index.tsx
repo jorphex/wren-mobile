@@ -18,7 +18,6 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -71,11 +70,12 @@ import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
-import {
-  WrenSelectionGroup,
-  WrenSelectionOption,
-} from "../../src/components/WrenSelection";
+import { WrenSelectionOption } from "../../src/components/WrenSelection";
 import { assetChainColorFor } from "../../src/components/assets/AssetMark";
+import {
+  NetworkScopeChooser,
+  type NetworkScope,
+} from "../../src/components/assets/NetworkScopeChooser";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import {
   compareHomeWalletAssets,
@@ -100,11 +100,11 @@ import {
   presentWalletConnectRequester,
 } from "../../src/components/walletConnect/sessionPresentation";
 import {
+  useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
   wrenRadii,
   wrenSpace,
-  wrenTextScale,
   wrenTextStyles,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
@@ -119,7 +119,7 @@ type HomeSheet =
   | "walletconnect"
   | null;
 type BalanceDisplayUnit = "fiat" | "native";
-type HomeAssetScope = "home" | "all";
+type HomeAssetScope = NetworkScope;
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
 type DisconnectReview =
   | Readonly<{ kind: "all"; launcher: RefObject<unknown> }>
@@ -170,7 +170,7 @@ const walletCallStatusCopy = (status: number) => {
 export default function HomeScreen() {
   const database = useSQLiteContext();
   useWalletCallRecovery(database);
-  const { fontScale } = useWindowDimensions();
+  const largeText = useWrenLargeTextLayout();
   const routeParams = useLocalSearchParams<{
     sheet?: string | string[];
     origin?: string | string[];
@@ -714,7 +714,7 @@ export default function HomeScreen() {
     : nativeBalancePhase === "loading"
       ? "Loading balance…"
       : nativeBalancePhase === "error"
-        ? "Balance unavailable"
+        ? "—"
         : "—";
   const priceEntries = useMemo(() => {
     const snapshot =
@@ -1411,42 +1411,6 @@ export default function HomeScreen() {
           />
         ) : null}
 
-        {proposal ? (
-          <Pressable
-            ref={requestSheetLauncher}
-            accessibilityHint="Review this WalletConnect request"
-            accessibilityRole="button"
-            onPress={() =>
-              openSheet("connections", requestSheetLauncher.current)
-            }
-            style={({ pressed }) => [
-              styles.requestBanner,
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={styles.requestIndicator} />
-            <View style={styles.requestCopy}>
-              <Text style={styles.requestTitle}>Connection request</Text>
-              <Text
-                numberOfLines={fontScale >= wrenTextScale.extraLarge ? 2 : 1}
-                style={styles.requestBody}
-              >
-                {proposalPresentation?.label ?? "Unknown app"}
-              </Text>
-              {walletConnect.state.proposals.length > 1 ? (
-                <Text style={styles.requestBody}>
-                  and {walletConnect.state.proposals.length - 1} more
-                </Text>
-              ) : null}
-            </View>
-            <WrenIcon
-              color={wrenColors.textMuted}
-              name="chevron-right"
-              size={18}
-            />
-          </Pressable>
-        ) : null}
-
         {displayAccount && !chainStateReady ? (
           <WrenStateView
             {...(chainLoadError
@@ -1502,6 +1466,42 @@ export default function HomeScreen() {
               onReceive={() => navigateOnce("/receive")}
               onSend={() => navigateOnce("/send")}
             />
+
+            {proposal ? (
+              <Pressable
+                ref={requestSheetLauncher}
+                accessibilityHint="Review this WalletConnect request"
+                accessibilityRole="button"
+                onPress={() =>
+                  openSheet("connections", requestSheetLauncher.current)
+                }
+                style={({ pressed }) => [
+                  styles.requestBanner,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <View style={styles.requestIndicator} />
+                <View style={styles.requestCopy}>
+                  <Text style={styles.requestTitle}>Connection request</Text>
+                  <Text
+                    numberOfLines={largeText ? 2 : 1}
+                    style={styles.requestBody}
+                  >
+                    {proposalPresentation?.label ?? "Unknown app"}
+                  </Text>
+                  {walletConnect.state.proposals.length > 1 ? (
+                    <Text style={styles.requestBody}>
+                      and {walletConnect.state.proposals.length - 1} more
+                    </Text>
+                  ) : null}
+                </View>
+                <WrenIcon
+                  color={wrenColors.textMuted}
+                  name="chevron-right"
+                  size={18}
+                />
+              </Pressable>
+            ) : null}
 
             {homeAssetScope === "all" ? (
               <HomeAllAssetSection
@@ -1731,59 +1731,22 @@ export default function HomeScreen() {
           </>
         ) : activeSheet === "network" ? (
           <>
-            <Text style={styles.sheetBody}>
-              Changes only what Wallet shows. Sending stays on the Home network.
-              Connected apps keep their approved network access.
-            </Text>
             {chainSnapshot ? (
-              <WrenSelectionGroup>
-                <HomeRadioRow
-                  accessibilityLabel="All enabled networks"
-                  checked={homeAssetScope === "all"}
-                  leading={
-                    <View style={styles.networkChoiceMark}>
-                      <WrenIcon
-                        color={wrenColors.gold}
-                        name="network"
-                        size={18}
-                      />
-                    </View>
-                  }
-                  onPress={() => {
-                    setHomeAssetScope("all");
-                    closeSheet();
-                  }}
-                  subtitle="Show balances from every enabled network"
-                  title="All networks"
-                />
-                <HomeRadioRow
-                  accessibilityLabel={`${networkPresentationName(chainSnapshot.selected.id, chainSnapshot.selected.name)}, Home network`}
-                  checked={homeAssetScope === "home"}
-                  leading={
-                    <View style={styles.networkChoiceMark}>
-                      <View
-                        style={[
-                          styles.networkChoiceIndicator,
-                          {
-                            backgroundColor: assetChainColorFor(
-                              chainSnapshot.selected.id,
-                            ),
-                          },
-                        ]}
-                      />
-                    </View>
-                  }
-                  onPress={() => {
-                    setHomeAssetScope("home");
-                    closeSheet();
-                  }}
-                  subtitle="Home network only"
-                  title={networkPresentationName(
-                    chainSnapshot.selected.id,
-                    chainSnapshot.selected.name,
-                  )}
-                />
-              </WrenSelectionGroup>
+              <NetworkScopeChooser
+                homeNetworkName={networkPresentationName(
+                  chainSnapshot.selected.id,
+                  chainSnapshot.selected.name,
+                )}
+                onChooseAll={() => {
+                  setHomeAssetScope("all");
+                  closeSheet();
+                }}
+                onChooseHome={() => {
+                  setHomeAssetScope("home");
+                  closeSheet();
+                }}
+                scope={homeAssetScope}
+              />
             ) : (
               <WrenStateView
                 actionLabel="Try again"
@@ -1965,21 +1928,18 @@ function homeAllAssetQuote(
 
 const styles = StyleSheet.create({
   content: {
-    paddingBottom: 36,
+    paddingBottom: wrenSpace[8],
     paddingHorizontal: wrenSpace[5],
     paddingTop: 0,
   },
   requestBanner: {
     alignItems: "center",
-    backgroundColor: wrenColors.mossSoft,
-    borderColor: wrenColors.mossBorder,
-    borderRadius: wrenRadii.sm,
-    borderWidth: 1,
+    borderBottomColor: wrenColors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     gap: wrenSpace[3],
-    marginBottom: wrenSpace[4],
-    minHeight: 62,
-    paddingHorizontal: wrenSpace[4],
+    minHeight: 56,
+    paddingHorizontal: wrenSpace[2],
   },
   requestIndicator: {
     backgroundColor: wrenColors.moss,
@@ -1992,11 +1952,13 @@ const styles = StyleSheet.create({
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiSemibold,
     fontSize: 14,
+    lineHeight: 19,
   },
   requestBody: {
     color: wrenColors.textTertiary,
     fontFamily: wrenFonts.uiRegular,
     fontSize: 12,
+    lineHeight: 16,
     marginTop: 2,
   },
   accountEmpty: { marginTop: wrenSpace[6] },
@@ -2021,7 +1983,7 @@ const styles = StyleSheet.create({
     marginRight: wrenSpace[3],
     width: 38,
   },
-  selectionRowCopy: { flex: 1 },
+  selectionRowCopy: { flex: 1, minWidth: 0 },
   selectionRowTitle: {
     ...wrenTextStyles.body,
     fontFamily: wrenFonts.uiMedium,
@@ -2030,20 +1992,6 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
     marginTop: 3,
-  },
-  networkChoiceMark: {
-    alignItems: "center",
-    backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.control,
-    height: 38,
-    justifyContent: "center",
-    marginRight: wrenSpace[3],
-    width: 38,
-  },
-  networkChoiceIndicator: {
-    borderRadius: 6,
-    height: 12,
-    width: 12,
   },
   sheetBody: {
     color: wrenColors.textTertiary,

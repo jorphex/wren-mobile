@@ -292,7 +292,7 @@ export default function AddNetworkScreen() {
         </View>
 
         <WrenNotice
-          message="Wren checks the reported chain ID; it does not vouch for the endpoint. The endpoint can see your IP address and requests."
+          message="Wren checks the network ID but cannot verify the endpoint. The endpoint can see your IP address and requests."
           title="Endpoint identity and privacy"
           tone="warning"
         />
@@ -327,8 +327,8 @@ export default function AddNetworkScreen() {
 }
 
 const styles = StyleSheet.create({
-  form: { gap: wrenSpace[6] },
-  section: { gap: wrenSpace[4] },
+  form: { gap: wrenSpace[4] },
+  section: { gap: wrenSpace[3] },
   sectionLabel: {
     ...wrenTextStyles.small,
     color: wrenColors.textMuted,

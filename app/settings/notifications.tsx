@@ -142,10 +142,8 @@ export default function NotificationSettingsScreen() {
             onCheckedChange={toggle}
           />
           <Text style={styles.supportingCopy}>
-            On-device and best effort: alerts have no wallet details, sound, or
-            badge; Wren checks only while it can run in the background, never
-            alerts while open, and may send one final status, including
-            monitoring ending after 30 days.
+            Background checks are best effort and may run for up to 30 days.
+            Alerts contain no wallet details, sound, or badge.
           </Text>
           {permissionMessage ? (
             <WrenNotice

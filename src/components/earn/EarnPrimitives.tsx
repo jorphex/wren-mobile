@@ -15,28 +15,32 @@ import {
   formatUntrustedEarnUsd,
 } from "../../application/earnReadOnlyCatalog";
 import type { Account } from "../../domain/account";
-import { compactAddress } from "../../design/addressPresentation";
 import {
   wrenColors,
   wrenFonts,
   wrenSpace,
-  wrenTargets,
-  wrenTextScale,
   wrenTextStyles,
+  useWrenLargeTextLayout,
 } from "../../design/wren";
 import { AssetMark } from "../assets/AssetMark";
 import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
+import { WrenIcon } from "../WrenIcon";
+import { WrenListRow } from "../WrenListRow";
 import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
 
 export function EarnSection({
   children,
   label,
   aside,
+  flow = false,
+  footer,
   separated = false,
 }: PropsWithChildren<{
   readonly label: string;
   readonly aside?: string;
+  readonly flow?: boolean;
+  readonly footer?: ReactNode;
   readonly separated?: boolean;
 }>) {
   return (
@@ -44,6 +48,8 @@ export function EarnSection({
       accessory={
         aside ? <Text style={styles.sectionAside}>{aside}</Text> : null
       }
+      flow={flow}
+      footer={footer}
       style={separated ? styles.sectionSeparated : undefined}
       title={label}
     >
@@ -59,8 +65,8 @@ export function EarnVaultRow({
   readonly item: EarnReadOnlyCatalogItem;
   readonly onPress: () => void;
 }) {
-  const { fontScale, width } = useWindowDimensions();
-  const stacked = fontScale >= wrenTextScale.large || width < 360;
+  const { width } = useWindowDimensions();
+  const stacked = useWrenLargeTextLayout() || width < 360;
   const observation = earnVariantObservation(item);
   const apy = observation
     ? formatUntrustedEarnPercent(observation.apy.value)
@@ -122,6 +128,13 @@ export function EarnVaultRow({
           <Text style={styles.vaultNetwork}>{networkStatus}</Text>
         ) : null}
       </View>
+      <WrenIcon
+        accessibilityElementsHidden
+        color={wrenColors.textMuted}
+        name="chevron-right"
+        size={18}
+        style={styles.vaultChevron}
+      />
     </Pressable>
   );
 }
@@ -137,25 +150,13 @@ export function EarnAccountSelector({
     return <EarnNotice text="Add an account to read wallet positions." />;
   }
   return (
-    <Pressable
+    <WrenListRow
       accessibilityHint="Opens the account selector"
       accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account. Full address ${selected.address}`}
-      accessibilityRole="button"
       onPress={onManage}
-      style={({ pressed }) => [
-        styles.accountChoice,
-        styles.accountChoiceSelected,
-        pressed && styles.pressed,
-      ]}
-    >
-      <Text style={[styles.accountKind, styles.accountKindSelected]}>
-        {selected.type === "watch" ? "WATCH" : "LOCAL"}
-      </Text>
-      <Text style={styles.accountAddress}>
-        {compactAddress(selected.address)}
-      </Text>
-      <Text style={styles.accountKindSelected}>Change</Text>
-    </Pressable>
+      subtitle={selected.address}
+      title={selected.type === "watch" ? "Watch-only account" : "Local wallet"}
+    />
   );
 }
 
@@ -283,6 +284,7 @@ const styles = StyleSheet.create({
   },
   vaultRowStacked: { alignItems: "flex-start" },
   vaultBody: { flex: 1, minWidth: 0 },
+  vaultChevron: { alignSelf: "center" },
   vaultTop: {
     alignItems: "flex-start",
     flexDirection: "row",
@@ -331,29 +333,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     marginTop: wrenSpace[1],
-  },
-  accountChoice: {
-    borderColor: wrenColors.borderSubtle,
-    borderWidth: 1,
-    justifyContent: "center",
-    minHeight: wrenTargets.action,
-    paddingHorizontal: wrenSpace[3],
-  },
-  accountChoiceSelected: {
-    backgroundColor: wrenColors.mossSoft,
-    borderColor: wrenColors.moss,
-  },
-  accountKind: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiBold,
-    letterSpacing: 1,
-  },
-  accountKindSelected: { color: wrenColors.moss },
-  accountAddress: {
-    ...wrenTextStyles.mono,
-    color: wrenColors.textSecondary,
-    marginTop: 3,
   },
   noticeFlow: { gap: wrenSpace[2] },
   pressed: { opacity: 0.64 },

@@ -25,7 +25,7 @@ const presentation: Record<
     icon: "failed",
     surface: wrenColors.dangerSoft,
   },
-  info: { color: wrenColors.info, icon: "alert", surface: wrenColors.infoSoft },
+  info: { color: wrenColors.info, icon: "info", surface: wrenColors.infoSoft },
   pending: {
     color: wrenColors.warning,
     icon: "pending",

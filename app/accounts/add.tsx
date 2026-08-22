@@ -342,6 +342,38 @@ export default function AddAccountScreen() {
     setRetryFlow(undefined);
   };
 
+  const failureFeedback = error ? (
+    <View style={styles.retry}>
+      <WrenNotice
+        message={error}
+        tone="danger"
+        title={
+          pendingActivation ? "Finish account setup" : "Account setup failed"
+        }
+      />
+      {retryFlow && !pendingActivation ? (
+        <View
+          style={[
+            styles.retryActions,
+            stackRetryActions && styles.retryActionsStacked,
+          ]}
+        >
+          <WrenButton
+            label="Try again"
+            onPress={retryOrdinaryFailure}
+            style={stackRetryActions ? undefined : styles.retryAction}
+          />
+          <WrenButton
+            label="Dismiss"
+            onPress={dismissOrdinaryFailure}
+            variant="secondary"
+            style={stackRetryActions ? undefined : styles.retryAction}
+          />
+        </View>
+      ) : null}
+    </View>
+  ) : null;
+
   return (
     <WrenScreen
       actionShelf={
@@ -373,16 +405,18 @@ export default function AddAccountScreen() {
     >
       {navigationPending ? (
         <WrenNotice
-          message="Account selected. Wallet will open when Wren is active."
+          message="Account selected. Wallet will open when Wren is ready."
           tone="pending"
           title="Opening Wallet"
         />
-      ) : pendingActivation ? null : (
+      ) : pendingActivation ? (
+        failureFeedback
+      ) : (
         <>
           {recoverableVaultId ? (
             <View style={styles.retry}>
               <WrenNotice
-                message="A wallet was saved securely, but setup stopped. Finish it before creating or importing another local wallet."
+                message="Wallet saved, but setup stopped. Finish setup before creating or importing another wallet."
                 tone="warning"
                 title="Finish wallet setup"
               />
@@ -397,9 +431,9 @@ export default function AddAccountScreen() {
           <View style={styles.localStatus}>
             {vault.phase === "starting" ? (
               <WrenNotice
-                message="Checking secure storage and authentication."
+                message="Checking device security."
                 tone="pending"
-                title="Checking local wallet support"
+                title="Checking wallet support"
               />
             ) : vault.phase === "error" ? (
               <View style={styles.retry}>
@@ -422,6 +456,8 @@ export default function AddAccountScreen() {
               />
             ) : null}
           </View>
+
+          {failureFeedback}
 
           <AccountSetupGroup title="Create new">
             <AccountSetupOption
@@ -487,7 +523,7 @@ export default function AddAccountScreen() {
               onPress={() => void beginNativeFlow("import-keystore")}
               subtitle={
                 keystoreImportAvailable
-                  ? "Choose an encrypted Web3 V3 JSON file in a protected native flow."
+                  ? "Choose an encrypted wallet JSON file in a secure system screen."
                   : "Encrypted JSON import is unavailable in this build."
               }
               title="Encrypted keystore"
@@ -507,40 +543,6 @@ export default function AddAccountScreen() {
           </AccountSetupGroup>
         </>
       )}
-
-      {error ? (
-        <View style={styles.retry}>
-          <WrenNotice
-            message={error}
-            tone="danger"
-            title={
-              pendingActivation
-                ? "Finish account setup"
-                : "Account setup failed"
-            }
-          />
-          {retryFlow && !pendingActivation ? (
-            <View
-              style={[
-                styles.retryActions,
-                stackRetryActions && styles.retryActionsStacked,
-              ]}
-            >
-              <WrenButton
-                label="Try again"
-                onPress={retryOrdinaryFailure}
-                style={stackRetryActions ? undefined : styles.retryAction}
-              />
-              <WrenButton
-                label="Dismiss"
-                onPress={dismissOrdinaryFailure}
-                variant="secondary"
-                style={stackRetryActions ? undefined : styles.retryAction}
-              />
-            </View>
-          ) : null}
-        </View>
-      ) : null}
     </WrenScreen>
   );
 }

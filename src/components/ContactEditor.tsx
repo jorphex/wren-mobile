@@ -126,9 +126,9 @@ export function ContactEditor(props: ContactEditorProps) {
       />
       <WrenCheckbox
         checked={checkedOutsideWren}
-        description="This records your own check only. Wren does not verify the source, address, identity, recipient, or network."
+        description="Records only your check. Wren does not verify the source, address, identity, recipient, or network."
         disabled={props.busy}
-        label="I compared this full address with my own source"
+        label="I checked the full address using another source"
         onCheckedChange={(checked) => {
           setCheckedOutsideWren(checked);
           props.onChange?.();
@@ -157,7 +157,7 @@ export function ContactEditor(props: ContactEditorProps) {
 }
 
 const styles = StyleSheet.create({
-  form: { gap: wrenSpace[5] },
+  form: { gap: wrenSpace[4] },
   field: { gap: wrenSpace[2] },
   label: {
     ...wrenTextStyles.caption,
@@ -165,7 +165,7 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiSemibold,
   },
   monoInput: { fontFamily: wrenFonts.monoRegular },
-  noteInput: { minHeight: 104, textAlignVertical: "top" },
+  noteInput: { minHeight: 84, textAlignVertical: "top" },
   readOnlyAddress: {
     backgroundColor: wrenColors.inset,
     borderColor: wrenColors.borderSubtle,

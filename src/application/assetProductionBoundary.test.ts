@@ -28,8 +28,9 @@ describe("Assets production boundary", () => {
     assert.doesNotMatch(index, /backgroundColor: wrenColors\.card/);
     assert.match(row, /AssetMark/);
     assert.match(row, /contract-reported token labels, not verified/);
+    assert.match(row, /Opens Receive on this network/u);
     assert.doesNotMatch(row, /showChevron|chevron-right/);
-    assert.doesNotMatch(row, /borderBottomWidth/u);
+    assert.match(row, /borderBottomWidth: StyleSheet\.hairlineWidth/u);
   });
 
   test("requests only a debounced bounded viewport page and retains honest refresh evidence", () => {
@@ -119,7 +120,7 @@ describe("Assets production boundary", () => {
     assert.match(batches, /ASSET_PRICE_BATCH_CONCURRENCY = 2/u);
     assert.match(batches, /baseUnits > 0n/u);
     assert.match(index, /definition\.assetId/u);
-    assert.match(index, /Prices by DefiLlama/u);
+    assert.match(index, /prices by DefiLlama/u);
     assert.match(index, /unitPrice: presentation\.unitPrice/u);
     assert.match(index, /changePercent: presentation\.changePercent/u);
     assert.match(index, /positionValue: presentation\.holdingValue/u);
@@ -220,7 +221,7 @@ describe("Assets production boundary", () => {
     const privacy = source(
       "../components/assets/useBalancePrivacyPresentation.ts",
     );
-    const assets = source("../../app/assets/index.tsx");
+    const chooser = source("../components/assets/networkScopePresentation.ts");
     assert.match(privacy, /scopeSignature: string/u);
     assert.match(
       privacy,
@@ -234,10 +235,7 @@ describe("Assets production boundary", () => {
       privacy,
       /hiddenAssetIds: currentEvidence\?\.hiddenAssetIds \?\?/u,
     );
-    assert.match(
-      assets,
-      /Connected apps keep their approved network access\./u,
-    );
+    assert.match(chooser, /Connected apps keep approved network access\./u);
   });
 
   test("keeps route scope synchronized without duplicate quote refreshes", () => {
@@ -270,7 +268,7 @@ describe("Assets production boundary", () => {
       /totalUsdMicros: nativeQuote\.totalUsdMicros[\s\S]*totalUsdMicros: tokenQuote\.totalUsdMicros/u,
     );
     assert.match(index, /showNetwork=\{scope === "all"\}/u);
-    assert.match(index, /Balances via each enabled network connection/u);
+    assert.match(index, /Enabled-network balances · prices by DefiLlama\./u);
     assert.match(index, /Some balances are unavailable\./u);
     assert.doesNotMatch(
       index,
@@ -320,6 +318,12 @@ describe("Assets production boundary", () => {
       assert.match(route, /styles\.clearAction/u);
       assert.match(route, /minHeight: 48/u);
       assert.match(route, /minWidth: 48/u);
+      assert.match(
+        route,
+        /accessibilityState=\{\{ disabled: query\.length === 0 \}\}/u,
+      );
+      assert.match(route, /disabled=\{query\.length === 0\}/u);
+      assert.match(route, /query\.length === 0 && styles\.disabled/u);
     }
     assert.match(index, /placeholder="Name or symbol"/u);
     assert.match(index, /assetInventoryResultStatus/u);
@@ -334,6 +338,7 @@ describe("Assets production boundary", () => {
 
   test("exposes checked radio state and recovery controls outside portfolio RPC state", () => {
     const index = source("../../app/assets/index.tsx");
+    const chooser = source("../components/assets/NetworkScopeChooser.tsx");
     const selectorPosition = index.indexOf("styles.selectorRow");
     const scopeModalPosition = index.indexOf(
       "<NetworkScopeModal",
@@ -342,9 +347,9 @@ describe("Assets production boundary", () => {
 
     assert.ok(selectorPosition >= 0);
     assert.ok(scopeModalPosition > selectorPosition);
-    assert.match(index, /<WrenSelectionGroup/u);
-    assert.match(index, /selected=\{scope === "all"\}/u);
-    assert.match(index, /selected=\{scope === "home"\}/u);
+    assert.match(index, /<NetworkScopeChooser/u);
+    assert.match(chooser, /selected=\{scope === "all"\}/u);
+    assert.match(chooser, /selected=\{scope === "home"\}/u);
     assert.doesNotMatch(index, /Set as Home/u);
     assert.match(index, /title=\{error \? "Networks unavailable"/u);
   });
@@ -366,5 +371,36 @@ describe("Assets production boundary", () => {
     assert.match(add, /Contract-reported token/);
     assert.match(add, /useSingleNavigation/u);
     assert.match(add, /navigateOnce\("\/networks"\)/u);
+  });
+
+  test("keeps token review details compact without weakening catalog or copy evidence", () => {
+    const add = source("../../app/assets/add.tsx");
+    const detail = source("../../app/assets/[contractAddress].tsx");
+    const manage = source("../../app/assets/manage.tsx");
+    const review = add.slice(add.indexOf("<View style={styles.tokenHero}"));
+    const detailFacts = detail.slice(
+      detail.indexOf("<AssetSectionLabel>Token details</AssetSectionLabel>"),
+      detail.indexOf(
+        "<WrenButton",
+        detail.indexOf("<AssetSectionLabel>Token details</AssetSectionLabel>"),
+      ),
+    );
+
+    assert.doesNotMatch(add, /<Text[\s\S]*?>\s*Review token\s*<\/Text>/u);
+    assert.match(
+      add,
+      /ref=\{reviewHeading\}[\s\S]*?accessibilityRole="header"[\s\S]*?style=\{styles\.tokenName\}/u,
+    );
+    assert.doesNotMatch(review, /label="Network"/u);
+    assert.doesNotMatch(detailFacts, /label="Network"/u);
+    assert.match(
+      detail,
+      /label=\{copyFeedback \? "Contract copied" : "Copy contract"\}/u,
+    );
+    assert.match(
+      detail,
+      /accessibilityLiveRegion="polite" style=\{styles\.visuallyHidden\}/u,
+    );
+    assert.match(manage, /unverified=\{item\.record !== undefined\}/u);
   });
 });

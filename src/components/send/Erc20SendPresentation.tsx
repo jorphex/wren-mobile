@@ -276,7 +276,9 @@ export const Erc20TransferComposer = forwardRef<
             value={props.amountDecimal}
             valueRole="technical"
           />
-          <Text style={styles.hint}>Available: {props.availableAmount}</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.hint}>
+            Available: {props.availableAmount}
+          </Text>
           {props.amountTooHigh ? (
             <WrenNotice
               message="Enter an amount at or below the known token balance."

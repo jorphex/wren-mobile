@@ -49,6 +49,10 @@ import {
   type AssetBalanceQuote,
 } from "../../src/components/assets/AssetBalanceRow";
 import { AssetSectionLabel } from "../../src/components/assets/AssetFacts";
+import {
+  NetworkScopeChooser,
+  type NetworkScope,
+} from "../../src/components/assets/NetworkScopeChooser";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
@@ -56,10 +60,6 @@ import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import {
-  WrenSelectionGroup,
-  WrenSelectionOption,
-} from "../../src/components/WrenSelection";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -78,7 +78,7 @@ import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 
 const emptyBalancesImage =
   require("../../assets/ui/wren-empty-balances-v2.png") as number;
-type AssetScope = "home" | "all";
+type AssetScope = NetworkScope;
 const ASSET_VIEWABILITY_DEBOUNCE_MS = 160;
 const ASSET_VIEWABILITY_MINIMUM_VIEW_TIME_MS = 120;
 const assetViewabilityConfig = Object.freeze({
@@ -777,8 +777,8 @@ export default function AssetsScreen() {
               ) : null}
               <Text style={styles.footnote}>
                 {scope === "all"
-                  ? "Balances via each enabled network connection. Prices by DefiLlama. Tokens are locally added or found from Wren’s reviewed catalog."
-                  : "Balances via your network connection. Prices by DefiLlama. Tokens are locally added or found from Wren’s reviewed catalog."}
+                  ? "Enabled-network balances · prices by DefiLlama."
+                  : "Network balances · prices by DefiLlama."}
               </Text>
             </View>
           ) : null
@@ -1048,47 +1048,13 @@ function NetworkScopeModal({
       title="Network scope"
       visible={visible}
     >
-      <Text style={styles.networkScopeCopy}>
-        Changes only what Assets shows. Sending stays on the Home network.
-        Connected apps keep their approved network access.
-      </Text>
       {snapshot ? (
-        <WrenSelectionGroup style={styles.networkGroups}>
-          <WrenSelectionOption
-            accessibilityHint="Shows balances from every enabled network"
-            label="All networks"
-            onPress={onChooseAll}
-            selected={scope === "all"}
-          >
-            <View style={styles.networkOptionContent}>
-              <View style={styles.allNetworkMark}>
-                <WrenIcon color={wrenColors.gold} name="network" size={20} />
-              </View>
-              <View style={styles.networkOptionCopy}>
-                <Text style={styles.networkOptionTitle}>All networks</Text>
-                <Text style={styles.networkOptionDetail}>
-                  Every enabled network
-                </Text>
-              </View>
-            </View>
-          </WrenSelectionOption>
-          <WrenSelectionOption
-            accessibilityHint={`Shows balances only on ${homeName}`}
-            label={homeName}
-            onPress={onChooseHome}
-            selected={scope === "home"}
-          >
-            <View style={styles.networkOptionContent}>
-              <View style={styles.allNetworkMark}>
-                <WrenIcon color={wrenColors.gold} name="wallet" size={20} />
-              </View>
-              <View style={styles.networkOptionCopy}>
-                <Text style={styles.networkOptionTitle}>{homeName}</Text>
-                <Text style={styles.networkOptionDetail}>Home network only</Text>
-              </View>
-            </View>
-          </WrenSelectionOption>
-        </WrenSelectionGroup>
+        <NetworkScopeChooser
+          homeNetworkName={homeName}
+          onChooseAll={onChooseAll}
+          onChooseHome={onChooseHome}
+          scope={scope}
+        />
       ) : (
         <WrenStateView
           {...(error ? { actionLabel: "Try again", onAction: onRetry } : {})}
@@ -1216,28 +1182,5 @@ const styles = StyleSheet.create({
   footnote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-  },
-  networkScopeCopy: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  networkGroups: { gap: wrenSpace[2] },
-  networkOptionContent: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[3],
-  },
-  networkOptionCopy: { flex: 1, minWidth: 0 },
-  networkOptionTitle: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-  },
-  networkOptionDetail: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-  },
-  allNetworkMark: {
-    alignItems: "center",
-    height: 28,
-    justifyContent: "center",
-    width: 28,
   },
 });

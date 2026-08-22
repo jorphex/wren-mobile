@@ -201,7 +201,11 @@ export default function OnboardingWatchScreen() {
         <WrenActionShelf>
           <WrenButton
             busy={busy}
-            busyLabel="Adding watch account…"
+            busyLabel={
+              onboardingSettlement.pendingCompletion
+                ? "Finishing watch setup…"
+                : "Adding watch account…"
+            }
             disabled={liveEns.phase === "resolving" || vault.phase !== "ready"}
             label={
               onboardingSettlement.pendingCompletion

@@ -102,7 +102,7 @@ export default function AccountsScreen() {
       }
       backLabel="Control"
       onBack={leaveAccounts}
-      subtitle="Wallets and watch accounts."
+      subtitle="Wallets and watch-only addresses."
       title="Accounts"
     >
       {notice ? (
@@ -173,9 +173,9 @@ export default function AccountsScreen() {
           {pendingVaults.length > 0 ? (
             <View style={styles.section}>
               <WrenNotice
-                message="Accounts in these vaults are disabled. Retry to finish removal."
+                message="These accounts are disabled until removal finishes. Try again."
                 tone="warning"
-                title="Vault deletion was interrupted"
+                title="Account removal paused"
               />
               <WrenLedgerSection title="Interrupted deletions">
                 {pendingVaults.map((vault, index) => (
@@ -197,7 +197,7 @@ export default function AccountsScreen() {
                         params: { vaultId: vault.vaultId },
                       })
                     }
-                    subtitle="Deletion interrupted · accounts disabled"
+                    subtitle="Removal paused · accounts disabled"
                     title={
                       vault.type === "seed"
                         ? "Recovery phrase vault"
@@ -209,11 +209,15 @@ export default function AccountsScreen() {
             </View>
           ) : null}
           {emptySeedVaults.length > 0 ? (
-            <WrenLedgerSection title="Recovery phrase vaults">
-              <Text style={styles.emptyVaultMessage}>
-                These recovery phrase vaults do not currently have an account on
-                this device.
-              </Text>
+            <WrenLedgerSection
+              footer={
+                <Text style={styles.emptyVaultMessage}>
+                  These recovery phrase vaults do not currently have an account
+                  on this device.
+                </Text>
+              }
+              title="Recovery phrase vaults"
+            >
               {emptySeedVaults.map((snapshot, index) => (
                 <WrenListRow
                   key={snapshot.vault.vaultId}

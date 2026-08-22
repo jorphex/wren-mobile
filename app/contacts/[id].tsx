@@ -73,7 +73,7 @@ export default function ContactDetailScreen() {
         if (generation !== loadGeneration.current || !mounted.current) return;
         const found = all.find((item) => item.id === idToLoad);
         setContact(found);
-        setError(found ? undefined : "Contact not found.");
+        setError(undefined);
         setResolvedId(idToLoad);
       } catch {
         if (generation !== loadGeneration.current || !mounted.current) return;
@@ -151,7 +151,7 @@ export default function ContactDetailScreen() {
             setLoadFailed(false);
             setContact(undefined);
             setResolvedId(contact.id);
-            setError("Contact not found.");
+            setError(undefined);
           } else {
             setError("Couldn’t save contact. Try again.");
           }
@@ -213,7 +213,7 @@ export default function ContactDetailScreen() {
             if (!latest) {
               setContact(undefined);
               setResolvedId(operationContactId);
-              setError("Contact not found.");
+              setError(undefined);
             } else if (latest.updatedAt !== contact.updatedAt) {
               setContact(latest);
               setError(
@@ -272,7 +272,7 @@ export default function ContactDetailScreen() {
         {contactId && resolvedId === contactId && contact?.id === contactId ? (
           <>
             <ContactEditor
-              key={`${contact.id}:${contact.updatedAt}`}
+              key={contact.id}
               initialLabel={contact.label}
               initialAddress={contact.address}
               initialCheckedOutsideWren={Boolean(contact.checkedOutsideWrenAt)}

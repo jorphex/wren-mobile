@@ -27,8 +27,8 @@ type InspectorMode = "transaction" | "calldata" | "typed-data" | "json-rpc";
 
 const MODE_COPY: Readonly<Record<InspectorMode, string>> = Object.freeze({
   transaction: "Paste an unsigned transaction JSON object.",
-  calldata: "Paste calldata and add any context you have.",
-  "typed-data": "Paste an EIP-712 typed-data JSON object.",
+  calldata: "Paste transaction data (calldata) and add any context you have.",
+  "typed-data": "Paste typed-data (EIP-712) JSON.",
   "json-rpc": "Paste one supported JSON-RPC request object.",
 });
 
@@ -156,7 +156,9 @@ export function ReadOnlyInspectorScreen({
         focused.current &&
         foreground.current
       ) {
-        setError("That input is not a supported, bounded inspection subject.");
+        setError(
+          "This input type is not supported. Check the format and try again.",
+        );
       }
     } finally {
       if (current === generation.current) {
@@ -186,6 +188,15 @@ export function ReadOnlyInspectorScreen({
     setError(undefined);
     setResult(undefined);
   }, [cancel]);
+  const canClear = Boolean(
+    input.trim() ||
+    chainId.trim() ||
+    from.trim() ||
+    to.trim() ||
+    value.trim() ||
+    result ||
+    error,
+  );
 
   return (
     <WrenScreen
@@ -199,21 +210,20 @@ export function ReadOnlyInspectorScreen({
             onPress={() => void inspect()}
             style={styles.action}
           />
-          {(result || error) && !busy ? (
-            <WrenButton
-              label="Clear"
-              onPress={clear}
-              style={styles.action}
-              variant="secondary"
-            />
-          ) : null}
+          <WrenButton
+            disabled={busy || !canClear}
+            label="Clear"
+            onPress={clear}
+            style={styles.action}
+            variant="secondary"
+          />
         </WrenActionShelf>
       }
       backLabel="Control"
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/control")
       }
-      subtitle="Parse locally. Your configured RPC may add context."
+      subtitle="Parses on this device. Your network connection may add details."
       title="Inspector"
     >
       <View style={styles.subject}>
@@ -379,7 +389,10 @@ function InspectionResult({
           <TransactionFacts inspection={inspection} />
         )}
       </WrenLedgerSection>
-      <WrenLedgerSection title="Configured RPC evidence">
+      <WrenLedgerSection
+        flow={configuredRpc.status !== "succeeded"}
+        title="Configured RPC evidence"
+      >
         {configuredRpc.status === "succeeded" ? (
           <Fact
             label="Estimated gas"
@@ -400,11 +413,6 @@ function InspectionResult({
           />
         )}
       </WrenLedgerSection>
-      <WrenNotice
-        message="Remote evidence is optional, read-only, and separate from the local parse."
-        title="Local-first result"
-        tone="info"
-      />
     </View>
   );
 }
@@ -488,6 +496,14 @@ function CanonicalJson({ value }: Readonly<{ value: string }>) {
   return (
     <View style={styles.canonicalBlock}>
       <Text style={styles.canonicalLabel}>Canonical JSON</Text>
+      {expanded ? (
+        <WrenButton
+          label="Show less"
+          onPress={() => setExpanded(false)}
+          style={styles.canonicalToggle}
+          variant="secondary"
+        />
+      ) : null}
       <Text
         accessibilityLabel="Canonical typed-data JSON"
         numberOfLines={expanded ? undefined : 6}
@@ -496,12 +512,14 @@ function CanonicalJson({ value }: Readonly<{ value: string }>) {
       >
         {value}
       </Text>
-      <WrenButton
-        label={expanded ? "Show less" : "Show full JSON"}
-        onPress={() => setExpanded((current) => !current)}
-        style={styles.canonicalToggle}
-        variant="secondary"
-      />
+      {!expanded ? (
+        <WrenButton
+          label="Show full JSON"
+          onPress={() => setExpanded(true)}
+          style={styles.canonicalToggle}
+          variant="secondary"
+        />
+      ) : null}
     </View>
   );
 }

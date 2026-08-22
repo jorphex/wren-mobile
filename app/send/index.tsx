@@ -1241,13 +1241,6 @@ export default function SendScreen() {
           }
           style={styles.flow}
         >
-          {message ? (
-            <WrenNotice
-              message={message.text}
-              title={message.tone === "error" ? "Transfer changed" : "Note"}
-              tone={message.tone === "error" ? "danger" : "info"}
-            />
-          ) : null}
           {stage === "new" ? (
             <NativeTransferComposer
               amountsHidden={privacy.accountValuesHidden}
@@ -1350,6 +1343,13 @@ export default function SendScreen() {
             />
           ) : stage === "outcome" && executionOutcome ? (
             <SendOutcome outcome={executionOutcome} ref={stageHeading} />
+          ) : null}
+          {message ? (
+            <WrenNotice
+              message={message.text}
+              title={message.tone === "error" ? "Transfer changed" : "Note"}
+              tone={message.tone === "error" ? "danger" : "info"}
+            />
           ) : null}
         </View>
       </WrenScreen>
@@ -1949,6 +1949,7 @@ function Erc20SendScreen({
           }
           style={styles.flow}
         >
+          {main}
           {message ? (
             <WrenNotice
               message={message.text}
@@ -1956,7 +1957,6 @@ function Erc20SendScreen({
               tone={message.tone === "error" ? "danger" : "info"}
             />
           ) : null}
-          {main}
         </View>
       </WrenScreen>
       <SendContactPicker
@@ -1983,7 +1983,9 @@ function Erc20SendScreen({
             "Camera preview could not start. Close the scanner and try again.",
           )
         }
-        onLifecycleInactive={() => undefined}
+        onLifecycleInactive={() => {
+          scanConsumed.current = true;
+        }}
         onScan={(result) => {
           if (scanConsumed.current || !focused || !scanOpen) return;
           scanConsumed.current = true;
@@ -2026,6 +2028,6 @@ function Erc20SendScreen({
 }
 
 const styles = StyleSheet.create({
-  flow: { gap: wrenSpace[5] },
+  flow: { gap: wrenSpace[4] },
   centered: { flex: 1, justifyContent: "center", padding: wrenSpace[6] },
 });

@@ -1,7 +1,7 @@
 export function activityNetworkLabel(chainId: string): string {
-  if (chainId === "eip155:1") return "Mainnet";
-  if (chainId === "eip155:11155111") return "Sepolia";
-  return `Network ${chainId.slice("eip155:".length)}`;
+  if (chainId === "eip155:1") return "Ethereum";
+  if (chainId === "eip155:11155111") return "Ethereum Sepolia";
+  return `EIP-155 ${chainId.slice("eip155:".length)}`;
 }
 
 export function activityNativeSymbol(chainId: string): string {

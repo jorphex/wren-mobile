@@ -39,8 +39,29 @@ export function HomeBalanceSummary({
     : nativeSymbol;
   return (
     <View style={styles.root}>
-      <View style={styles.heading}>
-        <Text style={styles.label}>Total balance</Text>
+      <Text style={styles.label}>Total balance</Text>
+      <View style={styles.balanceRow}>
+        <Pressable
+          accessibilityHint={`Switch between US dollars and ${nativeUnitLabel}`}
+          accessibilityLabel={
+            balancesVisible
+              ? `Total balance ${balanceText}. Showing ${displayUnit === "fiat" ? "US dollars" : nativeUnitLabel}${displayUnit === "native" && allNetworkNativeEquivalent ? ". This converts the all-network dollar total and is not a sum of native units." : ""}`
+              : "Total balance hidden"
+          }
+          accessibilityRole="button"
+          onPress={onToggleUnit}
+          style={({ pressed }) => [
+            styles.valueAction,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text
+            selectable={balancesVisible}
+            style={[styles.value, balanceError && styles.errorValue]}
+          >
+            {balancesVisible ? balanceText : "••••"}
+          </Text>
+        </Pressable>
         <Pressable
           accessibilityHint={
             balancesVisible ? "Hide balance amounts" : "Show balance amounts"
@@ -72,38 +93,16 @@ export function HomeBalanceSummary({
           tone="danger"
         />
       ) : null}
-      <Pressable
-        accessibilityHint={`Switch between US dollars and ${nativeUnitLabel}`}
-        accessibilityLabel={
-          balancesVisible
-            ? `Total balance ${balanceText}. Showing ${displayUnit === "fiat" ? "US dollars" : nativeUnitLabel}${displayUnit === "native" && allNetworkNativeEquivalent ? ". This converts the all-network dollar total and is not a sum of native units." : ""}`
-            : "Total balance hidden"
-        }
-        accessibilityRole="button"
-        onPress={onToggleUnit}
-        style={({ pressed }) => [styles.valueAction, pressed && styles.pressed]}
-      >
-        <Text
-          adjustsFontSizeToFit
-          minimumFontScale={0.6}
-          numberOfLines={1}
-          selectable={balancesVisible}
-          style={[styles.value, balanceError && styles.errorValue]}
-        >
-          {balancesVisible ? balanceText : "••••"}
-        </Text>
-      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { alignItems: "center" },
-  heading: {
+  root: { alignItems: "stretch", gap: wrenSpace[1] },
+  balanceRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: wrenSpace[1],
-    justifyContent: "center",
+    gap: wrenSpace[2],
   },
   label: {
     ...wrenTextStyles.caption,
@@ -120,13 +119,13 @@ const styles = StyleSheet.create({
     minWidth: 48,
   },
   valueAction: {
-    alignItems: "center",
-    alignSelf: "stretch",
+    alignItems: "flex-start",
     borderRadius: wrenRadii.control,
+    flex: 1,
     justifyContent: "center",
     minHeight: 48,
     minWidth: 0,
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 0,
     paddingVertical: 0,
   },
   value: {
@@ -135,7 +134,7 @@ const styles = StyleSheet.create({
     fontSize: 28,
     letterSpacing: -0.7,
     lineHeight: 36,
-    textAlign: "center",
+    textAlign: "left",
   },
   errorValue: { color: wrenColors.danger, fontSize: 16, letterSpacing: 0 },
   pressed: { backgroundColor: wrenColors.hover },

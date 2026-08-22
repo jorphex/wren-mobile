@@ -55,7 +55,7 @@ const STATUS_COPY: Readonly<
     detail: "The network reported a failed receipt.",
   },
   reorged: {
-    label: "Reorg detected",
+    label: "Network record changed",
     detail:
       "Earlier network receipt changed or disappeared. Status is uncertain.",
   },
@@ -349,13 +349,13 @@ export function ActivityTimelineRow({
           <Text accessibilityRole="header" style={styles.recoveryTitle}>
             {showSignedAction
               ? "Signed transaction ready"
-              : "Resolve uncertain submission"}
+              : "Transaction needs review"}
           </Text>
           <Text style={styles.recoveryMessage}>
             {showSignedAction
-              ? "Submit the saved signed bytes. Wren will not ask you to sign again."
+              ? "Submit the saved signed transaction. Wren will not ask you to sign again."
               : checkedAfterReconciliation
-                ? "No evidence for the exact hash was found. Retry only the identical signed bytes."
+                ? "No evidence for the exact hash was found. Retry only the same signed transaction."
                 : "Check the exact transaction hash before retrying."}
           </Text>
           {entry.transactionHash ? (
@@ -392,7 +392,7 @@ export function ActivityTimelineRow({
                   busy={recoveryAction === "retry"}
                   busyLabel="Retrying identical bytes…"
                   disabled={recoveryDisabled}
-                  label="Retry with identical bytes"
+                  label="Retry same signed transaction"
                   onPress={() =>
                     onRetryIdenticalBytes(
                       entry.operationId,
@@ -457,6 +457,8 @@ function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
 
 const styles = StyleSheet.create({
   row: {
+    borderBottomColor: wrenColors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     minHeight: 60,
     paddingVertical: wrenSpace[1],
   },

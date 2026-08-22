@@ -59,27 +59,35 @@ export default function VaultSettingsScreen() {
   );
   const [snapshot, setSnapshot] = useState<ManagedVaultAccountSnapshot>();
   const [resolved, setResolved] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [revealBusy, setRevealBusy] = useState(false);
+  const [deletionBusy, setDeletionBusy] = useState(false);
   const [message, setMessage] = useState<string>();
   const mounted = useRef(false);
   const generation = useRef(0);
+  const loadedVaultId = useRef<string | undefined>(undefined);
   const allowNavigation = useRef(false);
+  const busy = revealBusy || deletionBusy;
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
-    setResolved(false);
+    const identityChanged = loadedVaultId.current !== vaultId;
+    if (identityChanged) {
+      setSnapshot(undefined);
+      setResolved(false);
+    }
     setMessage(undefined);
     try {
       const next = vaultId
         ? await readManagedVaultAccountSnapshot(database, vaultId)
         : undefined;
       if (mounted.current && requestGeneration === generation.current) {
+        loadedVaultId.current = vaultId;
         setSnapshot(next);
         setResolved(true);
       }
     } catch {
       if (mounted.current && requestGeneration === generation.current) {
-        setSnapshot(undefined);
+        if (identityChanged) setSnapshot(undefined);
         setResolved(true);
         setMessage("Vault details could not be loaded.");
       }
@@ -112,7 +120,7 @@ export default function VaultSettingsScreen() {
 
   const runDeletion = async () => {
     if (!vaultId || busy) return;
-    setBusy(true);
+    setDeletionBusy(true);
     setMessage(undefined);
     try {
       const result = await deleteManagedVault(dependencies, vaultId);
@@ -126,9 +134,7 @@ export default function VaultSettingsScreen() {
         return;
       }
       if (result.deletionPending) {
-        setMessage(
-          "Vault deletion is still pending. Your accounts remain disabled.",
-        );
+        setMessage(undefined);
       }
       await load();
     } catch {
@@ -137,13 +143,13 @@ export default function VaultSettingsScreen() {
       if (!mounted.current) return;
       setMessage("Could not finish vault deletion. Retry to continue.");
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setDeletionBusy(false);
     }
   };
 
   const reveal = async () => {
     if (!snapshot || !nativeAvailable || pending || busy) return;
-    setBusy(true);
+    setRevealBusy(true);
     setMessage(undefined);
     try {
       if (snapshot.vault.type === "seed") {
@@ -156,7 +162,7 @@ export default function VaultSettingsScreen() {
         setMessage("The protected secret view could not be opened. Try again.");
       }
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setRevealBusy(false);
     }
   };
 
@@ -233,25 +239,28 @@ export default function VaultSettingsScreen() {
               <WrenLedgerSection title="Backup and recovery">
                 <WrenListRow
                   accessibilityHint="Opens a protected, timed secret view after device authentication"
-                  disabled={!nativeAvailable || busy}
+                  disabled={!nativeAvailable || revealBusy || deletionBusy}
                   onPress={() => void reveal()}
-                  subtitle="Protected view after device authentication."
+                  subtitle="Uses device authentication. The protected native view closes when Wren leaves the foreground."
                   title={
                     snapshot.vault.type === "seed"
                       ? "View recovery phrase"
                       : "View private key"
                   }
                   trailing={
-                    busy ? (
+                    revealBusy ? (
                       <Text style={styles.actionStatus}>Opening…</Text>
                     ) : undefined
                   }
                 />
               </WrenLedgerSection>
-              <Text style={styles.recoveryNote}>
-                The secret stays in Wren’s protected native view and closes when
-                Wren leaves the foreground.
-              </Text>
+              {!nativeAvailable ? (
+                <WrenNotice
+                  message="Protected secret viewing is unavailable on this device."
+                  title="Cannot open secret"
+                  tone="warning"
+                />
+              ) : null}
             </>
           ) : null}
           {snapshot.vault.type === "seed" &&
@@ -261,7 +270,7 @@ export default function VaultSettingsScreen() {
             <WrenLedgerSection title="Accounts">
               <WrenListRow
                 accessibilityHint="Choose another account number from this recovery phrase"
-                disabled={busy}
+                disabled={revealBusy || deletionBusy}
                 onPress={() =>
                   navigateOnce({
                     pathname: "/accounts/derive",
@@ -277,11 +286,13 @@ export default function VaultSettingsScreen() {
             <Text accessibilityRole="header" style={styles.sectionTitle}>
               Permanently delete vault
             </Text>
-            <Text style={styles.body}>
-              This permanently deletes the vault and all accounts in it on this
-              device. It does not delete blockchain funds or activity. Wren
-              cannot recover the deleted secret.
-            </Text>
+            {!pending ? (
+              <Text style={styles.body}>
+                Permanently deletes this vault and its accounts from this
+                device. Blockchain funds remain on-chain. Wren cannot recover
+                the deleted secret.
+              </Text>
+            ) : null}
             {vaultLifecycle.phase === "starting" ? (
               <WrenNotice
                 message="Deletion stays disabled until this check finishes."
@@ -314,7 +325,7 @@ export default function VaultSettingsScreen() {
                   ? "Opens the protected deletion review again"
                   : "Opens a protected irreversible deletion review"
               }
-              busy={busy}
+              busy={deletionBusy}
               busyLabel={pending ? "Retrying deletion…" : "Opening review…"}
               disabled={!nativeAvailable}
               label={pending ? "Retry deletion" : "Review vault deletion"}
@@ -337,7 +348,6 @@ const styles = StyleSheet.create({
     paddingTop: wrenSpace[4],
   },
   actionStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  recoveryNote: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   sectionTitle: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   retry: { gap: wrenSpace[2] },
