@@ -41,6 +41,7 @@ class AndroidVaultAdmissionPolicyTest {
   @Test fun `private key managed vault requires exactly one child and seed child paths are bounded`() {
     val privateChild = privateKey()
     AndroidVaultAdmissionPolicy.parse(snapshot(listOf(privateChild), accountType = "private-key"))
+    invalid(snapshot(listOf(privateChild + ("derivationPath" to null)), accountType = "private-key"))
     invalid(snapshot(emptyList(), accountType = "private-key"))
     invalid(snapshot(listOf(privateChild, privateKey(address = "0x${"22".repeat(20)}")), accountType = "private-key"))
     invalid(snapshot(listOf(seed(index = 100))))
@@ -137,7 +138,6 @@ class AndroidVaultAdmissionPolicyTest {
     "vaultId" to VAULT_ID,
     "accountType" to "private-key",
     "address" to address,
-    "derivationPath" to null,
   )
 
   private fun Map<String, Any?>.signer() = AndroidAdmittedSigner(

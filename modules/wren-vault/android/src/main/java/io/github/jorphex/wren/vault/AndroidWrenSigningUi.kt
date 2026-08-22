@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.text.Layout
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -101,7 +102,7 @@ internal object AndroidWrenSigningUi {
   ): ScrollView {
     val body = vertical(context).apply {
       gravity = Gravity.TOP
-      setPadding(context.dp(20), context.dp(16), context.dp(20), context.dp(28))
+      setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(20))
       setBackgroundColor(canvas)
       addView(eyebrow(context))
       content()
@@ -120,10 +121,10 @@ internal object AndroidWrenSigningUi {
       setOnApplyWindowInsetsListener { _, insets ->
         val bars = systemBarInsets(insets)
         body.setPadding(
-          context.dp(20) + bars[0],
-          context.dp(16) + bars[1],
-          context.dp(20) + bars[2],
-          context.dp(28) + bars[3],
+          context.dp(16) + bars[0],
+          context.dp(12) + bars[1],
+          context.dp(16) + bars[2],
+          context.dp(20) + bars[3],
         )
         insets
       }
@@ -138,6 +139,73 @@ internal object AndroidWrenSigningUi {
           .start()
       }
     }
+  }
+
+  /** Keeps final review actions reachable while the evidence above them scrolls. */
+  fun rootWithPinnedActions(
+    context: Context,
+    actionCount: Int,
+    content: LinearLayout.() -> Unit,
+  ): View {
+    require(actionCount > 0)
+    val scroll = root(context, content)
+    val body = scroll.getChildAt(0) as LinearLayout
+    require(body.childCount >= actionCount)
+    val actions = (body.childCount - actionCount until body.childCount)
+      .map(body::getChildAt)
+    actions.forEach(body::removeView)
+
+    val footer = vertical(context).apply {
+      setBackgroundColor(canvas)
+      setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(12))
+      actions.forEach { action ->
+        (action.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = context.dp(8)
+        addView(action)
+      }
+    }
+    val layout = vertical(context).apply {
+      layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      )
+      setBackgroundColor(canvas)
+      addView(
+        scroll,
+        LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          0,
+          1f,
+        ),
+      )
+      addView(
+        footer,
+        LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ),
+      )
+    }
+    scroll.setOnApplyWindowInsetsListener { _, insets ->
+      val bars = systemBarInsets(insets)
+      body.setPadding(
+        context.dp(16) + bars[0],
+        context.dp(12) + bars[1],
+        context.dp(16) + bars[2],
+        context.dp(12),
+      )
+      insets
+    }
+    layout.setOnApplyWindowInsetsListener { _, insets ->
+      val bars = systemBarInsets(insets)
+      footer.setPadding(
+        context.dp(16) + bars[0],
+        context.dp(8),
+        context.dp(16) + bars[2],
+        context.dp(12) + bars[3],
+      )
+      insets
+    }
+    return layout
   }
 
   fun vertical(context: Context): LinearLayout = LinearLayout(context).apply {
@@ -157,8 +225,8 @@ internal object AndroidWrenSigningUi {
     val role = AndroidWrenSigningPresentationPolicy.labelRole(size, heading)
     text = content
     textSize = when (role) {
-      AndroidWrenSigningTextRole.TITLE -> 26f
-      AndroidWrenSigningTextRole.SECTION -> 18f
+      AndroidWrenSigningTextRole.TITLE -> 24f
+      AndroidWrenSigningTextRole.SECTION -> 17f
       AndroidWrenSigningTextRole.FACT_LABEL -> 13f
       else -> size.toFloat()
     }
@@ -182,13 +250,13 @@ internal object AndroidWrenSigningUi {
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
     ).apply {
-      topMargin = if (role == AndroidWrenSigningTextRole.TITLE) 0 else context.dp(10)
+      topMargin = if (role == AndroidWrenSigningTextRole.TITLE) 0 else context.dp(8)
       bottomMargin = context.dp(
         when (role) {
-          AndroidWrenSigningTextRole.TITLE -> 8
-          AndroidWrenSigningTextRole.SECTION -> 8
-          AndroidWrenSigningTextRole.FACT_LABEL -> 5
-          else -> 10
+          AndroidWrenSigningTextRole.TITLE -> 6
+          AndroidWrenSigningTextRole.SECTION -> 6
+          AndroidWrenSigningTextRole.FACT_LABEL -> 4
+          else -> 6
         },
       )
     }
@@ -230,6 +298,55 @@ internal object AndroidWrenSigningUi {
     isLongClickable = false
   }
 
+  /** Compact fact geometry shared by every native review. */
+  fun fact(
+    context: Context,
+    heading: String,
+    content: String,
+    monospace: Boolean = false,
+    strong: Boolean = false,
+  ): View {
+    val stacked = context.resources.configuration.fontScale >= 1.35f
+    val headingView = label(context, heading, 13, heading = true).apply {
+      ViewCompat.setAccessibilityHeading(this, false)
+      layoutParams = if (stacked) {
+        LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+      } else {
+        LinearLayout.LayoutParams(
+          0,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+          1f,
+        )
+      }
+    }
+    val contentView = value(context, content, monospace, strong).apply {
+      textAlignment = if (stacked) View.TEXT_ALIGNMENT_VIEW_START else View.TEXT_ALIGNMENT_VIEW_END
+      layoutParams = if (stacked) {
+        LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = context.dp(4) }
+      } else {
+        LinearLayout.LayoutParams(
+          0,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+          1.35f,
+        ).apply { marginStart = context.dp(12) }
+      }
+    }
+    return LinearLayout(context).apply {
+      orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+      gravity = Gravity.TOP
+      minimumHeight = context.dp(56)
+      setPadding(0, context.dp(8), 0, context.dp(8))
+      addView(headingView)
+      addView(contentView)
+    }
+  }
+
   fun button(
     context: Context,
     content: String,
@@ -258,7 +375,7 @@ internal object AndroidWrenSigningUi {
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = context.dp(10) }
+    ).apply { bottomMargin = context.dp(8) }
   }
 
   fun acknowledgment(
@@ -281,7 +398,7 @@ internal object AndroidWrenSigningUi {
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = context.dp(10) }
+    ).apply { bottomMargin = context.dp(8) }
   }
 
   fun divider(context: Context): View = View(context).apply {
@@ -290,8 +407,8 @@ internal object AndroidWrenSigningUi {
       LinearLayout.LayoutParams.MATCH_PARENT,
       context.dp(1),
     ).apply {
-      topMargin = context.dp(8)
-      bottomMargin = context.dp(16)
+      topMargin = context.dp(6)
+      bottomMargin = context.dp(12)
     }
   }
 
@@ -312,7 +429,7 @@ internal object AndroidWrenSigningUi {
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = context.dp(20) }
+    ).apply { bottomMargin = context.dp(8) }
   }
 
   private fun buttonBackground(

@@ -123,6 +123,7 @@ internal class AndroidErc20TransferSigningFlowController(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var fragment: AndroidErc20TransferSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
+  private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var approve: Button? = null
@@ -150,7 +151,7 @@ internal class AndroidErc20TransferSigningFlowController(
 
   fun createView(context: Context, owner: AndroidErc20TransferSigningFlowFragment): View {
     fragment = owner
-    return AndroidWrenSigningUi.root(context) {
+    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(text(context, "Review token transfer", 28, true))
       addFact(context, "Token amount", units(facts.amount, facts.tokenDecimals), mono = true, strong = true)
       addFact(context, "Send to", address(facts.recipient), mono = true)
@@ -222,10 +223,57 @@ internal class AndroidErc20TransferSigningFlowController(
     approve?.isEnabled = false
     when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject("E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not authenticate this transfer.")
+      is AndroidVaultOpenStart.AuthenticateTimed -> {
+        timedOperation = opened.operation
+        authenticateTimed(opened.operation)
+      }
       is AndroidVaultOpenStart.Authorize -> {
         operation = opened.operation
         authenticate(opened.operation)
       }
+      is AndroidVaultOpenStart.Ready -> finishAuthorized(opened.operation)
+    }
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    biometric = BiometricPrompt(
+      activity,
+      ContextCompat.getMainExecutor(activity),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          biometric = null
+          if (settled.get()) return
+          if (!AndroidKeystoreAuthentication.acceptsPrompt(result) || !securityActive() ||
+            !admissionIsCurrent() || timedOperation !== ticket
+          ) {
+            coordinator.cancel(ticket)
+            timedOperation = null
+            return settle("interrupted")
+          }
+          timedOperation = null
+          when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+            is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
+            is AndroidVaultOpenStart.Failed -> rejectAuthentication()
+            is AndroidVaultOpenStart.Authorize,
+            is AndroidVaultOpenStart.AuthenticateTimed -> settle("interrupted")
+          }
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          biometric = null
+          if (settled.get()) return
+          coordinator.cancel(ticket)
+          timedOperation = null
+          handleAuthenticationError(errorCode)
+        }
+      },
+    )
+    try {
+      biometric?.authenticate(authenticationPrompt())
+    } catch (_: RuntimeException) {
+      coordinator.cancel(ticket)
+      timedOperation = null
+      rejectAuthentication()
     }
   }
 
@@ -237,26 +285,12 @@ internal class AndroidErc20TransferSigningFlowController(
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometric = null
           if (settled.get()) return
-          if (result.cryptoObject?.cipher !== open.cipher || !securityActive() || !admissionIsCurrent() ||
-            review.afterAuthorization(System.currentTimeMillis(), true) != null
-          ) {
+          if (result.cryptoObject?.cipher !== open.cipher || !securityActive() || !admissionIsCurrent()) {
             coordinator.cancel(open)
             operation = null
             return settle("interrupted")
           }
-          when (
-            val signed = coordinator.finishErc20TransferSign(
-              open, request, facts, review,
-              { securityActive() && admissionIsCurrent() },
-            )
-          ) {
-            is AndroidVaultErc20TransferResult.Signed -> settleSigned(signed.evidence)
-            AndroidVaultErc20TransferResult.Expired -> settle("expired")
-            is AndroidVaultErc20TransferResult.Failed -> reject(
-              "E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not sign this token transfer.",
-            )
-          }
-          operation = null
+          finishAuthorized(open)
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -264,33 +298,68 @@ internal class AndroidErc20TransferSigningFlowController(
           if (settled.get()) return
           coordinator.cancel(open)
           operation = null
-          if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON || errorCode == BiometricPrompt.ERROR_CANCELED
-          ) {
-            review.authenticationCancelled(System.currentTimeMillis())
-            approve?.isEnabled = true
-            announce(approve, "Authentication cancelled. Review unchanged.")
-          } else reject("E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not authenticate this transfer.")
+          handleAuthenticationError(errorCode)
         }
 
         override fun onAuthenticationFailed() = Unit
       },
     )
-    val prompt = BiometricPrompt.PromptInfo.Builder()
+    val prompt = authenticationPrompt()
+    try {
+      biometric?.authenticate(prompt, BiometricPrompt.CryptoObject(open.cipher))
+    } catch (_: RuntimeException) {
+      coordinator.cancel(open)
+      operation = null
+      rejectAuthentication()
+    }
+  }
+
+  private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
+    operation = open
+    if (!securityActive() || !admissionIsCurrent() ||
+      review.afterAuthorization(System.currentTimeMillis(), true) != null
+    ) {
+      coordinator.cancel(open)
+      operation = null
+      return settle("interrupted")
+    }
+    when (
+      val signed = coordinator.finishErc20TransferSign(
+        open, request, facts, review,
+        { securityActive() && admissionIsCurrent() },
+      )
+    ) {
+      is AndroidVaultErc20TransferResult.Signed -> settleSigned(signed.evidence)
+      AndroidVaultErc20TransferResult.Expired -> settle("expired")
+      is AndroidVaultErc20TransferResult.Failed -> reject(
+        "E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not sign this token transfer.",
+      )
+    }
+    operation = null
+  }
+
+  private fun handleAuthenticationError(errorCode: Int) {
+    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+      errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON || errorCode == BiometricPrompt.ERROR_CANCELED
+    ) {
+      review.authenticationCancelled(System.currentTimeMillis())
+      approve?.isEnabled = true
+      announce(approve, "Authentication cancelled. Review unchanged.")
+    } else rejectAuthentication()
+  }
+
+  private fun rejectAuthentication() = reject(
+    "E_ERC20_TRANSFER_AUTHENTICATION",
+    "Wren could not authenticate this transfer.",
+  )
+
+  private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder()
       .setTitle("Wren")
       .setDescription("Authenticate to sign this token transfer")
       .setAllowedAuthenticators(
         BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
       )
       .build()
-    try {
-      biometric?.authenticate(prompt, BiometricPrompt.CryptoObject(open.cipher))
-    } catch (_: RuntimeException) {
-      coordinator.cancel(open)
-      operation = null
-      reject("E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not authenticate this transfer.")
-    }
-  }
 
   private fun securityActive(): Boolean =
     !settled.get() && !expired() &&
@@ -351,6 +420,8 @@ internal class AndroidErc20TransferSigningFlowController(
     biometric = null
     operation?.let(coordinator::cancel)
     operation = null
+    timedOperation?.let(coordinator::cancel)
+    timedOperation = null
     stopCapture?.invoke()
     stopCapture = null
     expiryAction?.let(mainHandler::removeCallbacks)
@@ -372,8 +443,7 @@ internal class AndroidErc20TransferSigningFlowController(
     mono: Boolean = false,
     strong: Boolean = false,
   ) {
-    addView(AndroidWrenSigningUi.label(context, label, 13, heading = true))
-    addView(AndroidWrenSigningUi.value(context, value, mono, strong))
+    addView(AndroidWrenSigningUi.fact(context, label, value, mono, strong))
   }
 
   private fun text(context: Context, value: String, size: Int, strong: Boolean, mono: Boolean = false) =

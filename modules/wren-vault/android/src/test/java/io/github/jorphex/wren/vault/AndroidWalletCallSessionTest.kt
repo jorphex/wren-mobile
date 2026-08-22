@@ -28,9 +28,10 @@ class AndroidWalletCallSessionTest {
     val review = source("AndroidWalletCallBundleReview.kt")
     assertTrue(review.contains("movePointLeft(18)"))
     assertTrue(review.contains("request.currencySymbol"))
-    assertTrue(review.contains("Exact raw wei"))
-    assertTrue(review.contains("Full data:"))
-    assertTrue(review.contains("text(call.data, technical = true)"))
+    assertTrue(review.contains("\"Raw value\", call.value, monospace = true"))
+    assertTrue(review.contains("\"Calldata · \${(call.data.length - 2) / 2} bytes\""))
+    assertTrue(review.contains("call.data,"))
+    assertTrue(review.contains("AndroidWrenSigningUi.fact"))
     assertTrue(review.contains("AndroidWrenSigningUi.root"))
     assertTrue(review.contains("WindowManager.LayoutParams.FLAG_SECURE"))
   }

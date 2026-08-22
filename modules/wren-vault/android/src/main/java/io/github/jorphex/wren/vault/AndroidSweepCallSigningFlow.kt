@@ -130,6 +130,7 @@ internal class AndroidSweepCallSigningFlowController(
   private val acknowledgements = mutableListOf<CheckBox>()
   private var fragment: AndroidSweepCallSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
+  private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var expiry: Runnable? = null
@@ -158,7 +159,7 @@ internal class AndroidSweepCallSigningFlowController(
 
   fun createView(context: Context, owner: AndroidSweepCallSigningFlowFragment): View {
     fragment = owner
-    return AndroidWrenSigningUi.root(context) {
+    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(AndroidWrenSigningUi.label(
         context,
         "Review transfer ${request.callIndex + 1} of ${request.callCount}",
@@ -299,10 +300,57 @@ internal class AndroidSweepCallSigningFlowController(
         "E_SWEEP_CALL_AUTHENTICATION",
         "Wren could not authenticate this Sweep call.",
       )
+      is AndroidVaultOpenStart.AuthenticateTimed -> {
+        timedOperation = opened.operation
+        authenticateTimed(opened.operation)
+      }
       is AndroidVaultOpenStart.Authorize -> {
         operation = opened.operation
         authenticate(opened.operation)
       }
+      is AndroidVaultOpenStart.Ready -> finishAuthorized(opened.operation)
+    }
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    biometric = BiometricPrompt(
+      activity,
+      ContextCompat.getMainExecutor(activity),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          biometric = null
+          if (settled.get()) return
+          if (!AndroidKeystoreAuthentication.acceptsPrompt(result) || !securityActive() ||
+            !admissionIsCurrent() || timedOperation !== ticket
+          ) {
+            coordinator.cancel(ticket)
+            timedOperation = null
+            return settle("interrupted")
+          }
+          timedOperation = null
+          when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+            is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
+            is AndroidVaultOpenStart.Failed -> rejectAuthentication()
+            is AndroidVaultOpenStart.Authorize,
+            is AndroidVaultOpenStart.AuthenticateTimed -> settle("interrupted")
+          }
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          biometric = null
+          if (settled.get()) return
+          coordinator.cancel(ticket)
+          timedOperation = null
+          handleAuthenticationError(errorCode)
+        }
+      },
+    )
+    try {
+      biometric?.authenticate(authenticationPrompt())
+    } catch (_: RuntimeException) {
+      coordinator.cancel(ticket)
+      timedOperation = null
+      rejectAuthentication()
     }
   }
 
@@ -319,18 +367,7 @@ internal class AndroidSweepCallSigningFlowController(
             operation = null
             return settle("interrupted")
           }
-          if (prepared is AndroidSweepPreparedProfile.Erc20 &&
-            prepared.review.afterAuthorization(System.currentTimeMillis(), true) != null
-          ) {
-            coordinator.cancel(open)
-            operation = null
-            return settle("interrupted")
-          }
-          when (val profile = prepared) {
-            is AndroidSweepPreparedProfile.Native -> finishNative(open, profile)
-            is AndroidSweepPreparedProfile.Erc20 -> finishErc20(open, profile)
-          }
-          operation = null
+          finishAuthorized(open)
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -338,24 +375,62 @@ internal class AndroidSweepCallSigningFlowController(
           if (settled.get()) return
           coordinator.cancel(open)
           operation = null
-          if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-            errorCode == BiometricPrompt.ERROR_CANCELED
-          ) {
-            if (prepared is AndroidSweepPreparedProfile.Erc20) {
-              prepared.review.authenticationCancelled(System.currentTimeMillis())
-            }
-            approve?.isEnabled = acknowledgements.all(CheckBox::isChecked)
-            approve?.announceForAccessibility("Authentication cancelled. Sweep review unchanged.")
-          } else {
-            reject("E_SWEEP_CALL_AUTHENTICATION", "Wren could not authenticate this Sweep call.")
-          }
+          handleAuthenticationError(errorCode)
         }
 
         override fun onAuthenticationFailed() = Unit
       },
     )
-    val prompt = BiometricPrompt.PromptInfo.Builder()
+    val prompt = authenticationPrompt()
+    try {
+      biometric?.authenticate(prompt, BiometricPrompt.CryptoObject(open.cipher))
+    } catch (_: RuntimeException) {
+      coordinator.cancel(open)
+      operation = null
+      rejectAuthentication()
+    }
+  }
+
+  private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
+    operation = open
+    if (!securityActive() || !admissionIsCurrent()) {
+      coordinator.cancel(open)
+      operation = null
+      return settle("interrupted")
+    }
+    if (prepared is AndroidSweepPreparedProfile.Erc20 &&
+      prepared.review.afterAuthorization(System.currentTimeMillis(), true) != null
+    ) {
+      coordinator.cancel(open)
+      operation = null
+      return settle("interrupted")
+    }
+    when (val profile = prepared) {
+      is AndroidSweepPreparedProfile.Native -> finishNative(open, profile)
+      is AndroidSweepPreparedProfile.Erc20 -> finishErc20(open, profile)
+    }
+    operation = null
+  }
+
+  private fun handleAuthenticationError(errorCode: Int) {
+    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+      errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+      errorCode == BiometricPrompt.ERROR_CANCELED
+    ) {
+      if (prepared is AndroidSweepPreparedProfile.Erc20) {
+        prepared.review.authenticationCancelled(System.currentTimeMillis())
+      }
+      approve?.isEnabled = acknowledgements.all(CheckBox::isChecked)
+      approve?.announceForAccessibility("Authentication cancelled. Sweep review unchanged.")
+    } else rejectAuthentication()
+  }
+
+  private fun rejectAuthentication() = reject(
+    "E_SWEEP_CALL_AUTHENTICATION",
+    "Wren could not authenticate this Sweep call.",
+  )
+
+  private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder()
       .setTitle("Wren")
       .setDescription("Authenticate to sign this one Sweep call")
       .setAllowedAuthenticators(
@@ -363,14 +438,6 @@ internal class AndroidSweepCallSigningFlowController(
           BiometricManager.Authenticators.DEVICE_CREDENTIAL,
       )
       .build()
-    try {
-      biometric?.authenticate(prompt, BiometricPrompt.CryptoObject(open.cipher))
-    } catch (_: RuntimeException) {
-      coordinator.cancel(open)
-      operation = null
-      reject("E_SWEEP_CALL_AUTHENTICATION", "Wren could not authenticate this Sweep call.")
-    }
-  }
 
   private fun finishNative(
     open: AndroidVaultOpenAuthorization,
@@ -491,6 +558,8 @@ internal class AndroidSweepCallSigningFlowController(
     if (!settled.compareAndSet(false, true)) return
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }
+    timedOperation = null
     if (outcome == "interrupted") runCatching(coordinator::lock)
     AndroidSweepContinuationRegistry.drop(request)
     cleanup()
@@ -501,6 +570,8 @@ internal class AndroidSweepCallSigningFlowController(
     if (!settled.compareAndSet(false, true)) return
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }
+    timedOperation = null
     runCatching(coordinator::lock)
     AndroidSweepContinuationRegistry.drop(request)
     cleanup()
@@ -557,8 +628,7 @@ internal class AndroidSweepCallSigningFlowController(
     mono: Boolean = false,
     strong: Boolean = false,
   ) {
-    addView(AndroidWrenSigningUi.label(context, heading, 13, heading = true))
-    addView(AndroidWrenSigningUi.value(context, content, mono, strong))
+    addView(AndroidWrenSigningUi.fact(context, heading, content, mono, strong))
   }
 
   private fun LinearLayout.warning(context: Context, content: String) {

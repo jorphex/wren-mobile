@@ -48,6 +48,7 @@ class AndroidWrenSigningPresentationSourceTest {
       "WindowInsets.Type.systemBars()",
       "ScrollView(context)",
       "isFillViewport = true",
+      "ViewGroup.LayoutParams.MATCH_PARENT",
       "ViewCompat.setAccessibilityHeading",
       "ViewCompat.setAccessibilityPaneTitle",
       "minHeight = context.dp(48)",
@@ -161,7 +162,8 @@ class AndroidWrenSigningPresentationSourceTest {
       "confirmable\"] != false",
       "atomic\"] != false",
     )
-    assertOrdered(review, "Amount", "To", "Exact raw wei", "Full data:")
+    assertOrdered(review, "Amount", "To", "Raw value", "Calldata ·")
+    assertTrue(review.contains("AndroidWrenSigningUi.fact"))
     assertFalse(review.contains("Color.rgb("))
     assertFalse(review.contains("Color.WHITE"))
     assertFalse(review.contains("Button(activity).apply"))
@@ -177,24 +179,37 @@ class AndroidWrenSigningPresentationSourceTest {
       "AndroidWrenSigningUi.configureFullScreen",
       "val WREN_CANVAS: Int = AndroidWrenSigningUi.canvas",
       "AndroidWrenSigningUi.uiTypeface",
-      "result.cryptoObject?.cipher === cipher && secureWindowActive()",
+      "AndroidKeystoreAuthentication.acceptsCrypto(cipher, result)",
+      "AndroidKeystoreAuthentication.acceptsPrompt(result)",
+      "secureWindowActive()",
       "private fun secureWindowActive()",
       "private fun mnemonicGrid",
       "chunked(2)",
       "ForegroundColorSpan(WREN_TEXT_MUTED)",
       "TypefaceSpan(\"monospace\")",
       "contentDescription = \"Word \$position, \$word\"",
+      "12 -> IntArray(12) { it }",
+      "val sampleSize = 6",
+      "secureRandom.nextInt(wordCount)",
       "recoveryWordViews.clear()",
       "InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD",
       "InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS",
       "EditorInfo.IME_FLAG_NO_EXTRACT_UI",
       "IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS",
+      "clearOwnedPrivateKeyClipboard()",
+      "allowPaste = false",
     )
     assertFalse(android.contains("Color.rgb("))
     assertFalse(android.contains("Typeface.create("))
     val verification = android.substring(android.indexOf("private fun showBackupVerification()"))
       .substringBefore("private fun startBackupComparison()")
-    assertTrue(verification.contains("hardenedSecretInput(activity, privateKey = false)"))
+    assertContainsAll(
+      verification,
+      "singleWord = true",
+      "chunked(columns)",
+      "EditorInfo.IME_ACTION_NEXT",
+      "nextFocusForwardId",
+    )
     assertFalse(verification.contains("inputType ="))
 
     val ios = repositoryFile("modules/wren-vault/ios/IOSSecretFlowController.swift")
@@ -210,6 +225,49 @@ class AndroidWrenSigningPresentationSourceTest {
       "recoveryWordLabels.removeAll(keepingCapacity: false)",
       "recoveryWordLabels.contains",
       "return \"0x\" + buffer.map { String(format: \"%02x\", \$0) }.joined()",
+    )
+  }
+
+  @Test
+  fun `expired timed authorization reclaims coordinator ownership and generated key material`() {
+    val coordinator = source("AndroidVaultCoordinator.kt")
+    val timedCreate = coordinator
+      .substring(coordinator.indexOf("fun authorizeTimedCreate("))
+      .substringBefore("fun finishCreate(")
+    assertContainsAll(
+      timedCreate,
+      "SystemClock.elapsedRealtime() >= operation.expiresAtElapsedRealtime",
+      "operation.cancelled.set(true)",
+      "state = State.Idle",
+      "AndroidVaultCryptography.deleteKey(operation.vaultId)",
+      "maintenance.blockAdmission()",
+      "AndroidVaultCoordinatorFailure.CleanupFailed",
+    )
+    val timedOpen = coordinator
+      .substring(coordinator.indexOf("fun authorizeTimedOpen("))
+      .substringBefore("fun finishDeriveEvmAddress(")
+    assertContainsAll(
+      timedOpen,
+      "SystemClock.elapsedRealtime() >= operation.expiresAtElapsedRealtime",
+      "operation.cancelled.set(true)",
+      "state = State.Idle",
+    )
+  }
+
+  @Test
+  fun `open prompt terminal errors release both exact coordinator tickets before retry UI`() {
+    val flow = source("AndroidSecretFlow.kt")
+    val authenticateOpen = flow
+      .substring(flow.indexOf("private fun authenticateOpen("))
+      .substringBefore("private fun authenticate(")
+    assertContainsAll(
+      authenticateOpen,
+      "onAuthenticationError = {",
+      "timedOpenAuthorization?.let(coordinator::cancel)",
+      "timedOpenAuthorization = null",
+      "openAuthorization?.let(coordinator::cancel)",
+      "openAuthorization = null",
+      "onAuthenticationError?.invoke() ?: reject(Failure.AUTHENTICATION)",
     )
   }
 

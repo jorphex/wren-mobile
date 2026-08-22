@@ -14,7 +14,6 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
@@ -488,13 +487,14 @@ internal class AndroidSigningFlowController(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var fragment: AndroidSigningFlowFragment? = null
   private var openAuthorization: AndroidVaultOpenAuthorization? = null
+  private var timedOpenAuthorization: AndroidVaultTimedOpenAuthorization? = null
   private var biometricPrompt: BiometricPrompt? = null
   private var stopCaptureProtection: (() -> Unit)? = null
   private var expiryTimeout: Runnable? = null
   private var expiryWarningTimeout: Runnable? = null
   private var expiryCloseTimeout: Runnable? = null
   private var siweExpiryTimeout: Runnable? = null
-  private var reviewRoot: ScrollView? = null
+  private var reviewRoot: View? = null
   private var warningContainer: LinearLayout? = null
   private var acknowledgmentContainer: LinearLayout? = null
   private var messageFormatText: TextView? = null
@@ -610,8 +610,7 @@ internal class AndroidSigningFlowController(
     content: String,
     monospace: Boolean = false,
   ) {
-    addView(label(context, heading, 18))
-    addView(value(context, content, monospace))
+    addView(AndroidWrenSigningUi.fact(context, heading, content, monospace))
   }
 
   private fun LinearLayout.addSiweClaims(context: Context, claims: AndroidSiweClaims) {
@@ -658,6 +657,14 @@ internal class AndroidSigningFlowController(
         openAuthorization = started.operation
         authenticate(started.operation)
       }
+      is AndroidVaultOpenStart.AuthenticateTimed -> {
+        timedOpenAuthorization = started.operation
+        authenticateTimed(started.operation)
+      }
+      is AndroidVaultOpenStart.Ready -> {
+        coordinator.cancel(started.operation)
+        reject(Failure.AUTHENTICATION)
+      }
     }
   }
 
@@ -678,54 +685,11 @@ internal class AndroidSigningFlowController(
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometricPrompt = null
           if (settled.get()) return
-          if (result.cryptoObject?.cipher !== cipher) {
+          if (!AndroidKeystoreAuthentication.acceptsCrypto(cipher, result)) {
             reject(Failure.AUTHENTICATION)
             return
           }
-          if (!isSignerAdmitted()) {
-            coordinator.cancel(operation)
-            openAuthorization = null
-            settleOutcome("interrupted")
-            return
-          }
-          if (isExpired()) {
-            coordinator.cancel(operation)
-            openAuthorization = null
-            expireWithAnnouncement()
-            return
-          }
-          if (refreshSiweReviewIfChanged() || !approvalReady()) {
-            coordinator.cancel(operation)
-            openAuthorization = null
-            approvalGuidance?.announceForAccessibility(
-              "Review the updated warnings before signing again.",
-            )
-            return
-          }
-          val signing = coordinator.finishPersonalSign(
-            operation,
-            request.accountType,
-            request.derivationPath,
-            request.addressBytes,
-            request.messageBytes,
-            request.expiresAt,
-            isSignerAdmitted,
-          )
-          openAuthorization = null
-          when (signing) {
-            AndroidVaultPersonalSignResult.Expired -> {
-              expireWithAnnouncement()
-            }
-            is AndroidVaultPersonalSignResult.Failed -> {
-              if (!isSignerAdmitted()) settleOutcome("interrupted")
-              else reject(mapFailure(signing.reason))
-            }
-            is AndroidVaultPersonalSignResult.Signed -> {
-              if (!isSignerAdmitted()) settleOutcome("interrupted")
-              else if (isExpired()) expireWithAnnouncement()
-              else settleSigned(signing.signature)
-            }
-          }
+          finishAuthenticated(operation)
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -746,6 +710,135 @@ internal class AndroidSigningFlowController(
     hexButton?.visibility = View.GONE
     updateMessage()
     messageText?.announceForAccessibility("Message shown as raw hex.")
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    val info = BiometricPrompt.PromptInfo.Builder()
+      .setTitle("Wren")
+      .setDescription("Authorize message signing")
+      .setAllowedAuthenticators(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+          BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+      )
+      .build()
+    biometricPrompt = BiometricPrompt(
+      activity,
+      ContextCompat.getMainExecutor(activity),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          biometricPrompt = null
+          if (settled.get() || timedOpenAuthorization !== ticket) return
+          if (!AndroidKeystoreAuthentication.acceptsPrompt(result)) {
+            coordinator.cancel(ticket)
+            timedOpenAuthorization = null
+            reject(Failure.AUTHENTICATION)
+            return
+          }
+          if (!isSignerAdmitted()) {
+            coordinator.cancel(ticket)
+            timedOpenAuthorization = null
+            settleOutcome("interrupted")
+            return
+          }
+          if (isExpired()) {
+            coordinator.cancel(ticket)
+            timedOpenAuthorization = null
+            expireWithAnnouncement()
+            return
+          }
+          if (refreshSiweReviewIfChanged() || !approvalReady()) {
+            coordinator.cancel(ticket)
+            timedOpenAuthorization = null
+            approvalGuidance?.announceForAccessibility(
+              "Review the updated warnings before signing again.",
+            )
+            return
+          }
+          when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+            is AndroidVaultOpenStart.Ready -> {
+              timedOpenAuthorization = null
+              openAuthorization = authorized.operation
+              finishAuthenticated(authorized.operation)
+            }
+            is AndroidVaultOpenStart.Failed -> {
+              coordinator.cancel(ticket)
+              timedOpenAuthorization = null
+              reject(mapFailure(authorized.reason))
+            }
+            is AndroidVaultOpenStart.Authorize -> {
+              coordinator.cancel(authorized.operation)
+              timedOpenAuthorization = null
+              reject(Failure.AUTHENTICATION)
+            }
+            is AndroidVaultOpenStart.AuthenticateTimed -> {
+              coordinator.cancel(authorized.operation)
+              timedOpenAuthorization = null
+              reject(Failure.AUTHENTICATION)
+            }
+          }
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          biometricPrompt = null
+          if (settled.get() || expiryClosePending || timedOpenAuthorization !== ticket) return
+          if (isUserCancellation(errorCode)) {
+            coordinator.cancel(ticket)
+            timedOpenAuthorization = null
+            approveButton?.isEnabled = approvalReady()
+            announceReviewStatus("Authentication was cancelled. You can try again.")
+          } else {
+            coordinator.cancel(ticket)
+            timedOpenAuthorization = null
+            reject(Failure.AUTHENTICATION)
+          }
+        }
+      },
+    ).also { it.authenticate(info) }
+  }
+
+  private fun finishAuthenticated(operation: AndroidVaultOpenAuthorization) {
+    if (!isSignerAdmitted()) {
+      coordinator.cancel(operation)
+      openAuthorization = null
+      settleOutcome("interrupted")
+      return
+    }
+    if (isExpired()) {
+      coordinator.cancel(operation)
+      openAuthorization = null
+      expireWithAnnouncement()
+      return
+    }
+    if (refreshSiweReviewIfChanged() || !approvalReady()) {
+      coordinator.cancel(operation)
+      openAuthorization = null
+      approvalGuidance?.announceForAccessibility(
+        "Review the updated warnings before signing again.",
+      )
+      return
+    }
+    val signing = coordinator.finishPersonalSign(
+      operation,
+      request.accountType,
+      request.derivationPath,
+      request.addressBytes,
+      request.messageBytes,
+      request.expiresAt,
+      isSignerAdmitted,
+    )
+    openAuthorization = null
+    when (signing) {
+      AndroidVaultPersonalSignResult.Expired -> expireWithAnnouncement()
+      is AndroidVaultPersonalSignResult.Failed -> {
+        if (!isSignerAdmitted()) settleOutcome("interrupted")
+        else reject(mapFailure(signing.reason))
+      }
+      is AndroidVaultPersonalSignResult.Signed -> {
+        if (!isSignerAdmitted()) settleOutcome("interrupted")
+        else if (isExpired()) expireWithAnnouncement()
+        else settleSigned(signing.signature)
+      }
+    }
   }
 
   private fun expandCurrentFormat() {
@@ -819,6 +912,8 @@ internal class AndroidSigningFlowController(
     clear()
     openAuthorization?.let(coordinator::cancel)
     openAuthorization = null
+    timedOpenAuthorization?.let(coordinator::cancel)
+    timedOpenAuthorization = null
     if (outcome == "interrupted") coordinator.lock()
     AndroidSigningFlowRegistry.remove(sessionId)
     fragment?.closeFromController()
@@ -831,6 +926,8 @@ internal class AndroidSigningFlowController(
     clear()
     openAuthorization?.let(coordinator::cancel)
     openAuthorization = null
+    timedOpenAuthorization?.let(coordinator::cancel)
+    timedOpenAuthorization = null
     coordinator.lock()
     AndroidSigningFlowRegistry.remove(sessionId)
     fragment?.closeFromController()
@@ -951,6 +1048,8 @@ internal class AndroidSigningFlowController(
     expiryWarningTimeout = null
     openAuthorization?.let(coordinator::cancel)
     openAuthorization = null
+    timedOpenAuthorization?.let(coordinator::cancel)
+    timedOpenAuthorization = null
     biometricPrompt?.cancelAuthentication()
     biometricPrompt = null
     approveButton?.isEnabled = false
@@ -1032,8 +1131,8 @@ internal class AndroidSigningFlowController(
     else -> Failure.FAILED
   }
 
-  private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
-    return AndroidWrenSigningUi.root(context, content)
+  private fun root(context: Context, content: LinearLayout.() -> Unit): View {
+    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2, content)
   }
 
   private fun label(context: Context, content: String, size: Int): TextView =

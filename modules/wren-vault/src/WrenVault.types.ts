@@ -251,7 +251,8 @@ export interface WrenVaultAdmission {
   readonly vaultId: string;
   readonly accountType: "seed" | "private-key";
   readonly address: string;
-  readonly derivationPath: string | null;
+  /** Present for seed children; omitted for a standalone private-key signer. */
+  readonly derivationPath?: string;
 }
 
 /** Complete public child inventory for one SQLite-managed native vault. */

@@ -192,6 +192,12 @@ class WrenVaultModule : Module() {
           mapOf("recoverableVaultIds" to candidates, "pendingBackupVaultIds" to pending)
         }
         is AndroidVaultReconciliationResult.Failed -> {
+          if (BuildConfig.WREN_QUALIFICATION_BUILD) {
+            android.util.Log.w(
+              "WrenVaultReconcile",
+              "reconciliation failed: ${reconciliation.reason}",
+            )
+          }
           clearAdmissionSnapshots(reconciliationEpoch)
           throw IllegalStateException("Native vault reconciliation failed")
         }

@@ -89,13 +89,14 @@ export class NativeAuthorityCoordinator {
     request = (async () => {
       if (transitionBarrier) await transitionBarrier;
       this.invalidate();
-      try {
-        await this.#enqueue(async () => this.native.lock());
-      } finally {
-        this.#notifyStatusChanged();
-      }
+      await this.#enqueue(async () => this.native.lock());
     })().finally(() => {
       if (this.#lifecycleLock === request) this.#lifecycleLock = undefined;
+      // Lifecycle consumers immediately reconcile when notified. Publish only
+      // after withdrawing the lock, or every subscriber observes a stale
+      // epoch and can remain in its loading state until another app-state
+      // transition happens.
+      this.#notifyStatusChanged();
     });
     this.#lifecycleLock = request;
     return request;

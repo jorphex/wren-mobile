@@ -73,6 +73,7 @@ internal class AndroidEarnWorkflowSigningFlowController(
   private val acknowledgments = mutableListOf<CheckBox>()
   private var fragment: AndroidEarnWorkflowSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
+  private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var expiry: Runnable? = null
@@ -101,7 +102,7 @@ internal class AndroidEarnWorkflowSigningFlowController(
     val minimumBalance = call.anchoredBalance.min(call.pendingBalance)
     fun nativeAmount(value: java.math.BigInteger) =
       "${AndroidNativeTransferReviewPolicy.formatUnits(value, 18, call.chain.currencySymbol)} · $value wei"
-    return AndroidWrenSigningUi.root(context) {
+    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(text(context, review.title, 28, true))
       fact(context, "${review.symbol} amount", review.amount, mono = true, strong = true)
       fact(context, "Position", review.variantName)
@@ -142,35 +143,81 @@ internal class AndroidEarnWorkflowSigningFlowController(
     approval?.isEnabled = false
     when (val open = coordinator.beginOpen(request.contractCall.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject("E_EARN_WORKFLOW_AUTHENTICATION", "Wren could not authenticate this Earn step.")
+      is AndroidVaultOpenStart.AuthenticateTimed -> { timedOperation = open.operation; authenticateTimed(open.operation) }
       is AndroidVaultOpenStart.Authorize -> { operation = open.operation; authenticate(open.operation) }
+      is AndroidVaultOpenStart.Ready -> finishAuthorized(open.operation)
+    }
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    val info = authenticationPrompt()
+    try {
+      biometric = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          biometric = null
+          if (settled.get()) return
+          if (!AndroidKeystoreAuthentication.acceptsPrompt(result) || !securityActive() ||
+            !admissionIsCurrent() || timedOperation !== ticket
+          ) { coordinator.cancel(ticket); timedOperation = null; return settle("interrupted") }
+          timedOperation = null
+          when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+            is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
+            is AndroidVaultOpenStart.Failed -> reject("E_EARN_WORKFLOW_AUTHENTICATION", "Wren could not authenticate this Earn step.")
+            is AndroidVaultOpenStart.Authorize,
+            is AndroidVaultOpenStart.AuthenticateTimed -> settle("interrupted")
+          }
+        }
+        override fun onAuthenticationError(code: Int, error: CharSequence) {
+          biometric = null; if (settled.get()) return; coordinator.cancel(ticket); timedOperation = null
+          handleAuthenticationError(code)
+        }
+      }).also { it.authenticate(info) }
+    } catch (_: RuntimeException) {
+      coordinator.cancel(ticket); timedOperation = null
+      reject("E_EARN_WORKFLOW_AUTHENTICATION", "Authentication did not complete. No signature was returned.")
     }
   }
 
   private fun authenticate(open: AndroidVaultOpenAuthorization) {
     val cipher = open.cipher
-    val info = BiometricPrompt.PromptInfo.Builder().setTitle("Wren").setDescription("Authenticate this one Earn step")
-      .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
+    val info = authenticationPrompt()
     try {
       biometric = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometric = null
           if (settled.get()) return
           if (result.cryptoObject?.cipher !== cipher || !securityActive() || !admissionIsCurrent()) { cancel(open); return settle("interrupted") }
-          when (val signed = coordinator.finishContractCallSign(open, request.contractCall, analysis) { securityActive() && admissionIsCurrent() }) {
-            AndroidVaultContractCallResult.Expired -> settle("expired")
-            is AndroidVaultContractCallResult.Failed -> reject("E_EARN_WORKFLOW_AUTHENTICATION", "Wren could not sign this Earn step.")
-            is AndroidVaultContractCallResult.Signed -> if (!securityActive() || !admissionIsCurrent()) { signed.rawTransaction.fill(0); settle("interrupted") } else signed(signed.rawTransaction)
-          }
-          operation = null
+          finishAuthorized(open)
         }
         override fun onAuthenticationError(code: Int, error: CharSequence) {
           biometric = null; if (settled.get()) return; cancel(open)
-          if (code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED) { updateApproval(); root?.announceForAccessibility("Authentication ended. Nothing changed. You can try again.") }
-          else reject("E_EARN_WORKFLOW_AUTHENTICATION", "Authentication did not complete. No signature was returned.")
+          handleAuthenticationError(code)
         }
       }).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
     } catch (_: RuntimeException) { cancel(open); reject("E_EARN_WORKFLOW_AUTHENTICATION", "Authentication did not complete. No signature was returned.") }
   }
+
+  private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
+    operation = open
+    if (!securityActive() || !admissionIsCurrent()) { cancel(open); return settle("interrupted") }
+    when (val signed = coordinator.finishContractCallSign(open, request.contractCall, analysis) { securityActive() && admissionIsCurrent() }) {
+      AndroidVaultContractCallResult.Expired -> settle("expired")
+      is AndroidVaultContractCallResult.Failed -> reject("E_EARN_WORKFLOW_AUTHENTICATION", "Wren could not sign this Earn step.")
+      is AndroidVaultContractCallResult.Signed -> if (!securityActive() || !admissionIsCurrent()) { signed.rawTransaction.fill(0); settle("interrupted") } else signed(signed.rawTransaction)
+    }
+    operation = null
+  }
+
+  private fun handleAuthenticationError(code: Int) {
+    if (code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED) {
+      updateApproval(); root?.announceForAccessibility("Authentication ended. Nothing changed. You can try again.")
+    } else reject("E_EARN_WORKFLOW_AUTHENTICATION", "Authentication did not complete. No signature was returned.")
+  }
+
+  private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder().setTitle("Wren")
+    .setDescription("Authenticate this one Earn step")
+    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+    .build()
 
   private fun signed(raw: ByteArray) {
     if (!settled.compareAndSet(false, true)) { raw.fill(0); return }
@@ -179,7 +226,7 @@ internal class AndroidEarnWorkflowSigningFlowController(
   }
   private fun settle(outcome: String, lockVaultOnInterrupt: Boolean = true) {
     if (!settled.compareAndSet(false, true)) return
-    operation?.let(::cancel); operation = null
+    operation?.let(::cancel); operation = null; timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null
     if (outcome == "interrupted" && lockVaultOnInterrupt) runCatching(coordinator::lock)
     if (outcome == "expired" && root != null) { root?.announceForAccessibility("This Earn review expired. It will close shortly."); delayedClose = Runnable { finish(outcome) }.also { handler.postDelayed(it, 2_000) }; return }
     finish(outcome)
@@ -212,8 +259,7 @@ internal class AndroidEarnWorkflowSigningFlowController(
     mono: Boolean = false,
     strong: Boolean = false,
   ) {
-    addView(AndroidWrenSigningUi.label(context, label, 13, heading = true))
-    addView(AndroidWrenSigningUi.value(context, value, mono, strong))
+    addView(AndroidWrenSigningUi.fact(context, label, value, mono, strong))
   }
   private fun acknowledgment(context: Context, index: Int, warning: String) =
     AndroidWrenSigningUi.acknowledgment(

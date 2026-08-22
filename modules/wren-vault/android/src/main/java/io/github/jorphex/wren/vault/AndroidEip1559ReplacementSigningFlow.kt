@@ -134,6 +134,7 @@ internal class AndroidEip1559ReplacementSigningFlowController(
   private val acknowledgments = mutableListOf<CheckBox>()
   private var fragment: AndroidEip1559ReplacementSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
+  private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var expiry: Runnable? = null
@@ -248,23 +249,63 @@ internal class AndroidEip1559ReplacementSigningFlowController(
     approve?.isEnabled = false
     when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(mapFailure(opened.reason))
+      is AndroidVaultOpenStart.AuthenticateTimed -> {
+        timedOperation = opened.operation
+        authenticateTimed(opened.operation)
+      }
       is AndroidVaultOpenStart.Authorize -> {
         operation = opened.operation
         authenticate(opened.operation)
       }
+      is AndroidVaultOpenStart.Ready -> finishAuthorized(opened.operation)
+    }
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    try {
+      biometric = BiometricPrompt(
+        activity,
+        ContextCompat.getMainExecutor(activity),
+        object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            biometric = null
+            if (settled.get()) return
+            if (!AndroidKeystoreAuthentication.acceptsPrompt(result) || !securityActive() ||
+              !isSignerAdmitted() || timedOperation !== ticket
+            ) {
+              runCatching { coordinator.cancel(ticket) }
+              timedOperation = null
+              return settle("interrupted")
+            }
+            timedOperation = null
+            when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+              is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
+              is AndroidVaultOpenStart.Failed -> reject(mapFailure(authorized.reason))
+              is AndroidVaultOpenStart.Authorize,
+              is AndroidVaultOpenStart.AuthenticateTimed -> settle("interrupted")
+            }
+          }
+
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            biometric = null
+            if (settled.get()) return
+            runCatching { coordinator.cancel(ticket) }
+            timedOperation = null
+            handleAuthenticationError(errorCode)
+          }
+        },
+      ).also { it.authenticate(authenticationPrompt()) }
+    } catch (_: RuntimeException) {
+      biometric = null
+      runCatching { coordinator.cancel(ticket) }
+      timedOperation = null
+      reject(Failure.FAILED)
     }
   }
 
   private fun authenticate(open: AndroidVaultOpenAuthorization) {
     val cipher = open.cipher
-    val info = BiometricPrompt.PromptInfo.Builder()
-      .setTitle("Wren")
-      .setDescription("Authenticate to sign this ${if (initialFacts.kind == AndroidEip1559ReplacementKind.CANCEL) "cancellation" else "speed-up"} attempt")
-      .setAllowedAuthenticators(
-        BiometricManager.Authenticators.BIOMETRIC_STRONG or
-          BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-      )
-      .build()
+    val info = authenticationPrompt()
     try {
       biometric = BiometricPrompt(
         activity,
@@ -278,11 +319,38 @@ internal class AndroidEip1559ReplacementSigningFlowController(
               operation = null
               return settle("interrupted")
             }
-            when (
-              val signed = coordinator.finishEip1559ReplacementSign(
-                open, request, initialFacts, reviewController, isSignerAdmitted,
-              )
-            ) {
+            finishAuthorized(open)
+          }
+
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            biometric = null
+            if (settled.get()) return
+            runCatching { coordinator.cancel(open) }
+            operation = null
+            handleAuthenticationError(errorCode)
+          }
+        },
+      ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
+    } catch (_: RuntimeException) {
+      biometric = null
+      runCatching { coordinator.cancel(open) }
+      operation = null
+      reject(Failure.FAILED)
+    }
+  }
+
+  private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
+    operation = open
+    if (!securityActive() || !isSignerAdmitted()) {
+      runCatching { coordinator.cancel(open) }
+      operation = null
+      return settle("interrupted")
+    }
+    when (
+      val signed = coordinator.finishEip1559ReplacementSign(
+        open, request, initialFacts, reviewController, isSignerAdmitted,
+      )
+    ) {
               AndroidVaultEip1559ReplacementResult.Expired -> {
                 operation = null
                 settle("expired")
@@ -300,32 +368,24 @@ internal class AndroidEip1559ReplacementSigningFlowController(
                   signed(signed.rawTransaction)
                 }
               }
-            }
-          }
-
-          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-            biometric = null
-            if (settled.get()) return
-            if (isUserAuthenticationCancellation(errorCode)) {
-              runCatching { coordinator.cancel(open) }
-              operation = null
-              updateApproval()
-              announce(approve ?: return, "Authentication cancelled. This replacement review is unchanged.")
-            } else {
-              runCatching { coordinator.cancel(open) }
-              operation = null
-              reject(Failure.FAILED)
-            }
-          }
-        },
-      ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
-    } catch (_: RuntimeException) {
-      biometric = null
-      runCatching { coordinator.cancel(open) }
-      operation = null
-      reject(Failure.FAILED)
     }
   }
+
+  private fun handleAuthenticationError(errorCode: Int) {
+    if (isUserAuthenticationCancellation(errorCode)) {
+      updateApproval()
+      announce(approve ?: return, "Authentication cancelled. This replacement review is unchanged.")
+    } else reject(Failure.FAILED)
+  }
+
+  private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder()
+    .setTitle("Wren")
+    .setDescription("Authenticate to sign this ${if (initialFacts.kind == AndroidEip1559ReplacementKind.CANCEL) "cancellation" else "speed-up"} attempt")
+    .setAllowedAuthenticators(
+      BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+    )
+    .build()
 
   private fun revealDetails(context: Context) {
     val container = details ?: return
@@ -360,6 +420,8 @@ internal class AndroidEip1559ReplacementSigningFlowController(
     if (!settled.compareAndSet(false, true)) return
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }
+    timedOperation = null
     runCatching { biometric?.cancelAuthentication() }
     biometric = null
     if (lockCoordinator) runCatching(coordinator::lock)
@@ -373,6 +435,8 @@ internal class AndroidEip1559ReplacementSigningFlowController(
     if (!settled.compareAndSet(false, true)) return
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }
+    timedOperation = null
     runCatching(coordinator::lock)
     clear()
     closeAndRelease()
@@ -430,11 +494,11 @@ internal class AndroidEip1559ReplacementSigningFlowController(
     context: Context, heading: String, content: String, mono: Boolean = false, strong: Boolean = false,
     receiver: LinearLayout,
   ) {
-    receiver.addView(label(context, heading, 16, heading = true))
-    receiver.addView(value(context, content, mono, strong))
+    receiver.addView(AndroidWrenSigningUi.fact(context, heading, content, mono, strong))
   }
 
-  private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView = AndroidWrenSigningUi.root(context, content)
+  private fun root(context: Context, content: LinearLayout.() -> Unit): View =
+    AndroidWrenSigningUi.rootWithPinnedActions(context, 2, content)
   private fun vertical(context: Context) = AndroidWrenSigningUi.vertical(context)
   private fun label(context: Context, content: String, size: Int, heading: Boolean): TextView = AndroidWrenSigningUi.label(context, content, size, heading)
   private fun value(context: Context, content: String, mono: Boolean = false, strong: Boolean = false): TextView = AndroidWrenSigningUi.value(context, content, mono, strong)

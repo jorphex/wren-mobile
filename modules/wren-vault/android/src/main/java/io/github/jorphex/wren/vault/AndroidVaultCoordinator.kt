@@ -1,6 +1,7 @@
 package io.github.jorphex.wren.vault
 
 import android.content.Context
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
@@ -24,11 +25,19 @@ internal sealed interface AndroidVaultCoordinatorFailure {
 internal sealed interface AndroidVaultCreateStart {
   data class Authorize(val operation: AndroidVaultCreateAuthorization) : AndroidVaultCreateStart
 
+  data class AuthenticateTimed(val operation: AndroidVaultTimedCreateAuthorization) :
+    AndroidVaultCreateStart
+
   data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultCreateStart
 }
 
 internal sealed interface AndroidVaultOpenStart {
   data class Authorize(val operation: AndroidVaultOpenAuthorization) : AndroidVaultOpenStart
+
+  data class AuthenticateTimed(val operation: AndroidVaultTimedOpenAuthorization) :
+    AndroidVaultOpenStart
+
+  data class Ready(val operation: AndroidVaultOpenAuthorization) : AndroidVaultOpenStart
 
   data class Failed(val reason: AndroidVaultCoordinatorFailure) : AndroidVaultOpenStart
 }
@@ -191,9 +200,24 @@ internal class AndroidVaultCreateAuthorization internal constructor(
   internal val cancelled = AtomicBoolean(false)
 }
 
+internal class AndroidVaultTimedCreateAuthorization internal constructor(
+  internal val vaultId: String,
+  internal val expiresAtElapsedRealtime: Long,
+) {
+  internal val cancelled = AtomicBoolean(false)
+}
+
 internal class AndroidVaultOpenAuthorization internal constructor(
   val cipher: Cipher,
   internal val prepared: AndroidPreparedDecryption,
+) {
+  internal val cancelled = AtomicBoolean(false)
+}
+
+internal class AndroidVaultTimedOpenAuthorization internal constructor(
+  internal val vaultId: String,
+  internal val envelope: ByteBuffer,
+  internal val expiresAtElapsedRealtime: Long,
 ) {
   internal val cancelled = AtomicBoolean(false)
 }
@@ -220,31 +244,65 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         is VaultKeyCreation.Failed -> AndroidVaultCreateStart.Failed(
           AndroidVaultCoordinatorFailure.Crypto(creation.reason),
         )
-        is VaultKeyCreation.Created -> {
-          when (val preparation = AndroidVaultCryptography.prepareEncryption(creation.vaultId)) {
-            is VaultEncryptionPreparation.Failed -> {
-              val cleanup = AndroidVaultCryptography.deleteKey(creation.vaultId)
-              val failure = if (cleanup is VaultKeyDeletion.Failed) {
-                maintenance.blockAdmission()
-                AndroidVaultCoordinatorFailure.CleanupFailed
-              } else {
-                AndroidVaultCoordinatorFailure.Crypto(preparation.reason)
-              }
-              AndroidVaultCreateStart.Failed(failure)
-            }
-            is VaultEncryptionPreparation.Ready -> {
-              val operation = AndroidVaultCreateAuthorization(
-                preparation.operation.cipher,
-                creation.vaultId,
-                preparation.operation,
-              )
-              state = State.Creating(operation)
-              AndroidVaultCreateStart.Authorize(operation)
-            }
-          }
-        }
+        is VaultKeyCreation.Created -> AndroidVaultTimedCreateAuthorization(
+          creation.vaultId,
+          SystemClock.elapsedRealtime() + AUTHENTICATION_PROMPT_TIMEOUT_MILLIS,
+        ).also { operation ->
+          state = State.CreatingAwaitingAuthentication(operation)
+        }.let(AndroidVaultCreateStart::AuthenticateTimed)
       }
     }
+
+  fun authorizeTimedCreate(
+    operation: AndroidVaultTimedCreateAuthorization,
+  ): AndroidVaultCreateStart = synchronized(monitor) {
+    val current = state
+    if (
+      current !is State.CreatingAwaitingAuthentication ||
+      current.operation !== operation ||
+      operation.cancelled.get()
+    ) {
+      return@synchronized AndroidVaultCreateStart.Failed(
+        AndroidVaultCoordinatorFailure.InvalidOperation,
+      )
+    }
+    if (SystemClock.elapsedRealtime() >= operation.expiresAtElapsedRealtime) {
+      operation.cancelled.set(true)
+      state = State.Idle
+      val cleanup = AndroidVaultCryptography.deleteKey(operation.vaultId)
+      return@synchronized AndroidVaultCreateStart.Failed(
+        if (cleanup is VaultKeyDeletion.Failed) {
+          maintenance.blockAdmission()
+          AndroidVaultCoordinatorFailure.CleanupFailed
+        } else {
+          AndroidVaultCoordinatorFailure.InvalidOperation
+        },
+      )
+    }
+    when (val preparation = AndroidVaultCryptography.prepareEncryption(operation.vaultId)) {
+      is VaultEncryptionPreparation.Failed -> {
+        state = State.Idle
+        val cleanup = AndroidVaultCryptography.deleteKey(operation.vaultId)
+        AndroidVaultCreateStart.Failed(
+          if (cleanup is VaultKeyDeletion.Failed) {
+            maintenance.blockAdmission()
+            AndroidVaultCoordinatorFailure.CleanupFailed
+          } else {
+            AndroidVaultCoordinatorFailure.Crypto(preparation.reason)
+          },
+        )
+      }
+      is VaultEncryptionPreparation.Ready -> {
+        val authorized = AndroidVaultCreateAuthorization(
+          preparation.operation.cipher,
+          operation.vaultId,
+          preparation.operation,
+        )
+        state = State.Creating(authorized)
+        AndroidVaultCreateStart.Authorize(authorized)
+      }
+    }
+  }
 
   fun finishCreate(
     operation: AndroidVaultCreateAuthorization,
@@ -414,8 +472,23 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         VaultEnvelopeRead.Missing -> AndroidVaultOpenStart.Failed(
           AndroidVaultCoordinatorFailure.Crypto(VaultCryptoFailure.KEY_UNAVAILABLE),
         )
-        is VaultEnvelopeRead.Found -> {
-          when (val preparation = AndroidVaultCryptography.prepareDecryption(read.envelope)) {
+        is VaultEnvelopeRead.Found -> when (
+          val authentication = AndroidVaultCryptography.authenticationMode(vaultId)
+        ) {
+          is VaultKeyAuthenticationLookup.Failed -> AndroidVaultOpenStart.Failed(
+            AndroidVaultCoordinatorFailure.Crypto(authentication.reason),
+          )
+          is VaultKeyAuthenticationLookup.Found -> if (
+            authentication.mode == VaultKeyAuthenticationMode.TIMED_PROMPT
+          ) {
+            AndroidVaultTimedOpenAuthorization(
+              vaultId,
+              read.envelope,
+              SystemClock.elapsedRealtime() + AUTHENTICATION_PROMPT_TIMEOUT_MILLIS,
+            ).also { operation ->
+              state = State.OpeningAwaitingAuthentication(operation)
+            }.let(AndroidVaultOpenStart::AuthenticateTimed)
+          } else when (val preparation = AndroidVaultCryptography.prepareDecryption(read.envelope)) {
             is VaultDecryptionPreparation.Failed -> AndroidVaultOpenStart.Failed(
               AndroidVaultCoordinatorFailure.Crypto(preparation.reason),
             )
@@ -431,6 +504,42 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         }
       }
     }
+
+  fun authorizeTimedOpen(
+    operation: AndroidVaultTimedOpenAuthorization,
+  ): AndroidVaultOpenStart = synchronized(monitor) {
+    val current = state
+    if (
+      current !is State.OpeningAwaitingAuthentication ||
+      current.operation !== operation ||
+      operation.cancelled.get()
+    ) {
+      return@synchronized AndroidVaultOpenStart.Failed(
+        AndroidVaultCoordinatorFailure.InvalidOperation,
+      )
+    }
+    if (SystemClock.elapsedRealtime() >= operation.expiresAtElapsedRealtime) {
+      operation.cancelled.set(true)
+      state = State.Idle
+      return@synchronized AndroidVaultOpenStart.Failed(
+        AndroidVaultCoordinatorFailure.InvalidOperation,
+      )
+    }
+    when (val preparation = AndroidVaultCryptography.prepareDecryption(operation.envelope)) {
+      is VaultDecryptionPreparation.Failed -> {
+        state = State.Idle
+        AndroidVaultOpenStart.Failed(AndroidVaultCoordinatorFailure.Crypto(preparation.reason))
+      }
+      is VaultDecryptionPreparation.Ready -> {
+        val authorized = AndroidVaultOpenAuthorization(
+          preparation.operation.cipher,
+          preparation.operation,
+        )
+        state = State.Opening(authorized)
+        AndroidVaultOpenStart.Ready(authorized)
+      }
+    }
+  }
 
   fun finishDeriveEvmAddress(
     operation: AndroidVaultOpenAuthorization,
@@ -1790,6 +1899,31 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     }
   }
 
+  fun cancel(operation: AndroidVaultTimedCreateAuthorization): AndroidVaultCommitResult {
+    operation.cancelled.set(true)
+    val owned = synchronized(monitor) {
+      val current = state
+      if (
+        current is State.CreatingAwaitingAuthentication &&
+        current.operation === operation
+      ) {
+        state = State.Idle
+        true
+      } else {
+        false
+      }
+    }
+    if (!owned) {
+      return AndroidVaultCommitResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+    }
+    return if (AndroidVaultCryptography.deleteKey(operation.vaultId) is VaultKeyDeletion.Failed) {
+      maintenance.blockAdmission()
+      AndroidVaultCommitResult.Failed(AndroidVaultCoordinatorFailure.CleanupFailed)
+    } else {
+      AndroidVaultCommitResult.Failed(AndroidVaultCoordinatorFailure.Cancelled)
+    }
+  }
+
   fun cancel(operation: AndroidVaultOpenAuthorization): AndroidVaultOpenResult<Nothing> {
     operation.cancelled.set(true)
     val owned = synchronized(monitor) {
@@ -1811,13 +1945,38 @@ internal class AndroidVaultCoordinator(private val context: Context) {
     }
   }
 
+  fun cancel(operation: AndroidVaultTimedOpenAuthorization): AndroidVaultOpenResult<Nothing> {
+    operation.cancelled.set(true)
+    val owned = synchronized(monitor) {
+      val current = state
+      if (
+        current is State.OpeningAwaitingAuthentication &&
+        current.operation === operation
+      ) {
+        state = State.Idle
+        true
+      } else {
+        false
+      }
+    }
+    return AndroidVaultOpenResult.Failed(
+      if (owned) AndroidVaultCoordinatorFailure.Cancelled
+      else AndroidVaultCoordinatorFailure.InvalidOperation,
+    )
+  }
+
   fun lock() {
     val createToClean = synchronized(monitor) {
       when (val current = state) {
+        is State.CreatingAwaitingAuthentication -> {
+          current.operation.cancelled.set(true)
+          state = State.Idle
+          current.operation.vaultId
+        }
         is State.Creating -> {
           current.operation.cancelled.set(true)
           state = State.Idle
-          current.operation
+          current.operation.vaultId
         }
         is State.Committing -> {
           current.operation.cancelled.set(true)
@@ -1840,6 +1999,11 @@ internal class AndroidVaultCoordinator(private val context: Context) {
           state = State.Idle
           null
         }
+        is State.OpeningAwaitingAuthentication -> {
+          current.operation.cancelled.set(true)
+          state = State.Idle
+          null
+        }
         is State.Executing -> {
           current.operation.cancelled.set(true)
           null
@@ -1847,8 +2011,8 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         State.Idle -> null
       }
     }
-    createToClean?.let {
-      if (AndroidVaultCryptography.deleteKey(it.vaultId) is VaultKeyDeletion.Failed) {
+    createToClean?.let { vaultId ->
+      if (AndroidVaultCryptography.deleteKey(vaultId) is VaultKeyDeletion.Failed) {
         maintenance.blockAdmission()
       }
     }
@@ -1987,11 +2151,19 @@ internal class AndroidVaultCoordinator(private val context: Context) {
   private sealed interface State {
     data object Idle : State
 
+    data class CreatingAwaitingAuthentication(
+      val operation: AndroidVaultTimedCreateAuthorization,
+    ) : State
+
     data class Creating(val operation: AndroidVaultCreateAuthorization) : State
 
     data class Committing(val operation: AndroidVaultCreateAuthorization) : State
 
     data class Persisting(val operation: AndroidVaultCreateAuthorization) : State
+
+    data class OpeningAwaitingAuthentication(
+      val operation: AndroidVaultTimedOpenAuthorization,
+    ) : State
 
     data class Opening(val operation: AndroidVaultOpenAuthorization) : State
 
@@ -2003,6 +2175,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
   }
 
   private companion object {
+    const val AUTHENTICATION_PROMPT_TIMEOUT_MILLIS = 60_000L
     const val CANONICAL_EVM_PATH = "m/44'/60'/0'/0/0"
     const val EVM_ADDRESS_LENGTH = 20
     const val EVM_DIGEST_LENGTH = 32

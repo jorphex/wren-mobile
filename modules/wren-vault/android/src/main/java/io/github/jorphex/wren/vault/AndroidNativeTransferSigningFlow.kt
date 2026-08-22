@@ -124,6 +124,7 @@ internal class AndroidNativeTransferSigningFlowController(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var fragment: AndroidNativeTransferSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
+  private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var expiry: Runnable? = null
@@ -201,7 +202,6 @@ internal class AndroidNativeTransferSigningFlowController(
         addView(value(context, "No additional warning acknowledgement is required for this review."))
       } else {
         review.warnings.forEach { warning ->
-          addView(value(context, warning))
           addView(acknowledgment(context, warning))
         }
       }
@@ -234,23 +234,57 @@ internal class AndroidNativeTransferSigningFlowController(
     approve?.isEnabled = false
     when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(mapFailure(opened.reason))
+      is AndroidVaultOpenStart.AuthenticateTimed -> {
+        timedOperation = opened.operation
+        authenticateTimed(opened.operation)
+      }
       is AndroidVaultOpenStart.Authorize -> {
         operation = opened.operation
         authenticate(opened.operation)
       }
+      is AndroidVaultOpenStart.Ready -> finishAuthorized(opened.operation)
     }
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    val info = authenticationPrompt()
+    biometric = BiometricPrompt(
+      activity,
+      ContextCompat.getMainExecutor(activity),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          biometric = null
+          if (settled.get()) return
+          if (!AndroidKeystoreAuthentication.acceptsPrompt(result) ||
+            !securityActive() || !isSignerAdmitted() || timedOperation !== ticket
+          ) {
+            coordinator.cancel(ticket)
+            timedOperation = null
+            return settle("interrupted")
+          }
+          timedOperation = null
+          when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+            is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
+            is AndroidVaultOpenStart.Failed -> reject(mapFailure(authorized.reason))
+            is AndroidVaultOpenStart.Authorize,
+            is AndroidVaultOpenStart.AuthenticateTimed -> settle("interrupted")
+          }
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          biometric = null
+          if (settled.get()) return
+          coordinator.cancel(ticket)
+          timedOperation = null
+          settle("interrupted")
+        }
+      },
+    ).also { it.authenticate(info) }
   }
 
   private fun authenticate(open: AndroidVaultOpenAuthorization) {
     val cipher = open.cipher
-    val info = BiometricPrompt.PromptInfo.Builder()
-      .setTitle("Wren")
-      .setDescription("Authenticate to sign this transfer")
-      .setAllowedAuthenticators(
-        BiometricManager.Authenticators.BIOMETRIC_STRONG or
-          BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-      )
-      .build()
+    val info = authenticationPrompt()
     biometric = BiometricPrompt(
       activity,
       ContextCompat.getMainExecutor(activity),
@@ -263,14 +297,32 @@ internal class AndroidNativeTransferSigningFlowController(
             operation = null
             return settle("interrupted")
           }
-          when (
-            val signed = coordinator.finishNativeTransferSign(
-              open,
-              request,
-              initialAnalysis,
-              isSignerAdmitted,
-            )
-          ) {
+          finishAuthorized(open)
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          biometric = null
+          if (!settled.get()) settle("interrupted")
+        }
+      },
+    ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
+  }
+
+  private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
+    operation = open
+    if (!securityActive() || !isSignerAdmitted()) {
+      coordinator.cancel(open)
+      operation = null
+      return settle("interrupted")
+    }
+    when (
+      val signed = coordinator.finishNativeTransferSign(
+        open,
+        request,
+        initialAnalysis,
+        isSignerAdmitted,
+      )
+    ) {
             AndroidVaultNativeTransferResult.Expired -> {
               operation = null
               settle("expired")
@@ -288,16 +340,17 @@ internal class AndroidNativeTransferSigningFlowController(
                 signed(signed.rawTransaction)
               }
             }
-          }
-        }
-
-        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-          biometric = null
-          if (!settled.get()) settle("interrupted")
-        }
-      },
-    ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
+    }
   }
+
+  private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder()
+    .setTitle("Wren")
+    .setDescription("Authenticate to sign this transfer")
+    .setAllowedAuthenticators(
+      BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+    )
+    .build()
 
   private fun revealDetails(context: Context) {
     val container = detailsContainer ?: return
@@ -346,6 +399,8 @@ internal class AndroidNativeTransferSigningFlowController(
     clear()
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }
+    timedOperation = null
     if (outcome == "interrupted" && lockCoordinator) runCatching(coordinator::lock)
     closeAndRelease()
     promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId))
@@ -356,6 +411,8 @@ internal class AndroidNativeTransferSigningFlowController(
     clear()
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }
+    timedOperation = null
     runCatching(coordinator::lock)
     closeAndRelease()
     promise.reject(failure.code, failure.message, null)
@@ -422,12 +479,11 @@ internal class AndroidNativeTransferSigningFlowController(
     strong: Boolean = false,
     receiver: LinearLayout,
   ) {
-    receiver.addView(label(context, heading, 16, heading = true))
-    receiver.addView(value(context, content, mono, strong))
+    receiver.addView(AndroidWrenSigningUi.fact(context, heading, content, mono, strong))
   }
 
-  private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
-    return AndroidWrenSigningUi.root(context, content)
+  private fun root(context: Context, content: LinearLayout.() -> Unit): View {
+    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2, content)
   }
 
   private fun vertical(context: Context) = AndroidWrenSigningUi.vertical(context)

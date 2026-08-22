@@ -85,6 +85,7 @@ internal class AndroidSeedChildDerivationController(
 ) {
   private val settled = AtomicBoolean(false)
   private var authorization: AndroidVaultOpenAuthorization? = null
+  private var timedAuthorization: AndroidVaultTimedOpenAuthorization? = null
   private var biometricPrompt: BiometricPrompt? = null
 
   fun present() {
@@ -98,6 +99,14 @@ internal class AndroidSeedChildDerivationController(
         authorization = started.operation
         authenticate(started.operation)
       }
+      is AndroidVaultOpenStart.AuthenticateTimed -> {
+        timedAuthorization = started.operation
+        authenticateTimed(started.operation)
+      }
+      is AndroidVaultOpenStart.Ready -> {
+        coordinator.cancel(started.operation)
+        reject(AndroidVaultCoordinatorFailure.InvalidOperation)
+      }
     }
   }
 
@@ -106,6 +115,8 @@ internal class AndroidSeedChildDerivationController(
     biometricPrompt = null
     authorization?.let(coordinator::cancel)
     authorization = null
+    timedAuthorization?.let(coordinator::cancel)
+    timedAuthorization = null
     cancelled()
   }
 
@@ -126,51 +137,13 @@ internal class AndroidSeedChildDerivationController(
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometricPrompt = null
           if (settled.get()) return
-          if (result.cryptoObject?.cipher !== cipher) {
+          if (!AndroidKeystoreAuthentication.acceptsCrypto(cipher, result)) {
             authorization?.let(coordinator::cancel)
             authorization = null
             reject(AndroidVaultCoordinatorFailure.InvalidOperation)
             return
           }
-          // A re-publication, deletion transition, or child admission during auth must begin a
-          // fresh request. Cancel before decryption so no plaintext is opened for stale authority.
-          if (!admissionAfterAuthentication()) {
-            authorization?.let(coordinator::cancel)
-            authorization = null
-            interrupted()
-            return
-          }
-          val path = directPublic(request.derivationPath)
-          val derived = try {
-            coordinator.finishDeriveEvmAddress(operation, path)
-          } finally {
-            wipePublicBuffer(path)
-          }
-          authorization = null
-          when (derived) {
-            is AndroidVaultOpenResult.Failed -> {
-              if (!admissionAfterAuthentication()) interrupted() else reject(derived.reason)
-            }
-            is AndroidVaultOpenResult.Opened -> {
-              try {
-                if (!admissionAfterAuthentication()) {
-                  cancelled()
-                } else {
-                  resolve(
-                    mapOf(
-                      "outcome" to "derived",
-                      "vaultId" to request.vaultId,
-                      "index" to request.index,
-                      "derivationPath" to request.derivationPath,
-                      "address" to AndroidSeedChildDerivationPublicAddress.checksummed(derived.value),
-                    ),
-                  )
-                }
-              } finally {
-                wipePublicBuffer(derived.value)
-              }
-            }
-          }
+          finishAuthenticated(operation)
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -182,6 +155,107 @@ internal class AndroidSeedChildDerivationController(
         }
       },
     ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    val info = BiometricPrompt.PromptInfo.Builder()
+      .setTitle("Wren")
+      .setDescription("Authorize account derivation")
+      .setAllowedAuthenticators(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+          BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+      )
+      .build()
+    biometricPrompt = BiometricPrompt(
+      activity,
+      ContextCompat.getMainExecutor(activity),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          biometricPrompt = null
+          if (settled.get() || timedAuthorization !== ticket) return
+          if (!AndroidKeystoreAuthentication.acceptsPrompt(result) || !admissionAfterAuthentication()) {
+            coordinator.cancel(ticket)
+            timedAuthorization = null
+            if (!admissionAfterAuthentication()) interrupted()
+            else reject(AndroidVaultCoordinatorFailure.InvalidOperation)
+            return
+          }
+          when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+            is AndroidVaultOpenStart.Ready -> {
+              timedAuthorization = null
+              authorization = authorized.operation
+              finishAuthenticated(authorized.operation)
+            }
+            is AndroidVaultOpenStart.Failed -> {
+              coordinator.cancel(ticket)
+              timedAuthorization = null
+              reject(authorized.reason)
+            }
+            is AndroidVaultOpenStart.Authorize -> {
+              coordinator.cancel(authorized.operation)
+              timedAuthorization = null
+              reject(AndroidVaultCoordinatorFailure.InvalidOperation)
+            }
+            is AndroidVaultOpenStart.AuthenticateTimed -> {
+              coordinator.cancel(authorized.operation)
+              timedAuthorization = null
+              reject(AndroidVaultCoordinatorFailure.InvalidOperation)
+            }
+          }
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          biometricPrompt = null
+          if (settled.get() || timedAuthorization !== ticket) return
+          coordinator.cancel(ticket)
+          timedAuthorization = null
+          if (isUserCancellation(errorCode)) cancelled()
+          else reject(AndroidVaultCoordinatorFailure.Cancelled)
+        }
+      },
+    ).also { it.authenticate(info) }
+  }
+
+  private fun finishAuthenticated(operation: AndroidVaultOpenAuthorization) {
+    // A re-publication, deletion transition, or child admission during auth must begin a fresh
+    // request. Cancel before decryption so no plaintext is opened for stale authority.
+    if (!admissionAfterAuthentication()) {
+      coordinator.cancel(operation)
+      authorization = null
+      interrupted()
+      return
+    }
+    val path = directPublic(request.derivationPath)
+    val derived = try {
+      coordinator.finishDeriveEvmAddress(operation, path)
+    } finally {
+      wipePublicBuffer(path)
+    }
+    authorization = null
+    when (derived) {
+      is AndroidVaultOpenResult.Failed -> {
+        if (!admissionAfterAuthentication()) interrupted() else reject(derived.reason)
+      }
+      is AndroidVaultOpenResult.Opened -> {
+        try {
+          if (!admissionAfterAuthentication()) {
+            cancelled()
+          } else {
+            resolve(
+              mapOf(
+                "outcome" to "derived",
+                "vaultId" to request.vaultId,
+                "index" to request.index,
+                "derivationPath" to request.derivationPath,
+                "address" to AndroidSeedChildDerivationPublicAddress.checksummed(derived.value),
+              ),
+            )
+          }
+        } finally {
+          wipePublicBuffer(derived.value)
+        }
+      }
+    }
   }
 
   private fun resolve(value: Map<String, Any?>) {

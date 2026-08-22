@@ -60,8 +60,7 @@ struct IOSAdmittedVaultRecord: Hashable, Sendable {
   let derivationPath: String?
 
   init?(record: [String: Any]) {
-    guard Set(record.keys) == Set(["vaultId", "accountType", "address", "derivationPath"]),
-      let vaultId = record["vaultId"] as? String,
+    guard let vaultId = record["vaultId"] as? String,
       IOSVaultCryptography.isValidVaultId(vaultId),
       let accountType = record["accountType"] as? String,
       accountType == "seed" || accountType == "private-key",
@@ -71,12 +70,14 @@ struct IOSAdmittedVaultRecord: Hashable, Sendable {
 
     let derivationPath: String?
     if accountType == "seed" {
-      guard let path = record["derivationPath"] as? String,
+      guard Set(record.keys) == Set(["vaultId", "accountType", "address", "derivationPath"]),
+        let path = record["derivationPath"] as? String,
         Self.isCanonicalDerivationPath(path)
       else { return nil }
       derivationPath = path
     } else {
-      guard record["derivationPath"] is NSNull else { return nil }
+      guard Set(record.keys) == Set(["vaultId", "accountType", "address"])
+      else { return nil }
       derivationPath = nil
     }
     self.vaultId = vaultId

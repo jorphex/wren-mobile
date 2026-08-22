@@ -392,6 +392,44 @@ export function normalizeVaultReconciliationSnapshot(
 }
 
 /**
+ * Encodes the validated public inventory for the native-module bridge.
+ *
+ * Expo's Android map converter cannot carry a nested JavaScript `null` as an
+ * `Any` value. Private-key signers therefore omit `derivationPath`; native
+ * parsers require that exact absence, while seed signers still require a path.
+ */
+export function encodeVaultReconciliationSnapshotForNative(
+  candidate: VaultReconciliationSnapshot,
+) {
+  const snapshot = normalizeVaultReconciliationSnapshot(candidate);
+  const signer = (admission: VaultAdmission) => {
+    const encoded = {
+      vaultId: admission.vaultId,
+      accountType: admission.accountType,
+      address: admission.address,
+    };
+    return admission.derivationPath === null
+      ? Object.freeze(encoded)
+      : Object.freeze({
+          ...encoded,
+          derivationPath: admission.derivationPath,
+        });
+  };
+  return Object.freeze({
+    ...snapshot,
+    managedVaults: snapshot.managedVaults.map((vault) =>
+      Object.freeze({
+        ...vault,
+        admittedSigners: vault.admittedSigners.map(signer),
+      }),
+    ),
+    operationalSigners: snapshot.operationalSigners.map(signer),
+    selectedSigner:
+      snapshot.selectedSigner === null ? null : signer(snapshot.selectedSigner),
+  });
+}
+
+/**
  * Builds the narrow current milestone snapshot. A later SQLite maintenance
  * inventory can provide `deletingVaultIds` without granting callers a way to
  * declare signerless active vaults.

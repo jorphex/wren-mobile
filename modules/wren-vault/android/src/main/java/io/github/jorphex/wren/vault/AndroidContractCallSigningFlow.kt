@@ -117,6 +117,7 @@ internal class AndroidContractCallSigningFlowController(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var fragment: AndroidContractCallSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
+  private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var expiry: Runnable? = null
@@ -189,7 +190,6 @@ internal class AndroidContractCallSigningFlowController(
       )
       addView(label(context, "Warnings", 18, heading = true))
       review.warnings.forEach { warning ->
-        addView(value(context, warning))
         addView(acknowledgment(context, warning))
       }
       // Calldata is consequential authority and is never collapsed or truncated.
@@ -223,6 +223,14 @@ internal class AndroidContractCallSigningFlowController(
         operation = opened.operation
         authenticate(opened.operation)
       }
+      is AndroidVaultOpenStart.AuthenticateTimed -> {
+        timedOperation = opened.operation
+        authenticateTimed(opened.operation)
+      }
+      is AndroidVaultOpenStart.Ready -> {
+        coordinator.cancel(opened.operation)
+        reject(Failure.AUTHENTICATION)
+      }
     }
   }
 
@@ -241,33 +249,12 @@ internal class AndroidContractCallSigningFlowController(
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometric = null
           if (settled.get()) return
-          if (result.cryptoObject?.cipher !== cipher) {
+          if (!AndroidKeystoreAuthentication.acceptsCrypto(cipher, result)) {
             runCatching { coordinator.cancel(open) }
             operation = null
             return reject(Failure.AUTHENTICATION)
           }
-          if (!securityActive() || !isSignerAdmitted()) {
-            runCatching { coordinator.cancel(open) }
-            operation = null
-            return settle("interrupted")
-          }
-          val signed = try {
-            coordinator.finishContractCallSign(open, request, initialAnalysis, isSignerAdmitted)
-          } catch (_: RuntimeException) {
-            operation = null
-            return reject(Failure.FAILED)
-          }
-          when (signed) {
-            AndroidVaultContractCallResult.Expired -> { operation = null; settle("expired") }
-            is AndroidVaultContractCallResult.Failed -> { operation = null; reject(mapFailure(signed.reason)) }
-            is AndroidVaultContractCallResult.Signed -> {
-              operation = null
-              if (!securityActive() || !isSignerAdmitted()) {
-                signed.rawTransaction.fill(0)
-                settle("interrupted")
-              } else signed(signed.rawTransaction)
-            }
-          }
+          finishAuthenticated(open)
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -294,6 +281,111 @@ internal class AndroidContractCallSigningFlowController(
       runCatching { coordinator.cancel(open) }
       operation = null
       reject(Failure.FAILED)
+    }
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    val info = BiometricPrompt.PromptInfo.Builder()
+      .setTitle("Wren")
+      .setDescription("Authenticate to sign this contract call")
+      .setAllowedAuthenticators(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+      ).build()
+    try {
+      biometric = BiometricPrompt(
+        activity, ContextCompat.getMainExecutor(activity),
+        object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            biometric = null
+            if (settled.get() || timedOperation !== ticket) return
+            if (!AndroidKeystoreAuthentication.acceptsPrompt(result)) {
+              runCatching { coordinator.cancel(ticket) }
+              timedOperation = null
+              return reject(Failure.AUTHENTICATION)
+            }
+            if (expired()) {
+              runCatching { coordinator.cancel(ticket) }
+              timedOperation = null
+              return settle("expired")
+            }
+            if (!securityActive() || !isSignerAdmitted()) {
+              runCatching { coordinator.cancel(ticket) }
+              timedOperation = null
+              return settle("interrupted")
+            }
+            when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+              is AndroidVaultOpenStart.Ready -> {
+                timedOperation = null
+                operation = authorized.operation
+                finishAuthenticated(authorized.operation)
+              }
+              is AndroidVaultOpenStart.Failed -> {
+                runCatching { coordinator.cancel(ticket) }
+                timedOperation = null
+                reject(mapFailure(authorized.reason))
+              }
+              is AndroidVaultOpenStart.Authorize -> {
+                runCatching { coordinator.cancel(authorized.operation) }
+                timedOperation = null
+                reject(Failure.AUTHENTICATION)
+              }
+              is AndroidVaultOpenStart.AuthenticateTimed -> {
+                runCatching { coordinator.cancel(authorized.operation) }
+                timedOperation = null
+                reject(Failure.AUTHENTICATION)
+              }
+            }
+          }
+
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            biometric = null
+            if (settled.get() || timedOperation !== ticket) return
+            runCatching { coordinator.cancel(ticket) }
+            timedOperation = null
+            if (isUserAuthenticationCancellation(errorCode)) {
+              if (expired()) settle("expired")
+              else {
+                updateApproval()
+                announceReview("Authentication cancelled. This contract-call review is unchanged.")
+              }
+            } else {
+              reject(Failure.AUTHENTICATION)
+            }
+          }
+        },
+      ).also { it.authenticate(info) }
+    } catch (_: RuntimeException) {
+      biometric = null
+      runCatching { coordinator.cancel(ticket) }
+      timedOperation = null
+      reject(Failure.FAILED)
+    }
+  }
+
+  private fun finishAuthenticated(open: AndroidVaultOpenAuthorization) {
+    if (!securityActive() || !isSignerAdmitted()) {
+      runCatching { coordinator.cancel(open) }
+      operation = null
+      settle("interrupted")
+      return
+    }
+    val signedResult = try {
+      coordinator.finishContractCallSign(open, request, initialAnalysis, isSignerAdmitted)
+    } catch (_: RuntimeException) {
+      operation = null
+      reject(Failure.FAILED)
+      return
+    }
+    when (signedResult) {
+      AndroidVaultContractCallResult.Expired -> { operation = null; settle("expired") }
+      is AndroidVaultContractCallResult.Failed -> { operation = null; reject(mapFailure(signedResult.reason)) }
+      is AndroidVaultContractCallResult.Signed -> {
+        operation = null
+        if (!securityActive() || !isSignerAdmitted()) {
+          signedResult.rawTransaction.fill(0)
+          settle("interrupted")
+        } else signed(signedResult.rawTransaction)
+      }
     }
   }
 
@@ -348,6 +440,8 @@ internal class AndroidContractCallSigningFlowController(
     if (!settled.compareAndSet(false, true)) return
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }
+    timedOperation = null
     runCatching { biometric?.cancelAuthentication() }
     biometric = null
     if (outcome == "interrupted" && lockCoordinator) runCatching(coordinator::lock)
@@ -360,6 +454,8 @@ internal class AndroidContractCallSigningFlowController(
     clear()
     operation?.let { runCatching { coordinator.cancel(it) } }
     operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }
+    timedOperation = null
     runCatching(coordinator::lock)
     closeAndRelease()
     promise.reject(failure.code, failure.message, null)
@@ -447,10 +543,10 @@ internal class AndroidContractCallSigningFlowController(
   private fun LinearLayout.section(context: Context, heading: String, content: String, mono: Boolean = false, strong: Boolean = false) =
     section(context, heading, content, mono, strong, this)
   private fun section(context: Context, heading: String, content: String, mono: Boolean = false, strong: Boolean = false, receiver: LinearLayout) {
-    receiver.addView(label(context, heading, 16, true)); receiver.addView(value(context, content, mono, strong))
+    receiver.addView(AndroidWrenSigningUi.fact(context, heading, content, mono, strong))
   }
-  private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
-    return AndroidWrenSigningUi.root(context, content).also { reviewRoot = it }
+  private fun root(context: Context, content: LinearLayout.() -> Unit): View {
+    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2, content).also { reviewRoot = it }
   }
   private fun vertical(context: Context) = AndroidWrenSigningUi.vertical(context)
   private fun label(context: Context, content: String, size: Int, heading: Boolean) =

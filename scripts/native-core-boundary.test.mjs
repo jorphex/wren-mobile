@@ -554,6 +554,9 @@ describe("native core boundary", () => {
     const signingUi = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidWrenSigningUi.kt",
     );
+    const keystoreAuthentication = read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidKeystoreAuthentication.kt",
+    );
     const module = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/WrenVaultModule.kt",
     );
@@ -584,7 +587,11 @@ describe("native core boundary", () => {
     assert.match(flow, /"recoverInterrupted"/);
     assert.match(flow, /number != number\.toInt\(\)\.toDouble\(\)/);
     assert.match(flow, /WindowManager\.LayoutParams\.FLAG_SECURE/);
-    assert.match(flow, /result\.cryptoObject\?\.cipher === cipher/);
+    assert.match(
+      flow,
+      /AndroidKeystoreAuthentication\.acceptsCrypto\(cipher, result\)/,
+    );
+    assert.match(keystoreAuthentication, /returnedCipher === expectedCipher/);
     assert.match(flow, /IME_FLAG_NO_PERSONALIZED_LEARNING/);
     assert.match(flow, /setOnEditorActionListener/);
     assert.match(flow, /isSaveEnabled = false/);
@@ -604,10 +611,17 @@ describe("native core boundary", () => {
     assert.match(flow, /CONCEALED_PRIVATE_KEY/);
     assert.match(flow, /button\(activity, "Show"/);
     assert.match(flow, /revealButton\.text = "Hide"/);
-    assert.match(flow, /button\(activity, "Copy"/);
     assert.match(
       flow,
-      /copyButton\.visibility = android\.view\.View\.INVISIBLE/,
+      /val copyButton = button\(activity, "Copy", \{[\s\S]*copyPrivateKeyToClipboard\(generated\.displayHex\(\)\)/,
+    );
+    assert.match(
+      flow,
+      /private fun showGeneratedPrivateKeyVerification\(\)[\s\S]*clearOwnedPrivateKeyClipboard\(\)[\s\S]*allowPaste = false/,
+    );
+    assert.match(
+      flow,
+      /private fun clearOwnedPrivateKeyClipboard\(\)[\s\S]*AndroidPrivateKeyClipboardOwner\.requestClear\(label\)/,
     );
     assert.match(flow, /SOFT_INPUT_ADJUST_RESIZE/);
     assert.match(
@@ -621,10 +635,14 @@ describe("native core boundary", () => {
     assert.match(manifest, /android\.permission\.DETECT_SCREEN_CAPTURE/);
     assert.match(module, /recoverableVaultIds/);
     assert.match(module, /parsed\.vaultId !in recoverableVaultIds/);
-    assert.match(admission, /record\.keys != SIGNER_KEYS/);
+    assert.match(admission, /record\.keys != expectedKeys/);
     assert.match(
       admission,
-      /SIGNER_KEYS = setOf\("vaultId", "accountType", "address", "derivationPath"\)/,
+      /SEED_SIGNER_KEYS = setOf\("vaultId", "accountType", "address", "derivationPath"\)/,
+    );
+    assert.match(
+      admission,
+      /PRIVATE_KEY_SIGNER_KEYS = setOf\("vaultId", "accountType", "address"\)/,
     );
     assert.match(admission, /byVaultAndAddress/);
     assert.match(admission, /byVaultAndPath/);
@@ -706,7 +724,10 @@ describe("native core boundary", () => {
     assert.match(androidFlow, /value\.keys != REQUEST_KEYS/);
     assert.match(androidFlow, /MAX_TTL_SECONDS = 15 \* 60L/);
     assert.match(androidFlow, /WindowManager\.LayoutParams\.FLAG_SECURE/);
-    assert.match(androidFlow, /result\.cryptoObject\?\.cipher !== cipher/);
+    assert.match(
+      androidFlow,
+      /AndroidKeystoreAuthentication\.acceptsCrypto\(cipher, result\)/,
+    );
     assert.match(androidFlow, /approvalReady\(\)/);
     assert.match(androidFlow, /isSignerAdmitted\(\)/);
     assert.match(androidCoordinator, /fun finishPersonalSign\(/);
@@ -1237,7 +1258,7 @@ describe("native core boundary", () => {
     assert.match(flow, /12 -> IntArray\(12\) \{ it \}/);
     assert.match(
       flow,
-      /while \(picked\.size < 6\) picked \+= secureRandom\.nextInt\(24\)/,
+      /val sampleSize = 6[\s\S]*while \(picked\.size < sampleSize\) picked \+= secureRandom\.nextInt\(wordCount\)/,
     );
     assert.match(
       flow,
@@ -1245,7 +1266,7 @@ describe("native core boundary", () => {
     );
     assert.match(
       flow,
-      /private fun showBackupVerification\(\)[\s\S]*hardenedSecretInput\(activity, privateKey = false\)/,
+      /private fun showBackupVerification\(\)[\s\S]*hardenedSecretInput\(\s*activity,\s*privateKey = false,/,
     );
     const backupVerification = flow.slice(
       flow.indexOf("private fun showBackupVerification()"),

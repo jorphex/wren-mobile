@@ -128,15 +128,16 @@ internal object AndroidVaultAdmissionPolicy {
   }
 
   private fun signer(record: Map<String, Any?>): AndroidAdmittedSigner {
-    if (record.keys != SIGNER_KEYS) invalid()
     val vaultId = (record["vaultId"] as? String)?.takeIf(VAULT_ID::matches) ?: invalid()
     val accountType = accountType(record["accountType"])
+    val expectedKeys = if (accountType == "seed") SEED_SIGNER_KEYS else PRIVATE_KEY_SIGNER_KEYS
+    if (record.keys != expectedKeys) invalid()
     val address = (record["address"] as? String)?.takeIf(ADDRESS::matches) ?: invalid()
     val derivationPath = record["derivationPath"]
     if (
       (accountType == "seed" &&
         (derivationPath !is String || !isCanonicalDerivationPath(derivationPath))) ||
-      (accountType == "private-key" && derivationPath != null)
+      (accountType == "private-key" && "derivationPath" in record)
     ) invalid()
     return AndroidAdmittedSigner(vaultId, accountType, address, derivationPath as String?)
   }
@@ -212,7 +213,8 @@ internal object AndroidVaultAdmissionPolicy {
   )
   private val MANAGED_VAULT_KEYS = setOf("vaultId", "accountType", "deleting", "admittedSigners")
   private val CHAIN_AUTHORITY_KEYS = setOf("chainId", "configFingerprint")
-  private val SIGNER_KEYS = setOf("vaultId", "accountType", "address", "derivationPath")
+  private val SEED_SIGNER_KEYS = setOf("vaultId", "accountType", "address", "derivationPath")
+  private val PRIVATE_KEY_SIGNER_KEYS = setOf("vaultId", "accountType", "address")
   private val VAULT_ID = Regex("[0-9a-f]{32}")
   private val ADDRESS = Regex("0x[0-9a-f]{40}")
   private val CHAIN_ID = Regex("eip155:[1-9][0-9]*")

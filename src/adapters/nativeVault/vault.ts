@@ -65,7 +65,7 @@ import {
   decodeRecoveredSecretFlowResult,
   decodeVaultDeletionAuthorizationResult,
   decodeVaultDeletionResult,
-  normalizeVaultReconciliationSnapshot,
+  encodeVaultReconciliationSnapshotForNative,
 } from "./secretFlow";
 import {
   decodeEip712V4SignResult,
@@ -162,7 +162,7 @@ export const nativeVault: VaultPort &
   async reconcile(snapshot: VaultReconciliationSnapshot) {
     return decodeReconciliationResult(
       await WrenVaultModule.reconcileAsync(
-        normalizeVaultReconciliationSnapshot(snapshot),
+        encodeVaultReconciliationSnapshotForNative(snapshot),
       ),
     );
   },

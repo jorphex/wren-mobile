@@ -63,6 +63,7 @@ internal class AndroidEip7702RevocationSigningFlowController(
   private val handler = Handler(Looper.getMainLooper())
   private var fragment: AndroidEip7702RevocationSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
+  private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var approve: Button? = null
   private var expiry: Runnable? = null
@@ -91,7 +92,7 @@ internal class AndroidEip7702RevocationSigningFlowController(
 
   fun createView(context: Context, owner: AndroidEip7702RevocationSigningFlowFragment): View {
     fragment = owner
-    return AndroidWrenSigningUi.root(context) {
+    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(AndroidWrenSigningUi.label(context, "Review delegation removal", 26, heading = true))
       addView(AndroidWrenSigningUi.value(
         context,
@@ -133,8 +134,35 @@ internal class AndroidEip7702RevocationSigningFlowController(
     approve?.isEnabled = false
     when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(Failure.FAILED)
+      is AndroidVaultOpenStart.AuthenticateTimed -> { timedOperation = opened.operation; authenticateTimed(opened.operation) }
       is AndroidVaultOpenStart.Authorize -> { operation = opened.operation; authenticate(opened.operation) }
+      is AndroidVaultOpenStart.Ready -> finishAuthorized(opened.operation)
     }
+  }
+
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
+      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+        biometric = null
+        if (settled.get()) return
+        if (!AndroidKeystoreAuthentication.acceptsPrompt(result) || !active() || timedOperation !== ticket) {
+          coordinator.cancel(ticket); timedOperation = null; return settle("interrupted")
+        }
+        timedOperation = null
+        when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+          is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
+          is AndroidVaultOpenStart.Failed -> reject(Failure.FAILED)
+          is AndroidVaultOpenStart.Authorize,
+          is AndroidVaultOpenStart.AuthenticateTimed -> settle("interrupted")
+        }
+      }
+      override fun onAuthenticationError(code: Int, message: CharSequence) {
+        biometric = null
+        if (!settled.get()) { coordinator.cancel(ticket); timedOperation = null; settle("interrupted") }
+      }
+    })
+    biometric = prompt
+    prompt.authenticate(authenticationPrompt())
   }
 
   private fun authenticate(open: AndroidVaultOpenAuthorization) {
@@ -142,19 +170,29 @@ internal class AndroidEip7702RevocationSigningFlowController(
       override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
         biometric = null
         if (settled.get() || result.cryptoObject?.cipher !== open.cipher || !active()) { coordinator.cancel(open); operation = null; return settle("interrupted") }
-        when (val signed = coordinator.finishEip7702RevocationSign(open, request, analysis, ::active)) {
-          AndroidVaultEip7702RevocationResult.Expired -> settle("expired")
-          is AndroidVaultEip7702RevocationResult.Failed -> reject(Failure.FAILED)
-          is AndroidVaultEip7702RevocationResult.Signed -> signed(signed.evidence)
-        }
-        operation = null
+        finishAuthorized(open)
       }
       override fun onAuthenticationError(code: Int, message: CharSequence) { biometric = null; if (!settled.get()) settle("interrupted") }
     })
     biometric = prompt
-    val info = BiometricPrompt.PromptInfo.Builder().setTitle("Wren").setDescription("Authenticate to remove this delegation").setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
-    prompt.authenticate(info, BiometricPrompt.CryptoObject(open.cipher))
+    prompt.authenticate(authenticationPrompt(), BiometricPrompt.CryptoObject(open.cipher))
   }
+
+  private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
+    operation = open
+    if (!active()) { coordinator.cancel(open); operation = null; return settle("interrupted") }
+    when (val signed = coordinator.finishEip7702RevocationSign(open, request, analysis, ::active)) {
+      AndroidVaultEip7702RevocationResult.Expired -> settle("expired")
+      is AndroidVaultEip7702RevocationResult.Failed -> reject(Failure.FAILED)
+      is AndroidVaultEip7702RevocationResult.Signed -> signed(signed.evidence)
+    }
+    operation = null
+  }
+
+  private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder().setTitle("Wren")
+    .setDescription("Authenticate to remove this delegation")
+    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+    .build()
 
   private fun signed(value: AndroidFinalizedEip7702Revocation) {
     if (!settled.compareAndSet(false, true)) { AndroidEip7702RevocationFinalizer.clear(value); return }
@@ -163,15 +201,14 @@ internal class AndroidEip7702RevocationSigningFlowController(
     AndroidEip7702RevocationFinalizer.clear(value); clear(); close(); promise.resolve(result)
   }
 
-  private fun settle(outcome: String) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; close(); promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId)) }
-  private fun reject(failure: Failure) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; close(); promise.reject(failure.code, failure.message, null) }
+  private fun settle(outcome: String) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null; close(); promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId)) }
+  private fun reject(failure: Failure) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null; close(); promise.reject(failure.code, failure.message, null) }
   private fun clear() { expiry?.let(handler::removeCallbacks); expiry = null; biometric?.cancelAuthentication(); biometric = null; stopCapture?.let { runCatching(it) }; stopCapture = null; approve = null; AndroidEip7702RevocationAnalyzer.clear(analysis); request.clear() }
   private fun close() { AndroidEip7702RevocationSigningFlowRegistry.remove(sessionId); runCatching { fragment?.closeFromController() }; fragment = null; runCatching(onSettled) }
   private fun expired() = request.evidenceExpiresAtMs <= System.currentTimeMillis()
   private fun active() = !settled.get() && !captureDetected.get() && !expired() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (fragment?.dialog?.window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) ?: 0) != 0 && isSignerAdmitted()
   private fun LinearLayout.fact(context: Context, label: String, value: String, technical: Boolean = false) {
-    addView(AndroidWrenSigningUi.label(context, label, 13, heading = true))
-    addView(AndroidWrenSigningUi.value(context, value, monospace = technical))
+    addView(AndroidWrenSigningUi.fact(context, label, value, monospace = technical))
   }
   private fun hex(value: ByteArray) = value.joinToString(prefix = "0x", separator = "") { "%02x".format(it) }
   private enum class Failure(val code: String, val message: String) { DEVICE_LOCK("E_EIP7702_DEVICE_LOCK_REQUIRED", "Set a device lock to protect this wallet."), FAILED("E_EIP7702_SIGNING_FAILED", "Delegation removal could not be completed.") }

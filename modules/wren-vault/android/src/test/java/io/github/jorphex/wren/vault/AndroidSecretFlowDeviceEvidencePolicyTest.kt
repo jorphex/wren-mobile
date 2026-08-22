@@ -151,7 +151,7 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
     )
   }
 
-  @Test fun `generated private key uses a stable compact viewport and hides copy until reveal`() {
+  @Test fun `generated private key uses a stable viewport and explicit clipboard control`() {
     val flow = source("AndroidSecretFlow.kt")
     val generated = flow.substringAfter("private fun showGeneratedPrivateKey(")
       .substringBefore("private fun showGeneratedPrivateKeyVerification()")
@@ -162,18 +162,22 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
       "HorizontalScrollView(activity)",
       "it.setSingleLine(true)",
       "button(activity, \"Copy\"",
+      "copyPrivateKeyToClipboard(generated.displayHex())",
+      "if (copyPrivateKeyToClipboard(generated.displayHex()))",
+      "continueButton.isEnabled = true",
+      "Copy may expose this key to clipboard history. Clear it when finished.",
       "Copy private key to the system clipboard. It may remain after you leave Wren.",
       "val keyActions = LinearLayout(activity)",
       "orientation = LinearLayout.HORIZONTAL",
       "addView(keyActions)",
-      "copyButton.visibility = android.view.View.VISIBLE",
-      "copyButton.visibility = android.view.View.INVISIBLE",
+      "clearOwnedPrivateKeyClipboard()",
       "keyViewport.scrollTo(0, 0)",
     )
     assertTrue(!generated.contains("copyRegion"))
     assertTrue(!generated.contains("addView(copyButton)\n      addView(button"))
     assertTrue(!generated.contains("it.minLines"))
     assertTrue(!generated.contains("copyButton.isEnabled = false"))
+    assertTrue(!generated.contains("copyButton.visibility"))
   }
 
   @Test fun `recoverable inventory excludes every native create and import request`() {

@@ -11,6 +11,7 @@ import {
   decodeRecoveredSecretFlowResult,
   decodeVaultDeletionAuthorizationResult,
   decodeVaultDeletionResult,
+  encodeVaultReconciliationSnapshotForNative,
   buildVaultReconciliationSnapshot,
   normalizeVaultAdmissions,
   normalizeVaultReconciliationSnapshot,
@@ -432,6 +433,42 @@ describe("native secret flow result validation", () => {
 
     assert.deepEqual(snapshot.preservedVaultIds, [vaultId]);
     assert.deepEqual(snapshot.selectedSigner, second);
+  });
+
+  test("omits private-key null paths from every nested native bridge record", () => {
+    const signer = {
+      vaultId: "05".repeat(16),
+      accountType: "private-key" as const,
+      address: `0x${"33".repeat(20)}`,
+      derivationPath: null,
+    };
+    const encoded = encodeVaultReconciliationSnapshotForNative({
+      managedVaults: [
+        {
+          vaultId: signer.vaultId,
+          accountType: signer.accountType,
+          deleting: false,
+          admittedSigners: [signer],
+        },
+      ],
+      operationalSigners: [signer],
+      selectedSigner: signer,
+      preservedVaultIds: [signer.vaultId],
+      deletingVaultIds: [],
+      occupiedAddresses: [signer.address],
+      selectedChainAuthority: SELECTED_CHAIN_AUTHORITY,
+    });
+
+    assert.equal("derivationPath" in encoded.operationalSigners[0]!, false);
+    assert.equal(
+      "derivationPath" in encoded.managedVaults[0]!.admittedSigners[0]!,
+      false,
+    );
+    assert.equal("derivationPath" in encoded.selectedSigner!, false);
+    assert.equal(
+      JSON.stringify(encoded).includes('"derivationPath":null'),
+      false,
+    );
   });
 
   test("preserves an active empty seed vault as managed inventory", () => {

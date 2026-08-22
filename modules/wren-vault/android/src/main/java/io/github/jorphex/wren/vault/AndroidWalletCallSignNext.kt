@@ -28,6 +28,7 @@ internal class AndroidWalletCallSignNextController(
   private val identity = request.operationId
   private val settled = AtomicBoolean(false)
   private var openAuthorization: AndroidVaultOpenAuthorization? = null
+  private var timedOpenAuthorization: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
 
   fun start() {
@@ -56,7 +57,9 @@ internal class AndroidWalletCallSignNextController(
     }
     when (opened) {
       is AndroidVaultOpenStart.Failed -> interrupted()
+      is AndroidVaultOpenStart.AuthenticateTimed -> authenticateTimed(opened.operation, session)
       is AndroidVaultOpenStart.Authorize -> authenticate(opened.operation, session)
+      is AndroidVaultOpenStart.Ready -> finishAuthorized(opened.operation)
     }
   }
 
@@ -87,20 +90,44 @@ internal class AndroidWalletCallSignNextController(
               interrupted()
               return
             }
-            val signed = try {
-              coordinator.finishContractCallSign(open, request, analysis) {
-                admitted() &&
-                  sessions.current(sessionId, callIndex, System.currentTimeMillis()) != null
-              }
-            } catch (_: RuntimeException) {
-              interrupted()
-              return
-            }
-            openAuthorization = null
-            when (signed) {
-              is AndroidVaultContractCallResult.Signed -> completeSigned(signed.rawTransaction)
-              AndroidVaultContractCallResult.Expired -> finish("expired")
-              is AndroidVaultContractCallResult.Failed -> interrupted()
+            finishAuthorized(open)
+          }
+
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            biometric = null
+            interrupted()
+          }
+        },
+      )
+      biometric = prompt
+      prompt.authenticate(authenticationPrompt(session), BiometricPrompt.CryptoObject(open.cipher))
+    } catch (_: RuntimeException) {
+      interrupted()
+    }
+  }
+
+  private fun authenticateTimed(
+    ticket: AndroidVaultTimedOpenAuthorization,
+    session: AndroidWalletCallApprovalSession,
+  ) {
+    timedOpenAuthorization = ticket
+    try {
+      val prompt = BiometricPrompt(
+        activity,
+        ContextCompat.getMainExecutor(activity),
+        object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            biometric = null
+            if (settled.get()) return
+            if (!AndroidKeystoreAuthentication.acceptsPrompt(result) ||
+              timedOpenAuthorization !== ticket || !authorityCurrent()
+            ) return interrupted()
+            timedOpenAuthorization = null
+            when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+              is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
+              is AndroidVaultOpenStart.Failed -> interrupted()
+              is AndroidVaultOpenStart.Authorize,
+              is AndroidVaultOpenStart.AuthenticateTimed -> interrupted()
             }
           }
 
@@ -111,19 +138,41 @@ internal class AndroidWalletCallSignNextController(
         },
       )
       biometric = prompt
-      val info = BiometricPrompt.PromptInfo.Builder()
-        .setTitle("Confirm call ${callIndex + 1} of ${session.calls.size}")
-        .setDescription("Requested by ${session.requesterLabel}")
-        .setAllowedAuthenticators(
-          BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-        )
-        .build()
-      prompt.authenticate(info, BiometricPrompt.CryptoObject(open.cipher))
+      prompt.authenticate(authenticationPrompt(session))
     } catch (_: RuntimeException) {
       interrupted()
     }
   }
+
+  private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
+    openAuthorization = open
+    if (!authorityCurrent()) return interrupted()
+    val signed = try {
+      coordinator.finishContractCallSign(open, request, analysis, ::authorityCurrent)
+    } catch (_: RuntimeException) {
+      interrupted()
+      return
+    }
+    openAuthorization = null
+    when (signed) {
+      is AndroidVaultContractCallResult.Signed -> completeSigned(signed.rawTransaction)
+      AndroidVaultContractCallResult.Expired -> finish("expired")
+      is AndroidVaultContractCallResult.Failed -> interrupted()
+    }
+  }
+
+  private fun authorityCurrent() = admitted() &&
+    sessions.current(sessionId, callIndex, System.currentTimeMillis()) != null
+
+  private fun authenticationPrompt(session: AndroidWalletCallApprovalSession) =
+    BiometricPrompt.PromptInfo.Builder()
+      .setTitle("Confirm call ${callIndex + 1} of ${session.calls.size}")
+      .setDescription("Requested by ${session.requesterLabel}")
+      .setAllowedAuthenticators(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+          BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+      )
+      .build()
 
   private fun completeSigned(rawTransaction: ByteArray) {
     try {
@@ -152,6 +201,8 @@ internal class AndroidWalletCallSignNextController(
     biometric = null
     openAuthorization?.let { runCatching { coordinator.cancel(it) } }
     openAuthorization = null
+    timedOpenAuthorization?.let { runCatching { coordinator.cancel(it) } }
+    timedOpenAuthorization = null
     request.clear()
     AndroidContractCallAnalyzer.clear(analysis)
     runCatching(onSettled)
@@ -177,6 +228,7 @@ internal class AndroidWalletCallNativeTransferSignNextController(
   private val identity = request.operationId
   private val settled = AtomicBoolean(false)
   private var openAuthorization: AndroidVaultOpenAuthorization? = null
+  private var timedOpenAuthorization: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
 
   fun start() {
@@ -205,7 +257,9 @@ internal class AndroidWalletCallNativeTransferSignNextController(
     }
     when (opened) {
       is AndroidVaultOpenStart.Failed -> interrupted()
+      is AndroidVaultOpenStart.AuthenticateTimed -> authenticateTimed(opened.operation, session)
       is AndroidVaultOpenStart.Authorize -> authenticate(opened.operation, session)
+      is AndroidVaultOpenStart.Ready -> finishAuthorized(opened.operation)
     }
   }
 
@@ -236,20 +290,44 @@ internal class AndroidWalletCallNativeTransferSignNextController(
               interrupted()
               return
             }
-            val signed = try {
-              coordinator.finishNativeTransferSign(open, request, analysis) {
-                admitted() &&
-                  sessions.current(sessionId, callIndex, System.currentTimeMillis()) != null
-              }
-            } catch (_: RuntimeException) {
-              interrupted()
-              return
-            }
-            openAuthorization = null
-            when (signed) {
-              is AndroidVaultNativeTransferResult.Signed -> completeSigned(signed.rawTransaction)
-              AndroidVaultNativeTransferResult.Expired -> finish("expired")
-              is AndroidVaultNativeTransferResult.Failed -> interrupted()
+            finishAuthorized(open)
+          }
+
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            biometric = null
+            interrupted()
+          }
+        },
+      )
+      biometric = prompt
+      prompt.authenticate(authenticationPrompt(session), BiometricPrompt.CryptoObject(open.cipher))
+    } catch (_: RuntimeException) {
+      interrupted()
+    }
+  }
+
+  private fun authenticateTimed(
+    ticket: AndroidVaultTimedOpenAuthorization,
+    session: AndroidWalletCallApprovalSession,
+  ) {
+    timedOpenAuthorization = ticket
+    try {
+      val prompt = BiometricPrompt(
+        activity,
+        ContextCompat.getMainExecutor(activity),
+        object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            biometric = null
+            if (settled.get()) return
+            if (!AndroidKeystoreAuthentication.acceptsPrompt(result) ||
+              timedOpenAuthorization !== ticket || !authorityCurrent()
+            ) return interrupted()
+            timedOpenAuthorization = null
+            when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+              is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
+              is AndroidVaultOpenStart.Failed -> interrupted()
+              is AndroidVaultOpenStart.Authorize,
+              is AndroidVaultOpenStart.AuthenticateTimed -> interrupted()
             }
           }
 
@@ -260,19 +338,41 @@ internal class AndroidWalletCallNativeTransferSignNextController(
         },
       )
       biometric = prompt
-      val info = BiometricPrompt.PromptInfo.Builder()
-        .setTitle("Confirm call ${callIndex + 1} of ${session.calls.size}")
-        .setDescription("Requested by ${session.requesterLabel}")
-        .setAllowedAuthenticators(
-          BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-        )
-        .build()
-      prompt.authenticate(info, BiometricPrompt.CryptoObject(open.cipher))
+      prompt.authenticate(authenticationPrompt(session))
     } catch (_: RuntimeException) {
       interrupted()
     }
   }
+
+  private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
+    openAuthorization = open
+    if (!authorityCurrent()) return interrupted()
+    val signed = try {
+      coordinator.finishNativeTransferSign(open, request, analysis, ::authorityCurrent)
+    } catch (_: RuntimeException) {
+      interrupted()
+      return
+    }
+    openAuthorization = null
+    when (signed) {
+      is AndroidVaultNativeTransferResult.Signed -> completeSigned(signed.rawTransaction)
+      AndroidVaultNativeTransferResult.Expired -> finish("expired")
+      is AndroidVaultNativeTransferResult.Failed -> interrupted()
+    }
+  }
+
+  private fun authorityCurrent() = admitted() &&
+    sessions.current(sessionId, callIndex, System.currentTimeMillis()) != null
+
+  private fun authenticationPrompt(session: AndroidWalletCallApprovalSession) =
+    BiometricPrompt.PromptInfo.Builder()
+      .setTitle("Confirm call ${callIndex + 1} of ${session.calls.size}")
+      .setDescription("Requested by ${session.requesterLabel}")
+      .setAllowedAuthenticators(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+          BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+      )
+      .build()
 
   private fun completeSigned(rawTransaction: ByteArray) {
     try {
@@ -301,6 +401,8 @@ internal class AndroidWalletCallNativeTransferSignNextController(
     biometric = null
     openAuthorization?.let { runCatching { coordinator.cancel(it) } }
     openAuthorization = null
+    timedOpenAuthorization?.let { runCatching { coordinator.cancel(it) } }
+    timedOpenAuthorization = null
     request.clear()
     AndroidNativeTransferAnalyzer.clear(analysis)
     runCatching(onSettled)

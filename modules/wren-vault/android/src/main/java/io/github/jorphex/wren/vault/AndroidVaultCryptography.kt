@@ -7,6 +7,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
+import android.util.Log
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
@@ -36,6 +37,17 @@ internal sealed interface VaultKeyCreation {
   data class Created(val vaultId: String) : VaultKeyCreation
 
   data class Failed(val reason: VaultCryptoFailure) : VaultKeyCreation
+}
+
+internal enum class VaultKeyAuthenticationMode {
+  LEGACY_CRYPTO,
+  TIMED_PROMPT,
+}
+
+internal sealed interface VaultKeyAuthenticationLookup {
+  data class Found(val mode: VaultKeyAuthenticationMode) : VaultKeyAuthenticationLookup
+
+  data class Failed(val reason: VaultCryptoFailure) : VaultKeyAuthenticationLookup
 }
 
 internal sealed interface VaultKeyDeletion {
@@ -133,8 +145,8 @@ internal object AndroidVaultCryptography {
           return VaultKeyCreation.Failed(VaultCryptoFailure.NATIVE_CORE_FAILURE)
         }
         val vaultId = vaultIdBuffer.toLowerHex()
-        val alias = aliasFor(vaultId)
-        if (!keyStore.containsAlias(alias)) {
+        val alias = timedAliasFor(vaultId)
+        if (!keyStore.containsAlias(alias) && !keyStore.containsAlias(legacyAliasFor(vaultId))) {
           val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_NAME)
           val parameters = KeyGenParameterSpec.Builder(
             alias,
@@ -146,7 +158,7 @@ internal object AndroidVaultCryptography {
             .setRandomizedEncryptionRequired(true)
             .setUserAuthenticationRequired(true)
             .setUserAuthenticationParameters(
-              0,
+              TIMED_AUTHENTICATION_SECONDS,
               KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
             )
             .build()
@@ -162,6 +174,32 @@ internal object AndroidVaultCryptography {
       VaultKeyCreation.Failed(VaultCryptoFailure.CRYPTO_FAILURE)
     } catch (_: ProviderException) {
       VaultKeyCreation.Failed(VaultCryptoFailure.CRYPTO_FAILURE)
+    }
+  }
+
+  fun authenticationMode(vaultId: String): VaultKeyAuthenticationLookup {
+    if (!isValidVaultId(vaultId)) {
+      return VaultKeyAuthenticationLookup.Failed(VaultCryptoFailure.INVALID_VAULT_ID)
+    }
+    return try {
+      val keyStore = loadKeyStore()
+      val hasTimed = keyStore.containsAlias(timedAliasFor(vaultId))
+      val hasLegacy = keyStore.containsAlias(legacyAliasFor(vaultId))
+      when {
+        hasTimed && !hasLegacy -> VaultKeyAuthenticationLookup.Found(
+          VaultKeyAuthenticationMode.TIMED_PROMPT,
+        )
+        hasLegacy && !hasTimed -> VaultKeyAuthenticationLookup.Found(
+          VaultKeyAuthenticationMode.LEGACY_CRYPTO,
+        )
+        else -> VaultKeyAuthenticationLookup.Failed(VaultCryptoFailure.KEY_UNAVAILABLE)
+      }
+    } catch (_: GeneralSecurityException) {
+      VaultKeyAuthenticationLookup.Failed(VaultCryptoFailure.CRYPTO_FAILURE)
+    } catch (_: IOException) {
+      VaultKeyAuthenticationLookup.Failed(VaultCryptoFailure.CRYPTO_FAILURE)
+    } catch (_: ProviderException) {
+      VaultKeyAuthenticationLookup.Failed(VaultCryptoFailure.CRYPTO_FAILURE)
     }
   }
 
@@ -209,11 +247,12 @@ internal object AndroidVaultCryptography {
     }
     return try {
       val keyStore = loadKeyStore()
-      val alias = aliasFor(vaultId)
-      if (!keyStore.containsAlias(alias)) {
+      val aliases = listOf(timedAliasFor(vaultId), legacyAliasFor(vaultId))
+      val present = aliases.filter(keyStore::containsAlias)
+      if (present.isEmpty()) {
         VaultKeyDeletion.Missing
       } else {
-        keyStore.deleteEntry(alias)
+        present.forEach(keyStore::deleteEntry)
         VaultKeyDeletion.Deleted
       }
     } catch (_: GeneralSecurityException) {
@@ -231,8 +270,12 @@ internal object AndroidVaultCryptography {
         val aliases = loadKeyStore().aliases()
         while (aliases.hasMoreElements()) {
           val alias = aliases.nextElement()
-          if (!alias.startsWith(KEY_ALIAS_PREFIX)) continue
-          val vaultId = alias.removePrefix(KEY_ALIAS_PREFIX)
+          val prefix = when {
+            alias.startsWith(TIMED_KEY_ALIAS_PREFIX) -> TIMED_KEY_ALIAS_PREFIX
+            alias.startsWith(LEGACY_KEY_ALIAS_PREFIX) -> LEGACY_KEY_ALIAS_PREFIX
+            else -> continue
+          }
+          val vaultId = alias.removePrefix(prefix)
           if (!isValidVaultId(vaultId)) {
             return VaultKeyInventory.Failed(VaultCryptoFailure.MALFORMED_KEY_ALIAS)
           }
@@ -274,14 +317,23 @@ internal object AndroidVaultCryptography {
       VaultEncryptionResult.Failed(VaultCryptoFailure.AUTHENTICATION_REQUIRED)
     } catch (_: KeyPermanentlyInvalidatedException) {
       VaultEncryptionResult.Failed(VaultCryptoFailure.KEY_INVALIDATED)
-    } catch (_: GeneralSecurityException) {
+    } catch (error: GeneralSecurityException) {
+      qualificationDiagnostic("finish encryption", error)
       VaultEncryptionResult.Failed(VaultCryptoFailure.CRYPTO_FAILURE)
-    } catch (_: IllegalStateException) {
+    } catch (error: IllegalStateException) {
+      qualificationDiagnostic("finish encryption", error)
       VaultEncryptionResult.Failed(VaultCryptoFailure.CRYPTO_FAILURE)
-    } catch (_: ProviderException) {
+    } catch (error: ProviderException) {
+      qualificationDiagnostic("finish encryption", error)
       VaultEncryptionResult.Failed(VaultCryptoFailure.CRYPTO_FAILURE)
     } finally {
       wipeDirectBuffer(plaintext)
+    }
+  }
+
+  private fun qualificationDiagnostic(stage: String, error: Throwable) {
+    if (BuildConfig.WREN_QUALIFICATION_BUILD) {
+      Log.w("WrenVaultCrypto", "$stage failed: ${error.javaClass.simpleName}")
     }
   }
 
@@ -359,17 +411,25 @@ internal object AndroidVaultCryptography {
     }
   }
 
-  private fun loadKey(vaultId: String): SecretKey? =
-    loadKeyStore().getKey(aliasFor(vaultId), null) as? SecretKey
+  private fun loadKey(vaultId: String): SecretKey? {
+    val keyStore = loadKeyStore()
+    val timed = keyStore.getKey(timedAliasFor(vaultId), null) as? SecretKey
+    val legacy = keyStore.getKey(legacyAliasFor(vaultId), null) as? SecretKey
+    return if (timed != null && legacy != null) null else timed ?: legacy
+  }
 
   private fun loadKeyStore(): KeyStore = KeyStore.getInstance(KEYSTORE_NAME).apply { load(null) }
 
-  private fun aliasFor(vaultId: String) = "$KEY_ALIAS_PREFIX$vaultId"
+  private fun timedAliasFor(vaultId: String) = "$TIMED_KEY_ALIAS_PREFIX$vaultId"
+
+  private fun legacyAliasFor(vaultId: String) = "$LEGACY_KEY_ALIAS_PREFIX$vaultId"
 
   fun isValidVaultId(vaultId: String): Boolean = VAULT_ID_PATTERN.matches(vaultId)
 
   private const val KEYSTORE_NAME = "AndroidKeyStore"
-  private const val KEY_ALIAS_PREFIX = "wren.vault.v1."
+  private const val LEGACY_KEY_ALIAS_PREFIX = "wren.vault.v1."
+  private const val TIMED_KEY_ALIAS_PREFIX = "wren.vault.v2."
+  private const val TIMED_AUTHENTICATION_SECONDS = 15
   private const val TRANSFORMATION = "AES/GCM/NoPadding"
   private const val CORE_OK = 0
   private const val MAX_ID_ATTEMPTS = 4

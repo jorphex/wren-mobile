@@ -1183,7 +1183,7 @@ private final class IOSSecretFlowViewController: UIViewController {
   private var generatedPrivateKeyLabel: UILabel?
   private var generatedPrivateKeyToggleButton: UIButton?
   private var generatedPrivateKeyVisible = false
-  private var backupAcknowledgement: UISwitch?
+  private var backupAcknowledgement: UIButton?
   private var vaultDeletionAcknowledgement: UIButton?
   private var backupVerificationFields: [(position: Int, field: UITextField)] = []
   private var recoveryTimer: Timer?
@@ -1513,25 +1513,22 @@ private final class IOSSecretFlowViewController: UIViewController {
     reset()
     addTitle("Back up your recovery phrase")
     addWarning("Your recovery phrase controls your funds. Anyone who sees it can take them. Wren never sees it and cannot recover it.")
-    let acknowledgementLabel = UILabel()
-    acknowledgementLabel.text = "I understand that anyone who sees my phrase can take my funds."
-    acknowledgementLabel.font = .preferredFont(forTextStyle: .body)
-    acknowledgementLabel.adjustsFontForContentSizeCategory = true
-    acknowledgementLabel.textColor = Self.wrenTextPrimary
-    acknowledgementLabel.numberOfLines = 0
-    let acknowledgement = UISwitch()
-    acknowledgement.isOn = false
-    acknowledgement.onTintColor = Self.wrenGold
-    acknowledgement.accessibilityLabel = acknowledgementLabel.text
-    acknowledgement.addTarget(self, action: #selector(backupAcknowledgementChanged), for: .valueChanged)
-    let acknowledgementRow = UIStackView(arrangedSubviews: [acknowledgementLabel, acknowledgement])
-    acknowledgementRow.axis = .horizontal
-    acknowledgementRow.spacing = 12
-    acknowledgementRow.alignment = .center
-    acknowledgementRow.isLayoutMarginsRelativeArrangement = true
-    acknowledgementRow.layoutMargins = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+    var configuration = UIButton.Configuration.plain()
+    configuration.title = "I understand that anyone who sees my phrase can take my funds."
+    configuration.image = UIImage(systemName: "square")
+    configuration.imagePadding = 10
+    configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
+    let acknowledgement = UIButton(configuration: configuration, primaryAction: nil)
+    acknowledgement.contentHorizontalAlignment = .leading
+    acknowledgement.titleLabel?.font = .preferredFont(forTextStyle: .body)
+    acknowledgement.titleLabel?.adjustsFontForContentSizeCategory = true
+    acknowledgement.titleLabel?.numberOfLines = 0
+    acknowledgement.tintColor = Self.wrenGold
+    acknowledgement.accessibilityValue = "Unchecked"
+    acknowledgement.accessibilityTraits = .button
+    acknowledgement.addTarget(self, action: #selector(backupAcknowledgementChanged), for: .touchUpInside)
     backupAcknowledgement = acknowledgement
-    stack.addArrangedSubview(acknowledgementRow)
+    stack.addArrangedSubview(acknowledgement)
     addPrimary("Show my phrase", action: #selector(showSeedBackupPhrase))
     primaryButton?.isEnabled = false
     announce("Back up your recovery phrase")
@@ -1618,7 +1615,7 @@ private final class IOSSecretFlowViewController: UIViewController {
       label.textColor = Self.wrenTextPrimary
       label.accessibilityTraits = .header
       stack.addArrangedSubview(label)
-      let field = UITextField()
+      let field = IOSSecretTextField()
       field.font = .preferredFont(forTextStyle: .body)
       field.adjustsFontForContentSizeCategory = true
       configureSecretTraits(field)
@@ -2106,7 +2103,14 @@ private final class IOSSecretFlowViewController: UIViewController {
   @objc private func reveal() { flow?.confirmReveal() }
   @objc private func continueInterruptedSetup() { flow?.continueInterruptedSetup() }
   @objc private func backupAcknowledgementChanged() {
-    primaryButton?.isEnabled = backupAcknowledgement?.isOn == true
+    guard let acknowledgement = backupAcknowledgement else { return }
+    acknowledgement.isSelected.toggle()
+    var configuration = acknowledgement.configuration ?? UIButton.Configuration.plain()
+    configuration.image = UIImage(systemName: acknowledgement.isSelected ? "checkmark.square.fill" : "square")
+    acknowledgement.configuration = configuration
+    acknowledgement.accessibilityValue = acknowledgement.isSelected ? "Checked" : "Unchecked"
+    acknowledgement.accessibilityTraits = acknowledgement.isSelected ? [.button, .selected] : [.button]
+    primaryButton?.isEnabled = acknowledgement.isSelected
   }
   @objc private func vaultDeletionAcknowledgementChanged() {
     guard let acknowledgement = vaultDeletionAcknowledgement else { return }

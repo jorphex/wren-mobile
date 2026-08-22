@@ -100,6 +100,7 @@ internal class AndroidEip712V3SigningFlowController(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var fragment: AndroidEip712V3SigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
+  private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
   private var biometric: BiometricPrompt? = null
   private var stopCapture: (() -> Unit)? = null
   private var expiry: Runnable? = null
@@ -230,77 +231,27 @@ internal class AndroidEip712V3SigningFlowController(
     when (val started = coordinator.beginOpen(request.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(mapFailure(started.reason))
       is AndroidVaultOpenStart.Authorize -> { operation = started.operation; authenticate(started.operation) }
+      is AndroidVaultOpenStart.AuthenticateTimed -> {
+        timedOperation = started.operation
+        authenticateTimed(started.operation)
+      }
+      is AndroidVaultOpenStart.Ready -> {
+        coordinator.cancel(started.operation)
+        reject(Failure.AUTH)
+      }
     }
   }
 
   private fun authenticate(open: AndroidVaultOpenAuthorization) {
     val cipher = open.cipher
-    val authenticationReason = if (initialAnalysis.permit == null) {
-      "Authenticate to approve this request"
-    } else {
-      "Authenticate to sign this token permit"
-    }
-    val info = BiometricPrompt.PromptInfo.Builder().setTitle("Wren").setDescription(authenticationReason)
+    val info = BiometricPrompt.PromptInfo.Builder().setTitle("Wren").setDescription(authenticationReason())
       .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
     biometric = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
       override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
         if (terminal.isDelivered() || operation !== open) return
         biometric = null
-        if (result.cryptoObject?.cipher !== cipher) return reject(Failure.AUTH)
-        if (expired()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("expired") }
-        if (permitExpired()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("expired") }
-        if (!securityActive() || !isSignerAdmitted()) {
-          runCatching { coordinator.cancel(open) }
-          operation = null
-          return settle("interrupted")
-        }
-        if (!permitVerdictStable()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("interrupted") }
-        // This second pass is intentionally after fresh auth and immediately before signing.
-        when (val rerun = AndroidEip712V3Analyzer.analyze(request)) {
-          is AndroidEip712V3AnalysisResult.Failed -> { runCatching { coordinator.cancel(open) }; operation = null; reject(Failure.FAILED) }
-          is AndroidEip712V3AnalysisResult.Ready -> {
-            try {
-              if (
-                !AndroidEip712V3Analyzer.same(initialAnalysis, rerun.analysis) ||
-                expired() ||
-                !permitVerdictStable() ||
-                !isSignerAdmitted()
-              ) {
-                runCatching { coordinator.cancel(open) }; operation = null
-                return when {
-                  expired() || permitExpired() -> settle("expired")
-                  !permitVerdictStable() -> settle("interrupted")
-                  else -> reject(Failure.FAILED)
-                }
-              }
-              when (
-                val signed = coordinator.finishEip712V3Sign(
-                  open,
-                  request.accountType,
-                  request.derivationPath,
-                  request.addressBytes,
-                  rerun.analysis.digest,
-                  request.expiresAt,
-                  ::finalValidation,
-                )
-              ) {
-                AndroidVaultPersonalSignResult.Expired -> settle("expired")
-                is AndroidVaultPersonalSignResult.Failed -> {
-                  if (!isSignerAdmitted()) settle("interrupted")
-                  else if (permitExpired()) settle("expired")
-                  else reject(mapFailure(signed.reason))
-                }
-                is AndroidVaultPersonalSignResult.Signed -> {
-                  if (!isSignerAdmitted()) settle("interrupted")
-                  else if (expired()) settle("expired")
-                  else if (permitExpired()) settle("expired")
-                  else signed(signed.signature)
-                }
-              }
-              operation = null
-            } finally { AndroidEip712V3Analyzer.clear(rerun.analysis) }
-          }
-        }
+        if (!AndroidKeystoreAuthentication.acceptsCrypto(cipher, result)) return reject(Failure.AUTH)
+        finishAuthenticated(open)
       }
       override fun onAuthenticationError(code: Int, message: CharSequence) {
         if (terminal.isDelivered() || operation !== open) return
@@ -315,10 +266,131 @@ internal class AndroidEip712V3SigningFlowController(
     }).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
   }
 
+  private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
+    val info = BiometricPrompt.PromptInfo.Builder().setTitle("Wren").setDescription(authenticationReason())
+      .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
+    biometric = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
+      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+        if (terminal.isDelivered() || timedOperation !== ticket) return
+        biometric = null
+        if (!AndroidKeystoreAuthentication.acceptsPrompt(result)) {
+          runCatching { coordinator.cancel(ticket) }; timedOperation = null
+          return reject(Failure.AUTH)
+        }
+        if (expired() || permitExpired()) {
+          runCatching { coordinator.cancel(ticket) }; timedOperation = null
+          return settle("expired")
+        }
+        if (!securityActive() || !isSignerAdmitted() || !permitVerdictStable()) {
+          runCatching { coordinator.cancel(ticket) }; timedOperation = null
+          return settle("interrupted")
+        }
+        when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
+          is AndroidVaultOpenStart.Ready -> {
+            timedOperation = null
+            operation = authorized.operation
+            finishAuthenticated(authorized.operation)
+          }
+          is AndroidVaultOpenStart.Failed -> {
+            runCatching { coordinator.cancel(ticket) }; timedOperation = null; reject(mapFailure(authorized.reason))
+          }
+          is AndroidVaultOpenStart.Authorize -> {
+            runCatching { coordinator.cancel(authorized.operation) }; timedOperation = null; reject(Failure.AUTH)
+          }
+          is AndroidVaultOpenStart.AuthenticateTimed -> {
+            runCatching { coordinator.cancel(authorized.operation) }; timedOperation = null; reject(Failure.AUTH)
+          }
+        }
+      }
+      override fun onAuthenticationError(code: Int, message: CharSequence) {
+        if (terminal.isDelivered() || timedOperation !== ticket) return
+        biometric = null
+        when (code) {
+          BiometricPrompt.ERROR_USER_CANCELED,
+          BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+          BiometricPrompt.ERROR_CANCELED -> authenticationCancelled(ticket)
+          else -> { runCatching { coordinator.cancel(ticket) }; timedOperation = null; reject(Failure.AUTH) }
+        }
+      }
+    }).also { it.authenticate(info) }
+  }
+
+  private fun authenticationReason(): String = if (initialAnalysis.permit == null) {
+    "Authenticate to approve this request"
+  } else {
+    "Authenticate to sign this token permit"
+  }
+
+  private fun finishAuthenticated(open: AndroidVaultOpenAuthorization) {
+    if (expired()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("expired") }
+    if (permitExpired()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("expired") }
+    if (!securityActive() || !isSignerAdmitted()) {
+      runCatching { coordinator.cancel(open) }
+      operation = null
+      return settle("interrupted")
+    }
+    if (!permitVerdictStable()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("interrupted") }
+    // This second pass is intentionally after fresh auth and immediately before signing.
+    when (val rerun = AndroidEip712V3Analyzer.analyze(request)) {
+      is AndroidEip712V3AnalysisResult.Failed -> { runCatching { coordinator.cancel(open) }; operation = null; reject(Failure.FAILED) }
+      is AndroidEip712V3AnalysisResult.Ready -> {
+        try {
+          if (
+            !AndroidEip712V3Analyzer.same(initialAnalysis, rerun.analysis) ||
+            expired() ||
+            !permitVerdictStable() ||
+            !isSignerAdmitted()
+          ) {
+            runCatching { coordinator.cancel(open) }; operation = null
+            return when {
+              expired() || permitExpired() -> settle("expired")
+              !permitVerdictStable() -> settle("interrupted")
+              else -> reject(Failure.FAILED)
+            }
+          }
+          when (
+            val signed = coordinator.finishEip712V3Sign(
+              open,
+              request.accountType,
+              request.derivationPath,
+              request.addressBytes,
+              rerun.analysis.digest,
+              request.expiresAt,
+              ::finalValidation,
+            )
+          ) {
+            AndroidVaultPersonalSignResult.Expired -> settle("expired")
+            is AndroidVaultPersonalSignResult.Failed -> {
+              if (!isSignerAdmitted()) settle("interrupted")
+              else if (permitExpired()) settle("expired")
+              else reject(mapFailure(signed.reason))
+            }
+            is AndroidVaultPersonalSignResult.Signed -> {
+              if (!isSignerAdmitted()) settle("interrupted")
+              else if (expired()) settle("expired")
+              else if (permitExpired()) settle("expired")
+              else signed(signed.signature)
+            }
+          }
+          operation = null
+        } finally { AndroidEip712V3Analyzer.clear(rerun.analysis) }
+      }
+    }
+  }
+
   /** A person declining or dismissing auth leaves the reviewed request available to retry. */
   private fun authenticationCancelled(open: AndroidVaultOpenAuthorization) {
     runCatching { coordinator.cancel(open) }
     if (operation === open) operation = null
+    updateApproval()
+    stableAccessibilityRoot?.announceForAccessibility(
+      "Authentication was canceled. Your review is unchanged.",
+    )
+  }
+
+  private fun authenticationCancelled(ticket: AndroidVaultTimedOpenAuthorization) {
+    runCatching { coordinator.cancel(ticket) }
+    if (timedOperation === ticket) timedOperation = null
     updateApproval()
     stableAccessibilityRoot?.announceForAccessibility(
       "Authentication was canceled. Your review is unchanged.",
@@ -456,10 +528,13 @@ internal class AndroidEip712V3SigningFlowController(
   }
   private fun settle(outcome: String) {
     val activeOperation = operation
+    val activeTimedOperation = timedOperation
     terminal.deliver(
       ::clear,
       { activeOperation?.let(coordinator::cancel) },
+      { activeTimedOperation?.let(coordinator::cancel) },
       { operation = null },
+      { timedOperation = null },
       { if (outcome == "interrupted") coordinator.lock() },
       { AndroidEip712V3SigningFlowRegistry.remove(sessionId) },
       { announceThenClose(finalAnnouncement(outcome)) },
@@ -469,10 +544,13 @@ internal class AndroidEip712V3SigningFlowController(
   }
   private fun reject(failure: Failure) {
     val activeOperation = operation
+    val activeTimedOperation = timedOperation
     terminal.deliver(
       ::clear,
       { activeOperation?.let(coordinator::cancel) },
+      { activeTimedOperation?.let(coordinator::cancel) },
       { operation = null },
+      { timedOperation = null },
       coordinator::lock,
       { AndroidEip712V3SigningFlowRegistry.remove(sessionId) },
       { announceThenClose("The signing request could not be completed. This screen will close.") },
@@ -572,13 +650,14 @@ internal class AndroidEip712V3SigningFlowController(
     if (acknowledgments.any { !it.isChecked }) add("Confirm every acknowledgment.")
   }.joinToString(" ").ifEmpty { "Review requirements are complete." }
   private fun LinearLayout.section(context: Context, heading: String, content: String, mono: Boolean = false) {
-    addView(label(context, heading, 13)); addView(value(context, content, mono))
+    addView(AndroidWrenSigningUi.fact(context, heading, content, mono))
   }
   private fun LinearLayout.acknowledgement(context: Context, text: String) {
     addView(AndroidWrenSigningUi.acknowledgment(context, text) { updateApproval() }.also(acknowledgments::add))
   }
-  private fun root(context: Context, content: LinearLayout.() -> Unit): ScrollView {
-    return AndroidWrenSigningUi.root(context, content).also { stableAccessibilityRoot = it }
+  private fun root(context: Context, content: LinearLayout.() -> Unit): View {
+    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2, content)
+      .also { stableAccessibilityRoot = it }
   }
   private fun label(context: Context, content: String, size: Int): TextView =
     AndroidWrenSigningUi.label(context, content, size, heading = true)

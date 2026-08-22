@@ -86,34 +86,33 @@ internal class AndroidWalletCallBundleReviewController(
       AndroidWrenSigningUi.value(activity, value, monospace = technical, strong = strong)
     }
     var continueButton: Button? = null
-    val reviewRoot = AndroidWrenSigningUi.root(activity) {
+    val reviewRoot = AndroidWrenSigningUi.rootWithPinnedActions(activity, 2) {
       addView(text("Review sequential calls", 26, heading = true))
       addView(text("${request.calls.size} calls will be reviewed and sent one at a time.", strong = true))
-      addView(text("Requested by", 13, heading = true))
-      addView(text("${request.requesterLabel} · unverified"))
+      addView(AndroidWrenSigningUi.fact(activity, "Requested by", "${request.requesterLabel} · unverified"))
       request.requesterUrl?.let {
-        addView(text("Requester URL", 13, heading = true))
-        addView(text(it))
+        addView(AndroidWrenSigningUi.fact(activity, "Requester URL", it))
       }
-      addView(text("Account", 13, heading = true))
-      addView(text(request.signerAddress, technical = true))
-      addView(text("Network", 13, heading = true))
-      addView(text(request.chainId))
+      addView(AndroidWrenSigningUi.fact(activity, "Account", request.signerAddress, monospace = true))
+      addView(AndroidWrenSigningUi.fact(activity, "Network", request.chainId))
       request.calls.forEachIndexed { index, call ->
         addView(text("Call ${index + 1} of ${request.calls.size}", 18, heading = true))
         val wei = BigInteger(call.value.removePrefix("0x"), 16)
-        addView(text("Amount", 13, heading = true))
-        addView(text(
+        addView(AndroidWrenSigningUi.fact(
+          activity,
+          "Amount",
           "${java.math.BigDecimal(wei).movePointLeft(18).stripTrailingZeros().toPlainString()} ${request.currencySymbol}",
-          technical = true,
+          monospace = true,
           strong = true,
         ))
-        addView(text("To", 13, heading = true))
-        addView(text(call.to, technical = true))
-        addView(text("Technical details", 13, heading = true))
-        addView(text("Exact raw wei: ${call.value}", technical = true))
-        addView(text("${(call.data.length - 2) / 2} bytes. Full data:"))
-        addView(text(call.data, technical = true))
+        addView(AndroidWrenSigningUi.fact(activity, "To", call.to, monospace = true))
+        addView(AndroidWrenSigningUi.fact(activity, "Raw value", call.value, monospace = true))
+        addView(AndroidWrenSigningUi.fact(
+          activity,
+          "Calldata · ${(call.data.length - 2) / 2} bytes",
+          call.data,
+          monospace = true,
+        ))
       }
       addView(text("What sequential means", 18, heading = true))
       addView(text("An earlier call may complete even if a later call fails. Completed calls cannot be undone."))

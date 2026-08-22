@@ -242,6 +242,38 @@ describe("native authority coordinator", () => {
     assert.equal(locks, 1);
   });
 
+  test("notifies lifecycle consumers only after the lifecycle lock is withdrawn", async () => {
+    const locked = deferred<void>();
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {
+        await locked.promise;
+      },
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+    let reconcileOutcome: string | undefined;
+    const reconciled = deferred<void>();
+    coordinator.subscribeStatus(() => {
+      void coordinator
+        .reconcileIfCurrent(async () => snapshot())
+        .then((result) => {
+          reconcileOutcome = result.outcome;
+          reconciled.resolve();
+        });
+    });
+
+    const backgroundLock = coordinator.lockForLifecycle();
+    locked.resolve();
+    await backgroundLock;
+    await reconciled.promise;
+
+    assert.equal(reconcileOutcome, "reconciled");
+  });
+
   test("waits without spinning when admission reconciliation meets a transition", async () => {
     let reads = 0;
     let settled = false;
