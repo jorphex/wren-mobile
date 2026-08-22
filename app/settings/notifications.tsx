@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useCallback, useRef, useState } from "react";
-import { Linking, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState, Linking, StyleSheet, View } from "react-native";
 
 import {
   readTransactionNotificationPreference,
@@ -13,11 +13,12 @@ import {
   type TransactionNotificationPermissionOutcome,
 } from "../../src/application/transactionNotificationRuntime.native";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
 import { useSingleAction } from "../../src/components/useSingleAction";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { wrenSpace } from "../../src/design/wren";
 import type { TransactionNotificationPreference } from "../../src/domain/transactionNotificationPreference";
 
 export default function NotificationSettingsScreen() {
@@ -58,6 +59,12 @@ export default function NotificationSettingsScreen() {
       };
     }, [load]),
   );
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") void load();
+    });
+    return () => subscription.remove();
+  }, [load]);
   const toggle = useCallback(async () => {
     if (!preference || saving) return;
     const current = ++generation.current;
@@ -134,14 +141,20 @@ export default function NotificationSettingsScreen() {
             label="Transaction status updates"
             onCheckedChange={toggle}
           />
-          <Text style={styles.note}>
-            Local and best effort. Wren checks only while it can run in the
-            background. No addresses, amounts, or hashes appear in alerts.
-          </Text>
+          <WrenNotice
+            message="Local and best effort. Wren checks only while it can run in the background. Alerts contain no app, account, network, address, amount, calldata, or transaction hash, and use no sound or badge. Wren does not show a system alert while the app is open."
+            title="Privacy-preserving status only"
+          />
+          <WrenNotice
+            message="After you opt in, Wren can notify once for a confirmed receipt, failed receipt, observed reorganization, 24-hour pending transaction, or the 30-day stopped-monitoring outcome. Earlier outcomes are not replayed."
+            title="Bounded local evidence"
+          />
           {permissionMessage ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {permissionMessage}
-            </Text>
+            <WrenNotice
+              message={permissionMessage}
+              title="System permission required"
+              tone="warning"
+            />
           ) : null}
           {permissionIssue === "blocked" || permissionIssue === "declined" ? (
             <WrenButton
@@ -151,9 +164,11 @@ export default function NotificationSettingsScreen() {
             />
           ) : null}
           {mutationMessage ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {mutationMessage}
-            </Text>
+            <WrenNotice
+              message={mutationMessage}
+              title="Setting was not saved"
+              tone="danger"
+            />
           ) : null}
         </View>
       )}
@@ -162,6 +177,4 @@ export default function NotificationSettingsScreen() {
 }
 const styles = StyleSheet.create({
   section: { gap: wrenSpace[3] },
-  note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

@@ -28,7 +28,12 @@ import {
   type WalletConnectWatchAssetRequest,
 } from "../domain/walletConnectSafeMethods";
 
-const MAX_PENDING_REVIEWS = 16;
+/**
+ * The transport can hold at most this many unsigned safe-method decisions.
+ * Presentation keeps the same bound so an event burst cannot replace a
+ * visible decision or grow unbounded in memory.
+ */
+export const MAX_WALLETCONNECT_SAFE_PENDING_REVIEWS = 16;
 const REVIEW_RANDOM_BYTES = 16;
 const REVIEW_ID = /^wc-safe-review:[0-9a-f]{32}$/u;
 const FINGERPRINT = /^0x[0-9a-f]{64}$/u;
@@ -987,7 +992,9 @@ export function createWalletConnectSafeMethodsService(
     >,
   ) => {
     purgeExpired(now(dependencies.nowSeconds));
-    if (pending.size >= MAX_PENDING_REVIEWS) fail("review-unavailable");
+    if (pending.size >= MAX_WALLETCONNECT_SAFE_PENDING_REVIEWS) {
+      fail("review-unavailable");
+    }
     const reviewId = await operation.run(() =>
       randomReviewId(dependencies.randomBytes),
     );

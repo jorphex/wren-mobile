@@ -554,7 +554,7 @@ describe("production activity timeline", () => {
     assert.equal(retained?.freshness, "stale");
   });
 
-  test("bounds refresh count and publishes only the newest capped timeline", async () => {
+  test("bounds refresh count and publishes only the newest capped timeline, leaving older records outside Activity controls", async () => {
     const operations = Array.from(
       { length: MAX_ACTIVITY_TIMELINE_ENTRIES + 8 },
       (_, index) => operation(index + 10),
@@ -580,6 +580,15 @@ describe("production activity timeline", () => {
     assert.ok(maximumActive <= MAX_ACTIVITY_REFRESH_CONCURRENCY);
     assert.equal(result.snapshot.entries.length, MAX_ACTIVITY_TIMELINE_ENTRIES);
     assert.equal(result.snapshot.truncated, true);
+    assert.equal(
+      operations.filter(
+        ({ operationId }) =>
+          !result.snapshot.entries.some(
+            (entry) => entry.operationId === operationId,
+          ),
+      ).length,
+      8,
+    );
     assert.deepEqual(
       result.snapshot.entries.map((entry) => entry.operationId),
       [...operations]
@@ -631,7 +640,12 @@ describe("production activity timeline", () => {
       /Network status comes from your configured RPC endpoints/u,
     );
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
-    assert.match(rowSource, /label: "Successful receipt"/u);
+    assert.match(rowSource, /label: "Confirmed"/u);
+    assert.match(rowSource, /label: "Reorg detected"/u);
+    assert.match(rowSource, /label: "Canceled"/u);
+    assert.match(rowSource, /label: "Declined"/u);
+    assert.match(rowSource, /return "Delegation revocation"/u);
+    assert.match(rowSource, /return "Send"/u);
     assert.match(rowSource, /label: "Failed receipt"/u);
     assert.match(rowSource, /entry\.kind === "earn-workflow-step"/u);
     assert.match(rowSource, /return "Earn step"/u);
@@ -651,7 +665,7 @@ describe("production activity timeline", () => {
     assert.match(rowSource, /checkedAfterReconciliation/u);
     assert.match(
       rowSource,
-      /const accessibilityLabel = `\$\{identity\}\.[\s\S]*\$\{contextLabel\(entry\)\}/u,
+      /const accessibilityLabel = `\$\{identity\}\.[\s\S]*\$\{accessibilityContextLabel\(entry\)\}/u,
     );
     assert.match(
       rowSource,
@@ -659,7 +673,7 @@ describe("production activity timeline", () => {
     );
     assert.match(
       rowSource,
-      /accessibilityElementsHidden[\s\S]*accessible=\{false\}[\s\S]*importantForAccessibility="no-hide-descendants"[\s\S]*selectable[\s\S]*Transaction hash \{entry\.transactionHash\}/u,
+      /accessibilityLabel=\{`Full transaction hash \$\{entry\.transactionHash\}`\}[\s\S]*selectable[\s\S]*\{entry\.transactionHash\}/u,
     );
     assert.doesNotMatch(`${screenSource}\n${rowSource}`, /trust=/u);
   });

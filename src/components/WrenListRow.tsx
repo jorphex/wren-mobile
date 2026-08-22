@@ -3,6 +3,7 @@ import type { StyleProp, ViewStyle } from "react-native";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
+  useWrenLargeTextLayout,
   useWrenReducedMotion,
   wrenColors,
   wrenMotion,
@@ -39,6 +40,7 @@ export function WrenListRow({
   title,
   trailing,
 }: WrenListRowProps) {
+  const largeText = useWrenLargeTextLayout();
   const reduceMotion = useWrenReducedMotion();
   const [pressProgress] = useState(() => new Animated.Value(1));
   const animatePress = (toValue: number) => {
@@ -70,7 +72,11 @@ export function WrenListRow({
         <Text style={styles.title}>{title}</Text>
         {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
       </View>
-      {trailing ? <View style={styles.trailing}>{trailing}</View> : null}
+      {trailing ? (
+        <View style={[styles.trailing, largeText && styles.trailingLargeText]}>
+          {trailing}
+        </View>
+      ) : null}
       {showChevron ? (
         <WrenIcon
           accessibilityElementsHidden
@@ -81,7 +87,11 @@ export function WrenListRow({
       ) : null}
     </>
   );
-  const rowStyle = [styles.row, divided && styles.divided];
+  const rowStyle = [
+    styles.row,
+    divided && styles.divided,
+    largeText && styles.rowLargeText,
+  ];
 
   if (!onPress) return <View style={[rowStyle, style]}>{body}</View>;
   return (
@@ -136,6 +146,11 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[3],
     width: "100%",
   },
+  rowLargeText: {
+    alignItems: "flex-start",
+    flexWrap: "wrap",
+    paddingVertical: wrenSpace[4],
+  },
   divided: {
     borderBottomColor: wrenColors.borderSubtle,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -153,6 +168,11 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
   },
   trailing: { alignItems: "flex-end", flexShrink: 1 },
+  trailingLargeText: {
+    alignItems: "flex-start",
+    flexBasis: "100%",
+    paddingLeft: 44,
+  },
   disabled: { opacity: 0.48 },
   pressed: {
     backgroundColor: wrenColors.hover,

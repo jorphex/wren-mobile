@@ -5,8 +5,15 @@ import {
   useRouter,
 } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
+import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   computeRpcConfigFingerprint,
@@ -26,6 +33,8 @@ import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAc
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenNotice } from "../../src/components/WrenNotice";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
@@ -58,7 +67,11 @@ export default function NetworkEndpointEditorScreen() {
   const generation = useRef(0);
   const probe = useRef<AbortController | undefined>(undefined);
   const allowRemoval = useRef(false);
-  const discardAlertOpen = useRef(false);
+  const pendingRemoval = useRef<
+    Parameters<typeof navigation.dispatch>[0] | undefined
+  >(undefined);
+  const editorFocusRef = useRef<ComponentRef<typeof Text>>(null);
+  const [discardVisible, setDiscardVisible] = useState(false);
   const [healthClock, setHealthClock] = useState(() => ({ nowMs: Date.now() }));
   useEffect(
     () =>
@@ -99,10 +112,18 @@ export default function NetworkEndpointEditorScreen() {
         mounted.current = false;
         generation.current += 1;
         probe.current?.abort();
+        pendingRemoval.current = undefined;
+        setDiscardVisible(false);
       };
     }, [load]),
   );
   useEffect(() => () => probe.current?.abort(), []);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active") probe.current?.abort();
+    });
+    return () => subscription.remove();
+  }, []);
 
   const leave = () => {
     if (router.canGoBack()) router.back();
@@ -132,39 +153,24 @@ export default function NetworkEndpointEditorScreen() {
       navigation.addListener("beforeRemove", (event) => {
         if (!dirty || saving || allowRemoval.current) return;
         event.preventDefault();
-        if (discardAlertOpen.current) return;
-        discardAlertOpen.current = true;
-        Alert.alert(
-          "Discard RPC changes?",
-          "Your endpoint edits have not been saved.",
-          [
-            {
-              style: "cancel",
-              text: "Keep editing",
-              onPress: () => {
-                discardAlertOpen.current = false;
-              },
-            },
-            {
-              style: "destructive",
-              text: "Discard",
-              onPress: () => {
-                allowRemoval.current = true;
-                discardAlertOpen.current = false;
-                navigation.dispatch(event.data.action);
-              },
-            },
-          ],
-          {
-            cancelable: true,
-            onDismiss: () => {
-              discardAlertOpen.current = false;
-            },
-          },
-        );
+        if (discardVisible) return;
+        pendingRemoval.current = event.data.action;
+        setDiscardVisible(true);
       }),
-    [dirty, navigation, saving],
+    [dirty, discardVisible, navigation, saving],
   );
+  const keepEditing = () => {
+    pendingRemoval.current = undefined;
+    setDiscardVisible(false);
+  };
+  const discardChanges = () => {
+    const action = pendingRemoval.current;
+    if (!action) return;
+    allowRemoval.current = true;
+    pendingRemoval.current = undefined;
+    setDiscardVisible(false);
+    navigation.dispatch(action);
+  };
   const savedHealth = useMemo(
     () =>
       original
@@ -211,6 +217,7 @@ export default function NetworkEndpointEditorScreen() {
         leave();
       }
     } catch (error) {
+      if (probe.current?.signal.aborted) return;
       if (mounted.current) {
         setMessage(
           error instanceof RpcAdapterError && error.code === "unavailable"
@@ -227,173 +234,196 @@ export default function NetworkEndpointEditorScreen() {
   };
 
   return (
-    <WrenScreen
-      backDisabled={saving}
-      backLabel="Networks"
-      onBack={leave}
-      subtitle="Ordered HTTPS endpoints with verified chain identity."
-      title={name}
-    >
-      {loading ? (
-        <WrenStateView
-          kind="loading"
-          message="Reading saved RPC endpoints."
-          title="Loading network…"
-        />
-      ) : !original ? (
-        <WrenStateView
-          actionLabel="Try again"
-          kind="error"
-          message={message ?? "This network is unavailable."}
-          onAction={() => void load()}
-          title="Network unavailable"
-        />
-      ) : (
-        <View style={styles.content}>
-          <View>
-            <Text accessibilityRole="header" style={styles.heading}>
-              RPC endpoints
-            </Text>
-            <Text style={styles.help}>
-              Wren tries enabled endpoints in this order and falls back when one
-              is unavailable.
-            </Text>
-          </View>
-          {endpoints.map((endpoint, index) => {
-            const activeEvidence =
-              !dirty && savedHealth?.activeEndpointId === endpoint.id;
-            const endpointHealth = activeEvidence
-              ? savedHealth?.state === "degraded"
-                ? "● Recent local check: this endpoint responded; another failed"
-                : "● Recent local check: endpoint responded"
-              : undefined;
-            return (
-              <View key={endpoint.id} style={styles.endpointCard}>
-                <View style={styles.endpointHeading}>
-                  <Text style={styles.endpointNumber}>
-                    Endpoint {index + 1}
-                  </Text>
-                  <View style={styles.endpointActions}>
-                    <SmallAction
-                      accessibilityLabel={`Move endpoint ${index + 1} up`}
-                      disabled={saving || index === 0}
-                      icon="chevron-up"
-                      onPress={() =>
-                        setEndpoints((current) =>
-                          moveRpcEndpoint(current, index, -1),
-                        )
-                      }
-                    />
-                    <SmallAction
-                      accessibilityLabel={`Move endpoint ${index + 1} down`}
-                      disabled={saving || index === endpoints.length - 1}
-                      icon="chevron-down"
-                      onPress={() =>
-                        setEndpoints((current) =>
-                          moveRpcEndpoint(current, index, 1),
-                        )
-                      }
-                    />
-                    <SmallAction
-                      accessibilityLabel={`Remove endpoint ${index + 1}`}
-                      danger
-                      disabled={saving || endpoints.length === 1}
-                      icon="failed"
-                      onPress={() =>
-                        setEndpoints((current) =>
-                          current.filter(({ id }) => id !== endpoint.id),
-                        )
-                      }
-                    />
-                    <WrenSwitch
-                      checked={endpoint.enabled}
-                      compact
-                      disabled={saving}
-                      label={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
-                      onCheckedChange={() =>
-                        setEndpoints((current) =>
-                          current.map((candidate) =>
-                            candidate.id === endpoint.id
-                              ? { ...candidate, enabled: !candidate.enabled }
-                              : candidate,
-                          ),
-                        )
-                      }
-                    />
+    <>
+      <WrenScreen
+        backDisabled={saving}
+        backLabel="Networks"
+        onBack={leave}
+        subtitle="Ordered HTTPS endpoints with verified chain identity."
+        title={name}
+      >
+        {loading ? (
+          <WrenStateView
+            kind="loading"
+            message="Reading saved RPC endpoints."
+            title="Loading network…"
+          />
+        ) : !original ? (
+          <WrenStateView
+            actionLabel="Try again"
+            kind="error"
+            message={message ?? "This network is unavailable."}
+            onAction={() => void load()}
+            title="Network unavailable"
+          />
+        ) : (
+          <View style={styles.content}>
+            <View>
+              <Text
+                accessibilityRole="header"
+                ref={editorFocusRef}
+                style={styles.heading}
+              >
+                RPC endpoints
+              </Text>
+              <Text style={styles.help}>
+                Wren tries enabled endpoints in this order and falls back when
+                one is unavailable.
+              </Text>
+            </View>
+            {endpoints.map((endpoint, index) => {
+              const activeEvidence =
+                !dirty && savedHealth?.activeEndpointId === endpoint.id;
+              const endpointHealth = activeEvidence
+                ? savedHealth?.state === "degraded"
+                  ? "● Recent local check: this endpoint responded; another failed"
+                  : "● Recent local check: endpoint responded"
+                : undefined;
+              return (
+                <View key={endpoint.id} style={styles.endpointCard}>
+                  <View style={styles.endpointHeading}>
+                    <Text style={styles.endpointNumber}>
+                      Endpoint {index + 1}
+                    </Text>
+                    <View style={styles.endpointActions}>
+                      <SmallAction
+                        accessibilityLabel={`Move endpoint ${index + 1} up`}
+                        disabled={saving || index === 0}
+                        icon="chevron-up"
+                        onPress={() =>
+                          setEndpoints((current) =>
+                            moveRpcEndpoint(current, index, -1),
+                          )
+                        }
+                      />
+                      <SmallAction
+                        accessibilityLabel={`Move endpoint ${index + 1} down`}
+                        disabled={saving || index === endpoints.length - 1}
+                        icon="chevron-down"
+                        onPress={() =>
+                          setEndpoints((current) =>
+                            moveRpcEndpoint(current, index, 1),
+                          )
+                        }
+                      />
+                      <SmallAction
+                        accessibilityLabel={`Remove endpoint ${index + 1}`}
+                        danger
+                        disabled={saving || endpoints.length === 1}
+                        icon="failed"
+                        onPress={() =>
+                          setEndpoints((current) =>
+                            current.filter(({ id }) => id !== endpoint.id),
+                          )
+                        }
+                      />
+                      <WrenSwitch
+                        checked={endpoint.enabled}
+                        compact
+                        disabled={saving}
+                        label={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
+                        onCheckedChange={() =>
+                          setEndpoints((current) =>
+                            current.map((candidate) =>
+                              candidate.id === endpoint.id
+                                ? { ...candidate, enabled: !candidate.enabled }
+                                : candidate,
+                            ),
+                          )
+                        }
+                      />
+                    </View>
                   </View>
+                  <WrenInput
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!saving}
+                    keyboardType="url"
+                    label={`RPC URL ${index + 1}`}
+                    maxLength={MAX_RPC_ENDPOINT_URL_LENGTH}
+                    onChangeText={(url) => {
+                      setMessage(undefined);
+                      setEndpoints((current) =>
+                        current.map((candidate) =>
+                          candidate.id === endpoint.id
+                            ? { ...candidate, url: url.replace(/\s+/g, "") }
+                            : candidate,
+                        ),
+                      );
+                    }}
+                    placeholder="https://…"
+                    spellCheck={false}
+                    valueRole="technical"
+                    value={endpoint.url}
+                  />
+                  {endpointHealth ? (
+                    <Text
+                      accessibilityLabel={endpointHealth.slice(2)}
+                      style={styles.health}
+                    >
+                      {endpointHealth}
+                    </Text>
+                  ) : null}
                 </View>
-                <WrenInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!saving}
-                  keyboardType="url"
-                  label={`RPC URL ${index + 1}`}
-                  maxLength={MAX_RPC_ENDPOINT_URL_LENGTH}
-                  onChangeText={(url) => {
-                    setMessage(undefined);
-                    setEndpoints((current) =>
-                      current.map((candidate) =>
-                        candidate.id === endpoint.id
-                          ? { ...candidate, url: url.replace(/\s+/g, "") }
-                          : candidate,
-                      ),
-                    );
-                  }}
-                  placeholder="https://…"
-                  spellCheck={false}
-                  valueRole="technical"
-                  value={endpoint.url}
-                />
-                {endpointHealth ? (
-                  <Text
-                    accessibilityLabel={endpointHealth.slice(2)}
-                    style={styles.health}
-                  >
-                    {endpointHealth}
-                  </Text>
-                ) : null}
-              </View>
-            );
-          })}
-          <WrenButton
-            disabled={saving || endpoints.length >= MAX_CHAIN_ENDPOINTS}
-            label={
-              endpoints.length >= MAX_CHAIN_ENDPOINTS
-                ? `Maximum of ${MAX_CHAIN_ENDPOINTS} RPC endpoints`
-                : "Add RPC endpoint"
-            }
-            onPress={() =>
-              setEndpoints((current) => [
-                ...current,
-                {
-                  id: nextRpcEndpointId(current),
-                  url: "",
-                  enabled: true,
-                },
-              ])
-            }
-            variant="secondary"
-          />
-          <Text style={styles.privacy}>
-            RPC URLs are public configuration stored on this device. Do not put
-            secret API keys in them. Endpoints can see your IP address and
-            account balance requests.
-          </Text>
-          {message ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {message}
-            </Text>
-          ) : null}
-          <WrenButton
-            busy={saving}
-            busyLabel="Verifying endpoints…"
-            disabled={!dirty}
-            label="Verify and save"
-            onPress={() => void save()}
-          />
-        </View>
-      )}
-    </WrenScreen>
+              );
+            })}
+            <WrenButton
+              disabled={saving || endpoints.length >= MAX_CHAIN_ENDPOINTS}
+              label={
+                endpoints.length >= MAX_CHAIN_ENDPOINTS
+                  ? `Maximum of ${MAX_CHAIN_ENDPOINTS} RPC endpoints`
+                  : "Add RPC endpoint"
+              }
+              onPress={() =>
+                setEndpoints((current) => [
+                  ...current,
+                  {
+                    id: nextRpcEndpointId(current),
+                    url: "",
+                    enabled: true,
+                  },
+                ])
+              }
+              variant="secondary"
+            />
+            <WrenNotice
+              message="RPC URLs are public configuration stored on this device. Do not put secret API keys in them. Endpoints can see your IP address and account balance requests."
+              title="RPC endpoint privacy"
+              tone="warning"
+            />
+            {message ? (
+              <WrenNotice
+                message={message}
+                title="RPC changes were not saved"
+                tone="danger"
+              />
+            ) : null}
+            <WrenButton
+              busy={saving}
+              busyLabel="Verifying endpoints…"
+              disabled={!dirty}
+              label="Verify and save"
+              onPress={() => void save()}
+            />
+          </View>
+        )}
+      </WrenScreen>
+      <WrenReviewOverlay
+        confirmLabel="Discard changes"
+        consequence="Your unsaved RPC endpoint order, URLs, and enabled choices will be lost. The last verified configuration stays active."
+        kind="destructive"
+        onCancel={keepEditing}
+        onConfirm={discardChanges}
+        restoreFocusRef={editorFocusRef}
+        title="Discard RPC changes?"
+        visible={discardVisible}
+      >
+        <WrenNotice
+          message="No saved network configuration has changed yet."
+          title="Unsaved edits only"
+        />
+      </WrenReviewOverlay>
+    </>
   );
 }
 
@@ -451,12 +481,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[2],
     justifyContent: "space-between",
+    flexWrap: "wrap",
   },
   endpointNumber: { ...wrenTextStyles.small, color: wrenColors.textPrimary },
   endpointActions: {
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "flex-end",
+    flexWrap: "wrap",
   },
   health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   smallAction: {
@@ -467,7 +499,6 @@ const styles = StyleSheet.create({
   },
   actionText: { ...wrenTextStyles.small, color: wrenColors.gold },
   dangerText: { ...wrenTextStyles.small, color: wrenColors.danger },
-  privacy: { ...wrenTextStyles.small, color: wrenColors.warning },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
   disabled: { opacity: 0.42 },
   pressed: { opacity: 0.68 },

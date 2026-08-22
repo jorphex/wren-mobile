@@ -107,11 +107,11 @@ export default function AddContactScreen() {
         if (!mounted.current || AppState.currentState !== "active") return;
         setEnsObservation(observation);
         setSuggestedLabel(observation.name);
-        setEnsStatus(`${observation.name} resolves to ${observation.address}`);
+        setEnsStatus(`${observation.name} → ${observation.address}`);
       },
       onRejected: () => {
         if (!mounted.current || AppState.currentState !== "active") return;
-        setEnsStatus("This ENS name could not be resolved on Ethereum.");
+        setEnsStatus("ENS name not found on Ethereum.");
       },
     });
   };
@@ -162,11 +162,9 @@ export default function AddContactScreen() {
               setEnsObservation(observation);
               setSuggestedLabel(observation.name);
               setEnsStatus(
-                `${observation.name} now resolves to ${observation.address}`,
+                `${observation.name} now points to ${observation.address}`,
               );
-              setError(
-                "This ENS name resolved differently since lookup. Review the new address.",
-              );
+              setError("This ENS name changed. Review the new address.");
             }
             return;
           }
@@ -201,7 +199,7 @@ export default function AddContactScreen() {
       if (mounted.current) {
         setError(
           needsEnsResolution && !(cause instanceof ContactPreparationError)
-            ? "This ENS name could not be resolved through the configured Ethereum RPC."
+            ? "ENS could not be resolved through the configured Ethereum RPC."
             : contactPreparationCopy(cause),
         );
       }

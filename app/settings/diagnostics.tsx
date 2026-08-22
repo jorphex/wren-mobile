@@ -11,6 +11,7 @@ import { readChainRegistry } from "../../src/application/chainRegistry";
 import { buildSanitizedDiagnosticsBundle } from "../../src/application/diagnosticsBundle";
 import { PUBLIC_DATABASE_SCHEMA_VERSION } from "../../src/adapters/sqlite/migrations";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
@@ -112,20 +113,22 @@ export default function DiagnosticsScreen() {
         />
       ) : facts ? (
         <View style={styles.content}>
-          <Text style={styles.note}>
-            Review this bundle before sharing. It excludes addresses, keys,
-            recovery phrases, transaction history, RPC URLs, and remote errors.
-          </Text>
+          <WrenNotice
+            message="Review this bundle before sharing. It excludes addresses, keys, recovery phrases, transaction history, RPC URLs, and remote errors."
+            title="Private wallet data is excluded"
+            tone="warning"
+          />
           <WrenButton label="Copy diagnostics" onPress={() => void copy()} />
           {copyState ? (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={copyState === "copied" ? styles.success : styles.error}
-            >
-              {copyState === "copied"
-                ? "Diagnostics copied."
-                : "Couldn’t copy diagnostics."}
-            </Text>
+            <WrenNotice
+              message={
+                copyState === "copied"
+                  ? "Diagnostics copied."
+                  : "Couldn’t copy diagnostics."
+              }
+              title={copyState === "copied" ? "Copied" : "Could not copy"}
+              tone={copyState === "copied" ? "success" : "danger"}
+            />
           ) : null}
           <Text accessibilityRole="header" style={styles.label}>
             Preview
@@ -141,7 +144,6 @@ export default function DiagnosticsScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[3] },
-  note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   label: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   bundle: {
     ...wrenTextStyles.mono,
@@ -151,6 +153,4 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
     padding: wrenSpace[3],
   },
-  success: { ...wrenTextStyles.small, color: wrenColors.success },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

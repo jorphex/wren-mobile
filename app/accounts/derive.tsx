@@ -15,6 +15,12 @@ import {
 } from "../../src/application/nativeSeedAccountDerivation";
 import { readActiveSeedVaultDerivationSnapshot } from "../../src/adapters/sqlite/secretAccounts";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
+import {
+  WrenFactRow,
+  WrenLedgerSection,
+} from "../../src/components/WrenLedger";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -27,7 +33,12 @@ import {
   MIN_SEED_ACCOUNT_NUMBER,
   seedAccountDerivationFromPath,
 } from "../../src/domain/seedAccountDerivation";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import {
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 
 const VAULT_ID = /^[0-9a-f]{32}$/;
 
@@ -79,6 +90,7 @@ function DerivationUnavailableScreen() {
 }
 
 function EnabledDeriveAccountScreen() {
+  const largeText = useWrenLargeTextLayout();
   const database = useSQLiteContext();
   const navigateOnce = useSingleNavigation();
   const navigation = useNavigation();
@@ -280,6 +292,19 @@ function EnabledDeriveAccountScreen() {
 
   return (
     <WrenScreen
+      actionShelf={
+        state.phase === "ready" ? (
+          <WrenActionShelf>
+            <WrenButton
+              busy={busy}
+              busyLabel="Adding account…"
+              disabled={accountNumberAlreadyAdded || !nativeAvailable}
+              label="Add account"
+              onPress={derive}
+            />
+          </WrenActionShelf>
+        ) : undefined
+      }
       backDisabled={busy}
       backLabel="Accounts"
       onBack={leave}
@@ -306,7 +331,12 @@ function EnabledDeriveAccountScreen() {
             <Text accessibilityRole="header" style={styles.sectionTitle}>
               Account number
             </Text>
-            <View style={styles.pickerControls}>
+            <View
+              style={[
+                styles.pickerControls,
+                largeText && styles.pickerControlsLargeText,
+              ]}
+            >
               <WrenButton
                 accessibilityLabel="Previous account number"
                 disabled={busy || accountNumber <= MIN_SEED_ACCOUNT_NUMBER}
@@ -353,33 +383,25 @@ function EnabledDeriveAccountScreen() {
               />
             ) : null}
           </View>
-          <View style={styles.fact}>
-            <Text style={styles.label}>Derivation path</Text>
-            <Text selectable style={styles.path}>
-              {derivationPath}
-            </Text>
-          </View>
-          <View style={styles.warning}>
-            <Text style={styles.warningText}>
-              This creates a new public address from this recovery phrase. It
-              does not move funds from your existing account.
-            </Text>
-          </View>
-          {failure ? (
-            <View accessibilityRole="alert" style={styles.failure}>
-              <Text accessibilityRole="header" style={styles.failureTitle}>
-                Account could not be added
-              </Text>
-              <Text style={styles.failureText}>Nothing was changed.</Text>
-            </View>
-          ) : null}
-          <WrenButton
-            busy={busy}
-            busyLabel="Adding account…"
-            disabled={accountNumberAlreadyAdded || !nativeAvailable}
-            label="Add account"
-            onPress={derive}
+          <WrenLedgerSection title="Public account details">
+            <WrenFactRow
+              divided={false}
+              label="Derivation path"
+              value={derivationPath}
+              valueRole="technical"
+            />
+          </WrenLedgerSection>
+          <WrenNotice
+            message="This does not move funds from an existing account."
+            title="A new public address will be created"
           />
+          {failure ? (
+            <WrenNotice
+              message="Nothing was changed."
+              tone="danger"
+              title="Account could not be added"
+            />
+          ) : null}
         </View>
       )}
     </WrenScreen>
@@ -395,6 +417,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[2],
   },
+  pickerControlsLargeText: {
+    alignItems: "stretch",
+    flexDirection: "column",
+  },
   pickerButton: { flex: 1 },
   accountNumber: {
     ...wrenTextStyles.mono,
@@ -404,25 +430,4 @@ const styles = StyleSheet.create({
   },
   alreadyAdded: { ...wrenTextStyles.small, color: wrenColors.warning },
   sectionTitle: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
-  fact: { gap: wrenSpace[1] },
-  label: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  path: { ...wrenTextStyles.mono, color: wrenColors.textPrimary },
-  warning: {
-    backgroundColor: wrenColors.warningSoft,
-    borderColor: wrenColors.warning,
-    borderRadius: 5,
-    borderWidth: 1,
-    padding: wrenSpace[4],
-  },
-  warningText: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
-  failure: {
-    backgroundColor: wrenColors.dangerSoft,
-    borderColor: wrenColors.danger,
-    borderRadius: 5,
-    borderWidth: 1,
-    gap: wrenSpace[1],
-    padding: wrenSpace[4],
-  },
-  failureTitle: { ...wrenTextStyles.body, color: wrenColors.danger },
-  failureText: { ...wrenTextStyles.small, color: wrenColors.textPrimary },
 });

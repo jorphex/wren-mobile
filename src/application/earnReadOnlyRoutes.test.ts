@@ -86,7 +86,10 @@ test("Kong metadata remains account-free and optional", () => {
   assert.match(overview, /Yearn Kong · APY, TVL, and risk/u);
   assert.match(overview, /WrenEvidenceText trust="third-party"/u);
   assert.match(overview, /catalog\.metadataPhase === "loading"/u);
-  assert.match(overview, /Vault list is local\. Yearn data is unavailable/u);
+  assert.match(
+    overview,
+    /vault list is fixed locally\. Unverified Yearn APY, TVL, and risk data is unavailable/iu,
+  );
   assert.match(detail, /formatObservationTime/u);
 });
 
@@ -114,7 +117,7 @@ test("position reads are one-vault, focus-scoped, and cancelled on blur or backg
   assert.match(positionHook, /useLayoutEffect/u);
   assert.match(catalogHook, /readEarnReadAuthoritySnapshot/u);
   assert.match(catalogHook, /startEarnReadLifecycle/u);
-  assert.match(detail, /Your public address is being sent to your configured/u);
+  assert.match(detail, /Your public address is sent to your configured/u);
   assert.match(detail, /This position request sent your public address/u);
   assert.match(detail, /Position data is over five minutes old/u);
 });
@@ -139,9 +142,9 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
   assert.doesNotMatch(workflowActions, /vault\.chainId !== "eip155:1"/u);
   assert.match(
     workflowActions,
-    /On-chain checks use your configured \{vault\.chainName\} RPC\./u,
+    /`On-chain checks use your configured \$\{vault\.chainName\} RPC\.`/u,
   );
-  assert.match(detail, /Built-in \{vault\.chainName\} vault rules apply/u);
+  assert.match(detail, /`Built-in \$\{vault\.chainName\} vault rules apply\./u);
   assert.doesNotMatch(detail, /View only · no approvals/u);
   assert.doesNotMatch(workflowActions, /error\.message\.length/u);
   assert.doesNotMatch(

@@ -6,12 +6,28 @@ const source = async (path) =>
   readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
 test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
-  const [layout, wallet, activity, control, accountLabels] = await Promise.all([
+  const [
+    layout,
+    wallet,
+    activity,
+    control,
+    accountLabels,
+    accountHeader,
+    balanceSummary,
+    quickActions,
+    homeAssets,
+    assetRow,
+  ] = await Promise.all([
     source("app/(tabs)/_layout.tsx"),
     source("app/(tabs)/index.tsx"),
     source("app/(tabs)/activity.tsx"),
     source("app/(tabs)/control.tsx"),
     source("src/application/accountLabels.ts"),
+    source("src/components/home/HomeAccountHeader.tsx"),
+    source("src/components/home/HomeBalanceSummary.tsx"),
+    source("src/components/home/HomeQuickActions.tsx"),
+    source("src/components/home/HomeAssetSection.tsx"),
+    source("src/components/assets/AssetBalanceRow.tsx"),
   ]);
 
   assert.match(layout, /import \{ Tabs \} from "expo-router"/u);
@@ -34,7 +50,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(wallet, /MAX_WALLET_ASSET_PREVIEW = 7/u);
   assert.match(
     wallet,
-    /\[nativeItem, \.\.\.tokenItems\]\.sort\(compareWalletAssetInventory\)/u,
+    /\[nativeItem, \.\.\.tokenItems\]\.sort\(compareHomeWalletAssets\)/u,
   );
   assert.match(
     wallet,
@@ -45,19 +61,19 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
     wallet,
     /walletAssetInventory\.slice\(\s*0,\s*MAX_WALLET_ASSET_PREVIEW/u,
   );
-  assert.match(wallet, /left\.totalUsdMicros \?\? 0n/u);
-  assert.match(wallet, /compareNormalizedAmounts/u);
-  assert.match(wallet, /left\.assetId\.localeCompare\(right\.assetId\)/u);
+  assert.match(homeAssets, /left\.totalUsdMicros \?\? 0n/u);
+  assert.match(homeAssets, /normalizedLeft/u);
+  assert.match(homeAssets, /left\.assetId\.localeCompare\(right\.assetId\)/u);
   assert.doesNotMatch(wallet, /walletAssetOverflow|Assets · \+/u);
   assert.match(
-    wallet,
-    /<Text style=\{styles\.sectionAction\}>[\s\S]*?\{walletAssetInventory\.length\} assets[\s\S]*?<\/Text>/u,
+    homeAssets,
+    /<Text style=\{styles\.actionLabel\}>\{count\} assets<\/Text>/u,
   );
   assert.match(
-    wallet,
-    /accessibilityLabel=\{`View all \$\{walletAssetInventory\.length\} assets`\}/u,
+    homeAssets,
+    /accessibilityLabel=\{`View all \$\{count\} assets`\}/u,
   );
-  assert.match(wallet, /if \(!presentation\) \{/u);
+  assert.match(homeAssets, /if \(!presentation\) \{/u);
   assert.match(wallet, /balance\.snapshot\.baseUnits === 0n\) continue/u);
   assert.doesNotMatch(wallet, /sortedVisibleTokens/u);
   assert.match(wallet, /<RefreshControl/u);
@@ -65,24 +81,17 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.doesNotMatch(wallet, /accessibilityLabel="Refresh balance"/u);
   assert.doesNotMatch(wallet, /priceDisclosure|>DefiLlama</u);
   assert.match(wallet, /Clipboard\.setStringAsync\(displayAccount\.address\)/u);
-  assert.match(wallet, /addressCopied \? "verified" : "copy"/u);
+  assert.match(accountHeader, /addressCopied \? "verified" : "copy"/u);
   assert.match(wallet, /imageStyle=\{styles\.emptyArtworkShift\}/u);
-  assert.match(wallet, /displayAccount && styles\.contentWithAccount/u);
-  assert.match(
-    wallet,
-    /function WalletAssetPreviewRow[\s\S]*?<Pressable[\s\S]*?accessible[\s\S]*?accessibilityLabel=\{accessibilityLabel\}/u,
-  );
-  assert.match(
-    wallet,
-    /account balance, change, and holding value hidden; unit price/u,
-  );
-  assert.match(wallet, /price unavailable/u);
-  assert.match(wallet, /contentWithAccount: \{ paddingTop: wrenSpace\[3\] \}/u);
+  assert.match(wallet, /<WrenScreen/u);
+  assert.match(wallet, /<HomeAccountHeader/u);
+  assert.match(wallet, /<HomeAssetSection/u);
+  assert.match(homeAssets, /<AssetBalanceRow/u);
+  assert.match(assetRow, /accessibilityLabel=\{accessibilityLabel\}/u);
+  assert.match(assetRow, /account balance and holding value hidden/u);
+  assert.match(homeAssets, /Price unavailable/u);
   assert.match(wallet, /translateX: 10/u);
-  assert.match(
-    wallet,
-    /\{displayAccount \? \([\s\S]*?<View style=\{styles\.headerActions\}>/u,
-  );
+  assert.match(wallet, /hero=\{[\s\S]*displayAccount \? \(/u);
   assert.match(wallet, /networkPresentationName/u);
   assert.match(control, /navigateOnce\("\/earn"\)/u);
   assert.match(control, /showChevron/u);
@@ -93,47 +102,44 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(wallet, /accountSheetLabels\[account\.id\]/u);
   assert.match(accountLabels, /totals\[kind\] > 1/u);
   assert.doesNotMatch(wallet, /totalBalanceHeadingSpacer/u);
-  assert.match(wallet, />TOTAL BALANCE<\/Text>/u);
+  assert.match(balanceSummary, />Total balance<\/Text>/u);
   assert.doesNotMatch(wallet, /totalBalanceVisibilityButton/u);
-  assert.match(wallet, /hitSlop=\{12\}/u);
-  assert.match(wallet, /maxFontSizeMultiplier=\{1\.4\}/u);
-  assert.match(wallet, /adjustsFontSizeToFit/u);
+  assert.match(balanceSummary, /minHeight: 48/u);
+  assert.doesNotMatch(balanceSummary, /adjustsFontSizeToFit|numberOfLines/u);
   assert.match(
-    wallet,
-    /totalBalance: \{[\s\S]*?marginTop: wrenSpace\[4\][\s\S]*?minHeight: 60/u,
-  );
-  assert.match(
-    wallet,
-    /totalBalanceValue: \{[\s\S]*?fontFamily: wrenFonts\.monoRegular[\s\S]*?fontSize: 28/u,
+    balanceSummary,
+    /fontFamily: wrenFonts\.monoRegular[\s\S]*?fontSize: 28/u,
   );
   assert.doesNotMatch(wallet, /marginTop: -16/u);
+  assert.match(quickActions, /rootLargeText: \{ flexWrap: "wrap" \}/u);
+  assert.match(quickActions, /minHeight: 58/u);
+  assert.match(quickActions, /name=\{icon\} size=\{22\}/u);
   assert.match(
-    wallet,
-    /quickActions: \{[\s\S]*?marginTop: wrenSpace\[4\][\s\S]*?minHeight: 58[\s\S]*?quickActionsLarge: \{ flexWrap: "wrap" \}[\s\S]*?quickAction: \{[\s\S]*?gap: wrenSpace\[2\][\s\S]*?minHeight: 58/u,
-  );
-  assert.match(wallet, /name=\{icon\} size=\{24\}/u);
-  assert.match(
-    wallet,
-    /accountName: \{[\s\S]*?color: wrenColors\.textSecondary[\s\S]*?fontFamily: wrenFonts\.uiMedium[\s\S]*?fontSize: 15/u,
+    accountHeader,
+    /color: wrenColors\.textPrimary[\s\S]*?fontFamily: wrenFonts\.uiSemibold[\s\S]*?fontSize: 16/u,
   );
   assert.match(
-    wallet,
-    /networkPill: \{[\s\S]*?minHeight: 48[\s\S]*?paddingHorizontal: wrenSpace\[2\]/u,
+    accountHeader,
+    /network: \{[\s\S]*?minHeight: 48[\s\S]*?paddingHorizontal: wrenSpace\[2\]/u,
   );
   assert.doesNotMatch(
-    wallet.slice(
-      wallet.indexOf("networkPill: {"),
-      wallet.indexOf("networkPillContent: {"),
+    accountHeader.slice(
+      accountHeader.indexOf("network: {"),
+      accountHeader.indexOf("networkLargeText:"),
     ),
     /borderWidth/u,
   );
-  assert.match(
-    wallet,
-    /assetFiatValue: \{[\s\S]*?color: wrenColors\.textMuted/u,
-  );
+  assert.match(assetRow, /positionValue:[\s\S]*?color: wrenColors\.textMuted/u);
   assert.match(layout, /useSafeAreaInsets/u);
-  assert.match(layout, /largeText \? 72 \+ insets\.bottom : 56/u);
-  assert.match(layout, /largeText \? insets\.bottom \+ 4 : 4/u);
+  assert.match(
+    layout,
+    /const tabLabelLineHeight = Math\.ceil\(16 \* Math\.max\(fontScale, 1\)\)/u,
+  );
+  assert.match(
+    layout,
+    /const tabBarHeight = tabBarContentHeight \+ insets\.bottom/u,
+  );
+  assert.match(layout, /paddingBottom: insets\.bottom \+ 4/u);
   assert.match(wallet, /walletConnect\.busy/u);
   assert.match(activity, /useActivityTimeline/u);
   assert.match(control, /navigateOnce\("\/accounts"\)/u);
@@ -150,7 +156,7 @@ test("account selection, account types, and watch admission stay distinct", asyn
   ]);
   const selector = wallet.slice(
     wallet.indexOf('activeSheet === "accounts" ? ('),
-    wallet.indexOf('activeSheet === "receive"'),
+    wallet.indexOf('activeSheet === "network"'),
   );
 
   assert.doesNotMatch(selector, /Choose the account used|Add an account/u);
@@ -261,13 +267,18 @@ test("empty Contacts keeps one emphasized add action", async () => {
 
 test("Home keeps WalletConnect pairing, review, and session management distinct", async () => {
   const wallet = await source("app/(tabs)/index.tsx");
+  const presenter = await source(
+    "src/components/home/HomeWalletConnectPresenter.tsx",
+  );
+  const homeWalletConnect = `${wallet}\n${presenter}`;
   const walletConnect = await source("src/application/useWalletConnect.ts");
   const walletConnectProvider = await source(
     "src/components/walletConnect/WalletConnectProvider.tsx",
   );
 
-  assert.match(wallet, /activeSheet === "connections" \? \(/u);
-  assert.match(wallet, /activeSheet === "walletconnect" \? \(/u);
+  assert.match(wallet, /<HomeWalletConnectPresenter/u);
+  assert.match(presenter, /activeSurface === "connections" \? \(/u);
+  assert.match(presenter, /activeSurface === "walletconnect" \? \(/u);
   assert.match(wallet, /setActiveSheet\("connections"\)/u);
   assert.match(wallet, /AppState\.addEventListener\("change"/u);
   assert.match(wallet, /setPairingUri\(""\)/u);
@@ -277,27 +288,32 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
     /Connection request from \$\{proposalPresentation\?\.label \?\? "Unknown app"\}/u,
   );
   assert.match(wallet, /Switching accounts disconnects/u);
-  assert.match(wallet, /Domain check/u);
-  assert.match(wallet, /Domain checked/u);
-  assert.match(wallet, /Not granted/u);
-  assert.match(wallet, /presentWalletConnectMethods/u);
-  assert.match(wallet, /networkPresentationName/u);
-  assert.match(wallet, /walletConnect\.state\.sessionViews\.map/u);
+  assert.match(presenter, /Domain check/u);
+  assert.match(presenter, /Domain checked/u);
+  assert.match(presenter, /Not granted/u);
+  assert.match(presenter, /presentWalletConnectMethods/u);
+  assert.match(presenter, /networkPresentationName/u);
+  assert.match(presenter, /controller\.state\.sessionViews\.map/u);
   assert.match(wallet, /confirmDisconnectSession/u);
   assert.match(wallet, /This ends the WalletConnect session for/u);
-  assert.match(wallet, /supportedMethods: walletConnectSupportedMethods/u);
+  assert.match(wallet, /proposalAuthority=\{walletConnectAuthority\}/u);
+  assert.match(presenter, /proposal\.grantable\?\.methods \?\? \[\]/u);
   assert.match(walletConnectProvider, /supportedSessionMethods/u);
-  assert.match(wallet, /<WrenSheet/u);
-  assert.match(wallet, /proposal\.verification === "UNKNOWN"/u);
+  assert.match(presenter, /<WrenSheet/u);
+  assert.match(presenter, /<WrenReviewOverlay/u);
+  assert.match(presenter, /proposal\.verification === "UNKNOWN"/u);
   assert.match(
-    wallet,
+    presenter,
     /formatWalletConnectSessionExpiry\(proposal\.expiresAt\)/u,
   );
-  assert.match(wallet, /dismissDisabled=\{/u);
-  assert.doesNotMatch(wallet, /styles\.sheetHandle/u);
-  assert.match(wallet, /onCancel=\{closeSheet\}/u);
-  assert.match(wallet, /onPaired=\{\(\) => setPairingMode\("waiting"\)\}/u);
-  assert.match(wallet, /title="Pairing ready"/u);
+  assert.match(presenter, /dismissDisabled=\{controller\.busy\}/u);
+  assert.doesNotMatch(homeWalletConnect, /styles\.sheetHandle/u);
+  assert.match(presenter, /onCancel=\{onClose\}/u);
+  assert.match(
+    presenter,
+    /onPaired=\{\(\) => onSetPairingMode\("waiting"\)\}/u,
+  );
+  assert.match(presenter, /title="Pairing ready"/u);
   assert.match(walletConnect, /restoreCurrentAccount/u);
   assert.match(
     walletConnect,
@@ -339,13 +355,15 @@ test("pushed routes optically align only the back glyph", async () => {
 });
 
 test("shared route motion is brief and respects Reduce Motion", async () => {
-  const [background, design, assets, send, sheet] = await Promise.all([
-    source("src/components/WrenBackground.tsx"),
-    source("src/design/wren.ts"),
-    source("app/assets/index.tsx"),
-    source("app/send/index.tsx"),
-    source("src/components/WrenSheet.tsx"),
-  ]);
+  const [background, design, assets, sendRoute, sendComposer, sheet] =
+    await Promise.all([
+      source("src/components/WrenBackground.tsx"),
+      source("src/design/wren.ts"),
+      source("app/assets/index.tsx"),
+      source("app/send/index.tsx"),
+      source("src/components/send/SendComposer.tsx"),
+      source("src/components/WrenSheet.tsx"),
+    ]);
 
   assert.match(design, /AccessibilityInfo\.isReduceMotionEnabled/u);
   assert.match(design, /reduceMotionChanged/u);
@@ -361,7 +379,9 @@ test("shared route motion is brief and respects Reduce Motion", async () => {
     /if \(reduceMotion\)[\s\S]*contentTransition\.setValue\(1\)/u,
   );
   assert.match(assets, /<WrenSheet/u);
-  assert.match(send, /<WrenSheet/u);
+  assert.match(sendRoute, /<WrenScreen/u);
+  assert.match(sendComposer, /<WrenSheet/u);
+  assert.doesNotMatch(sendComposer, /<Modal/u);
   assert.match(sheet, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
   assert.match(sheet, /useWrenReducedMotion/u);
 });

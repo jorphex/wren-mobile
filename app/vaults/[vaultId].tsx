@@ -24,6 +24,11 @@ import {
   type ManagedVaultAccountSnapshot,
 } from "../../src/adapters/sqlite/secretAccounts";
 import { WrenButton } from "../../src/components/WrenButton";
+import {
+  WrenFactRow,
+  WrenLedgerSection,
+} from "../../src/components/WrenLedger";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -165,7 +170,7 @@ export default function VaultSettingsScreen() {
       backDisabled={busy}
       backLabel="Account"
       onBack={leave}
-      subtitle="Protected secret and deletion controls."
+      subtitle="Protected secrets and deletion."
       title="Vault settings"
     >
       {!resolved ? (
@@ -185,36 +190,43 @@ export default function VaultSettingsScreen() {
       ) : (
         <View style={styles.content}>
           {pending ? (
-            <View accessible accessibilityRole="alert" style={styles.pending}>
-              <Text accessibilityRole="header" style={styles.sectionTitle}>
-                Finish vault deletion
-              </Text>
-              <Text style={styles.body}>
-                Vault deletion was interrupted. Your accounts are already
-                disabled — retry to finish removing this vault.
-              </Text>
-            </View>
+            <WrenNotice
+              message="Accounts in this vault are disabled. Retry to finish removing it."
+              tone="warning"
+              title="Vault deletion was interrupted"
+            />
           ) : null}
           {message ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {message}
-            </Text>
+            <WrenNotice
+              message={message}
+              tone="danger"
+              title="Vault action stopped"
+            />
           ) : null}
-          <View style={styles.summary}>
-            <Text style={styles.label}>Vault type</Text>
-            <Text style={styles.value}>
-              {snapshot.vault.type === "seed"
-                ? "Recovery phrase vault"
-                : "Private-key vault"}
-            </Text>
-            <Text style={styles.label}>Accounts on this device</Text>
-            <Text style={styles.value}>{snapshot.accounts.length}</Text>
-            {snapshot.accounts.map((account) => (
-              <Text key={account.id} selectable style={styles.address}>
-                {account.address}
-              </Text>
+          <WrenLedgerSection title="Vault details">
+            <WrenFactRow
+              label="Type"
+              value={
+                snapshot.vault.type === "seed"
+                  ? "Recovery phrase"
+                  : "Private key"
+              }
+            />
+            <WrenFactRow
+              divided={snapshot.accounts.length > 0}
+              label="Accounts on this device"
+              value={snapshot.accounts.length}
+            />
+            {snapshot.accounts.map((account, index) => (
+              <WrenFactRow
+                key={account.id}
+                divided={index < snapshot.accounts.length - 1}
+                label={`Account ${index + 1}`}
+                value={account.address}
+                valueRole="technical"
+              />
             ))}
-          </View>
+          </WrenLedgerSection>
           {!pending ? (
             <View style={styles.recoverySection}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -274,15 +286,18 @@ export default function VaultSettingsScreen() {
               cannot recover the deleted secret.
             </Text>
             {vaultLifecycle.phase === "starting" ? (
-              <Text accessibilityLiveRegion="polite" style={styles.unavailable}>
-                Checking secure storage and authentication…
-              </Text>
+              <WrenNotice
+                message="Deletion stays disabled until this check finishes."
+                tone="pending"
+                title="Checking secure storage"
+              />
             ) : vaultLifecycle.phase === "error" ? (
-              <View>
-                <Text accessibilityRole="alert" style={styles.unavailable}>
-                  Secure storage status could not be checked. Deletion remains
-                  disabled.
-                </Text>
+              <View style={styles.retry}>
+                <WrenNotice
+                  message="Deletion remains disabled."
+                  tone="warning"
+                  title="Secure storage status could not be checked"
+                />
                 <WrenButton
                   label="Try again"
                   onPress={vaultLifecycle.refresh}
@@ -290,10 +305,11 @@ export default function VaultSettingsScreen() {
                 />
               </View>
             ) : !nativeAvailable ? (
-              <Text accessibilityRole="alert" style={styles.unavailable}>
-                Vault deletion is not available right now. This build or device
-                has not passed secure storage and authentication checks.
-              </Text>
+              <WrenNotice
+                message="This build or device has not passed the required checks."
+                tone="warning"
+                title="Vault deletion is not available right now"
+              />
             ) : null}
             <WrenButton
               accessibilityHint={
@@ -317,15 +333,6 @@ export default function VaultSettingsScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[5] },
-  pending: {
-    backgroundColor: wrenColors.warningSoft,
-    borderColor: wrenColors.warning,
-    borderRadius: 5,
-    borderWidth: 1,
-    gap: wrenSpace[2],
-    padding: wrenSpace[4],
-  },
-  summary: { gap: wrenSpace[2] },
   dangerSection: {
     borderTopColor: wrenColors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -346,9 +353,5 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
-  label: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  value: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
-  address: { ...wrenTextStyles.mono, color: wrenColors.textPrimary },
-  unavailable: { ...wrenTextStyles.small, color: wrenColors.warning },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
+  retry: { gap: wrenSpace[2] },
 });

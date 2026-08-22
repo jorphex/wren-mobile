@@ -6,6 +6,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import { createContact, MAX_CONTACTS } from "../../domain/contact";
 import {
+  ContactImportAuthorityExpiredError,
   deleteContact,
   insertContact,
   listContacts,
@@ -51,6 +52,71 @@ function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
     },
   };
   return adapter as unknown as SQLiteDatabase;
+}
+
+function pausedContactInsertAdapter(database: DatabaseSync): Readonly<{
+  adapter: SQLiteDatabase;
+  insertReached: Promise<void>;
+  resumeInsert: () => void;
+}> {
+  let pauseFirstContactInsert = true;
+  let markInsertReached: (() => void) | undefined;
+  let releaseInsert: (() => void) | undefined;
+  const insertReached = new Promise<void>((resolve) => {
+    markInsertReached = resolve;
+  });
+  const resume = new Promise<void>((resolve) => {
+    releaseInsert = resolve;
+  });
+  const adapter = {
+    async execAsync(sql: string) {
+      database.exec(sql);
+    },
+    async runAsync(sql: string, parameters?: unknown) {
+      if (pauseFirstContactInsert && /INSERT INTO contacts/u.test(sql)) {
+        pauseFirstContactInsert = false;
+        if (!markInsertReached) throw new Error("Import pause is unavailable");
+        markInsertReached();
+        await resume;
+      }
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.run()
+        : statement.run(parameters as Record<string, string | number | null>);
+    },
+    async getFirstAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.get()
+        : statement.get(parameters as Record<string, string | number | null>);
+    },
+    async getAllAsync(sql: string, parameters?: unknown) {
+      const statement = database.prepare(sql);
+      return parameters === undefined
+        ? statement.all()
+        : statement.all(parameters as Record<string, string | number | null>);
+    },
+    async withExclusiveTransactionAsync(
+      operation: (transaction: SQLiteDatabase) => Promise<void>,
+    ) {
+      database.exec("BEGIN EXCLUSIVE");
+      try {
+        await operation(adapter as unknown as SQLiteDatabase);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return Object.freeze({
+    adapter: adapter as unknown as SQLiteDatabase,
+    insertReached,
+    resumeInsert: () => {
+      if (!releaseInsert) throw new Error("Import pause is unavailable");
+      releaseInsert();
+    },
+  });
 }
 
 function contact(
@@ -371,6 +437,32 @@ describe("SQLite contact repository", () => {
       (await listContacts(adapter)).map((entry) => entry.label),
       ["Alice", "Bob"],
     );
+    database.close();
+  });
+
+  test("rolls back an import when the route-owned authority expires during a paused write", async () => {
+    const database = new DatabaseSync(":memory:");
+    const setupAdapter = sqliteAdapter(database);
+    await migratePublicDatabase(setupAdapter);
+    const paused = pausedContactInsertAdapter(database);
+    const controller = new AbortController();
+    let focused = true;
+
+    const importing = mergeImportedContacts(
+      paused.adapter,
+      [contact(1, "Blurred import")],
+      {
+        isCurrent: () => focused,
+        signal: controller.signal,
+      },
+    );
+    await paused.insertReached;
+    focused = false;
+    controller.abort();
+    paused.resumeInsert();
+
+    await assert.rejects(importing, ContactImportAuthorityExpiredError);
+    assert.deepEqual(await listContacts(setupAdapter), []);
     database.close();
   });
 });

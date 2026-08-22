@@ -4,14 +4,25 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../design/wren";
 import { WrenButton } from "./WrenButton";
 import { WrenIcon, type WrenIconName } from "./WrenIcon";
 
+type WrenStateAction =
+  | Readonly<{ actionLabel: string; onAction: () => void }>
+  | Readonly<{ actionLabel?: never; onAction?: never }>;
+
 export type WrenStateViewProps = Readonly<{
   title: string;
   message: string;
-  kind?: "loading" | "empty" | "error" | "offline";
+  /** Pending and uncertain are distinct: neither claims on-chain success. */
+  kind?:
+    | "loading"
+    | "empty"
+    | "error"
+    | "offline"
+    | "pending"
+    | "uncertain"
+    | "success";
   icon?: WrenIconName;
-  actionLabel?: string;
-  onAction?: () => void;
-}>;
+}> &
+  WrenStateAction;
 
 export function WrenStateView({
   actionLabel,
@@ -21,7 +32,24 @@ export function WrenStateView({
   onAction,
   title,
 }: WrenStateViewProps) {
-  const alert = kind === "error" || kind === "offline";
+  const alert = kind === "error" || kind === "offline" || kind === "uncertain";
+  const stateIcon =
+    icon ??
+    (kind === "pending" || kind === "loading"
+      ? "pending"
+      : kind === "success"
+        ? "verified"
+        : kind === "error"
+          ? "failed"
+          : kind === "uncertain" || kind === "offline"
+            ? "alert"
+            : undefined);
+  const stateColor =
+    kind === "success"
+      ? wrenColors.success
+      : alert || kind === "pending"
+        ? wrenColors.warning
+        : wrenColors.gold;
   return (
     <View
       accessibilityLiveRegion={kind === "loading" ? "polite" : undefined}
@@ -35,11 +63,11 @@ export function WrenStateView({
           size="small"
         />
       ) : null}
-      {icon ? (
+      {stateIcon ? (
         <WrenIcon
           accessibilityElementsHidden
-          color={alert ? wrenColors.warning : wrenColors.gold}
-          name={icon}
+          color={stateColor}
+          name={stateIcon}
           size={28}
         />
       ) : null}

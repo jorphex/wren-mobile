@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, useWindowDimensions } from "react-native";
 import type { TextStyle, ViewStyle } from "react-native";
 
 /**
@@ -85,13 +85,14 @@ export const wrenRadii = {
   input: 0,
   sm: 5,
   control: 5,
-  emphasized: 7,
+  /** Desktop's 8 dp emphasized card and sheet edge. */
+  emphasized: 8,
   /** @deprecated Prefer the role-based control radius. */
   md: 5,
   /** @deprecated Prefer the role-based emphasized radius. */
-  lg: 7,
+  lg: 8,
   /** @deprecated Prefer the role-based emphasized radius. */
-  xl: 7,
+  xl: 8,
   pill: 999,
 } as const;
 
@@ -99,9 +100,25 @@ export const wrenType = {
   display: 32,
   title: 24,
   heading: 20,
+  sheetTitle: 18,
   body: 15,
+  control: 14,
   small: 13,
   caption: 12,
+  tabTitle: 28,
+} as const;
+
+export const wrenLineHeights = {
+  display: 38,
+  title: 30,
+  heading: 25,
+  sheetTitle: 25,
+  body: 21,
+  control: 19,
+  small: 18,
+  caption: 16,
+  mono: 17,
+  tabTitle: 34,
 } as const;
 
 /**
@@ -127,45 +144,45 @@ export const wrenTextStyles = {
     fontFamily: wrenFonts.uiHeadingSemibold,
     fontSize: wrenType.display,
     letterSpacing: -0.32,
-    lineHeight: 38,
+    lineHeight: wrenLineHeights.display,
   },
   title: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiHeadingSemibold,
     fontSize: wrenType.title,
     letterSpacing: -0.24,
-    lineHeight: 30,
+    lineHeight: wrenLineHeights.title,
   },
   heading: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiHeadingSemibold,
     fontSize: wrenType.heading,
     letterSpacing: -0.16,
-    lineHeight: 25,
+    lineHeight: wrenLineHeights.heading,
   },
   body: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiRegular,
     fontSize: wrenType.body,
-    lineHeight: 21,
+    lineHeight: wrenLineHeights.body,
   },
   small: {
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.uiRegular,
     fontSize: wrenType.small,
-    lineHeight: 18,
+    lineHeight: wrenLineHeights.small,
   },
   caption: {
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiMedium,
     fontSize: wrenType.caption,
-    lineHeight: 16,
+    lineHeight: wrenLineHeights.caption,
   },
   mono: {
     color: wrenColors.textTertiary,
     fontFamily: wrenFonts.monoRegular,
     fontSize: wrenType.caption,
-    lineHeight: 17,
+    lineHeight: wrenLineHeights.mono,
   },
 } as const satisfies Record<string, TextStyle>;
 
@@ -197,6 +214,16 @@ export const wrenMotion = {
   /** Deliberate route atmosphere transition; never run before preference resolves. */
   page: 260,
 } as const;
+
+/**
+ * A layout, rather than font-size, decision for routes with trailing actions
+ * or dense facts. Text continues to scale natively; consumers stack their
+ * affordances before they can collide at common large-text settings.
+ */
+export function useWrenLargeTextLayout(): boolean {
+  const { fontScale } = useWindowDimensions();
+  return fontScale >= wrenTextScale.large;
+}
 
 let reduceMotion = true;
 let reduceMotionSubscription:

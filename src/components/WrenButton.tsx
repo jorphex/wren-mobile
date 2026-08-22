@@ -1,4 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import type { PressableProps, StyleProp, ViewStyle } from "react-native";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -6,10 +12,12 @@ import {
   useWrenReducedMotion,
   wrenColors,
   wrenFonts,
+  wrenLineHeights,
   wrenRadii,
   wrenMotion,
   wrenSpace,
   wrenTargets,
+  wrenType,
 } from "../design/wren";
 
 export type WrenButtonProps = Readonly<{
@@ -27,20 +35,26 @@ export type WrenButtonProps = Readonly<{
   testID?: string;
 }>;
 
-export function WrenButton({
-  accessibilityHint,
-  accessibilityLabel,
-  busy = false,
-  busyLabel = "Working…",
-  disabled = false,
-  icon,
-  label,
-  onPress,
-  selected = false,
-  style,
-  testID,
-  variant = "primary",
-}: WrenButtonProps) {
+export const WrenButton = forwardRef<
+  ComponentRef<typeof Pressable>,
+  WrenButtonProps
+>(function WrenButton(
+  {
+    accessibilityHint,
+    accessibilityLabel,
+    busy = false,
+    busyLabel = "Please wait",
+    disabled = false,
+    icon,
+    label,
+    onPress,
+    selected = false,
+    style,
+    testID,
+    variant = "primary",
+  },
+  ref,
+) {
   const reduceMotion = useWrenReducedMotion();
   const unavailable = disabled || busy;
   const [pressProgress] = useState(() => new Animated.Value(1));
@@ -64,6 +78,7 @@ export function WrenButton({
   );
   return (
     <Pressable
+      ref={ref}
       accessibilityHint={accessibilityHint}
       accessibilityLabel={busy ? busyLabel : (accessibilityLabel ?? label)}
       accessibilityRole="button"
@@ -102,11 +117,18 @@ export function WrenButton({
           <Text style={[styles.label, styles[`${variant}Label`]]}>
             {busy ? busyLabel : label}
           </Text>
+          {selected ? (
+            <Text accessibilityElementsHidden style={styles.selectedCue}>
+              Selected
+            </Text>
+          ) : null}
         </Animated.View>
       )}
     </Pressable>
   );
-}
+});
+
+WrenButton.displayName = "WrenButton";
 
 const styles = StyleSheet.create({
   base: {
@@ -139,13 +161,20 @@ const styles = StyleSheet.create({
   label: {
     flexShrink: 1,
     fontFamily: wrenFonts.uiSemibold,
-    fontSize: 14,
-    lineHeight: 19,
+    fontSize: wrenType.control,
+    lineHeight: wrenLineHeights.control,
     textAlign: "center",
   },
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },
   dangerLabel: { color: wrenColors.danger },
+  selectedCue: {
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiSemibold,
+    fontSize: wrenType.caption,
+    lineHeight: wrenLineHeights.caption,
+    textDecorationLine: "underline",
+  },
   disabled: { opacity: 0.52 },
   primaryPressed: { backgroundColor: wrenColors.goldActive },
   secondaryPressed: { backgroundColor: wrenColors.active },

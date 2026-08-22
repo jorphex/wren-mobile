@@ -22,6 +22,12 @@ export default function WalletTabsLayout() {
   const { fontScale } = useWindowDimensions();
   const reduceMotion = useWrenReducedMotion();
   const largeText = fontScale >= wrenTextScale.extraLarge;
+  const tabLabelLineHeight = Math.ceil(16 * Math.max(fontScale, 1));
+  const tabBarContentHeight = Math.max(
+    (largeText ? 64 : wrenTargets.action) + 8,
+    36 + tabLabelLineHeight + 8,
+  );
+  const tabBarHeight = tabBarContentHeight + insets.bottom;
 
   return (
     <Tabs
@@ -33,6 +39,7 @@ export default function WalletTabsLayout() {
         tabBarInactiveTintColor: wrenColors.textMuted,
         tabBarAllowFontScaling: true,
         tabBarBackground: TabBarBackground,
+        tabBarHideOnKeyboard: true,
         tabBarIconStyle: styles.icon,
         tabBarItemStyle: [styles.item, largeText && styles.itemLarge],
         tabBarLabelStyle: {
@@ -43,23 +50,35 @@ export default function WalletTabsLayout() {
         tabBarStyle: {
           backgroundColor: "transparent",
           borderTopColor: "rgba(61, 73, 63, 0.42)",
-          minHeight: largeText ? 72 + insets.bottom : 56,
-          paddingBottom: largeText ? insets.bottom + 4 : 4,
+          height: tabBarHeight,
+          paddingBottom: insets.bottom + 4,
           paddingTop: 4,
         },
       }}
     >
       <Tabs.Screen
         name="index"
-        options={{ tabBarIcon: tabIcon("wallet"), title: "Wallet" }}
+        options={{
+          tabBarAccessibilityLabel: "Wallet tab",
+          tabBarIcon: tabIcon("wallet"),
+          title: "Wallet",
+        }}
       />
       <Tabs.Screen
         name="activity"
-        options={{ tabBarIcon: tabIcon("activity"), title: "Activity" }}
+        options={{
+          tabBarAccessibilityLabel: "Activity tab",
+          tabBarIcon: tabIcon("activity"),
+          title: "Activity",
+        }}
       />
       <Tabs.Screen
         name="control"
-        options={{ tabBarIcon: tabIcon("settings"), title: "Control" }}
+        options={{
+          tabBarAccessibilityLabel: "Control tab",
+          tabBarIcon: tabIcon("settings"),
+          title: "Control",
+        }}
       />
     </Tabs>
   );

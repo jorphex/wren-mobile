@@ -1,9 +1,8 @@
-import type { PropsWithChildren } from "react";
+import type { PropsWithChildren, RefObject } from "react";
 import { useCallback, useEffect, useRef } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import {
   AccessibilityInfo,
-  findNodeHandle,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -16,14 +15,19 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import {
+  useWrenLargeTextLayout,
   useWrenReducedMotion,
   wrenColors,
   wrenFonts,
+  wrenLineHeights,
+  wrenMotion,
   wrenRadii,
   wrenShadows,
   wrenSpace,
   wrenTextStyles,
+  wrenType,
 } from "../design/wren";
+import { useWrenAccessibilityFocus } from "./WrenFocus";
 
 export type WrenSheetProps = PropsWithChildren<{
   readonly announcement?: string;
@@ -31,6 +35,8 @@ export type WrenSheetProps = PropsWithChildren<{
   readonly dismissDisabled?: boolean;
   readonly onClose: () => void;
   readonly onShown?: () => void;
+  /** Optional launcher focus is restored after a non-pending dismissal. */
+  readonly restoreFocusRef?: RefObject<unknown>;
   readonly scroll?: boolean;
   readonly title: string;
   readonly visible: boolean;
@@ -44,32 +50,52 @@ export function WrenSheet({
   dismissDisabled = false,
   onClose,
   onShown,
+  restoreFocusRef,
   scroll = true,
   title,
   visible,
 }: WrenSheetProps) {
+  const largeText = useWrenLargeTextLayout();
   const reduceMotion = useWrenReducedMotion();
+  const focusAccessibility = useWrenAccessibilityFocus();
   const titleRef = useRef<Text>(null);
   const previousTitle = useRef(title);
+  const previousAnnouncement = useRef(announcement);
   const previousVisible = useRef(visible);
   const focusTitle = useCallback(() => {
-    const node = findNodeHandle(titleRef.current);
-    if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
-  }, []);
+    focusAccessibility(titleRef.current);
+  }, [focusAccessibility]);
 
   useEffect(() => {
-    const changed = previousTitle.current !== title;
+    const titleChanged = previousTitle.current !== title;
+    const announcementChanged = previousAnnouncement.current !== announcement;
     const wasVisible = previousVisible.current;
     previousTitle.current = title;
+    previousAnnouncement.current = announcement;
     previousVisible.current = visible;
-    if (!visible || !wasVisible || !changed) return;
+    if (!visible) {
+      if (!wasVisible || !restoreFocusRef?.current) return;
+      const restoreTimer = setTimeout(
+        () => focusAccessibility(restoreFocusRef.current),
+        reduceMotion ? 0 : wrenMotion.slow,
+      );
+      return () => clearTimeout(restoreTimer);
+    }
+    if (!wasVisible || (!titleChanged && !announcementChanged)) return;
     const frame = requestAnimationFrame(() => {
-      onShown?.();
-      focusTitle();
+      if (titleChanged) focusTitle();
       AccessibilityInfo.announceForAccessibility(announcement ?? title);
     });
     return () => cancelAnimationFrame(frame);
-  }, [announcement, focusTitle, onShown, title, visible]);
+  }, [
+    announcement,
+    focusAccessibility,
+    focusTitle,
+    reduceMotion,
+    restoreFocusRef,
+    title,
+    visible,
+  ]);
 
   const content = scroll ? (
     <ScrollView
@@ -106,10 +132,10 @@ export function WrenSheet({
         style={styles.root}
       >
         <Pressable
-          accessibilityLabel={`Close ${title}`}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: dismissDisabled }}
+          accessible={false}
+          accessibilityElementsHidden
           disabled={dismissDisabled}
+          importantForAccessibility="no"
           onPress={onClose}
           style={styles.backdrop}
         />
@@ -119,7 +145,7 @@ export function WrenSheet({
           importantForAccessibility="yes"
           style={styles.sheet}
         >
-          <View style={styles.header}>
+          <View style={[styles.header, largeText && styles.headerLargeText]}>
             <Text
               accessibilityRole="header"
               ref={titleRef}
@@ -136,6 +162,7 @@ export function WrenSheet({
               onPress={onClose}
               style={({ pressed }) => [
                 styles.close,
+                largeText && styles.closeLargeText,
                 pressed && styles.pressed,
                 dismissDisabled && styles.disabled,
               ]}
@@ -179,11 +206,18 @@ const styles = StyleSheet.create({
     minHeight: 54,
     paddingHorizontal: wrenSpace[5],
   },
+  headerLargeText: {
+    alignItems: "flex-start",
+    flexDirection: "column",
+    gap: wrenSpace[1],
+    paddingVertical: wrenSpace[2],
+  },
   title: {
     ...wrenTextStyles.body,
     flex: 1,
     fontFamily: wrenFonts.uiSemibold,
-    fontSize: 18,
+    fontSize: wrenType.sheetTitle,
+    lineHeight: wrenLineHeights.sheetTitle,
   },
   close: {
     alignItems: "center",
@@ -192,6 +226,7 @@ const styles = StyleSheet.create({
     minWidth: 48,
     paddingLeft: wrenSpace[3],
   },
+  closeLargeText: { alignSelf: "flex-end" },
   closeText: {
     ...wrenTextStyles.small,
     color: wrenColors.gold,

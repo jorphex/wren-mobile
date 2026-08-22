@@ -688,6 +688,7 @@ test("admitted Sweep runtime has no route or app consumer while product gate is 
   const consumers = readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && /\.(?:ts|tsx)$/u.test(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
+    .filter((file) => !/\.test\.tsx?$/u.test(file))
     .filter((file) => file !== current && file !== runtime)
     .filter((file) =>
       readFileSync(file, "utf8").includes("createAdmittedSweepRuntime"),

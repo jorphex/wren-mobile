@@ -1,11 +1,12 @@
 import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import {
   createPrivateKeyAccount,
   createSeedAccount,
+  importKeystoreAccount,
   importMnemonicAccount,
   importPrivateKeyAccount,
 } from "../../src/application/nativeSecretAccounts";
@@ -16,12 +17,17 @@ import {
   AccountSetupOption,
 } from "../../src/components/accounts/AccountSetupOptions";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { wrenSpace } from "../../src/design/wren";
 
 type NativeAccountFlow =
-  "create-seed" | "create-key" | "import-seed" | "import-key";
+  | "create-seed"
+  | "create-key"
+  | "import-seed"
+  | "import-key"
+  | "import-keystore";
 
 export default function AddAccountScreen() {
   const database = useSQLiteContext();
@@ -33,6 +39,8 @@ export default function AddAccountScreen() {
   const [error, setError] = useState<string>();
   const localSecretsAvailable =
     vault.phase === "ready" && vault.status.canStoreSecrets;
+  const keystoreImportAvailable =
+    localSecretsAvailable && vault.status.canImportKeystore;
 
   const leave = () => {
     if (router.canGoBack()) router.back();
@@ -52,7 +60,9 @@ export default function AddAccountScreen() {
             ? await createPrivateKeyAccount(database)
             : flow === "import-seed"
               ? await importMnemonicAccount(database)
-              : await importPrivateKeyAccount(database);
+              : flow === "import-key"
+                ? await importPrivateKeyAccount(database)
+                : await importKeystoreAccount(database);
       if (result.outcome === "admitted") router.replace("/accounts");
     } catch (cause) {
       setError(nativeSecretFlowFailureMessage(cause));
@@ -71,15 +81,18 @@ export default function AddAccountScreen() {
     >
       <View style={styles.localStatus}>
         {vault.phase === "starting" ? (
-          <Text accessibilityLiveRegion="polite" style={styles.unavailable}>
-            Checking secure storage and authentication…
-          </Text>
+          <WrenNotice
+            message="Checking secure storage and authentication."
+            tone="pending"
+            title="Checking local wallet support"
+          />
         ) : vault.phase === "error" ? (
-          <View>
-            <Text accessibilityRole="alert" style={styles.unavailable}>
-              Secure storage status could not be checked. Watch address remains
-              available.
-            </Text>
+          <View style={styles.retry}>
+            <WrenNotice
+              message="Watch address remains available."
+              tone="warning"
+              title="Secure storage status could not be checked"
+            />
             <WrenButton
               label="Try again"
               onPress={vault.refresh}
@@ -87,11 +100,11 @@ export default function AddAccountScreen() {
             />
           </View>
         ) : !localSecretsAvailable ? (
-          <Text style={styles.unavailable}>
-            Local secret options are unavailable in this build or on this
-            device. Secure storage and authentication qualification is
-            incomplete. Watch address remains available.
-          </Text>
+          <WrenNotice
+            message="Watch address remains available."
+            tone="warning"
+            title="Local wallets are unavailable"
+          />
         ) : null}
       </View>
 
@@ -127,11 +140,23 @@ export default function AddAccountScreen() {
         <AccountSetupOption
           disabled={activeFlow !== undefined || !localSecretsAvailable}
           icon="key"
-          last
           onPress={() => void beginNativeFlow("import-key")}
           subtitle="Import one private key."
           title="Private key"
           working={activeFlow === "import-key"}
+        />
+        <AccountSetupOption
+          disabled={activeFlow !== undefined || !keystoreImportAvailable}
+          icon="receive"
+          last
+          onPress={() => void beginNativeFlow("import-keystore")}
+          subtitle={
+            keystoreImportAvailable
+              ? "Choose an encrypted Web3 V3 JSON file in a protected native flow."
+              : "Encrypted JSON import is unavailable in this build."
+          }
+          title="Encrypted keystore"
+          working={activeFlow === "import-keystore"}
         />
       </AccountSetupGroup>
 
@@ -141,15 +166,17 @@ export default function AddAccountScreen() {
           icon="eye"
           last
           onPress={() => navigateOnce("/accounts/add-watch")}
-          subtitle="Follow balances and activity without signing access."
+          subtitle="Track balances and activity without signing."
           title="Watch account"
         />
       </AccountSetupGroup>
 
       {error ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
+        <WrenNotice
+          message={error}
+          tone="danger"
+          title="Account setup stopped"
+        />
       ) : null}
     </WrenScreen>
   );
@@ -157,13 +184,5 @@ export default function AddAccountScreen() {
 
 const styles = StyleSheet.create({
   localStatus: { gap: wrenSpace[2] },
-  error: {
-    ...wrenTextStyles.small,
-    color: wrenColors.danger,
-  },
-  unavailable: {
-    ...wrenTextStyles.small,
-    color: wrenColors.warning,
-    marginBottom: wrenSpace[2],
-  },
+  retry: { gap: wrenSpace[2] },
 });

@@ -13,9 +13,12 @@ import { useAccountRegistry } from "../../src/application/useAccountRegistry";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
 import { useAccountProfiles } from "../../src/application/useAccountProfiles";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
+import { WrenLedgerSection } from "../../src/components/WrenLedger";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -87,6 +90,16 @@ export default function AccountsScreen() {
 
   return (
     <WrenScreen
+      actionShelf={
+        registry.phase === "ready" ? (
+          <WrenActionShelf>
+            <WrenButton
+              label="Add account"
+              onPress={() => void navigateOnce("/accounts/add")}
+            />
+          </WrenActionShelf>
+        ) : undefined
+      }
       backLabel="Control"
       onBack={leaveAccounts}
       subtitle="Wallets and watch accounts."
@@ -112,41 +125,36 @@ export default function AccountsScreen() {
       ) : (
         <View style={styles.content}>
           {accounts.length > 0 ? (
-            <View style={styles.section}>
-              <Text accessibilityRole="header" style={styles.sectionLabel}>
-                Saved accounts
-              </Text>
-              <View>
-                {accounts.map((account) => (
-                  <WrenListRow
-                    key={account.id}
-                    accessibilityLabel={`${accountLabel(labels, account)}, ${account.address}${registry.snapshot.selected?.id === account.id ? ", selected" : ""}`}
-                    divided={false}
-                    leading={
-                      <WrenIcon
-                        color={wrenColors.gold}
-                        name={account.type === "watch" ? "eye" : "wallet"}
-                        size={20}
-                      />
-                    }
-                    onPress={() =>
-                      navigateOnce({
-                        pathname: "/accounts/[id]",
-                        params: { id: account.id },
-                      })
-                    }
-                    showChevron
-                    subtitle={compactAddress(account.address)}
-                    title={accountLabel(labels, account)}
-                    trailing={
-                      registry.snapshot.selected?.id === account.id ? (
-                        <Text style={styles.selected}>Selected</Text>
-                      ) : undefined
-                    }
-                  />
-                ))}
-              </View>
-            </View>
+            <WrenLedgerSection title="Saved accounts">
+              {accounts.map((account, index) => (
+                <WrenListRow
+                  key={account.id}
+                  accessibilityLabel={`${accountLabel(labels, account)}, ${account.address}${registry.snapshot.selected?.id === account.id ? ", selected" : ""}`}
+                  divided={index < accounts.length - 1}
+                  leading={
+                    <WrenIcon
+                      color={wrenColors.gold}
+                      name={account.type === "watch" ? "eye" : "wallet"}
+                      size={20}
+                    />
+                  }
+                  onPress={() =>
+                    navigateOnce({
+                      pathname: "/accounts/[id]",
+                      params: { id: account.id },
+                    })
+                  }
+                  showChevron
+                  subtitle={`${accountTypeLabel(account)} · ${compactAddress(account.address)}`}
+                  title={accountLabel(labels, account)}
+                  trailing={
+                    registry.snapshot.selected?.id === account.id ? (
+                      <Text style={styles.selected}>Selected</Text>
+                    ) : undefined
+                  }
+                />
+              ))}
+            </WrenLedgerSection>
           ) : (
             <WrenEmptyState
               image={require("../../assets/ui/empty-accounts-v2.png") as number}
@@ -156,20 +164,18 @@ export default function AccountsScreen() {
           )}
           {pendingVaults.length > 0 ? (
             <View style={styles.section}>
-              <Text accessibilityRole="header" style={styles.sectionLabel}>
-                Deletion needs attention
-              </Text>
-              <Text accessibilityRole="alert" style={styles.pendingMessage}>
-                Vault deletion was interrupted. Accounts in these vaults are
-                already disabled. Retry to finish removal.
-              </Text>
-              <View>
-                {pendingVaults.map((vault) => (
+              <WrenNotice
+                message="Accounts in these vaults are disabled. Retry to finish removal."
+                tone="warning"
+                title="Vault deletion was interrupted"
+              />
+              <WrenLedgerSection title="Interrupted deletions">
+                {pendingVaults.map((vault, index) => (
                   <WrenListRow
                     key={vault.vaultId}
                     accessibilityHint="Opens interrupted vault deletion"
                     accessibilityLabel={`${vault.type === "seed" ? "Recovery phrase vault" : "Private-key vault"}, deletion interrupted, accounts disabled`}
-                    divided={false}
+                    divided={index < pendingVaults.length - 1}
                     leading={
                       <WrenIcon
                         color={wrenColors.warning}
@@ -191,53 +197,48 @@ export default function AccountsScreen() {
                     }
                   />
                 ))}
-              </View>
+              </WrenLedgerSection>
             </View>
           ) : null}
           {emptySeedVaults.length > 0 ? (
-            <View style={styles.section}>
-              <Text accessibilityRole="header" style={styles.sectionLabel}>
-                Recovery phrase vaults
-              </Text>
+            <WrenLedgerSection title="Recovery phrase vaults">
               <Text style={styles.emptyVaultMessage}>
                 These recovery phrase vaults do not currently have an account on
                 this device.
               </Text>
-              <View>
-                {emptySeedVaults.map((snapshot) => (
-                  <WrenListRow
-                    key={snapshot.vault.vaultId}
-                    accessibilityHint="Opens vault controls"
-                    accessibilityLabel="Recovery phrase vault with no accounts on this device"
-                    divided={false}
-                    leading={
-                      <WrenIcon
-                        color={wrenColors.gold}
-                        name="wallet"
-                        size={20}
-                      />
-                    }
-                    onPress={() =>
-                      navigateOnce({
-                        pathname: "/vaults/[vaultId]",
-                        params: { vaultId: snapshot.vault.vaultId },
-                      })
-                    }
-                    subtitle="No accounts on this device"
-                    title="Recovery phrase vault"
-                  />
-                ))}
-              </View>
-            </View>
+              {emptySeedVaults.map((snapshot, index) => (
+                <WrenListRow
+                  key={snapshot.vault.vaultId}
+                  accessibilityHint="Opens vault controls"
+                  accessibilityLabel="Recovery phrase vault with no accounts on this device"
+                  divided={index < emptySeedVaults.length - 1}
+                  leading={
+                    <WrenIcon color={wrenColors.gold} name="wallet" size={20} />
+                  }
+                  onPress={() =>
+                    navigateOnce({
+                      pathname: "/vaults/[vaultId]",
+                      params: { vaultId: snapshot.vault.vaultId },
+                    })
+                  }
+                  subtitle="No accounts on this device"
+                  title="Recovery phrase vault"
+                />
+              ))}
+            </WrenLedgerSection>
           ) : null}
-          <WrenButton
-            label="Add account"
-            onPress={() => void navigateOnce("/accounts/add")}
-          />
         </View>
       )}
     </WrenScreen>
   );
+}
+
+function accountTypeLabel(account: Account): string {
+  return account.type === "watch"
+    ? "Watch-only"
+    : account.type === "seed"
+      ? "Recovery phrase"
+      : "Private key";
 }
 
 function accountLabel(
@@ -254,17 +255,9 @@ const styles = StyleSheet.create({
   notice: { ...wrenTextStyles.small, color: wrenColors.success },
   content: { gap: wrenSpace[5] },
   section: { gap: wrenSpace[2] },
-  sectionLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-  },
   selected: {
     ...wrenTextStyles.small,
     color: wrenColors.moss,
-  },
-  pendingMessage: {
-    ...wrenTextStyles.small,
-    color: wrenColors.warning,
   },
   emptyVaultMessage: {
     ...wrenTextStyles.small,

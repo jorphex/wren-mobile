@@ -36,6 +36,31 @@ export interface ContactImportMergeResult {
   readonly skippedDuplicateCount: number;
 }
 
+/**
+ * Route-owned import authority. The UI withdraws this on blur/background;
+ * every asynchronous transaction step checks it before permitting commit.
+ */
+export interface ContactImportAuthority {
+  readonly isCurrent: () => boolean;
+  readonly signal?: AbortSignal;
+}
+
+export class ContactImportAuthorityExpiredError extends Error {
+  constructor() {
+    super("Contact import authority expired");
+    this.name = "ContactImportAuthorityExpiredError";
+  }
+}
+
+function assertImportAuthority(
+  authority: ContactImportAuthority | undefined,
+): void {
+  if (!authority) return;
+  if (authority.signal?.aborted || authority.isCurrent() !== true) {
+    throw new ContactImportAuthorityExpiredError();
+  }
+}
+
 function decodeContactRow(row: ContactRow): Contact {
   return revalidateContact({
     id: row.id,
@@ -179,6 +204,7 @@ export async function insertContact(
 export async function mergeImportedContacts(
   database: SQLiteDatabase,
   candidates: readonly Contact[],
+  authority?: ContactImportAuthority,
 ): Promise<ContactImportMergeResult> {
   const canonical = candidates.map((candidate) => revalidateContact(candidate));
   if (canonical.length > MAX_CONTACTS)
@@ -201,7 +227,9 @@ export async function mergeImportedContacts(
   }
   let result: ContactImportMergeResult | undefined;
   await database.withExclusiveTransactionAsync(async (transaction) => {
+    assertImportAuthority(authority);
     const existing = await listContactsInTransaction(transaction);
+    assertImportAuthority(authority);
     const existingAddresses = new Set(
       existing.map((contact) => contactAddressKey(contact.address)),
     );
@@ -218,6 +246,7 @@ export async function mergeImportedContacts(
       throw new Error("Contact import exceeds capacity");
     }
     for (const contact of inserted) {
+      assertImportAuthority(authority);
       const write = await transaction.runAsync(
         `INSERT INTO contacts (
            id, label, address, note, created_at, updated_at,
@@ -228,10 +257,13 @@ export async function mergeImportedContacts(
          )`,
         contactParameters(contact),
       );
+      assertImportAuthority(authority);
       if (write.changes !== 1)
         throw new Error("Contact import was not inserted");
     }
+    assertImportAuthority(authority);
     const after = await listContactsInTransaction(transaction);
+    assertImportAuthority(authority);
     const persisted = inserted.map((contact) =>
       after.find((candidate) => candidate.id === contact.id),
     );
@@ -243,6 +275,9 @@ export async function mergeImportedContacts(
     ) {
       throw new Error("Contact import persistence verification failed");
     }
+    // Expo SQLite commits after this task resolves. This synchronous fence is
+    // therefore the final authority check immediately before commit starts.
+    assertImportAuthority(authority);
     result = Object.freeze({
       inserted: Object.freeze(persisted as Contact[]),
       skippedDuplicateCount: canonical.length - inserted.length,

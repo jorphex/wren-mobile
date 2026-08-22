@@ -4,9 +4,8 @@ import { File, Paths } from "expo-file-system";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useSQLiteContext } from "expo-sqlite";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ComponentRef } from "react";
 import {
-  Alert,
   FlatList,
   StyleSheet,
   Text,
@@ -30,10 +29,12 @@ import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenNotice } from "../../src/components/WrenNotice";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { wrenColors, wrenFonts, wrenTextStyles } from "../../src/design/wren";
+import { wrenColors, wrenTextStyles } from "../../src/design/wren";
 import { compactAddress } from "../../src/design/addressPresentation";
 import type { Contact } from "../../src/domain/contact";
 import {
@@ -54,9 +55,15 @@ export default function ContactsScreen() {
   const [query, setQuery] = useState("");
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [archiveStatus, setArchiveStatus] = useState<string>();
+  const [exportGeneration, setExportGeneration] = useState<number>();
+  const [pendingImport, setPendingImport] =
+    useState<Readonly<{ generation: number; preview: ContactImportPreview }>>();
   const refreshGeneration = useRef(0);
   const archiveFlight = useRef(false);
   const archiveGeneration = useRef(0);
+  const importAbortRef = useRef<AbortController | undefined>(undefined);
+  const importLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
+  const exportLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
 
   const refresh = useCallback(async () => {
     const generation = ++refreshGeneration.current;
@@ -81,8 +88,12 @@ export default function ContactsScreen() {
       return () => {
         refreshGeneration.current += 1;
         archiveGeneration.current += 1;
+        importAbortRef.current?.abort();
+        importAbortRef.current = undefined;
         archiveFlight.current = false;
         setArchiveBusy(false);
+        setExportGeneration(undefined);
+        setPendingImport(undefined);
       };
     }, [refresh]),
   );
@@ -93,17 +104,30 @@ export default function ContactsScreen() {
   };
   const visibleContacts = searchContacts(contacts, query);
 
+  const finishArchive = useCallback((generation: number) => {
+    if (generation !== archiveGeneration.current) return;
+    importAbortRef.current?.abort();
+    importAbortRef.current = undefined;
+    archiveFlight.current = false;
+    setArchiveBusy(false);
+    setExportGeneration(undefined);
+    setPendingImport(undefined);
+  }, []);
+
   const importContacts = useCallback(async () => {
     if (archiveFlight.current) return;
     archiveFlight.current = true;
     const generation = ++archiveGeneration.current;
+    importAbortRef.current?.abort();
+    const controller = new AbortController();
+    importAbortRef.current = controller;
+    const isCurrent = () =>
+      generation === archiveGeneration.current &&
+      archiveFlight.current &&
+      importAbortRef.current === controller &&
+      !controller.signal.aborted;
     let awaitingConfirmation = false;
     let pickedFile: File | undefined;
-    const finish = () => {
-      if (generation !== archiveGeneration.current) return;
-      archiveFlight.current = false;
-      setArchiveBusy(false);
-    };
     setArchiveBusy(true);
     setArchiveStatus(undefined);
     try {
@@ -112,6 +136,7 @@ export default function ContactsScreen() {
         copyToCacheDirectory: true,
         multiple: false,
       });
+      if (!isCurrent()) return;
       if (result.canceled) return;
       const asset = result.assets[0];
       if (!asset) {
@@ -130,263 +155,316 @@ export default function ContactsScreen() {
         throw new Error("archive changed while reading");
       }
       const source = await pickedFile.text();
+      if (!isCurrent()) return;
       const archive = parseWrenContactArchive(source);
       const current = await listContacts(database);
+      if (!isCurrent()) return;
       const preview = await previewContactImport(
         archive,
         current,
         Date.now(),
         getRandomBytesAsync,
       );
+      if (!isCurrent()) return;
       if (preview.wouldExceedCapacity) {
         setArchiveStatus(contactImportSummary(preview));
         return;
       }
       awaitingConfirmation = true;
-      confirmImport(
-        preview,
-        database,
-        refresh,
-        setArchiveStatus,
-        finish,
-        () => generation === archiveGeneration.current,
-      );
+      setPendingImport({ generation, preview });
     } catch {
-      setArchiveStatus(
-        "That file is not a valid Wren contact export. Nothing was imported.",
-      );
+      if (isCurrent()) {
+        setArchiveStatus(
+          "That file is not a valid Wren contact export. Nothing was imported.",
+        );
+      }
     } finally {
       try {
         pickedFile?.delete();
       } catch {
         // Cache cleanup is best effort and must not obscure import safety.
       }
-      if (!awaitingConfirmation) finish();
+      if (!awaitingConfirmation) finishArchive(generation);
     }
-  }, [database, refresh]);
+  }, [database, finishArchive]);
 
   const exportContacts = useCallback(() => {
     if (archiveFlight.current) return;
     archiveFlight.current = true;
     const generation = ++archiveGeneration.current;
-    let exportChosen = false;
-    const finish = () => {
-      if (generation !== archiveGeneration.current) return;
-      archiveFlight.current = false;
-      setArchiveBusy(false);
-    };
     setArchiveBusy(true);
     setArchiveStatus(undefined);
-    Alert.alert(
-      "Export plaintext contacts?",
-      "The export contains wallet addresses, local names, and notes in plaintext. It has no wallet secrets. The app or service you choose controls its copy.",
-      [
-        { text: "Cancel", style: "cancel", onPress: finish },
-        {
-          text: "Continue to share",
-          onPress: () => {
-            if (generation !== archiveGeneration.current) return;
-            exportChosen = true;
-            void (async () => {
-              let file: File | undefined;
-              try {
-                const serialized = serializeWrenContactArchive(
-                  contacts,
-                  Date.now(),
-                );
-                file = new File(
-                  Paths.cache,
-                  `wren-contacts-${Date.now()}.json`,
-                );
-                file.create({ overwrite: true });
-                file.write(serialized);
-                if (!(await Sharing.isAvailableAsync())) {
-                  throw new Error("sharing unavailable");
-                }
-                await Sharing.shareAsync(file.uri, {
-                  dialogTitle: "Export Wren contacts",
-                  mimeType: "application/json",
-                });
-                if (generation === archiveGeneration.current) {
-                  setArchiveStatus(
-                    "Contact export is ready in the app you chose.",
-                  );
-                }
-              } catch {
-                if (generation === archiveGeneration.current) {
-                  setArchiveStatus(
-                    "Wren could not export contacts on this device.",
-                  );
-                }
-              } finally {
-                try {
-                  file?.delete();
-                } catch {
-                  // The cache file has no authority and the OS can later remove it.
-                }
-                finish();
-              }
-            })();
+    setExportGeneration(generation);
+  }, []);
+
+  const confirmExport = useCallback(() => {
+    if (exportGeneration === undefined) return;
+    const generation = exportGeneration;
+    setExportGeneration(undefined);
+    void (async () => {
+      let file: File | undefined;
+      try {
+        const serialized = serializeWrenContactArchive(contacts, Date.now());
+        file = new File(Paths.cache, `wren-contacts-${Date.now()}.json`);
+        file.create({ overwrite: true });
+        file.write(serialized);
+        if (!(await Sharing.isAvailableAsync())) {
+          throw new Error("sharing unavailable");
+        }
+        await Sharing.shareAsync(file.uri, {
+          dialogTitle: "Export Wren contacts",
+          mimeType: "application/json",
+        });
+        if (generation === archiveGeneration.current) {
+          setArchiveStatus("Contact export is ready in the app you chose.");
+        }
+      } catch {
+        if (generation === archiveGeneration.current) {
+          setArchiveStatus("Wren could not export contacts on this device.");
+        }
+      } finally {
+        try {
+          file?.delete();
+        } catch {
+          // The cache file has no authority and the OS can later remove it.
+        }
+        finishArchive(generation);
+      }
+    })();
+  }, [contacts, exportGeneration, finishArchive]);
+
+  const confirmImport = useCallback(() => {
+    if (!pendingImport) return;
+    const { generation, preview } = pendingImport;
+    const controller = importAbortRef.current;
+    if (
+      generation !== archiveGeneration.current ||
+      !archiveFlight.current ||
+      !controller ||
+      controller.signal.aborted
+    ) {
+      return;
+    }
+    const isCurrent = () =>
+      generation === archiveGeneration.current &&
+      archiveFlight.current &&
+      importAbortRef.current === controller &&
+      !controller.signal.aborted;
+    setPendingImport(undefined);
+    void (async () => {
+      try {
+        // The local confirmation loses authority as soon as Contacts blurs.
+        // SQLite observes this lease before every awaited write and commit.
+        if (!isCurrent()) return;
+        const result = await mergeImportedContacts(
+          database,
+          preview.candidates,
+          {
+            isCurrent,
+            signal: controller.signal,
           },
-        },
-      ],
-      {
-        cancelable: true,
-        onDismiss: () => {
-          if (!exportChosen) finish();
-        },
-      },
-    );
-  }, [contacts]);
+        );
+        if (!isCurrent()) return;
+        await refresh();
+        if (!isCurrent()) return;
+        setArchiveStatus(
+          `${result.inserted.length} contact${result.inserted.length === 1 ? "" : "s"} imported.${result.skippedDuplicateCount > 0 ? ` ${result.skippedDuplicateCount} duplicate${result.skippedDuplicateCount === 1 ? " was" : "s were"} skipped.` : ""}`,
+        );
+      } catch {
+        if (isCurrent()) {
+          setArchiveStatus(
+            "Contacts changed or could not be imported. Nothing was added.",
+          );
+        }
+      } finally {
+        finishArchive(generation);
+      }
+    })();
+  }, [database, finishArchive, pendingImport, refresh]);
 
   return (
-    <WrenScreen
-      backLabel="Control"
-      contentStyle={styles.screenContent}
-      onBack={leaveContacts}
-      scroll={false}
-      subtitle="Saved names for wallet addresses."
-      title="Contacts"
-    >
-      {loading ? (
-        <WrenStateView
-          kind="loading"
-          message="Reading contacts stored on this device."
-          title="Loading contacts…"
-        />
-      ) : error ? (
-        <WrenStateView
-          actionLabel="Try again"
-          icon="alert"
-          kind="error"
-          message="Wren could not validate the local contact list."
-          onAction={() => void refresh()}
-          title="Contacts unavailable"
-        />
-      ) : contacts.length === 0 ? (
-        <WrenEmptyState
-          action={
-            <View style={styles.archiveActions}>
-              <WrenButton
-                label="Add contact"
-                onPress={() => void navigateOnce("/contacts/add")}
-              />
-              <WrenButton
-                disabled={archiveBusy}
-                label="Import Wren contacts"
-                onPress={() => void importContacts()}
-                variant="secondary"
-              />
-              {archiveStatus ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.archiveStatus}
-                >
-                  {archiveStatus}
-                </Text>
-              ) : null}
-            </View>
-          }
-          image={require("../../assets/ui/empty-contacts-v5.png") as number}
-          message="Saved names and addresses will appear here."
-          title="No contacts yet"
-        />
-      ) : (
-        <FlatList
-          contentContainerStyle={styles.content}
-          data={visibleContacts}
-          keyExtractor={(contact) => contact.id}
-          keyboardShouldPersistTaps="handled"
-          ListHeaderComponent={
-            <View style={styles.search}>
-              <WrenInput
-                autoCapitalize="none"
-                autoCorrect={false}
-                label="Search contacts"
-                maxLength={120}
-                onChangeText={setQuery}
-                placeholder="Name, address, or note"
-                returnKeyType="search"
-                value={query}
-              />
-              <Text
-                accessibilityLiveRegion="polite"
-                style={styles.resultStatus}
-              >
-                {visibleContacts.length}{" "}
-                {visibleContacts.length === 1 ? "contact" : "contacts"}
-              </Text>
-            </View>
-          }
-          ListEmptyComponent={
-            <WrenStateView
-              actionLabel="Clear search"
-              kind="empty"
-              message="No local contacts match that search."
-              onAction={() => setQuery("")}
-              title="No matching contacts"
-            />
-          }
-          ListFooterComponent={
-            <View style={styles.footerActions}>
-              {archiveStatus ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.archiveStatus}
-                >
-                  {archiveStatus}
-                </Text>
-              ) : null}
+    <>
+      <WrenScreen
+        backLabel="Control"
+        contentStyle={styles.screenContent}
+        onBack={leaveContacts}
+        scroll={false}
+        subtitle="Saved names for wallet addresses."
+        title="Contacts"
+      >
+        {loading ? (
+          <WrenStateView
+            kind="loading"
+            message="Reading contacts stored on this device."
+            title="Loading contacts…"
+          />
+        ) : error ? (
+          <WrenStateView
+            actionLabel="Try again"
+            icon="alert"
+            kind="error"
+            message="Wren could not validate the local contact list."
+            onAction={() => void refresh()}
+            title="Contacts unavailable"
+          />
+        ) : contacts.length === 0 ? (
+          <WrenEmptyState
+            action={
               <View style={styles.archiveActions}>
+                <WrenButton
+                  label="Add contact"
+                  onPress={() => void navigateOnce("/contacts/add")}
+                />
                 <WrenButton
                   disabled={archiveBusy}
                   label="Import Wren contacts"
                   onPress={() => void importContacts()}
+                  ref={importLauncherRef}
                   variant="secondary"
                 />
+                {archiveStatus ? (
+                  <WrenNotice message={archiveStatus} title="Contact archive" />
+                ) : null}
+              </View>
+            }
+            image={require("../../assets/ui/empty-contacts-v5.png") as number}
+            message="Saved names and addresses will appear here."
+            title="No contacts yet"
+          />
+        ) : (
+          <FlatList
+            contentContainerStyle={styles.content}
+            data={visibleContacts}
+            keyExtractor={(contact) => contact.id}
+            keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={
+              <View style={styles.search}>
+                <WrenInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  label="Search contacts"
+                  maxLength={120}
+                  onChangeText={setQuery}
+                  placeholder="Name, address, or note"
+                  returnKeyType="search"
+                  value={query}
+                />
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={styles.resultStatus}
+                >
+                  {visibleContacts.length}{" "}
+                  {visibleContacts.length === 1 ? "contact" : "contacts"}
+                </Text>
+              </View>
+            }
+            ListEmptyComponent={
+              <WrenStateView
+                actionLabel="Clear search"
+                kind="empty"
+                message="No local contacts match that search."
+                onAction={() => setQuery("")}
+                title="No matching contacts"
+              />
+            }
+            ListFooterComponent={
+              <View style={styles.footerActions}>
+                {archiveStatus ? (
+                  <WrenNotice message={archiveStatus} title="Contact archive" />
+                ) : null}
+                <View style={styles.archiveActions}>
+                  <WrenButton
+                    disabled={archiveBusy}
+                    label="Import Wren contacts"
+                    onPress={() => void importContacts()}
+                    ref={importLauncherRef}
+                    variant="secondary"
+                  />
+                  <WrenButton
+                    disabled={archiveBusy}
+                    label="Export contacts"
+                    onPress={() => void exportContacts()}
+                    ref={exportLauncherRef}
+                    variant="secondary"
+                  />
+                </View>
                 <WrenButton
-                  disabled={archiveBusy}
-                  label="Export contacts"
-                  onPress={() => void exportContacts()}
-                  variant="secondary"
+                  label="Add contact"
+                  onPress={() => void navigateOnce("/contacts/add")}
                 />
               </View>
-              <WrenButton
-                label="Add contact"
-                onPress={() => void navigateOnce("/contacts/add")}
+            }
+            renderItem={({ item: contact }) => (
+              <WrenListRow
+                accessibilityHint="View or edit this saved contact"
+                accessibilityLabel={`${contact.label}, full address ${contact.address}, ${contactProvenance(contact)}, not verified by Wren`}
+                leading={
+                  <WrenIcon
+                    color={wrenColors.textSecondary}
+                    name="contacts"
+                    size={20}
+                  />
+                }
+                onPress={() =>
+                  navigateOnce({
+                    pathname: "/contacts/[id]",
+                    params: { id: contact.id },
+                  })
+                }
+                showChevron
+                subtitle={[
+                  compactAddress(contact.address),
+                  contactProvenance(contact),
+                  ...(largeText && contact.note ? [contact.note] : []),
+                ].join("\n")}
+                title={contact.label}
               />
-            </View>
+            )}
+            showsVerticalScrollIndicator={false}
+          />
+        )}
+      </WrenScreen>
+      <WrenReviewOverlay
+        confirmLabel="Continue to share"
+        consequence="The export contains wallet addresses, local names, provenance, and notes in plaintext. It has no wallet secrets. The app or service you choose controls its copy."
+        onCancel={() => {
+          if (exportGeneration !== undefined) {
+            finishArchive(exportGeneration);
           }
-          renderItem={({ item: contact }) => (
-            <WrenListRow
-              accessibilityHint="View or edit this saved contact"
-              accessibilityLabel={`${contact.label}, ${compactAddress(contact.address)}, ${contactProvenance(contact)}, not verified by Wren`}
-              leading={
-                <WrenIcon
-                  color={wrenColors.textSecondary}
-                  name="contacts"
-                  size={20}
-                />
-              }
-              onPress={() =>
-                navigateOnce({
-                  pathname: "/contacts/[id]",
-                  params: { id: contact.id },
-                })
-              }
-              showChevron
-              subtitle={[
-                compactAddress(contact.address),
-                contactProvenance(contact),
-                ...(largeText && contact.note ? [contact.note] : []),
-              ].join("\n")}
-              title={contact.label}
-            />
-          )}
-          showsVerticalScrollIndicator={false}
+        }}
+        onConfirm={confirmExport}
+        restoreFocusRef={exportLauncherRef}
+        title="Export plaintext contacts?"
+        visible={exportGeneration !== undefined}
+      >
+        <WrenNotice
+          message="Review the destination before sharing. Wren deletes its temporary cache copy after the share flow finishes."
+          title="Plaintext leaves Wren"
+          tone="warning"
         />
-      )}
-    </WrenScreen>
+      </WrenReviewOverlay>
+      <WrenReviewOverlay
+        confirmLabel="Import contacts"
+        consequence={
+          pendingImport
+            ? `${contactImportSummary(pendingImport.preview)} Names are local labels. Wren does not verify addresses.`
+            : "Review the import before continuing."
+        }
+        onCancel={() => {
+          if (pendingImport) finishArchive(pendingImport.generation);
+        }}
+        onConfirm={confirmImport}
+        restoreFocusRef={importLauncherRef}
+        title="Import Wren contacts?"
+        visible={pendingImport !== undefined}
+      >
+        <WrenNotice
+          message="Existing matching contacts are not overwritten. Check imported addresses outside Wren before sending."
+          title="Local labels are not verification"
+          tone="warning"
+        />
+      </WrenReviewOverlay>
+    </>
   );
 }
 
@@ -396,63 +474,8 @@ const styles = StyleSheet.create({
   footerActions: { gap: 20 },
   search: { gap: 6 },
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  noResults: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   archiveActions: { gap: 10 },
-  archiveStatus: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  note: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiRegular,
-    maxWidth: 96,
-  },
 });
-
-function confirmImport(
-  preview: ContactImportPreview,
-  database: ReturnType<typeof useSQLiteContext>,
-  refresh: () => Promise<void>,
-  setStatus: (status: string) => void,
-  finish: () => void,
-  isCurrent: () => boolean,
-) {
-  let importChosen = false;
-  Alert.alert(
-    "Import Wren contacts?",
-    `${contactImportSummary(preview)} Names are local labels. Wren does not verify addresses.`,
-    [
-      { style: "cancel", text: "Cancel", onPress: finish },
-      {
-        text: "Import",
-        onPress: () => {
-          if (!isCurrent()) return;
-          importChosen = true;
-          void mergeImportedContacts(database, preview.candidates)
-            .then(async (result) => {
-              if (!isCurrent()) return;
-              await refresh();
-              if (!isCurrent()) return;
-              setStatus(
-                `${result.inserted.length} contact${result.inserted.length === 1 ? "" : "s"} imported.${result.skippedDuplicateCount > 0 ? ` ${result.skippedDuplicateCount} duplicate${result.skippedDuplicateCount === 1 ? " was" : "s were"} skipped.` : ""}`,
-              );
-            })
-            .catch(() => {
-              if (!isCurrent()) return;
-              setStatus(
-                "Contacts changed or could not be imported. Nothing was added.",
-              );
-            })
-            .finally(finish);
-        },
-      },
-    ],
-    {
-      cancelable: true,
-      onDismiss: () => {
-        if (!importChosen) finish();
-      },
-    },
-  );
-}
 
 function contactProvenance(contact: Contact): string {
   return compactContactOutsideWrenStatus(contact.checkedOutsideWrenAt);

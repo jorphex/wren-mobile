@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { RefreshControl, StyleSheet, Text, View } from "react-native";
+import { RefreshControl, StyleSheet, View } from "react-native";
 
 import {
   EarnHero,
@@ -8,6 +8,8 @@ import {
 } from "../../src/components/earn/EarnPrimitives";
 import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
+import { WrenButton } from "../../src/components/WrenButton";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -36,6 +38,13 @@ export default function EarnOverviewScreen() {
 
   return (
     <WrenScreen
+      headerAction={
+        <WrenButton
+          label="Refresh"
+          onPress={catalog.refresh}
+          variant="secondary"
+        />
+      }
       onBack={leaveEarn}
       refreshControl={
         <RefreshControl
@@ -66,9 +75,11 @@ export default function EarnOverviewScreen() {
       ) : (
         <View style={styles.content}>
           {catalog.message ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {catalog.message}
-            </Text>
+            <WrenNotice
+              message={catalog.message}
+              title="Yearn market data unavailable"
+              tone="warning"
+            />
           ) : null}
           {EARN_SUPPORTED_CHAIN_IDS.map((chainId, chainIndex) => {
             const items = catalog.view?.items.filter(
@@ -103,13 +114,19 @@ export default function EarnOverviewScreen() {
               {`Yearn Kong · APY, TVL, and risk · ${formatMetadataTime(catalog.view.metadataFetchedAtMs)}`}
             </WrenEvidenceText>
           ) : (
-            <Text style={styles.metadataStatus}>
-              {catalog.metadataPhase === "loading"
-                ? "Fetching Yearn data…"
-                : catalog.metadataPhase === "suspended"
-                  ? "Yearn data pauses in the background."
-                  : "Vault list is local. Yearn data is unavailable."}
-            </Text>
+            <WrenNotice
+              message={
+                catalog.metadataPhase === "loading"
+                  ? "Fetching unverified Yearn data…"
+                  : catalog.metadataPhase === "suspended"
+                    ? "Yearn data pauses in the background. The fixed local vault list remains available."
+                    : "The vault list is fixed locally. Unverified Yearn APY, TVL, and risk data is unavailable."
+              }
+              title="Market observations"
+              tone={
+                catalog.metadataPhase === "loading" ? "pending" : "uncertain"
+              }
+            />
           )}
         </View>
       )}
@@ -119,16 +136,6 @@ export default function EarnOverviewScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: 0 },
-  error: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: wrenColors.danger,
-  },
-  metadataStatus: {
-    color: wrenColors.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
-  },
 });
 
 function formatMetadataTime(value: number | null): string {

@@ -1,7 +1,14 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   deleteCustomChain,
@@ -14,13 +21,19 @@ import {
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { computeRpcConfigFingerprint } from "../../src/adapters/rpc/router";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenNotice } from "../../src/components/WrenNotice";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
-import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import {
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import {
@@ -43,7 +56,7 @@ const compareChains = (left: EvmChainConfig, right: EvmChainConfig) => {
 export default function NetworksScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
-  const deleteAlert = useSingleAction();
+  const largeText = useWrenLargeTextLayout();
   const navigateOnce = useSingleNavigation();
   const [snapshot, setSnapshot] = useState<ChainRegistrySnapshot | undefined>(
     peekChainRegistryPresentationSnapshot,
@@ -55,7 +68,12 @@ export default function NetworksScreen() {
   const [retrying, setRetrying] = useState(false);
   const [feedback, setFeedback] =
     useState<Readonly<{ tone: "error" | "status"; text: string }>>();
+  const [deleteCandidate, setDeleteCandidate] = useState<EvmChainConfig>();
   const mutationInFlight = useRef(false);
+  const deleteLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const deleteLauncherRefs = useRef(
+    new Map<string, ComponentRef<typeof Pressable>>(),
+  );
   const [healthClock, setHealthClock] = useState(() => ({ nowMs: Date.now() }));
   const refreshGeneration = useRef(0);
   const mainnets = useMemo(
@@ -161,6 +179,7 @@ export default function NetworksScreen() {
       return () => {
         active = false;
         refreshGeneration.current += 1;
+        setDeleteCandidate(undefined);
         unsubscribe();
       };
     }, [refresh]),
@@ -212,29 +231,15 @@ export default function NetworksScreen() {
       });
       return;
     }
-    deleteAlert.run(() =>
-      Alert.alert(
-        `Delete ${displayNameFor(chain)}?`,
-        "This removes the network and its configured RPC settings. Apps using it will disconnect.",
-        [
-          { onPress: deleteAlert.release, text: "Cancel", style: "cancel" },
-          {
-            text: "Delete",
-            style: "destructive",
-            onPress: () => {
-              deleteAlert.release();
-              void runMutation(chain.id, "delete", () =>
-                deleteCustomChain(
-                  database,
-                  nativeAuthorityCoordinator,
-                  chain.id,
-                ),
-              );
-            },
-          },
-        ],
-        { onDismiss: deleteAlert.release },
-      ),
+    setDeleteCandidate(chain);
+  };
+
+  const confirmRemove = () => {
+    if (!deleteCandidate || mutationInFlight.current) return;
+    const chain = deleteCandidate;
+    setDeleteCandidate(undefined);
+    void runMutation(chain.id, "delete", () =>
+      deleteCustomChain(database, nativeAuthorityCoordinator, chain.id),
     );
   };
 
@@ -260,11 +265,13 @@ export default function NetworksScreen() {
             : health.state === "unavailable"
               ? "Recent check: no endpoint responded"
               : "Recent check in progress"
-      : undefined;
+      : "Not checked on this device";
 
     return (
       <View key={chain.id} style={styles.chain}>
-        <View style={styles.chainPrimary}>
+        <View
+          style={[styles.chainPrimary, largeText && styles.chainPrimaryLarge]}
+        >
           <Pressable
             accessibilityHint="Edit RPC endpoints"
             accessibilityLabel={`${name}, Chain ID ${chain.id.slice("eip155:".length)}`}
@@ -286,6 +293,11 @@ export default function NetworksScreen() {
               <Text style={styles.name}>{name}</Text>
               <Text style={styles.id}>
                 Chain ID {chain.id.slice("eip155:".length)}
+              </Text>
+              <Text style={styles.source}>
+                {chain.source === "custom"
+                  ? "Custom network"
+                  : "Built into Wren"}
               </Text>
               {healthLabel ? (
                 <Text accessibilityLabel={healthLabel} style={styles.health}>
@@ -312,7 +324,15 @@ export default function NetworksScreen() {
                   disabled: mutationBusy,
                 }}
                 disabled={mutationBusy}
-                onPress={() => remove(chain)}
+                onPress={() => {
+                  deleteLauncherRef.current =
+                    deleteLauncherRefs.current.get(chain.id) ?? null;
+                  remove(chain);
+                }}
+                ref={(node) => {
+                  if (node) deleteLauncherRefs.current.set(chain.id, node);
+                  else deleteLauncherRefs.current.delete(chain.id);
+                }}
                 style={({ pressed }) => [
                   styles.inlineAction,
                   pressed && styles.pressed,
@@ -333,64 +353,78 @@ export default function NetworksScreen() {
   };
 
   return (
-    <WrenScreen
-      backLabel="Control"
-      onBack={leaveNetworks}
-      subtitle="Choose which networks are available in Wren."
-      title="Networks"
-    >
-      {snapshot && feedback ? (
-        <Text
-          accessibilityLiveRegion="polite"
-          accessibilityRole={feedback.tone === "error" ? "alert" : undefined}
-          style={[
-            styles.message,
-            feedback.tone === "error" && styles.messageError,
-          ]}
-        >
-          {feedback.text}
-        </Text>
-      ) : null}
-      {!snapshot && (loadError || loadingVisible) ? (
-        <WrenStateView
-          {...(loadError
-            ? { actionLabel: "Try again", onAction: () => void retry() }
-            : {})}
-          icon="network"
-          kind={loadError ? "error" : "loading"}
-          message={
-            loadError ??
-            "Reading the validated network registry on this device."
-          }
-          title={loadError ? "Networks unavailable" : "Loading networks…"}
-        />
-      ) : (
-        <View style={styles.registry}>
-          <View style={styles.networkGroup}>{mainnets.map(renderChain)}</View>
-          {testnets.length > 0 ? (
-            <View style={styles.testnetSection}>
-              <Text style={styles.sectionLabel}>Testnets</Text>
-              <View style={styles.networkGroup}>
-                {testnets.map(renderChain)}
-              </View>
-            </View>
-          ) : null}
-          <WrenButton
-            disabled={busy !== undefined}
-            label="Add custom network"
-            onPress={() => void navigateOnce("/networks/add")}
-            style={styles.addNetwork}
-            variant="secondary"
+    <>
+      <WrenScreen
+        backLabel="Control"
+        onBack={leaveNetworks}
+        subtitle="Choose which networks are available in Wren."
+        title="Networks"
+      >
+        {snapshot && feedback ? (
+          <WrenNotice
+            message={feedback.text}
+            title={
+              feedback.tone === "error"
+                ? "Network did not change"
+                : "Network updated"
+            }
+            tone={feedback.tone === "error" ? "danger" : "success"}
           />
-        </View>
-      )}
-    </WrenScreen>
+        ) : null}
+        {!snapshot && (loadError || loadingVisible) ? (
+          <WrenStateView
+            {...(loadError
+              ? { actionLabel: "Try again", onAction: () => void retry() }
+              : {})}
+            icon="network"
+            kind={loadError ? "error" : "loading"}
+            message={
+              loadError ??
+              "Reading the validated network registry on this device."
+            }
+            title={loadError ? "Networks unavailable" : "Loading networks…"}
+          />
+        ) : (
+          <View style={styles.registry}>
+            <View style={styles.networkGroup}>{mainnets.map(renderChain)}</View>
+            {testnets.length > 0 ? (
+              <View style={styles.testnetSection}>
+                <Text style={styles.sectionLabel}>Testnets</Text>
+                <View style={styles.networkGroup}>
+                  {testnets.map(renderChain)}
+                </View>
+              </View>
+            ) : null}
+            <WrenButton
+              disabled={busy !== undefined}
+              label="Add custom network"
+              onPress={() => void navigateOnce("/networks/add")}
+              style={styles.addNetwork}
+              variant="secondary"
+            />
+          </View>
+        )}
+      </WrenScreen>
+      <WrenReviewOverlay
+        confirmLabel="Delete network"
+        consequence="This permanently removes the custom network, its configured RPC endpoints, and locally added token definitions for this chain from this device. Apps using the network will disconnect."
+        kind="destructive"
+        onCancel={() => setDeleteCandidate(undefined)}
+        onConfirm={confirmRemove}
+        restoreFocusRef={deleteLauncherRef}
+        title={`Delete ${deleteCandidate ? displayNameFor(deleteCandidate) : "network"}?`}
+        visible={deleteCandidate !== undefined}
+      >
+        <WrenNotice
+          message="Your on-chain accounts, assets, and transactions are not changed. You can add the network and token definitions again later."
+          title="On-chain assets are not affected"
+        />
+      </WrenReviewOverlay>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  message: { ...wrenTextStyles.small, color: wrenColors.success },
-  messageError: { color: wrenColors.danger },
   registry: { gap: wrenSpace[5] },
   networkGroup: { gap: wrenSpace[2] },
   testnetSection: { gap: wrenSpace[2] },
@@ -403,6 +437,7 @@ const styles = StyleSheet.create({
     minHeight: 64,
     paddingVertical: wrenSpace[1],
   },
+  chainPrimaryLarge: { alignItems: "stretch", flexDirection: "column" },
   chainIdentity: {
     alignItems: "center",
     flex: 1,
@@ -413,6 +448,7 @@ const styles = StyleSheet.create({
   identity: { flex: 1, gap: wrenSpace[1] },
   name: wrenTextStyles.body,
   id: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
+  source: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   health: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   secondaryActions: {
     alignItems: "center",

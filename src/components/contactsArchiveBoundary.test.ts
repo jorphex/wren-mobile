@@ -15,13 +15,51 @@ test("contact archive UI bounds reads, serializes confirmation, and cleans cache
   assert.match(source, /pickedFile\?\.delete\(\)/u);
   assert.match(source, /file\?\.delete\(\)/u);
   assert.match(source, /archiveFlight\.current = true/u);
-  assert.match(source, /if \(!importChosen\) finish\(\)/u);
+  assert.match(
+    source,
+    /const isCurrent = \(\) =>\s+generation === archiveGeneration\.current &&\s+archiveFlight\.current &&[\s\S]*?!controller\.signal\.aborted/u,
+  );
+  assert.match(
+    source,
+    /const result = await DocumentPicker\.getDocumentAsync\([\s\S]*?if \(!isCurrent\(\)\) return;/u,
+  );
+  assert.match(
+    source,
+    /const source = await pickedFile\.text\(\);\s+if \(!isCurrent\(\)\) return;/u,
+  );
+  assert.match(
+    source,
+    /const current = await listContacts\(database\);\s+if \(!isCurrent\(\)\) return;/u,
+  );
+  assert.match(
+    source,
+    /const preview = await previewContactImport\([\s\S]*?if \(!isCurrent\(\)\) return;[\s\S]*?setPendingImport\(\{ generation, preview \}\)/u,
+  );
+  assert.match(
+    source,
+    /generation !== archiveGeneration\.current[\s\S]*?!archiveFlight\.current[\s\S]*?!controller[\s\S]*?controller\.signal\.aborted/u,
+  );
+  assert.match(
+    source,
+    /const importAbortRef = useRef<AbortController \| undefined>\(undefined\)/u,
+  );
+  assert.match(
+    source,
+    /importAbortRef\.current\?\.abort\(\);[\s\S]*?importAbortRef\.current = undefined/u,
+  );
+  assert.match(
+    source,
+    /const controller = new AbortController\(\);[\s\S]*?importAbortRef\.current = controller/u,
+  );
+  assert.match(
+    source,
+    /mergeImportedContacts\([\s\S]*?database,[\s\S]*?preview\.candidates,[\s\S]*?\{[\s\S]*?isCurrent,[\s\S]*?signal: controller\.signal/u,
+  );
   assert.match(source, /Export plaintext contacts\?/u);
   assert.match(source, /Continue to share/u);
-  assert.match(source, /if \(!exportChosen\) finish\(\)/u);
-  assert.ok(
-    source.indexOf("Export plaintext contacts?") <
-      source.indexOf("serializeWrenContactArchive("),
+  assert.match(
+    source,
+    /const confirmExport = useCallback\(\(\) => \{[\s\S]*?if \(exportGeneration === undefined\) return;[\s\S]*?const serialized = serializeWrenContactArchive/u,
   );
   assert.match(source, /isCurrent\(\)/u);
   assert.match(source, /<FlatList/u);

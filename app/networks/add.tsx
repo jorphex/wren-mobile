@@ -1,7 +1,14 @@
 import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, StyleSheet, Text, type TextInput, View } from "react-native";
+import {
+  AppState,
+  Keyboard,
+  StyleSheet,
+  Text,
+  type TextInput,
+  View,
+} from "react-native";
 
 import { verifyAndSaveCustomChain } from "../../src/application/chainRegistry";
 import {
@@ -16,6 +23,7 @@ import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAc
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenCheckbox } from "../../src/components/WrenCheckbox";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
@@ -53,6 +61,12 @@ export default function AddNetworkScreen() {
     },
     [],
   );
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active") activeProbe.current?.abort();
+    });
+    return () => subscription.remove();
+  }, []);
 
   const leaveAddNetwork = () => {
     if (router.canGoBack()) router.back();
@@ -105,11 +119,12 @@ export default function AddNetworkScreen() {
       );
       if (mounted.current) leaveAddNetwork();
     } catch (error) {
+      if (activeProbe.current?.signal.aborted) return;
       if (mounted.current) {
         setMessage(
           error instanceof RpcAdapterError && error.code === "unavailable"
-            ? "The endpoint could not be reached or validated. Check it and try again."
-            : "These details already exist, conflict with saved data, or report another chain.",
+            ? "Endpoint could not be reached or validated. Check it and try again."
+            : "These details conflict with saved data or report a different chain.",
         );
       }
     } finally {
@@ -276,10 +291,11 @@ export default function AddNetworkScreen() {
           />
         </View>
 
-        <Text style={styles.privacy}>
-          Wren checks the reported chain ID; it does not vouch for the endpoint.
-          The endpoint can see your IP and requests.
-        </Text>
+        <WrenNotice
+          message="Wren checks the reported chain ID; it does not vouch for the endpoint. The endpoint can see your IP address and requests."
+          title="Endpoint identity and privacy"
+          tone="warning"
+        />
 
         <WrenCheckbox
           checked={testnet}
@@ -293,9 +309,11 @@ export default function AddNetworkScreen() {
         />
 
         {message ? (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {message}
-          </Text>
+          <WrenNotice
+            message={message}
+            title="Network was not added"
+            tone="danger"
+          />
         ) : null}
         <WrenButton
           busy={verifying}
@@ -315,6 +333,4 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textMuted,
   },
-  privacy: { ...wrenTextStyles.small, color: wrenColors.warning },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

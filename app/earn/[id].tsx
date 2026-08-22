@@ -30,6 +30,7 @@ import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { useEarnPosition } from "../../src/components/earn/useEarnPosition";
 import { EarnWorkflowActions } from "../../src/components/earn/EarnWorkflowActions";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
+import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -132,6 +133,16 @@ export default function EarnVaultDetailScreen() {
   return (
     <WrenScreen
       backLabel="Earn"
+      headerAction={
+        <WrenButton
+          label="Refresh"
+          onPress={() => {
+            catalog.refresh();
+            position.refresh();
+          }}
+          variant="secondary"
+        />
+      }
       onBack={leaveDetail}
       refreshControl={
         <RefreshControl
@@ -148,7 +159,7 @@ export default function EarnVaultDetailScreen() {
           tintColor={wrenColors.gold}
         />
       }
-      subtitle={`${vault.chainName} · position and actions`}
+      subtitle={`${vault.chainName} · position`}
       title={vault.name}
     >
       <View style={styles.content}>
@@ -169,7 +180,7 @@ export default function EarnVaultDetailScreen() {
 
         <EarnSection label="Yearn data">
           {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
-            <View style={styles.variantChoices}>
+            <View accessibilityRole="radiogroup" style={styles.variantChoices}>
               <Text style={styles.variantHeading}>Choose how to earn</Text>
               {variants.map((variant) => {
                 const selected = selectedVariant === variant.id;
@@ -180,8 +191,8 @@ export default function EarnVaultDetailScreen() {
                 return (
                   <Pressable
                     accessibilityLabel={`${earnVariantTitle(vault.kind, variant.id)}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
                     key={variant.id}
                     onPress={() => setRequestedVariant(variant.id)}
                     style={({ pressed }) => [
@@ -271,15 +282,14 @@ export default function EarnVaultDetailScreen() {
                 selected={catalog.selectedAccount}
               />
               {position.phase === "loading" ? (
-                <Text style={styles.privacy}>
-                  Your public address is being sent to your configured{" "}
-                  {vault.chainName} RPC.
-                </Text>
+                <EarnNotice
+                  busy
+                  text={`Your public address is sent to your configured ${vault.chainName} RPC.`}
+                />
               ) : position.phase === "ready" || position.phase === "error" ? (
-                <Text style={styles.privacy}>
-                  This position request sent your public address to your
-                  configured {vault.chainName} RPC.
-                </Text>
+                <EarnNotice
+                  text={`This position request sent your public address to your configured ${vault.chainName} RPC.`}
+                />
               ) : null}
               <PositionState
                 nowMs={nowMs}
@@ -307,10 +317,10 @@ export default function EarnVaultDetailScreen() {
         />
 
         <EarnSection label="Risk and external references">
-          <Text style={styles.riskDisclosure}>
-            Yearn vaults involve smart-contract and strategy risk. APY and TVL
-            are third-party observations, not guarantees.
-          </Text>
+          <EarnNotice
+            text="Yearn vaults involve smart-contract and strategy risk. APY and TVL are third-party observations, not guarantees."
+            tone="warning"
+          />
           <Pressable
             accessibilityHint="Leaves Wren"
             accessibilityRole="link"
@@ -340,9 +350,7 @@ export default function EarnVaultDetailScreen() {
             </Pressable>
           ) : null}
           {externalError ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {externalError}
-            </Text>
+            <EarnNotice text={externalError} tone="error" />
           ) : null}
         </EarnSection>
 
@@ -362,10 +370,9 @@ export default function EarnVaultDetailScreen() {
           />
         </EarnSection>
 
-        <Text style={styles.boundary}>
-          Built-in {vault.chainName} vault rules apply. Every transaction opens
-          a separate secure review.
-        </Text>
+        <EarnNotice
+          text={`Built-in ${vault.chainName} vault rules apply. Every transaction opens a separate secure review.`}
+        />
       </View>
     </WrenScreen>
   );
@@ -647,15 +654,15 @@ const styles = StyleSheet.create({
     color: wrenColors.textSecondary,
   },
   variantChoice: {
-    borderColor: wrenColors.border,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: wrenColors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 3,
-    minHeight: 76,
-    padding: wrenSpace[3],
+    minHeight: 64,
+    paddingVertical: wrenSpace[3],
   },
   variantChoiceSelected: {
-    backgroundColor: wrenColors.goldSoft,
-    borderColor: wrenColors.gold,
+    borderBottomColor: wrenColors.gold,
+    borderBottomWidth: 2,
   },
   variantChoiceTitle: {
     ...wrenTextStyles.small,
@@ -669,15 +676,10 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textTertiary,
   },
-  riskDisclosure: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textTertiary,
-    marginBottom: wrenSpace[1],
-  },
   externalLink: {
     alignItems: "flex-start",
     justifyContent: "center",
-    minHeight: 44,
+    minHeight: 48,
     paddingVertical: wrenSpace[2],
   },
   externalLinkText: {
@@ -685,18 +687,6 @@ const styles = StyleSheet.create({
     color: wrenColors.gold,
     textDecorationLine: "underline",
   },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
   pressed: { opacity: 0.72 },
-  privacy: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenTextStyles.caption.fontFamily,
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: wrenSpace[1],
-  },
   variantBlock: { marginTop: wrenSpace[2] },
-  boundary: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textTertiary,
-  },
 });

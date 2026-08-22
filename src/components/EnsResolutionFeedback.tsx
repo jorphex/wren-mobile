@@ -18,7 +18,7 @@ export function EnsResolutionFeedback({
     return (
       <View accessibilityLiveRegion="polite" style={styles.compact}>
         <WrenIcon color={wrenColors.textMuted} name="pending" size={16} />
-        <Text style={styles.secondary}>Looking up ENS on Ethereum…</Text>
+        <Text style={styles.secondary}>Looking up ENS…</Text>
       </View>
     );
   }
@@ -47,7 +47,7 @@ export function EnsResolutionFeedback({
           Ethereum Mainnet · configured RPC observation
         </Text>
         <Text style={styles.secondary}>
-          ENS names can change. Confirm the address before adding it.
+          ENS names can change. Confirm the address before adding.
         </Text>
       </View>
     </View>

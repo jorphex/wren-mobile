@@ -5,10 +5,12 @@ import { StyleSheet, Text, TextInput, View } from "react-native";
 import {
   wrenColors,
   wrenFonts,
+  wrenLineHeights,
   wrenRadii,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
+  wrenType,
 } from "../design/wren";
 
 export type WrenInputProps = TextInputProps &
@@ -39,6 +41,23 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
     },
     ref,
   ) {
+    const requestedStyle = StyleSheet.flatten(style);
+    const requestedMinHeight = requestedStyle?.minHeight;
+    const requestedHeight = requestedStyle?.height;
+    const requestedMaxHeight = requestedStyle?.maxHeight;
+    const inputMinimumHeight = Math.max(
+      wrenTargets.input,
+      typeof requestedMinHeight === "number" ? requestedMinHeight : 0,
+    );
+    const inputSizeFloor = {
+      minHeight: inputMinimumHeight,
+      ...(typeof requestedHeight === "number"
+        ? { height: Math.max(inputMinimumHeight, requestedHeight) }
+        : {}),
+      ...(typeof requestedMaxHeight === "number"
+        ? { maxHeight: Math.max(inputMinimumHeight, requestedMaxHeight) }
+        : {}),
+    };
     return (
       <View style={styles.group}>
         {labelVisible ? <Text style={styles.label}>{label}</Text> : null}
@@ -51,13 +70,19 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
             ...accessibilityState,
             disabled: accessibilityState?.disabled ?? !editable,
           }}
+          autoCapitalize={
+            valueRole === "technical" ? "none" : props.autoCapitalize
+          }
+          autoCorrect={valueRole === "technical" ? false : props.autoCorrect}
           editable={editable}
           placeholderTextColor={placeholderTextColor}
+          spellCheck={valueRole === "technical" ? false : props.spellCheck}
           style={[
             styles.input,
             valueRole === "technical" && styles.technicalInput,
             error && styles.inputError,
             style,
+            inputSizeFloor,
           ]}
         />
         {error ? (
@@ -86,8 +111,8 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiRegular,
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: wrenType.body,
+    lineHeight: wrenLineHeights.body,
     minHeight: wrenTargets.input,
     paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[3],

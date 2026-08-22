@@ -135,16 +135,16 @@ describe("application chain registry", () => {
     const supersedingAdapter = sqliteAdapter(database, () => {
       authority.invalidate();
     });
-    const notifications: string[] = [];
-    const unsubscribe = subscribeToChainRegistry(() => {
-      notifications.push("refresh");
+    const notifications: unknown[] = [];
+    const unsubscribe = subscribeToChainRegistry((origin) => {
+      notifications.push(origin);
     });
 
     try {
       await assert.rejects(() =>
         setChainEnabled(supersedingAdapter, authority, "eip155:10", true),
       );
-      assert.deepEqual(notifications, ["refresh"]);
+      assert.deepEqual(notifications, [undefined]);
       assert.equal(
         (await readChainRegistry(adapter)).chains.find(
           (chain) => chain.id === "eip155:10",
@@ -162,9 +162,9 @@ describe("application chain registry", () => {
     const adapter = sqliteAdapter(database);
     const authority = nativeAuthority();
     await migratePublicDatabase(adapter);
-    const notifications: string[] = [];
-    const unsubscribe = subscribeToChainRegistry(() => {
-      notifications.push("refresh");
+    const notifications: unknown[] = [];
+    const unsubscribe = subscribeToChainRegistry((origin) => {
+      notifications.push(origin);
     });
     const unsubscribeThrowing = subscribeToChainRegistry(() => {
       throw new Error("mounted listener failure");
@@ -221,19 +221,22 @@ describe("application chain registry", () => {
         new Response(
           JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x7a69" }),
         );
+      const walletConnectCommitOrigin = Object.freeze({});
       const chain = await verifyAndSaveCustomChain(
         adapter,
         authority,
         customChain(),
+        undefined,
+        walletConnectCommitOrigin,
       );
       await selectHomeChain(adapter, authority, chain.id);
       await setChainEnabled(adapter, authority, chain.id, false);
       await deleteCustomChain(adapter, authority, chain.id);
       assert.deepEqual(notifications, [
-        "refresh",
-        "refresh",
-        "refresh",
-        "refresh",
+        walletConnectCommitOrigin,
+        undefined,
+        undefined,
+        undefined,
       ]);
 
       const snapshot = await readChainRegistry(adapter);

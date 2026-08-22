@@ -27,6 +27,17 @@ import {
 import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
 import { createSqliteWalletConnectActivityRecorder } from "../adapters/sqlite/activityEvents";
 import { presentWalletConnectRequester } from "../components/walletConnect/sessionPresentation";
+import { createQualifiedWalletConnectSafetyRuntime } from "./walletConnectSafeGuardrailComposition";
+import type { SessionGuardrailAdmission } from "./sessionGuardrails";
+import {
+  MAX_WALLETCONNECT_SAFE_PENDING_REVIEWS,
+  type WalletConnectSafeInteractiveReview,
+} from "./walletConnectSafeMethods";
+import {
+  createWalletConnectReviewQueue,
+  projectWalletConnectAuthorityPresentation,
+  type WalletConnectAuthorityPresentation,
+} from "./walletConnectReviewQueue";
 
 const PROJECT_ID = /^[0-9a-f]{32}$/i;
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
@@ -50,6 +61,44 @@ export interface WalletConnectState {
         readonly chainName: string;
       }>
     | undefined;
+  readonly safeMethodReview:
+    | Readonly<{
+        readonly reviewId: string;
+        readonly fingerprint: string;
+        readonly kind: WalletConnectSafeInteractiveReview["kind"];
+        readonly review: WalletConnectSafeInteractiveReview;
+        readonly requester: Readonly<{
+          readonly label: string;
+          readonly url: string | null;
+        }>;
+        readonly account: Readonly<{
+          readonly id: string;
+          readonly address: string;
+        }>;
+        readonly chainId: string;
+      }>
+    | undefined;
+  readonly guardrailWarning:
+    | Readonly<{
+        readonly reviewId: string;
+        readonly fingerprint: string;
+        readonly phase:
+          "request-time" | "queued-change" | "immediate-pre-native";
+        readonly review: Exclude<
+          SessionGuardrailAdmission,
+          { state: "admitted" }
+        >["review"];
+        readonly requester: Readonly<{
+          readonly label: string;
+          readonly url: string | null;
+        }>;
+        readonly account: Readonly<{
+          readonly id: string;
+          readonly address: string;
+        }>;
+        readonly chainId: string;
+      }>
+    | undefined;
 }
 
 export interface WalletConnectQualificationOptions {
@@ -64,6 +113,11 @@ export interface WalletConnectQualificationOptions {
   /** Explicit product authority; never inferred from signing authority. */
   readonly canManageWalletChains: boolean;
 }
+
+type WalletConnectAuthorityReview = WalletConnectAuthorityPresentation<
+  NonNullable<WalletConnectState["safeMethodReview"]>,
+  NonNullable<WalletConnectState["guardrailWarning"]>
+>;
 
 function configuredProjectId() {
   const candidate = process.env.EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID?.trim();
@@ -108,6 +162,7 @@ export function useWalletConnect(
   accountStateReady: boolean,
   supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
   qualification?: WalletConnectQualificationOptions,
+  accountRevision = 0,
 ) {
   const [projectId] = useState(() => configuredProjectId());
   const [restartRevision, setRestartRevision] = useState(0);
@@ -156,6 +211,21 @@ export function useWalletConnect(
   const activityRecorder = useRef<
     ReturnType<typeof createSqliteWalletConnectActivityRecorder> | undefined
   >(undefined);
+  const safetyRuntime = useRef<
+    ReturnType<typeof createQualifiedWalletConnectSafetyRuntime> | undefined
+  >(undefined);
+  const safetyRuntimeDatabase = useRef<SQLiteDatabase | undefined>(undefined);
+  const currentSafetyReviews = useRef<
+    Readonly<{
+      readonly safe: WalletConnectSafeInteractiveReview | undefined;
+      readonly warning: WalletConnectState["guardrailWarning"];
+    }>
+  >({ safe: undefined, warning: undefined });
+  const authorityReviewQueue = useRef(
+    createWalletConnectReviewQueue<WalletConnectAuthorityReview>(
+      MAX_WALLETCONNECT_SAFE_PENDING_REVIEWS,
+    ),
+  );
   const [busy, setBusy] = useState(false);
   const statusPresentation = useRef<
     | {
@@ -173,12 +243,35 @@ export function useWalletConnect(
     message: undefined,
     walletCallStatus: undefined,
     chainSwitch: undefined,
+    safeMethodReview: undefined,
+    guardrailWarning: undefined,
   });
   const supportedChainsIdentity = supportedChains.join("\u0000");
   const stableSupportedChains = useMemo(
     () => Object.freeze(supportedChainsIdentity.split("\u0000")),
     [supportedChainsIdentity],
   );
+  const mirrorSafetyPresentation = useCallback(() => {
+    const { safe, warning } = projectWalletConnectAuthorityPresentation<
+      NonNullable<WalletConnectState["safeMethodReview"]>,
+      NonNullable<WalletConnectState["guardrailWarning"]>
+    >(authorityReviewQueue.current.current());
+    // This ref is set before React state so lifecycle interrupts cannot see a
+    // stale owner while a batch of WalletConnect events is rendering.
+    currentSafetyReviews.current = Object.freeze({
+      safe: safe?.review,
+      warning,
+    });
+    setState((current) =>
+      current.safeMethodReview === safe && current.guardrailWarning === warning
+        ? current
+        : {
+            ...current,
+            safeMethodReview: safe,
+            guardrailWarning: warning,
+          },
+    );
+  }, []);
   const presentWalletCallStatus = useCallback(
     (status: WalletCallOperationStatusResult) =>
       new Promise<void>((resolve, reject) => {
@@ -233,10 +326,13 @@ export function useWalletConnect(
     if (!projectId) return;
 
     let active = true;
+    let initializedTransport: WalletConnectTransport | undefined;
     let unsubscribe: (() => void) | undefined;
+    const activeAuthorityReviewQueue = authorityReviewQueue.current;
     void getWalletConnectTransport(projectId, qualificationBuild)
       .then((nextTransport) => {
         if (!active) return;
+        initializedTransport = nextTransport;
         transport.current = nextTransport;
         unsubscribe = nextTransport.subscribe((event) => {
           if (event.type === "proposal") {
@@ -264,6 +360,62 @@ export function useWalletConnect(
               sessionViews: event.sessions,
               message: undefined,
             }));
+          } else if (event.type === "safe-method-review") {
+            if (!active || AppState.currentState !== "active") {
+              void nextTransport.rejectSafeMethodReview(event.review.reviewId);
+              return;
+            }
+            const presentation = Object.freeze({
+              reviewId: event.review.reviewId,
+              fingerprint: event.review.fingerprint,
+              kind: event.review.kind,
+              review: event.review,
+              requester: presentWalletConnectRequester(event.requester),
+              account: event.account,
+              chainId: event.chainId,
+            });
+            if (
+              activeAuthorityReviewQueue.enqueue({
+                reviewId: presentation.reviewId,
+                presentationKind: "safe",
+                presentation,
+              }) === undefined
+            ) {
+              void nextTransport.rejectSafeMethodReview(event.review.reviewId);
+              return;
+            }
+            mirrorSafetyPresentation();
+          } else if (event.type === "safe-method-review-closed") {
+            activeAuthorityReviewQueue.close(event.reviewId);
+            mirrorSafetyPresentation();
+          } else if (event.type === "guardrail-warning") {
+            if (!active || AppState.currentState !== "active") {
+              nextTransport.rejectGuardrailWarning(event.reviewId);
+              return;
+            }
+            const presentation = Object.freeze({
+              reviewId: event.reviewId,
+              fingerprint: event.fingerprint,
+              phase: event.phase,
+              review: event.review,
+              requester: presentWalletConnectRequester(event.requester),
+              account: event.account,
+              chainId: event.chainId,
+            });
+            if (
+              activeAuthorityReviewQueue.enqueue({
+                reviewId: presentation.reviewId,
+                presentationKind: "warning",
+                presentation,
+              }) === undefined
+            ) {
+              nextTransport.rejectGuardrailWarning(event.reviewId);
+              return;
+            }
+            mirrorSafetyPresentation();
+          } else if (event.type === "guardrail-warning-closed") {
+            activeAuthorityReviewQueue.close(event.reviewId);
+            mirrorSafetyPresentation();
           }
         });
       })
@@ -277,15 +429,39 @@ export function useWalletConnect(
             message: "WalletConnect could not start.",
             walletCallStatus: undefined,
             chainSwitch: undefined,
+            safeMethodReview: undefined,
+            guardrailWarning: undefined,
           });
         }
       });
 
     return () => {
       active = false;
+      // A hook teardown is an authority withdrawal. Retire every unsigned
+      // request before the shared transport loses this provider's account.
+      activeAuthorityReviewQueue.clear();
+      currentSafetyReviews.current = Object.freeze({
+        safe: undefined,
+        warning: undefined,
+      });
+      setState((current) => ({
+        ...current,
+        safeMethodReview: undefined,
+        guardrailWarning: undefined,
+      }));
+      void initializedTransport?.withdrawLifecycleAuthority();
       unsubscribe?.();
+      if (transport.current === initializedTransport) {
+        transport.current = undefined;
+        configuredOnce.current = false;
+      }
     };
-  }, [projectId, qualificationBuild, restartRevision]);
+  }, [
+    mirrorSafetyPresentation,
+    projectId,
+    qualificationBuild,
+    restartRevision,
+  ]);
 
   useEffect(() => {
     if (state.status !== "ready") return;
@@ -339,6 +515,32 @@ export function useWalletConnect(
       );
       chainHandlerDatabase.current = qualificationDatabase;
     }
+    const safetyQualified =
+      qualified &&
+      canSignEip712V3 &&
+      canManageWalletChains &&
+      transport.current !== undefined;
+    if (
+      safetyRuntime.current &&
+      (!safetyQualified ||
+        safetyRuntimeDatabase.current !== qualificationDatabase)
+    ) {
+      safetyRuntime.current = undefined;
+      safetyRuntimeDatabase.current = undefined;
+    }
+    if (safetyQualified && !safetyRuntime.current && transport.current) {
+      safetyRuntime.current = createQualifiedWalletConnectSafetyRuntime(
+        qualificationDatabase,
+        transport.current,
+        {
+          // The transport event below is the single owner of presentation.
+          // This bridge only proves a UI path exists to the safety runtime.
+          presentSafeMethodReview: () => undefined,
+          presentGuardrailWarning: () => undefined,
+        },
+      );
+      safetyRuntimeDatabase.current = qualificationDatabase;
+    }
     if (qualified && qualifiedDatabase.current !== qualificationDatabase) {
       activityRecorder.current = createSqliteWalletConnectActivityRecorder(
         qualificationDatabase,
@@ -359,6 +561,8 @@ export function useWalletConnect(
       chainHandler.current = undefined;
       chainHandlerDatabase.current = undefined;
       qualifiedDatabase.current = undefined;
+      safetyRuntime.current = undefined;
+      safetyRuntimeDatabase.current = undefined;
     }
     if (!accountStateReady) {
       if (configuredOnce.current) {
@@ -370,9 +574,6 @@ export function useWalletConnect(
       }
       return;
     }
-    // Phase 1 intentionally supplies no safety runtime: without the real
-    // guardrail warning presenter, transport keeps legacy V3 unadvertised even
-    // when this native handler exists. Phase 2 must compose that final port.
     transport.current?.setAccount(
       account,
       account?.type !== "watch" ? signingHandler : undefined,
@@ -381,11 +582,13 @@ export function useWalletConnect(
       transactionHandler.current,
       chainHandler.current,
       activityRecorder.current,
+      safetyRuntime.current,
     );
     configuredOnce.current = true;
   }, [
     account,
     accountStateReady,
+    accountRevision,
     state.status,
     stableSupportedChains,
     presentWalletCallStatus,
@@ -404,6 +607,18 @@ export function useWalletConnect(
 
   useEffect(() => {
     const interruptPresentation = () => {
+      authorityReviewQueue.current.clear();
+      currentSafetyReviews.current = Object.freeze({
+        safe: undefined,
+        warning: undefined,
+      });
+      setState((current) => ({
+        ...current,
+        safeMethodReview: undefined,
+        guardrailWarning: undefined,
+      }));
+      void transport.current?.rejectAllSafeMethodReviews();
+      transport.current?.rejectAllGuardrailWarnings();
       const pending = statusPresentation.current;
       if (pending) {
         clearTimeout(pending.timer);
@@ -488,6 +703,7 @@ export function useWalletConnect(
         transactionHandler.current,
         chainHandler.current,
         activityRecorder.current,
+        safetyRuntime.current,
       );
       configuredOnce.current = true;
     },
@@ -527,6 +743,36 @@ export function useWalletConnect(
     setState((current) => ({ ...current, chainSwitch: undefined }));
     pending.resolve(approved);
   }, []);
+  const approveSafeMethodReview = useCallback(
+    (reviewId: string, fingerprint: string) =>
+      run(
+        (client) => client.approveSafeMethodReview(reviewId, fingerprint),
+        "Could not approve this WalletConnect request.",
+      ),
+    [run],
+  );
+  const rejectSafeMethodReview = useCallback(
+    (reviewId: string) =>
+      run(
+        (client) => client.rejectSafeMethodReview(reviewId),
+        "Could not reject this WalletConnect request.",
+      ),
+    [run],
+  );
+  const approveGuardrailWarning = useCallback(
+    (reviewId: string, fingerprint: string) =>
+      transport.current?.approveGuardrailWarning(reviewId, fingerprint) ??
+      false,
+    [],
+  );
+  const rejectGuardrailWarning = useCallback(
+    (reviewId: string) =>
+      transport.current?.rejectGuardrailWarning(reviewId) ?? false,
+    [],
+  );
+  const suspendAuthorityAdmission = useCallback((origin?: unknown) => {
+    transport.current?.suspendAuthorityAdmission(origin);
+  }, []);
 
   return {
     busy,
@@ -534,6 +780,11 @@ export function useWalletConnect(
     confirmWalletCallStatusShown,
     dismissWalletCallStatus,
     resolveChainSwitch,
+    approveSafeMethodReview,
+    rejectSafeMethodReview,
+    approveGuardrailWarning,
+    rejectGuardrailWarning,
+    suspendAuthorityAdmission,
     retryStart: () => {
       if (!projectId || state.status === "starting") return;
       setState((current) => ({
@@ -545,15 +796,29 @@ export function useWalletConnect(
     },
     pair: (uri: string) =>
       run((client) => client.pair(uri), "Could not pair this app."),
-    approveProposal: () => {
-      const proposal = state.proposals[0];
-      if (!account || !proposal) {
+    approveProposal: (
+      proposalId: number,
+      expected: Readonly<{
+        readonly accountId: string;
+        readonly revision: number;
+      }>,
+    ) => {
+      const proposal = state.proposals.find(
+        (candidate) => candidate.id === proposalId,
+      );
+      if (
+        !account ||
+        !proposal ||
+        expected.revision !== accountRevision ||
+        expected.accountId !== account.id ||
+        proposal.grantable?.accountId !== expected.accountId
+      ) {
         const message = "Could not approve this connection.";
         setState((current) => ({ ...current, message }));
         return Promise.reject(new Error(message));
       }
       return run(
-        (client) => client.approveProposal(proposal.id),
+        (client) => client.approveProposal(proposal.id, expected.accountId),
         "Could not approve this connection.",
       );
     },

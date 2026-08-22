@@ -45,6 +45,9 @@ export function AccountSetupOption({
   return (
     <WrenListRow
       accessibilityLabel={`${title}, ${subtitle}`}
+      {...(working
+        ? { accessibilityHint: "A protected native flow is opening" }
+        : {})}
       disabled={disabled}
       divided={!last}
       leading={
@@ -65,18 +68,15 @@ export function AccountSetupOption({
 const styles = StyleSheet.create({
   group: { gap: wrenSpace[2] },
   groupTitle: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiSemibold,
-    paddingHorizontal: wrenSpace[1],
+    letterSpacing: 0.2,
+    textTransform: "uppercase",
   },
   options: {
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.emphasized,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-    paddingHorizontal: wrenSpace[4],
+    borderTopColor: wrenColors.borderSubtle,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   icon: {
     alignItems: "center",

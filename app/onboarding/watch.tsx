@@ -14,8 +14,10 @@ import {
 import { useLiveEnsResolution } from "../../src/application/useLiveEnsResolution";
 import { resolveWatchAccountInput } from "../../src/application/watchAccountInput";
 import { EnsResolutionFeedback } from "../../src/components/EnsResolutionFeedback";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { wrenColors, wrenTextStyles } from "../../src/design/wren";
 import {
@@ -138,6 +140,21 @@ export default function OnboardingWatchScreen() {
 
   return (
     <WrenScreen
+      actionShelf={
+        <WrenActionShelf>
+          <WrenButton
+            busy={busy}
+            busyLabel="Adding Watch account…"
+            disabled={liveEns.phase === "resolving"}
+            label={
+              onboardingSettlement.pendingCompletion
+                ? "Finish Watch setup"
+                : "Add Watch account"
+            }
+            onPress={() => void finish()}
+          />
+        </WrenActionShelf>
+      }
       backDisabled={busy}
       backLabel="Start with Wren"
       keyboardShouldPersistTaps="handled"
@@ -145,7 +162,7 @@ export default function OnboardingWatchScreen() {
         if (router.canGoBack()) router.back();
         else router.replace("/onboarding");
       }}
-      subtitle="Watch an EVM address without signing."
+      subtitle="Track an EVM address without signing."
       title="Watch account"
     >
       <WrenInput
@@ -180,6 +197,7 @@ export default function OnboardingWatchScreen() {
           setFieldError(undefined);
           setMessage(undefined);
         }}
+        onSubmitEditing={() => void finish()}
         placeholder={
           displayedEns.phase === "resolved"
             ? displayedEns.observation.name
@@ -188,33 +206,24 @@ export default function OnboardingWatchScreen() {
         value={label}
       />
       {notice ? (
-        <Text accessibilityLiveRegion="polite" style={styles.notice}>
-          {notice}
-        </Text>
+        <WrenNotice
+          message={notice}
+          tone="pending"
+          title="Setup is not finished"
+        />
       ) : null}
       {message ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {message}
-        </Text>
+        <WrenNotice
+          message={message}
+          tone="danger"
+          title="Watch account not added"
+        />
       ) : null}
       <Text style={styles.note}>This account cannot sign transactions.</Text>
-      <WrenButton
-        busy={busy}
-        busyLabel="Adding Watch account…"
-        disabled={liveEns.phase === "resolving"}
-        label={
-          onboardingSettlement.pendingCompletion
-            ? "Finish Watch setup"
-            : "Add Watch account"
-        }
-        onPress={() => void finish()}
-      />
     </WrenScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
-  notice: { ...wrenTextStyles.small, color: wrenColors.warning },
   note: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
 });

@@ -20,6 +20,7 @@ import type {
 } from "../../domain/earn";
 import type { EarnVaultPositionSnapshot } from "../../domain/earnPosition";
 import {
+  useWrenLargeTextLayout,
   wrenColors,
   wrenRadii,
   wrenSpace,
@@ -27,6 +28,7 @@ import {
 } from "../../design/wren";
 import { useSingleAction } from "../useSingleAction";
 import { useSingleNavigation } from "../useSingleNavigation";
+import { WrenButton } from "../WrenButton";
 import { WrenInput } from "../WrenInput";
 import { EarnNotice, EarnSection } from "./EarnPrimitives";
 
@@ -153,6 +155,7 @@ export function EarnWorkflowActions({
   readonly variantId: EarnVariantId;
   readonly vault: EarnCatalogDefinition;
 }>) {
+  const largeText = useWrenLargeTextLayout();
   const database = useSQLiteContext();
   const navigateOnce = useSingleNavigation();
   const actionGate = useSingleAction();
@@ -364,7 +367,7 @@ export function EarnWorkflowActions({
           setMessage(
             result.outcome === "submitted"
               ? {
-                  text: "Submitted. Wait for confirmation in Activity before the next step.",
+                  text: "Submitted. Wait for a receipt in Activity before the next step. A receipt and confirmations do not prove finality.",
                   tone: "neutral",
                 }
               : result.outcome === "uncertain"
@@ -426,7 +429,16 @@ export function EarnWorkflowActions({
       </EarnSection>
     );
   }
-  if (!snapshot) return null;
+  if (!snapshot) {
+    return (
+      <EarnSection aside="Secure review" label="Actions">
+        <EarnNotice
+          busy
+          text="Actions stay unavailable until Wren has a current position snapshot from the configured network."
+        />
+      </EarnSection>
+    );
+  }
 
   const childExit =
     currentAction === "withdraw" && lockedExitHandoff !== undefined;
@@ -442,19 +454,18 @@ export function EarnWorkflowActions({
   const amountSymbol = amountAsset.symbol;
   return (
     <EarnSection label="Actions" aside="Secure review">
-      <Text style={styles.disclosure}>
-        Built-in vault rules determine each action. Every confirmation is a
-        separate transaction; APY is not used to prepare it.
-      </Text>
-      <View style={styles.choices}>
+      <EarnNotice text="Built-in vault rules determine each action. Every confirmation is a separate transaction; APY is not used to prepare it." />
+      <EarnNotice text="When an approval is needed, Wren requests only the exact amount. If a nonzero allowance already exists, Wren first opens a separate reset-to-zero transaction." />
+      <View accessibilityRole="radiogroup" style={styles.choices}>
         {allowed.map((action) => (
           <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: currentAction === action }}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: currentAction === action }}
             key={action}
             onPress={() => setSelectedAction(action)}
             style={[
               styles.choice,
+              largeText && styles.choiceLargeText,
               currentAction === action && styles.choiceSelected,
             ]}
           >
@@ -501,9 +512,9 @@ export function EarnWorkflowActions({
           />
           {(currentAction === "deposit" || currentAction === "stake") &&
           snapshot.assetBalanceBaseUnits > 0n ? (
-            <Pressable
-              accessibilityRole="button"
+            <WrenButton
               disabled={busy}
+              label={`Use available ${amountSymbol}`}
               onPress={() =>
                 setAmount(
                   formatUnits(
@@ -512,15 +523,8 @@ export function EarnWorkflowActions({
                   ),
                 )
               }
-              style={({ pressed }) => [
-                styles.amountMax,
-                pressed && styles.submitPressed,
-              ]}
-            >
-              <Text style={styles.amountMaxText}>
-                Use available {amountSymbol}
-              </Text>
-            </Pressable>
+              variant="secondary"
+            />
           ) : null}
         </View>
       ) : null}
@@ -535,52 +539,38 @@ export function EarnWorkflowActions({
         />
       ) : hasAmbiguousLockedExitHandoffs &&
         currentAction === "withdraw" ? null : (
-        <Pressable
+        <WrenButton
           accessibilityHint="Opens one native review for this exact step"
-          accessibilityRole="button"
-          accessibilityState={{ busy }}
+          busy={busy}
+          busyLabel="Preparing…"
           disabled={busy}
+          label={
+            resumeProfile
+              ? resumeProfile === "approval-exact"
+                ? "Approve exact amount"
+                : "Continue"
+              : currentActionLabel
+          }
           onPress={run}
-          style={({ pressed }) => [
-            styles.submit,
-            (pressed || busy) && styles.submitPressed,
-          ]}
-        >
-          <Text style={styles.submitText}>
-            {busy
-              ? "Preparing…"
-              : resumeProfile
-                ? resumeProfile === "approval-exact"
-                  ? "Approve exact amount"
-                  : "Continue"
-                : currentActionLabel}
-          </Text>
-        </Pressable>
+        />
       )}
       {message ? (
-        <Text
-          accessibilityLiveRegion={
-            message.tone === "error" ? "assertive" : "polite"
-          }
-          {...(message.tone === "error"
-            ? { accessibilityRole: "alert" as const }
-            : {})}
-          style={
-            message.tone === "error" ? styles.messageError : styles.message
-          }
-        >
-          {message.text}
-        </Text>
+        <EarnNotice
+          text={message.text}
+          tone={message.tone === "error" ? "error" : "neutral"}
+        />
       ) : null}
-      <Text style={styles.rpc}>
-        On-chain checks use your configured {vault.chainName} RPC.
-      </Text>
+      {vault.chainId === "eip155:8453" ? (
+        <EarnNotice text="Before a Base review opens, Wren refreshes the additional L1 fee evidence. Missing or changed fee evidence stops review." />
+      ) : null}
+      <EarnNotice
+        text={`On-chain checks use your configured ${vault.chainName} RPC.`}
+      />
     </EarnSection>
   );
 }
 
 const styles = StyleSheet.create({
-  disclosure: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
   choices: { flexDirection: "row", flexWrap: "wrap", gap: wrenSpace[2] },
   choice: {
     borderColor: wrenColors.border,
@@ -594,41 +584,8 @@ const styles = StyleSheet.create({
     backgroundColor: wrenColors.goldSoft,
     borderColor: wrenColors.gold,
   },
+  choiceLargeText: { width: "100%" },
   choiceText: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   choiceTextSelected: { color: wrenColors.textPrimary, fontWeight: "700" },
   amountRow: { gap: wrenSpace[1] },
-  amountMax: {
-    alignSelf: "flex-start",
-    minHeight: 48,
-    justifyContent: "center",
-    paddingHorizontal: wrenSpace[2],
-  },
-  amountMaxText: { ...wrenTextStyles.small, color: wrenColors.gold },
-  amountLabel: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
-  input: {
-    borderColor: wrenColors.border,
-    borderRadius: wrenRadii.input,
-    borderWidth: StyleSheet.hairlineWidth,
-    color: wrenColors.textPrimary,
-    fontSize: 17,
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[3],
-  },
-  submit: {
-    alignItems: "center",
-    backgroundColor: wrenColors.gold,
-    borderRadius: wrenRadii.input,
-    minHeight: 48,
-    justifyContent: "center",
-    paddingHorizontal: wrenSpace[3],
-  },
-  submitPressed: { opacity: 0.72 },
-  submitText: {
-    ...wrenTextStyles.body,
-    color: wrenColors.walletCanvas,
-    fontWeight: "700",
-  },
-  message: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  messageError: { ...wrenTextStyles.small, color: wrenColors.danger },
-  rpc: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
 });

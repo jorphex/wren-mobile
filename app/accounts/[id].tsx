@@ -6,10 +6,16 @@ import {
 } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
 import {
   AccessibilityInfo,
-  Alert,
   AppState,
   StyleSheet,
   Text,
@@ -37,10 +43,17 @@ import {
   executeAndSubmitEip7702Revocation,
 } from "../../src/application/transactionExecutionRuntime.native";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
+import {
+  WrenFactRow,
+  WrenLedgerSection,
+} from "../../src/components/WrenLedger";
+import { WrenNotice } from "../../src/components/WrenNotice";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -74,7 +87,6 @@ export default function AccountDetailScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
-  const removalAlert = useSingleAction();
   const delegationCopyAction = useSingleAction();
   const navigateOnce = useSingleNavigation();
   const dependencies = useMemo<AccountRemovalDependencies>(
@@ -93,6 +105,7 @@ export default function AccountDetailScreen() {
   const [savingLabel, setSavingLabel] = useState(false);
   const [addressCopied, setAddressCopied] = useState(false);
   const [delegateCopied, setDelegateCopied] = useState(false);
+  const [removalReviewVisible, setRemovalReviewVisible] = useState(false);
   const [error, setError] = useState<string>();
   const mounted = useRef(false);
   const generation = useRef(0);
@@ -101,6 +114,7 @@ export default function AccountDetailScreen() {
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
   const awareness = useEip7702Awareness(database, detail?.account.id);
   const seedVaultId =
     detail?.account.type === "seed" ? detail.account.vaultId : undefined;
@@ -158,12 +172,18 @@ export default function AccountDetailScreen() {
       mounted.current = true;
       setAddressCopied(false);
       setDelegateCopied(false);
+      setRemovalReviewVisible(false);
+      const appState = AppState.addEventListener("change", (nextState) => {
+        if (nextState !== "active") setRemovalReviewVisible(false);
+      });
       void load();
       return () => {
         mounted.current = false;
         generation.current += 1;
         copyGeneration.current += 1;
         setDelegateCopied(false);
+        setRemovalReviewVisible(false);
+        appState.remove();
         if (copyFeedbackTimer.current) {
           clearTimeout(copyFeedbackTimer.current);
           copyFeedbackTimer.current = undefined;
@@ -293,28 +313,7 @@ export default function AccountDetailScreen() {
 
   const confirmRemoval = () => {
     if (!detail || busy) return;
-    removalAlert.run(() =>
-      Alert.alert(
-        detail.account.type === "watch"
-          ? "Remove this Watch account?"
-          : "Remove this account from Wren?",
-        detail.account.type === "watch"
-          ? "This removes only the tracked address and local label from this device. Blockchain funds remain on-chain."
-          : "This removes the account from this device. It does not delete the vault or blockchain funds.",
-        [
-          { onPress: removalAlert.release, style: "cancel", text: "Cancel" },
-          {
-            onPress: () => {
-              removalAlert.release();
-              void remove();
-            },
-            style: "destructive",
-            text: "Remove account",
-          },
-        ],
-        { onDismiss: removalAlert.release },
-      ),
-    );
+    setRemovalReviewVisible(true);
   };
 
   return (
@@ -325,7 +324,7 @@ export default function AccountDetailScreen() {
       subtitle={
         detail
           ? accountTypeLabel(detail.account)
-          : "Public account details and local controls."
+          : "Public details and local controls."
       }
       title={
         detail ? detail.label || defaultAccountLabel(detail.account) : "Account"
@@ -348,18 +347,14 @@ export default function AccountDetailScreen() {
       ) : (
         <View style={styles.content}>
           {accountAdded ? (
-            <Text accessibilityLiveRegion="polite" style={styles.success}>
-              Account added
-            </Text>
+            <WrenNotice tone="success" title="Account added" />
           ) : null}
           {error ? (
-            <Text
-              accessibilityLiveRegion="assertive"
-              accessibilityRole="alert"
-              style={styles.error}
-            >
-              {error}
-            </Text>
+            <WrenNotice
+              message={error}
+              tone="danger"
+              title="Account action stopped"
+            />
           ) : null}
           <View style={styles.identity}>
             <View style={styles.identityHeading}>
@@ -382,7 +377,7 @@ export default function AccountDetailScreen() {
             <Text selectable style={styles.identityAddress}>
               {detail.account.address}
             </Text>
-            <View style={styles.identityActions}>
+            <WrenActionShelf style={styles.identityActions}>
               <WrenButton
                 accessibilityHint="Copies the full public address"
                 disabled={busy}
@@ -398,7 +393,7 @@ export default function AccountDetailScreen() {
                   variant="secondary"
                 />
               ) : null}
-            </View>
+            </WrenActionShelf>
             {renaming ? (
               <View style={styles.rename}>
                 <WrenInput
@@ -411,7 +406,7 @@ export default function AccountDetailScreen() {
                   placeholder={defaultAccountLabel(detail.account)}
                   value={labelDraft}
                 />
-                <View style={styles.renameActions}>
+                <WrenActionShelf style={styles.renameActions}>
                   <WrenButton
                     busy={savingLabel}
                     busyLabel="Saving…"
@@ -432,23 +427,20 @@ export default function AccountDetailScreen() {
                     }}
                     variant="secondary"
                   />
-                </View>
+                </WrenActionShelf>
               </View>
             ) : null}
           </View>
-          <View style={styles.facts}>
-            <Text accessibilityRole="header" style={styles.sectionLabel}>
-              Account details
-            </Text>
-            {detail.account.type !== "watch" &&
-            detail.account.derivationPath ? (
-              <Fact
+          {detail.account.type !== "watch" && detail.account.derivationPath ? (
+            <WrenLedgerSection title="Account details">
+              <WrenFactRow
+                divided={false}
                 label="Derivation path"
                 value={detail.account.derivationPath}
-                mono
+                valueRole="technical"
               />
-            ) : null}
-          </View>
+            </WrenLedgerSection>
+          ) : null}
           <Eip7702AwarenessFacts
             account={detail.account}
             copied={delegateCopied}
@@ -526,6 +518,7 @@ export default function AccountDetailScreen() {
                 busyLabel="Removing account…"
                 label="Remove account"
                 onPress={confirmRemoval}
+                ref={removalLauncherRef}
                 variant="danger"
               />
             ) : (
@@ -537,6 +530,27 @@ export default function AccountDetailScreen() {
           </View>
         </View>
       )}
+      <WrenReviewOverlay
+        confirmLabel="Remove account"
+        consequence={
+          detail?.account.type === "watch"
+            ? "This removes only the tracked address and local label from this device. Blockchain funds remain on-chain."
+            : "This removes the account from this device. It does not delete the vault or blockchain funds."
+        }
+        kind="destructive"
+        onCancel={() => setRemovalReviewVisible(false)}
+        onConfirm={() => {
+          setRemovalReviewVisible(false);
+          void remove();
+        }}
+        restoreFocusRef={removalLauncherRef}
+        title={
+          detail?.account.type === "watch"
+            ? "Remove this Watch account?"
+            : "Remove this account from Wren?"
+        }
+        visible={removalReviewVisible && detail !== undefined && !busy}
+      />
     </WrenScreen>
   );
 }
@@ -679,10 +693,14 @@ function Eip7702RevocationAction({
 }) {
   const database = useSQLiteContext();
   const vault = useVaultLifecycle(database);
-  const alert = useSingleAction();
   const [busy, setBusy] = useState(false);
+  const [reviewVisible, setReviewVisible] = useState(false);
+  const [outcome, setOutcome] = useState<
+    "submitted" | "needs-attention" | "failed"
+  >();
   const active = useRef(false);
   const execution = useRef<AbortController | undefined>(undefined);
+  const reviewLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
   const cancelSecureExecution = useCallback(() => {
     const activeExecution = execution.current;
     execution.current = undefined;
@@ -701,9 +719,9 @@ function Eip7702RevocationAction({
         active.current = state === "active";
         if (!active.current) {
           cancelSecureExecution();
+          setReviewVisible(false);
           setBusy(false);
           onBusyChange(false);
-          alert.release();
         }
       });
       return () => {
@@ -712,17 +730,16 @@ function Eip7702RevocationAction({
         subscription.remove();
         onBusyChange(false);
         setBusy(false);
-        alert.release();
+        setReviewVisible(false);
       };
-    }, [alert, cancelSecureExecution, onBusyChange]),
+    }, [cancelSecureExecution, onBusyChange]),
   );
 
   useEffect(
     () => () => {
       cancelSecureExecution();
-      alert.release();
     },
-    [alert, cancelSecureExecution],
+    [cancelSecureExecution],
   );
 
   if (vault.phase !== "ready" || vault.status.canRevokeEip7702 !== true) {
@@ -734,6 +751,7 @@ function Eip7702RevocationAction({
     const controller = new AbortController();
     execution.current = controller;
     setBusy(true);
+    setOutcome(undefined);
     onBusyChange(true);
     try {
       const result = await executeAndSubmitEip7702Revocation(
@@ -747,19 +765,21 @@ function Eip7702RevocationAction({
         },
       );
       if (!active.current || controller.signal.aborted) return;
-      const submitted = result.outcome === "submitted";
-      Alert.alert(
-        submitted ? "Removal submitted" : "Submission needs attention",
-        submitted
-          ? "Wren submitted the exact removal transaction. Delegation is cleared only after Activity confirms the receipt and an empty-code check."
-          : "Review Activity before retrying. Wren will not create another signature automatically.",
-      );
+      if (result.outcome === "submitted") {
+        setOutcome("submitted");
+      } else if (
+        result.outcome === "uncertain" ||
+        result.outcome === "signed-not-submitted"
+      ) {
+        setOutcome("needs-attention");
+      } else if (result.outcome === "rejected") {
+        setOutcome(undefined);
+      } else {
+        setOutcome("failed");
+      }
     } catch {
       if (active.current && !controller.signal.aborted) {
-        Alert.alert(
-          "Delegation not removed",
-          "Wren could not complete the secure removal. Nothing new was signed automatically.",
-        );
+        setOutcome("failed");
       }
     } finally {
       if (execution.current === controller) execution.current = undefined;
@@ -771,33 +791,60 @@ function Eip7702RevocationAction({
   };
 
   return (
-    <WrenButton
-      accessibilityHint="Reviews and submits an exact zero-delegate self-revocation"
-      busy={busy}
-      busyLabel="Preparing secure review…"
-      label="Remove delegation"
-      onPress={() =>
-        alert.run(() =>
-          Alert.alert(
-            "Remove this delegation?",
-            "This signs two linked EIP-7702 signatures in one transaction. Network fees apply. A receipt alone does not prove the account code was cleared.",
-            [
-              { onPress: alert.release, style: "cancel", text: "Cancel" },
-              {
-                onPress: () => {
-                  alert.release();
-                  void run();
-                },
-                style: "destructive",
-                text: "Review removal",
-              },
-            ],
-            { onDismiss: alert.release },
-          ),
-        )
-      }
-      variant="danger"
-    />
+    <View style={styles.revocationAction}>
+      <WrenButton
+        accessibilityHint="Opens a consequence review before the protected native signing review"
+        busy={busy}
+        busyLabel="Preparing secure review…"
+        label="Remove delegation"
+        onPress={() => {
+          setOutcome(undefined);
+          setReviewVisible(true);
+        }}
+        ref={reviewLauncherRef}
+        variant="danger"
+      />
+      {outcome === "submitted" ? (
+        <WrenNotice
+          message="Check Activity for the receipt and an empty-code check before treating the delegation as cleared."
+          tone="pending"
+          title="Removal submitted"
+        />
+      ) : outcome === "needs-attention" ? (
+        <WrenNotice
+          message="Review Activity before retrying. Wren will not create another signature automatically."
+          tone="uncertain"
+          title="Submission needs attention"
+        />
+      ) : outcome === "failed" ? (
+        <WrenNotice
+          message="The secure removal did not finish. Nothing new was signed automatically."
+          tone="danger"
+          title="Delegation not removed"
+        />
+      ) : null}
+      <WrenReviewOverlay
+        confirmLabel="Enter native review"
+        consequence="This enters Wren’s protected native review for two linked EIP-7702 signatures. Network fees apply."
+        kind="destructive"
+        onCancel={() => setReviewVisible(false)}
+        onConfirm={() => {
+          setReviewVisible(false);
+          // This app overlay grants no signing authority. The existing native
+          // reviewer still owns the exact transaction decision and signatures.
+          void run();
+        }}
+        restoreFocusRef={reviewLauncherRef}
+        title="Remove this delegation?"
+        visible={reviewVisible && !busy}
+      >
+        <WrenNotice
+          message="A receipt alone does not prove the account code was cleared."
+          tone="warning"
+          title="Confirmation requires another check"
+        />
+      </WrenReviewOverlay>
+    </View>
   );
 }
 
@@ -811,12 +858,12 @@ function Fact({
   readonly value: string;
 }) {
   return (
-    <View style={styles.fact}>
-      <Text style={styles.label}>{label}</Text>
-      <Text selectable style={mono ? styles.mono : styles.value}>
-        {value}
-      </Text>
-    </View>
+    <WrenFactRow
+      divided={false}
+      label={label}
+      value={value}
+      valueRole={mono ? "technical" : "text"}
+    />
   );
 }
 
@@ -843,12 +890,10 @@ const styles = StyleSheet.create({
   },
   awarenessNeutral: { backgroundColor: wrenColors.card },
   identity: {
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.emphasized,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: wrenColors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: wrenSpace[4],
-    padding: wrenSpace[4],
+    paddingBottom: wrenSpace[5],
   },
   identityHeading: {
     alignItems: "center",
@@ -873,10 +918,9 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.mono,
     color: wrenColors.textPrimary,
   },
-  identityActions: { flexDirection: "row", gap: wrenSpace[2] },
+  identityActions: { justifyContent: "flex-start" },
   rename: { gap: wrenSpace[3] },
-  renameActions: { gap: wrenSpace[2] },
-  facts: { gap: wrenSpace[3] },
+  renameActions: { justifyContent: "flex-start" },
   section: { gap: wrenSpace[3] },
   sectionLabel: {
     ...wrenTextStyles.small,
@@ -902,6 +946,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   signerWarning: { ...wrenTextStyles.small, color: wrenColors.warning },
+  revocationAction: { gap: wrenSpace[3] },
   dangerZone: {
     borderTopColor: wrenColors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -914,6 +959,4 @@ const styles = StyleSheet.create({
     color: wrenColors.danger,
     fontFamily: wrenFonts.uiSemibold,
   },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
-  success: { ...wrenTextStyles.small, color: wrenColors.success },
 });

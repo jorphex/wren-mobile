@@ -15,6 +15,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
+import { WrenNotice } from "../WrenNotice";
 import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
@@ -164,8 +165,6 @@ function DetailContent({
 }>) {
   const local = detail.local;
   const recipient = local.erc20?.recipient ?? local.to;
-  const failedOrReorged =
-    detail.status === "failed" || detail.status === "reorged";
   const nativeValue = nativeValueLabel(
     detail.chain.nativeCurrency,
     local.nativeValueBaseUnits,
@@ -187,17 +186,11 @@ function DetailContent({
 
   return (
     <View style={styles.flow}>
-      <View style={styles.outcomeHero}>
-        <Text style={styles.eyebrow}>Outcome</Text>
-        <Text style={styles.outcome}>{outcomeLabel(detail.status)}</Text>
-        <Text
-          accessibilityLiveRegion={failedOrReorged ? "assertive" : undefined}
-          accessibilityRole={failedOrReorged ? "alert" : undefined}
-          style={styles.outcomeNote}
-        >
-          {outcomeDescription(detail.status)}
-        </Text>
-      </View>
+      <WrenNotice
+        message={outcomeDescription(detail.status)}
+        title={outcomeLabel(detail.status)}
+        tone={outcomeTone(detail.status)}
+      />
 
       <DetailSection title="Transfer and call facts">
         <Fact label="Type" value={kindLabel(local.kind)} />
@@ -231,10 +224,11 @@ function DetailContent({
               }
             />
             {tokenPresentation?.unverified ? (
-              <Text style={styles.evidenceNote}>
-                Token symbol and decimals were added locally and are not
-                verified by Wren.
-              </Text>
+              <WrenNotice
+                message="Token symbol and decimals were added locally and are not verified by Wren."
+                title="Local token metadata"
+                tone="warning"
+              />
             ) : null}
           </>
         ) : null}
@@ -260,17 +254,27 @@ function DetailContent({
                     : "Code remains at receipt block"
                 }
               />
-              <Text style={styles.evidenceNote}>
-                Receipt outcome and account-code clearance are checked
-                separately on the configured network.
-              </Text>
+              <WrenNotice
+                message="Receipt outcome and account-code clearance are checked separately at the same canonical block on the configured network."
+                title="Two independent checks"
+              />
             </>
           ) : (
-            <Text style={styles.evidenceNote}>
-              {eip7702Clearance.phase === "loading"
-                ? "Checking receipt and account code at the same canonical block…"
-                : "Clearance unverified. No current canonical empty-code proof is shown."}
-            </Text>
+            <WrenNotice
+              message={
+                eip7702Clearance.phase === "loading"
+                  ? "Checking receipt and account code at the same canonical block…"
+                  : "No current canonical empty-code proof is shown."
+              }
+              title={
+                eip7702Clearance.phase === "loading"
+                  ? "Checking clearance evidence"
+                  : "Clearance unverified"
+              }
+              tone={
+                eip7702Clearance.phase === "loading" ? "pending" : "uncertain"
+              }
+            />
           )}
         </DetailSection>
       ) : null}
@@ -285,13 +289,15 @@ function DetailContent({
               : networkAvailabilityLabel(detail.chain.availability)
           }
         />
-        <Text accessibilityLiveRegion="polite" style={styles.evidenceNote}>
-          {networkEvidenceCopy(
+        <WrenNotice
+          message={networkEvidenceCopy(
             detail.chain.availability,
             detail.freshness,
             refreshedAtMs,
           )}
-        </Text>
+          title="Network evidence"
+          tone={detail.freshness === "fresh" ? "info" : "uncertain"}
+        />
         {detail.chain.availability === "enabled" && detail.receipt ? (
           <View style={styles.facts}>
             <Fact
@@ -316,9 +322,11 @@ function DetailContent({
               label="Confirmations"
               value={String(detail.receipt.confirmations)}
             />
-            <Text style={styles.evidenceNote}>
-              Receipt and confirmations do not prove finality.
-            </Text>
+            <WrenNotice
+              message="Receipt and confirmations do not prove finality."
+              title="Finality is not claimed"
+              tone="warning"
+            />
           </View>
         ) : null}
       </DetailSection>
@@ -394,18 +402,18 @@ function DetailContent({
       </DetailSection>
 
       {copyFeedback ? (
-        <Text accessibilityLiveRegion="polite" style={styles.copyNotice}>
-          {copyFeedbackMessage(copyFeedback)}
-        </Text>
+        <WrenNotice
+          message={copyFeedbackMessage(copyFeedback)}
+          title="Copied"
+          tone="success"
+        />
       ) : null}
       {copyFailure ? (
-        <Text
-          accessibilityLiveRegion="assertive"
-          accessibilityRole="alert"
-          style={styles.copyFailure}
-        >
-          {copyFailure}
-        </Text>
+        <WrenNotice
+          message={copyFailure}
+          title="Could not copy"
+          tone="danger"
+        />
       ) : null}
     </View>
   );
@@ -530,6 +538,18 @@ function outcomeDescription(status: ActivityDetail["status"]): string {
   return "The local record contains signed transaction facts. No network submission is recorded. Submission options are on the Activity list.";
 }
 
+function outcomeTone(
+  status: ActivityDetail["status"],
+): "danger" | "pending" | "success" | "uncertain" | "warning" {
+  if (status === "confirmed") return "success";
+  if (status === "failed" || status === "reorged") return "danger";
+  if (status === "uncertain" || status === "monitoring-stopped") {
+    return "uncertain";
+  }
+  if (status === "submitted") return "pending";
+  return "warning";
+}
+
 function networkStatusLabel(freshness: ActivityDetail["freshness"]): string {
   if (freshness === "fresh") return "Fresh observation";
   if (freshness === "stale") return "Stale observation";
@@ -627,20 +647,6 @@ const styles = StyleSheet.create({
   title: wrenTextStyles.title,
   subtitle: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
   flow: { gap: wrenSpace[6] },
-  outcomeHero: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderLeftWidth: 2,
-    gap: wrenSpace[2],
-    padding: wrenSpace[4],
-  },
-  eyebrow: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.gold,
-    textTransform: "uppercase",
-  },
-  outcome: wrenTextStyles.heading,
-  outcomeNote: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
   section: { gap: wrenSpace[2] },
   sectionTitle: {
     ...wrenTextStyles.small,
@@ -671,6 +677,4 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
     paddingTop: wrenSpace[2],
   },
-  copyNotice: { ...wrenTextStyles.small, color: wrenColors.success },
-  copyFailure: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

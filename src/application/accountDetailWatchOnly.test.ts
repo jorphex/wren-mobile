@@ -30,6 +30,17 @@ test("account removal keeps its generic domain module distinct from the native b
   );
   assert.match(runtime, /from "\.\/accountRemovalNativeBoundary\.native"/u);
   assert.match(runtime, /from "\.\/accountRemoval"/u);
+  assert.match(detail, /confirmLabel="Remove account"/u);
+  assert.match(detail, /setRemovalReviewVisible\(true\)/u);
+  assert.match(
+    detail,
+    /nextState !== "active"\) setRemovalReviewVisible\(false\)/u,
+  );
+  assert.match(detail, /It does not delete the vault or blockchain funds/u);
+  assert.doesNotMatch(
+    detail,
+    /import \{[^}]*Alert[^}]*\} from "react-native"/u,
+  );
 });
 
 test("account detail copies the full address with an accessible bounded confirmation", () => {
@@ -84,6 +95,17 @@ test("account detail renders only first-hop configured-RPC EIP-7702 awareness", 
     /if \(!active\.current\) \{\s+cancelSecureExecution\(\);/u,
   );
   assert.match(detail, /cancelProductionTransactionExecution/u);
+  assert.match(detail, /WrenReviewOverlay/u);
+  assert.match(detail, /confirmLabel="Enter native review"/u);
+  assert.match(detail, /This app overlay grants no signing authority/u);
+  assert.match(
+    detail,
+    /if \(!active\.current\) \{\s+cancelSecureExecution\(\);\s+setReviewVisible\(false\)/u,
+  );
+  assert.match(detail, /title="Removal submitted"/u);
+  assert.match(detail, /title="Submission needs attention"/u);
+  assert.match(detail, /title="Delegation not removed"/u);
+  assert.doesNotMatch(detail, /Alert\.alert/u);
   assert.match(detail, /vault\.status\.canRevokeEip7702 !== true/u);
   assert.match(
     detail,

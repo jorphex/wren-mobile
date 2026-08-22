@@ -1,11 +1,14 @@
 import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
+import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useAppPrivacyCoverPreference } from "../../src/components/privacy/useAppPrivacyCoverPreference";
 import { useRecentRecipientsPreference } from "../../src/components/recipients/useRecentRecipientsPreference";
+import { WrenLedgerSection } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -20,22 +23,35 @@ export default function SettingsScreen() {
   const privacy = useBalancePrivacyPresentation(database, EMPTY_SCOPES);
   const privacyCover = useAppPrivacyCoverPreference(database);
   const recentRecipients = useRecentRecipientsPreference(database);
+  const [
+    recentRecipientDeletionReviewVisible,
+    setRecentRecipientDeletionReviewVisible,
+  ] = useState(false);
+  const recentRecipientsLauncherRef = useRef<View>(null);
   const hidden = privacy.accountValuesHidden;
   const privacyCoverAuthenticationNotChanged =
     privacyCover.error === "Authenticate to turn on privacy cover.";
+  const setRecentRecipients = async (next: boolean) => {
+    if (next) {
+      await recentRecipients.setEnabled(true);
+      return;
+    }
+    setRecentRecipientDeletionReviewVisible(true);
+  };
+  const deleteRecentRecipients = async () => {
+    await recentRecipients.setEnabled(false);
+    setRecentRecipientDeletionReviewVisible(false);
+  };
   return (
     <WrenScreen
       backLabel="Control"
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/control")
       }
-      subtitle="Local preferences for this device."
+      subtitle="Private, device-only preferences and app info."
       title="Settings"
     >
-      <View style={styles.section}>
-        <Text accessibilityRole="header" style={styles.label}>
-          Privacy
-        </Text>
+      <WrenLedgerSection title="Privacy">
         <WrenSwitch
           accessibilityHint="Changes the balance display across Wren on this device"
           checked={hidden}
@@ -81,14 +97,16 @@ export default function SettingsScreen() {
           </Text>
         ) : null}
         {recentRecipients.loaded ? (
-          <WrenSwitch
-            accessibilityHint="Changes this device-only setting."
-            checked={recentRecipients.enabled}
-            disabled={recentRecipients.saving}
-            description="Show successful local send recipients. Turning this off deletes them."
-            label="Recent recipients"
-            onCheckedChange={recentRecipients.setEnabled}
-          />
+          <View collapsable={false} ref={recentRecipientsLauncherRef}>
+            <WrenSwitch
+              accessibilityHint="Changes this device-only setting."
+              checked={recentRecipients.enabled}
+              disabled={recentRecipients.saving}
+              description="Show successful local send recipients. Turning this off deletes them."
+              label="Recent recipients"
+              onCheckedChange={(next) => void setRecentRecipients(next)}
+            />
+          </View>
         ) : (
           <WrenListRow
             showChevron={false}
@@ -102,35 +120,74 @@ export default function SettingsScreen() {
             {recentRecipients.error}
           </Text>
         ) : null}
-      </View>
-      <View style={styles.section}>
-        <Text accessibilityRole="header" style={styles.label}>
-          App
-        </Text>
+      </WrenLedgerSection>
+      <WrenReviewOverlay
+        cancelLabel="Keep recipients"
+        confirmLabel="Delete recipients"
+        consequence="This deletes every successful local send recipient stored on this device. It cannot be undone."
+        kind="destructive"
+        onCancel={() => setRecentRecipientDeletionReviewVisible(false)}
+        onConfirm={() => void deleteRecentRecipients()}
+        pending={recentRecipients.saving}
+        pendingLabel="Deleting recipients…"
+        restoreFocusRef={recentRecipientsLauncherRef}
+        title="Delete recent recipients?"
+        visible={recentRecipientDeletionReviewVisible}
+      >
+        <WrenLedgerSection title="Stored data">
+          <WrenListRow
+            showChevron={false}
+            subtitle="Successful local send recipients only"
+            title="Recent recipients"
+            trailing={<Text style={styles.value}>Delete</Text>}
+          />
+        </WrenLedgerSection>
+      </WrenReviewOverlay>
+      <WrenLedgerSection title="App">
         <WrenListRow
+          accessibilityHint="Opens notification settings"
           onPress={() => void navigateOnce("/settings/notifications")}
+          showChevron
           subtitle="Choose local transaction status updates."
           title="Notifications"
         />
         <WrenListRow
+          accessibilityHint="Opens local diagnostics"
           onPress={() => void navigateOnce("/settings/diagnostics")}
+          showChevron
           subtitle="View local configuration facts."
           title="Diagnostics"
         />
         <WrenListRow
+          accessibilityHint="Opens settings data tools"
+          onPress={() => void navigateOnce("/settings/data")}
+          showChevron
+          subtitle="Export or restore selected settings. Not a wallet backup."
+          title="Data"
+        />
+        <WrenListRow
+          accessibilityHint="Opens version and license information"
+          divided={false}
           onPress={() => void navigateOnce("/settings/about")}
+          showChevron
           subtitle="Version and license information."
           title="About Wren"
         />
-      </View>
+      </WrenLedgerSection>
     </WrenScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: wrenSpace[1] },
-  label: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   value: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
+  note: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+    paddingVertical: wrenSpace[2],
+  },
+  error: {
+    ...wrenTextStyles.small,
+    color: wrenColors.danger,
+    paddingVertical: wrenSpace[2],
+  },
 });

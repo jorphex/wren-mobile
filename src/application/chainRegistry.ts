@@ -17,7 +17,7 @@ export interface ChainRegistrySnapshot {
   readonly selected: EvmChainConfig;
 }
 
-export type ChainRegistryListener = () => void;
+export type ChainRegistryListener = (origin?: unknown) => void;
 
 const listeners = new Set<ChainRegistryListener>();
 let lastPresentationSnapshot: ChainRegistrySnapshot | undefined;
@@ -79,11 +79,15 @@ export async function verifyAndSaveCustomChain(
   nativeAuthority: NativeAuthorityCoordinator,
   chain: EvmChainConfig,
   signal?: AbortSignal,
+  notificationOrigin?: unknown,
 ): Promise<EvmChainConfig> {
   if (chain.source !== "custom") throw new RpcAdapterError("configuration");
   await verifyReachableChainConfig(chain, signal);
-  return mutateAndNotify(database, nativeAuthority, () =>
-    saveEvmChainConfig(database, chain),
+  return mutateAndNotify(
+    database,
+    nativeAuthority,
+    () => saveEvmChainConfig(database, chain),
+    notificationOrigin,
   );
 }
 
@@ -188,6 +192,7 @@ async function mutateAndNotify<Result>(
   database: SQLiteDatabase,
   nativeAuthority: NativeAuthorityCoordinator,
   mutation: () => Promise<Result>,
+  notificationOrigin?: unknown,
 ): Promise<Result> {
   const transition = await nativeAuthority.beginLockedTransition();
   let committed = false;
@@ -210,7 +215,7 @@ async function mutateAndNotify<Result>(
     }
     throw error;
   } finally {
-    if (committed) notifyChainRegistryChanged();
+    if (committed) notifyChainRegistryChanged(notificationOrigin);
   }
 }
 
@@ -218,10 +223,10 @@ async function mutateAndNotify<Result>(
  * Publishes a database change that another application-owned coordinator has
  * already committed. Persistence adapters must not import this module.
  */
-export function notifyChainRegistryChanged(): void {
+export function notifyChainRegistryChanged(origin?: unknown): void {
   for (const listener of listeners) {
     try {
-      listener();
+      listener(origin);
     } catch {
       // One mounted consumer must not prevent other consumers from refreshing.
     }

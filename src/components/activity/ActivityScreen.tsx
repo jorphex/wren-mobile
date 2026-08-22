@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   FlatList,
   Pressable,
@@ -20,6 +20,7 @@ import {
   type ActivityListFilters,
 } from "../../application/activityListControls";
 import {
+  useWrenLargeTextLayout,
   wrenColors,
   wrenSpace,
   wrenTargets,
@@ -27,6 +28,7 @@ import {
 } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
 import { WrenInput } from "../WrenInput";
+import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
 import { ActivityTimelineRow } from "./ActivityTimelineList";
@@ -57,11 +59,15 @@ export function ActivityScreen({
   ) => void;
   readonly onClear?: (
     entries: readonly ActivityTimelineSnapshot["entries"][number][],
+    launcher: unknown,
   ) => void;
   readonly onOpen: (operationId: string) => void;
   readonly onRefresh: () => void;
   readonly onCheckStatus?: (operationId: string) => void;
-  readonly onRetryIdenticalBytes?: (operationId: string) => void;
+  readonly onRetryIdenticalBytes?: (
+    operationId: string,
+    launcher: unknown,
+  ) => void;
   readonly onSubmitSigned?: (operationId: string) => void;
   readonly onRestore?: (operationId: string) => void;
   readonly archivedOperationIds?: ReadonlySet<string>;
@@ -77,6 +83,7 @@ export function ActivityScreen({
   readonly refreshing?: boolean;
   readonly valuesHidden?: boolean;
 }) {
+  const clearLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
   const [filters, setFilters] = useState<ActivityListFilters>(
     DEFAULT_ACTIVITY_LIST_FILTERS,
   );
@@ -116,7 +123,7 @@ export function ActivityScreen({
       {...(onBack ? { onBack } : {})}
       presentation={onBack ? "route" : "tab"}
       scroll={false}
-      subtitle="Recent wallet activity, not complete history."
+      subtitle="Recent activity, not complete history."
       title="Activity"
     >
       <FlatList
@@ -167,25 +174,28 @@ export function ActivityScreen({
             {hasNotice || notice ? (
               <View style={styles.noticeBlock}>
                 {notice ? (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    style={
-                      notice.tone === "error" ? styles.error : styles.notice
+                  <WrenNotice
+                    message={notice.message}
+                    title={
+                      notice.tone === "error"
+                        ? "Activity did not change"
+                        : "Activity updated"
                     }
-                  >
-                    {notice.message}
-                  </Text>
+                    tone={notice.tone === "error" ? "danger" : "success"}
+                  />
                 ) : null}
                 {snapshot.phase === "stale" ? (
-                  <Text accessibilityLiveRegion="polite" style={styles.warning}>
-                    Network status is stale. Showing the last observed result.
-                  </Text>
+                  <WrenNotice
+                    message="Showing the last observed configured-network result. Local records remain available."
+                    title="Network status is stale"
+                    tone="warning"
+                  />
                 ) : null}
                 {snapshot.truncated ? (
-                  <Text style={styles.note}>
-                    Showing the {MAX_ACTIVITY_TIMELINE_ENTRIES} most recent
-                    local entries.
-                  </Text>
+                  <WrenNotice
+                    message={`Showing the ${MAX_ACTIVITY_TIMELINE_ENTRIES} most recent local entries.`}
+                    title="Older local entries are not shown"
+                  />
                 ) : null}
               </View>
             ) : null}
@@ -200,24 +210,28 @@ export function ActivityScreen({
               </Text>
             ) : null}
             <Text style={styles.evidenceNote}>
-              Shows local records and recent token transfers found through your
-              configured networks. It is not a complete history.
+              Shows local records and recent token transfers from your
+              configured networks. Not a complete history.
             </Text>
             {onClear && snapshot.entries.some(canClearActivityEntry) ? (
               <Pressable
-                accessibilityHint="Removes all completed local history and saved recent recipients"
-                accessibilityLabel="Clear all completed Activity history"
+                accessibilityHint="Removes eligible recent records, all settled connected-app and incoming-token presentation records, and saved recent recipients. Older transaction records not shown stay on this device."
+                accessibilityLabel="Clear eligible recent Activity records"
                 accessibilityRole="button"
                 onPress={() =>
-                  onClear(snapshot.entries.filter(canClearActivityEntry))
+                  onClear(
+                    snapshot.entries.filter(canClearActivityEntry),
+                    clearLauncherRef.current,
+                  )
                 }
+                ref={clearLauncherRef}
                 style={({ pressed }) => [
                   styles.clear,
                   pressed && styles.pressed,
                 ]}
               >
                 <Text style={styles.clearText}>
-                  Clear all completed history
+                  Clear eligible recent records
                 </Text>
               </Pressable>
             ) : null}
@@ -390,35 +404,45 @@ function FilterRow<T extends string>({
   options: readonly (readonly [T, string])[];
   selected: T;
 }>) {
+  const largeText = useWrenLargeTextLayout();
+  const choices = (
+    <View
+      style={[styles.filterOptions, largeText && styles.filterOptionsLarge]}
+    >
+      {options.map(([value, text]) => {
+        const active = value === selected;
+        return (
+          <Pressable
+            accessibilityRole="radio"
+            accessibilityState={{ checked: active }}
+            key={value}
+            onPress={() => onSelect(value)}
+            style={({ pressed }) => [
+              styles.filter,
+              active && styles.filterActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text
+              style={[styles.filterText, active && styles.filterTextActive]}
+            >
+              {text}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
   return (
     <View accessibilityRole="radiogroup" style={styles.filterLine}>
       <Text style={styles.filterLabel}>{label}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View style={styles.filterOptions}>
-          {options.map(([value, text]) => {
-            const active = value === selected;
-            return (
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityState={{ checked: active }}
-                key={value}
-                onPress={() => onSelect(value)}
-                style={({ pressed }) => [
-                  styles.filter,
-                  active && styles.filterActive,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text
-                  style={[styles.filterText, active && styles.filterTextActive]}
-                >
-                  {text}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </ScrollView>
+      {largeText ? (
+        choices
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {choices}
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -461,6 +485,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[2],
     paddingRight: wrenSpace[2],
   },
+  filterOptionsLarge: { flexWrap: "wrap", paddingRight: 0 },
   filter: {
     borderColor: wrenColors.border,
     borderRadius: 999,
@@ -475,24 +500,11 @@ const styles = StyleSheet.create({
   },
   filterText: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
   filterTextActive: { color: wrenColors.walletCanvas },
-  warning: {
-    ...wrenTextStyles.small,
-    color: wrenColors.warning,
-  },
-  error: {
-    ...wrenTextStyles.small,
-    color: wrenColors.danger,
-  },
-  notice: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-  },
   refreshing: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
     paddingBottom: wrenSpace[2],
   },
-  note: wrenTextStyles.caption,
   evidenceNote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,

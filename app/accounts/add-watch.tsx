@@ -12,8 +12,10 @@ import {
 import { useLiveEnsResolution } from "../../src/application/useLiveEnsResolution";
 import { resolveWatchAccountInput } from "../../src/application/watchAccountInput";
 import { EnsResolutionFeedback } from "../../src/components/EnsResolutionFeedback";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { wrenColors, wrenTextStyles } from "../../src/design/wren";
 import {
@@ -28,7 +30,8 @@ export default function AddWatchAccountScreen() {
   const [address, setAddress] = useState("");
   const [label, setLabel] = useState("");
   const [adding, setAdding] = useState(false);
-  const [error, setError] = useState<string>();
+  const [fieldError, setFieldError] = useState<string>();
+  const [message, setMessage] = useState<string>();
   const [reviewEns, setReviewEns] = useState<EnsResolutionObservation>();
   const resolver = useRef<AbortController | undefined>(undefined);
   const labelEdited = useRef(false);
@@ -65,7 +68,8 @@ export default function AddWatchAccountScreen() {
     }
     operationPending.current = true;
     setAdding(true);
-    setError(undefined);
+    setFieldError(undefined);
+    setMessage(undefined);
     let inputResolved = false;
     try {
       const controller = new AbortController();
@@ -90,7 +94,7 @@ export default function AddWatchAccountScreen() {
       inputResolved = true;
       if (controller.signal.aborted) return;
       if (changedEns) {
-        setError(
+        setFieldError(
           "ENS resolved differently. Review the new address, then add again.",
         );
         return;
@@ -104,11 +108,11 @@ export default function AddWatchAccountScreen() {
       );
       router.replace("/accounts");
     } catch {
-      setError(
-        inputResolved
-          ? "Watch account could not be saved. Try again."
-          : "Enter a valid EVM address or resolvable ENS name.",
-      );
+      if (inputResolved) {
+        setMessage("Watch account could not be saved. Nothing was added.");
+      } else {
+        setFieldError("Enter a valid EVM address or resolvable ENS name.");
+      }
     } finally {
       resolver.current = undefined;
       operationPending.current = false;
@@ -118,6 +122,17 @@ export default function AddWatchAccountScreen() {
 
   return (
     <WrenScreen
+      actionShelf={
+        <WrenActionShelf>
+          <WrenButton
+            busy={adding}
+            busyLabel="Adding Watch account…"
+            disabled={liveEns.phase === "resolving"}
+            label="Add Watch account"
+            onPress={() => void addWatchAccount()}
+          />
+        </WrenActionShelf>
+      }
       backDisabled={adding}
       backLabel="Add account"
       keyboardShouldPersistTaps="handled"
@@ -129,13 +144,14 @@ export default function AddWatchAccountScreen() {
         autoCapitalize="none"
         autoCorrect={false}
         editable={!adding}
-        {...(error === undefined ? {} : { error })}
+        {...(fieldError === undefined ? {} : { error: fieldError })}
         label="EVM address"
         onChangeText={(value) => {
           resolver.current?.abort();
           setReviewEns(undefined);
           setAddress(value);
-          setError(undefined);
+          setFieldError(undefined);
+          setMessage(undefined);
         }}
         maxLength={255}
         placeholder="0x… or name.eth"
@@ -153,8 +169,10 @@ export default function AddWatchAccountScreen() {
         onChangeText={(value) => {
           labelEdited.current = true;
           setLabel(value);
-          setError(undefined);
+          setFieldError(undefined);
+          setMessage(undefined);
         }}
+        onSubmitEditing={() => void addWatchAccount()}
         placeholder={
           displayedEns.phase === "resolved"
             ? displayedEns.observation.name
@@ -162,13 +180,13 @@ export default function AddWatchAccountScreen() {
         }
         value={label}
       />
-      <WrenButton
-        busy={adding}
-        busyLabel="Adding Watch account…"
-        disabled={liveEns.phase === "resolving"}
-        label="Add Watch account"
-        onPress={() => void addWatchAccount()}
-      />
+      {message ? (
+        <WrenNotice
+          message={message}
+          tone="danger"
+          title="Watch account not added"
+        />
+      ) : null}
       <Text style={styles.note}>This account cannot sign transactions.</Text>
     </WrenScreen>
   );

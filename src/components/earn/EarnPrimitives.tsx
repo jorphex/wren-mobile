@@ -27,6 +27,9 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { AssetMark } from "../assets/AssetMark";
+import { WrenButton } from "../WrenButton";
+import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
+import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
 import { YearnLogo } from "./YearnLogo";
 
 const earnGarden =
@@ -92,15 +95,15 @@ export function EarnSection({
   readonly separated?: boolean;
 }>) {
   return (
-    <View style={[styles.section, separated && styles.sectionSeparated]}>
-      <View style={styles.sectionHeading}>
-        <Text accessibilityRole="header" style={styles.sectionLabel}>
-          {label}
-        </Text>
-        {aside ? <Text style={styles.sectionAside}>{aside}</Text> : null}
-      </View>
+    <WrenLedgerSection
+      accessory={
+        aside ? <Text style={styles.sectionAside}>{aside}</Text> : null
+      }
+      style={separated ? styles.sectionSeparated : undefined}
+      title={label}
+    >
       {children}
-    </View>
+    </WrenLedgerSection>
   );
 }
 
@@ -191,7 +194,7 @@ export function EarnAccountSelector({
   return (
     <Pressable
       accessibilityHint="Opens the account selector"
-      accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account ${compactAddress(selected.address)}`}
+      accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account. Full address ${selected.address}`}
       accessibilityRole="button"
       onPress={onManage}
       style={({ pressed }) => [
@@ -222,43 +225,12 @@ export function EarnFact({
   readonly mono?: boolean;
   readonly selectable?: boolean;
 }) {
-  const { fontScale, width } = useWindowDimensions();
-  const stacked = fontScale >= wrenTextScale.large || width < 360;
-  const accessibleValue =
-    typeof value === "string" || typeof value === "number"
-      ? `${label}: ${value}`
-      : undefined;
   return (
-    <View
-      accessible
-      accessibilityLabel={accessibleValue}
-      style={[styles.fact, stacked && styles.factStacked]}
-    >
-      <Text
-        accessibilityElementsHidden
-        style={[styles.factLabel, stacked && styles.factLabelStacked]}
-      >
-        {label}
-      </Text>
-      {typeof value === "string" || typeof value === "number" ? (
-        <Text
-          selectable={selectable}
-          style={[
-            styles.factValue,
-            stacked && styles.factValueStacked,
-            mono && styles.monoValue,
-          ]}
-        >
-          {value}
-        </Text>
-      ) : (
-        <View
-          style={[styles.factValueWrap, stacked && styles.factValueWrapStacked]}
-        >
-          {value}
-        </View>
-      )}
-    </View>
+    <WrenFactRow
+      label={label}
+      value={value}
+      valueRole={mono || selectable ? "technical" : "text"}
+    />
   );
 }
 
@@ -274,32 +246,34 @@ export function EarnNotice({
   readonly busy?: boolean;
 }) {
   return (
-    <View
-      accessibilityLiveRegion={tone !== "neutral" ? "polite" : "none"}
-      style={[
-        styles.notice,
-        tone === "warning" && styles.noticeWarning,
-        tone === "error" && styles.noticeError,
-      ]}
-    >
-      <Text
-        accessibilityRole={tone === "error" ? "alert" : undefined}
-        accessibilityState={busy ? { busy: true } : undefined}
-        style={styles.noticeText}
-      >
-        {text}
-      </Text>
+    <View style={styles.noticeFlow}>
+      <SharedWrenNotice
+        message={text}
+        title={
+          busy
+            ? "Checking Earn"
+            : tone === "error"
+              ? "Earn action unavailable"
+              : tone === "warning"
+                ? "Review before continuing"
+                : "Earn information"
+        }
+        tone={
+          busy
+            ? "pending"
+            : tone === "error"
+              ? "danger"
+              : tone === "warning"
+                ? "warning"
+                : "info"
+        }
+      />
       {action ? (
-        <Pressable
-          accessibilityRole="button"
+        <WrenButton
+          label={action.label}
           onPress={action.onPress}
-          style={({ pressed }) => [
-            styles.noticeAction,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={styles.noticeActionText}>{action.label}</Text>
-        </Pressable>
+          variant="secondary"
+        />
       ) : null}
     </View>
   );
@@ -346,26 +320,12 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginTop: wrenSpace[1],
   },
-  section: { gap: wrenSpace[1] },
   sectionSeparated: {
     marginTop: wrenSpace[4],
   },
-  sectionHeading: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    minHeight: 24,
-  },
-  sectionLabel: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
-    lineHeight: 18,
-  },
   sectionAside: {
+    ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 11,
   },
   vaultRow: {
     alignItems: "flex-start",
@@ -384,10 +344,9 @@ const styles = StyleSheet.create({
   vaultTopStacked: { flexDirection: "column", gap: wrenSpace[2] },
   vaultIdentity: { flex: 1, gap: 0, minWidth: 0 },
   vaultNetwork: {
+    ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiSemibold,
-    fontSize: 11,
-    lineHeight: 15,
     textTransform: "uppercase",
   },
   vaultName: {
@@ -414,10 +373,9 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   vaultApyLabel: {
+    ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 10,
-    lineHeight: 14,
     textTransform: "uppercase",
   },
   vaultMetrics: {
@@ -439,76 +397,17 @@ const styles = StyleSheet.create({
     borderColor: wrenColors.moss,
   },
   accountKind: {
+    ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiBold,
-    fontSize: 10,
     letterSpacing: 1,
   },
   accountKindSelected: { color: wrenColors.moss },
   accountAddress: {
+    ...wrenTextStyles.mono,
     color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 11,
     marginTop: 3,
   },
-  fact: {
-    alignItems: "flex-start",
-    flexDirection: "row",
-    gap: wrenSpace[4],
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    minHeight: 44,
-    paddingVertical: wrenSpace[2],
-  },
-  factStacked: {
-    alignItems: "stretch",
-    flexDirection: "column",
-    gap: wrenSpace[1],
-  },
-  factLabel: {
-    color: wrenColors.textMuted,
-    flexBasis: 92,
-    flexShrink: 1,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  factLabelStacked: { flexBasis: "auto", flexShrink: 0 },
-  factValue: {
-    color: wrenColors.textSecondary,
-    flex: 1,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: "right",
-  },
-  factValueStacked: { flex: 0, textAlign: "left" },
-  monoValue: { fontFamily: wrenFonts.monoRegular, fontSize: 11 },
-  factValueWrap: { alignItems: "flex-end", flex: 1 },
-  factValueWrapStacked: { alignItems: "flex-start", flex: 0 },
-  notice: {
-    backgroundColor: wrenColors.subtle,
-    borderLeftColor: wrenColors.borderStrong,
-    borderLeftWidth: 2,
-    paddingHorizontal: wrenSpace[4],
-    paddingVertical: wrenSpace[3],
-  },
-  noticeWarning: { borderLeftColor: wrenColors.warning },
-  noticeError: { borderLeftColor: wrenColors.danger },
-  noticeText: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textTertiary,
-  },
-  noticeAction: {
-    alignSelf: "flex-start",
-    justifyContent: "center",
-    minHeight: wrenTargets.action,
-  },
-  noticeActionText: {
-    color: wrenColors.gold,
-    fontFamily: wrenFonts.uiBold,
-    fontSize: 11,
-    letterSpacing: 0.9,
-  },
+  noticeFlow: { gap: wrenSpace[2] },
   pressed: { opacity: 0.64 },
 });

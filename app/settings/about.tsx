@@ -2,6 +2,12 @@ import Constants from "expo-constants";
 import { useRouter } from "expo-router";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 
+import WrenVaultModule from "../../modules/wren-vault";
+import {
+  WrenFactRow,
+  WrenLedgerSection,
+} from "../../src/components/WrenLedger";
+import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import {
@@ -27,40 +33,30 @@ export default function AboutWrenScreen() {
       title="About Wren"
     >
       <View style={styles.content}>
-        <View style={styles.section}>
-          <Text style={styles.name}>Wren</Text>
-          <Text style={styles.value}>
-            Version {Constants.expoConfig?.version ?? "Unavailable"}
-          </Text>
-          <Text style={styles.label}>GPL-3.0 license</Text>
-        </View>
-        <View style={styles.section}>
-          <Text accessibilityRole="header" style={styles.heading}>
-            Qualification build
-          </Text>
-          <Text style={styles.body}>
-            This build is for qualification. Use test funds only; they can be
-            lost and have no value.
-          </Text>
-          <Text style={styles.body}>
-            Wren stores wallet data on this device. This build has no Wren
-            account or cloud wallet backend.
-          </Text>
-        </View>
-        <View style={styles.section}>
-          <Text accessibilityRole="header" style={styles.heading}>
-            Security
-          </Text>
-          <Text style={styles.body}>
-            Wren cannot recover a recovery phrase, private key, or funds. Never
-            share them with anyone.
-          </Text>
-          <Text style={styles.body}>
-            No online support or security-report address is configured in this
-            build. Review and copy Diagnostics, then use a trusted project
-            channel you independently verify.
-          </Text>
-        </View>
+        <WrenLedgerSection title="Build">
+          <WrenFactRow label="Product" value="Wren" />
+          <WrenFactRow
+            label="Version"
+            value={Constants.expoConfig?.version ?? "Unavailable"}
+          />
+          <WrenFactRow label="License" value="GPL-3.0" />
+        </WrenLedgerSection>
+        {WrenVaultModule.qualificationBuild === true ? (
+          <WrenNotice
+            message="This build is for qualification. Use test funds only; they can be lost and have no value."
+            title="Qualification build"
+            tone="warning"
+          />
+        ) : null}
+        <WrenNotice
+          message="Wren stores wallet data on this device. It has no Wren account or cloud wallet backend."
+          title="Local wallet data"
+        />
+        <WrenNotice
+          message="Wren cannot recover a recovery phrase, private key, or funds. Never share them with anyone. No online support or security-report address is configured in this build."
+          title="Security and support"
+          tone="warning"
+        />
         <Text style={styles.label}>
           Third-party services and open-source licenses are governed by their
           own terms and licenses.
@@ -80,11 +76,6 @@ export default function AboutWrenScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[5] },
-  section: { gap: wrenSpace[2] },
-  name: wrenTextStyles.heading,
-  value: wrenTextStyles.body,
-  heading: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  body: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
   label: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   link: { justifyContent: "center", minHeight: wrenTargets.action },
   linkPressed: { opacity: 0.68 },

@@ -11,6 +11,7 @@ import {
   wrenFonts,
   wrenSpace,
   wrenTextScale,
+  wrenTextStyles,
 } from "../../design/wren";
 import { AssetMark, assetChainColorFor } from "./AssetMark";
 import { MASKED_BALANCE_VALUE, maskBalanceValue } from "./useBalancePrivacyPresentation";
@@ -207,18 +208,16 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   network: {
+    ...wrenTextStyles.caption,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 10,
     letterSpacing: 0.7,
-    lineHeight: 14,
     marginTop: 1,
     textTransform: "uppercase",
   },
   unverified: {
+    ...wrenTextStyles.caption,
     color: wrenColors.warning,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 10,
-    lineHeight: 14,
     marginTop: 1,
   },
   amountColumn: {
@@ -242,15 +241,13 @@ const styles = StyleSheet.create({
   },
   amountTextStacked: { textAlign: "left" },
   amountSymbol: {
+    ...wrenTextStyles.caption,
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.uiSemibold,
-    fontSize: 11,
   },
   detail: {
+    ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 10,
-    lineHeight: 14,
     marginTop: 2,
   },
   quoteRow: {
@@ -268,26 +265,22 @@ const styles = StyleSheet.create({
     gap: 0,
   },
   quoteText: {
+    ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
     flexShrink: 1,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 11,
-    lineHeight: 16,
   },
   quoteChange: {
+    ...wrenTextStyles.mono,
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.monoMedium,
-    fontSize: 11,
-    lineHeight: 16,
   },
   quotePositive: { color: wrenColors.success },
   quoteNegative: { color: wrenColors.danger },
   positionValue: {
+    ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
     flexShrink: 1,
     fontFamily: wrenFonts.monoMedium,
-    fontSize: 12,
-    lineHeight: 16,
     textAlign: "right",
   },
   positionValueStacked: { textAlign: "left" },

@@ -2,6 +2,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
   type ElementRef,
+  type RefObject,
   useCallback,
   useEffect,
   useMemo,
@@ -267,21 +268,11 @@ export default function AssetsScreen() {
     });
   }, [navigateOnce]);
 
-  const restoreNetworkFocus = useCallback(() => {
-    if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
-    focusRestoreTimer.current = setTimeout(() => {
-      const node = findNodeHandle(networkLauncher.current);
-      if (node) AccessibilityInfo.setAccessibilityFocus(node);
-      focusRestoreTimer.current = null;
-    }, 350);
-  }, []);
-
   const closeNetworkSelector = useCallback(() => {
     if (networkMutationPending.current) return;
     networkSelectorFlight.release();
     setNetworkSelectorOpen(false);
-    restoreNetworkFocus();
-  }, [networkSelectorFlight, restoreNetworkFocus]);
+  }, [networkSelectorFlight]);
 
   const chooseAllNetworks = useCallback(() => {
     if (networkMutationPending.current) return;
@@ -289,8 +280,7 @@ export default function AssetsScreen() {
     router.setParams({ scope: "all" });
     networkSelectorFlight.release();
     setNetworkSelectorOpen(false);
-    restoreNetworkFocus();
-  }, [networkSelectorFlight, restoreNetworkFocus, router]);
+  }, [networkSelectorFlight, router]);
 
   const chooseHomeNetwork = useCallback(
     async (chain: EvmChainConfig) => {
@@ -300,7 +290,6 @@ export default function AssetsScreen() {
         router.setParams({ scope: "" });
         networkSelectorFlight.release();
         setNetworkSelectorOpen(false);
-        restoreNetworkFocus();
         return;
       }
 
@@ -330,7 +319,6 @@ export default function AssetsScreen() {
             "Home changed, but Wren could not finish syncing. Balances are refreshing.",
           );
         }
-        restoreNetworkFocus();
         return;
       }
       setNetworkFeedback(
@@ -343,7 +331,6 @@ export default function AssetsScreen() {
       chainSnapshot?.selected.id,
       database,
       networkSelectorFlight,
-      restoreNetworkFocus,
       router,
     ],
   );
@@ -644,8 +631,8 @@ export default function AssetsScreen() {
   const receiveNative = useCallback(
     (chainId: string) =>
       void navigateOnce({
-        pathname: "/",
-        params: { chainId, origin: "assets", sheet: "receive" },
+        pathname: "/receive",
+        params: { chainId },
       }),
     [navigateOnce],
   );
@@ -1011,6 +998,7 @@ export default function AssetsScreen() {
         }}
         onRetry={() => void chainRegistry.refresh()}
         feedback={networkFeedback}
+        restoreFocusRef={networkLauncher}
         scope={scope}
         snapshot={chainSnapshot}
         visible={networkSelectorOpen}
@@ -1076,6 +1064,7 @@ function NetworkScopeModal({
   onManage,
   onRetry,
   onShown,
+  restoreFocusRef,
   scope,
   snapshot,
   visible,
@@ -1089,6 +1078,7 @@ function NetworkScopeModal({
   onManage: () => void;
   onRetry: () => void;
   onShown: () => void;
+  restoreFocusRef: RefObject<ElementRef<typeof Pressable> | null>;
   scope: AssetScope;
   snapshot: ChainRegistrySnapshot | undefined;
   visible: boolean;
@@ -1142,6 +1132,7 @@ function NetworkScopeModal({
       dismissDisabled={mutationBusy}
       onClose={onClose}
       onShown={onShown}
+      restoreFocusRef={restoreFocusRef}
       title="Network scope"
       visible={visible}
     >
@@ -1336,54 +1327,6 @@ const styles = StyleSheet.create({
   footnote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-  },
-  modalRoot: {
-    backgroundColor: "transparent",
-    flex: 1,
-    justifyContent: "flex-end",
-  },
-  modalBackdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0, 0, 0, 0.65)",
-  },
-  sheet: {
-    backgroundColor: wrenColors.panel,
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopLeftRadius: wrenRadii.lg,
-    borderTopRightRadius: wrenRadii.lg,
-    borderTopWidth: 1,
-    maxHeight: "86%",
-    minHeight: 280,
-    overflow: "hidden",
-  },
-  sheetHeader: {
-    alignItems: "center",
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    minHeight: 54,
-    paddingHorizontal: wrenSpace[5],
-  },
-  sheetTitle: {
-    ...wrenTextStyles.body,
-    flex: 1,
-    fontFamily: wrenFonts.uiSemibold,
-  },
-  sheetClose: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 48,
-  },
-  sheetCloseText: {
-    ...wrenTextStyles.small,
-    color: wrenColors.gold,
-    fontFamily: wrenFonts.uiSemibold,
-  },
-  sheetContent: {
-    gap: wrenSpace[3],
-    padding: wrenSpace[5],
-    paddingBottom: wrenSpace[8],
   },
   networkGroups: { gap: wrenSpace[4] },
   networkGroupBlock: { gap: wrenSpace[2] },

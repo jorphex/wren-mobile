@@ -133,9 +133,15 @@ describe("Assets production boundary", () => {
     const manage = source("../../app/assets/manage.tsx");
     assert.match(detail, /evidenceFingerprint/);
     assert.match(detail, /expectedUpdatedAtMs/);
-    assert.match(detail, /It does not change on-chain assets/);
-    assert.doesNotMatch(`${detail}\n${manage}`, /price|logoURI|eth_send/iu);
-    assert.doesNotMatch(index, /logoURI|eth_send|send token/iu);
+    assert.match(detail, /does not move or change on-chain assets/i);
+    assert.doesNotMatch(
+      `${detail}\n${manage}`,
+      /price|logoURI|eth_send|pathname:\s*"\/send"/iu,
+    );
+    assert.doesNotMatch(
+      index,
+      /logoURI|eth_send|send token|pathname:\s*"\/send"/iu,
+    );
   });
 
   test("keeps Assets back controls safe when a route was opened directly", () => {

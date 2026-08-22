@@ -12,10 +12,13 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import {
+  useWrenLargeTextLayout,
   wrenColors,
+  wrenLineHeights,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
+  wrenType,
 } from "../design/wren";
 import { WrenBackground } from "./WrenBackground";
 import { WrenIcon } from "./WrenIcon";
@@ -29,6 +32,8 @@ export type WrenScreenProps = PropsWithChildren<{
   headerAction?: ReactNode;
   hero?: ReactNode;
   footer?: ReactNode;
+  /** Fixed, safe-area-aware action area below the route's only scroll owner. */
+  actionShelf?: ReactNode;
   scroll?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
   keyboardShouldPersistTaps?: ScrollViewProps["keyboardShouldPersistTaps"];
@@ -38,12 +43,13 @@ export type WrenScreenProps = PropsWithChildren<{
   backgroundMotionSeed?: number;
 }>;
 
-/** Shared pushed-route shell; account switching remains the only Home-owned sheet. */
+/** Shared pushed-route shell with one scroll owner and an optional fixed action shelf. */
 export function WrenScreen({
   backLabel = "Back",
   backDisabled = false,
   backgroundMotionSeed = 3,
   children,
+  actionShelf,
   contentStyle,
   footer,
   headerAction,
@@ -58,6 +64,8 @@ export function WrenScreen({
   title,
 }: WrenScreenProps) {
   const tabRoot = presentation === "tab";
+  const largeText = useWrenLargeTextLayout();
+  const fixedShelf = actionShelf ?? footer;
   const content = (
     <View style={[styles.content, tabRoot && styles.tabContent, contentStyle]}>
       {hero ?? (
@@ -89,7 +97,7 @@ export function WrenScreen({
     >
       <SafeAreaView style={styles.safeArea}>
         {!tabRoot ? (
-          <View style={styles.header}>
+          <View style={[styles.header, largeText && styles.headerLargeText]}>
             {onBack ? (
               <Pressable
                 accessibilityLabel={backLabel}
@@ -115,7 +123,14 @@ export function WrenScreen({
             ) : (
               <View style={styles.headerSide} />
             )}
-            <View style={styles.headerAction}>{headerAction}</View>
+            <View
+              style={[
+                styles.headerAction,
+                largeText && styles.headerActionLargeText,
+              ]}
+            >
+              {headerAction}
+            </View>
           </View>
         ) : null}
         <KeyboardAvoidingView
@@ -135,7 +150,9 @@ export function WrenScreen({
           ) : (
             <View style={styles.staticContent}>{content}</View>
           )}
-          {footer ? <View style={styles.footer}>{footer}</View> : null}
+          {fixedShelf ? (
+            <View style={styles.actionShelf}>{fixedShelf}</View>
+          ) : null}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </WrenBackground>
@@ -158,6 +175,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     minHeight: wrenTargets.action,
     minWidth: 72,
+  },
+  headerLargeText: {
+    alignItems: "flex-start",
+    flexWrap: "wrap",
+    minHeight: wrenTargets.action * 2,
+  },
+  headerActionLargeText: {
+    alignItems: "flex-start",
+    flexGrow: 1,
+    minWidth: "100%",
   },
   back: {
     alignItems: "center",
@@ -199,12 +226,15 @@ const styles = StyleSheet.create({
   },
   titleBlock: { gap: wrenSpace[2] },
   title: wrenTextStyles.title,
-  tabTitle: { fontSize: 28, lineHeight: 34 },
+  tabTitle: {
+    fontSize: wrenType.tabTitle,
+    lineHeight: wrenLineHeights.tabTitle,
+  },
   subtitle: {
     ...wrenTextStyles.body,
     color: wrenColors.textTertiary,
   },
-  footer: {
+  actionShelf: {
     borderTopColor: wrenColors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
     padding: wrenSpace[5],

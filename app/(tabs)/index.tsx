@@ -1,32 +1,26 @@
-import { StatusBar } from "expo-status-bar";
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
-  forwardRef,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ReactNode,
+  type RefObject,
 } from "react";
 import {
   AccessibilityInfo,
-  Alert,
   AppState,
   findNodeHandle,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
-  Share,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 
 import { selectCurrentAccount } from "../../src/application/accountRegistry";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
@@ -57,46 +51,41 @@ import {
   formatUsdMicros,
 } from "../../src/application/assetPricePresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
-import type { Eip155ChainId, EvmChainConfig } from "../../src/domain/chain";
+import type { Eip155ChainId } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
-import type { WalletConnectSessionView } from "../../src/adapters/walletConnect/client";
-import {
-  createReceivePaymentUri,
-  parseNativeReceiveAmount,
-} from "../../src/domain/receiveEip681";
-import { WrenBackground } from "../../src/components/WrenBackground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
-import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
-import { WrenInput } from "../../src/components/WrenInput";
+import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { WrenQrCode } from "../../src/components/WrenQrCode";
 import { WrenSheet } from "../../src/components/WrenSheet";
-import {
-  AssetMark,
-  assetChainColorFor,
-} from "../../src/components/assets/AssetMark";
+import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
+import { assetChainColorFor } from "../../src/components/assets/AssetMark";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
-import { WalletConnectQrScanner } from "../../src/components/walletConnect";
+import {
+  compareHomeWalletAssets,
+  HomeAssetSection,
+  type HomeWalletAssetInventoryItem,
+} from "../../src/components/home/HomeAssetSection";
+import { HomeAccountHeader } from "../../src/components/home/HomeAccountHeader";
+import { HomeBalanceSummary } from "../../src/components/home/HomeBalanceSummary";
+import { HomeQuickActions } from "../../src/components/home/HomeQuickActions";
+import { HomeVaultNotice } from "../../src/components/home/HomeVaultNotice";
+import {
+  HomeWalletConnectPresenter,
+  type HomeWalletConnectLauncherRef,
+} from "../../src/components/home/HomeWalletConnectPresenter";
 import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import {
   presentWalletConnectProposal,
   presentWalletConnectRequester,
-  formatWalletConnectSessionExpiry,
-  presentWalletConnectSessionPermissions,
 } from "../../src/components/walletConnect/sessionPresentation";
-import {
-  grantedWalletConnectValues,
-  presentWalletConnectMethods,
-  ungrantedWalletConnectValues,
-} from "../../src/components/walletConnect/proposalPresentation";
 import {
   wrenColors,
   wrenFonts,
   wrenRadii,
-  wrenShadows,
   wrenSpace,
   wrenTextScale,
   wrenTextStyles,
@@ -108,17 +97,21 @@ type HomeSheet =
   | "accounts"
   | "connections"
   | "network"
-  | "receive"
   | "chain-switch"
   | "wallet-call-status"
   | "walletconnect"
   | null;
 type BalanceDisplayUnit = "fiat" | "native";
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
-type ReceiveAmountState = Readonly<{
-  amount: bigint | undefined;
-  error?: string;
-}>;
+type DisconnectReview =
+  | Readonly<{ kind: "all"; launcher: RefObject<unknown> }>
+  | Readonly<{
+      id: string;
+      kind: "session";
+      label: string;
+      origin: string | null;
+      launcher: RefObject<unknown>;
+    }>;
 
 const emptyAccountsImage =
   require("../../assets/ui/empty-accounts-v2.png") as number;
@@ -126,67 +119,6 @@ const EMPTY_PORTFOLIO_TOKENS = Object.freeze(
   [],
 ) as AssetPortfolioSnapshot["tokens"];
 const MAX_WALLET_ASSET_PREVIEW = 7;
-
-type WalletAssetInventoryItem =
-  | Readonly<{
-      assetId: string;
-      balanceBaseUnits: bigint | undefined;
-      decimals: number;
-      kind: "native";
-      totalUsdMicros: bigint | undefined;
-    }>
-  | Readonly<{
-      assetId: string;
-      balanceBaseUnits: bigint | undefined;
-      decimals: number;
-      kind: "token";
-      token: AssetPortfolioSnapshot["tokens"][number];
-      totalUsdMicros: bigint | undefined;
-    }>;
-
-const compareNormalizedAmounts = (
-  leftBaseUnits: bigint | undefined,
-  leftDecimals: number,
-  rightBaseUnits: bigint | undefined,
-  rightDecimals: number,
-) => {
-  const left = leftBaseUnits ?? 0n;
-  const right = rightBaseUnits ?? 0n;
-  const difference = leftDecimals - rightDecimals;
-  const normalizedLeft =
-    difference < 0 ? left * 10n ** BigInt(-difference) : left;
-  const normalizedRight =
-    difference > 0 ? right * 10n ** BigInt(difference) : right;
-  return normalizedLeft > normalizedRight
-    ? -1
-    : normalizedLeft < normalizedRight
-      ? 1
-      : 0;
-};
-
-const compareWalletAssetInventory = (
-  left: WalletAssetInventoryItem,
-  right: WalletAssetInventoryItem,
-) => {
-  const leftUsd = left.totalUsdMicros ?? 0n;
-  const rightUsd = right.totalUsdMicros ?? 0n;
-  if (leftUsd > rightUsd) return -1;
-  if (leftUsd < rightUsd) return 1;
-  const amountOrder = compareNormalizedAmounts(
-    left.balanceBaseUnits,
-    left.decimals,
-    right.balanceBaseUnits,
-    right.decimals,
-  );
-  return amountOrder || left.assetId.localeCompare(right.assetId);
-};
-
-const priceChangeColor = (basisPoints: bigint | null | undefined) =>
-  basisPoints === undefined || basisPoints === null || basisPoints === 0n
-    ? wrenColors.textSecondary
-    : basisPoints > 0n
-      ? wrenColors.success
-      : wrenColors.danger;
 
 const walletCallStatusCopy = (status: number) => {
   switch (status) {
@@ -220,7 +152,7 @@ const walletCallStatusCopy = (status: number) => {
 export default function HomeScreen() {
   const database = useSQLiteContext();
   useWalletCallRecovery(database);
-  const { fontScale, width } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const routeParams = useLocalSearchParams<{
     sheet?: string | string[];
     origin?: string | string[];
@@ -230,8 +162,6 @@ export default function HomeScreen() {
     typeof routeParams.sheet === "string" ? routeParams.sheet : undefined;
   const origin =
     typeof routeParams.origin === "string" ? routeParams.origin : undefined;
-  const requestedReceiveChainId =
-    typeof routeParams.chainId === "string" ? routeParams.chainId : undefined;
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const sheetFlight = useSingleAction();
@@ -253,14 +183,13 @@ export default function HomeScreen() {
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<"address" | undefined>();
-  const [shareError, setShareError] = useState<string>();
-  const [receiveAmount, setReceiveAmount] = useState("");
-  const [receiveAmountOpen, setReceiveAmountOpen] = useState(false);
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
   const [walletRefreshing, setWalletRefreshing] = useState(false);
   const pullRefreshSawLoading = useRef(false);
   const [activeSheet, setActiveSheet] = useState<HomeSheet>(null);
+  const [disconnectReview, setDisconnectReview] = useState<DisconnectReview>();
+  const disconnectReviewOpen = useRef(false);
   const [currentTimeSeconds, setCurrentTimeSeconds] = useState(() =>
     Math.floor(Date.now() / 1_000),
   );
@@ -270,7 +199,6 @@ export default function HomeScreen() {
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const accountSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const requestSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
-  const receiveSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const networkSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const connectSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const accountRegistry = useAccountRegistry(database);
@@ -325,19 +253,22 @@ export default function HomeScreen() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState !== "active") setPairingUri("");
-      else if (pendingSheetFocusRestore.current !== null) {
+      if (nextState !== "active") {
+        setPairingUri("");
+        disconnectReviewOpen.current = false;
+        setDisconnectReview(undefined);
+        systemActionFlight.release();
+      } else if (pendingSheetFocusRestore.current !== null) {
         const launcher = pendingSheetFocusRestore.current;
         pendingSheetFocusRestore.current = null;
         restoreSheetFocus(launcher);
       }
     });
     return () => subscription.remove();
-  }, [restoreSheetFocus]);
+  }, [restoreSheetFocus, systemActionFlight]);
   const {
+    authority: walletConnectAuthority,
     controller: walletConnect,
-    supportedChains: walletConnectSupportedChains,
-    supportedMethods: walletConnectSupportedMethods,
     vault,
   } = useWalletConnectContext();
   const walletCallStatus = walletConnect.state.walletCallStatus;
@@ -349,13 +280,17 @@ export default function HomeScreen() {
         !walletCallStatus &&
         (sheet === "accounts" ||
           sheet === "connections" ||
-          sheet === "receive" ||
           sheet === "walletconnect")
       ) {
         setActiveSheet(sheet);
       }
-      return () => setRouteFocused(false);
-    }, [sheet, walletCallStatus]),
+      return () => {
+        setRouteFocused(false);
+        disconnectReviewOpen.current = false;
+        setDisconnectReview(undefined);
+        systemActionFlight.release();
+      };
+    }, [sheet, systemActionFlight, walletCallStatus]),
   );
   useEffect(() => {
     if (chainSwitchRequest) {
@@ -491,9 +426,15 @@ export default function HomeScreen() {
     [walletConnect],
   );
 
-  const approveProposal = async () => {
+  const approveProposal = async (
+    proposalId: number,
+    expected: Readonly<{
+      readonly accountId: string;
+      readonly revision: number;
+    }>,
+  ) => {
     try {
-      await walletConnect.approveProposal();
+      await walletConnect.approveProposal(proposalId, expected);
     } catch {
       // The hook owns the user-safe failure state.
     }
@@ -523,66 +464,61 @@ export default function HomeScreen() {
     }
   };
 
-  const confirmDisconnectAllSessions = () => {
-    if (walletConnect.busy || walletConnect.state.sessions === 0) return;
-    systemActionFlight.run(() =>
-      Alert.alert(
-        "Disconnect all apps?",
-        "Every WalletConnect session for this account will be disconnected.",
-        [
-          {
-            onPress: systemActionFlight.release,
-            style: "cancel",
-            text: "Cancel",
-          },
-          {
-            onPress: () => {
-              systemActionFlight.release();
-              void disconnectAllSessions();
-            },
-            style: "destructive",
-            text: "Disconnect all",
-          },
-        ],
-        { onDismiss: systemActionFlight.release },
-      ),
-    );
+  const confirmDisconnectAllSessions = (
+    launcher: HomeWalletConnectLauncherRef,
+  ) => {
+    if (
+      walletConnect.busy ||
+      walletConnect.state.sessions === 0 ||
+      disconnectReviewOpen.current
+    )
+      return;
+    systemActionFlight.run(() => {
+      disconnectReviewOpen.current = true;
+      setDisconnectReview({ kind: "all", launcher });
+      systemActionFlight.release();
+    });
   };
 
   const confirmDisconnectSession = (
     id: string,
     name: string,
     origin: string,
+    launcher: HomeWalletConnectLauncherRef,
   ) => {
-    if (walletConnect.busy) return;
+    if (walletConnect.busy || disconnectReviewOpen.current) return;
     const requester = presentWalletConnectRequester({
       label: name,
       url: origin,
     });
-    systemActionFlight.run(() =>
-      Alert.alert(
-        `Disconnect ${requester.label}?`,
-        requester.url
-          ? `This ends the WalletConnect session for ${requester.url}.`
-          : "This disconnects this WalletConnect session.",
-        [
-          {
-            onPress: systemActionFlight.release,
-            style: "cancel",
-            text: "Cancel",
-          },
-          {
-            onPress: () => {
-              systemActionFlight.release();
-              void disconnectSession(id);
-            },
-            style: "destructive",
-            text: "Disconnect",
-          },
-        ],
-        { onDismiss: systemActionFlight.release },
-      ),
-    );
+    systemActionFlight.run(() => {
+      disconnectReviewOpen.current = true;
+      setDisconnectReview({
+        id,
+        kind: "session",
+        label: requester.label,
+        origin: requester.url,
+        launcher,
+      });
+      systemActionFlight.release();
+    });
+  };
+
+  const cancelDisconnectReview = () => {
+    if (walletConnect.busy) return;
+    disconnectReviewOpen.current = false;
+    setDisconnectReview(undefined);
+    systemActionFlight.release();
+  };
+
+  const confirmDisconnectReview = async () => {
+    const review = disconnectReview;
+    if (!review || walletConnect.busy) return;
+    if (review.kind === "all") await disconnectAllSessions();
+    else await disconnectSession(review.id);
+    disconnectReviewOpen.current = false;
+    setDisconnectReview(undefined);
+    systemActionFlight.release();
   };
 
   const proposal = walletConnect.state.proposals[0];
@@ -618,16 +554,6 @@ export default function HomeScreen() {
     });
     return () => cancelAnimationFrame(transition);
   }, [activeSheet, proposal, router, sheet]);
-  const proposalExpired = proposal
-    ? proposal.expiresAt <= currentTimeSeconds
-    : false;
-  const canApprove =
-    !walletConnect.busy &&
-    proposal?.compatibleWithCurrentCapabilities === true &&
-    !proposal.flaggedAsScam &&
-    proposal.verification !== "INVALID" &&
-    !proposalExpired &&
-    Boolean(activeAccount);
   const canPair =
     !walletConnect.busy &&
     walletConnect.state.status === "ready" &&
@@ -638,33 +564,6 @@ export default function HomeScreen() {
     Boolean(activeAccount) &&
     vault.phase === "ready" &&
     vault.status.canSignNativeTransfer === true;
-  const walletConnectGrantedMethods = proposal
-    ? grantedWalletConnectValues(
-        proposal.requestedMethods,
-        walletConnectSupportedMethods,
-      )
-    : [];
-  const walletConnectNotGrantedMethods = proposal
-    ? ungrantedWalletConnectValues(
-        proposal.requestedMethods,
-        walletConnectSupportedMethods,
-      )
-    : [];
-  const walletConnectNotGrantedChains = proposal
-    ? ungrantedWalletConnectValues(
-        proposal.requestedChains,
-        walletConnectSupportedChains,
-      )
-    : [];
-  const presentProposalChains = (chains: readonly string[]) =>
-    chains
-      .map((chainId) => {
-        const chain = chainSnapshot?.chains.find(
-          (candidate) => candidate.id === chainId,
-        );
-        return chain ? networkPresentationName(chain.id, chain.name) : chainId;
-      })
-      .join(", ") || "None";
   const pendingBackupVaultIds =
     vault.phase === "ready" ? vault.pendingBackupVaultIds : [];
   const recoverableVaultIds =
@@ -706,10 +605,13 @@ export default function HomeScreen() {
     setWalletRefreshing(true);
     assetPortfolio.refresh();
   }, [assetPortfolio]);
+  const assetPortfolioRefreshing =
+    assetPortfolio.phase === "ready" && assetPortfolio.refreshing;
   useEffect(() => {
     if (!walletRefreshing) return;
     const loading =
       assetPortfolio.phase === "loading" ||
+      assetPortfolioRefreshing ||
       assetPortfolioPrices.phase === "loading";
     if (loading) {
       pullRefreshSawLoading.current = true;
@@ -717,7 +619,12 @@ export default function HomeScreen() {
       pullRefreshSawLoading.current = false;
       setWalletRefreshing(false);
     }
-  }, [assetPortfolio.phase, assetPortfolioPrices.phase, walletRefreshing]);
+  }, [
+    assetPortfolio.phase,
+    assetPortfolioPrices.phase,
+    assetPortfolioRefreshing,
+    walletRefreshing,
+  ]);
   const nativeBalancePhase = !activeAccount
     ? "idle"
     : assetPortfolio.phase === "loading" || !visiblePortfolio
@@ -807,18 +714,18 @@ export default function HomeScreen() {
     return presentations;
   }, [priceEntries, visibleTokens]);
   const walletAssetInventory = useMemo<
-    readonly WalletAssetInventoryItem[]
+    readonly HomeWalletAssetInventoryItem[]
   >(() => {
     const chain = chainSnapshot?.selected;
     if (!activeAccount || !chain) return [];
-    const nativeItem: WalletAssetInventoryItem = {
+    const nativeItem: HomeWalletAssetInventoryItem = {
       assetId: `${chain.id}/native`,
       balanceBaseUnits: nativeBalanceSnapshot?.baseUnits,
       decimals: chain.nativeCurrency.decimals,
       kind: "native",
       totalUsdMicros: nativePricePresentation?.totalUsdMicros,
     };
-    const tokenItems: WalletAssetInventoryItem[] = visibleTokens
+    const tokenItems: HomeWalletAssetInventoryItem[] = visibleTokens
       .filter((token) => {
         const definition = assetPortfolioTokenDefinition(token);
         return !privacy.hiddenAssetIds.has(definition.assetId);
@@ -838,7 +745,7 @@ export default function HomeScreen() {
             ?.totalUsdMicros,
         };
       });
-    return [nativeItem, ...tokenItems].sort(compareWalletAssetInventory);
+    return [nativeItem, ...tokenItems].sort(compareHomeWalletAssets);
   }, [
     activeAccount,
     chainSnapshot?.selected,
@@ -947,13 +854,6 @@ export default function HomeScreen() {
         chainSnapshot.selected.name,
       )
     : "Network";
-  const receiveChain =
-    chainSnapshot?.chains.find(
-      (chain) => chain.enabled && chain.id === requestedReceiveChainId,
-    ) ?? chainSnapshot?.selected;
-  const receiveNetworkName = receiveChain
-    ? networkPresentationName(receiveChain.id, receiveChain.name)
-    : "Network";
   let walletCallStatusMessage: string | undefined;
   if (walletCallStatus) {
     let decimalChainId: string | undefined;
@@ -986,32 +886,6 @@ export default function HomeScreen() {
     walletCallStatusMessage = `${walletCallStatusCopy(walletCallStatus.status).message} On ${networkName}.${receiptCopy}`;
   }
   const addressCopied = copyFeedback === "address";
-  const receiveAmountState = useMemo<ReceiveAmountState>(() => {
-    const decimals = receiveChain?.nativeCurrency.decimals;
-    if (decimals === undefined) return Object.freeze({ amount: undefined });
-    try {
-      return Object.freeze({
-        amount: parseNativeReceiveAmount(receiveAmount, decimals),
-      });
-    } catch {
-      return Object.freeze({
-        amount: undefined,
-        error: "Enter a valid native amount or leave it blank.",
-      });
-    }
-  }, [receiveAmount, receiveChain?.nativeCurrency.decimals]);
-  const receivePaymentUri = useMemo(() => {
-    if (!displayAccount || !receiveChain) return undefined;
-    try {
-      return createReceivePaymentUri(
-        displayAccount.address,
-        receiveChain.id,
-        receiveAmountState.amount,
-      );
-    } catch {
-      return undefined;
-    }
-  }, [displayAccount, receiveAmountState.amount, receiveChain]);
   const setCopiedFeedback = () => {
     setCopyFeedback("address");
     if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
@@ -1029,22 +903,6 @@ export default function HomeScreen() {
     } catch {
       AccessibilityInfo.announceForAccessibility("Address could not be copied");
     }
-  };
-  const shareDisplayAddress = () => {
-    if (!displayAccount) return;
-    systemActionFlight.run(async () => {
-      setShareError(undefined);
-      try {
-        await Share.share({
-          message: displayAccount.address,
-          title: "Receive with Wren",
-        });
-      } catch {
-        setShareError(
-          "The share menu could not be opened. You can still copy the address.",
-        );
-      }
-    });
   };
   const backUpNextWallet = async () => {
     const vaultId = pendingBackupVaultIds[0];
@@ -1091,15 +949,9 @@ export default function HomeScreen() {
     }
     sheetFlight.release();
     setPairingUri("");
-    setReceiveAmount("");
-    setReceiveAmountOpen(false);
-    setShareError(undefined);
     setPairingMode("scanner");
     setActiveSheet(null);
-    if (
-      (sheet === "accounts" || sheet === "receive") &&
-      (origin === "assets" || origin === "earn")
-    ) {
+    if (sheet === "accounts" && (origin === "assets" || origin === "earn")) {
       if (router.canGoBack()) router.back();
       else router.replace(origin === "assets" ? "/assets" : "/earn");
       return;
@@ -1110,1810 +962,546 @@ export default function HomeScreen() {
     restoreSheetFocus(launcher);
   };
 
+  const resolveChainSwitch = (approved: boolean) => {
+    walletConnect.resolveChainSwitch(approved);
+    setActiveSheet(null);
+  };
+
   return (
-    <WrenBackground variant="account">
-      <SafeAreaView style={styles.safeArea}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={styles.keyboard}
-        >
-          <ScrollView
-            contentContainerStyle={[
-              styles.content,
-              displayAccount && styles.contentWithAccount,
-            ]}
-            keyboardShouldPersistTaps="handled"
-            refreshControl={
-              displayAccount && chainSnapshot ? (
-                <RefreshControl
-                  colors={[wrenColors.gold]}
-                  onRefresh={onWalletRefresh}
-                  progressBackgroundColor={wrenColors.panelStrong}
-                  refreshing={walletRefreshing}
-                  tintColor={wrenColors.gold}
-                />
-              ) : undefined
+    <>
+      <WrenScreen
+        contentStyle={styles.content}
+        hero={
+          displayAccount ? (
+            <HomeAccountHeader
+              accountAddress={displayAccount.address}
+              accountLauncherRef={accountSheetLauncher}
+              accountName={displayAccountName}
+              accountType={displayAccount.type}
+              addressCopied={addressCopied}
+              networkColor={selectedChainColor}
+              networkLauncherRef={networkSheetLauncher}
+              networkName={selectedNetworkName}
+              onCopyAddress={() => void copyDisplayAddress()}
+              onOpenAccount={() =>
+                openSheet("accounts", accountSheetLauncher.current)
+              }
+              onOpenNetwork={() =>
+                openSheet("network", networkSheetLauncher.current)
+              }
+            />
+          ) : undefined
+        }
+        presentation="tab"
+        refreshControl={
+          displayAccount && chainSnapshot ? (
+            <RefreshControl
+              colors={[wrenColors.gold]}
+              onRefresh={onWalletRefresh}
+              progressBackgroundColor={wrenColors.panelStrong}
+              refreshing={walletRefreshing}
+              tintColor={wrenColors.gold}
+            />
+          ) : undefined
+        }
+        subtitle="Accounts, assets, and wallet actions."
+        title="Wallet"
+      >
+        {recoverableVaultIds.length > 0 ? (
+          <HomeVaultNotice
+            actionLabel="Continue setup"
+            busy={recoveryInProgress}
+            busyLabel="Continuing…"
+            error={recoveryError}
+            message={`Wren did not finish securing ${
+              recoverableVaultIds.length === 1
+                ? "this wallet"
+                : `${recoverableVaultIds.length} wallets`
+            }. Continue from the last completed step.`}
+            onPress={() => void recoverNextWallet()}
+            title="Finish wallet setup"
+          />
+        ) : null}
+
+        {pendingBackupVaultIds.length > 0 ? (
+          <HomeVaultNotice
+            actionLabel="Verify backup"
+            busy={backupInProgress}
+            busyLabel="Verifying…"
+            error={backupError}
+            message={
+              pendingBackupVaultIds.length === 1
+                ? "Your recovery phrase backup is not verified. You need it to restore this wallet if this device is lost."
+                : `${pendingBackupVaultIds.length} recovery phrase backups are not verified. You need them to restore these wallets if this device is lost.`
             }
-            showsVerticalScrollIndicator={false}
+            onPress={() => void backUpNextWallet()}
+            title="Back up your wallet"
+          />
+        ) : null}
+
+        {proposal ? (
+          <Pressable
+            ref={requestSheetLauncher}
+            accessibilityHint="Review this WalletConnect request"
+            accessibilityRole="button"
+            onPress={() =>
+              openSheet("connections", requestSheetLauncher.current)
+            }
+            style={({ pressed }) => [
+              styles.requestBanner,
+              pressed && styles.pressed,
+            ]}
           >
-            {displayAccount ? (
-              <View style={styles.walletHeader}>
-                <Pressable
-                  ref={accountSheetLauncher}
-                  accessibilityHint="Open the primary account overview"
-                  accessibilityLabel={`${displayAccountName}, ${displayAccount.address}`}
-                  accessibilityRole="button"
-                  onPress={() =>
-                    openSheet("accounts", accountSheetLauncher.current)
-                  }
-                  style={({ pressed }) => [
-                    styles.accountTrigger,
-                    pressed && styles.rowPressed,
-                  ]}
-                >
-                  <View style={styles.accountMark}>
-                    <WrenIcon
-                      color={wrenColors.gold}
-                      name={
-                        displayAccount.type === "watch" ? "account" : "wallet"
-                      }
-                      size={18}
-                    />
-                  </View>
-                  <View style={styles.accountIdentity}>
-                    <Text
-                      numberOfLines={
-                        fontScale >= wrenTextScale.extraLarge ? 2 : 1
-                      }
-                      style={styles.accountName}
-                    >
-                      {displayAccountName}
-                    </Text>
-                    <Pressable
-                      accessibilityHint="Copies the full account address"
-                      accessibilityLabel={
-                        addressCopied
-                          ? "Address copied"
-                          : `Copy account address ${displayAccount.address}`
-                      }
-                      accessibilityRole="button"
-                      hitSlop={12}
-                      onPress={(event) => {
-                        event.stopPropagation();
-                        void copyDisplayAddress();
-                      }}
-                      style={({ pressed }) => [
-                        styles.accountAddressAction,
-                        pressed && styles.addressPressed,
-                      ]}
-                    >
-                      <Text numberOfLines={1} style={styles.accountAddress}>
-                        {compactAddress(
-                          displayAccount.address,
-                          fontScale >= wrenTextScale.extraLarge,
-                        )}
-                      </Text>
-                      <WrenIcon
-                        color={wrenColors.textMuted}
-                        name={addressCopied ? "verified" : "copy"}
-                        size={14}
-                      />
-                    </Pressable>
-                  </View>
-                </Pressable>
-                <View style={styles.headerActions}>
-                  <Pressable
-                    ref={networkSheetLauncher}
-                    accessibilityHint="Choose the wallet network"
-                    accessibilityRole="button"
-                    hitSlop={4}
-                    onPress={() =>
-                      openSheet("network", networkSheetLauncher.current)
-                    }
-                    style={({ pressed }) => [
-                      styles.networkPill,
-                      pressed && styles.rowPressed,
-                    ]}
-                  >
-                    <View style={styles.networkPillContent}>
-                      <View
-                        accessibilityElementsHidden
-                        style={[
-                          styles.networkIndicator,
-                          { backgroundColor: selectedChainColor },
-                        ]}
-                      />
-                      <Text numberOfLines={1} style={styles.networkPillText}>
-                        {selectedNetworkName}
-                      </Text>
-                      <WrenIcon
-                        color={wrenColors.textMuted}
-                        name="chevron-down"
-                        size={14}
-                      />
-                    </View>
-                  </Pressable>
-                </View>
-              </View>
-            ) : null}
-
-            {recoverableVaultIds.length > 0 ? (
-              <View style={styles.backupBanner}>
-                <View style={styles.bannerIcon}>
-                  <WrenIcon color={wrenColors.warning} name="alert" size={20} />
-                </View>
-                <View style={styles.bannerCopy}>
-                  <Text
-                    accessibilityLiveRegion="assertive"
-                    accessibilityRole="alert"
-                    style={styles.backupTitle}
-                  >
-                    Finish wallet setup
-                  </Text>
-                  <Text style={styles.backupBody}>
-                    Wren didn’t finish securing{" "}
-                    {recoverableVaultIds.length === 1
-                      ? "this wallet"
-                      : `${recoverableVaultIds.length} wallets`}
-                    . Continue setup—it picks up where it stopped.
-                  </Text>
-                  {recoveryError ? (
-                    <Text accessibilityRole="alert" style={styles.error}>
-                      {recoveryError}
-                    </Text>
-                  ) : null}
-                </View>
-                <Pressable
-                  accessibilityLabel="Continue wallet setup"
-                  accessibilityRole="button"
-                  accessibilityState={{ busy: recoveryInProgress }}
-                  disabled={recoveryInProgress}
-                  onPress={recoverNextWallet}
-                  style={({ pressed }) => [
-                    styles.bannerButton,
-                    recoveryInProgress && styles.disabled,
-                    pressed && !recoveryInProgress && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.bannerButtonText}>
-                    {recoveryInProgress ? "Continuing…" : "Continue setup"}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            {pendingBackupVaultIds.length > 0 ? (
-              <View style={styles.backupBanner}>
-                <View style={styles.bannerIcon}>
-                  <WrenIcon color={wrenColors.warning} name="alert" size={20} />
-                </View>
-                <View style={styles.bannerCopy}>
-                  <Text
-                    accessibilityLiveRegion="assertive"
-                    accessibilityRole="alert"
-                    style={styles.backupTitle}
-                  >
-                    Back up your wallet
-                  </Text>
-                  <Text style={styles.backupBody}>
-                    {pendingBackupVaultIds.length === 1
-                      ? "Your recovery phrase backup is not verified. Without it, you can’t restore this wallet if this device is lost."
-                      : `${pendingBackupVaultIds.length} recovery phrase backups are not verified. Without them, you can’t restore these wallets if this device is lost.`}
-                  </Text>
-                  {backupError ? (
-                    <Text accessibilityRole="alert" style={styles.error}>
-                      {backupError}
-                    </Text>
-                  ) : null}
-                </View>
-                <Pressable
-                  accessibilityLabel="Verify recovery phrase backup"
-                  accessibilityRole="button"
-                  accessibilityState={{ busy: backupInProgress }}
-                  disabled={backupInProgress}
-                  onPress={backUpNextWallet}
-                  style={({ pressed }) => [
-                    styles.bannerButton,
-                    backupInProgress && styles.disabled,
-                    pressed && !backupInProgress && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.bannerButtonText}>
-                    {backupInProgress ? "Verifying…" : "Verify"}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            {proposal ? (
-              <Pressable
-                ref={requestSheetLauncher}
-                accessibilityHint="Review this WalletConnect request"
-                accessibilityRole="button"
-                onPress={() =>
-                  openSheet("connections", requestSheetLauncher.current)
-                }
-                style={({ pressed }) => [
-                  styles.requestBanner,
-                  pressed && styles.pressed,
-                ]}
+            <View style={styles.requestIndicator} />
+            <View style={styles.requestCopy}>
+              <Text style={styles.requestTitle}>Connection request</Text>
+              <Text
+                numberOfLines={fontScale >= wrenTextScale.extraLarge ? 2 : 1}
+                style={styles.requestBody}
               >
-                <View style={styles.requestIndicator} />
-                <View style={styles.requestCopy}>
-                  <Text style={styles.requestTitle}>Connection request</Text>
-                  <Text
-                    numberOfLines={
-                      fontScale >= wrenTextScale.extraLarge ? 2 : 1
-                    }
-                    style={styles.requestBody}
-                  >
-                    {proposal.name}
-                  </Text>
-                  {walletConnect.state.proposals.length > 1 ? (
-                    <Text style={styles.requestBody}>
-                      and {walletConnect.state.proposals.length - 1} more
-                    </Text>
-                  ) : null}
-                </View>
-                <WrenIcon
-                  color={wrenColors.textMuted}
-                  name="chevron-right"
-                  size={18}
-                />
-              </Pressable>
-            ) : null}
+                {proposalPresentation?.label ?? "Unknown app"}
+              </Text>
+              {walletConnect.state.proposals.length > 1 ? (
+                <Text style={styles.requestBody}>
+                  and {walletConnect.state.proposals.length - 1} more
+                </Text>
+              ) : null}
+            </View>
+            <WrenIcon
+              color={wrenColors.textMuted}
+              name="chevron-right"
+              size={18}
+            />
+          </Pressable>
+        ) : null}
 
-            {displayAccount && !chainStateReady ? (
-              <WrenStateView
-                {...(chainLoadError
-                  ? {
-                      actionLabel: "Try again",
-                      onAction: () => void refreshChains(),
-                    }
-                  : {})}
-                kind={chainLoadError ? "error" : "loading"}
-                message={
-                  chainLoadError
-                    ? "The saved network registry could not be loaded."
-                    : "Reading the saved network registry."
+        {displayAccount && !chainStateReady ? (
+          <WrenStateView
+            {...(chainLoadError
+              ? {
+                  actionLabel: "Try again",
+                  onAction: () => void refreshChains(),
                 }
-                title={
-                  chainLoadError ? "Networks unavailable" : "Loading network"
-                }
+              : {})}
+            kind={chainLoadError ? "error" : "loading"}
+            message={
+              chainLoadError
+                ? "The saved network registry could not be loaded."
+                : "Reading the saved network registry."
+            }
+            title={chainLoadError ? "Networks unavailable" : "Loading network"}
+          />
+        ) : displayAccount ? (
+          <>
+            <HomeBalanceSummary
+              balanceError={
+                nativeBalancePhase === "error" &&
+                balanceDisplayUnit === "native"
+              }
+              balanceText={totalBalanceText}
+              balancesVisible={balancesVisible}
+              displayUnit={balanceDisplayUnit}
+              nativeSymbol={nativeCurrencySymbol}
+              onTogglePrivacy={() =>
+                void privacy.setGlobalHidden(balancesVisible)
+              }
+              onToggleUnit={() =>
+                setBalanceDisplayUnit((unit) =>
+                  unit === "fiat" ? "native" : "fiat",
+                )
+              }
+              privacyError={privacy.error}
+              privacySaving={privacy.saving}
+            />
+
+            <HomeQuickActions
+              canConnect={Boolean(activeAccount)}
+              canSend={canSend}
+              connectLauncherRef={connectSheetLauncher}
+              onConnect={() =>
+                openSheet("walletconnect", connectSheetLauncher.current)
+              }
+              onEarn={() => navigateOnce("/earn")}
+              onReceive={() => navigateOnce("/receive")}
+              onSend={() => navigateOnce("/send")}
+            />
+
+            <HomeAssetSection
+              balancesVisible={balancesVisible}
+              cached={
+                (assetPortfolio.phase === "ready" &&
+                  assetPortfolio.cached === true) ||
+                ((assetPortfolioPrices.phase === "ready" ||
+                  assetPortfolioPrices.phase === "loading") &&
+                  assetPortfolioPrices.cached === true)
+              }
+              chainId={chainSnapshot?.selected.id ?? "eip155:1"}
+              count={walletAssetInventory.length}
+              hasUnpriced={portfolioValuation.hasUnpriced}
+              items={walletAssetPreview}
+              nativeBalanceText={nativeBalanceText}
+              nativeBalanceUnavailable={nativeBalancePhase === "error"}
+              nativeName={
+                chainSnapshot?.selected.nativeCurrency.name ?? "Ethereum"
+              }
+              nativePrice={nativePricePresentation}
+              nativeSymbol={
+                chainSnapshot?.selected.nativeCurrency.symbol ?? "ETH"
+              }
+              networkName={selectedNetworkName}
+              onOpenAll={() => navigateOnce("/assets")}
+              onOpenToken={(contractAddress, chainId) =>
+                navigateOnce({
+                  pathname: "/assets/[contractAddress]",
+                  params: { contractAddress, chainId },
+                })
+              }
+              requestedPriceAssetIds={requestedPriceAssetIds}
+              tokenPrices={tokenPricePresentations}
+            />
+          </>
+        ) : !accountRegistryReady ? (
+          <WrenStateView
+            kind="loading"
+            message="Reading the saved account registry."
+            title="Loading accounts"
+          />
+        ) : accountRegistryFailed ? (
+          <WrenStateView
+            kind="error"
+            message="The saved account registry could not be loaded."
+            title="Accounts unavailable"
+          />
+        ) : (
+          <WrenEmptyState
+            action={
+              <WrenButton
+                label="Add account"
+                onPress={() => navigateOnce("/accounts")}
+                style={styles.emptyAction}
               />
-            ) : displayAccount ? (
-              <>
-                <View style={styles.totalBalance}>
-                  <View
-                    style={[
-                      styles.totalBalanceHeading,
-                      fontScale >= wrenTextScale.extraLarge &&
-                        styles.totalBalanceHeadingLarge,
-                    ]}
-                  >
-                    <Text style={styles.totalBalanceLabel}>TOTAL BALANCE</Text>
-                    <Pressable
-                      accessibilityHint={
-                        balancesVisible
-                          ? "Hide balance amounts"
-                          : "Show balance amounts"
-                      }
-                      accessibilityLabel={
-                        balancesVisible ? "Hide balances" : "Show balances"
-                      }
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: privacy.saving }}
-                      disabled={privacy.saving}
-                      hitSlop={12}
-                      onPress={() =>
-                        void privacy.setGlobalHidden(balancesVisible)
-                      }
-                      style={({ pressed }) => [
-                        styles.visibilityButton,
-                        pressed && styles.rowPressed,
-                      ]}
-                    >
-                      <WrenIcon
-                        color={wrenColors.textMuted}
-                        name={balancesVisible ? "eye" : "eye-off"}
-                        size={16}
-                      />
-                    </Pressable>
-                  </View>
-                  {privacy.error ? (
-                    <Text accessibilityRole="alert" style={styles.walletError}>
-                      {privacy.error}
-                    </Text>
-                  ) : null}
-                  <Pressable
-                    accessibilityHint={`Switch between US dollars and ${nativeCurrencySymbol}`}
-                    accessibilityLabel={
-                      balancesVisible
-                        ? `Total balance ${totalBalanceText}. Showing ${balanceDisplayUnit === "fiat" ? "US dollars" : nativeCurrencySymbol}`
-                        : "Total balance hidden"
-                    }
-                    accessibilityRole="button"
-                    onPress={() =>
-                      setBalanceDisplayUnit((unit) =>
-                        unit === "fiat" ? "native" : "fiat",
-                      )
-                    }
-                    style={({ pressed }) => [
-                      styles.totalBalanceValueButton,
-                      pressed && styles.totalBalanceValuePressed,
-                    ]}
-                  >
-                    <Text
-                      adjustsFontSizeToFit
-                      maxFontSizeMultiplier={1.4}
-                      minimumFontScale={0.75}
-                      numberOfLines={1}
-                      style={[
-                        styles.totalBalanceValue,
-                        nativeBalancePhase === "error" &&
-                          balanceDisplayUnit === "native" &&
-                          styles.balanceError,
-                      ]}
-                    >
-                      {balancesVisible ? totalBalanceText : "••••"}
-                    </Text>
-                  </Pressable>
-                </View>
+            }
+            expanded
+            image={emptyAccountsImage}
+            imageStyle={styles.emptyArtworkShift}
+            message="Add an address or create a wallet to begin."
+            style={styles.accountEmpty}
+            title="No accounts yet"
+          />
+        )}
+      </WrenScreen>
 
-                <View
-                  accessibilityLabel="Wallet shortcuts"
-                  style={[
-                    styles.quickActions,
-                    fontScale >= wrenTextScale.extraLarge &&
-                      styles.quickActionsLarge,
-                  ]}
-                >
-                  <QuickAction
-                    accessibilityHint="Requires an unlocked local signing wallet"
-                    disabled={!canSend}
-                    icon="send"
-                    label="Send"
-                    onPress={() => navigateOnce("/send")}
-                    wide={fontScale >= wrenTextScale.extraLarge}
-                  />
-                  <QuickAction
-                    ref={receiveSheetLauncher}
-                    icon="receive"
-                    label="Receive"
-                    onPress={() =>
-                      openSheet("receive", receiveSheetLauncher.current)
-                    }
-                    wide={fontScale >= wrenTextScale.extraLarge}
-                  />
-                  <QuickAction
-                    icon="earn"
-                    label="Earn"
-                    onPress={() => navigateOnce("/earn")}
-                    wide={fontScale >= wrenTextScale.extraLarge}
-                  />
-                  <QuickAction
-                    ref={connectSheetLauncher}
-                    disabled={!activeAccount}
-                    icon="qr"
-                    label="Connect"
-                    onPress={() =>
-                      openSheet("walletconnect", connectSheetLauncher.current)
-                    }
-                    wide={fontScale >= wrenTextScale.extraLarge}
-                  />
-                </View>
-
-                <View style={styles.balanceModule}>
-                  <View style={styles.sectionHeader}>
-                    <View style={styles.sectionIdentity}>
-                      <WrenIcon
-                        color={wrenColors.textTertiary}
-                        name="tokens"
-                        size={16}
-                      />
-                      <Text style={styles.sectionHeading}>Assets</Text>
-                    </View>
-                    <Pressable
-                      accessibilityLabel={`View all ${walletAssetInventory.length} assets`}
-                      accessibilityHint="View and manage the complete asset list"
-                      accessibilityRole="button"
-                      onPress={() => navigateOnce("/assets")}
-                      style={({ pressed }) => [
-                        styles.sectionActionButton,
-                        pressed && styles.rowPressed,
-                      ]}
-                    >
-                      <Text style={styles.sectionAction}>
-                        {walletAssetInventory.length} assets
-                      </Text>
-                    </Pressable>
-                  </View>
-                  {(assetPortfolio.phase === "ready" &&
-                    assetPortfolio.cached) ||
-                  ((assetPortfolioPrices.phase === "ready" ||
-                    assetPortfolioPrices.phase === "loading") &&
-                    assetPortfolioPrices.cached) ? (
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      style={styles.cachedEvidence}
-                    >
-                      Showing last known balances while Wren refreshes.
-                    </Text>
-                  ) : null}
-                  {walletAssetPreview.map((item) => {
-                    if (item.kind === "native") {
-                      return (
-                        <WalletAssetPreviewRow
-                          amount={nativeBalanceText}
-                          chainColor={selectedChainColor}
-                          chainId={chainSnapshot?.selected.id ?? "eip155:1"}
-                          error={nativeBalancePhase === "error"}
-                          hidden={!balancesVisible}
-                          key={item.assetId}
-                          name={
-                            chainSnapshot?.selected.nativeCurrency.name ??
-                            "Ethereum"
-                          }
-                          native
-                          network={selectedNetworkName}
-                          onPress={() => navigateOnce("/assets")}
-                          presentation={nativePricePresentation}
-                          quoteLoading={requestedPriceAssetIds.has(
-                            item.assetId,
-                          )}
-                          symbol={
-                            chainSnapshot?.selected.nativeCurrency.symbol ??
-                            "ETH"
-                          }
-                        />
-                      );
-                    }
-                    const { balance } = item.token;
-                    const definition = assetPortfolioTokenDefinition(
-                      item.token,
-                    );
+      <WrenSheet
+        {...(activeSheet === "wallet-call-status" && walletCallStatusMessage
+          ? {
+              announcement: `${walletCallStatusCopy(walletCallStatus?.status ?? 0).title}. ${walletCallStatusMessage}`,
+            }
+          : {})}
+        dismissDisabled={
+          selectingAccountId !== undefined || selectingChainId !== undefined
+        }
+        onClose={closeSheet}
+        onShown={() => {
+          sheetFlight.release();
+          if (activeSheet === "wallet-call-status") {
+            walletConnect.confirmWalletCallStatusShown();
+          }
+        }}
+        title={
+          activeSheet === "accounts"
+            ? "Accounts"
+            : activeSheet === "network"
+              ? "Choose network"
+              : activeSheet === "wallet-call-status"
+                ? "Request status"
+                : "Wallet"
+        }
+        visible={
+          activeSheet === "accounts" ||
+          activeSheet === "network" ||
+          activeSheet === "wallet-call-status"
+        }
+      >
+        {activeSheet === "wallet-call-status" && walletCallStatus ? (
+          <WrenStateView
+            kind={walletCallStatus.status >= 400 ? "error" : "empty"}
+            message={walletCallStatusMessage ?? "Status is unavailable."}
+            title={walletCallStatusCopy(walletCallStatus.status).title}
+          />
+        ) : activeSheet === "accounts" ? (
+          <>
+            {!accountRegistryReady ? (
+              <Text accessibilityLiveRegion="polite" style={styles.sheetBody}>
+                Loading saved accounts…
+              </Text>
+            ) : accountRegistryFailed ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                Some saved accounts could not be loaded. Empty results may be
+                incomplete.
+              </Text>
+            ) : null}
+            {walletConnect.state.sessions > 0 ? (
+              <Text style={styles.sheetBody}>
+                Switching accounts disconnects {walletConnect.state.sessions}{" "}
+                connected {walletConnect.state.sessions === 1 ? "app" : "apps"}.
+              </Text>
+            ) : null}
+            {accountRegistryReady && accounts.length === 0 ? (
+              <WrenStateView
+                actionLabel="Open Accounts"
+                kind="empty"
+                message="Open Accounts to add a watch account."
+                onAction={() => {
+                  setActiveSheet(null);
+                  if (sheet) router.setParams({ origin: "", sheet: "" });
+                  navigateOnce("/accounts");
+                }}
+                title="No accounts"
+              />
+            ) : (
+              <View accessibilityRole="radiogroup">
+                {accounts.map((account) => {
+                  const selected = activeAccount?.id === account.id;
+                  const busy = selectingAccountId !== undefined;
+                  const label =
+                    accountSheetLabels[account.id] ??
+                    (account.type === "watch"
+                      ? "Watch account"
+                      : "Local wallet");
+                  return (
+                    <HomeRadioRow
+                      accessibilityLabel={`${label}, address ${account.address}${selected ? ", selected" : ""}`}
+                      busy={selectingAccountId === account.id}
+                      checked={selected}
+                      disabled={busy}
+                      key={account.id}
+                      onPress={() => void chooseAccount(account.id)}
+                      leading={
+                        <View style={styles.sheetAccountMark}>
+                          <WrenIcon
+                            color={wrenColors.gold}
+                            name={
+                              account.type === "watch" ? "account" : "wallet"
+                            }
+                            size={18}
+                          />
+                        </View>
+                      }
+                      subtitle={compactAddress(account.address)}
+                      title={label}
+                    />
+                  );
+                })}
+              </View>
+            )}
+            {accountSelectionError ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {accountSelectionError}
+              </Text>
+            ) : null}
+          </>
+        ) : activeSheet === "network" ? (
+          <>
+            <Text style={styles.sheetBody}>
+              Choose the network shown in Wallet. Enabled networks remain
+              available to connected apps.
+            </Text>
+            {chainSnapshot ? (
+              <View accessibilityRole="radiogroup">
+                {chainSnapshot.chains
+                  .filter((chain) => chain.enabled)
+                  .map((chain) => {
+                    const selected = chain.id === chainSnapshot.selected.id;
+                    const busy = selectingChainId !== undefined;
+                    const name = networkPresentationName(chain.id, chain.name);
                     return (
-                      <WalletAssetPreviewRow
-                        amount={
-                          balance.phase === "ready"
-                            ? formatAssetAmount(
-                                balance.snapshot.baseUnits,
-                                definition.decimals,
-                                definition.symbol,
-                                4,
-                              )
-                            : "Unavailable"
+                      <HomeRadioRow
+                        accessibilityLabel={`${name}, ${chain.id}${selected ? ", selected" : ""}`}
+                        busy={selectingChainId === chain.id}
+                        checked={selected}
+                        disabled={busy}
+                        key={chain.id}
+                        onPress={() => void chooseNetwork(chain.id)}
+                        leading={
+                          <View style={styles.networkChoiceMark}>
+                            <View
+                              style={[
+                                styles.networkChoiceIndicator,
+                                {
+                                  backgroundColor: assetChainColorFor(chain.id),
+                                },
+                              ]}
+                            />
+                          </View>
                         }
-                        chainColor={selectedChainColor}
-                        chainId={definition.chainId}
-                        contractAddress={definition.contractAddress}
-                        error={balance.phase !== "ready"}
-                        hidden={!balancesVisible}
-                        key={item.assetId}
-                        name={definition.name}
-                        network={selectedNetworkName}
-                        onPress={() =>
-                          navigateOnce({
-                            pathname: "/assets/[contractAddress]",
-                            params: {
-                              contractAddress: definition.contractAddress,
-                              chainId: definition.chainId,
-                            },
-                          })
-                        }
-                        presentation={tokenPricePresentations.get(
-                          definition.assetId,
-                        )}
-                        quoteLoading={requestedPriceAssetIds.has(item.assetId)}
-                        symbol={definition.symbol}
+                        subtitle={chain.id}
+                        title={name}
                       />
                     );
                   })}
-                  {portfolioValuation.hasUnpriced ? (
-                    <Text style={styles.assetValuationNote}>
-                      Some assets do not have a current price.
-                    </Text>
-                  ) : null}
-                </View>
-              </>
-            ) : !accountRegistryReady ? (
-              <WrenStateView
-                kind="loading"
-                message="Reading the saved account registry."
-                title="Loading accounts"
-              />
-            ) : accountRegistryFailed ? (
-              <WrenStateView
-                kind="error"
-                message="The saved account registry could not be loaded."
-                title="Accounts unavailable"
-              />
+              </View>
             ) : (
-              <WrenEmptyState
-                action={
-                  <WrenButton
-                    label="Add account"
-                    onPress={() => navigateOnce("/accounts")}
-                    style={styles.emptyAction}
-                  />
+              <WrenStateView
+                actionLabel="Try again"
+                kind={chainLoadError ? "error" : "loading"}
+                message={
+                  chainLoadError
+                    ? "Enabled networks could not be loaded."
+                    : "Reading enabled networks."
                 }
-                expanded
-                image={emptyAccountsImage}
-                imageStyle={styles.emptyArtworkShift}
-                message="Add an address or create a wallet to begin."
-                style={styles.accountEmpty}
-                title="No accounts yet"
+                onAction={() => void refreshChains()}
+                title={
+                  chainLoadError ? "Networks unavailable" : "Loading networks"
+                }
               />
             )}
-          </ScrollView>
-
-          <WrenSheet
-            {...(activeSheet === "wallet-call-status" && walletCallStatusMessage
-              ? {
-                  announcement: `${walletCallStatusCopy(walletCallStatus?.status ?? 0).title}. ${walletCallStatusMessage}`,
-                }
-              : activeSheet === "chain-switch" && chainSwitchRequest
-                ? {
-                    announcement: `Network change request from ${chainSwitchRequest.requester.label}. Review before changing Wren everywhere.`,
-                  }
-                : {})}
-            dismissDisabled={
-              walletConnect.busy &&
-              (activeSheet === "connections" || activeSheet === "walletconnect")
-            }
-            onClose={closeSheet}
-            onShown={() => {
-              sheetFlight.release();
-              if (activeSheet === "wallet-call-status") {
-                walletConnect.confirmWalletCallStatusShown();
-              }
-            }}
-            title={
-              activeSheet === "accounts"
-                ? "Accounts"
-                : activeSheet === "receive"
-                  ? "Receive"
-                  : activeSheet === "network"
-                    ? "Choose network"
-                    : activeSheet === "wallet-call-status"
-                      ? "Request status"
-                      : activeSheet === "chain-switch"
-                        ? "Switch network"
-                        : proposal && activeSheet === "connections"
-                          ? "Connection request"
-                          : activeSheet === "connections"
-                            ? "Connected apps"
-                            : "WalletConnect"
-            }
-            visible={activeSheet !== null}
-          >
-            {activeSheet === "wallet-call-status" && walletCallStatus ? (
-              <WrenStateView
-                kind={walletCallStatus.status >= 400 ? "error" : "empty"}
-                message={walletCallStatusMessage ?? "Status is unavailable."}
-                title={walletCallStatusCopy(walletCallStatus.status).title}
-              />
-            ) : activeSheet === "chain-switch" && chainSwitchRequest ? (
-              <View>
-                <Text style={styles.sheetBody}>
-                  {chainSwitchRequest.requester.label} wants to use{" "}
-                  {chainSwitchRequest.chainName} ({chainSwitchRequest.chainId}).
-                  This changes Wren&apos;s active network everywhere.
-                </Text>
-                <View style={styles.sheetActions}>
-                  <WrenButton
-                    label="Cancel"
-                    onPress={() => {
-                      walletConnect.resolveChainSwitch(false);
-                      setActiveSheet(null);
-                    }}
-                    variant="secondary"
-                  />
-                  <WrenButton
-                    label="Switch network"
-                    onPress={() => {
-                      walletConnect.resolveChainSwitch(true);
-                      setActiveSheet(null);
-                    }}
-                  />
-                </View>
-              </View>
-            ) : activeSheet === "accounts" ? (
-              <>
-                {!accountRegistryReady ? (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    style={styles.sheetBody}
-                  >
-                    Loading saved accounts…
-                  </Text>
-                ) : accountRegistryFailed ? (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    Some saved accounts could not be loaded. Empty results may
-                    be incomplete.
-                  </Text>
-                ) : null}
-                {walletConnect.state.sessions > 0 ? (
-                  <Text style={styles.sheetBody}>
-                    Switching accounts disconnects{" "}
-                    {walletConnect.state.sessions} connected{" "}
-                    {walletConnect.state.sessions === 1 ? "app" : "apps"}.
-                  </Text>
-                ) : null}
-                {accountRegistryReady && accounts.length === 0 ? (
-                  <WrenStateView
-                    actionLabel="Open Accounts"
-                    kind="empty"
-                    message="Open Accounts to add a watch account."
-                    onAction={() => {
-                      setActiveSheet(null);
-                      if (sheet) router.setParams({ origin: "", sheet: "" });
-                      navigateOnce("/accounts");
-                    }}
-                    title="No accounts"
-                  />
-                ) : (
-                  <View accessibilityRole="radiogroup">
-                    {accounts.map((account) => {
-                      const selected = activeAccount?.id === account.id;
-                      const busy = selectingAccountId !== undefined;
-                      const label =
-                        accountSheetLabels[account.id] ??
-                        (account.type === "watch"
-                          ? "Watch account"
-                          : "Local wallet");
-                      return (
-                        <Pressable
-                          accessibilityLabel={`${label}, address ${account.address}${selected ? ", selected" : ""}`}
-                          accessibilityRole="radio"
-                          accessibilityState={{
-                            busy: selectingAccountId === account.id,
-                            checked: selected,
-                            disabled: busy,
-                          }}
-                          disabled={busy}
-                          key={account.id}
-                          onPress={() => void chooseAccount(account.id)}
-                          style={({ pressed }) => [
-                            styles.sheetAccountRow,
-                            pressed && !busy && styles.rowPressed,
-                          ]}
-                        >
-                          <View style={styles.sheetAccountMark}>
-                            <WrenIcon
-                              color={wrenColors.gold}
-                              name={
-                                account.type === "watch" ? "account" : "wallet"
-                              }
-                              size={18}
-                            />
-                          </View>
-                          <View style={styles.sheetRowCopy}>
-                            <Text style={styles.sheetRowTitle}>{label}</Text>
-                            <Text style={styles.sheetMono}>
-                              {compactAddress(account.address)}
-                            </Text>
-                          </View>
-                          {selected ? (
-                            <Text style={styles.activeTag}>Selected</Text>
-                          ) : null}
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                )}
-                {accountSelectionError ? (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {accountSelectionError}
-                  </Text>
-                ) : null}
-              </>
-            ) : activeSheet === "network" ? (
-              <>
-                <Text style={styles.sheetBody}>
-                  Choose the network shown in Wallet. Enabled networks remain
-                  available to connected apps.
-                </Text>
-                {chainSnapshot ? (
-                  <View accessibilityRole="radiogroup">
-                    {chainSnapshot.chains
-                      .filter((chain) => chain.enabled)
-                      .map((chain) => {
-                        const selected = chain.id === chainSnapshot.selected.id;
-                        const busy = selectingChainId !== undefined;
-                        const name = networkPresentationName(
-                          chain.id,
-                          chain.name,
-                        );
-                        return (
-                          <Pressable
-                            accessibilityLabel={`${name}${selected ? ", selected" : ""}`}
-                            accessibilityRole="radio"
-                            accessibilityState={{
-                              busy: selectingChainId === chain.id,
-                              checked: selected,
-                              disabled: busy,
-                            }}
-                            disabled={busy}
-                            key={chain.id}
-                            onPress={() => void chooseNetwork(chain.id)}
-                            style={({ pressed }) => [
-                              styles.sheetAccountRow,
-                              pressed && !busy && styles.rowPressed,
-                            ]}
-                          >
-                            <View style={styles.networkChoiceMark}>
-                              <View
-                                style={[
-                                  styles.networkChoiceIndicator,
-                                  {
-                                    backgroundColor: assetChainColorFor(
-                                      chain.id,
-                                    ),
-                                  },
-                                ]}
-                              />
-                            </View>
-                            <View style={styles.sheetRowCopy}>
-                              <Text style={styles.sheetRowTitle}>{name}</Text>
-                              <Text style={styles.sheetMono}>{chain.id}</Text>
-                            </View>
-                            {selected ? (
-                              <Text style={styles.activeTag}>Selected</Text>
-                            ) : null}
-                          </Pressable>
-                        );
-                      })}
-                  </View>
-                ) : (
-                  <WrenStateView
-                    actionLabel="Try again"
-                    kind={chainLoadError ? "error" : "loading"}
-                    message={
-                      chainLoadError
-                        ? "Enabled networks could not be loaded."
-                        : "Reading enabled networks."
-                    }
-                    onAction={() => void refreshChains()}
-                    title={
-                      chainLoadError
-                        ? "Networks unavailable"
-                        : "Loading networks"
-                    }
-                  />
-                )}
-                {chainSelectionError ? (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {chainSelectionError}
-                  </Text>
-                ) : null}
-                <WrenButton
-                  label="Manage networks"
-                  onPress={() => {
-                    setActiveSheet(null);
-                    navigateOnce("/networks");
-                  }}
-                  variant="secondary"
-                />
-              </>
-            ) : activeSheet === "receive" && displayAccount ? (
-              <>
-                {receivePaymentUri ? (
-                  <View style={styles.receiveQrFrame}>
-                    <WrenQrCode
-                      label={`Receive QR code for ${displayAccount.address} on ${receiveNetworkName}`}
-                      size={Math.min(208, width - wrenSpace[12])}
-                      value={receivePaymentUri}
-                    />
-                  </View>
-                ) : null}
-                <Text style={styles.receiveNetwork}>
-                  Network · {receiveNetworkName}
-                </Text>
-                <Pressable
-                  accessibilityHint="Copies the full account address"
-                  accessibilityLabel={
-                    addressCopied
-                      ? "Address copied"
-                      : `Copy account address ${displayAccount.address}`
-                  }
-                  accessibilityRole="button"
-                  onPress={() => void copyDisplayAddress()}
-                  style={({ pressed }) => [
-                    styles.receiveAddress,
-                    pressed && styles.addressPressed,
-                  ]}
-                >
-                  <Text selectable style={styles.receiveAddressText}>
-                    {displayAccount.address}
-                  </Text>
-                  <WrenIcon
-                    color={wrenColors.gold}
-                    name={addressCopied ? "verified" : "copy"}
-                    size={18}
-                  />
-                </Pressable>
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.copyStatus}
-                >
-                  {addressCopied ? "Address copied" : "Tap the address to copy"}
-                </Text>
-                <WrenButton
-                  label="Share address"
-                  onPress={shareDisplayAddress}
-                  variant="secondary"
-                />
-                {shareError ? (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {shareError}
-                  </Text>
-                ) : null}
-                {receiveAmountOpen ? (
-                  <>
-                    <WrenInput
-                      accessibilityHint="This amount is included in the payment request. The sender can change or remove it."
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      {...(receiveAmountState.error === undefined
-                        ? {}
-                        : { error: receiveAmountState.error })}
-                      label={`Requested amount (${chainSnapshot?.selected.nativeCurrency.symbol ?? "native"})`}
-                      keyboardType="decimal-pad"
-                      onChangeText={setReceiveAmount}
-                      placeholder="0.00"
-                      supportingText="The sender can change or remove this amount."
-                      valueRole="technical"
-                      value={receiveAmount}
-                    />
-                    <WrenButton
-                      label="Remove requested amount"
-                      onPress={() => {
-                        setReceiveAmount("");
-                        setReceiveAmountOpen(false);
-                      }}
-                      variant="secondary"
-                    />
-                  </>
-                ) : (
-                  <WrenButton
-                    label="Request an amount"
-                    onPress={() => setReceiveAmountOpen(true)}
-                    variant="secondary"
-                  />
-                )}
-                <Text style={styles.receiveNote}>
-                  Only send{" "}
-                  {chainSnapshot?.selected.nativeCurrency.symbol ??
-                    "the native currency"}{" "}
-                  on {selectedNetworkName} to this address.
-                </Text>
-                {!receivePaymentUri ? (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    Wren could not load the selected network. You can still copy
-                    the address.
-                  </Text>
-                ) : null}
-              </>
-            ) : activeSheet === "receive" ? (
-              <WrenStateView
-                kind="error"
-                message="Wren could not load your account or selected network."
-                title="Receive unavailable"
-              />
-            ) : activeSheet === "connections" ? (
-              proposal ? (
-                <>
-                  <View style={styles.proposalIdentity}>
-                    <View style={styles.proposalMark}>
-                      <WrenIcon color={wrenColors.info} name="link" size={22} />
-                    </View>
-                    <View style={styles.sheetRowCopy}>
-                      <Text style={styles.proposalName}>
-                        {proposalPresentation?.label ?? "Unknown app"}
-                      </Text>
-                      {proposalPresentation?.url ? (
-                        <Text selectable style={styles.proposalUrl}>
-                          {proposalPresentation.url}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-                  {proposalPresentation?.description ? (
-                    <Text style={styles.sheetBody}>
-                      {proposalPresentation.description}
-                    </Text>
-                  ) : null}
-                  <View style={styles.proposalFacts}>
-                    <Text style={styles.factLabel}>Requested networks</Text>
-                    <Text style={styles.factValue}>
-                      {presentProposalChains(proposal.requestedChains)}
-                    </Text>
-                    <Text style={styles.factLabel}>Requested methods</Text>
-                    <Text style={styles.factValue}>
-                      {presentWalletConnectMethods(proposal.requestedMethods)}
-                    </Text>
-                    <Text style={styles.factLabel}>Wren will grant</Text>
-                    <Text style={styles.factValue}>
-                      {presentWalletConnectMethods(walletConnectGrantedMethods)}
-                    </Text>
-                    {walletConnectNotGrantedChains.length > 0 ||
-                    walletConnectNotGrantedMethods.length > 0 ? (
-                      <>
-                        <Text style={styles.factLabel}>Not granted</Text>
-                        <Text style={[styles.factValue, styles.warning]}>
-                          {[
-                            ...walletConnectNotGrantedChains,
-                            ...walletConnectNotGrantedMethods,
-                          ]
-                            .map((value) =>
-                              value.startsWith("eip155:")
-                                ? presentProposalChains([value])
-                                : presentWalletConnectMethods([value]),
-                            )
-                            .join(", ")}
-                        </Text>
-                      </>
-                    ) : null}
-                    <Text style={styles.factLabel}>Domain check</Text>
-                    <Text
-                      style={[
-                        styles.factValue,
-                        proposal.verification !== "VALID" && styles.warning,
-                      ]}
-                    >
-                      {proposal.verification === "VALID"
-                        ? "Domain checked"
-                        : proposal.verification === "INVALID"
-                          ? "Could not verify"
-                          : "Could not verify"}
-                    </Text>
-                    <Text style={styles.factLabel}>Expires</Text>
-                    <Text style={styles.factValue}>
-                      {formatWalletConnectSessionExpiry(proposal.expiresAt)}
-                    </Text>
-                  </View>
-                  <Text style={styles.sheetBody}>
-                    Wren will still ask before every signature or transaction.
-                  </Text>
-                  {proposal.flaggedAsScam ? (
-                    <Text style={styles.danger}>
-                      WalletConnect flagged this domain as a scam. Connection is
-                      blocked.
-                    </Text>
-                  ) : null}
-                  {proposal.verification === "INVALID" ? (
-                    <Text style={styles.danger}>
-                      The request does not match the claimed domain. Connection
-                      is blocked.
-                    </Text>
-                  ) : null}
-                  {proposal.verification === "UNKNOWN" ? (
-                    <Text style={styles.warning}>
-                      WalletConnect could not verify this origin. Review the
-                      full origin before connecting.
-                    </Text>
-                  ) : null}
-                  {proposalExpired ? (
-                    <Text style={styles.danger}>
-                      This connection request expired. Reject it and scan a new
-                      request.
-                    </Text>
-                  ) : null}
-                  {!proposal.compatibleWithCurrentCapabilities ? (
-                    <Text style={styles.warning}>
-                      This request needs capabilities that are unavailable.
-                    </Text>
-                  ) : null}
-                  <View style={styles.sheetActions}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{
-                        busy: walletConnect.busy,
-                        disabled: walletConnect.busy,
-                      }}
-                      disabled={walletConnect.busy}
-                      onPress={rejectProposal}
-                      style={({ pressed }) => [
-                        styles.secondaryButton,
-                        walletConnect.busy && styles.disabled,
-                        pressed && !walletConnect.busy && styles.pressed,
-                      ]}
-                    >
-                      <Text style={styles.secondaryButtonText}>
-                        {walletConnect.busy ? "Rejecting…" : "Reject"}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{
-                        busy: walletConnect.busy,
-                        disabled: !canApprove,
-                      }}
-                      disabled={!canApprove}
-                      onPress={approveProposal}
-                      style={({ pressed }) => [
-                        styles.primaryButton,
-                        styles.sheetActionButton,
-                        !canApprove && styles.disabled,
-                        pressed && canApprove && styles.pressed,
-                      ]}
-                    >
-                      <Text style={styles.primaryButtonText}>
-                        {walletConnect.busy ? "Connecting…" : "Connect"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                  {walletConnect.state.message ? (
-                    <Text accessibilityRole="alert" style={styles.error}>
-                      {walletConnect.state.message}
-                    </Text>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <View style={styles.connectionStatus}>
-                    <View
-                      style={[
-                        styles.statusDot,
-                        walletConnect.state.status === "ready"
-                          ? styles.statusDotReady
-                          : styles.statusDotMuted,
-                      ]}
-                    />
-                    <Text style={styles.connectionStatusText}>
-                      {walletConnect.state.status === "ready"
-                        ? walletConnect.state.sessions === 0
-                          ? "No connected apps"
-                          : walletConnect.state.sessions +
-                            (walletConnect.state.sessions === 1
-                              ? " connected app"
-                              : " connected apps")
-                        : walletConnect.state.status === "starting"
-                          ? "Starting WalletConnect…"
-                          : walletConnect.state.status === "disabled"
-                            ? "WalletConnect not configured"
-                            : "WalletConnect unavailable"}
-                    </Text>
-                  </View>
-                  {walletConnect.state.status === "disabled" ? (
-                    <Text style={styles.sheetBody}>
-                      WalletConnect is not configured in this build.
-                    </Text>
-                  ) : walletConnect.state.status === "starting" ? (
-                    <Text style={styles.sheetBody}>
-                      WalletConnect is starting.
-                    </Text>
-                  ) : walletConnect.state.status === "error" ? (
-                    <>
-                      <Text style={styles.sheetBody}>
-                        Connected apps could not be loaded.
-                      </Text>
-                      <WrenButton
-                        label="Try again"
-                        onPress={walletConnect.retryStart}
-                        variant="secondary"
-                      />
-                    </>
-                  ) : walletConnect.state.sessions === 0 ? (
-                    <>
-                      <Text style={styles.sheetBody}>
-                        Connect an app by scanning its WalletConnect QR code or
-                        pasting its URI.
-                      </Text>
-                      <WrenButton
-                        label="Connect an app"
-                        onPress={() => {
-                          setPairingMode("scanner");
-                          setActiveSheet("walletconnect");
-                        }}
-                      />
-                    </>
-                  ) : null}
-                  {walletConnect.state.sessions > 0 ? (
-                    <View>
-                      {walletConnect.state.sessionViews.map((session) => (
-                        <SessionPermissionRow
-                          configuredChains={chainSnapshot?.chains ?? []}
-                          disconnectBusy={walletConnect.busy}
-                          key={session.id}
-                          onDisconnect={() =>
-                            confirmDisconnectSession(
-                              session.id,
-                              session.name,
-                              session.url,
-                            )
-                          }
-                          session={session}
-                        />
-                      ))}
-                      <Pressable
-                        accessibilityHint="Shows a confirmation before disconnecting every app"
-                        accessibilityRole="button"
-                        accessibilityState={{
-                          busy: walletConnect.busy,
-                          disabled: walletConnect.busy,
-                        }}
-                        disabled={walletConnect.busy}
-                        onPress={confirmDisconnectAllSessions}
-                        style={({ pressed }) => [
-                          styles.secondaryButton,
-                          walletConnect.busy && styles.disabled,
-                          pressed && !walletConnect.busy && styles.pressed,
-                        ]}
-                      >
-                        <Text style={styles.secondaryButtonText}>
-                          {walletConnect.busy
-                            ? "Disconnecting…"
-                            : "Disconnect all"}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  ) : null}
-                  {walletConnect.state.message ? (
-                    <Text accessibilityRole="alert" style={styles.error}>
-                      {walletConnect.state.message}
-                    </Text>
-                  ) : null}
-                </>
-              )
-            ) : activeSheet === "walletconnect" ? (
-              <>
-                <View style={styles.connectionStatus}>
-                  <View
-                    style={[
-                      styles.statusDot,
-                      walletConnect.state.status === "ready"
-                        ? styles.statusDotReady
-                        : styles.statusDotMuted,
-                    ]}
-                  />
-                  <Text style={styles.connectionStatusText}>
-                    {walletConnect.state.status === "ready"
-                      ? "Ready to pair"
-                      : walletConnect.state.status === "starting"
-                        ? "Starting WalletConnect…"
-                        : walletConnect.state.status === "disabled"
-                          ? "WalletConnect not configured"
-                          : "WalletConnect unavailable"}
-                  </Text>
-                </View>
-                {walletConnect.state.status === "disabled" ? (
-                  <Text style={styles.sheetBody}>
-                    WalletConnect is not configured in this build.
-                  </Text>
-                ) : walletConnect.state.status === "starting" ? (
-                  <Text style={styles.sheetBody}>
-                    WalletConnect is starting.
-                  </Text>
-                ) : !activeAccount ? (
-                  <Text style={styles.sheetBody}>
-                    Add an account before connecting.
-                  </Text>
-                ) : null}
-                {walletConnect.state.status === "ready" && activeAccount ? (
-                  pairingMode === "scanner" ? (
-                    <>
-                      <WalletConnectQrScanner
-                        focused={routeFocused}
-                        onCancel={closeSheet}
-                        onPaired={() => setPairingMode("waiting")}
-                        onPairingUri={pairScannedUri}
-                        visible={activeSheet === "walletconnect"}
-                      />
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => setPairingMode("paste")}
-                        style={({ pressed }) => [
-                          styles.secondaryButton,
-                          pressed && styles.pressed,
-                        ]}
-                      >
-                        <Text style={styles.secondaryButtonText}>
-                          Paste URI instead
-                        </Text>
-                      </Pressable>
-                    </>
-                  ) : pairingMode === "paste" ? (
-                    <>
-                      <WrenInput
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        editable={!walletConnect.busy}
-                        label="WalletConnect URI"
-                        onChangeText={setPairingUri}
-                        placeholder="wc:…"
-                        spellCheck={false}
-                        valueRole="technical"
-                        value={pairingUri}
-                      />
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityState={{
-                          busy: walletConnect.busy,
-                          disabled: !canPair,
-                        }}
-                        disabled={!canPair}
-                        onPress={pair}
-                        style={({ pressed }) => [
-                          styles.primaryButton,
-                          !canPair && styles.disabled,
-                          pressed && canPair && styles.pressed,
-                        ]}
-                      >
-                        <Text style={styles.primaryButtonText}>
-                          {walletConnect.busy ? "Connecting…" : "Connect"}
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={walletConnect.busy}
-                        onPress={() => setPairingMode("scanner")}
-                        style={({ pressed }) => [
-                          styles.secondaryButton,
-                          walletConnect.busy && styles.disabled,
-                          pressed && !walletConnect.busy && styles.pressed,
-                        ]}
-                      >
-                        <Text style={styles.secondaryButtonText}>
-                          Scan QR code
-                        </Text>
-                      </Pressable>
-                    </>
-                  ) : (
-                    <WrenStateView
-                      actionLabel="Close"
-                      message="Waiting for the app to send a connection request."
-                      onAction={closeSheet}
-                      title="Pairing ready"
-                    />
-                  )
-                ) : null}
-                {walletConnect.state.message && pairingMode !== "scanner" ? (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {walletConnect.state.message}
-                  </Text>
-                ) : null}
-              </>
+            {chainSelectionError ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {chainSelectionError}
+              </Text>
             ) : null}
-          </WrenSheet>
-          <StatusBar style="light" />
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </WrenBackground>
+            <WrenButton
+              label="Manage networks"
+              onPress={() => {
+                setActiveSheet(null);
+                navigateOnce("/networks");
+              }}
+              variant="secondary"
+            />
+          </>
+        ) : null}
+      </WrenSheet>
+      <WrenReviewOverlay
+        cancelLabel="Keep current network"
+        confirmLabel="Switch network"
+        consequence="This changes Wren’s active network everywhere, including the wallet view and connected-app requests."
+        onCancel={() => resolveChainSwitch(false)}
+        onConfirm={() => resolveChainSwitch(true)}
+        title={
+          chainSwitchRequest
+            ? `Switch to ${chainSwitchRequest.chainName}?`
+            : "Switch network?"
+        }
+        visible={
+          activeSheet === "chain-switch" && chainSwitchRequest !== undefined
+        }
+      >
+        {chainSwitchRequest ? (
+          <View style={styles.chainSwitchFacts}>
+            <Text style={styles.sheetBody}>
+              {chainSwitchRequest.requester.label} requested this network.
+            </Text>
+            <Text selectable style={styles.chainSwitchTechnical}>
+              {chainSwitchRequest.chainId}
+            </Text>
+          </View>
+        ) : null}
+      </WrenReviewOverlay>
+      <HomeWalletConnectPresenter
+        activeAccountPresent={walletConnectAuthority.account !== undefined}
+        activeSurface={
+          activeSheet === "connections" || activeSheet === "walletconnect"
+            ? activeSheet
+            : null
+        }
+        canPair={canPair}
+        configuredChains={chainSnapshot?.chains ?? []}
+        controller={walletConnect}
+        currentTimeSeconds={currentTimeSeconds}
+        onApproveProposal={(proposalId, expected) =>
+          void approveProposal(proposalId, expected)
+        }
+        onClose={closeSheet}
+        onDisconnectAll={confirmDisconnectAllSessions}
+        onDisconnectSession={confirmDisconnectSession}
+        onPair={() => void pair()}
+        onPairScannedUri={pairScannedUri}
+        onRejectProposal={() => void rejectProposal()}
+        onSetPairingMode={setPairingMode}
+        onSetPairingUri={setPairingUri}
+        onSetSurface={setActiveSheet}
+        onShown={sheetFlight.release}
+        pairingMode={pairingMode}
+        pairingUri={pairingUri}
+        routeFocused={routeFocused}
+        proposalAuthority={walletConnectAuthority}
+      />
+      <WrenReviewOverlay
+        confirmLabel={
+          disconnectReview?.kind === "all" ? "Disconnect all" : "Disconnect"
+        }
+        consequence={
+          disconnectReview?.kind === "all"
+            ? "Every WalletConnect session for this account will end. Apps must connect again to request access."
+            : disconnectReview?.kind === "session" && disconnectReview.origin
+              ? `This ends the WalletConnect session for ${disconnectReview.origin}.`
+              : "This WalletConnect session will end."
+        }
+        kind="destructive"
+        onCancel={cancelDisconnectReview}
+        onConfirm={() => void confirmDisconnectReview()}
+        pending={walletConnect.busy}
+        pendingLabel="Disconnecting…"
+        {...(disconnectReview && {
+          restoreFocusRef: disconnectReview.launcher,
+        })}
+        title={
+          disconnectReview?.kind === "all"
+            ? "Disconnect all apps?"
+            : `Disconnect ${disconnectReview?.kind === "session" ? disconnectReview.label : "app"}?`
+        }
+        visible={disconnectReview !== undefined}
+      />
+    </>
   );
 }
 
-const QuickAction = forwardRef<
-  React.ElementRef<typeof Pressable>,
-  {
-    readonly accessibilityHint?: string;
-    readonly disabled?: boolean;
-    readonly icon: WrenIconName;
-    readonly label: string;
-    readonly onPress: () => void;
-    readonly wide?: boolean;
-  }
->(function QuickAction(
-  { accessibilityHint, disabled = false, icon, label, onPress, wide = false },
-  ref,
-) {
+function HomeRadioRow({
+  accessibilityLabel,
+  busy,
+  checked,
+  disabled,
+  leading,
+  onPress,
+  subtitle,
+  title,
+}: Readonly<{
+  accessibilityLabel: string;
+  busy: boolean;
+  checked: boolean;
+  disabled: boolean;
+  leading: ReactNode;
+  onPress: () => void;
+  subtitle: string;
+  title: string;
+}>) {
   return (
     <Pressable
-      ref={ref}
-      accessibilityHint={accessibilityHint}
-      accessibilityLabel={label}
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole="radio"
+      accessibilityState={{ busy, checked, disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
-        styles.quickAction,
-        wide && styles.quickActionWide,
-        disabled && styles.quickActionDisabled,
-        pressed && !disabled && styles.quickActionPressed,
+        styles.selectionRow,
+        pressed && !disabled && styles.selectionRowPressed,
       ]}
     >
-      <View style={styles.quickActionIcon}>
-        <WrenIcon color={wrenColors.gold} name={icon} size={24} />
+      {leading}
+      <View style={styles.selectionRowCopy}>
+        <Text style={styles.selectionRowTitle}>{title}</Text>
+        <Text style={styles.selectionRowSubtitle}>{subtitle}</Text>
       </View>
-      <Text style={styles.quickActionLabel}>{label}</Text>
+      {checked ? <Text style={styles.activeTag}>Selected</Text> : null}
     </Pressable>
-  );
-});
-
-function WalletAssetPreviewRow({
-  amount,
-  chainColor: assetChainColor,
-  chainId,
-  contractAddress,
-  error,
-  hidden,
-  name,
-  native = false,
-  network,
-  onPress,
-  presentation,
-  quoteLoading,
-  symbol,
-}: Readonly<{
-  amount: string;
-  chainColor: string;
-  chainId: string;
-  contractAddress?: string;
-  error: boolean;
-  hidden: boolean;
-  name: string;
-  native?: boolean;
-  network: string;
-  onPress: () => void;
-  presentation: ReturnType<typeof createAssetPricePresentation> | undefined;
-  quoteLoading: boolean;
-  symbol: string;
-}>) {
-  const { fontScale } = useWindowDimensions();
-  const unitPrice = presentation?.unitPrice ?? (quoteLoading ? "$ …" : "$ —");
-  const changePercent =
-    presentation?.changePercent ?? (quoteLoading ? "…" : "—%");
-  const holdingValue =
-    presentation?.holdingValue ?? (quoteLoading ? "$ …" : "$ —");
-  const accessibilityLabel = [
-    name,
-    symbol,
-    `on ${network}`,
-    hidden
-      ? `account balance, change, and holding value hidden; unit price ${unitPrice}`
-      : error
-        ? "balance unavailable"
-        : amount,
-    hidden
-      ? undefined
-      : presentation
-        ? `${unitPrice}, ${changePercent} over 24 hours, holding value ${holdingValue}`
-        : quoteLoading
-          ? "price loading"
-          : "price unavailable",
-  ]
-    .filter(Boolean)
-    .join(", ");
-  return (
-    <Pressable
-      accessible
-      accessibilityLabel={accessibilityLabel}
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.assetTokenRow,
-        pressed && styles.rowPressed,
-      ]}
-    >
-      <View
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={[
-          styles.assetRow,
-          fontScale >= wrenTextScale.large && styles.assetRowLarge,
-        ]}
-      >
-        <View style={styles.assetMarkSlot}>
-          <AssetMark
-            chainColor={assetChainColor}
-            chainId={chainId}
-            {...(contractAddress ? { contractAddress } : {})}
-            native={native}
-            symbol={symbol}
-          />
-        </View>
-        <View style={styles.assetIdentity}>
-          <Text style={[styles.assetNetwork, { color: assetChainColor }]}>
-            {network}
-          </Text>
-          <Text style={styles.assetName}>{name}</Text>
-        </View>
-        <View
-          style={[
-            styles.assetAmount,
-            fontScale >= wrenTextScale.large && styles.assetAmountLarge,
-          ]}
-        >
-          <WalletAssetAmount
-            display={amount}
-            error={error}
-            hidden={hidden}
-            symbol={symbol}
-          />
-        </View>
-      </View>
-      <View
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={[
-          styles.assetQuoteRow,
-          fontScale >= wrenTextScale.large && styles.assetQuoteRowLarge,
-        ]}
-      >
-        <Text style={styles.assetQuoteText}>
-          {unitPrice}{" "}
-          <Text
-            style={[
-              styles.assetQuoteChange,
-              {
-                color: priceChangeColor(presentation?.changeBasisPoints),
-              },
-            ]}
-          >
-            ({hidden ? "••••" : changePercent})
-          </Text>
-        </Text>
-        <Text
-          style={[
-            styles.assetFiatValue,
-            fontScale >= wrenTextScale.large && styles.assetFiatValueLarge,
-          ]}
-        >
-          {hidden ? "$••••" : holdingValue}
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
-function WalletAssetAmount({
-  display,
-  error,
-  hidden,
-  symbol,
-}: Readonly<{
-  display: string;
-  error: boolean;
-  hidden: boolean;
-  symbol: string;
-}>) {
-  const suffix = ` ${symbol}`;
-  const hasSymbol = !hidden && display.endsWith(suffix);
-  const amount = hasSymbol ? display.slice(0, -suffix.length) : display;
-  return (
-    <Text style={[styles.assetAmountPrimary, error && styles.balanceError]}>
-      {hidden ? "••••" : amount}
-      {hasSymbol ? (
-        <Text style={styles.assetAmountSymbol}> {symbol}</Text>
-      ) : null}
-    </Text>
-  );
-}
-
-function SessionPermissionRow({
-  configuredChains,
-  disconnectBusy,
-  onDisconnect,
-  session,
-}: Readonly<{
-  configuredChains: readonly EvmChainConfig[];
-  disconnectBusy: boolean;
-  onDisconnect: () => void;
-  session: WalletConnectSessionView;
-}>) {
-  const permissions = presentWalletConnectSessionPermissions(
-    session,
-    configuredChains,
-  );
-  const requester = presentWalletConnectRequester({
-    label: session.name,
-    url: session.url,
-  });
-  return (
-    <View style={styles.sessionRow}>
-      <View style={styles.sessionHeaderRow}>
-        <View style={styles.sheetRowCopy}>
-          <Text accessibilityRole="header" style={styles.sheetRowTitle}>
-            {requester.label}
-          </Text>
-          <Text selectable style={styles.sheetBody}>
-            {requester.url || "Origin not provided"}
-          </Text>
-        </View>
-        <Pressable
-          accessibilityLabel={`Disconnect ${requester.label}`}
-          accessibilityRole="button"
-          accessibilityState={{
-            busy: disconnectBusy,
-            disabled: disconnectBusy,
-          }}
-          disabled={disconnectBusy}
-          onPress={onDisconnect}
-          style={({ pressed }) => [
-            styles.sessionDisconnect,
-            disconnectBusy && styles.disabled,
-            pressed && !disconnectBusy && styles.pressed,
-          ]}
-        >
-          <Text style={styles.secondaryButtonText}>Disconnect</Text>
-        </Pressable>
-      </View>
-      {session.permissionsAvailable ? (
-        <View style={styles.sessionFacts}>
-          <SessionPermissionFact
-            label="Account"
-            selectable
-            value={permissions.account}
-          />
-          <SessionPermissionFact
-            label="Networks"
-            value={permissions.networks}
-          />
-          <SessionPermissionFact
-            label="Granted methods"
-            value={permissions.methods}
-          />
-          <SessionPermissionFact label="Expires" value={permissions.expires} />
-        </View>
-      ) : (
-        <View style={styles.sessionFacts}>
-          <Text style={styles.sheetBody}>
-            Permission details were not reported by this session.
-          </Text>
-          <SessionPermissionFact label="Expires" value={permissions.expires} />
-        </View>
-      )}
-    </View>
-  );
-}
-
-function SessionPermissionFact({
-  label,
-  selectable = false,
-  value,
-}: Readonly<{ label: string; selectable?: boolean; value: string }>) {
-  return (
-    <View style={styles.sessionFact}>
-      <Text style={styles.factLabel}>{label}</Text>
-      <Text selectable={selectable} style={styles.factValue}>
-        {value}
-      </Text>
-    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { backgroundColor: "transparent", flex: 1 },
-  keyboard: { flex: 1 },
-  walletHeader: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[3],
-    minHeight: 48,
-  },
-  headerSpacer: { flex: 1 },
-  headerActions: {
-    alignItems: "center",
-    flexDirection: "row",
-    flexShrink: 0,
-    gap: wrenSpace[2],
-  },
-  networkPill: {
-    backgroundColor: "transparent",
-    borderRadius: wrenRadii.sm,
-    minHeight: 48,
-    justifyContent: "center",
-    maxWidth: 118,
-    paddingHorizontal: wrenSpace[2],
-  },
-  networkPillContent: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 6,
-  },
-  networkIndicator: {
-    borderRadius: 4,
-    height: 8,
-    width: 8,
-  },
-  networkPillText: {
-    color: wrenColors.textSecondary,
-    flexShrink: 1,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 14,
-    lineHeight: 19,
-  },
-  visibilityButton: {
-    alignItems: "center",
-    borderRadius: wrenRadii.sm,
-    height: 24,
-    justifyContent: "center",
-    width: 24,
-    zIndex: 1,
-  },
   content: {
     paddingBottom: 36,
     paddingHorizontal: wrenSpace[5],
     paddingTop: 0,
-  },
-  contentWithAccount: { paddingTop: wrenSpace[3] },
-  accountTrigger: {
-    alignItems: "center",
-    borderRadius: wrenRadii.sm,
-    flex: 1,
-    flexDirection: "row",
-    gap: wrenSpace[2],
-    minHeight: 48,
-    minWidth: 0,
-    paddingRight: wrenSpace[1],
-  },
-  accountMark: {
-    alignItems: "center",
-    backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.sm,
-    height: 28,
-    justifyContent: "center",
-    width: 28,
-  },
-  accountIdentity: { flex: 1, minWidth: 0 },
-  accountName: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 15,
-    lineHeight: 20,
-  },
-  accountAddress: {
-    color: wrenColors.textMuted,
-    flexShrink: 1,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  accountAddressAction: {
-    alignItems: "center",
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    gap: wrenSpace[2],
-    maxWidth: "100%",
-    minHeight: 24,
-  },
-  addressPressed: { opacity: 0.58 },
-  totalBalance: {
-    alignItems: "center",
-    gap: 2,
-    marginTop: wrenSpace[4],
-    minHeight: 60,
-  },
-  totalBalanceHeading: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[2],
-    height: 24,
-    justifyContent: "center",
-  },
-  totalBalanceHeadingLarge: { maxWidth: "100%" },
-  totalBalanceLabel: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoMedium,
-    fontSize: 11,
-    letterSpacing: 1.5,
-    lineHeight: 16,
-    textAlign: "center",
-  },
-  walletError: { ...wrenTextStyles.small, color: wrenColors.danger },
-  cachedEvidence: {
-    color: wrenColors.warning,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 11,
-    marginTop: wrenSpace[1],
-  },
-  totalBalanceValue: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 28,
-    letterSpacing: -0.7,
-    lineHeight: 36,
-    textAlign: "center",
-  },
-  totalBalanceValueButton: {
-    alignItems: "center",
-    borderRadius: wrenRadii.sm,
-    justifyContent: "center",
-    minHeight: 44,
-    minWidth: 160,
-    paddingHorizontal: wrenSpace[3],
-  },
-  totalBalanceValuePressed: { backgroundColor: wrenColors.hover },
-  quickActions: {
-    flexDirection: "row",
-    gap: wrenSpace[2],
-    marginTop: wrenSpace[4],
-    minHeight: 58,
-  },
-  quickActionsLarge: { flexWrap: "wrap" },
-  quickAction: {
-    alignItems: "center",
-    borderRadius: wrenRadii.sm,
-    flex: 1,
-    gap: wrenSpace[2],
-    justifyContent: "center",
-    minHeight: 58,
-    minWidth: 0,
-  },
-  quickActionWide: { flexBasis: "46%" },
-  quickActionDisabled: { opacity: 0.35 },
-  quickActionPressed: {
-    backgroundColor: wrenColors.hover,
-    transform: [{ translateY: 1 }],
-  },
-  quickActionIcon: {
-    alignItems: "center",
-    height: 24,
-    justifyContent: "center",
-    width: 24,
-  },
-  quickActionLabel: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  balanceError: { color: wrenColors.danger, fontSize: 16, letterSpacing: 0 },
-  sendButton: {
-    alignItems: "center",
-    backgroundColor: wrenColors.gold,
-    borderBottomColor: "#655239",
-    borderColor: wrenColors.goldHover,
-    borderRadius: wrenRadii.sm,
-    borderTopColor: wrenColors.goldHover,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 6,
-    height: 40,
-    paddingHorizontal: wrenSpace[3],
-  },
-  sendButtonPressed: {
-    backgroundColor: wrenColors.goldActive,
-    transform: [{ translateY: 1 }],
-  },
-  sendButtonText: {
-    color: wrenColors.textInverse,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 12,
-  },
-  backupBanner: {
-    alignItems: "flex-start",
-    backgroundColor: wrenColors.goldSoft,
-    borderColor: wrenColors.warningBorder,
-    borderRadius: wrenRadii.sm,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: wrenSpace[3],
-    marginBottom: wrenSpace[4],
-    padding: wrenSpace[4],
-  },
-  bannerIcon: {
-    alignItems: "center",
-    height: 28,
-    justifyContent: "center",
-    width: 28,
-  },
-  bannerCopy: { flex: 1, gap: 3 },
-  backupTitle: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 15,
-  },
-  backupBody: {
-    color: wrenColors.textTertiary,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  bannerButton: {
-    alignItems: "center",
-    backgroundColor: wrenColors.warning,
-    borderRadius: wrenRadii.sm,
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[3],
-  },
-  bannerButtonText: {
-    color: wrenColors.textInverse,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 12,
   },
   requestBanner: {
     alignItems: "center",
@@ -2945,197 +1533,38 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 2,
   },
-  sectionHeading: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiHeadingSemibold,
-    fontSize: 18,
-    lineHeight: 24,
-  },
-  balanceModule: { marginTop: wrenSpace[4] },
-  sectionHeader: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 0,
-    minHeight: 40,
-  },
-  sectionIdentity: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[2],
-  },
-  sectionActionButton: {
-    alignItems: "center",
-    borderRadius: wrenRadii.sm,
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 64,
-  },
-  sectionAction: {
-    color: wrenColors.gold,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 12,
-    paddingVertical: wrenSpace[2],
-  },
-  assetRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    minHeight: 42,
-    paddingHorizontal: wrenSpace[1],
-  },
-  assetRowLarge: {
-    alignItems: "flex-start",
-    flexWrap: "wrap",
-    paddingVertical: wrenSpace[1],
-  },
-  assetMarkSlot: {
-    marginRight: wrenSpace[3],
-  },
-  assetIdentity: { flex: 1, justifyContent: "center" },
-  assetName: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 15,
-    lineHeight: 19,
-  },
-  assetNetwork: {
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 10,
-    letterSpacing: 0.7,
-    textTransform: "uppercase",
-  },
-  assetAmount: {
-    alignItems: "flex-end",
-    alignSelf: "stretch",
-    justifyContent: "flex-end",
-    maxWidth: "52%",
-    paddingBottom: 3,
-  },
-  assetAmountLarge: {
-    alignItems: "flex-start",
-    alignSelf: "auto",
-    marginLeft: wrenSpace[12],
-    maxWidth: undefined,
-    paddingBottom: 0,
-    width: "100%",
-  },
-  assetAmountPrimary: {
-    color: wrenColors.textPrimary,
-    flexShrink: 1,
-    fontFamily: wrenFonts.monoMedium,
-    fontSize: 15,
-    lineHeight: 21,
-    textAlign: "right",
-  },
-  assetAmountSymbol: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 11,
-    letterSpacing: 0.2,
-  },
-  assetQuoteRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    minHeight: 18,
-    paddingBottom: 2,
-    paddingHorizontal: wrenSpace[1],
-    paddingLeft: wrenSpace[12],
-  },
-  assetQuoteRowLarge: {
-    alignItems: "flex-start",
-    flexDirection: "column",
-    gap: 0,
-    paddingLeft: wrenSpace[12],
-  },
-  assetQuoteText: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  assetQuoteChange: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.monoMedium,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  assetFiatValue: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoMedium,
-    fontSize: 12,
-    lineHeight: 16,
-    marginLeft: wrenSpace[3],
-    textAlign: "right",
-  },
-  assetFiatValueLarge: { marginLeft: 0, textAlign: "left" },
-  assetTokenRow: { borderRadius: wrenRadii.sm },
-  assetValuationNote: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    paddingTop: wrenSpace[2],
-  },
   accountEmpty: { marginTop: wrenSpace[6] },
   emptyArtworkShift: { transform: [{ translateX: 10 }] },
   emptyAction: { minWidth: 136 },
-  rowPressed: { backgroundColor: wrenColors.hover },
-  sheetAccountRow: {
+  selectionRow: {
     alignItems: "center",
     flexDirection: "row",
     minHeight: 62,
   },
+  selectionRowPressed: { backgroundColor: wrenColors.hover },
   sheetAccountMark: {
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.md,
+    borderRadius: wrenRadii.control,
     height: 38,
     justifyContent: "center",
     marginRight: wrenSpace[3],
     width: 38,
   },
-  sheetRowCopy: { flex: 1 },
-  sessionRow: {
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: wrenSpace[3],
-    paddingVertical: wrenSpace[4],
-  },
-  sessionHeaderRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[3],
-    minHeight: 48,
-  },
-  sessionDisconnect: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[3],
-  },
-  sessionFacts: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.sm,
-    borderWidth: 1,
-    gap: wrenSpace[2],
-    padding: wrenSpace[3],
-  },
-  sessionFact: { gap: wrenSpace[1] },
-  sheetRowTitle: {
-    color: wrenColors.textPrimary,
+  selectionRowCopy: { flex: 1 },
+  selectionRowTitle: {
+    ...wrenTextStyles.body,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 14,
   },
-  sheetMono: {
+  selectionRowSubtitle: {
+    ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 12,
     marginTop: 3,
   },
   networkChoiceMark: {
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.md,
+    borderRadius: wrenRadii.control,
     height: 38,
     justifyContent: "center",
     marginRight: wrenSpace[3],
@@ -3146,62 +1575,10 @@ const styles = StyleSheet.create({
     height: 12,
     width: 12,
   },
-  receiveQrFrame: {
-    alignItems: "center",
-    alignSelf: "center",
-    backgroundColor: "#ffffff",
-    borderRadius: wrenRadii.md,
-    padding: wrenSpace[3],
-  },
-  receiveAddress: {
-    alignItems: "center",
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.sm,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: wrenSpace[3],
-    marginTop: wrenSpace[3],
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[3],
-    paddingVertical: wrenSpace[2],
-  },
-  receiveAddressText: {
-    color: wrenColors.textPrimary,
-    flex: 1,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  receiveNetwork: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
-    marginTop: wrenSpace[3],
-    textAlign: "center",
-  },
-  copyStatus: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 12,
-    marginTop: wrenSpace[2],
-    textAlign: "center",
-  },
-  receiveNote: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textMuted,
-    marginTop: wrenSpace[2],
-  },
   activeTag: {
+    ...wrenTextStyles.caption,
     color: wrenColors.moss,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 12,
-  },
-  sheetSectionTitle: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 18,
-    marginTop: wrenSpace[6],
   },
   sheetBody: {
     color: wrenColors.textTertiary,
@@ -3211,154 +1588,10 @@ const styles = StyleSheet.create({
     marginBottom: wrenSpace[4],
     marginTop: wrenSpace[2],
   },
-  inputLabel: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
-    marginBottom: wrenSpace[2],
-    marginTop: wrenSpace[2],
-  },
-  input: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.border,
-    borderRadius: 0,
-    borderWidth: 2,
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 14,
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[3],
-    paddingVertical: wrenSpace[3],
-  },
-  primaryButton: {
-    alignItems: "center",
-    alignSelf: "stretch",
-    backgroundColor: wrenColors.gold,
-    borderColor: wrenColors.goldHover,
-    borderRadius: wrenRadii.sm,
-    borderWidth: 1,
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[4],
-    ...wrenShadows.control,
-  },
-  primaryButtonText: {
-    color: wrenColors.textInverse,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 14,
-  },
-  secondaryButton: {
-    alignItems: "center",
-    alignSelf: "stretch",
-    backgroundColor: wrenColors.elevated,
-    borderColor: wrenColors.border,
-    borderRadius: wrenRadii.sm,
-    borderWidth: 1,
-    justifyContent: "center",
-    marginTop: wrenSpace[3],
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[4],
-  },
-  secondaryButtonText: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 14,
-  },
-  connectionStatus: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[2],
-    marginBottom: wrenSpace[2],
-  },
-  statusDot: { borderRadius: 5, height: 10, width: 10 },
-  statusDotReady: { backgroundColor: wrenColors.moss },
-  statusDotMuted: { backgroundColor: wrenColors.textDisabled },
-  connectionStatusText: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 14,
-  },
-  proposalIdentity: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[3],
-    marginBottom: wrenSpace[4],
-  },
-  proposalMark: {
-    alignItems: "center",
-    backgroundColor: wrenColors.infoSoft,
-    borderRadius: wrenRadii.lg,
-    height: 46,
-    justifyContent: "center",
-    width: 46,
-  },
-  proposalName: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 18,
-  },
-  proposalUrl: {
+  chainSwitchFacts: { gap: wrenSpace[2] },
+  chainSwitchTechnical: {
+    ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 11,
-    marginTop: 3,
-  },
-  proposalFacts: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.md,
-    borderWidth: 1,
-    gap: wrenSpace[2],
-    padding: wrenSpace[4],
-  },
-  factLabel: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 11,
-    letterSpacing: 0.7,
-    marginTop: wrenSpace[2],
-    textTransform: "uppercase",
-  },
-  factValue: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  danger: {
-    color: wrenColors.danger,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: wrenSpace[3],
-  },
-  warning: {
-    color: wrenColors.warning,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: wrenSpace[3],
-  },
-  sheetActions: { flexDirection: "row", gap: wrenSpace[3] },
-  sheetActionButton: { flex: 1, marginTop: wrenSpace[3] },
-  controlList: { gap: wrenSpace[1] },
-  controlRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    minHeight: 62,
-  },
-  controlIcon: {
-    alignItems: "center",
-    height: 40,
-    justifyContent: "center",
-    marginRight: wrenSpace[3],
-    width: 40,
-  },
-  controlLabel: {
-    color: wrenColors.textPrimary,
-    flex: 1,
-    fontFamily: wrenFonts.uiMedium,
-    fontSize: 15,
   },
   error: {
     color: wrenColors.danger,
@@ -3367,6 +1600,5 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginVertical: wrenSpace[2],
   },
-  disabled: { opacity: 0.42 },
   pressed: { opacity: 0.74, transform: [{ translateY: 1 }] },
 });

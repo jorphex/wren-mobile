@@ -167,6 +167,14 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
               ? "Account or network changed. Refresh assets."
               : "Assets could not be loaded.",
         });
+      } else {
+        // Cached evidence remains usable after a foreground refresh fails, but
+        // it must not leave the surface permanently announcing a refresh.
+        setState((current) =>
+          current.phase === "ready" && current.refreshing
+            ? { ...current, refreshing: false }
+            : current,
+        );
       }
     } finally {
       if (requestGeneration === generation.current) {

@@ -5,6 +5,10 @@ import test from "node:test";
 const hook = readFileSync("src/application/useWalletConnect.ts", "utf8");
 const control = readFileSync("app/(tabs)/control.tsx", "utf8");
 const home = readFileSync("app/(tabs)/index.tsx", "utf8");
+const homeWalletConnectPresenter = readFileSync(
+  "src/components/home/HomeWalletConnectPresenter.tsx",
+  "utf8",
+);
 const provider = readFileSync(
   "src/components/walletConnect/WalletConnectProvider.tsx",
   "utf8",
@@ -36,23 +40,36 @@ test("Control has one connected-apps entry that opens the existing surface", () 
 
 test("Home sanitizes proposal identity and scopes consent to later reviews", () => {
   assert.match(home, /presentWalletConnectProposal\(proposal\)/u);
-  assert.doesNotMatch(home, />\{proposal\.(?:name|url|description)\}</u);
+  assert.match(
+    homeWalletConnectPresenter,
+    /presentWalletConnectProposal\(proposal\)/u,
+  );
+  assert.doesNotMatch(
+    `${home}\n${homeWalletConnectPresenter}`,
+    />\{proposal\.(?:name|url|description)\}</u,
+  );
   assert.doesNotMatch(home, /Connection request from \$\{proposal\.name\}/u);
   assert.match(
-    home,
-    /Wren will still ask before every signature or transaction\./u,
+    homeWalletConnectPresenter,
+    /Wren will still review every signature and transaction\./u,
   );
 });
 
-test("the coordinator composes the primitive-derived V3 capability without a visual shortcut", () => {
+test("the coordinator activates V3 only through the route-independent safety composition", () => {
   assert.match(
     provider,
     /const canSignEip712V3 =\s*qualifiedVault && vaultStatus\.canSignEip712V3 === true/u,
   );
   assert.match(hook, /qualificationBuild !== true/u);
   assert.match(hook, /nativeVault\.cancelEip712V3\(identity\)/u);
-  assert.doesNotMatch(hook, /createWalletConnectSafeGuardrailRuntime/u);
-  assert.match(hook, /transport keeps legacy V3 unadvertised/u);
+  assert.match(hook, /createQualifiedWalletConnectSafetyRuntime/u);
+  assert.match(hook, /safetyRuntime\.current/u);
+  assert.match(provider, /WalletConnectSafetyPresenter/u);
+  assert.match(provider, /proposalAuthority/u);
+  assert.match(provider, /authorityRevision\.current \+= 1/u);
+  assert.match(provider, /authority\.account\.address/u);
+  assert.match(provider, /Watch account/u);
+  assert.match(provider, /Local wallet/u);
 });
 
 test("Home presents the provider-owned existing-chain switch grant", () => {
@@ -65,6 +82,20 @@ test("Home presents the provider-owned existing-chain switch grant", () => {
     provider,
     /supportedSessionMethods\([\s\S]*canManageWalletChains,/u,
   );
-  assert.match(home, /supportedMethods: walletConnectSupportedMethods/u);
+  assert.match(home, /proposalAuthority=\{walletConnectAuthority\}/u);
+  assert.match(home, /walletConnect\.approveProposal\(proposalId, expected\)/u);
   assert.doesNotMatch(home, /supportedSessionMethods\(/u);
+});
+
+test("Home disconnect reviews retain the exact pressed control for focus restoration", () => {
+  assert.match(
+    homeWalletConnectPresenter,
+    /ref=\{disconnectAllLauncher\}[\s\S]*onPress=\{\(\) => onDisconnectAll\(disconnectAllLauncher\)\}/u,
+  );
+  assert.match(
+    homeWalletConnectPresenter,
+    /ref=\{disconnectLauncher\}[\s\S]*onPress=\{\(\) => onDisconnect\(disconnectLauncher\)\}/u,
+  );
+  assert.match(home, /setDisconnectReview\(\{ kind: "all", launcher \}\)/u);
+  assert.match(home, /restoreFocusRef: disconnectReview\.launcher/u);
 });

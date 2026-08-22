@@ -84,12 +84,21 @@ class BlockingWriteStore extends MemoryStore {
 class FakeWalletKitClient {
   readonly responses: { topic: string; response: unknown }[] = [];
   readonly disconnects: string[] = [];
+  readonly approvals: unknown[] = [];
+  pendingProposals: Record<number, unknown> = {};
   failResponses = 0;
   failDisconnects = false;
   holdDisconnects = false;
+  holdApprovals = false;
   pendingRequests: ReturnType<typeof personalSignEvent>[] = [];
   private readonly handlers = new Map<string, Handler[]>();
+  private readonly approvedSessions = new Map<string, typeof this.session>();
   private disconnectRelease: (() => void) | undefined;
+  private approvalRelease: ((session: typeof this.session) => void) | undefined;
+  private approvalStartedResolve: (() => void) | undefined;
+  readonly approvalStarted = new Promise<void>((resolve) => {
+    this.approvalStartedResolve = resolve;
+  });
 
   readonly session = {
     topic,
@@ -123,7 +132,10 @@ class FakeWalletKitClient {
   }
 
   getActiveSessions() {
-    return { [topic]: this.session };
+    return Object.fromEntries([
+      [topic, this.session],
+      ...this.approvedSessions.entries(),
+    ]);
   }
 
   getPendingSessionRequests() {
@@ -131,7 +143,27 @@ class FakeWalletKitClient {
   }
 
   getPendingSessionProposals() {
-    return {};
+    return this.pendingProposals;
+  }
+
+  async approveSession(input: unknown) {
+    this.approvals.push(input);
+    this.approvalStartedResolve?.();
+    const approved = this.holdApprovals
+      ? await new Promise<typeof this.session>((resolve) => {
+          this.approvalRelease = resolve;
+        })
+      : this.session;
+    this.approvedSessions.set(approved.topic, approved);
+    return approved;
+  }
+
+  releaseApproval(session: typeof this.session) {
+    this.approvalRelease?.(session);
+  }
+
+  async rejectSession() {
+    return undefined;
   }
 
   async respondSessionRequest(input: { topic: string; response: unknown }) {
@@ -144,6 +176,7 @@ class FakeWalletKitClient {
 
   async disconnectSession(input: { topic: string }) {
     this.disconnects.push(input.topic);
+    this.approvedSessions.delete(input.topic);
     if (this.failDisconnects) throw new Error("disconnect failed");
     if (this.holdDisconnects) {
       await new Promise<void>((resolve) => {
@@ -256,6 +289,57 @@ function watchAssetEvent(id = 72) {
         },
         expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
       },
+    },
+  };
+}
+
+function addChainEvent(id = 73) {
+  return {
+    topic,
+    id,
+    params: {
+      chainId: "eip155:1",
+      request: {
+        method: "wallet_addEthereumChain",
+        params: [
+          {
+            chainId: "0x2105",
+            chainName: "Base",
+            nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+            rpcUrls: ["https://mainnet.base.org"],
+            blockExplorerUrls: ["https://base.blockscout.com"],
+          },
+        ],
+        expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+      },
+    },
+  };
+}
+
+function proposalEvent(id = 81) {
+  return {
+    id,
+    params: {
+      expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+      proposer: {
+        metadata: {
+          name: "Example\u202e app",
+          description: "A connected app",
+          url: "https://example.com",
+          icons: [],
+        },
+      },
+      requiredNamespaces: {
+        eip155: {
+          chains: ["eip155:1"],
+          methods: ["eth_accounts", "eth_requestAccounts"],
+          events: [],
+        },
+      },
+      optionalNamespaces: {},
+    },
+    verifyContext: {
+      verified: { origin: "", validation: "UNKNOWN", verifyUrl: "" },
     },
   };
 }
@@ -468,6 +552,39 @@ describe("WalletConnect transport settlement", () => {
       account.id,
     );
     assert.equal(withdrawal.accountId, account.id);
+  });
+
+  test("pauses admission during authority refresh without disconnecting a compatible session", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    let signingCalls = 0;
+    const handler: WalletConnectSigningHandler = {
+      personalSign: async (_selected, review) => {
+        signingCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(account, handler, ["eip155:1"]);
+
+    transport.suspendAuthorityAdmission(undefined);
+    client.emit("session_request", personalSignEvent(701));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(signingCalls, 0);
+    assert.equal(client.responses.length, 0);
+    assert.equal(client.disconnects.length, 0);
+    assert.equal(transport.sessionCount(), 1);
+
+    transport.setAccount(account, handler, ["eip155:1", "eip155:10"]);
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(signingCalls, 1);
+    assert.equal(
+      (client.responses[0]?.response as { error?: { code?: unknown } }).error
+        ?.code,
+      4001,
+    );
+    assert.equal(client.disconnects.length, 0);
+    assert.equal(transport.sessionCount(), 1);
   });
 
   test("keeps configured EIP-155 capabilities exact and revokes on withdrawal", async () => {
@@ -2419,6 +2536,102 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(transport.sessionCount(), 0);
   });
 
+  test("binds displayed proposal grants to the exact account snapshot at approval", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent();
+    client.pendingProposals = { [event.id]: event.params };
+    const transport = createTransport(client);
+    const events: unknown[] = [];
+    transport.subscribe((received) => events.push(received));
+    transport.setAccount(account, signingHandler());
+    client.emit("session_proposal", event);
+
+    const proposal = events.find(
+      (
+        received,
+      ): received is {
+        readonly type: "proposal";
+        readonly proposal: {
+          readonly id: number;
+          readonly name: string;
+          readonly grantable:
+            | {
+                readonly accountId: string;
+                readonly accountAddress: string;
+                readonly methods: readonly string[];
+              }
+            | undefined;
+        };
+      } =>
+        typeof received === "object" &&
+        received !== null &&
+        (received as { readonly type?: unknown }).type === "proposal",
+    );
+    assert.ok(proposal);
+    assert.equal(proposal.proposal.name, "Example app");
+    assert.deepEqual(proposal.proposal.grantable, {
+      accountId: account.id,
+      accountAddress: account.address,
+      chains: ["eip155:1"],
+      methods: ["eth_accounts", "eth_requestAccounts", "personal_sign"],
+    });
+
+    transport.setAccount(undefined);
+    await assert.rejects(
+      transport.approveProposal(event.id, account.id),
+      /proposal authority changed/u,
+    );
+    assert.deepEqual(client.approvals, []);
+  });
+
+  test("fences a session returned after proposal authority changes during approval", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent();
+    const returnedTopic = "b".repeat(64);
+    client.holdApprovals = true;
+    client.pendingProposals = { [event.id]: event.params };
+    const revocationStorage = new MemoryStore();
+    const revocations = new WalletConnectRevocationStore(revocationStorage);
+    const transport = createTransport(
+      client,
+      new WalletConnectRequestJournal({ storage: new MemoryStore() }),
+      revocations,
+    );
+    let signingCalls = 0;
+    const handler: WalletConnectSigningHandler = {
+      personalSign: async (_selected, review) => {
+        signingCalls += 1;
+        return { outcome: "rejected", identity: review.identity };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(account, handler);
+    client.emit("session_proposal", event);
+
+    const approval = transport.approveProposal(event.id, account.id);
+    await client.approvalStarted;
+    transport.setAccount(undefined);
+    client.releaseApproval({ ...client.session, topic: returnedTopic });
+
+    await assert.rejects(approval, /proposal authority changed/u);
+    await waitFor(
+      () =>
+        client.disconnects.includes(topic) &&
+        client.disconnects.includes(returnedTopic),
+    );
+    assert.equal(transport.sessionCount(), 0);
+    assert.deepEqual(transport.sessionViews(), []);
+    assert.deepEqual(await revocations.list(), [topic, returnedTopic]);
+
+    client.emit("session_request", {
+      ...personalSignEvent(820),
+      topic: returnedTopic,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(signingCalls, 0);
+    assert.equal(client.responses.length, 0);
+  });
+
   test("journals safe review context and settles only after explicit matching approval", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.methods = [
@@ -2454,6 +2667,246 @@ describe("WalletConnect transport settlement", () => {
     const response = client.responses[0]?.response as { result?: unknown };
     assert.equal(response.result, true);
     assert.deepEqual(events, ["present", "approve"]);
+  });
+
+  test("an add-chain commit survives only its own synchronous registry refresh", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "wallet_addEthereumChain",
+    ];
+    const savedChains: string[] = [];
+    const baseRuntime = safetyRuntime([]);
+    let transport: WalletConnectTransport;
+    const runtime: WalletConnectSafeGuardrailRuntime = {
+      ...baseRuntime,
+      resolveSafeMethod: async (context) => ({
+        state: "review-required" as const,
+        review: {
+          reviewId: "wc-safe-review:fedcba9876543210fedcba9876543210",
+          fingerprint: `0x${"6".repeat(64)}`,
+          expiresAt: context.expiresAt,
+          kind: "add-chain" as const,
+          request: {
+            method: "wallet_addEthereumChain" as const,
+            chainId: "eip155:8453" as const,
+            rpcChainId: "0x2105" as const,
+            chainName: "Base",
+            nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+            rpcUrls: ["https://mainnet.base.org/"],
+            blockExplorerUrls: ["https://base.blockscout.com/"],
+            iconUrls: [],
+          },
+          persistence: "user-approval-required" as const,
+          chainDisposition: "custom-policy-required" as const,
+        },
+      }),
+      approveSafeMethod: async () => {
+        const origin = transport.currentChainRegistryCommitOrigin();
+        assert.ok(origin);
+        savedChains.push("eip155:8453");
+        // This is the synchronous mutateAndNotify callback. Only its exact
+        // opaque identity may preserve the committing safe review.
+        transport.suspendAuthorityAdmission(origin);
+        return null;
+      },
+    };
+    transport = createTransport(client);
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      runtime,
+    );
+    client.emit("session_request", addChainEvent(730));
+    await waitFor(() => transport.pendingSafeMethodReviews().length === 1);
+
+    assert.equal(
+      await transport.approveSafeMethodReview(
+        "wc-safe-review:fedcba9876543210fedcba9876543210",
+        `0x${"6".repeat(64)}`,
+      ),
+      true,
+    );
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1", "eip155:8453"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      runtime,
+    );
+    assert.deepEqual(savedChains, ["eip155:8453"]);
+    assert.equal(client.responses.length, 1);
+    assert.equal(
+      (client.responses[0]?.response as { result?: unknown }).result,
+      null,
+    );
+    assert.equal(client.disconnects.length, 0);
+    assert.equal(transport.pendingSafeMethodReviews().length, 0);
+  });
+
+  test("rejects every pending safe review during lifecycle withdrawal", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "wallet_watchAsset",
+    ];
+    const events: string[] = [];
+    const transport = createTransport(client);
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      safetyRuntime(events),
+    );
+    client.emit("session_request", watchAssetEvent());
+    await waitFor(() => transport.pendingSafeMethodReviews().length === 1);
+
+    await transport.rejectAllSafeMethodReviews();
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(transport.pendingSafeMethodReviews().length, 0);
+    assert.deepEqual(events, ["present", "reject"]);
+    assert.equal(
+      (client.responses[0]?.response as { error?: { code?: unknown } }).error
+        ?.code,
+      4001,
+    );
+  });
+
+  test("lifecycle withdrawal settles every safe review before clearing its topic", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "wallet_watchAsset",
+    ];
+    const events: string[] = [];
+    const baseRuntime = safetyRuntime(events);
+    const runtime: WalletConnectSafeGuardrailRuntime = {
+      ...baseRuntime,
+      resolveSafeMethod: async (context) => ({
+        state: "review-required" as const,
+        review: {
+          reviewId: `wc-safe-review:${context.requestId.toString(16).padStart(32, "0")}`,
+          fingerprint: `0x${context.requestId.toString(16).padStart(64, "0")}`,
+          expiresAt: context.expiresAt,
+          kind: "watch-asset" as const,
+          request: {
+            method: "wallet_watchAsset" as const,
+            type: "ERC20" as const,
+            address: "0x0000000000000000000000000000000000000002",
+          },
+          persistence: "user-approval-required" as const,
+        },
+      }),
+    };
+    const transport = createTransport(client);
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      runtime,
+    );
+    client.emit("session_request", watchAssetEvent(721));
+    client.emit("session_request", watchAssetEvent(722));
+    await waitFor(() => transport.pendingSafeMethodReviews().length === 2);
+
+    await transport.withdrawLifecycleAuthority();
+    assert.equal(transport.pendingSafeMethodReviews().length, 0);
+    assert.equal(transport.sessionCount(), 0);
+    assert.equal(client.responses.length, 2);
+    assert.deepEqual(
+      client.responses.map(
+        ({ response }) =>
+          (response as { error?: { code?: unknown } }).error?.code,
+      ),
+      [4001, 4001],
+    );
+    assert.deepEqual(client.disconnects, [topic]);
+
+    client.emit("session_request", watchAssetEvent(723));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(client.responses.length, 2);
+    assert.equal(transport.pendingSafeMethodReviews().length, 0);
+  });
+
+  test("lifecycle withdrawal awaits an already-settling safe approval and returns 4001", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "wallet_watchAsset",
+    ];
+    const events: string[] = [];
+    const baseRuntime = safetyRuntime(events);
+    let releaseApproval: () => void = () => undefined;
+    let markApprovalStarted: () => void = () => undefined;
+    const approvalStarted = new Promise<void>((resolve) => {
+      markApprovalStarted = resolve;
+    });
+    const approvalBlocked = new Promise<void>((resolve) => {
+      releaseApproval = resolve;
+    });
+    const runtime: WalletConnectSafeGuardrailRuntime = {
+      ...baseRuntime,
+      approveSafeMethod: async () => {
+        markApprovalStarted();
+        await approvalBlocked;
+        return true;
+      },
+      cancelAll: async () => {
+        releaseApproval();
+        return { safeCancelled: 1 };
+      },
+    };
+    const transport = createTransport(client);
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      runtime,
+    );
+    client.emit("session_request", watchAssetEvent(724));
+    await waitFor(() => transport.pendingSafeMethodReviews().length === 1);
+    const approval = transport.approveSafeMethodReview(
+      "wc-safe-review:0123456789abcdef0123456789abcdef",
+      `0x${"1".repeat(64)}`,
+    );
+    await approvalStarted;
+
+    const withdrawal = transport.withdrawLifecycleAuthority();
+    await Promise.all([approval, withdrawal]);
+    assert.equal(client.responses.length, 1);
+    const response = client.responses[0]?.response as {
+      error?: { code?: unknown };
+      result?: unknown;
+    };
+    assert.equal(response.error?.code, 4001);
+    assert.equal(response.result, undefined);
+    assert.equal(transport.pendingSafeMethodReviews().length, 0);
+    assert.equal(transport.sessionCount(), 0);
+    assert.deepEqual(client.disconnects, [topic]);
   });
 
   test("a paired-scope deletion failure remains locally denied and never starts remote disconnect", async () => {

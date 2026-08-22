@@ -56,4 +56,8 @@ test("selected portfolio reads can withdraw when an aggregate scope owns the rou
     source,
     /cancel\(true\);[\s\S]*AppState\.currentState === "active"/u,
   );
+  assert.match(
+    source,
+    /if \(!cachedPublished\)[\s\S]*?\} else \{[\s\S]*?current\.phase === "ready" && current\.refreshing[\s\S]*?refreshing: false/u,
+  );
 });

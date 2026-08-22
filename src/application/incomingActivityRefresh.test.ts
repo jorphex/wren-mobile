@@ -22,7 +22,7 @@ describe("incoming Activity refresh lifecycle", () => {
     assert.match(source, /setIncomingRefreshing\(true\);/u);
     assert.match(
       source,
-      /if \(!\(await refreshIncoming\(\)\)\) return;\s+if \(\s+generation !== refreshGeneration\.current \|\|\s+!focusedRef\.current \|\|\s+!mountedRef\.current\s+\)\s+return;\s+await Promise\.all\(\[refreshTimeline\(\), loadArchives\(\)\]\);/u,
+      /if \(!\(await refreshIncoming\(\)\)\) return;\s+if \(generation !== refreshGeneration\.current \|\| !isInteractive\(\)\)\s+return;\s+await Promise\.all\(\[refreshTimeline\(\), loadArchives\(\)\]\);/u,
     );
     assert.match(
       source,

@@ -2,6 +2,7 @@ const METHOD_LABELS: Readonly<Record<string, string>> = Object.freeze({
   eth_accounts: "View address",
   eth_requestAccounts: "View address",
   personal_sign: "Sign message",
+  eth_signTypedData_v3: "Sign typed data (legacy)",
   eth_signTypedData_v4: "Sign typed data",
   eth_sendTransaction: "Send transaction",
   wallet_sendCalls: "Send calls",
@@ -9,7 +10,11 @@ const METHOD_LABELS: Readonly<Record<string, string>> = Object.freeze({
   wallet_showCallsStatus: "Show call status",
   wallet_getCapabilities: "View wallet capabilities",
   wallet_switchEthereumChain: "Switch network",
-  wallet_addEthereumChain: "Add network (not supported)",
+  wallet_addEthereumChain: "Add network",
+  wallet_watchAsset: "Add token",
+  wallet_getAssets: "View wallet assets",
+  wallet_getPermissions: "View session permissions",
+  wallet_requestPermissions: "Request session permissions",
 });
 
 export function presentWalletConnectMethod(method: string): string {

@@ -193,6 +193,58 @@ describe("SQLite Activity archives", () => {
     raw.close();
   });
 
+  test("counts settled WalletConnect and incoming-transfer presentation rows while keeping discovery cursors", async () => {
+    const { raw, database } = await setup();
+    const accountId = `local:${"3".repeat(32)}:${signer.address.toLowerCase()}`;
+    raw.exec(`INSERT INTO accounts (id, type, address, vault_id, derivation_path, created_at)
+      VALUES ('${accountId}', 'watch', '${signer.address}', NULL, NULL, 1);
+    INSERT INTO wallet_connect_request_events (
+      event_id, account_id, account_address, chain_id, method_class, outcome, occurred_at
+    ) VALUES (
+      'wcevt:${"a".repeat(32)}', '${accountId}', '${signer.address}', 'eip155:1',
+      'personal-sign', 'approved', 1
+    );
+    INSERT INTO incoming_erc20_activity_cursors (
+      account_id, account_address, chain_id, config_fingerprint, next_block_number, updated_at
+    ) VALUES (
+      '${accountId}', '${signer.address}', 'eip155:1', '0x${"b".repeat(64)}', '0x1', 1
+    );
+    INSERT INTO incoming_erc20_activity (
+      activity_id, account_id, account_address, chain_id, config_fingerprint,
+      contract_address_key, contract_address, amount_base_units, transaction_hash,
+      log_index, block_number, block_hash, observed_at
+    ) VALUES (
+      'inc20:${"c".repeat(64)}:0', '${accountId}', '${signer.address}', 'eip155:1',
+      '0x${"b".repeat(64)}', '0x${"d".repeat(40)}', '0x${"D".repeat(40)}', '1',
+      '0x${"e".repeat(64)}', '0x0', '0x1', '0x${"f".repeat(64)}', 1
+    );`);
+
+    assert.deepEqual(await clearCompletedActivityHistory(database, []), {
+      cleared: 2,
+      skipped: 0,
+    });
+    assert.equal(
+      raw
+        .prepare("SELECT count(*) AS count FROM wallet_connect_request_events")
+        .get()?.count,
+      0,
+    );
+    assert.equal(
+      raw.prepare("SELECT count(*) AS count FROM incoming_erc20_activity").get()
+        ?.count,
+      0,
+    );
+    assert.equal(
+      raw
+        .prepare(
+          "SELECT count(*) AS count FROM incoming_erc20_activity_cursors",
+        )
+        .get()?.count,
+      1,
+    );
+    raw.close();
+  });
+
   test("skips WalletConnect-owned history without rolling back unrelated explicit clears", async () => {
     const { raw, database } = await setup();
     const protectedId = `txop:${"d".repeat(32)}` as const;

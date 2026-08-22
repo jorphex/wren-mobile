@@ -1,0 +1,495 @@
+import { useFocusEffect, useRouter } from "expo-router";
+import type { SQLiteDatabase } from "expo-sqlite";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState, StyleSheet, Text, View } from "react-native";
+
+import {
+  inspectReadOnlyInputWithConfiguredRpc,
+  type ReadOnlyInspectionResult,
+} from "../../application/readOnlyInspector";
+import { createReadOnlyInspectorConfiguredRpcPort } from "../../application/readOnlyInspectorConfiguredRpc";
+import { subscribeToChainRegistry } from "../../application/chainRegistry";
+import { WrenButton } from "../WrenButton";
+import { WrenInput } from "../WrenInput";
+import { WrenActionShelf } from "../WrenActionShelf";
+import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
+import { WrenNotice } from "../WrenNotice";
+import { WrenScreen } from "../WrenScreen";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
+
+type InspectorMode = "transaction" | "calldata" | "typed-data" | "json-rpc";
+
+const MODE_COPY: Readonly<Record<InspectorMode, string>> = Object.freeze({
+  transaction: "Paste an unsigned transaction JSON object.",
+  calldata: "Paste calldata and add any context you have.",
+  "typed-data": "Paste an EIP-712 typed-data JSON object.",
+  "json-rpc": "Paste one supported JSON-RPC request object.",
+});
+
+function inputFor(
+  mode: InspectorMode,
+  input: string,
+  chainId: string,
+  from: string,
+  to: string,
+  value: string,
+  typedDataVersion: "V3" | "V4",
+): unknown {
+  if (mode === "calldata") {
+    return Object.freeze({
+      kind: "calldata",
+      data: input,
+      ...(chainId.trim() ? { chainId: chainId.trim() } : {}),
+      ...(from.trim() ? { from: from.trim() } : {}),
+      ...(to.trim() ? { to: to.trim() } : {}),
+      ...(value.trim() ? { value: value.trim() } : {}),
+    });
+  }
+  return Object.freeze({
+    kind: mode,
+    input,
+    ...(mode === "typed-data" ? { version: typedDataVersion } : {}),
+    ...(mode !== "transaction" && chainId.trim()
+      ? { chainId: chainId.trim() }
+      : {}),
+  });
+}
+
+export function ReadOnlyInspectorScreen({
+  database,
+}: Readonly<{ database: SQLiteDatabase }>) {
+  const router = useRouter();
+  const configuredRpc = useMemo(
+    () => createReadOnlyInspectorConfiguredRpcPort(database),
+    [database],
+  );
+  const [mode, setMode] = useState<InspectorMode>("transaction");
+  const [input, setInput] = useState("");
+  const [chainId, setChainId] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [value, setValue] = useState("");
+  const [typedDataVersion, setTypedDataVersion] = useState<"V3" | "V4">("V4");
+  const [result, setResult] = useState<ReadOnlyInspectionResult>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  const activeController = useRef<AbortController | undefined>(undefined);
+  const focused = useRef(false);
+  const foreground = useRef(AppState.currentState === "active");
+
+  const cancel = useCallback(() => {
+    generation.current += 1;
+    activeController.current?.abort();
+    activeController.current = undefined;
+    setBusy(false);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      return () => {
+        focused.current = false;
+        cancel();
+      };
+    }, [cancel]),
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) => {
+      foreground.current = next === "active";
+      if (!foreground.current) cancel();
+    });
+    return () => subscription.remove();
+  }, [cancel]);
+
+  useEffect(
+    () =>
+      subscribeToChainRegistry(() => {
+        cancel();
+      }),
+    [cancel],
+  );
+
+  const inspect = useCallback(async () => {
+    cancel();
+    if (!focused.current || !foreground.current) return;
+    const current = ++generation.current;
+    const controller = new AbortController();
+    activeController.current = controller;
+    setBusy(true);
+    setError(undefined);
+    setResult(undefined);
+    try {
+      const next = await inspectReadOnlyInputWithConfiguredRpc(
+        inputFor(mode, input, chainId, from, to, value, typedDataVersion),
+        configuredRpc,
+        { signal: controller.signal },
+      );
+      if (
+        current !== generation.current ||
+        controller.signal.aborted ||
+        !focused.current ||
+        !foreground.current
+      ) {
+        return;
+      }
+      setResult(next);
+    } catch {
+      if (
+        current === generation.current &&
+        !controller.signal.aborted &&
+        focused.current &&
+        foreground.current
+      ) {
+        setError("That input is not a supported, bounded inspection subject.");
+      }
+    } finally {
+      if (current === generation.current) {
+        activeController.current = undefined;
+        setBusy(false);
+      }
+    }
+  }, [
+    cancel,
+    chainId,
+    configuredRpc,
+    from,
+    input,
+    mode,
+    to,
+    typedDataVersion,
+    value,
+  ]);
+
+  const clear = useCallback(() => {
+    cancel();
+    setInput("");
+    setChainId("");
+    setFrom("");
+    setTo("");
+    setValue("");
+    setError(undefined);
+    setResult(undefined);
+  }, [cancel]);
+
+  return (
+    <WrenScreen
+      backLabel="Control"
+      onBack={() =>
+        router.canGoBack() ? router.back() : router.replace("/control")
+      }
+      subtitle="Parse locally. Your configured RPC may add context."
+      title="Inspector"
+    >
+      <View style={styles.modeRow}>
+        {(Object.keys(MODE_COPY) as InspectorMode[]).map((candidate) => (
+          <WrenButton
+            key={candidate}
+            label={modeLabel(candidate)}
+            onPress={() => {
+              cancel();
+              setMode(candidate);
+              setResult(undefined);
+              setError(undefined);
+            }}
+            selected={mode === candidate}
+            style={styles.modeButton}
+            variant="secondary"
+          />
+        ))}
+      </View>
+      <Text style={styles.note}>{MODE_COPY[mode]}</Text>
+      <WrenInput
+        autoCapitalize="none"
+        autoCorrect={false}
+        label={mode === "calldata" ? "Calldata" : "Pasted JSON"}
+        maxLength={65_536}
+        multiline
+        onChangeText={setInput}
+        placeholder={mode === "calldata" ? "0x…" : "{ … }"}
+        style={styles.input}
+        value={input}
+        valueRole="technical"
+      />
+      {mode === "calldata" ? (
+        <View style={styles.context}>
+          <WrenInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            label="Chain ID (optional)"
+            onChangeText={setChainId}
+            placeholder="eip155:1"
+            value={chainId}
+            valueRole="technical"
+          />
+          <WrenInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            label="From address (optional)"
+            onChangeText={setFrom}
+            placeholder="0x…"
+            value={from}
+            valueRole="technical"
+          />
+          <WrenInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            label="To address (optional)"
+            onChangeText={setTo}
+            placeholder="0x…"
+            value={to}
+            valueRole="technical"
+          />
+          <WrenInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            label="Value (optional)"
+            onChangeText={setValue}
+            placeholder="0x0"
+            value={value}
+            valueRole="technical"
+          />
+        </View>
+      ) : null}
+      {mode === "typed-data" || mode === "json-rpc" ? (
+        <WrenInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          label="Chain ID (optional)"
+          onChangeText={setChainId}
+          placeholder="eip155:1"
+          value={chainId}
+          valueRole="technical"
+        />
+      ) : null}
+      {mode === "typed-data" ? (
+        <View style={styles.versionRow}>
+          <Text style={styles.label}>Typed-data version</Text>
+          <View style={styles.versionButtons}>
+            {(["V4", "V3"] as const).map((candidate) => (
+              <WrenButton
+                key={candidate}
+                label={candidate}
+                onPress={() => setTypedDataVersion(candidate)}
+                selected={typedDataVersion === candidate}
+                style={styles.versionButton}
+                variant="secondary"
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
+      <WrenActionShelf>
+        <WrenButton
+          busy={busy}
+          busyLabel="Inspecting…"
+          disabled={!input.trim()}
+          label="Inspect"
+          onPress={() => void inspect()}
+        />
+        {(result || error) && !busy ? (
+          <WrenButton label="Clear" onPress={clear} variant="secondary" />
+        ) : null}
+      </WrenActionShelf>
+      {error ? (
+        <WrenNotice
+          message={error}
+          title="Can’t inspect this input"
+          tone="warning"
+        />
+      ) : null}
+      {result ? <InspectionResult result={result} /> : null}
+    </WrenScreen>
+  );
+}
+
+function InspectionResult({
+  result,
+}: Readonly<{ result: ReadOnlyInspectionResult }>) {
+  const { inspection, configuredRpc } = result;
+  return (
+    <View accessibilityLiveRegion="polite" style={styles.result}>
+      <WrenLedgerSection title="Local inspection">
+        <Fact label="Kind" value={inspection.kind} />
+        <Fact label="Source" value={inspection.source} />
+        {inspection.sourceMethod ? (
+          <Fact label="Request method" value={inspection.sourceMethod} />
+        ) : null}
+        {inspection.missingContext.length ? (
+          <Fact
+            label="Missing context"
+            value={inspection.missingContext.join(", ")}
+          />
+        ) : null}
+        {inspection.kind !== "typed-data" && inspection.requestedBlock ? (
+          <Fact label="Requested block" value={inspection.requestedBlock} />
+        ) : null}
+        {inspection.kind === "typed-data" ? (
+          <TypedDataFacts inspection={inspection} />
+        ) : (
+          <TransactionFacts inspection={inspection} />
+        )}
+      </WrenLedgerSection>
+      <WrenLedgerSection title="Configured RPC evidence">
+        {configuredRpc.status === "succeeded" ? (
+          <Fact
+            label="Estimated gas"
+            value={configuredRpc.gasUsed ?? "Available"}
+            technical
+          />
+        ) : (
+          <WrenNotice
+            message={
+              configuredRpc.reason ?? "Configured RPC evidence is unavailable."
+            }
+            title={
+              configuredRpc.status === "not-requested"
+                ? "No RPC request"
+                : "RPC evidence unavailable"
+            }
+            tone="info"
+          />
+        )}
+      </WrenLedgerSection>
+      <WrenNotice
+        message="Remote evidence is optional, read-only, and separate from the local parse."
+        title="Local-first result"
+        tone="info"
+      />
+    </View>
+  );
+}
+
+function TransactionFacts({
+  inspection,
+}: Readonly<{
+  inspection: Extract<
+    ReadOnlyInspectionResult["inspection"],
+    { kind: "transaction" | "calldata" }
+  >;
+}>) {
+  const { transaction } = inspection;
+  return (
+    <>
+      <Fact label="Chain" value={transaction.chainId ?? "Not supplied"} />
+      <Fact label="From" value={transaction.from ?? "Not supplied"} technical />
+      <Fact
+        label="To"
+        value={transaction.to ?? "Contract creation"}
+        technical
+      />
+      <Fact label="Value" value={transaction.value} technical />
+      <Fact label="Transaction type" value={transaction.type} technical />
+      <Fact label="Calldata" value={transaction.data || "0x"} technical />
+      <Fact
+        label="Decode"
+        value={
+          inspection.decode.method ??
+          inspection.decode.reason ??
+          "No bundled decode"
+        }
+      />
+      {inspection.decode.signature ? (
+        <Fact label="Signature" value={inspection.decode.signature} technical />
+      ) : null}
+      {inspection.decode.arguments?.map((argument) => (
+        <Fact
+          key={`${argument.name}/${argument.type}`}
+          label={`${argument.name || "Argument"} (${argument.type})`}
+          value={argument.value}
+          technical
+        />
+      ))}
+    </>
+  );
+}
+
+function TypedDataFacts({
+  inspection,
+}: Readonly<{
+  inspection: Extract<
+    ReadOnlyInspectionResult["inspection"],
+    { kind: "typed-data" }
+  >;
+}>) {
+  const { typedData } = inspection;
+  return (
+    <>
+      <Fact label="Version" value={typedData.version} />
+      <Fact label="Primary type" value={typedData.primaryType} />
+      <Fact
+        label="Signer"
+        value={typedData.signer ?? "Not supplied"}
+        technical
+      />
+      <Fact
+        label="Domain chain"
+        value={typedData.domain.chainId ?? "Not supplied"}
+      />
+      {typedData.risks.length ? (
+        <Fact label="Domain risks" value={typedData.risks.join(", ")} />
+      ) : null}
+      <WrenFactRow
+        divided={false}
+        label="Canonical JSON"
+        value={
+          <Text selectable style={styles.canonical}>
+            {typedData.canonicalJson}
+          </Text>
+        }
+      />
+    </>
+  );
+}
+
+function Fact({
+  label,
+  technical = false,
+  value,
+}: Readonly<{ label: string; value: string; technical?: boolean }>) {
+  return (
+    <WrenFactRow
+      label={label}
+      value={value}
+      valueRole={technical ? "technical" : "text"}
+    />
+  );
+}
+
+function modeLabel(mode: InspectorMode): string {
+  switch (mode) {
+    case "transaction":
+      return "Transaction";
+    case "calldata":
+      return "Calldata";
+    case "typed-data":
+      return "Typed data";
+    case "json-rpc":
+      return "JSON-RPC";
+  }
+}
+
+const styles = StyleSheet.create({
+  modeRow: { flexDirection: "row", flexWrap: "wrap", gap: wrenSpace[2] },
+  modeButton: { flexGrow: 1 },
+  note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
+  input: { minHeight: 132, textAlignVertical: "top" },
+  context: { gap: wrenSpace[3] },
+  versionRow: { gap: wrenSpace[2] },
+  label: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
+  versionButtons: { flexDirection: "row", gap: wrenSpace[2] },
+  versionButton: { flex: 1 },
+  result: {
+    borderTopColor: wrenColors.border,
+    borderTopWidth: 1,
+    gap: wrenSpace[3],
+    paddingTop: wrenSpace[5],
+  },
+  canonical: {
+    ...wrenTextStyles.mono,
+    backgroundColor: wrenColors.inset,
+    color: wrenColors.textTertiary,
+    padding: wrenSpace[3],
+  },
+});

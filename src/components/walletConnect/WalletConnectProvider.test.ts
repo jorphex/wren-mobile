@@ -26,7 +26,10 @@ test("the coordinator reads and invalidates complete public authority", () => {
   assert.match(provider, /readAccountRegistryInTransaction\(transaction\)/u);
   assert.match(provider, /readEvmChainRegistryInTransaction\(transaction\)/u);
   assert.match(provider, /subscribeToAccountRegistry\(\(\) => load\(true\)\)/u);
-  assert.match(provider, /subscribeToChainRegistry\(\(\) => load\(true\)\)/u);
+  assert.match(
+    provider,
+    /subscribeToChainRegistry\(\(origin\) =>\s*load\(true, origin\)/u,
+  );
   assert.match(
     provider,
     /qualificationBuild = WrenVaultModule\.qualificationBuild === true/u,
@@ -37,6 +40,14 @@ test("the coordinator reads and invalidates complete public authority", () => {
   );
   assert.match(provider, /canManageWalletChains,/u);
   assert.match(provider, /supportedSessionMethods\(/u);
+  assert.match(
+    provider,
+    /canManageWalletChains,\s*canSignEip712V3,\s*\)\s*:\s*Object\.freeze/u,
+  );
+  assert.match(
+    provider,
+    /canSignContractCall,\s*canSignEip712V3,\s*canSignEip712V4,/u,
+  );
   assert.match(
     provider,
     /authority\.phase === "ready" && \(!qualificationBuild \|\| qualifiedVault\)/u,
@@ -50,6 +61,23 @@ test("the coordinator reads and invalidates complete public authority", () => {
     provider,
     /vault\.phase === "starting"[^}]*setVaultStatus/u,
   );
-  assert.match(home, /supportedMethods: walletConnectSupportedMethods/u);
-  assert.match(home, /supportedChains: walletConnectSupportedChains/u);
+  assert.match(provider, /authorityRevision\.current \+= 1/u);
+  assert.match(provider, /authority: proposalAuthority/u);
+  assert.match(home, /proposalAuthority=\{walletConnectAuthority\}/u);
+  assert.match(home, /walletConnect\.approveProposal\(proposalId, expected\)/u);
+});
+
+test("registry refresh pauses admission without presenting transient account deletion", () => {
+  assert.match(
+    provider,
+    /if \(withdrawReadyState\) authoritySuspender\.current\(origin\);/u,
+  );
+  assert.doesNotMatch(
+    provider,
+    /if \(withdrawReadyState\) setAuthority\(\{ phase: "loading" \}\)/u,
+  );
+  assert.match(
+    provider,
+    /authoritySuspender\.current = walletConnect\.suspendAuthorityAdmission/u,
+  );
 });

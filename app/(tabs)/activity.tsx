@@ -1,7 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert } from "react-native";
+import { AppState } from "react-native";
 
 import {
   archiveActivityOperation,
@@ -21,6 +21,8 @@ import {
 } from "../../src/application/activityRecoveryPolicy";
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
+import { WrenNotice } from "../../src/components/WrenNotice";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
@@ -40,7 +42,6 @@ type RecoveryState = Readonly<{
 export default function ActivityRoute() {
   const database = useSQLiteContext();
   const navigateOnce = useSingleNavigation();
-  const retryAlert = useSingleAction();
   const archiveAction = useSingleAction();
   const clearAction = useSingleAction();
   const timeline = useActivityTimeline(database);
@@ -50,6 +51,8 @@ export default function ActivityRoute() {
   );
   const refreshTimeline = timeline.refresh;
   const mountedRef = useRef(true);
+  const focusedRef = useRef(false);
+  const appActiveRef = useRef(AppState.currentState === "active");
   const controllerRef = useRef<AbortController | undefined>(undefined);
   const incoming = useMemo(
     () =>
@@ -60,7 +63,6 @@ export default function ActivityRoute() {
   );
   const refreshIncoming = incoming.refresh;
   const refreshGeneration = useRef(0);
-  const focusedRef = useRef(false);
   const [incomingRefreshing, setIncomingRefreshing] = useState(false);
   const [checkedUncertain, setCheckedUncertain] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -72,57 +74,73 @@ export default function ActivityRoute() {
   const [archivedOperationIds, setArchivedOperationIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
+  const [retryCandidate, setRetryCandidate] = useState<string>();
+  const [clearCandidates, setClearCandidates] =
+    useState<readonly ActivityTimelineEntry[]>();
+  const [clearing, setClearing] = useState(false);
+  const retryLauncherRef = useRef<unknown>(null);
+  const clearLauncherRef = useRef<unknown>(null);
+
+  const isInteractive = useCallback(
+    () => mountedRef.current && focusedRef.current && appActiveRef.current,
+    [],
+  );
+
+  const invalidateRouteWork = useCallback(() => {
+    refreshGeneration.current += 1;
+    controllerRef.current?.abort();
+    controllerRef.current = undefined;
+    incoming.cancel();
+    setIncomingRefreshing(false);
+    setRecovery(undefined);
+    setRetryCandidate(undefined);
+    setClearCandidates(undefined);
+    setClearing(false);
+  }, [incoming]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      refreshGeneration.current += 1;
       controllerRef.current?.abort();
-      controllerRef.current = undefined;
       incoming.cancel();
     };
   }, [incoming]);
 
   const loadArchives = useCallback(async () => {
+    if (!isInteractive()) return;
     try {
       const archived = await listArchivedActivityOperationIds(database);
-      if (mountedRef.current) setArchivedOperationIds(archived);
+      if (isInteractive()) setArchivedOperationIds(archived);
     } catch {
-      if (mountedRef.current) {
+      if (isInteractive()) {
         setNotice({
           message: "Local Activity visibility could not be read.",
           tone: "error",
         });
       }
     }
-  }, [database]);
-
-  useEffect(() => {
-    const task = setTimeout(() => void loadArchives(), 0);
-    return () => clearTimeout(task);
-  }, [loadArchives]);
+  }, [database, isInteractive]);
 
   const refreshActivity = useCallback(
     async (resetUncertain: boolean) => {
+      if (!isInteractive()) return;
       const generation = ++refreshGeneration.current;
       if (resetUncertain) setCheckedUncertain(new Set());
       setIncomingRefreshing(true);
       try {
         if (!(await refreshIncoming())) return;
-        if (
-          generation !== refreshGeneration.current ||
-          !focusedRef.current ||
-          !mountedRef.current
-        )
+        if (generation !== refreshGeneration.current || !isInteractive())
           return;
         await Promise.all([refreshTimeline(), loadArchives()]);
       } finally {
-        if (generation === refreshGeneration.current && mountedRef.current) {
+        if (generation === refreshGeneration.current && isInteractive()) {
           setIncomingRefreshing(false);
         }
       }
     },
-    [loadArchives, refreshIncoming, refreshTimeline],
+    [isInteractive, loadArchives, refreshIncoming, refreshTimeline],
   );
 
   useFocusEffect(
@@ -131,25 +149,42 @@ export default function ActivityRoute() {
       void refreshActivity(false);
       return () => {
         focusedRef.current = false;
-        refreshGeneration.current += 1;
-        if (mountedRef.current) setIncomingRefreshing(false);
-        incoming.cancel();
+        invalidateRouteWork();
       };
-    }, [incoming, refreshActivity]),
+    }, [invalidateRouteWork, refreshActivity]),
   );
+
+  useEffect(() => {
+    const reconcileAppState = (nextState: string) => {
+      appActiveRef.current = nextState === "active";
+      if (nextState !== "active") {
+        invalidateRouteWork();
+        return;
+      }
+      if (focusedRef.current && mountedRef.current) {
+        void refreshActivity(false);
+      }
+    };
+    const subscription = AppState.addEventListener("change", reconcileAppState);
+    appActiveRef.current = AppState.currentState === "active";
+    if (!appActiveRef.current) invalidateRouteWork();
+    return () => subscription.remove();
+  }, [invalidateRouteWork, refreshActivity]);
 
   const refresh = useCallback(() => refreshActivity(true), [refreshActivity]);
 
   const archive = useCallback(
     (entry: ActivityTimelineEntry) => {
+      if (!isInteractive()) return;
       archiveAction.run(async () => {
+        if (!isInteractive()) return;
         try {
           const changed = await archiveActivityOperation(database, {
             operationId: entry.operationId,
             expectedUpdatedAt: entry.updatedAt,
             archivedAtMs: Date.now(),
           });
-          if (!mountedRef.current) return;
+          if (!isInteractive()) return;
           if (!changed) {
             setNotice({
               message:
@@ -159,9 +194,10 @@ export default function ActivityRoute() {
             return;
           }
           await loadArchives();
+          if (!isInteractive()) return;
           setNotice({ message: "Archived on this device.", tone: "notice" });
         } catch {
-          if (mountedRef.current) {
+          if (isInteractive()) {
             setNotice({
               message: "That Activity record could not be archived.",
               tone: "error",
@@ -170,19 +206,22 @@ export default function ActivityRoute() {
         }
       });
     },
-    [archiveAction, database, loadArchives],
+    [archiveAction, database, isInteractive, loadArchives],
   );
 
   const restore = useCallback(
     (operationId: string) => {
+      if (!isInteractive()) return;
       archiveAction.run(async () => {
+        if (!isInteractive()) return;
         try {
           await restoreArchivedActivityOperation(database, operationId);
-          if (!mountedRef.current) return;
+          if (!isInteractive()) return;
           await loadArchives();
+          if (!isInteractive()) return;
           setNotice({ message: "Restored to Activity.", tone: "notice" });
         } catch {
-          if (mountedRef.current) {
+          if (isInteractive()) {
             setNotice({
               message: "That Activity record could not be restored.",
               tone: "error",
@@ -191,72 +230,76 @@ export default function ActivityRoute() {
         }
       });
     },
-    [archiveAction, database, loadArchives],
+    [archiveAction, database, isInteractive, loadArchives],
   );
 
   const clear = useCallback(
-    (entries: readonly ActivityTimelineEntry[]) => {
+    (entries: readonly ActivityTimelineEntry[], launcher: unknown) => {
+      if (!isInteractive()) return;
       const clearable = entries.filter(canClearActivityEntry);
       if (clearable.length === 0) return;
-      const candidates = clearable.filter(
-        (entry) =>
-          entry.kind !== "walletconnect-request" &&
-          entry.kind !== "incoming-erc20",
-      );
-      clearAction.run(() =>
-        Alert.alert(
-          "Clear completed Activity?",
-          "This permanently removes completed local Activity and saved recent recipients. Pending submissions and Earn workflow records stay available.",
-          [
-            { text: "Cancel", style: "cancel", onPress: clearAction.release },
-            {
-              text: "Clear history",
-              style: "destructive",
-              onPress: () => {
-                clearAction.release();
-                void (async () => {
-                  try {
-                    const result = await clearCompletedActivityHistory(
-                      database,
-                      candidates.map((entry) => ({
-                        operationId: entry.operationId,
-                        expectedUpdatedAt: entry.updatedAt,
-                      })),
-                    );
-                    if (!mountedRef.current) return;
-                    await Promise.all([refreshTimeline(), loadArchives()]);
-                    setNotice({
-                      message:
-                        candidates.length === 0
-                          ? "Cleared local Activity records from this device."
-                          : result.skipped === 0
-                            ? `Cleared ${result.cleared} local Activity ${result.cleared === 1 ? "record" : "records"}.`
-                            : `Cleared ${result.cleared}; kept ${result.skipped} protected or changed ${result.skipped === 1 ? "record" : "records"}.`,
-                      tone: "notice",
-                    });
-                  } catch {
-                    if (mountedRef.current) {
-                      setNotice({
-                        message:
-                          "Completed Activity could not be cleared. Nothing was changed.",
-                        tone: "error",
-                      });
-                    }
-                  }
-                })();
-              },
-            },
-          ],
-          { onDismiss: clearAction.release },
-        ),
-      );
+      clearLauncherRef.current = launcher;
+      setClearCandidates(clearable);
     },
-    [clearAction, database, loadArchives, refreshTimeline],
+    [isInteractive],
   );
+
+  const confirmClear = useCallback(() => {
+    if (!clearCandidates || clearing || !isInteractive()) return;
+    const candidates = clearCandidates;
+    clearAction.run(async () => {
+      if (!isInteractive()) return;
+      setClearing(true);
+      try {
+        const result = await clearCompletedActivityHistory(
+          database,
+          candidates
+            .filter(
+              (entry) =>
+                entry.kind !== "walletconnect-request" &&
+                entry.kind !== "incoming-erc20",
+            )
+            .map((entry) => ({
+              operationId: entry.operationId,
+              expectedUpdatedAt: entry.updatedAt,
+            })),
+        );
+        if (!isInteractive()) return;
+        await Promise.all([refreshTimeline(), loadArchives()]);
+        if (!isInteractive()) return;
+        setClearCandidates(undefined);
+        setNotice({
+          message:
+            result.skipped === 0
+              ? `Cleared ${result.cleared} eligible recent or settled supplemental local Activity ${result.cleared === 1 ? "record" : "records"}. Older transaction records not shown remain.`
+              : `Cleared ${result.cleared} eligible recent or settled supplemental local Activity ${result.cleared === 1 ? "record" : "records"}; kept ${result.skipped} protected or changed ${result.skipped === 1 ? "record" : "records"}. Older transaction records not shown remain.`,
+          tone: "notice",
+        });
+      } catch {
+        if (isInteractive()) {
+          setNotice({
+            message:
+              "Completed Activity could not be cleared. Nothing was changed.",
+            tone: "error",
+          });
+        }
+      } finally {
+        if (isInteractive()) setClearing(false);
+      }
+    });
+  }, [
+    clearAction,
+    clearCandidates,
+    clearing,
+    database,
+    isInteractive,
+    loadArchives,
+    refreshTimeline,
+  ]);
 
   const runRecovery = useCallback(
     async (action: RecoveryAction, operationId: string) => {
-      if (controllerRef.current) return;
+      if (!isInteractive() || controllerRef.current) return;
       const controller = new AbortController();
       controllerRef.current = controller;
       setRecovery({ action, operationId });
@@ -281,7 +324,7 @@ export default function ActivityRoute() {
                   operationId,
                   options,
                 );
-        if (controller.signal.aborted || !mountedRef.current) return;
+        if (controller.signal.aborted || !isInteractive()) return;
 
         if (result.outcome === "submitted") {
           setCheckedUncertain((current) =>
@@ -315,7 +358,7 @@ export default function ActivityRoute() {
         }
         await refreshTimeline();
       } catch {
-        if (!controller.signal.aborted && mountedRef.current) {
+        if (!controller.signal.aborted && isInteractive()) {
           setCheckedUncertain((current) =>
             updateCheckedUncertain(current, operationId, "failed"),
           );
@@ -331,15 +374,16 @@ export default function ActivityRoute() {
       } finally {
         if (controllerRef.current === controller) {
           controllerRef.current = undefined;
-          if (mountedRef.current) setRecovery(undefined);
+          if (isInteractive()) setRecovery(undefined);
         }
       }
     },
-    [database, refreshTimeline],
+    [database, isInteractive, refreshTimeline],
   );
 
   const confirmRetry = useCallback(
-    (operationId: string) => {
+    (operationId: string, launcher: unknown) => {
+      if (!isInteractive()) return;
       if (
         !canOfferIdenticalByteRetry(
           checkedUncertain,
@@ -349,59 +393,89 @@ export default function ActivityRoute() {
       ) {
         return;
       }
-      retryAlert.run(() =>
-        Alert.alert(
-          "Retry identical signed transaction?",
-          "Wren will resend the exact signed bytes recorded for this transaction. It will not sign again.",
-          [
-            { onPress: retryAlert.release, text: "Cancel", style: "cancel" },
-            {
-              text: "Retry identical bytes",
-              style: "destructive",
-              onPress: () => {
-                retryAlert.release();
-                if (
-                  canStartIdenticalByteRetry(
-                    checkedUncertain,
-                    operationId,
-                    controllerRef.current !== undefined,
-                    true,
-                  )
-                ) {
-                  void runRecovery("retry", operationId);
-                }
-              },
-            },
-          ],
-          { onDismiss: retryAlert.release },
-        ),
-      );
+      retryLauncherRef.current = launcher;
+      setRetryCandidate(operationId);
     },
-    [checkedUncertain, retryAlert, runRecovery],
+    [checkedUncertain, isInteractive],
   );
 
+  const confirmRetryIdenticalBytes = useCallback(() => {
+    if (!retryCandidate || !isInteractive()) return;
+    const operationId = retryCandidate;
+    if (
+      !canStartIdenticalByteRetry(
+        checkedUncertain,
+        operationId,
+        controllerRef.current !== undefined,
+        true,
+      )
+    ) {
+      setRetryCandidate(undefined);
+      return;
+    }
+    setRetryCandidate(undefined);
+    void runRecovery("retry", operationId);
+  }, [checkedUncertain, isInteractive, retryCandidate, runRecovery]);
+
   return (
-    <ActivityScreen
-      checkedUncertain={checkedUncertain}
-      archivedOperationIds={archivedOperationIds}
-      onArchive={archive}
-      onCheckStatus={(operationId) => void runRecovery("check", operationId)}
-      onClear={clear}
-      onOpen={(operationId) =>
-        void navigateOnce({
-          pathname: "/activity/[operationId]",
-          params: { operationId },
-        })
-      }
-      onRefresh={() => void refresh()}
-      onRetryIdenticalBytes={confirmRetry}
-      onRestore={restore}
-      onSubmitSigned={(operationId) => void runRecovery("submit", operationId)}
-      {...(notice ? { notice } : {})}
-      {...(recovery ? { recovery } : {})}
-      refreshing={timeline.refreshing || incomingRefreshing}
-      snapshot={timeline}
-      valuesHidden={privacy.accountValuesHidden}
-    />
+    <>
+      <ActivityScreen
+        checkedUncertain={checkedUncertain}
+        archivedOperationIds={archivedOperationIds}
+        onArchive={archive}
+        onCheckStatus={(operationId) => void runRecovery("check", operationId)}
+        onClear={clear}
+        onOpen={(operationId) =>
+          void navigateOnce({
+            pathname: "/activity/[operationId]",
+            params: { operationId },
+          })
+        }
+        onRefresh={() => void refresh()}
+        onRetryIdenticalBytes={confirmRetry}
+        onRestore={restore}
+        onSubmitSigned={(operationId) =>
+          void runRecovery("submit", operationId)
+        }
+        {...(notice ? { notice } : {})}
+        {...(recovery ? { recovery } : {})}
+        refreshing={timeline.refreshing || incomingRefreshing}
+        snapshot={timeline}
+        valuesHidden={privacy.accountValuesHidden}
+      />
+      <WrenReviewOverlay
+        confirmLabel="Retry identical bytes"
+        consequence="Wren will resend the exact signed bytes already stored for this transaction. It will not sign again. The network may still have accepted the first submission."
+        kind="destructive"
+        onCancel={() => setRetryCandidate(undefined)}
+        onConfirm={confirmRetryIdenticalBytes}
+        restoreFocusRef={retryLauncherRef}
+        title="Retry identical signed transaction?"
+        visible={retryCandidate !== undefined}
+      >
+        <WrenNotice
+          message="Only retry after the exact transaction hash was checked and no network evidence was found."
+          title="Duplicate submission risk"
+          tone="warning"
+        />
+      </WrenReviewOverlay>
+      <WrenReviewOverlay
+        confirmLabel="Clear local records"
+        consequence="This permanently removes eligible completed transaction records from Wren's recent Activity list, every settled WalletConnect request and confirmed incoming token-transfer presentation record stored on this device, and saved recent recipients. Older transaction records not shown stay on this device. It does not remove on-chain history."
+        kind="destructive"
+        onCancel={() => setClearCandidates(undefined)}
+        onConfirm={confirmClear}
+        pending={clearing}
+        pendingLabel="Clearing local history…"
+        restoreFocusRef={clearLauncherRef}
+        title="Clear eligible recent records?"
+        visible={clearCandidates !== undefined}
+      >
+        <WrenNotice
+          message="Pending submissions, Earn workflows, protected records, and incoming-token discovery cursors stay available."
+          title="Protected records stay available"
+        />
+      </WrenReviewOverlay>
+    </>
   );
 }

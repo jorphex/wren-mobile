@@ -12,6 +12,7 @@ import {
   wrenFonts,
   wrenRadii,
   wrenSpace,
+  wrenTargets,
   wrenTextStyles,
 } from "../../design/wren";
 import { compactAddress } from "../../design/addressPresentation";
@@ -108,7 +109,7 @@ const styles = StyleSheet.create({
     borderRadius: wrenRadii.control,
     borderWidth: 1,
     justifyContent: "center",
-    minHeight: 44,
+    minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[3],
   },
   address: { ...wrenTextStyles.mono, color: wrenColors.textPrimary },

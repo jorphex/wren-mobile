@@ -1,3 +1,4 @@
+import { useRef, type ComponentRef } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -45,7 +46,7 @@ const STATUS_COPY: Readonly<
     detail: "Submission recorded. No receipt found yet.",
   },
   confirmed: {
-    label: "Successful receipt",
+    label: "Confirmed",
     detail:
       "Configured network reports a successful receipt. This does not prove finality.",
   },
@@ -54,12 +55,12 @@ const STATUS_COPY: Readonly<
     detail: "The network reported a failed receipt.",
   },
   reorged: {
-    label: "Reorg observed",
+    label: "Reorg detected",
     detail:
       "Earlier network receipt changed or disappeared. Status is uncertain.",
   },
   interrupted: {
-    label: "Review cancelled",
+    label: "Canceled",
     detail: "No transaction was signed or sent.",
   },
   "monitoring-stopped": {
@@ -70,7 +71,7 @@ const STATUS_COPY: Readonly<
     label: "Approved",
     detail: "Request settled through WalletConnect.",
   },
-  rejected: { label: "Rejected", detail: "Request was not approved." },
+  rejected: { label: "Declined", detail: "Request was declined." },
   unavailable: {
     label: "Unavailable",
     detail: "Request could not be authorized.",
@@ -141,9 +142,9 @@ function identityLabel(entry: ActivityTimelineEntry): string {
               : "WalletConnect account";
   }
   if (entry.kind === "incoming-erc20") return "Token received";
-  if (entry.kind === "native-transfer") return "Native transfer";
-  if (entry.kind === "erc20-transfer") return "Token transfer";
-  if (entry.kind === "eip7702-revocation") return "Delegation removal";
+  if (entry.kind === "native-transfer") return "Send";
+  if (entry.kind === "erc20-transfer") return "Send";
+  if (entry.kind === "eip7702-revocation") return "Delegation revocation";
   if (entry.kind === "earn-workflow-step") return "Earn step";
   return "Contract call";
 }
@@ -164,6 +165,16 @@ function contextLabel(entry: ActivityTimelineEntry): string {
     return `${activityNetworkLabel(entry.chainId)} · account ${compactAddress(entry.accountAddress)}`;
   }
   return `${activityNetworkLabel(entry.chainId)} · to ${compactAddress(recipient(entry))}`;
+}
+
+function accessibilityContextLabel(entry: ActivityTimelineEntry): string {
+  if (entry.kind === "incoming-erc20") {
+    return `${activityNetworkLabel(entry.chainId)} · full token contract ${entry.contractAddress}`;
+  }
+  if (entry.kind === "walletconnect-request") {
+    return `${activityNetworkLabel(entry.chainId)} · full account ${entry.accountAddress}`;
+  }
+  return `${activityNetworkLabel(entry.chainId)} · full recipient ${recipient(entry)}`;
 }
 
 function timeLabel(milliseconds: number): string {
@@ -200,7 +211,10 @@ export function ActivityTimelineRow({
   readonly onArchive?: (entry: ActivityTimelineEntry) => void;
   readonly onOpen: (operationId: string) => void;
   readonly onCheckStatus?: (operationId: string) => void;
-  readonly onRetryIdenticalBytes?: (operationId: string) => void;
+  readonly onRetryIdenticalBytes?: (
+    operationId: string,
+    launcher: unknown,
+  ) => void;
   readonly onRestore?: (operationId: string) => void;
   readonly onSubmitSigned?: (operationId: string) => void;
   readonly checkedAfterReconciliation?: boolean;
@@ -208,6 +222,7 @@ export function ActivityTimelineRow({
   readonly recoveryDisabled?: boolean;
   readonly valuesHidden?: boolean;
 }) {
+  const retryLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const copy = STATUS_COPY[entry.status];
@@ -263,7 +278,7 @@ export function ActivityTimelineRow({
       entry.status === "failed" ||
       (entry.status === "monitoring-stopped" &&
         entry.networkSubmission === "recorded"));
-  const accessibilityLabel = `${identity}. ${copy.label}. ${valueLabel(entry, valuesHidden)}. ${contextLabel(entry)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`;
+  const accessibilityLabel = `${identity}. ${copy.label}. ${valueLabel(entry, valuesHidden)}. ${accessibilityContextLabel(entry)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`;
   const summary = (
     <>
       <View style={[styles.summary, largeText && styles.summaryLarge]}>
@@ -345,9 +360,8 @@ export function ActivityTimelineRow({
           </Text>
           {entry.transactionHash ? (
             <Text
-              accessibilityElementsHidden
-              accessible={false}
-              importantForAccessibility="no-hide-descendants"
+              accessible
+              accessibilityLabel={`Full transaction hash ${entry.transactionHash}`}
               selectable
               style={styles.hash}
             >
@@ -379,7 +393,13 @@ export function ActivityTimelineRow({
                   busyLabel="Retrying identical bytes…"
                   disabled={recoveryDisabled}
                   label="Retry with identical bytes"
-                  onPress={() => onRetryIdenticalBytes(entry.operationId)}
+                  onPress={() =>
+                    onRetryIdenticalBytes(
+                      entry.operationId,
+                      retryLauncherRef.current,
+                    )
+                  }
+                  ref={retryLauncherRef}
                   variant="danger"
                 />
               ) : null}
@@ -465,10 +485,8 @@ const styles = StyleSheet.create({
   },
   recoveryActions: { gap: wrenSpace[2] },
   hash: {
+    ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 11,
-    lineHeight: 16,
   },
   summary: {
     alignItems: "center",

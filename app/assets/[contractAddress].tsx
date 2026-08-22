@@ -7,8 +7,15 @@ import {
 import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
 import { getAddress } from "ethers";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, RefreshControl, StyleSheet, Text, View } from "react-native";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
+import { AppState, RefreshControl, StyleSheet, Text, View } from "react-native";
 
 import {
   deleteCustomErc20Definition,
@@ -37,9 +44,9 @@ import {
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
-import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { canonicalizeEip155ChainId } from "../../src/domain/chain";
 import type { Erc20AssetDefinition } from "../../src/domain/asset";
 import {
@@ -61,7 +68,6 @@ type DetailState =
       networkName: string;
       networkEnabled: boolean;
       accountId: string | undefined;
-      sendAvailable: boolean;
     }>
   | Readonly<{
       kind: "reviewed";
@@ -70,7 +76,6 @@ type DetailState =
       networkName: string;
       networkEnabled: boolean;
       accountId: string | undefined;
-      sendAvailable: boolean;
     }>;
 
 function one(value: string | string[] | undefined): string | undefined {
@@ -83,7 +88,6 @@ export default function AssetDetailScreen() {
   const router = useRouter();
   const removalAlert = useSingleAction();
   const hideAlert = useSingleAction();
-  const navigateOnce = useSingleNavigation();
   const params = useLocalSearchParams<{
     contractAddress?: string | string[];
     chainId?: string | string[];
@@ -94,11 +98,19 @@ export default function AssetDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [loadRetryable, setLoadRetryable] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [review, setReview] = useState<"hide" | "remove">();
+  const [hideSaving, setHideSaving] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(false);
   const generation = useRef(0);
   const copyGeneration = useRef(0);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
+  );
+  const visibilityLauncherRef = useRef<ComponentRef<typeof WrenButton>>(
+    null,
+  );
+  const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(
+    null,
   );
   const focused = useRef(false);
   const allowRemoval = useRef(false);
@@ -155,10 +167,6 @@ export default function AssetDetailScreen() {
           identity.chainId,
           identity.contractAddress,
         );
-        const sendAvailable =
-          registry.selected.id === identity.chainId &&
-          accountRegistry.selected?.type !== undefined &&
-          accountRegistry.selected.type !== "watch";
         if ((!record && !catalog) || !chain) {
           setDetail(undefined);
           setMessage("This token is no longer available.");
@@ -170,7 +178,6 @@ export default function AssetDetailScreen() {
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
             accountId: accountRegistry.selected?.id,
-            sendAvailable,
           });
         } else {
           setDetail({
@@ -180,7 +187,6 @@ export default function AssetDetailScreen() {
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
             accountId: accountRegistry.selected?.id,
-            sendAvailable,
           });
         }
       } catch {
@@ -205,8 +211,12 @@ export default function AssetDetailScreen() {
         copyGeneration.current += 1;
         if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
         setCopyFeedback(false);
+        setReview(undefined);
+        setHideSaving(false);
+        removalAlert.release();
+        hideAlert.release();
       };
-    }, [load]),
+    }, [hideAlert, load, removalAlert]),
   );
 
   useFocusEffect(
@@ -228,49 +238,40 @@ export default function AssetDetailScreen() {
   );
 
   const remove = useCallback(() => {
+    if (!detail || detail.kind !== "custom" || removing || review) return;
+    removalAlert.run(() => {
+      setReview("remove");
+    });
+  }, [detail, removalAlert, removing, review]);
+
+  const confirmRemove = useCallback(() => {
     if (!detail || detail.kind !== "custom" || removing) return;
     const definition = detail.definition;
-    removalAlert.run(() =>
-      Alert.alert(
-        `Remove ${definition.symbol}?`,
-        "This removes the local token record from Wren. It does not change on-chain assets.",
-        [
-          { onPress: removalAlert.release, text: "Cancel", style: "cancel" },
-          {
-            text: "Remove token",
-            style: "destructive",
-            onPress: () => {
-              removalAlert.release();
-              allowRemoval.current = false;
-              setRemoving(true);
-              setMessage(undefined);
-              void deleteCustomErc20Definition(database, {
-                chainId: definition.chainId,
-                contractAddress: definition.contractAddress,
-                evidenceFingerprint:
-                  detail.record.observation.evidenceFingerprint,
-                expectedUpdatedAtMs: detail.record.updatedAtMs,
-              })
-                .then(() => {
-                  if (focused.current) {
-                    allowRemoval.current = true;
-                    router.replace("/assets");
-                  }
-                })
-                .catch(() => {
-                  allowRemoval.current = false;
-                  setRemoving(false);
-                  setMessage(
-                    "Token changed or was already removed. Review the current record before trying again.",
-                  );
-                  void load(true);
-                });
-            },
-          },
-        ],
-        { onDismiss: removalAlert.release },
-      ),
-    );
+    allowRemoval.current = false;
+    setRemoving(true);
+    setMessage(undefined);
+    void deleteCustomErc20Definition(database, {
+      chainId: definition.chainId,
+      contractAddress: definition.contractAddress,
+      evidenceFingerprint: detail.record.observation.evidenceFingerprint,
+      expectedUpdatedAtMs: detail.record.updatedAtMs,
+    })
+      .then(() => {
+        if (focused.current) {
+          allowRemoval.current = true;
+          router.replace("/assets");
+        }
+      })
+      .catch(() => {
+        allowRemoval.current = false;
+        setRemoving(false);
+        setReview(undefined);
+        removalAlert.release();
+        setMessage(
+          "Token changed or was already removed. Review the current record before trying again.",
+        );
+        void load(true);
+      });
   }, [database, detail, load, removalAlert, removing, router]);
 
   const definition = detail?.definition;
@@ -322,38 +323,50 @@ export default function AssetDetailScreen() {
     },
     [],
   );
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active" || removing || hideSaving) return;
+      setReview(undefined);
+      removalAlert.release();
+      hideAlert.release();
+    });
+    return () => subscription.remove();
+  }, [hideAlert, hideSaving, removalAlert, removing]);
   const changeTokenVisibility = useCallback(() => {
-    if (!privacyScope || privacy.saving) return;
+    if (!privacyScope || privacy.saving || hideSaving || review) return;
     const hidden = privacy.hiddenAssetIds.has(privacyScope.assetId);
     if (hidden) {
-      void privacy.setAssetHidden(privacyScope, false);
+      hideAlert.run(() => privacy.setAssetHidden(privacyScope, false));
       return;
     }
-    hideAlert.run(() =>
-      Alert.alert(
-        `Hide ${definition?.symbol ?? "token"}?`,
-        "It stays hidden until you show it again. On-chain assets are not affected.",
-        [
-          { text: "Cancel", style: "cancel", onPress: hideAlert.release },
-          {
-            text: "Hide token",
-            onPress: () => {
-              hideAlert.release();
-              void privacy.setAssetHidden(privacyScope, true);
-            },
-          },
-        ],
-        { onDismiss: hideAlert.release },
-      ),
-    );
-  }, [definition?.symbol, hideAlert, privacy, privacyScope]);
+    hideAlert.run(() => {
+      setReview("hide");
+    });
+  }, [hideAlert, hideSaving, privacy, privacyScope, review]);
+  const confirmHide = useCallback(async () => {
+    if (!privacyScope || privacy.saving || hideSaving) return;
+    setHideSaving(true);
+    await privacy.setAssetHidden(privacyScope, true);
+    if (focused.current) {
+      setHideSaving(false);
+      setReview(undefined);
+      hideAlert.release();
+    }
+  }, [hideAlert, hideSaving, privacy, privacyScope]);
+  const cancelReview = useCallback(() => {
+    if (removing || hideSaving) return;
+    setReview(undefined);
+    removalAlert.release();
+    hideAlert.release();
+  }, [hideAlert, hideSaving, removalAlert, removing]);
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace("/assets");
   }, [router]);
 
   return (
-    <WrenScreen
+    <>
+      <WrenScreen
       backDisabled={removing}
       onBack={goBack}
       refreshControl={
@@ -434,7 +447,7 @@ export default function AssetDetailScreen() {
                   {portfolio.message}
                 </Text>
                 <WrenButton
-                  label="Try balance again"
+                  label="Try again"
                   onPress={portfolio.refresh}
                   variant="secondary"
                 />
@@ -525,21 +538,6 @@ export default function AssetDetailScreen() {
               {privacy.error}
             </Text>
           ) : null}
-          {detail.sendAvailable && selectedNetworkMatches ? (
-            <WrenButton
-              label={`Send ${definition.symbol}`}
-              onPress={() =>
-                navigateOnce({
-                  pathname: "/send",
-                  params: {
-                    asset: "erc20",
-                    chainId: definition.chainId,
-                    contractAddress: definition.contractAddress,
-                  },
-                })
-              }
-            />
-          ) : null}
           {privacyScope ? (
             <WrenButton
               busy={privacy.saving}
@@ -550,6 +548,7 @@ export default function AssetDetailScreen() {
                   : "Hide token"
               }
               onPress={changeTokenVisibility}
+              ref={visibilityLauncherRef}
               variant="secondary"
             />
           ) : null}
@@ -560,13 +559,33 @@ export default function AssetDetailScreen() {
                 busyLabel="Removing…"
                 label="Remove local token"
                 onPress={remove}
+                ref={removalLauncherRef}
                 variant="danger"
               />
             </View>
           ) : null}
         </View>
       )}
-    </WrenScreen>
+      </WrenScreen>
+      <WrenReviewOverlay
+        confirmLabel={review === "remove" ? "Remove token" : "Hide token"}
+        consequence={
+          review === "remove"
+            ? "This removes only Wren’s local token record. It does not move or change on-chain assets."
+            : "The token stays hidden until you show it again. On-chain assets are not affected."
+        }
+        kind={review === "remove" ? "destructive" : "review"}
+        onCancel={cancelReview}
+        onConfirm={review === "remove" ? confirmRemove : () => void confirmHide()}
+        pending={review === "remove" ? removing : hideSaving}
+        pendingLabel={review === "remove" ? "Removing…" : "Hiding…"}
+        restoreFocusRef={
+          review === "remove" ? removalLauncherRef : visibilityLauncherRef
+        }
+        title={`${review === "remove" ? "Remove" : "Hide"} ${definition?.symbol ?? "token"}?`}
+        visible={review !== undefined}
+      />
+    </>
   );
 }
 

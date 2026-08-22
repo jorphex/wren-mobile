@@ -16,6 +16,7 @@ import {
   type WrenMobileSettingsExport,
   type WrenMobileSettingsRestorePreview,
   type WrenMobileSettingsRestoreRequest,
+  type WrenMobileSettingsRestoreTarget,
 } from "../domain/settingsBackup";
 import { notifyChainRegistryChanged } from "./chainRegistry";
 
@@ -192,7 +193,7 @@ export async function previewWrenMobileSettingsExportRestore(
   port: WrenMobileSettingsRestorePort,
 ): Promise<WrenMobileSettingsRestorePreview> {
   let archive: WrenMobileSettingsExport;
-  let target: unknown;
+  let target: WrenMobileSettingsRestoreTarget;
   try {
     archive = parseWrenMobileSettingsExport(source);
   } catch {
@@ -209,16 +210,18 @@ export async function previewWrenMobileSettingsExportRestore(
 }
 
 /**
- * Re-reads a target to produce a current request, then delegates one atomic
- * apply. A stale target never becomes a claimed restore success.
+ * Re-reads the exact preview target before producing a request. A changed
+ * target is rejected without invoking the write seam; the adapter then keeps
+ * the same revision as its atomic compare-and-swap boundary.
  */
 export async function applyWrenMobileSettingsExportRestore(
   source: unknown,
   mode: MobileSettingsRestoreMode,
+  expectedTargetRevision: string,
   port: WrenMobileSettingsRestorePort,
 ): Promise<WrenMobileSettingsRestoreResult> {
   let archive: WrenMobileSettingsExport;
-  let target: unknown;
+  let target: WrenMobileSettingsRestoreTarget;
   try {
     archive = parseWrenMobileSettingsExport(source);
   } catch {
@@ -230,6 +233,12 @@ export async function applyWrenMobileSettingsExportRestore(
     );
   } catch {
     return fail("invalid-restore-target");
+  }
+  if (target.revision !== expectedTargetRevision) {
+    return Object.freeze({
+      status: "target-changed" as const,
+      targetRevision: target.revision,
+    });
   }
   const request = createWrenMobileSettingsRestoreRequest(archive, target, mode);
   let receipt: unknown;

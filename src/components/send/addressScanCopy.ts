@@ -14,7 +14,7 @@ export function addressQrRejectionCopy(
     case "function":
     case "payment-request":
     case "query":
-      return "Payment URIs with amounts, functions, or query parameters are not accepted here.";
+      return "Payment URIs with amounts, functions, or query parameters are not accepted.";
     case "malformed-chain":
       return "The network in this address URI is invalid.";
     case "unsupported":

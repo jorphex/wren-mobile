@@ -146,6 +146,7 @@ test("apply sends only a narrow request and treats a stale target as non-success
   const result = await applyWrenMobileSettingsExportRestore(
     exported.text,
     "replace",
+    revision,
     port,
   );
   assert.deepEqual(result, {
@@ -161,6 +162,49 @@ test("apply sends only a narrow request and treats a stale target as non-success
     JSON.stringify(request),
     /exportedAt|raw|rpc|contact|vault/iu,
   );
+});
+
+test("apply binds the reviewed revision and reaches no write seam when it changed", async () => {
+  const exported = await createWrenMobileSettingsExport(
+    {
+      async readWrenMobileSettingsExportSettings() {
+        return settings;
+      },
+    },
+    9,
+  );
+  let reads = 0;
+  let writes = 0;
+  const port: WrenMobileSettingsRestorePort = {
+    async readWrenMobileSettingsRestoreTarget() {
+      reads += 1;
+      return { ...target, revision: reads === 1 ? revision : nextRevision };
+    },
+    async applyWrenMobileSettingsRestoreAtomically() {
+      writes += 1;
+      return { status: "applied", targetRevision: revision };
+    },
+  };
+  const preview = await previewWrenMobileSettingsExportRestore(
+    exported.text,
+    "merge",
+    port,
+  );
+  assert.equal(preview.status, "ready");
+  if (preview.status !== "ready") throw new Error("expected ready preview");
+
+  const result = await applyWrenMobileSettingsExportRestore(
+    exported.text,
+    "merge",
+    preview.targetRevision,
+    port,
+  );
+
+  assert.deepEqual(result, {
+    status: "target-changed",
+    targetRevision: nextRevision,
+  });
+  assert.equal(writes, 0, "a changed target must be rejected before any write");
 });
 
 test("apply requires a conforming atomic receipt", async () => {
@@ -181,7 +225,12 @@ test("apply requires a conforming atomic receipt", async () => {
     },
   };
   await assert.rejects(
-    applyWrenMobileSettingsExportRestore(exported.text, "merge", port),
+    applyWrenMobileSettingsExportRestore(
+      exported.text,
+      "merge",
+      revision,
+      port,
+    ),
     /invalid-restore-receipt/u,
   );
 });
@@ -220,6 +269,7 @@ test("SQLite port refreshes chains only after its atomic restore commits", async
     const result = await applyWrenMobileSettingsExportRestore(
       source,
       "merge",
+      preview.targetRevision,
       port,
     );
     assert.equal(result.status, "applied");
@@ -227,9 +277,19 @@ test("SQLite port refreshes chains only after its atomic restore commits", async
       throw new Error("expected applied restore");
     assert.equal(result.request.targetRevision, preview.targetRevision);
     assert.equal(notifications, 1);
+    const currentPreview = await previewWrenMobileSettingsExportRestore(
+      source,
+      "merge",
+      port,
+    );
+    assert.equal(currentPreview.status, "ready");
+    if (currentPreview.status !== "ready") {
+      throw new Error("expected ready preview");
+    }
     const unchanged = await applyWrenMobileSettingsExportRestore(
       source,
       "merge",
+      currentPreview.targetRevision,
       port,
     );
     assert.equal(unchanged.status, "applied");

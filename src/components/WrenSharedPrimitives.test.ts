@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+async function source(name: string) {
+  return readFile(new URL(`./${name}`, import.meta.url), "utf8");
+}
+
+test("shared primitives keep routes flat, target-sized, and safe at large text", async () => {
+  const [screen, shelf, ledger, listRow, tokens] = await Promise.all([
+    source("WrenScreen.tsx"),
+    source("WrenActionShelf.tsx"),
+    source("WrenLedger.tsx"),
+    source("WrenListRow.tsx"),
+    readFile(new URL("../design/wren.ts", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(screen, /actionShelf\?: ReactNode/u);
+  assert.match(screen, /const fixedShelf = actionShelf \?\? footer/u);
+  assert.match(screen, /scroll \? \(/u);
+  assert.match(shelf, /useWrenLargeTextLayout\(\)/u);
+  assert.match(shelf, /flexDirection: "column"/u);
+  assert.match(ledger, /A flat, divided section/u);
+  assert.match(ledger, /accessibilityRole="header"/u);
+  assert.match(ledger, /valueRole\?: "text" \| "technical"/u);
+  assert.match(ledger, /selectable=\{valueRole === "technical"\}/u);
+  assert.match(listRow, /minHeight: 64/u);
+  assert.match(listRow, /rowLargeText/u);
+  assert.match(tokens, /export function useWrenLargeTextLayout\(\): boolean/u);
+  assert.match(tokens, /return fontScale >= wrenTextScale\.large/u);
+  assert.match(tokens, /emphasized: 8,/u);
+});
+
+test("status, sheets, and non-native review overlays make state and focus explicit", async () => {
+  const [notice, state, sheet, focus, review, button] = await Promise.all([
+    source("WrenNotice.tsx"),
+    source("WrenStateView.tsx"),
+    source("WrenSheet.tsx"),
+    source("WrenFocus.ts"),
+    source("WrenReviewOverlay.tsx"),
+    source("WrenButton.tsx"),
+  ]);
+
+  assert.match(notice, /"pending" \| "uncertain"/u);
+  assert.match(notice, /icon: "pending"/u);
+  assert.match(notice, /accessibilityLiveRegion=\{tone === "pending"/u);
+  assert.match(state, /\| "pending"[\s\S]*\| "uncertain"[\s\S]*\| "success"/u);
+  assert.match(state, /kind === "success"/u);
+  assert.match(state, /type WrenStateAction/u);
+  assert.match(state, /actionLabel: string; onAction: \(\) => void/u);
+  assert.match(sheet, /restoreFocusRef\?: RefObject<unknown>/u);
+  assert.match(sheet, /focusAccessibility\(restoreFocusRef\.current\)/u);
+  assert.match(sheet, /const previousAnnouncement = useRef\(announcement\)/u);
+  assert.match(
+    sheet,
+    /const announcementChanged = previousAnnouncement\.current !== announcement/u,
+  );
+  assert.match(sheet, /!titleChanged && !announcementChanged/u);
+  assert.match(sheet, /accessibilityViewIsModal/u);
+  assert.match(
+    sheet,
+    /accessible=\{false\}[\s\S]*importantForAccessibility="no"/u,
+  );
+  assert.match(focus, /AppState\.currentState !== "active"/u);
+  assert.match(focus, /cancelAnimationFrame/u);
+  assert.match(
+    review,
+    /Do not use for secret, signature, or native WalletCall authority/u,
+  );
+  assert.match(review, /presentationStyle="fullScreen"/u);
+  assert.match(review, /accessibilityViewIsModal/u);
+  assert.doesNotMatch(review, /announceForAccessibility/u);
+  assert.match(review, /<WrenScreen/u);
+  assert.doesNotMatch(review, /WrenSheet/u);
+  assert.match(review, /confirmDisabled\?: boolean/u);
+  assert.match(review, /disabled=\{confirmDisabled\}/u);
+  assert.match(review, /kind === "destructive" \? "danger" : "primary"/u);
+  assert.match(review, /AppState\.addEventListener\("change"/u);
+  assert.match(
+    review,
+    /if \(nextState !== "active"\) cancelForInactiveApp\(\)/u,
+  );
+  assert.match(review, /if \(inactiveCancelled\.current\) return/u);
+  assert.match(review, /launcherTarget\.current = restoreFocusRef\?\.current/u);
+  assert.match(review, /focusAccessibility\(target\)/u);
+  assert.match(review, /if \(AppState\.currentState === "active"\)/u);
+  assert.match(review, /if \(nextState !== "active"\) return/u);
+  assert.match(button, /forwardRef<\s*ComponentRef<typeof Pressable>/u);
+  assert.match(button, /ref=\{ref\}/u);
+  assert.match(button, /selected \? \(/u);
+  assert.match(button, />\s*Selected\s*</u);
+  assert.match(button, /busyLabel = "Please wait"/u);
+});
+
+test("technical inputs disable text correction without weakening caller input options", async () => {
+  const input = await source("WrenInput.tsx");
+  assert.match(
+    input,
+    /valueRole === "technical" \? "none" : props\.autoCapitalize/u,
+  );
+  assert.match(
+    input,
+    /valueRole === "technical" \? false : props\.autoCorrect/u,
+  );
+  assert.match(
+    input,
+    /valueRole === "technical" \? false : props\.spellCheck/u,
+  );
+  assert.match(input, /const requestedStyle = StyleSheet\.flatten\(style\)/u);
+  assert.match(input, /minHeight: inputMinimumHeight/u);
+});

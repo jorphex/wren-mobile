@@ -6,6 +6,12 @@ import { fileURLToPath } from "node:url";
 const sendRoute = fileURLToPath(
   new URL("../../../app/send/index.tsx", import.meta.url),
 );
+const sendComposer = fileURLToPath(
+  new URL("./SendComposer.tsx", import.meta.url),
+);
+const recentSuggestions = fileURLToPath(
+  new URL("../recipients/RecentRecipientSuggestions.tsx", import.meta.url),
+);
 
 test("recipient scanner rejects callbacks from a closing or inactive generation", async () => {
   const source = await readFile(sendRoute, "utf8");
@@ -35,7 +41,7 @@ test("token-unavailable routes start no native balance read", async () => {
 });
 
 test("recipient scanner restores accessibility focus to its launcher", async () => {
-  const source = await readFile(sendRoute, "utf8");
+  const source = await readFile(sendComposer, "utf8");
   assert.match(source, /ref=\{scannerActionRef\}/u);
   assert.match(
     source,
@@ -45,4 +51,9 @@ test("recipient scanner restores accessibility focus to its launcher", async () 
     source,
     /findNodeHandle\(scannerActionRef\.current\)[\s\S]*AccessibilityInfo\.setAccessibilityFocus/u,
   );
+});
+
+test("recent recipient choices keep the shared action target", async () => {
+  const source = await readFile(recentSuggestions, "utf8");
+  assert.match(source, /minHeight: wrenTargets\.action/u);
 });

@@ -19,10 +19,11 @@ test("Activity detail is a read-only inspector with distinct local and configure
     screen,
     /Configured-network evidence is stale\. Showing the last observed result\./u,
   );
-  assert.match(screen, /accessibilityLiveRegion="polite"/u);
+  assert.match(screen, /<WrenNotice/u);
+  assert.match(screen, /tone=\{outcomeTone\(detail\.status\)\}/u);
   assert.match(
     screen,
-    /accessibilityLiveRegion=\{failedOrReorged \? "assertive"/u,
+    /status === "failed" \|\| status === "reorged"\) return "danger"/u,
   );
   assert.match(screen, /actionLabel="Try again"/u);
   assert.match(screen, /onAction=\{onRefresh\}/u);

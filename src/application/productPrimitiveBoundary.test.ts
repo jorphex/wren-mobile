@@ -17,7 +17,10 @@ function sources(root: string): readonly string[] {
 test("app routes use one sheet and input implementation", () => {
   for (const path of [...sources("app"), ...sources("src/components")]) {
     const source = readFileSync(path, "utf8");
-    if (path !== "src/components/WrenSheet.tsx") {
+    if (
+      path !== "src/components/WrenSheet.tsx" &&
+      path !== "src/components/WrenReviewOverlay.tsx"
+    ) {
       assert.doesNotMatch(source, /^\s*<Modal\b/mu, path);
     }
     if (path !== "src/components/WrenInput.tsx") {
@@ -35,4 +38,8 @@ test("loading states and sheets expose the shared native idioms", () => {
   assert.match(sheet, /Platform\.OS === "ios" \? "padding" : "height"/u);
   assert.match(sheet, /accessibilityViewIsModal/u);
   assert.match(sheet, /useWrenReducedMotion/u);
+  const review = readFileSync("src/components/WrenReviewOverlay.tsx", "utf8");
+  assert.match(review, /presentationStyle="fullScreen"/u);
+  assert.match(review, /accessibilityViewIsModal/u);
+  assert.match(review, /useWrenReducedMotion/u);
 });

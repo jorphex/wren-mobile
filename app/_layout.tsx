@@ -250,7 +250,9 @@ function ProductStack({
         <Stack.Screen name="assets" />
         <Stack.Screen name="contacts" />
         <Stack.Screen name="earn" />
+        <Stack.Screen name="inspector" />
         <Stack.Screen name="networks" />
+        <Stack.Screen name="receive" />
         <Stack.Screen name="send" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="vaults" />

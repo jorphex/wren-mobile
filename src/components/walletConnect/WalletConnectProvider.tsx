@@ -4,7 +4,9 @@ import {
   type PropsWithChildren,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { AppState } from "react-native";
@@ -24,6 +26,7 @@ import {
   type SupportedSessionMethod,
 } from "../../domain/walletConnect";
 import type { VaultStatus } from "../../ports/vault";
+import { WalletConnectSafetyPresenter } from "./WalletConnectSafetyPresenter";
 
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
 
@@ -31,6 +34,7 @@ type WalletConnectAuthority =
   | Readonly<{ phase: "loading" | "error" }>
   | Readonly<{
       phase: "ready";
+      revision: number;
       account: AccountRegistrySnapshot["selected"];
       supportedChains: readonly string[];
     }>;
@@ -42,6 +46,17 @@ type WalletConnectContextValue = Readonly<{
   supportedChains: readonly string[];
   supportedMethods: readonly SupportedSessionMethod[];
   vault: ReturnType<typeof useVaultLifecycle>;
+  /** One provider-owned identity snapshot for proposal display and approval. */
+  authority: Readonly<{
+    readonly revision: number;
+    readonly account:
+      | Readonly<{
+          readonly id: string;
+          readonly address: string;
+          readonly label: string;
+        }>
+      | undefined;
+  }>;
 }>;
 
 const WalletConnectContext = createContext<
@@ -58,6 +73,10 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
   const [authority, setAuthority] = useState<WalletConnectAuthority>({
     phase: "loading",
   });
+  const authorityRevision = useRef(0);
+  const authoritySuspender = useRef<(origin?: unknown) => void>(
+    () => undefined,
+  );
 
   useEffect(() => {
     if (!observedVaultStatus && !vaultStatusFailed) return;
@@ -70,9 +89,9 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
     let foreground = AppState.currentState === "active";
     let generation = 0;
 
-    const load = (withdrawReadyState: boolean) => {
+    const load = (withdrawReadyState: boolean, origin?: unknown) => {
       const loadGeneration = ++generation;
-      if (withdrawReadyState) setAuthority({ phase: "loading" });
+      if (withdrawReadyState) authoritySuspender.current(origin);
       if (!foreground) return;
 
       void (async () => {
@@ -99,7 +118,12 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       })()
         .then((snapshot) => {
           if (!mounted || !foreground || loadGeneration !== generation) return;
-          setAuthority({ phase: "ready", ...snapshot });
+          authorityRevision.current += 1;
+          setAuthority({
+            phase: "ready",
+            revision: authorityRevision.current,
+            ...snapshot,
+          });
         })
         .catch(() => {
           if (!mounted || !foreground || loadGeneration !== generation) return;
@@ -109,7 +133,9 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
 
     if (foreground) load(false);
     const unsubscribeAccounts = subscribeToAccountRegistry(() => load(true));
-    const unsubscribeChains = subscribeToChainRegistry(() => load(true));
+    const unsubscribeChains = subscribeToChainRegistry((origin) =>
+      load(true, origin),
+    );
     const appStateSubscription = AppState.addEventListener(
       "change",
       (nextState) => {
@@ -191,6 +217,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
             canExecuteWalletCalls,
             canSignNativeTransfer || canSignContractCall,
             canManageWalletChains,
+            canSignEip712V3,
           )
         : Object.freeze([]),
     [
@@ -198,6 +225,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       canExecuteWalletCalls,
       canManageWalletChains,
       canSignContractCall,
+      canSignEip712V3,
       canSignEip712V4,
       canSignNativeTransfer,
       canSignPersonalMessage,
@@ -209,7 +237,30 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
     walletConnectAuthorityReady,
     supportedChains,
     qualification,
+    authority.phase === "ready" ? authority.revision : 0,
   );
+  useLayoutEffect(() => {
+    // Registry callbacks pause transport admission in the same call stack,
+    // before React schedules the refreshed public-authority snapshot.
+    authoritySuspender.current = walletConnect.suspendAuthorityAdmission;
+    return () => {
+      authoritySuspender.current = () => undefined;
+    };
+  }, [walletConnect.suspendAuthorityAdmission]);
+  const proposalAuthority = useMemo(() => {
+    if (authority.phase !== "ready" || !authority.account) {
+      return Object.freeze({ revision: 0, account: undefined });
+    }
+    return Object.freeze({
+      revision: authority.revision,
+      account: Object.freeze({
+        id: authority.account.id,
+        address: authority.account.address,
+        label:
+          authority.account.type === "watch" ? "Watch account" : "Local wallet",
+      }),
+    });
+  }, [authority]);
   const contextValue = useMemo(
     () =>
       Object.freeze({
@@ -217,13 +268,28 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
         supportedChains,
         supportedMethods,
         vault,
+        authority: proposalAuthority,
       }),
-    [supportedChains, supportedMethods, vault, walletConnect],
+    [
+      proposalAuthority,
+      supportedChains,
+      supportedMethods,
+      vault,
+      walletConnect,
+    ],
   );
 
   return (
     <WalletConnectContext.Provider value={contextValue}>
       {children}
+      <WalletConnectSafetyPresenter
+        busy={walletConnect.busy}
+        onApproveGuardrailWarning={walletConnect.approveGuardrailWarning}
+        onApproveSafeReview={walletConnect.approveSafeMethodReview}
+        onRejectGuardrailWarning={walletConnect.rejectGuardrailWarning}
+        onRejectSafeReview={walletConnect.rejectSafeMethodReview}
+        state={walletConnect.state}
+      />
     </WalletConnectContext.Provider>
   );
 }

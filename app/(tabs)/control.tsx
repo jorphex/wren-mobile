@@ -1,16 +1,11 @@
-import {
-  Image,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Image, StyleSheet } from "react-native";
 
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
+import { WrenLedgerSection } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { useWrenLargeTextLayout, wrenColors } from "../../src/design/wren";
 
 type ControlRow = Readonly<{
   title: string;
@@ -21,53 +16,58 @@ type ControlRow = Readonly<{
 
 export default function ControlScreen() {
   const navigateOnce = useSingleNavigation();
-  const { fontScale } = useWindowDimensions();
-  const showWren = fontScale < 1.35;
+  const largeText = useWrenLargeTextLayout();
   const walletRows: readonly ControlRow[] = [
     {
       title: "Accounts",
-      subtitle: "Manage wallets and read-only accounts",
+      subtitle: "Manage signing and watch-only accounts.",
       icon: "account",
       open: () => navigateOnce("/accounts"),
     },
     {
       title: "Earn",
-      subtitle: "View positions and fixed-policy actions",
+      subtitle: "Review selected vaults and positions.",
       icon: "earn",
       open: () => navigateOnce("/earn"),
     },
     {
       title: "Contacts",
-      subtitle: "Save names for addresses",
+      subtitle: "Save labels; compare the full address before signing.",
       icon: "contacts",
       open: () => navigateOnce("/contacts"),
     },
     {
       title: "Connected apps",
-      subtitle: "Pair apps, review access, and disconnect",
+      subtitle: "Pair apps, review access, and disconnect.",
       icon: "apps",
       open: () =>
         navigateOnce({ pathname: "/", params: { sheet: "connections" } }),
     },
   ];
-  const configurationRows: readonly ControlRow[] = [
-    {
-      title: "Settings",
-      subtitle: "Privacy, notifications, and app information",
-      icon: "settings",
-      open: () => navigateOnce("/settings"),
-    },
+  const toolRows: readonly ControlRow[] = [
     {
       title: "Networks",
-      subtitle: "Choose networks and manage connections",
+      subtitle: "Choose networks and manage RPC connections.",
       icon: "network",
       open: () => navigateOnce("/networks"),
     },
     {
       title: "Tokens",
-      subtitle: "Manage tokens shown in Wren",
+      subtitle: "Manage recognized and custom assets.",
       icon: "tokens",
       open: () => navigateOnce("/assets"),
+    },
+    {
+      title: "Inspector",
+      subtitle: "Inspect requests locally without signing.",
+      icon: "activity",
+      open: () => navigateOnce("/inspector"),
+    },
+    {
+      title: "Settings",
+      subtitle: "Privacy, notifications, data, and app information.",
+      icon: "settings",
+      open: () => navigateOnce("/settings"),
     },
   ];
 
@@ -75,7 +75,7 @@ export default function ControlScreen() {
     <WrenScreen
       backgroundMotionSeed={2}
       headerAction={
-        showWren ? (
+        !largeText ? (
           <Image
             accessible={false}
             accessibilityElementsHidden
@@ -87,11 +87,11 @@ export default function ControlScreen() {
         ) : null
       }
       presentation="tab"
-      subtitle="Manage accounts, connected apps, networks, and tokens."
+      subtitle="Accounts, app access, networks, and wallet tools."
       title="Control"
     >
       <ControlSection label="Wallet" rows={walletRows} />
-      <ControlSection label="Configuration" rows={configurationRows} />
+      <ControlSection label="Tools" rows={toolRows} />
     </WrenScreen>
   );
 }
@@ -104,10 +104,7 @@ function ControlSection({
   readonly rows: readonly ControlRow[];
 }) {
   return (
-    <View style={styles.section}>
-      <Text accessibilityRole="header" style={styles.sectionLabel}>
-        {label}
-      </Text>
+    <WrenLedgerSection title={label}>
       {rows.map((row, index) => (
         <WrenListRow
           key={row.title}
@@ -118,29 +115,16 @@ function ControlSection({
           }
           onPress={row.open}
           showChevron
-          style={styles.row}
           subtitle={row.subtitle}
           title={row.title}
         />
       ))}
-    </View>
+    </WrenLedgerSection>
   );
 }
 
 const styles = StyleSheet.create({
   wren: { height: 60, width: 60 },
-  section: { gap: wrenSpace[1] },
-  sectionLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    fontFamily: wrenTextStyles.caption.fontFamily,
-    paddingHorizontal: wrenSpace[2],
-  },
-  row: {
-    minHeight: 64,
-    paddingHorizontal: wrenSpace[2],
-    paddingVertical: wrenSpace[2],
-  },
 });
 
 const controlCenterWren =

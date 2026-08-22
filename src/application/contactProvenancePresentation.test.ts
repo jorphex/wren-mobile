@@ -13,6 +13,10 @@ const checkbox = readFileSync("src/components/WrenCheckbox.tsx", "utf8");
 const addContact = readFileSync("app/contacts/add.tsx", "utf8");
 const contactList = readFileSync("app/contacts/index.tsx", "utf8");
 const send = readFileSync("app/send/index.tsx", "utf8");
+const sendComposer = readFileSync(
+  "src/components/send/SendComposer.tsx",
+  "utf8",
+);
 
 test("contact provenance is a 48dp user-attestation control, not verification", () => {
   assert.match(editor, /<WrenCheckbox/u);
@@ -54,11 +58,14 @@ test("contact review, list, and Send preserve conditional local provenance", () 
   assert.match(contactList, /compactContactOutsideWrenStatus/u);
   assert.match(send, /compactContactOutsideWrenStatus/u);
   assert.match(contactList, /not verified by Wren/u);
-  assert.match(send, /Wren does not verify addresses/u);
-  assert.match(send, /contactProvenance\(props\.contact\)/u);
-  assert.match(send, /contactProvenance\(item\)/u);
-  assert.match(send, /compactContactOutsideWrenStatus\(/u);
-  assert.match(send, /<Address value=\{props\.contact\.address\} \/>/u);
+  assert.match(sendComposer, /not verified by Wren/u);
+  assert.match(sendComposer, /contactProvenance\(props\.contact\)/u);
+  assert.match(sendComposer, /contactProvenance\(item\)/u);
+  assert.match(sendComposer, /compactContactOutsideWrenStatus\(/u);
+  assert.match(
+    sendComposer,
+    /<SendAddress value=\{props\.contact\.address\} \/>/u,
+  );
 });
 
 test("add contact resolves ENS while typing and seeds only an untouched name", () => {

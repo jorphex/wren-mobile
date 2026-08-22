@@ -6,8 +6,16 @@ const sendRoute = await readFile(
   new URL("../app/send/index.tsx", import.meta.url),
   "utf8",
 );
+const sendReview = await readFile(
+  new URL("../src/components/send/SendReview.tsx", import.meta.url),
+  "utf8",
+);
 const homeRoute = await readFile(
   new URL("../app/(tabs)/index.tsx", import.meta.url),
+  "utf8",
+);
+const homeQuickActions = await readFile(
+  new URL("../src/components/home/HomeQuickActions.tsx", import.meta.url),
   "utf8",
 );
 const executionRuntime = await readFile(
@@ -19,16 +27,21 @@ const executionRuntime = await readFile(
 );
 
 test("keeps transfer execution production-wired and native-gated", () => {
+  const productSend = `${sendRoute}\n${sendReview}`;
   assert.match(sendRoute, /buildNativeSendReview/);
   assert.match(sendRoute, /buildNativeTransferPreflight/);
   assert.match(sendRoute, /executeAndSubmitNativeTransfer/);
   assert.match(sendRoute, /vault\.status\.canSignNativeTransfer/);
   assert.match(
-    sendRoute,
-    /Native signing is gated for this build or[\s\S]*device/,
+    productSend,
+    /This build or device cannot open the native signing review/,
   );
-  assert.match(sendRoute, /label="Continue to native review"/);
-  assert.match(sendRoute, /disabled=\{!canExecute\}/);
+  assert.match(sendRoute, /label="Open native review"/);
+  assert.match(
+    sendRoute,
+    /disabled=\{[\s\S]*vault\.phase !== "ready"[\s\S]*!vault\.status\.canSignNativeTransfer/u,
+  );
+  assert.match(sendRoute, /<WrenScreen[\s\S]*actionShelf=/u);
   assert.match(
     sendRoute,
     /evidenceStale[\s\S]*!vault\.status\.canSignNativeTransfer/,
@@ -44,7 +57,7 @@ test("keeps transfer execution production-wired and native-gated", () => {
   assert.match(sendRoute, /readAccountRegistryInTransaction/);
   assert.match(sendRoute, /const selected = accountRegistry\.selected/);
   assert.doesNotMatch(sendRoute, /signers\[0\]|secretAccounts\[0\]/);
-  assert.match(homeRoute, /disabled=\{!canSend\}/);
+  assert.match(homeQuickActions, /disabled=\{!canSend\}/);
   assert.match(homeRoute, /navigateOnce\("\/send"\)/);
 
   for (const forbiddenIdentifier of [
@@ -56,6 +69,6 @@ test("keeps transfer execution production-wired and native-gated", () => {
     "broadcastTransaction",
     "WrenVaultModule",
   ]) {
-    assert.doesNotMatch(sendRoute, new RegExp(forbiddenIdentifier));
+    assert.doesNotMatch(productSend, new RegExp(forbiddenIdentifier));
   }
 });
