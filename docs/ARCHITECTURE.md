@@ -215,7 +215,7 @@ state, configured network names or raw CAIP IDs, granted method names, and expir
 remain local transport identifiers and are never rendered.
 
 Receive is a wallet-owned presentation surface, not payment authority. It always presents the full
-checksummed address first and permits direct copy. When the selected EVM network is valid, it may
+checksummed address and permits direct copy. When the selected EVM network is valid, it may
 also render and share `ethereum:<checksummed-address>@<decimal-chain-id>`. An optional user-entered
 native amount is parsed without floating-point arithmetic and adds only
 `?value=<canonical-base-unit-integer>`. There are no token, function, memo, expiry, or arbitrary
@@ -258,6 +258,13 @@ visible across backgrounding or process restart as explicitly last-known evidenc
 foreground read runs. Account, chain, or RPC authority changes synchronously withdraw it, and no
 send, review, signing, or broadcast path accepts cached balance or price evidence. An unavailable or
 malformed RPC response is never represented as a zero balance.
+
+Within one mounted product stack, Home and Assets share exact-authority presentation evidence. A
+fresh bounded page may be reused for 30 seconds on route revisit without a visible reload; explicit
+refresh always performs and presents new network work. Page merges distinguish successfully
+observed—including exact zero—assets from scheduled failures and unrequested rows. Successful zero
+coverage retires the prior observation in memory and SQLite for only the exact account, chain, and
+RPC fingerprint; retained uncovered evidence is labeled stale, and refresh failure remains visible.
 
 Schema v16 adds presentation-only balance privacy: one app-wide visible/hidden preference and at
 most 500 exact selected-account, chain, and ERC-20 hide scopes. Until that preference is validated,
@@ -734,6 +741,14 @@ permissions, sequential Sweep operations/calls, and EIP-1559 replacement lineage
 topics are transformed to one-way local scopes; no raw topic, secret, or broad RPC authority is
 stored. Schema v27 rebuilds Earn workflow persistence to retain the current fixed-catalog workflow,
 including receipt-bound locked-exit continuation, cancellation, and terminal recovery state.
+
+Schema v28 adds one public-only pending account-activation intent. Watch, native-secret, and derived
+account admission persist the exact account ID in the same exclusive transaction that admits the
+account. While present it fences another admission or conflicting selection and is cancelled
+atomically if that account, seed child, or complete vault is explicitly removed. A returning-product
+monitor waits for WalletConnect and lifecycle readiness, then settles WalletConnect denial, SQLite
+selection, and the locked native selected-signer snapshot before clearing the intent. This makes
+activation restart-safe without persisting secret material or rerunning account creation.
 
 The settings export is a deterministic, size-bounded plaintext v1 interchange with preview and
 stale-target protection. It carries only balance/privacy-cover/notification preferences and enabled
