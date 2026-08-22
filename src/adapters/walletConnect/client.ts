@@ -67,6 +67,11 @@ import {
   type WalletConnectRequestIdentity,
 } from "./requestJournal";
 import { WalletConnectRevocationStore } from "./revocationStore";
+import {
+  MAX_APPROVAL_DENIAL_TOPICS,
+  WalletConnectApprovalDenialStore,
+  type WalletConnectApprovalDenial,
+} from "./approvalDenialStore";
 import type { WalletConnectActivityRecorder } from "../sqlite/activityEvents";
 import type { WalletConnectSafeGuardrailRuntime } from "../../application/walletConnectSafeGuardrailRuntime";
 import {
@@ -98,8 +103,37 @@ const EVM_ADDRESS_PARAM = /^0x[0-9a-fA-F]{40}$/;
 const MAX_DEFERRED_REQUESTS = 256;
 const SETTLEMENT_RETRY_DELAY_MS = 2_000;
 const MAX_SAFE_JOURNAL_BYTES = 64 * 1_024;
+/** A denial write must not leave a timed-out approval waiting indefinitely. */
+const APPROVAL_DENIAL_PERSIST_TIMEOUT_MS = 2_000;
+/** Failed approval evidence outlives the relay proposal and any late session it creates. */
+const APPROVAL_DENIAL_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 /** A paired relay must promptly deliver a proposal or the user can recover. */
 export const WALLETCONNECT_PROPOSAL_TIMEOUT_MS = 45_000;
+/** Approval must settle or return control; a late session is revoked locally. */
+export const WALLETCONNECT_APPROVAL_TIMEOUT_MS = 30_000;
+
+export type WalletConnectApprovalFailureCategory =
+  | "request-expired"
+  | "authority-changed"
+  | "unsupported-request"
+  | "relay-unavailable"
+  | "relay-configuration"
+  | "approval-timeout"
+  | "storage-unavailable"
+  | "session-not-established"
+  | "session-capabilities-mismatch";
+
+/** Safe, bounded diagnostics for proposal approval. Raw relay errors stay internal. */
+export class WalletConnectApprovalFailure extends Error {
+  constructor(readonly category: WalletConnectApprovalFailureCategory) {
+    super(
+      category === "authority-changed"
+        ? "WalletConnect proposal authority changed"
+        : `WalletConnect approval failed: ${category}`,
+    );
+    this.name = "WalletConnectApprovalFailure";
+  }
+}
 
 type Client = Awaited<ReturnType<typeof WalletKit.init>>;
 type QualifiedChainResolution = Readonly<{
@@ -614,6 +648,114 @@ function pairingFailureCategory(
   return "unknown";
 }
 
+function approvalRelayFailure(error: unknown): WalletConnectApprovalFailure {
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  if (
+    /allowlist|allow.?list|project.?id|unauthori[sz]ed|forbidden|\b40[13]\b/u.test(
+      message,
+    )
+  ) {
+    return new WalletConnectApprovalFailure("relay-configuration");
+  }
+  return new WalletConnectApprovalFailure("relay-unavailable");
+}
+
+/**
+ * Hashes a bounded, exact namespace shape. The marker contains no account address or peer
+ * metadata, yet can identify only the session that a timed-out approval was about to create.
+ */
+function approvalNamespaceFingerprint(
+  candidate: unknown,
+): `0x${string}` | undefined {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return;
+  }
+  let namespaceKeys: string[];
+  try {
+    namespaceKeys = Object.keys(candidate as Record<string, unknown>);
+  } catch {
+    return;
+  }
+  if (
+    namespaceKeys.length === 0 ||
+    namespaceKeys.length > MAX_SESSION_NAMESPACES
+  ) {
+    return;
+  }
+  const canonical: {
+    readonly namespace: string;
+    readonly accounts: readonly string[];
+    readonly chains: readonly string[];
+    readonly events: readonly string[];
+    readonly methods: readonly string[];
+  }[] = [];
+  let accountCount = 0;
+  let methodCount = 0;
+  let chainCount = 0;
+  let eventCount = 0;
+  for (const namespace of namespaceKeys.sort()) {
+    if (namespace.length === 0 || namespace.length > 120) return;
+    const value = (candidate as Record<string, unknown>)[namespace];
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    const record = value as Record<string, unknown>;
+    if (
+      !Array.isArray(record.accounts) ||
+      !Array.isArray(record.methods) ||
+      !Array.isArray(record.events) ||
+      (record.chains !== undefined && !Array.isArray(record.chains))
+    ) {
+      return;
+    }
+    const accounts = record.accounts;
+    const methods = record.methods;
+    const events = record.events;
+    const chains = record.chains ?? [];
+    accountCount += accounts.length;
+    methodCount += methods.length;
+    eventCount += events.length;
+    chainCount += chains.length;
+    if (
+      accountCount > MAX_SESSION_ACCOUNTS ||
+      methodCount > MAX_SESSION_METHODS ||
+      eventCount > MAX_SESSION_METHODS ||
+      chainCount > MAX_SUPPORTED_CHAINS ||
+      accounts.some(
+        (value) =>
+          typeof value !== "string" ||
+          value.length === 0 ||
+          value.length > MAX_SESSION_ACCOUNT_LENGTH,
+      ) ||
+      methods.some(
+        (value) =>
+          typeof value !== "string" ||
+          value.length === 0 ||
+          value.length > MAX_SESSION_METHOD_LENGTH,
+      ) ||
+      events.some(
+        (value) =>
+          typeof value !== "string" || value.length === 0 || value.length > 120,
+      ) ||
+      chains.some(
+        (value) => typeof value !== "string" || !canonicalSessionChain(value),
+      )
+    ) {
+      return;
+    }
+    canonical.push({
+      namespace,
+      accounts: [...accounts].sort(),
+      chains: [...chains].sort(),
+      events: [...events].sort(),
+      methods: [...methods].sort(),
+    });
+  }
+  try {
+    return keccak256(toUtf8Bytes(JSON.stringify(canonical))) as `0x${string}`;
+  } catch {
+    return;
+  }
+}
+
 export class WalletConnectTransport {
   private readonly listeners = new Set<TransportListener>();
   private readonly proposals = new Map<
@@ -627,6 +769,13 @@ export class WalletConnectTransport {
   /** Changes synchronously before any proposal-relevant authority mutation. */
   private proposalAuthorityEpoch = 0n;
   private readonly revokedTopics: Set<string>;
+  /** Timed-out approval markers stay through the late-session denial lifetime. */
+  private readonly approvalDenials = new Map<
+    string,
+    WalletConnectApprovalDenial
+  >();
+  /** A failed durable denial write permanently pauses this transport instance. */
+  private approvalDenialStorageUnavailable = false;
   private readonly activeRequests = new Set<string>();
   private account: Account | undefined;
   private accountConfigured = false;
@@ -717,11 +866,17 @@ export class WalletConnectTransport {
     private readonly client: Client,
     private readonly requestJournal: WalletConnectRequestJournal,
     private readonly revocationStore: WalletConnectRevocationStore,
+    private readonly approvalDenialStore: WalletConnectApprovalDenialStore,
     revokedTopics: readonly string[],
+    approvalDenials: readonly WalletConnectApprovalDenial[],
     private readonly qualificationBuild = false,
     private readonly proposalTimeoutMs = WALLETCONNECT_PROPOSAL_TIMEOUT_MS,
+    private readonly approvalTimeoutMs = WALLETCONNECT_APPROVAL_TIMEOUT_MS,
   ) {
     this.revokedTopics = new Set(revokedTopics);
+    for (const denial of approvalDenials) {
+      this.approvalDenials.set(this.approvalDenialKey(denial), denial);
+    }
     client.on("session_proposal", (event) => {
       this.proposals.set(event.id, event);
       const grantable = this.currentProposalGrant(event.params);
@@ -753,11 +908,13 @@ export class WalletConnectTransport {
       this.emitSessionCount();
     });
     client.on("session_request", (event) => {
+      this.observeTimedOutApprovalSessions();
       this.enqueueRequest(event);
     });
     client.on("session_request_expire", ({ id }) => {
       this.cancelActiveSigning(undefined, id);
     });
+    this.observeTimedOutApprovalSessions();
   }
 
   static async create(projectId: string, qualificationBuild = false) {
@@ -789,6 +946,9 @@ export class WalletConnectTransport {
       storage: AsyncStorage,
     });
     const revocationStore = new WalletConnectRevocationStore(AsyncStorage);
+    const approvalDenialStore = new WalletConnectApprovalDenialStore(
+      AsyncStorage,
+    );
     let revokedTopics = await revocationStore.list();
     if (!revokedTopics) {
       throw new Error("WalletConnect revocation state is unavailable");
@@ -805,11 +965,17 @@ export class WalletConnectTransport {
     if (!revokedTopics) {
       throw new Error("WalletConnect revocation state is unavailable");
     }
+    const approvalDenials = await approvalDenialStore.list();
+    if (!approvalDenials) {
+      throw new Error("WalletConnect approval-denial state is unavailable");
+    }
     return new WalletConnectTransport(
       client,
       requestJournal,
       revocationStore,
+      approvalDenialStore,
       revokedTopics,
+      approvalDenials,
       qualificationBuild,
     );
   }
@@ -824,6 +990,10 @@ export class WalletConnectTransport {
     activityRecorder?: WalletConnectActivityRecorder,
     safetyRuntime?: WalletConnectSafeGuardrailRuntime,
   ) {
+    if (this.approvalDenialStorageUnavailable) {
+      this.suspendAuthorityAdmission();
+      return;
+    }
     const nextSupportedChains = normalizeSupportedChains(supportedChains);
     const signerChanged = !sameSigningAccount(this.account, account);
     const nextSigningHandler =
@@ -887,7 +1057,7 @@ export class WalletConnectTransport {
     ) {
       this.cancelActiveSigning();
     }
-    const activeSessions = this.client.getActiveSessions();
+    const activeSessions = this.observedActiveSessions();
     const topicsToRevoke = shouldRevokeSessions
       ? Object.keys(activeSessions)
       : Object.entries(activeSessions)
@@ -1146,8 +1316,9 @@ export class WalletConnectTransport {
   async approveProposal(id: number, expectedAccountId: string) {
     const proposal = this.client.getPendingSessionProposals()[id];
     const displayedProposal = this.proposals.get(id);
-    if (!proposal)
-      throw new Error("WalletConnect proposal is no longer available");
+    if (!proposal) {
+      throw new WalletConnectApprovalFailure("request-expired");
+    }
     const account = this.account;
     const displayedGrant = this.proposalGrants.get(id);
     const currentGrant = this.currentProposalGrant(proposal);
@@ -1160,28 +1331,104 @@ export class WalletConnectTransport {
       !sameProposalGrant(displayedGrant, currentGrant) ||
       currentGrant?.compatible !== true
     ) {
-      throw new Error("WalletConnect proposal authority changed");
+      throw new WalletConnectApprovalFailure("authority-changed");
     }
     const approvalEpoch = this.proposalAuthorityEpoch;
     const approvalGrant = displayedGrant;
     const approvalSafetyRuntime = this.safetyRuntime;
+    const approvalTopicsBefore = new Set(this.activeSessionTopics());
 
-    const namespaces = buildApprovedNamespaces({
+    let namespaces: ReturnType<typeof buildApprovedNamespaces>;
+    try {
+      namespaces = buildApprovedNamespaces({
+        proposal,
+        supportedNamespaces: supportedNamespaces(
+          account,
+          this.canPersonalSign(),
+          this.canEip712V3(),
+          this.canEip712V4(),
+          this.canWalletCalls(),
+          this.canSendTransaction(),
+          this.canManageChains(),
+          this.supportedChains,
+          this.advertisedSafeMethods(),
+        ),
+      });
+    } catch {
+      throw new WalletConnectApprovalFailure("unsupported-request");
+    }
+    const namespaceFingerprint = approvalNamespaceFingerprint(namespaces);
+    if (!namespaceFingerprint) {
+      throw new WalletConnectApprovalFailure("unsupported-request");
+    }
+    const approvalDenial = this.createApprovalDenial(
       proposal,
-      supportedNamespaces: supportedNamespaces(
-        account,
-        this.canPersonalSign(),
-        this.canEip712V3(),
-        this.canEip712V4(),
-        this.canWalletCalls(),
-        this.canSendTransaction(),
-        this.canManageChains(),
-        this.supportedChains,
-        this.advertisedSafeMethods(),
-      ),
-    });
-    const approvedSession: SessionTypes.Struct =
-      await this.client.approveSession({ id, namespaces });
+      namespaceFingerprint,
+      approvalTopicsBefore,
+    );
+    if (
+      !approvalDenial ||
+      !(await this.persistApprovalDenial(approvalDenial))
+    ) {
+      this.failClosedApprovalDenial(approvalSafetyRuntime);
+      throw new WalletConnectApprovalFailure("storage-unavailable");
+    }
+    // The durable marker is deliberately not active in this process while the exact approval is
+    // in flight. A restart fails closed from persisted evidence, while this live approval can
+    // still settle and retire that evidence atomically before it exposes a session.
+    const approval = Promise.resolve().then(() =>
+      this.client.approveSession({ id, namespaces }),
+    );
+    const timeout = Symbol("walletconnect-approval-timeout");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let approvedSession: SessionTypes.Struct;
+    let approvalReturned = false;
+    let denialActivated = false;
+    const deny = (matchingTopic?: string) => {
+      denialActivated = true;
+      this.activateApprovalDenial(
+        approvalDenial,
+        approvalSafetyRuntime,
+        matchingTopic,
+      );
+    };
+    try {
+      const result = await Promise.race([
+        approval,
+        new Promise<typeof timeout>((resolve) => {
+          timer = setTimeout(() => resolve(timeout), this.approvalTimeoutMs);
+        }),
+      ]);
+      if (result === timeout) {
+        this.proposals.delete(id);
+        this.proposalGrants.delete(id);
+        this.emit({ type: "proposal-closed", id });
+        deny();
+        void approval
+          .then(
+            (lateSession) => {
+              deny(lateSession.topic);
+            },
+            () => {
+              deny();
+            },
+          )
+          .finally(() => {
+            deny();
+          })
+          .catch(() => undefined);
+        throw new WalletConnectApprovalFailure("approval-timeout");
+      }
+      approvedSession = result;
+      approvalReturned = true;
+    } catch (error) {
+      if (!denialActivated) deny();
+      if (error instanceof WalletConnectApprovalFailure) throw error;
+      throw approvalRelayFailure(error);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (!approvalReturned && !denialActivated) deny();
+    }
     const approvedTopic = approvedSession.topic;
     const authorityChanged =
       this.proposalAuthorityEpoch !== approvalEpoch ||
@@ -1191,11 +1438,39 @@ export class WalletConnectTransport {
     this.proposals.delete(id);
     this.proposalGrants.delete(id);
     this.emit({ type: "proposal-closed", id });
-    if (authorityChanged || !TOPIC.test(approvedTopic)) {
-      if (TOPIC.test(approvedTopic)) {
-        await this.disconnectTopics([approvedTopic], approvalSafetyRuntime);
-      }
-      throw new Error("WalletConnect proposal authority changed");
+    const activeSession = TOPIC.test(approvedTopic)
+      ? this.observedActiveSessions()[approvedTopic]
+      : undefined;
+    const sessionEstablished = activeSession !== undefined;
+    const sessionMatchesApproval =
+      sessionEstablished &&
+      sessionMatchesApprovedNamespaces(approvedSession, namespaces) &&
+      sessionMatchesApprovedNamespaces(activeSession, namespaces) &&
+      sessionMatchesCapabilities(
+        activeSession,
+        account,
+        this.canPersonalSign(),
+        this.canEip712V3(),
+        this.canEip712V4(),
+        this.canWalletCalls(),
+        this.canSendTransaction(),
+        this.canManageChains(),
+        this.supportedChains,
+        this.advertisedSafeMethods(),
+      );
+    if (authorityChanged || !sessionEstablished || !sessionMatchesApproval) {
+      deny(approvedTopic);
+      throw new WalletConnectApprovalFailure(
+        authorityChanged
+          ? "authority-changed"
+          : sessionEstablished
+            ? "session-capabilities-mismatch"
+            : "session-not-established",
+      );
+    }
+    if (!(await this.retireApprovalDenial(approvalDenial))) {
+      deny(approvedTopic);
+      throw new WalletConnectApprovalFailure("storage-unavailable");
     }
     this.emitSessionCount();
   }
@@ -1237,17 +1512,39 @@ export class WalletConnectTransport {
   }
 
   async rejectProposal(id: number) {
-    await this.client.rejectSession({
+    const rejection = this.client.rejectSession({
       id,
       reason: getSdkError("USER_REJECTED"),
     });
+    const timeout = Symbol("walletconnect-rejection-timeout");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        rejection,
+        new Promise<typeof timeout>((resolve) => {
+          timer = setTimeout(() => resolve(timeout), this.approvalTimeoutMs);
+        }),
+      ]);
+      if (result === timeout) {
+        // The SDK may still settle after the UI has recovered. Observe that
+        // completion so it cannot become an unhandled rejection, but leave
+        // the proposal in place until a rejection is confirmed.
+        void rejection.catch(() => undefined);
+        throw new WalletConnectApprovalFailure("approval-timeout");
+      }
+    } catch (error) {
+      if (error instanceof WalletConnectApprovalFailure) throw error;
+      throw approvalRelayFailure(error);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     this.proposals.delete(id);
     this.proposalGrants.delete(id);
     this.emit({ type: "proposal-closed", id });
   }
 
   async disconnectAllSessions() {
-    const topics = Object.keys(this.client.getActiveSessions());
+    const topics = Object.keys(this.observedActiveSessions());
     const results = await this.disconnectTopics(topics);
     if (results.some((result) => result.status === "rejected")) {
       throw new Error(
@@ -1257,7 +1554,7 @@ export class WalletConnectTransport {
   }
 
   async disconnectSession(id: string) {
-    if (!TOPIC.test(id) || !this.client.getActiveSessions()[id]) {
+    if (!TOPIC.test(id) || !this.observedActiveSessions()[id]) {
       throw new Error("WalletConnect session is no longer available");
     }
     const [result] = await this.disconnectTopics([id]);
@@ -1277,7 +1574,7 @@ export class WalletConnectTransport {
   ) {
     if (options.signal.aborted) return Promise.resolve(undefined);
     const account = this.account;
-    const session = this.client.getActiveSessions()[context.topic];
+    const session = this.observedActiveSessions()[context.topic];
     const current = Math.floor(Date.now() / 1_000);
     if (
       !account ||
@@ -1374,13 +1671,13 @@ export class WalletConnectTransport {
   }
 
   sessionCount() {
-    return Object.keys(this.client.getActiveSessions()).filter(
+    return Object.keys(this.observedActiveSessions()).filter(
       (topic) => !this.revokedTopics.has(topic),
     ).length;
   }
 
   sessionViews(): readonly WalletConnectSessionView[] {
-    return Object.entries(this.client.getActiveSessions())
+    return Object.entries(this.observedActiveSessions())
       .filter(([topic]) => !this.revokedTopics.has(topic))
       .map(([topic, session]) => {
         const metadata = session.peer.metadata;
@@ -1435,7 +1732,7 @@ export class WalletConnectTransport {
    * app-level review. It deliberately has no topic or raw metadata fallback.
    */
   private safeRequester(topic: string): WalletConnectSafeRequester | undefined {
-    const session = this.client.getActiveSessions()[topic];
+    const session = this.observedActiveSessions()[topic];
     if (!session) return;
     const metadata = session.peer.metadata;
     const label = safeMetadataText(metadata.name, 80) || "Unknown app";
@@ -1525,12 +1822,30 @@ export class WalletConnectTransport {
         origin: Object.freeze({}),
       });
     }
+    const approval = Promise.resolve().then(() =>
+      runtime.approveSafeMethod({ reviewId, fingerprint }),
+    );
+    const timeout = Symbol("walletconnect-safe-review-timeout");
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const value = await runtime.approveSafeMethod({ reviewId, fingerprint });
+      const value = await Promise.race([
+        approval,
+        new Promise<typeof timeout>((resolve) => {
+          timer = setTimeout(() => resolve(timeout), this.approvalTimeoutMs);
+        }),
+      ]);
+      if (value === timeout) {
+        // The local safe-method operation must not outlive a dismissed native
+        // review. Its runtime owns cancellation; do not await it here because
+        // a broken cancellation path must never keep the overlay busy.
+        void runtime.cancelAll().catch(() => undefined);
+        void approval.catch(() => undefined);
+        throw new WalletConnectApprovalFailure("approval-timeout");
+      }
       if (
         pending.lifecycleRejected ||
         this.revokedTopics.has(pending.identity.topic) ||
-        !this.client.getActiveSessions()[pending.identity.topic]
+        !this.observedActiveSessions()[pending.identity.topic]
       ) {
         if (pending.lifecycleRejected) {
           const recorded = await this.requestJournal.recordTerminal(
@@ -1559,7 +1874,7 @@ export class WalletConnectTransport {
     } catch (error) {
       if (
         this.revokedTopics.has(pending.identity.topic) ||
-        !this.client.getActiveSessions()[pending.identity.topic]
+        !this.observedActiveSessions()[pending.identity.topic]
       ) {
         return false;
       }
@@ -1585,6 +1900,7 @@ export class WalletConnectTransport {
       }
       return false;
     } finally {
+      if (timer) clearTimeout(timer);
       if (this.activeSafeSettlementReviewId === reviewId) {
         this.activeSafeSettlementReviewId = undefined;
       }
@@ -1609,7 +1925,7 @@ export class WalletConnectTransport {
       await runtime.rejectSafeMethod(reviewId);
       if (
         this.revokedTopics.has(pending.identity.topic) ||
-        !this.client.getActiveSessions()[pending.identity.topic]
+        !this.observedActiveSessions()[pending.identity.topic]
       ) {
         return false;
       }
@@ -1628,7 +1944,7 @@ export class WalletConnectTransport {
     } catch {
       if (
         this.revokedTopics.has(pending.identity.topic) ||
-        !this.client.getActiveSessions()[pending.identity.topic]
+        !this.observedActiveSessions()[pending.identity.topic]
       ) {
         return false;
       }
@@ -1829,6 +2145,7 @@ export class WalletConnectTransport {
   }
 
   private async handleRequest(event: WalletKitTypes.SessionRequest) {
+    this.observeTimedOutApprovalSessions();
     const responseTarget = requestResponseTarget(event);
     if (!responseTarget || this.revokedTopics.has(responseTarget.topic)) return;
     const now = Math.floor(Date.now() / 1000);
@@ -2220,7 +2537,7 @@ export class WalletConnectTransport {
   private readWalletCallRuntime(
     topic: string,
   ): WalletCallExecutionRuntime | undefined {
-    const session = this.client.getActiveSessions()[topic];
+    const session = this.observedActiveSessions()[topic];
     const account = this.account;
     if (
       !session ||
@@ -2352,7 +2669,7 @@ export class WalletConnectTransport {
   private readRequestRuntime(
     topic: string,
   ): WalletConnectRequestRuntime | undefined {
-    const session = this.client.getActiveSessions()[topic];
+    const session = this.observedActiveSessions()[topic];
     const account = this.account;
     if (
       !session ||
@@ -2762,7 +3079,7 @@ export class WalletConnectTransport {
     if (!lease) return false;
     if (
       this.revokedTopics.has(identity.topic) ||
-      !this.client.getActiveSessions()[identity.topic]
+      !this.observedActiveSessions()[identity.topic]
     ) {
       await lease.settle(false);
       await this.requestJournal.clearTopic(identity.topic);
@@ -2819,11 +3136,188 @@ export class WalletConnectTransport {
   }
 
   private activeSessionTopics() {
-    const topics = Object.keys(this.client.getActiveSessions()).sort();
+    const topics = Object.keys(this.observedActiveSessions()).sort();
     if (topics.some((topic) => !TOPIC.test(topic))) {
       throw new Error("WalletConnect session state is malformed");
     }
     return Object.freeze(topics);
+  }
+
+  /** Builds bounded public-only evidence before a relay can create a session. */
+  private createApprovalDenial(
+    proposal: WalletKitTypes.SessionProposal["params"],
+    namespaceFingerprint: `0x${string}`,
+    topicsBefore: ReadonlySet<string>,
+  ) {
+    const now = Math.floor(Date.now() / 1_000);
+    const pairingTopic = proposal.pairingTopic;
+    if (typeof pairingTopic !== "string" || !TOPIC.test(pairingTopic)) return;
+    return Object.freeze({
+      pairingTopic,
+      namespaceFingerprint,
+      expiresAt: now + APPROVAL_DENIAL_LIFETIME_SECONDS,
+      topicsBefore: Object.freeze(
+        topicsBefore.size <= MAX_APPROVAL_DENIAL_TOPICS
+          ? [...topicsBefore].sort()
+          : [],
+      ),
+    });
+  }
+
+  /** Activates a prewritten marker only after the exact approval has failed or timed out. */
+  private activateApprovalDenial(
+    marker: WalletConnectApprovalDenial,
+    runtime: WalletConnectSafeGuardrailRuntime | undefined,
+    matchingTopic?: string,
+  ) {
+    this.approvalDenials.set(this.approvalDenialKey(marker), marker);
+    this.observeTimedOutApprovalSessions(runtime);
+    if (matchingTopic && TOPIC.test(matchingTopic)) {
+      void this.disconnectTopics([matchingTopic], runtime);
+    }
+  }
+
+  private approvalDenialKey(marker: WalletConnectApprovalDenial) {
+    return `${marker.pairingTopic}:${marker.namespaceFingerprint}`;
+  }
+
+  private async persistApprovalDenial(marker: WalletConnectApprovalDenial) {
+    return this.boundApprovalDenialWrite(() =>
+      this.approvalDenialStore.record(marker),
+    );
+  }
+
+  private async retireApprovalDenial(marker: WalletConnectApprovalDenial) {
+    return this.boundApprovalDenialWrite(() =>
+      this.approvalDenialStore.retire(marker),
+    );
+  }
+
+  private async boundApprovalDenialWrite(operation: () => Promise<boolean>) {
+    const timeout = Symbol("walletconnect-approval-denial-storage-timeout");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const recorded = await Promise.race([
+        operation(),
+        new Promise<typeof timeout>((resolve) => {
+          timer = setTimeout(
+            () => resolve(timeout),
+            APPROVAL_DENIAL_PERSIST_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      return recorded === true;
+    } catch {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /** Fail closed if durable late-approval evidence cannot be retained. */
+  private failClosedApprovalDenial(
+    runtime: WalletConnectSafeGuardrailRuntime | undefined,
+  ) {
+    if (this.approvalDenialStorageUnavailable) return;
+    this.approvalDenialStorageUnavailable = true;
+    this.authoritySuspended = true;
+    this.proposalAuthorityEpoch += 1n;
+    this.accountConfigured = true;
+    this.account = undefined;
+    this.signingHandler = undefined;
+    this.walletCallHandler = undefined;
+    this.transactionHandler = undefined;
+    this.chainHandler = undefined;
+    this.activityRecorder = undefined;
+    this.safetyRuntime = undefined;
+    this.cancelActiveSigning();
+    this.rejectAllGuardrailWarnings();
+    const proposals = [...this.proposals.keys()];
+    this.proposals.clear();
+    this.proposalGrants.clear();
+    proposals.forEach((id) => this.emit({ type: "proposal-closed", id }));
+    const topics = Object.keys(this.client.getActiveSessions()).filter(
+      (topic) => TOPIC.test(topic),
+    );
+    this.fenceTopics(topics, runtime);
+    void this.serializeWithdrawal(() => this.prepareTopicRevocations(topics))
+      .then(() =>
+        Promise.allSettled(
+          topics.map((topic) => this.scheduleRemoteDisconnect(topic)),
+        ),
+      )
+      .catch(() => undefined);
+  }
+
+  /** Reads active sessions through the failed-approval fence before exposing any of them. */
+  private observedActiveSessions() {
+    const sessions = this.client.getActiveSessions();
+    this.fenceTimedOutApprovalSessions(sessions);
+    return sessions;
+  }
+
+  private observeTimedOutApprovalSessions(
+    runtime: WalletConnectSafeGuardrailRuntime | undefined = this.safetyRuntime,
+  ) {
+    this.fenceTimedOutApprovalSessions(
+      this.client.getActiveSessions(),
+      runtime,
+    );
+  }
+
+  private fenceTimedOutApprovalSessions(
+    sessions: ReturnType<Client["getActiveSessions"]>,
+    runtime: WalletConnectSafeGuardrailRuntime | undefined = this.safetyRuntime,
+  ) {
+    const now = Math.floor(Date.now() / 1_000);
+    for (const [key, marker] of this.approvalDenials) {
+      if (marker.expiresAt <= now) this.approvalDenials.delete(key);
+    }
+    if (this.approvalDenials.size === 0) return;
+    const topics: string[] = [];
+    for (const [topic, session] of Object.entries(sessions)) {
+      if (!TOPIC.test(topic) || this.revokedTopics.has(topic)) continue;
+      const pairingTopic = session.pairingTopic;
+      if (!TOPIC.test(pairingTopic)) continue;
+      if (
+        [...this.approvalDenials.values()].some(
+          (marker) =>
+            marker.pairingTopic === pairingTopic &&
+            !marker.topicsBefore.includes(topic),
+        )
+      ) {
+        topics.push(topic);
+      }
+    }
+    if (topics.length > 0) {
+      // disconnectTopics fences synchronously before its first await. The caller therefore never
+      // receives this late session as usable authority even when relay teardown hangs forever.
+      void this.disconnectTopics(topics, runtime);
+    }
+  }
+
+  /** Fallback only for malformed proposal pairing evidence. */
+  private fenceNewOrMatchingApprovalSessions(
+    topicsBefore: ReadonlySet<string>,
+    runtime: WalletConnectSafeGuardrailRuntime | undefined,
+    matchingTopic?: string,
+  ) {
+    let activeTopics: readonly string[];
+    try {
+      activeTopics = this.activeSessionTopics();
+    } catch {
+      if (matchingTopic && TOPIC.test(matchingTopic)) {
+        void this.disconnectTopics([matchingTopic], runtime);
+      }
+      return;
+    }
+    const topics = new Set(
+      activeTopics.filter(
+        (topic) => !topicsBefore.has(topic) || topic === matchingTopic,
+      ),
+    );
+    if (matchingTopic && TOPIC.test(matchingTopic)) topics.add(matchingTopic);
+    if (topics.size > 0) void this.disconnectTopics([...topics], runtime);
   }
 
   private fenceTopics(
@@ -3513,6 +4007,43 @@ function qualifiedInvalidParams(): QualifiedChainResolution {
     outcome: "error" as const,
     code: -32602 as const,
     message: "Invalid chain request parameters.",
+  });
+}
+
+function sameStringSet(
+  left: readonly string[] | undefined,
+  right: readonly string[] | undefined,
+) {
+  const normalizedLeft = left ?? [];
+  const normalizedRight = right ?? [];
+  if (normalizedLeft.length !== normalizedRight.length) return false;
+  const expected = new Set(normalizedRight);
+  return (
+    expected.size === normalizedRight.length &&
+    new Set(normalizedLeft).size === normalizedLeft.length &&
+    normalizedLeft.every((value) => expected.has(value))
+  );
+}
+
+/** A returned session must be exactly the namespace set Wren approved. */
+function sessionMatchesApprovedNamespaces(
+  session: Pick<SessionTypes.Struct, "namespaces">,
+  approved: ReturnType<typeof buildApprovedNamespaces>,
+) {
+  const expectedKeys = Object.keys(approved).sort();
+  const actualKeys = Object.keys(session.namespaces).sort();
+  if (!sameStringSet(actualKeys, expectedKeys)) return false;
+  return expectedKeys.every((namespace) => {
+    const expected = approved[namespace];
+    const actual = session.namespaces[namespace];
+    return (
+      expected !== undefined &&
+      actual !== undefined &&
+      sameStringSet(actual.accounts, expected.accounts) &&
+      sameStringSet(actual.chains, expected.chains) &&
+      sameStringSet(actual.events, expected.events) &&
+      sameStringSet(actual.methods, expected.methods)
+    );
   });
 }
 

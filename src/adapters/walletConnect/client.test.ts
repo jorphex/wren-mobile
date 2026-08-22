@@ -5,6 +5,7 @@ import { keccak256 } from "ethers";
 import { createSecretAccount } from "../../domain/account";
 import {
   getWalletConnectTransport,
+  WalletConnectApprovalFailure,
   WalletConnectTransport,
   type WalletConnectSigningHandler,
   type WalletConnectTransactionHandler,
@@ -16,6 +17,10 @@ import {
   type AsyncStringKeyValueStore,
 } from "./requestJournal";
 import { WalletConnectRevocationStore } from "./revocationStore";
+import {
+  WalletConnectApprovalDenialStore,
+  type WalletConnectApprovalDenial,
+} from "./approvalDenialStore";
 
 const topic = "a".repeat(64);
 const pairingUri = `wc:${"c".repeat(64)}@2?relay-protocol=irn&symKey=${"d".repeat(64)}`;
@@ -93,6 +98,11 @@ class FakeWalletKitClient {
   failDisconnects = false;
   holdDisconnects = false;
   holdApprovals = false;
+  holdRejections = false;
+  omitApprovedSession = false;
+  approvalFailure: Error | undefined;
+  approvalFailureSession: typeof this.session | undefined;
+  approvalSession: typeof this.session | undefined;
   holdPairs = false;
   pairFailure: Error | undefined;
   pendingRequests: ReturnType<typeof personalSignEvent>[] = [];
@@ -100,6 +110,7 @@ class FakeWalletKitClient {
   private readonly approvedSessions = new Map<string, typeof this.session>();
   private disconnectRelease: (() => void) | undefined;
   private approvalRelease: ((session: typeof this.session) => void) | undefined;
+  private rejectionRelease: (() => void) | undefined;
   private approvalStartedResolve: (() => void) | undefined;
   private pairRelease: (() => void) | undefined;
   readonly approvalStarted = new Promise<void>((resolve) => {
@@ -108,6 +119,7 @@ class FakeWalletKitClient {
 
   readonly session = {
     topic,
+    pairingTopic: "c".repeat(64),
     expiry: Math.floor(Date.now() / 1_000) + 3_600,
     namespaces: {
       eip155: {
@@ -155,12 +167,23 @@ class FakeWalletKitClient {
   async approveSession(input: unknown) {
     this.approvals.push(input);
     this.approvalStartedResolve?.();
+    if (this.approvalFailure) {
+      if (this.approvalFailureSession) {
+        this.approvedSessions.set(
+          this.approvalFailureSession.topic,
+          this.approvalFailureSession,
+        );
+      }
+      throw this.approvalFailure;
+    }
     const approved = this.holdApprovals
       ? await new Promise<typeof this.session>((resolve) => {
           this.approvalRelease = resolve;
         })
-      : this.session;
-    this.approvedSessions.set(approved.topic, approved);
+      : (this.approvalSession ?? this.session);
+    if (!this.omitApprovedSession) {
+      this.approvedSessions.set(approved.topic, approved);
+    }
     return approved;
   }
 
@@ -168,8 +191,21 @@ class FakeWalletKitClient {
     this.approvalRelease?.(session);
   }
 
+  installSession(session: typeof this.session) {
+    this.approvedSessions.set(session.topic, session);
+  }
+
   async rejectSession() {
+    if (this.holdRejections) {
+      await new Promise<void>((resolve) => {
+        this.rejectionRelease = resolve;
+      });
+    }
     return undefined;
+  }
+
+  releaseRejection() {
+    this.rejectionRelease?.();
   }
 
   async pair(input: { uri: string }) {
@@ -217,22 +253,31 @@ function createTransport(
   revokedTopics: readonly string[] = [],
   qualificationBuild = false,
   proposalTimeoutMs?: number,
+  approvalTimeoutMs?: number,
+  approvalDenialStore = new WalletConnectApprovalDenialStore(new MemoryStore()),
+  approvalDenials: readonly WalletConnectApprovalDenial[] = [],
 ) {
   const Constructor = WalletConnectTransport as unknown as new (
     client: FakeWalletKitClient,
     journal: WalletConnectRequestJournal,
     revocations: WalletConnectRevocationStore,
+    approvalDenialStore: WalletConnectApprovalDenialStore,
     revokedTopics: readonly string[],
+    approvalDenials: readonly WalletConnectApprovalDenial[],
     qualificationBuild: boolean,
     proposalTimeoutMs?: number,
+    approvalTimeoutMs?: number,
   ) => WalletConnectTransport;
   return new Constructor(
     client,
     journal,
     revocations,
+    approvalDenialStore,
     revokedTopics,
+    approvalDenials,
     qualificationBuild,
     proposalTimeoutMs,
+    approvalTimeoutMs,
   );
 }
 
@@ -2795,6 +2840,386 @@ describe("WalletConnect transport settlement", () => {
     assert.deepEqual(client.approvals, []);
   });
 
+  test("returns safe approval categories and verifies the established session", async () => {
+    const relayClient = new FakeWalletKitClient();
+    const relayEvent = proposalEvent();
+    relayClient.pendingProposals = { [relayEvent.id]: relayEvent.params };
+    relayClient.approvalFailure = new Error("401 project id rejected");
+    const relayTransport = createTransport(relayClient);
+    relayTransport.setAccount(account, signingHandler());
+    relayClient.emit("session_proposal", relayEvent);
+    await assert.rejects(
+      relayTransport.approveProposal(relayEvent.id, account.id),
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "relay-configuration",
+    );
+
+    const missingClient = new FakeWalletKitClient();
+    const missingEvent = proposalEvent(906);
+    const missingTopic = "e".repeat(64);
+    missingClient.holdApprovals = true;
+    missingClient.omitApprovedSession = true;
+    missingClient.pendingProposals = { [missingEvent.id]: missingEvent.params };
+    const missingTransport = createTransport(missingClient);
+    missingTransport.setAccount(account, signingHandler());
+    missingClient.emit("session_proposal", missingEvent);
+    const missingApproval = missingTransport.approveProposal(
+      missingEvent.id,
+      account.id,
+    );
+    await missingClient.approvalStarted;
+    missingClient.releaseApproval({
+      ...missingClient.session,
+      topic: missingTopic,
+    });
+    await assert.rejects(
+      missingApproval,
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "session-not-established",
+    );
+    await waitFor(() => missingClient.disconnects.includes(missingTopic));
+  });
+
+  test("times out stalled approval and revokes a session that arrives late", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(907);
+    const lateTopic = "f".repeat(64);
+    client.holdApprovals = true;
+    client.pendingProposals = { [event.id]: event.params };
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      undefined,
+      5,
+    );
+    transport.setAccount(account, signingHandler());
+    client.emit("session_proposal", event);
+
+    await assert.rejects(
+      transport.approveProposal(event.id, account.id),
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "approval-timeout",
+    );
+    client.releaseApproval({ ...client.session, topic: lateTopic });
+    await waitFor(() => client.disconnects.includes(lateTopic));
+  });
+
+  test("denies a session installed after approval timeout while approval never settles", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(909);
+    const installedTopic = "d".repeat(64);
+    const denialStore = new WalletConnectApprovalDenialStore(new MemoryStore());
+    let signingCalls = 0;
+    client.holdApprovals = true;
+    client.pendingProposals = { [event.id]: event.params };
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      undefined,
+      5,
+      denialStore,
+    );
+    transport.setAccount(account, {
+      personalSign: async () => {
+        signingCalls += 1;
+        assert.fail("a locally denied late session must never start signing");
+      },
+      cancel: async () => undefined,
+    });
+    client.emit("session_proposal", event);
+    const approval = transport.approveProposal(event.id, account.id);
+    await client.approvalStarted;
+
+    await assert.rejects(
+      approval,
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "approval-timeout",
+    );
+    assert.equal(client.disconnects.includes(installedTopic), false);
+    const sessionsBeforeLateInstall = transport.sessionCount();
+    client.installSession({
+      ...client.session,
+      topic: installedTopic,
+      namespaces: {
+        eip155: {
+          ...client.session.namespaces.eip155,
+          methods: [
+            ...client.session.namespaces.eip155.methods,
+            "wallet_switchEthereumChain",
+          ],
+        },
+      },
+    });
+    client.emit("session_request", {
+      ...personalSignEvent(9091),
+      topic: installedTopic,
+    });
+    await waitFor(() => client.disconnects.includes(installedTopic));
+    assert.equal(signingCalls, 0);
+    assert.equal(transport.sessionCount(), sessionsBeforeLateInstall);
+    assert.equal(
+      transport.sessionViews().some((session) => session.id === installedTopic),
+      false,
+    );
+
+    const storedDenials = await denialStore.list();
+    assert.equal(storedDenials?.length, 1);
+    const restoredClient = new FakeWalletKitClient();
+    restoredClient.installSession({
+      ...client.session,
+      topic: installedTopic,
+      namespaces: {
+        eip155: {
+          ...client.session.namespaces.eip155,
+          methods: [
+            ...client.session.namespaces.eip155.methods,
+            "wallet_switchEthereumChain",
+          ],
+        },
+      },
+    });
+    restoredClient.pendingRequests = [
+      { ...personalSignEvent(9092), topic: installedTopic },
+    ];
+    let restoredSigningCalls = 0;
+    const restored = createTransport(
+      restoredClient,
+      undefined,
+      undefined,
+      [],
+      false,
+      undefined,
+      5,
+      denialStore,
+      storedDenials ?? [],
+    );
+    restored.setAccount(account, {
+      personalSign: async () => {
+        restoredSigningCalls += 1;
+        assert.fail("a restored late session must never start signing");
+      },
+      cancel: async () => undefined,
+    });
+    await waitFor(() => restoredClient.disconnects.includes(installedTopic));
+    assert.equal(restoredSigningCalls, 0);
+    assert.equal(
+      restored.sessionViews().some((session) => session.id === installedTopic),
+      false,
+    );
+  });
+
+  test("retires a prewritten approval denial only after exact session validation", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(9093);
+    const denialStore = new WalletConnectApprovalDenialStore(new MemoryStore());
+    const approvedTopic = "e".repeat(64);
+    client.holdApprovals = true;
+    client.pendingProposals = { [event.id]: event.params };
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      undefined,
+      5,
+      denialStore,
+    );
+    transport.setAccount(account, signingHandler());
+    client.emit("session_proposal", event);
+    const approval = transport.approveProposal(event.id, account.id);
+    await client.approvalStarted;
+    assert.equal((await denialStore.list())?.length, 1);
+    const requestedNamespaces = (
+      client.approvals[0] as {
+        readonly namespaces: typeof client.session.namespaces;
+      }
+    ).namespaces;
+
+    client.releaseApproval({
+      ...client.session,
+      topic: approvedTopic,
+      namespaces: requestedNamespaces,
+    });
+    await approval;
+
+    assert.equal((await denialStore.list())?.length, 0);
+    assert.equal(client.disconnects.includes(approvedTopic), false);
+    assert.equal(
+      transport.sessionViews().some((session) => session.id === approvedTopic),
+      true,
+    );
+  });
+
+  test("fences an exact returned session when denial retirement cannot be persisted", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(9094);
+    const denialStorage = new MemoryStore();
+    const denialStore = new WalletConnectApprovalDenialStore(denialStorage);
+    const approvedTopic = "f".repeat(64);
+    client.holdApprovals = true;
+    client.pendingProposals = { [event.id]: event.params };
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      undefined,
+      5,
+      denialStore,
+    );
+    transport.setAccount(account, signingHandler());
+    client.emit("session_proposal", event);
+    const approval = transport.approveProposal(event.id, account.id);
+    await client.approvalStarted;
+    const requestedNamespaces = (
+      client.approvals[0] as {
+        readonly namespaces: typeof client.session.namespaces;
+      }
+    ).namespaces;
+    denialStorage.failWrites = true;
+    client.releaseApproval({
+      ...client.session,
+      topic: approvedTopic,
+      namespaces: requestedNamespaces,
+    });
+
+    await assert.rejects(
+      approval,
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "storage-unavailable",
+    );
+    await waitFor(() => client.disconnects.includes(approvedTopic));
+    assert.equal(
+      transport.sessionViews().some((session) => session.id === approvedTopic),
+      false,
+    );
+  });
+
+  test("fails closed when a timed-out approval denial cannot be persisted", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(9092);
+    const denialStorage = new MemoryStore();
+    denialStorage.failWrites = true;
+    client.holdApprovals = true;
+    client.pendingProposals = { [event.id]: event.params };
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      undefined,
+      5,
+      new WalletConnectApprovalDenialStore(denialStorage),
+    );
+    transport.setAccount(account, signingHandler());
+    client.emit("session_proposal", event);
+
+    await assert.rejects(
+      transport.approveProposal(event.id, account.id),
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "storage-unavailable",
+    );
+    assert.deepEqual(client.approvals, []);
+    assert.equal(transport.sessionCount(), 0);
+    transport.setAccount(account, signingHandler());
+    assert.equal(transport.sessionCount(), 0);
+  });
+
+  test("fences a session installed before approval rejects", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(910);
+    const installedTopic = "e".repeat(64);
+    client.pendingProposals = { [event.id]: event.params };
+    client.approvalFailure = new Error("relay unavailable");
+    client.approvalFailureSession = {
+      ...client.session,
+      topic: installedTopic,
+    };
+    const transport = createTransport(client);
+    transport.setAccount(account, signingHandler());
+    client.emit("session_proposal", event);
+
+    await assert.rejects(
+      transport.approveProposal(event.id, account.id),
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "relay-unavailable",
+    );
+    await waitFor(() => client.disconnects.includes(installedTopic));
+  });
+
+  test("revokes an overgranted returned session", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(911);
+    const returnedTopic = "f".repeat(64);
+    client.pendingProposals = { [event.id]: event.params };
+    client.approvalSession = {
+      ...client.session,
+      topic: returnedTopic,
+      namespaces: {
+        eip155: {
+          ...client.session.namespaces.eip155,
+          methods: ["eth_accounts", "eth_requestAccounts", "personal_sign"],
+        },
+      },
+    };
+    const transport = createTransport(client);
+    transport.setAccount(account, signingHandler());
+    client.emit("session_proposal", event);
+
+    await assert.rejects(
+      transport.approveProposal(event.id, account.id),
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "session-capabilities-mismatch",
+    );
+    await waitFor(() => client.disconnects.includes(returnedTopic));
+  });
+
+  test("returns control when proposal rejection stalls", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(908);
+    const closed: number[] = [];
+    client.holdRejections = true;
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      undefined,
+      5,
+    );
+    transport.subscribe((event) => {
+      if (event.type === "proposal-closed") closed.push(event.id);
+    });
+    client.emit("session_proposal", event);
+
+    await assert.rejects(
+      transport.rejectProposal(event.id),
+      (error) =>
+        error instanceof WalletConnectApprovalFailure &&
+        error.category === "approval-timeout",
+    );
+    assert.deepEqual(closed, []);
+    client.releaseRejection();
+  });
+
   test("fences a session returned after proposal authority changes during approval", async () => {
     const client = new FakeWalletKitClient();
     const event = proposalEvent();
@@ -2878,6 +3303,62 @@ describe("WalletConnect transport settlement", () => {
     const response = client.responses[0]?.response as { result?: unknown };
     assert.equal(response.result, true);
     assert.deepEqual(events, ["present", "approve"]);
+  });
+
+  test("times out a stalled safe review approval and records a terminal denial", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods = [
+      "eth_accounts",
+      "eth_requestAccounts",
+      "wallet_watchAsset",
+    ];
+    const baseRuntime = safetyRuntime([]);
+    let cancellationCalls = 0;
+    const runtime: WalletConnectSafeGuardrailRuntime = {
+      ...baseRuntime,
+      approveSafeMethod: async () => new Promise<true>(() => undefined),
+      cancelAll: async () => {
+        cancellationCalls += 1;
+        return { safeCancelled: 1 };
+      },
+    };
+    const transport = createTransport(
+      client,
+      undefined,
+      undefined,
+      [],
+      false,
+      undefined,
+      5,
+    );
+    transport.setAccount(
+      account,
+      undefined,
+      ["eip155:1"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      runtime,
+    );
+    client.emit("session_request", watchAssetEvent(725));
+    await waitFor(() => transport.pendingSafeMethodReviews().length === 1);
+
+    assert.equal(
+      await transport.approveSafeMethodReview(
+        "wc-safe-review:0123456789abcdef0123456789abcdef",
+        `0x${"1".repeat(64)}`,
+      ),
+      false,
+    );
+    await waitFor(
+      () => cancellationCalls === 1 && client.responses.length === 1,
+    );
+    const response = client.responses[0]?.response as {
+      error?: { code?: unknown };
+    };
+    assert.equal(response.error?.code, -32603);
+    assert.equal(transport.pendingSafeMethodReviews().length, 0);
   });
 
   test("an add-chain commit survives only its own synchronous registry refresh", async () => {

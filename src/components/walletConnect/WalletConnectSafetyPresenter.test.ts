@@ -27,7 +27,19 @@ test("the global safety presenter requires exact review evidence for every decis
   assert.match(presenter, /visible=\{warning !== undefined\}/u);
   assert.match(presenter, /cancelLabel="Decline"/u);
   assert.doesNotMatch(presenter, /cancelLabel="Reject"/u);
-  assert.match(presenter, /confirmDisabled=\{safe === undefined\}/u);
+  assert.match(
+    presenter,
+    /confirmDisabled=\{safe === undefined \|\| failedSafeReview\}/u,
+  );
+  assert.match(presenter, /WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE/u);
+  assert.match(
+    presenter,
+    /message=\{failedSafeReview \? state\.message : undefined\}/u,
+  );
+  assert.match(
+    presenter,
+    /cancelLabel=\{failedSafeReview \? "Close" : "Decline"\}/u,
+  );
   assert.match(presenter, /label="Full address"/u);
   assert.match(presenter, /value="This account only"/u);
   assert.match(presenter, /label="Connected app"/u);

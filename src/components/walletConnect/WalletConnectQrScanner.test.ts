@@ -22,7 +22,10 @@ test("scanner delegates one QR-only back camera to the shared focused foreground
   assert.match(source, /onLifecycleInactive=\{resetScan\}/u);
   assert.match(source, /const cameraActive = scanState === "idle"/u);
   assert.match(source, /paused=\{!cameraActive\}/u);
-  assert.match(source, /pausedLabel="Connecting…"/u);
+  assert.match(source, /scanState === "pairing"/u);
+  assert.match(source, /"Connecting…"/u);
+  assert.match(source, /"Camera unavailable"/u);
+  assert.match(source, /"Try again"/u);
   assert.match(
     cameraSource,
     /const active = visible && focused && foreground/u,

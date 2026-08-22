@@ -25,6 +25,9 @@ test("WalletConnect presents coarse errors for the exact failed action", () => {
     assert.match(hook, new RegExp(message.replaceAll(".", "\\."), "u"));
   }
   assert.doesNotMatch(hook, /WalletConnect action failed/u);
+  assert.match(hook, /WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE/u);
+  assert.match(hook, /if \(!approved\) retainFailedSafeMethodReview/u);
+  assert.match(hook, /if \(!rejected\) retainFailedSafeMethodReview/u);
   assert.match(hook, /presentWalletConnectRequester\(review\.requester\)/u);
 });
 
@@ -33,7 +36,10 @@ test("Control has one connected-apps entry that opens the existing surface", () 
   assert.doesNotMatch(control, /title: "WalletConnect"/u);
   assert.match(control, /params: \{ sheet: "connections" \}/u);
   assert.match(control, /title="Control"/u);
-  assert.match(control, /accessibilityHint=\{`Opens \$\{row\.title\}`\}/u);
+  assert.doesNotMatch(
+    control,
+    /accessibilityHint=\{`Opens \$\{row\.title\}`\}/u,
+  );
   assert.match(control, /divided=\{index < rows\.length - 1\}/u);
   assert.match(control, /showChevron/u);
 });

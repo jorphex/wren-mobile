@@ -12,6 +12,7 @@ import {
   type WalletConnectChainHandler,
   type WalletConnectTransport,
   type WalletConnectAuthorityWithdrawal,
+  WalletConnectApprovalFailure,
   type WalletConnectPairingState,
 } from "../adapters/walletConnect/client";
 import { nativeVault } from "../adapters/nativeVault/vault";
@@ -42,6 +43,9 @@ import {
 
 const PROJECT_ID = /^[0-9a-f]{32}$/i;
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
+/** A completed safe review may still need one explicit, non-actionable UI outcome. */
+export const WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE =
+  "This WalletConnect request did not finish. It was not allowed.";
 
 type TransportStatus = "disabled" | "starting" | "ready" | "error";
 
@@ -61,6 +65,32 @@ function pairingRecoveryMessage(pairing: WalletConnectPairingState) {
       return "WalletConnect could not listen for the connection request. Try again with a new URI.";
     default:
       return "WalletConnect could not start this connection. Scan again or paste a new URI.";
+  }
+}
+
+function approvalRecoveryMessage(error: unknown) {
+  if (!(error instanceof WalletConnectApprovalFailure)) {
+    return "The connection did not finish. Check your connection, then scan a new code.";
+  }
+  switch (error.category) {
+    case "request-expired":
+      return "This request expired. Scan a new code.";
+    case "authority-changed":
+      return "The selected account changed. Scan a new code and review it again.";
+    case "unsupported-request":
+      return "This app requires access Wren cannot grant. Start a new request with supported networks and methods.";
+    case "relay-configuration":
+      return "This build cannot finish the relay connection. Check its WalletConnect project settings.";
+    case "approval-timeout":
+      return "The app did not confirm in time. Check your connection, then scan a new code.";
+    case "storage-unavailable":
+      return "WalletConnect was paused because its local safety state could not be saved. Restart Wren, then scan a new code.";
+    case "session-not-established":
+      return "The app did not establish a session. Scan a new code and try again.";
+    case "session-capabilities-mismatch":
+      return "The app established a session Wren could not accept. Scan a new code and try again.";
+    case "relay-unavailable":
+      return "The relay did not finish the connection. Check your connection, then scan a new code.";
   }
 }
 
@@ -695,31 +725,39 @@ export function useWalletConnect(
   const run = useCallback(
     async <Result>(
       operation: (client: WalletConnectTransport) => Promise<Result>,
-      failureMessage: string,
+      failureMessage: string | ((error: unknown) => string),
     ): Promise<Result> => {
+      const fallback =
+        typeof failureMessage === "string"
+          ? failureMessage
+          : "This WalletConnect action did not finish.";
       const client = transport.current;
       if (!client) {
-        setState((current) => ({ ...current, message: failureMessage }));
-        throw new Error(failureMessage);
+        setState((current) => ({ ...current, message: fallback }));
+        throw new Error(fallback);
       }
       let operationId: number;
       try {
         operationId = operationFence.current.begin();
       } catch {
-        setState((current) => ({ ...current, message: failureMessage }));
-        throw new Error(failureMessage);
+        setState((current) => ({ ...current, message: fallback }));
+        throw new Error(fallback);
       }
       setBusy(true);
       setState((current) => ({ ...current, message: undefined }));
       try {
         return await operation(client);
-      } catch {
+      } catch (error) {
+        const safeMessage =
+          typeof failureMessage === "string"
+            ? failureMessage
+            : failureMessage(error);
         setState((current) => ({
           ...current,
           // A transport pairing event may have supplied more useful safe copy.
-          message: current.message ?? failureMessage,
+          message: current.message ?? safeMessage,
         }));
-        throw new Error(failureMessage);
+        throw new Error(safeMessage);
       } finally {
         if (operationFence.current.complete(operationId)) setBusy(false);
       }
@@ -785,21 +823,74 @@ export function useWalletConnect(
     setState((current) => ({ ...current, chainSwitch: undefined }));
     pending.resolve(approved);
   }, []);
+  const retainFailedSafeMethodReview = useCallback(
+    (
+      reviewId: string,
+      presentation: WalletConnectState["safeMethodReview"],
+    ) => {
+      if (!presentation) return;
+      setState((current) => {
+        // A subsequent request must never be covered by an older failure.
+        if (
+          current.safeMethodReview !== undefined &&
+          current.safeMethodReview.reviewId !== reviewId
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          safeMethodReview: presentation,
+          message: WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE,
+        };
+      });
+    },
+    [],
+  );
   const approveSafeMethodReview = useCallback(
-    (reviewId: string, fingerprint: string) =>
-      run(
+    async (reviewId: string, fingerprint: string) => {
+      const presentation =
+        state.safeMethodReview?.reviewId === reviewId
+          ? state.safeMethodReview
+          : undefined;
+      const approved = await run(
         (client) => client.approveSafeMethodReview(reviewId, fingerprint),
         "Could not approve this WalletConnect request.",
-      ),
-    [run],
+      );
+      if (!approved) retainFailedSafeMethodReview(reviewId, presentation);
+      return approved;
+    },
+    [retainFailedSafeMethodReview, run, state.safeMethodReview],
   );
   const rejectSafeMethodReview = useCallback(
-    (reviewId: string) =>
-      run(
+    async (reviewId: string) => {
+      if (
+        state.message === WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE &&
+        state.safeMethodReview?.reviewId === reviewId
+      ) {
+        setState((current) =>
+          current.message === WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE &&
+          current.safeMethodReview?.reviewId === reviewId
+            ? {
+                ...current,
+                message: undefined,
+                safeMethodReview: undefined,
+              }
+            : current,
+        );
+        return true;
+      }
+      const presentation =
+        state.safeMethodReview?.reviewId === reviewId
+          ? state.safeMethodReview
+          : undefined;
+      const rejected = await run(
         (client) => client.rejectSafeMethodReview(reviewId),
         "Could not reject this WalletConnect request.",
-      ),
-    [run],
+      );
+      if (!rejected) retainFailedSafeMethodReview(reviewId, presentation);
+      return rejected;
+    },
+    [retainFailedSafeMethodReview, run, state.message, state.safeMethodReview],
   );
   const approveGuardrailWarning = useCallback(
     (reviewId: string, fingerprint: string) =>
@@ -865,7 +956,7 @@ export function useWalletConnect(
       }
       return run(
         (client) => client.approveProposal(proposal.id, expected.accountId),
-        "Could not approve this connection.",
+        approvalRecoveryMessage,
       );
     },
     rejectProposal: () => {

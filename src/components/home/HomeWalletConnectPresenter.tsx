@@ -5,7 +5,12 @@ import type { WalletConnectSessionView } from "../../adapters/walletConnect/clie
 import type { useWalletConnect } from "../../application/useWalletConnect";
 import type { EvmChainConfig } from "../../domain/chain";
 import { networkPresentationName } from "../../design/networkPresentation";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
+import {
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../design/wren";
 import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
@@ -263,15 +268,10 @@ export function HomeWalletConnectPresenter({
             ) : null}
             {!proposal.compatibleWithCurrentCapabilities ? (
               <WrenNotice
-                message="This request asks for capabilities that are not available."
-                title="Cannot connect"
+                message="This request includes permissions Wren cannot grant. Review Not granted above, then decline and try again with a compatible request."
+                title="Unsupported request"
                 tone="warning"
               />
-            ) : null}
-            {!canApprove && !controller.busy ? (
-              <Text style={styles.blocked}>
-                Connect remains unavailable until all blocking checks pass.
-              </Text>
             ) : null}
             {controller.state.message ? (
               <Text accessibilityRole="alert" style={styles.error}>
@@ -445,6 +445,7 @@ function PairingContent({
   pairingMode: HomeWalletConnectPairingMode;
   pairingUri: string;
 }>) {
+  const largeText = useWrenLargeTextLayout();
   if (controller.state.status === "starting") {
     return (
       <WrenStateView
@@ -470,7 +471,7 @@ function PairingContent({
         kind="error"
         message="Could not start WalletConnect."
         onAction={controller.retryStart}
-        title="Cannot connect"
+        title="WalletConnect unavailable"
       />
     );
   }
@@ -516,22 +517,39 @@ function PairingContent({
           tone={recoverable ? "warning" : "pending"}
           title={recoverable ? "No request arrived" : "Waiting for request"}
         />
-        <View style={styles.pairingRecoveryActions}>
+        <View
+          style={[
+            styles.pairingRecoveryActions,
+            largeText && styles.pairingRecoveryActionsLargeText,
+          ]}
+        >
           {recoverable ? (
             <>
               <WrenButton
                 label="Scan again"
                 onPress={() => onSetPairingMode("scanner")}
+                style={styles.pairingRecoveryAction}
               />
               <WrenButton
                 label="Paste URI"
                 onPress={() => onSetPairingMode("paste")}
+                style={styles.pairingRecoveryAction}
                 variant="secondary"
               />
             </>
           ) : null}
-          <WrenButton label="Close" onPress={onClose} variant="secondary" />
         </View>
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={onClose}
+          style={({ pressed }) => [
+            styles.pairingClose,
+            pressed && styles.pairingClosePressed,
+          ]}
+        >
+          <Text style={styles.pairingCloseText}>Close</Text>
+        </Pressable>
       </View>
     );
   }
@@ -629,11 +647,21 @@ function SessionPermissionRow({
 
 const styles = StyleSheet.create({
   reviewFlow: { gap: wrenSpace[4] },
-  sessionFlow: { gap: wrenSpace[5] },
+  sessionFlow: { gap: wrenSpace[3] },
   pairingFlow: { gap: wrenSpace[3] },
-  pairingRecoveryActions: { gap: wrenSpace[2] },
+  pairingRecoveryActions: { flexDirection: "row", gap: wrenSpace[2] },
+  pairingRecoveryActionsLargeText: { flexDirection: "column" },
+  pairingRecoveryAction: { flex: 1 },
+  pairingClose: {
+    alignItems: "center",
+    alignSelf: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    minWidth: 72,
+  },
+  pairingClosePressed: { opacity: 0.68 },
+  pairingCloseText: { ...wrenTextStyles.small, color: wrenColors.gold },
   origin: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
-  blocked: { ...wrenTextStyles.small, color: wrenColors.warning },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

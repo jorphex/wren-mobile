@@ -102,7 +102,7 @@ function ActiveWalletConnectQrScanner({
     scanState === "invalid"
       ? "This is not a WalletConnect QR code."
       : scanState === "camera-error"
-        ? "Camera couldn't start. Close the scanner and try again."
+        ? "Camera couldn't start. Try again or close the scanner."
         : undefined;
   const cameraActive = scanState === "idle";
 
@@ -116,7 +116,13 @@ function ActiveWalletConnectQrScanner({
       onCancel={close}
       onLifecycleInactive={resetScan}
       paused={!cameraActive}
-      pausedLabel="Connecting…"
+      pausedLabel={
+        scanState === "pairing"
+          ? "Connecting…"
+          : scanState === "invalid"
+            ? "Scan paused"
+            : "Camera unavailable"
+      }
       testID="walletconnect-qr-scanner"
       title="Scan WalletConnect QR"
       visible={visible}
@@ -128,9 +134,9 @@ function ActiveWalletConnectQrScanner({
       ) : null}
 
       <View style={styles.actions}>
-        {scanState === "invalid" ? (
+        {scanState === "invalid" || scanState === "camera-error" ? (
           <WrenButton
-            label="Scan again"
+            label={scanState === "invalid" ? "Scan again" : "Try again"}
             onPress={resetScan}
             style={styles.action}
           />

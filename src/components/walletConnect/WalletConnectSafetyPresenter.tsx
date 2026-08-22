@@ -1,6 +1,9 @@
 import { StyleSheet, View } from "react-native";
 
-import type { WalletConnectState } from "../../application/useWalletConnect";
+import {
+  WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE,
+  type WalletConnectState,
+} from "../../application/useWalletConnect";
 import { wrenSpace } from "../../design/wren";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
@@ -31,12 +34,15 @@ export function WalletConnectSafetyPresenter({
   onRejectGuardrailWarning,
 }: WalletConnectSafetyPresenterProps) {
   const safe = state.safeMethodReview;
+  const failedSafeReview =
+    safe !== undefined &&
+    state.message === WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE;
   const warning = state.guardrailWarning;
   return (
     <>
       <WrenReviewOverlay
-        cancelLabel="Decline"
-        confirmDisabled={safe === undefined}
+        cancelLabel={failedSafeReview ? "Close" : "Decline"}
+        confirmDisabled={safe === undefined || failedSafeReview}
         confirmLabel="Allow"
         consequence="This change is saved only after you allow this exact review."
         onCancel={() => {
@@ -51,7 +57,12 @@ export function WalletConnectSafetyPresenter({
         title={safe ? safeTitle(safe.kind) : "WalletConnect request"}
         visible={safe !== undefined}
       >
-        {safe ? <SafeMethodFacts presentation={safe} /> : null}
+        {safe ? (
+          <SafeMethodFacts
+            message={failedSafeReview ? state.message : undefined}
+            presentation={safe}
+          />
+        ) : null}
       </WrenReviewOverlay>
       <WrenReviewOverlay
         cancelLabel="Decline"
@@ -76,13 +87,22 @@ export function WalletConnectSafetyPresenter({
 }
 
 function SafeMethodFacts({
+  message,
   presentation,
 }: Readonly<{
+  message: string | undefined;
   presentation: NonNullable<WalletConnectState["safeMethodReview"]>;
 }>) {
   const { review } = presentation;
   return (
     <View style={styles.content}>
+      {message ? (
+        <WrenNotice
+          message={message}
+          title="Request not completed"
+          tone="warning"
+        />
+      ) : null}
       <WrenNotice
         message={safeDescription(review.kind)}
         title="Connected-app request"
