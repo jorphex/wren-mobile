@@ -1553,7 +1553,6 @@ export default function HomeScreen() {
                   enabledAssetPortfolios.phase === "loading" &&
                   enabledPortfolio !== undefined
                 }
-                count={allPortfolioPresentation.count}
                 error={
                   enabledAssetPortfolios.phase === "error"
                     ? enabledAssetPortfolios.message
@@ -1589,7 +1588,6 @@ export default function HomeScreen() {
                     assetPortfolioPrices.cached === true)
                 }
                 chainId={chainSnapshot?.selected.id ?? "eip155:1"}
-                count={walletAssetInventory.length}
                 hasUnpriced={portfolioValuation.hasUnpriced}
                 items={walletAssetPreview}
                 nativeBalanceText={nativeBalanceText}
@@ -1939,7 +1937,14 @@ function HomeRadioRow({
           >
             {title}
           </Text>
-          <Text style={styles.selectionRowSubtitle}>{subtitle}</Text>
+          <Text
+            style={[
+              styles.selectionRowSubtitle,
+              checked && styles.selectionRowTextSelected,
+            ]}
+          >
+            {subtitle}
+          </Text>
         </View>
       </View>
     </WrenSelectionOption>
@@ -1983,10 +1988,10 @@ const styles = StyleSheet.create({
   },
   requestBanner: {
     alignItems: "center",
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
+    backgroundColor: wrenColors.mossSoft,
+    borderColor: wrenColors.mossBorder,
     borderWidth: 1,
+    borderRadius: wrenRadii.control,
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 56,
@@ -2040,6 +2045,7 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiRegular,
   },
   selectionRowTitleSelected: {
+    color: wrenColors.goldHover,
     fontFamily: wrenFonts.uiMedium,
   },
   selectionRowSubtitle: {
@@ -2047,6 +2053,7 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
     marginTop: 3,
   },
+  selectionRowTextSelected: { color: wrenColors.goldHover },
   sheetBody: {
     color: wrenColors.textTertiary,
     fontFamily: wrenFonts.uiRegular,
@@ -2067,5 +2074,5 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginVertical: wrenSpace[2],
   },
-  pressed: { opacity: 0.74, transform: [{ translateY: 1 }] },
+  pressed: { backgroundColor: wrenColors.mossBorder },
 });

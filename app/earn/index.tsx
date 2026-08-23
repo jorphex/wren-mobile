@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { RefreshControl, StyleSheet, View } from "react-native";
 
 import {
+  EarnHero,
   EarnSection,
   EarnVaultRow,
 } from "../../src/components/earn/EarnPrimitives";
@@ -11,27 +12,28 @@ import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import {
+  WrenSelectionGroup,
+  WrenSelectionOption,
+} from "../../src/components/WrenSelection";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { WrenSunkenWell } from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
-  EARN_SUPPORTED_CHAIN_IDS,
-  type EarnChainId,
-} from "../../src/domain/earn";
-import { wrenColors, wrenSpace } from "../../src/design/wren";
-
-const chainLabel: Readonly<Record<EarnChainId, string>> = Object.freeze({
-  "eip155:1": "Ethereum",
-  "eip155:8453": "Base",
-  "eip155:747474": "Katana",
-});
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+} from "../../src/design/wren";
 
 export default function EarnOverviewScreen() {
   const router = useRouter();
+  const largeText = useWrenLargeTextLayout();
   const navigateOnce = useSingleNavigation();
   const catalog = useEarnCatalog();
   const refreshing =
     catalog.phase === "loading" || catalog.metadataPhase === "loading";
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [chainFilter, setChainFilter] = useState<string>("all");
   useEffect(() => {
     if (refreshing || !pullRefreshing) return;
     const frame = requestAnimationFrame(() => setPullRefreshing(false));
@@ -53,6 +55,7 @@ export default function EarnOverviewScreen() {
           onPress={catalog.refresh}
         />
       }
+      hero={<EarnHero />}
       onBack={leaveEarn}
       refreshControl={
         <RefreshControl
@@ -66,7 +69,6 @@ export default function EarnOverviewScreen() {
           tintColor={wrenColors.gold}
         />
       }
-      subtitle="A small selection of established earning options."
       title="Earn"
     >
       {catalog.phase === "error" ? (
@@ -92,28 +94,46 @@ export default function EarnOverviewScreen() {
               tone="warning"
             />
           ) : null}
-          {EARN_SUPPORTED_CHAIN_IDS.map((chainId) => {
-            const items = catalog.view?.items.filter(
-              ({ vault }) => vault.chainId === chainId,
-            );
-            if (!items || items.length === 0) return null;
-            return (
-              <EarnSection key={chainId} label={chainLabel[chainId]} list>
-                {items.map((item) => (
-                  <EarnVaultRow
-                    key={item.vault.id}
-                    item={item}
-                    onPress={() =>
-                      navigateOnce({
-                        pathname: "/earn/[id]",
-                        params: { id: item.vault.id },
-                      })
-                    }
-                  />
-                ))}
-              </EarnSection>
-            );
-          })}
+          <WrenSunkenWell style={styles.filters}>
+            <WrenSelectionGroup style={styles.filterOptions}>
+              <WrenSelectionOption
+                compact
+                label="All"
+                onPress={() => setChainFilter("all")}
+                selected={chainFilter === "all"}
+                style={[styles.filter, largeText && styles.filterLarge]}
+              />
+              {uniqueChains(catalog.view.items).map((chain) => (
+                <WrenSelectionOption
+                  compact
+                  key={chain.id}
+                  label={chain.name}
+                  onPress={() => setChainFilter(chain.id)}
+                  selected={chainFilter === chain.id}
+                  style={[styles.filter, largeText && styles.filterLarge]}
+                />
+              ))}
+            </WrenSelectionGroup>
+          </WrenSunkenWell>
+          <EarnSection label="Selected vaults" list>
+            {catalog.view.items
+              .filter(
+                (item) =>
+                  chainFilter === "all" || item.vault.chainId === chainFilter,
+              )
+              .map((item) => (
+                <EarnVaultRow
+                  key={item.vault.id}
+                  item={item}
+                  onPress={() =>
+                    navigateOnce({
+                      pathname: "/earn/[id]",
+                      params: { id: item.vault.id },
+                    })
+                  }
+                />
+              ))}
+          </EarnSection>
 
           {catalog.metadataPhase === "ready" &&
           catalog.view.metadataTrust === "third-party-unverified" ? (
@@ -143,7 +163,27 @@ export default function EarnOverviewScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
+  filters: { padding: wrenSpace[1] },
+  filterOptions: { flexDirection: "row", flexWrap: "wrap" },
+  filter: { flexBasis: 76, flexGrow: 1 },
+  filterLarge: { flexBasis: "45%" },
 });
+
+function uniqueChains(
+  items: NonNullable<ReturnType<typeof useEarnCatalog>["view"]>["items"],
+) {
+  return [
+    ...new Map(
+      items.map((item) => [
+        item.vault.chainId,
+        {
+          id: item.vault.chainId,
+          name: item.vault.chainName,
+        },
+      ]),
+    ).values(),
+  ];
+}
 
 function formatMetadataTime(value: number | null): string {
   return value === null

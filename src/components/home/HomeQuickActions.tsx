@@ -5,10 +5,14 @@ import {
   useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
+  wrenPressedBevels,
   wrenRadii,
+  wrenShadows,
   wrenSpace,
+  wrenTactileBevels,
 } from "../../design/wren";
 import { WrenIcon, type WrenIconName } from "../WrenIcon";
+import { wrenTactileFeedback } from "../WrenHaptics";
 import { useWrenPressFeedback } from "../useWrenPressFeedback";
 
 type LauncherRef = RefObject<React.ElementRef<typeof Pressable> | null>;
@@ -42,6 +46,7 @@ export function HomeQuickActions({
         icon="send"
         label="Send"
         onPress={onSend}
+        primary
         wide={largeText}
       />
       <HomeQuickAction
@@ -75,6 +80,7 @@ function HomeQuickAction({
   icon,
   label,
   onPress,
+  primary = false,
   ref,
   wide = false,
 }: Readonly<{
@@ -83,6 +89,7 @@ function HomeQuickAction({
   icon: WrenIconName;
   label: string;
   onPress: () => void;
+  primary?: boolean;
   ref?: LauncherRef;
   wide?: boolean;
 }>) {
@@ -95,19 +102,30 @@ function HomeQuickAction({
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={() => {
+        wrenTactileFeedback();
+        onPress();
+      }}
       onPressIn={pressFeedback.onPressIn}
       onPressOut={pressFeedback.onPressOut}
       style={[
         styles.action,
+        primary && styles.actionPrimary,
         wide && styles.actionWide,
         disabled && styles.disabled,
         pressFeedback.style,
         pressFeedback.pressed && !disabled && styles.pressed,
+        pressFeedback.pressed && !disabled && primary && styles.pressedPrimary,
       ]}
     >
-      <WrenIcon color={wrenColors.gold} name={icon} size={18} />
-      <Text style={styles.actionLabel}>{label}</Text>
+      <WrenIcon
+        color={primary ? wrenColors.textInverse : wrenColors.textSecondary}
+        name={icon}
+        size={19}
+      />
+      <Text style={[styles.actionLabel, primary && styles.actionLabelPrimary]}>
+        {label}
+      </Text>
     </AnimatedPressable>
   );
 }
@@ -118,22 +136,36 @@ const styles = StyleSheet.create({
   root: { flexDirection: "row", gap: wrenSpace[2] },
   rootLargeText: { flexWrap: "wrap" },
   action: {
+    ...wrenShadows.control,
+    ...wrenTactileBevels.neutral,
     alignItems: "center",
     borderRadius: wrenRadii.control,
     flex: 1,
     gap: 2,
     justifyContent: "center",
-    minHeight: 48,
+    minHeight: 60,
     minWidth: 0,
     paddingHorizontal: wrenSpace[1],
   },
   actionWide: { flexBasis: "46%" },
+  actionPrimary: {
+    ...wrenTactileBevels.primary,
+  },
   actionLabel: {
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.uiMedium,
     fontSize: 12,
     lineHeight: 16,
   },
-  pressed: { backgroundColor: wrenColors.hover },
+  actionLabelPrimary: { color: wrenColors.textInverse },
+  pressed: {
+    ...wrenPressedBevels.neutral,
+    backgroundColor: wrenColors.active,
+    elevation: 0,
+  },
+  pressedPrimary: {
+    ...wrenPressedBevels.primary,
+    backgroundColor: wrenColors.goldActive,
+  },
   disabled: { opacity: 0.42 },
 });

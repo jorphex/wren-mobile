@@ -34,6 +34,10 @@ import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import {
@@ -73,6 +77,10 @@ interface ManagedTokenRow {
   readonly detailAvailable: boolean;
   readonly network: string;
   readonly searchTerms: readonly string[];
+}
+
+function ManagedTokenSeparator() {
+  return <View style={styles.rowSeparator} />;
 }
 
 export default function ManageLocalTokensScreen() {
@@ -379,11 +387,18 @@ export default function ManageLocalTokensScreen() {
           {privacy.error}
         </Text>
       ) : null}
-      <FlatList
-        contentContainerStyle={styles.listContent}
-        data={filteredRows}
-        keyboardShouldPersistTaps="handled"
-        keyExtractor={(item) => item.key}
+      <WrenFilmFrame
+        contentStyle={styles.inventoryFrameContent}
+        seed={23}
+        style={styles.inventoryFrame}
+      >
+        <WrenSunkenWell style={styles.inventoryWell}>
+          <FlatList
+            contentContainerStyle={styles.listContent}
+            data={filteredRows}
+            ItemSeparatorComponent={ManagedTokenSeparator}
+            keyboardShouldPersistTaps="handled"
+            keyExtractor={(item) => item.key}
         ListEmptyComponent={
           !state && !message ? (
             <WrenStateView
@@ -429,10 +444,12 @@ export default function ManageLocalTokensScreen() {
             </View>
           ) : null
         }
-        renderItem={renderRow}
-        showsVerticalScrollIndicator={false}
-        style={styles.list}
-      />
+            renderItem={renderRow}
+            showsVerticalScrollIndicator={false}
+            style={styles.list}
+          />
+        </WrenSunkenWell>
+      </WrenFilmFrame>
     </WrenScreen>
   );
 }
@@ -460,7 +477,14 @@ const styles = StyleSheet.create({
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
   list: { flex: 1 },
+  inventoryFrame: { flex: 1 },
+  inventoryFrameContent: { flex: 1 },
+  inventoryWell: { flex: 1 },
   listContent: { flexGrow: 1, paddingBottom: wrenSpace[12] },
+  rowSeparator: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   footnote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,

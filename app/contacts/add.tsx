@@ -31,6 +31,10 @@ import { ContactEditor } from "../../src/components/ContactEditor";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
+import {
   wrenColors,
   wrenFonts,
   wrenSpace,
@@ -279,29 +283,35 @@ export default function AddContactScreen() {
     >
       {candidate ? (
         <View style={styles.review}>
-          <View style={styles.reviewFacts}>
-            <Text
-              ref={reviewHeading}
-              accessibilityRole="header"
-              style={styles.sectionLabel}
-            >
-              Contact details
-            </Text>
-            <Text
-              accessibilityLabel={`Address to save: ${candidate.address}`}
-              selectable
-              style={styles.reviewAddress}
-            >
-              {candidate.address}
-            </Text>
-            <Text style={styles.reviewMetadata}>Name · {candidate.label}</Text>
-            {candidate.note ? (
-              <Text style={styles.reviewMetadata}>Note · {candidate.note}</Text>
-            ) : null}
-            <Text style={styles.reviewMetadata}>
-              {contactOutsideWrenStatus(candidate.checkedOutsideWrenAt)}
-            </Text>
-          </View>
+          <WrenFilmFrame seed={67}>
+            <WrenSunkenWell style={styles.reviewFacts}>
+              <Text
+                ref={reviewHeading}
+                accessibilityRole="header"
+                style={styles.sectionLabel}
+              >
+                Contact details
+              </Text>
+              <Text
+                accessibilityLabel={`Address to save: ${candidate.address}`}
+                selectable
+                style={styles.reviewAddress}
+              >
+                {candidate.address}
+              </Text>
+              <Text style={styles.reviewMetadata}>
+                Name · {candidate.label}
+              </Text>
+              {candidate.note ? (
+                <Text style={styles.reviewMetadata}>
+                  Note · {candidate.note}
+                </Text>
+              ) : null}
+              <Text style={styles.reviewMetadata}>
+                {contactOutsideWrenStatus(candidate.checkedOutsideWrenAt)}
+              </Text>
+            </WrenSunkenWell>
+          </WrenFilmFrame>
           <Text style={styles.warning}>
             This is only a local label. Check the full address before sending.
           </Text>
@@ -378,15 +388,11 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiMedium,
   },
   reviewAddress: {
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
-    borderWidth: 1,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.monoRegular,
     fontSize: 15,
     lineHeight: 24,
-    padding: wrenSpace[3],
+    paddingVertical: wrenSpace[1],
   },
   reviewMetadata: {
     ...wrenTextStyles.small,

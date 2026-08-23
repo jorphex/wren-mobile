@@ -36,7 +36,7 @@ test("Home and Assets use the shared flat scope chooser while retaining their ow
   const home = source("../../../app/(tabs)/index.tsx");
   const assets = source("../../../app/assets/index.tsx");
 
-  assert.match(chooser, /<WrenSelectionGroup>/u);
+  assert.match(chooser, /<WrenSelectionGroup\b/u);
   assert.match(chooser, /compact/u);
   assert.match(chooser, /accessibilityHint=\{presentation\.all\.accessibilityHint\}/u);
   assert.match(chooser, /accessibilityHint=\{presentation\.home\.accessibilityHint\}/u);

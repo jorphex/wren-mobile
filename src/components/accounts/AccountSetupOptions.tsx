@@ -1,16 +1,15 @@
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import {
   wrenColors,
   wrenFonts,
-  wrenRadii,
-  wrenShadows,
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenIcon, type WrenIconName } from "../WrenIcon";
 import { WrenListRow } from "../WrenListRow";
+import { WrenFilmFrame, WrenSunkenWell } from "../WrenSurface";
 
 export function AccountSetupGroup({
   children,
@@ -21,7 +20,18 @@ export function AccountSetupGroup({
       <Text accessibilityRole="header" style={styles.groupTitle}>
         {title}
       </Text>
-      <View style={styles.options}>{children}</View>
+      <WrenFilmFrame seed={title.length}>
+        <WrenSunkenWell>
+          {Children.toArray(children).map((child, index) => (
+            <View
+              key={index}
+              style={index > 0 ? styles.optionSeparated : undefined}
+            >
+              {child}
+            </View>
+          ))}
+        </WrenSunkenWell>
+      </WrenFilmFrame>
     </View>
   );
 }
@@ -72,23 +82,13 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
     textTransform: "uppercase",
   },
-  options: {
-    ...wrenShadows.control,
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.emphasized,
-    borderWidth: 1,
-    gap: wrenSpace[1],
-    paddingHorizontal: wrenSpace[3],
-    paddingVertical: wrenSpace[1],
+  optionSeparated: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
   },
   icon: {
     alignItems: "center",
-    backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.control,
-    height: 36,
     justifyContent: "center",
-    width: 36,
   },
   working: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
 });

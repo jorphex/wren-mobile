@@ -6,7 +6,6 @@ import {
   wrenRadii,
   wrenSpace,
   wrenTextStyles,
-  wrenType,
 } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
 import { WrenNotice } from "../WrenNotice";
@@ -117,11 +116,11 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
   },
   value: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: wrenType.tabTitle,
-    letterSpacing: -0.7,
-    lineHeight: 36,
+    color: wrenColors.textSecondary,
+    fontFamily: wrenFonts.uiRegular,
+    fontSize: 29,
+    letterSpacing: -0.25,
+    lineHeight: 34,
     textAlign: "center",
   },
   errorValue: { color: wrenColors.danger, fontSize: 16, letterSpacing: 0 },

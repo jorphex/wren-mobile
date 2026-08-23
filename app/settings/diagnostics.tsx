@@ -14,6 +14,10 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 interface DiagnosticsFacts {
@@ -133,9 +137,13 @@ export default function DiagnosticsScreen() {
           <Text accessibilityRole="header" style={styles.label}>
             Preview
           </Text>
-          <Text selectable style={styles.bundle}>
-            {facts.bundle}
-          </Text>
+          <WrenFilmFrame seed={71}>
+            <WrenSunkenWell>
+              <Text selectable style={styles.bundle}>
+                {facts.bundle}
+              </Text>
+            </WrenSunkenWell>
+          </WrenFilmFrame>
         </View>
       ) : null}
     </WrenScreen>
@@ -147,9 +155,6 @@ const styles = StyleSheet.create({
   label: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   bundle: {
     ...wrenTextStyles.mono,
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderWidth: 1,
     color: wrenColors.textTertiary,
     padding: wrenSpace[3],
   },

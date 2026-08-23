@@ -8,13 +8,9 @@ import type {
 import type { Eip7702ClearanceViewState } from "../../application/useEip7702Clearance";
 import { formatBaseUnits } from "../../domain/balance";
 import { findReviewedTokenCatalogEntry } from "../../domain/reviewedTokenCatalog";
-import {
-  wrenColors,
-  wrenFonts,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
+import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenScreen } from "../WrenScreen";
@@ -299,7 +295,7 @@ function DetailContent({
           tone={detail.freshness === "fresh" ? "info" : "uncertain"}
         />
         {detail.chain.availability === "enabled" && detail.receipt ? (
-          <View style={styles.facts}>
+          <>
             <Fact
               label="Receipt result"
               value={
@@ -327,7 +323,7 @@ function DetailContent({
               title="Finality is not claimed"
               tone="warning"
             />
-          </View>
+          </>
         ) : null}
       </DetailSection>
 
@@ -423,14 +419,7 @@ function DetailSection({
   children,
   title,
 }: Readonly<{ children: ReactNode; title: string }>) {
-  return (
-    <View style={styles.section}>
-      <Text accessibilityRole="header" style={styles.sectionTitle}>
-        {title}
-      </Text>
-      <View style={styles.facts}>{children}</View>
-    </View>
-  );
+  return <WrenLedgerSection title={title}>{children}</WrenLedgerSection>;
 }
 
 function Fact({
@@ -439,12 +428,11 @@ function Fact({
   value,
 }: Readonly<{ label: string; mono?: boolean; value: string }>) {
   return (
-    <View style={styles.fact}>
-      <Text style={styles.factLabel}>{label}</Text>
-      <Text selectable style={[styles.factValue, mono && styles.mono]}>
-        {value}
-      </Text>
-    </View>
+    <WrenFactRow
+      label={label}
+      value={value}
+      valueRole={mono ? "technical" : "text"}
+    />
   );
 }
 
@@ -646,26 +634,7 @@ const styles = StyleSheet.create({
   titleBlock: { gap: wrenSpace[2] },
   title: wrenTextStyles.title,
   subtitle: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
-  flow: { gap: wrenSpace[6] },
-  section: { gap: wrenSpace[2] },
-  sectionTitle: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiMedium,
-  },
-  facts: { gap: wrenSpace[1] },
-  fact: {
-    gap: wrenSpace[4],
-    minHeight: 48,
-    paddingVertical: wrenSpace[3],
-  },
-  factLabel: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  factValue: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textPrimary,
-    flexShrink: 1,
-  },
-  mono: { fontFamily: wrenFonts.monoRegular, fontSize: 12, lineHeight: 18 },
+  flow: { gap: wrenSpace[4] },
   copyFact: { gap: wrenSpace[2] },
   evidenceNote: {
     ...wrenTextStyles.small,

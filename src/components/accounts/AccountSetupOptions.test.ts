@@ -10,8 +10,9 @@ test("account setup uses one quiet grouped shared option language", () => {
   const add = readFileSync("app/accounts/add.tsx", "utf8");
 
   assert.match(options, /<WrenListRow/u);
-  assert.doesNotMatch(options, /borderTopWidth/u);
-  assert.match(options, /backgroundColor: wrenColors\.card/u);
+  assert.match(options, /<WrenFilmFrame seed=\{title\.length\}>/u);
+  assert.match(options, /<WrenSunkenWell>/u);
+  assert.match(options, /borderTopColor: wrenColors\.separator/u);
   assert.match(add, /importKeystoreAccount/u);
   assert.match(add, /vault\.status\.canImportKeystore/u);
   assert.match(add, /Encrypted keystore/u);

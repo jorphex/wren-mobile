@@ -38,6 +38,7 @@ import {
   WrenSelectionOption,
 } from "../../src/components/WrenSelection";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { WrenSunkenWell } from "../../src/components/WrenSurface";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { AssetMark } from "../../src/components/assets/AssetMark";
@@ -208,60 +209,75 @@ export default function EarnVaultDetailScreen() {
         </View>
         <Text style={styles.description}>{vault.description}</Text>
 
-        <EarnSection flow label="Yearn data">
-          {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
-            <WrenSelectionGroup style={styles.variantChoices}>
-              <Text style={styles.variantHeading}>Choose how to earn</Text>
-              {variants.map((variant) => {
-                const selected = selectedVariant === variant.id;
-                const variantObservation = earnVariantObservation(
-                  item,
-                  variant.id,
-                );
-                const description = earnVariantDescription(
-                  vault.kind,
-                  variant.id,
-                  lockedCooldown,
-                );
-                return (
-                  <WrenSelectionOption
-                    accessibilityLabel={`${earnVariantTitle(vault.kind, variant.id)}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}. ${description}`}
-                    key={variant.id}
-                    label={earnVariantTitle(vault.kind, variant.id)}
-                    onPress={() => setRequestedVariant(variant.id)}
-                    selected={selected}
-                    style={styles.variantChoice}
-                  >
-                    <View style={styles.variantChoiceCopy}>
-                      <View
-                        style={[
-                          styles.variantChoiceTop,
-                          largeText && styles.variantChoiceTopLargeText,
-                        ]}
-                      >
-                        <Text
+        {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
+          <EarnSection flow label="Strategy">
+            <Text style={styles.variantHeading}>Choose how to earn</Text>
+            <WrenSunkenWell style={styles.variantWell}>
+              <WrenSelectionGroup style={styles.variantChoices}>
+                {variants.map((variant) => {
+                  const selected = selectedVariant === variant.id;
+                  const variantObservation = earnVariantObservation(
+                    item,
+                    variant.id,
+                  );
+                  const description = earnVariantDescription(
+                    vault.kind,
+                    variant.id,
+                    lockedCooldown,
+                  );
+                  return (
+                    <WrenSelectionOption
+                      accessibilityLabel={`${earnVariantTitle(vault.kind, variant.id)}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}. ${description}`}
+                      key={variant.id}
+                      label={earnVariantTitle(vault.kind, variant.id)}
+                      onPress={() => setRequestedVariant(variant.id)}
+                      selected={selected}
+                      style={styles.variantChoice}
+                    >
+                      <View style={styles.variantChoiceCopy}>
+                        <View
                           style={[
-                            styles.variantChoiceTitle,
-                            selected && styles.variantChoiceTitleSelected,
+                            styles.variantChoiceTop,
+                            largeText && styles.variantChoiceTopLargeText,
                           ]}
                         >
-                          {earnVariantTitle(vault.kind, variant.id)}
-                        </Text>
-                        <Text style={styles.variantChoiceValue}>
-                          {formatUntrustedEarnPercent(
-                            variantObservation?.apy.value ?? null,
-                          )}
+                          <Text
+                            style={[
+                              styles.variantChoiceTitle,
+                              selected && styles.variantChoiceTitleSelected,
+                            ]}
+                          >
+                            {earnVariantTitle(vault.kind, variant.id)}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.variantChoiceValue,
+                              selected && styles.variantChoiceTextSelected,
+                            ]}
+                          >
+                            {formatUntrustedEarnPercent(
+                              variantObservation?.apy.value ?? null,
+                            )}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[
+                            styles.variantChoiceDescription,
+                            selected && styles.variantChoiceTextSelected,
+                          ]}
+                        >
+                          {description}
                         </Text>
                       </View>
-                      <Text style={styles.variantChoiceDescription}>
-                        {description}
-                      </Text>
-                    </View>
-                  </WrenSelectionOption>
-                );
-              })}
-            </WrenSelectionGroup>
-          ) : null}
+                    </WrenSelectionOption>
+                  );
+                })}
+              </WrenSelectionGroup>
+            </WrenSunkenWell>
+          </EarnSection>
+        ) : null}
+
+        <EarnSection label="Yearn data">
           {observation ? (
             <>
               <EarnFact
@@ -732,8 +748,9 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
   },
   variantChoices: {
-    gap: 0,
+    gap: wrenSpace[1],
   },
+  variantWell: { padding: wrenSpace[1] },
   yearnFooter: { gap: wrenSpace[2], paddingTop: wrenSpace[2] },
   variantHeading: {
     ...wrenTextStyles.small,
@@ -759,7 +776,10 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.textPrimary,
   },
-  variantChoiceTitleSelected: { fontFamily: wrenFonts.uiMedium },
+  variantChoiceTitleSelected: {
+    color: wrenColors.goldHover,
+    fontFamily: wrenFonts.uiMedium,
+  },
   variantChoiceValue: {
     ...wrenTextStyles.mono,
     color: wrenColors.textPrimary,
@@ -768,6 +788,7 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textTertiary,
   },
+  variantChoiceTextSelected: { color: wrenColors.goldHover },
   externalLink: {
     alignItems: "flex-start",
     justifyContent: "center",

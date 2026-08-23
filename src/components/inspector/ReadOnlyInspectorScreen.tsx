@@ -12,12 +12,13 @@ import { subscribeToChainRegistry } from "../../application/chainRegistry";
 import { WrenButton } from "../WrenButton";
 import { WrenInput } from "../WrenInput";
 import { WrenActionShelf } from "../WrenActionShelf";
-import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
+import { WrenFactRow, WrenFormSection, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
 import {
   useWrenLargeTextLayout,
+  wrenBevels,
   wrenColors,
   wrenSpace,
   wrenTextStyles,
@@ -226,7 +227,7 @@ export function ReadOnlyInspectorScreen({
       subtitle="Parses on this device. Your network connection may add details."
       title="Inspector"
     >
-      <View style={styles.subject}>
+      <WrenFormSection title="Input">
         <WrenSelectionGroup style={styles.modeRow}>
           {(Object.keys(MODE_COPY) as InspectorMode[]).map((candidate) => (
             <WrenSelectionOption
@@ -263,9 +264,9 @@ export function ReadOnlyInspectorScreen({
           value={input}
           valueRole="technical"
         />
-      </View>
+      </WrenFormSection>
       {mode === "calldata" ? (
-        <View style={styles.context}>
+        <WrenFormSection title="Context">
           <WrenInput
             autoCapitalize="none"
             autoCorrect={false}
@@ -314,41 +315,42 @@ export function ReadOnlyInspectorScreen({
             value={value}
             valueRole="technical"
           />
-        </View>
-      ) : null}
-      {mode === "typed-data" || mode === "json-rpc" ? (
-        <WrenInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          label="Chain ID (optional)"
-          onChangeText={(next) => {
-            invalidateResult();
-            setChainId(next);
-          }}
-          placeholder="eip155:1"
-          value={chainId}
-          valueRole="technical"
-        />
-      ) : null}
-      {mode === "typed-data" ? (
-        <View style={styles.versionRow}>
-          <Text style={styles.label}>Typed-data version</Text>
-          <WrenSelectionGroup style={styles.versionButtons}>
-            {(["V4", "V3"] as const).map((candidate) => (
-              <WrenSelectionOption
-                compact
-                key={candidate}
-                label={candidate}
-                onPress={() => {
-                  invalidateResult();
-                  setTypedDataVersion(candidate);
-                }}
-                selected={typedDataVersion === candidate}
-                style={styles.versionButton}
-              />
-            ))}
-          </WrenSelectionGroup>
-        </View>
+        </WrenFormSection>
+      ) : mode === "typed-data" || mode === "json-rpc" ? (
+        <WrenFormSection title="Context">
+          <WrenInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            label="Chain ID (optional)"
+            onChangeText={(next) => {
+              invalidateResult();
+              setChainId(next);
+            }}
+            placeholder="eip155:1"
+            value={chainId}
+            valueRole="technical"
+          />
+          {mode === "typed-data" ? (
+            <View style={styles.versionRow}>
+              <Text style={styles.label}>Typed-data version</Text>
+              <WrenSelectionGroup style={styles.versionButtons}>
+                {(["V4", "V3"] as const).map((candidate) => (
+                  <WrenSelectionOption
+                    compact
+                    key={candidate}
+                    label={candidate}
+                    onPress={() => {
+                      invalidateResult();
+                      setTypedDataVersion(candidate);
+                    }}
+                    selected={typedDataVersion === candidate}
+                    style={styles.versionButton}
+                  />
+                ))}
+              </WrenSelectionGroup>
+            </View>
+          ) : null}
+        </WrenFormSection>
       ) : null}
       {error ? (
         <WrenNotice
@@ -559,10 +561,8 @@ const styles = StyleSheet.create({
   },
   modeButton: { flexBasis: "47%", flexGrow: 1 },
   modeButtonStacked: { flexBasis: "100%", minWidth: 0 },
-  subject: { gap: wrenSpace[2] },
   note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   input: { minHeight: 132, textAlignVertical: "top" },
-  context: { gap: wrenSpace[3] },
   versionRow: { gap: wrenSpace[2] },
   label: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
   versionButtons: {
@@ -573,10 +573,7 @@ const styles = StyleSheet.create({
   versionButton: { flex: 1 },
   action: { flex: 1 },
   result: {
-    borderTopColor: wrenColors.border,
-    borderTopWidth: 1,
     gap: wrenSpace[3],
-    paddingTop: wrenSpace[5],
   },
   canonical: {
     ...wrenTextStyles.mono,
@@ -585,11 +582,8 @@ const styles = StyleSheet.create({
     padding: wrenSpace[3],
   },
   canonicalBlock: {
+    ...wrenBevels.sunken,
     alignSelf: "stretch",
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
-    borderWidth: 1,
     gap: wrenSpace[2],
     padding: wrenSpace[3],
     width: "100%",

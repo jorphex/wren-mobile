@@ -68,7 +68,6 @@ export function HomeAssetSection({
   balancesVisible,
   cached,
   chainId,
-  count,
   hasUnpriced,
   items,
   nativeBalanceText,
@@ -86,7 +85,6 @@ export function HomeAssetSection({
   balancesVisible: boolean;
   cached: boolean;
   chainId: string;
-  count: number;
   hasUnpriced: boolean;
   items: readonly HomeWalletAssetInventoryItem[];
   nativeBalanceText: string;
@@ -101,18 +99,17 @@ export function HomeAssetSection({
   requestedPriceAssetIds: ReadonlySet<string>;
   tokenPrices: ReadonlyMap<string, NativeAssetPricePresentation>;
 }>) {
-  const assetCountLabel = `${count} ${count === 1 ? "asset" : "assets"}`;
   return (
     <WrenListSection
       accessory={
         <Pressable
           accessibilityHint="View and manage the complete asset list"
-          accessibilityLabel={`View all ${assetCountLabel}`}
+          accessibilityLabel="View and manage assets"
           accessibilityRole="button"
           onPress={onOpenAll}
           style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
-          <Text style={styles.actionLabel}>{assetCountLabel}</Text>
+          <Text style={styles.actionLabel}>View all</Text>
         </Pressable>
       }
       footer={

@@ -61,14 +61,22 @@ import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenSheet } from "../../src/components/WrenSheet";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
   wrenColors,
   wrenFonts,
+  wrenPressedBevels,
   wrenRadii,
+  wrenShadows,
   wrenSpace,
+  wrenTactileBevels,
+  wrenTextScale,
   wrenTextStyles,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
@@ -118,7 +126,7 @@ export default function AssetsScreen() {
     scope?: string | string[];
   }>();
   const { fontScale, width } = useWindowDimensions();
-  const stacked = fontScale >= 1.35 || width < 360;
+  const stacked = fontScale >= wrenTextScale.large || width < 360;
   const scope: AssetScope = scopeParameter === "all" ? "all" : "home";
   const [networkSelectorOpen, setNetworkSelectorOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -736,14 +744,21 @@ export default function AssetsScreen() {
       subtitle="Balances and local tokens."
       title="Assets"
     >
-      <FlatList
-        automaticallyAdjustKeyboardInsets
-        contentContainerStyle={styles.listContent}
-        data={filteredRows}
-        keyboardShouldPersistTaps="handled"
-        keyExtractor={(item) => item.key}
-        ListEmptyComponent={listEmptyComponent}
-        ListFooterComponent={
+      <WrenFilmFrame
+        contentStyle={styles.inventoryFrameContent}
+        seed={0}
+        style={styles.inventoryFrame}
+      >
+        <WrenSunkenWell style={styles.inventoryWell}>
+          <FlatList
+            automaticallyAdjustKeyboardInsets
+            contentContainerStyle={styles.listContent}
+            data={filteredRows}
+            ItemSeparatorComponent={AssetRowSeparator}
+            keyboardShouldPersistTaps="handled"
+            keyExtractor={(item) => item.key}
+            ListEmptyComponent={listEmptyComponent}
+            ListFooterComponent={
           inventoryLoaded && visibleAccount ? (
             <View style={styles.footerGroup}>
               {scope === "home" &&
@@ -817,8 +832,8 @@ export default function AssetsScreen() {
               </Text>
             </View>
           ) : null
-        }
-        ListHeaderComponent={
+            }
+            ListHeaderComponent={
           <View style={styles.listHeader}>
             <View
               style={[
@@ -839,7 +854,7 @@ export default function AssetsScreen() {
                 style={({ pressed }) => [
                   styles.selector,
                   stacked && styles.selectorStacked,
-                  pressed && styles.pressed,
+                  pressed && styles.selectorPressed,
                 ]}
               >
                 <View style={styles.selectorIcon}>
@@ -874,7 +889,7 @@ export default function AssetsScreen() {
                 style={({ pressed }) => [
                   styles.selector,
                   stacked && styles.selectorStacked,
-                  pressed && styles.pressed,
+                  pressed && styles.selectorPressed,
                 ]}
               >
                 <View style={styles.selectorIcon}>
@@ -954,8 +969,8 @@ export default function AssetsScreen() {
               </View>
             </View>
           </View>
-        }
-        refreshControl={
+            }
+            refreshControl={
           <RefreshControl
             colors={[wrenColors.gold]}
             onRefresh={refresh}
@@ -968,13 +983,15 @@ export default function AssetsScreen() {
             }
             tintColor={wrenColors.gold}
           />
-        }
-        renderItem={renderAsset}
-        onViewableItemsChanged={onViewableItemsChanged}
-        showsVerticalScrollIndicator={false}
-        style={styles.list}
-        viewabilityConfig={assetViewabilityConfig}
-      />
+            }
+            renderItem={renderAsset}
+            onViewableItemsChanged={onViewableItemsChanged}
+            showsVerticalScrollIndicator={false}
+            style={styles.list}
+            viewabilityConfig={assetViewabilityConfig}
+          />
+        </WrenSunkenWell>
+      </WrenFilmFrame>
 
       <NetworkScopeModal
         error={
@@ -1044,6 +1061,10 @@ function quoteFromEntries(
     }),
     totalUsdMicros: undefined,
   });
+}
+
+function AssetRowSeparator() {
+  return <View style={styles.assetRowSeparator} />;
 }
 
 function NetworkScopeModal({
@@ -1117,7 +1138,14 @@ const styles = StyleSheet.create({
     paddingBottom: wrenSpace[12],
   },
   list: { flex: 1 },
-  listHeader: { gap: wrenSpace[3] },
+  inventoryFrame: { flex: 1 },
+  inventoryFrameContent: { flex: 1 },
+  inventoryWell: { flex: 1 },
+  listHeader: { gap: wrenSpace[3], padding: wrenSpace[2] },
+  assetRowSeparator: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   selectorRow: {
     alignItems: "stretch",
     flexDirection: "row",
@@ -1125,6 +1153,8 @@ const styles = StyleSheet.create({
   },
   selectorRowStacked: { flexDirection: "column" },
   selector: {
+    ...wrenShadows.control,
+    ...wrenTactileBevels.neutral,
     alignItems: "center",
     borderRadius: wrenRadii.sm,
     flex: 1,
@@ -1135,6 +1165,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: wrenSpace[2],
   },
   selectorStacked: { flex: 0, width: "100%" },
+  selectorPressed: {
+    ...wrenPressedBevels.neutral,
+    backgroundColor: wrenColors.active,
+    elevation: 0,
+  },
   selectorIcon: {
     alignItems: "center",
     height: 32,
@@ -1213,7 +1248,7 @@ const styles = StyleSheet.create({
     marginTop: wrenSpace[3],
   },
   emptyAction: { minWidth: 136 },
-  footerGroup: { gap: wrenSpace[2] },
+  footerGroup: { gap: wrenSpace[2], padding: wrenSpace[2] },
   footnote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,

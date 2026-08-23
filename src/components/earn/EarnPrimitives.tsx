@@ -1,12 +1,13 @@
 import type { PropsWithChildren, ReactNode } from "react";
 import {
-  Animated,
+  ImageBackground,
   Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 
 import type { EarnReadOnlyCatalogItem } from "../../application/earnReadOnlyCatalog";
 import {
@@ -30,7 +31,48 @@ import { WrenFactRow, WrenLedgerSection, WrenListSection } from "../WrenLedger";
 import { WrenIcon } from "../WrenIcon";
 import { WrenListRow } from "../WrenListRow";
 import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
-import { useWrenPressFeedback } from "../useWrenPressFeedback";
+import { WrenIconWell } from "../WrenSurface";
+import { YearnLogo } from "./YearnLogo";
+
+/** Flat editorial Earn banner; artwork never implies a press target. */
+export function EarnHero() {
+  const largeText = useWrenLargeTextLayout();
+  return (
+    <ImageBackground
+      accessibilityIgnoresInvertColors
+      accessible={false}
+      imageStyle={styles.earnHeroImage}
+      resizeMode="cover"
+      source={earnGardenArtwork}
+      style={[styles.earnHero, largeText && styles.earnHeroLarge]}
+    >
+      <LinearGradient
+        colors={[
+          "rgba(5, 9, 7, 0.99)",
+          "rgba(5, 9, 7, 0.64)",
+          "rgba(5, 9, 7, 0)",
+        ]}
+        end={{ x: 1, y: 0.5 }}
+        locations={[0, 0.47, 1]}
+        pointerEvents="none"
+        start={{ x: 0, y: 0.5 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <View style={[styles.heroCopy, largeText && styles.heroCopyLarge]}>
+        <View style={styles.heroProvider}>
+          <Text style={styles.heroEyebrow}>Vaults from</Text>
+          <YearnLogo width={74} />
+        </View>
+        <Text accessibilityRole="header" style={styles.heroTitle}>
+          Earn
+        </Text>
+        <Text style={styles.heroSubtitle}>
+          Selected vaults, grouped by network.
+        </Text>
+      </View>
+    </ImageBackground>
+  );
+}
 
 export function EarnSection({
   children,
@@ -84,7 +126,6 @@ export function EarnVaultRow({
   readonly item: EarnReadOnlyCatalogItem;
   readonly onPress: () => void;
 }) {
-  const pressFeedback = useWrenPressFeedback();
   const { width } = useWindowDimensions();
   const stacked = useWrenLargeTextLayout() || width < 360;
   const observation = earnVariantObservation(item);
@@ -105,32 +146,33 @@ export function EarnVaultRow({
     ? `third-party unverified APY ${apy}, TVL ${tvl}, risk ${risk}`
     : "Yearn market data unavailable";
   return (
-    <AnimatedPressable
+    <Pressable
       accessibilityHint="Opens read-only vault details"
       accessibilityLabel={`${item.vault.name}, ${item.vault.asset.symbol}, ${item.vault.chainName}, ${networkStatus ? `${networkStatus}, ` : ""}${metadataLabel}`}
       accessibilityRole="button"
       onPress={onPress}
-      onPressIn={pressFeedback.onPressIn}
-      onPressOut={pressFeedback.onPressOut}
-      style={[
+      style={({ pressed }) => [
         styles.vaultRow,
         stacked && styles.vaultRowStacked,
-        pressFeedback.style,
-        pressFeedback.pressed && styles.pressed,
+        pressed && styles.pressed,
       ]}
     >
-      <AssetMark
-        chainId={item.vault.chainId}
-        contractAddress={item.vault.address}
-        showChain={false}
-        size="card"
-        symbol={item.vault.symbol}
-      />
+      <WrenIconWell>
+        <AssetMark
+          chainId={item.vault.chainId}
+          contractAddress={item.vault.address}
+          showChain={false}
+          size="card"
+          symbol={item.vault.symbol}
+        />
+      </WrenIconWell>
       <View style={styles.vaultBody}>
         <View style={[styles.vaultTop, stacked && styles.vaultTopStacked]}>
           <View style={styles.vaultIdentity}>
             <Text style={styles.vaultName}>{item.vault.name}</Text>
-            <Text style={styles.vaultAsset}>{item.vault.asset.symbol}</Text>
+            <Text style={styles.vaultAsset}>
+              {item.vault.asset.symbol} · {item.vault.chainName}
+            </Text>
           </View>
           <View
             style={[
@@ -158,11 +200,12 @@ export function EarnVaultRow({
         size={18}
         style={styles.vaultChevron}
       />
-    </AnimatedPressable>
+    </Pressable>
   );
 }
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const earnGardenArtwork =
+  require("../../../assets/ui/earn-garden-header-v1.png") as number;
 
 export function EarnAccountSelector({
   selected,
@@ -259,6 +302,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: wrenSpace[5],
     paddingVertical: wrenSpace[4],
   },
+  earnHeroImage: { opacity: 0.92 },
   earnHeroLarge: { minHeight: 164 },
   heroCopy: { maxWidth: "64%" },
   heroCopyLarge: { maxWidth: "72%" },
@@ -303,7 +347,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 60,
-    marginBottom: wrenSpace[1],
+    paddingHorizontal: wrenSpace[2],
     paddingVertical: wrenSpace[2],
   },
   vaultRowStacked: { alignItems: "flex-start" },

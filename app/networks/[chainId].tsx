@@ -46,6 +46,10 @@ import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import {
@@ -313,99 +317,104 @@ export default function NetworkEndpointEditorScreen() {
                           ? "Off"
                           : undefined;
               return (
-                <View key={endpoint.id} style={styles.endpointCard}>
-                  <View style={styles.endpointHeading}>
-                    <Text style={styles.endpointNumber}>
-                      Endpoint {index + 1}
-                    </Text>
-                    <View style={styles.endpointActions}>
-                      <SmallAction
-                        accessibilityLabel={`Move endpoint ${index + 1} up`}
-                        disabled={saving || index === 0}
-                        icon="chevron-up"
-                        onPress={() =>
-                          setEndpoints((current) =>
-                            moveRpcEndpoint(current, index, -1),
-                          )
-                        }
-                      />
-                      <SmallAction
-                        accessibilityLabel={`Move endpoint ${index + 1} down`}
-                        disabled={saving || index === endpoints.length - 1}
-                        icon="chevron-down"
-                        onPress={() =>
-                          setEndpoints((current) =>
-                            moveRpcEndpoint(current, index, 1),
-                          )
-                        }
-                      />
-                      <SmallAction
-                        accessibilityLabel={`Remove endpoint ${index + 1}`}
-                        danger
-                        disabled={saving || endpoints.length === 1}
-                        icon="failed"
-                        onPress={() => {
-                          const focusId =
-                            endpoints[index + 1]?.id ??
-                            endpoints[index - 1]?.id;
-                          setEndpoints((current) =>
-                            current.filter(({ id }) => id !== endpoint.id),
-                          );
-                          if (focusId) {
-                            requestAnimationFrame(() =>
-                              endpointInputRefs.current.get(focusId)?.focus(),
-                            );
+                <WrenFilmFrame key={endpoint.id} seed={31 + index * 17}>
+                  <WrenSunkenWell style={styles.endpointCard}>
+                    <View style={styles.endpointHeading}>
+                      <Text style={styles.endpointNumber}>
+                        Endpoint {index + 1}
+                      </Text>
+                      <View style={styles.endpointActions}>
+                        <SmallAction
+                          accessibilityLabel={`Move endpoint ${index + 1} up`}
+                          disabled={saving || index === 0}
+                          icon="chevron-up"
+                          onPress={() =>
+                            setEndpoints((current) =>
+                              moveRpcEndpoint(current, index, -1),
+                            )
                           }
-                        }}
-                      />
-                      <WrenSwitch
-                        checked={endpoint.enabled}
-                        compact
-                        disabled={saving}
-                        label={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
-                        onCheckedChange={() =>
-                          setEndpoints((current) =>
-                            current.map((candidate) =>
-                              candidate.id === endpoint.id
-                                ? { ...candidate, enabled: !candidate.enabled }
-                                : candidate,
-                            ),
-                          )
-                        }
-                      />
+                        />
+                        <SmallAction
+                          accessibilityLabel={`Move endpoint ${index + 1} down`}
+                          disabled={saving || index === endpoints.length - 1}
+                          icon="chevron-down"
+                          onPress={() =>
+                            setEndpoints((current) =>
+                              moveRpcEndpoint(current, index, 1),
+                            )
+                          }
+                        />
+                        <SmallAction
+                          accessibilityLabel={`Remove endpoint ${index + 1}`}
+                          danger
+                          disabled={saving || endpoints.length === 1}
+                          icon="failed"
+                          onPress={() => {
+                            const focusId =
+                              endpoints[index + 1]?.id ??
+                              endpoints[index - 1]?.id;
+                            setEndpoints((current) =>
+                              current.filter(({ id }) => id !== endpoint.id),
+                            );
+                            if (focusId) {
+                              requestAnimationFrame(() =>
+                                endpointInputRefs.current.get(focusId)?.focus(),
+                              );
+                            }
+                          }}
+                        />
+                        <WrenSwitch
+                          checked={endpoint.enabled}
+                          compact
+                          disabled={saving}
+                          label={`${endpoint.enabled ? "Disable" : "Enable"} RPC endpoint ${index + 1}`}
+                          onCheckedChange={() =>
+                            setEndpoints((current) =>
+                              current.map((candidate) =>
+                                candidate.id === endpoint.id
+                                  ? {
+                                      ...candidate,
+                                      enabled: !candidate.enabled,
+                                    }
+                                  : candidate,
+                              ),
+                            )
+                          }
+                        />
+                      </View>
                     </View>
-                  </View>
-                  <WrenInput
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    editable={!saving}
-                    keyboardType="url"
-                    label={`RPC URL ${index + 1}`}
-                    maxLength={MAX_RPC_ENDPOINT_URL_LENGTH}
-                    onChangeText={(url) => {
-                      setMessage(undefined);
-                      setEndpoints((current) =>
-                        current.map((candidate) =>
-                          candidate.id === endpoint.id
-                            ? { ...candidate, url: url.replace(/\s+/g, "") }
-                            : candidate,
-                        ),
-                      );
-                    }}
-                    placeholder="https://…"
-                    ref={(node) => {
-                      if (node)
-                        endpointInputRefs.current.set(endpoint.id, node);
-                      else endpointInputRefs.current.delete(endpoint.id);
-                    }}
-                    spellCheck={false}
-                    valueRole="technical"
-                    value={endpoint.url}
-                  />
-                  {endpointHealth ? (
-                    <Text style={styles.health}>{endpointHealth}</Text>
-                  ) : null}
-                </View>
+                    <WrenInput
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      editable={!saving}
+                      keyboardType="url"
+                      label={`RPC URL ${index + 1}`}
+                      maxLength={MAX_RPC_ENDPOINT_URL_LENGTH}
+                      onChangeText={(url) => {
+                        setMessage(undefined);
+                        setEndpoints((current) =>
+                          current.map((candidate) =>
+                            candidate.id === endpoint.id
+                              ? { ...candidate, url: url.replace(/\s+/g, "") }
+                              : candidate,
+                          ),
+                        );
+                      }}
+                      placeholder="https://…"
+                      ref={(node) => {
+                        if (node)
+                          endpointInputRefs.current.set(endpoint.id, node);
+                        else endpointInputRefs.current.delete(endpoint.id);
+                      }}
+                      spellCheck={false}
+                      valueRole="technical"
+                      value={endpoint.url}
+                    />
+                    {endpointHealth ? (
+                      <Text style={styles.health}>{endpointHealth}</Text>
+                    ) : null}
+                  </WrenSunkenWell>
+                </WrenFilmFrame>
               );
             })}
             {endpoints.length >= MAX_CHAIN_ENDPOINTS ? (
@@ -507,10 +516,6 @@ const styles = StyleSheet.create({
     marginTop: wrenSpace[1],
   },
   endpointCard: {
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
-    borderWidth: 1,
     gap: wrenSpace[2],
     padding: wrenSpace[3],
   },

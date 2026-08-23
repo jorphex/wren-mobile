@@ -28,6 +28,7 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import {
   WrenFactRow,
+  WrenFormSection,
   WrenLedgerSection,
 } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
@@ -491,10 +492,7 @@ function EnabledDeriveAccountScreen() {
         />
       ) : (
         <View style={styles.content}>
-          <View style={styles.picker}>
-            <Text accessibilityRole="header" style={styles.sectionTitle}>
-              Account number
-            </Text>
+          <WrenFormSection title="Account number">
             <View
               style={[
                 styles.pickerControls,
@@ -546,7 +544,7 @@ function EnabledDeriveAccountScreen() {
                 variant="secondary"
               />
             ) : null}
-          </View>
+          </WrenFormSection>
           <WrenLedgerSection title="Public account details">
             <WrenFactRow
               label="Derivation path"
@@ -573,8 +571,6 @@ function EnabledDeriveAccountScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[5] },
-  body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
-  picker: { gap: wrenSpace[2] },
   pickerControls: {
     alignItems: "center",
     flexDirection: "row",
@@ -592,5 +588,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   alreadyAdded: { ...wrenTextStyles.small, color: wrenColors.warning },
-  sectionTitle: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
 });

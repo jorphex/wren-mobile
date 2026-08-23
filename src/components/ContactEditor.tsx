@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import {
+  wrenBevels,
   wrenColors,
   wrenFonts,
   wrenSpace,
@@ -14,6 +15,7 @@ import {
 import { WrenButton } from "./WrenButton";
 import { WrenCheckbox } from "./WrenCheckbox";
 import { WrenInput } from "./WrenInput";
+import { WrenFormSection } from "./WrenLedger";
 
 interface ContactEditorProps {
   readonly initialLabel?: string;
@@ -66,7 +68,10 @@ export function ContactEditor(props: ContactEditorProps) {
     props.onChange?.();
   };
   return (
-    <View style={styles.form}>
+    <WrenFormSection
+      style={styles.form}
+      title={props.addressEditable ? "Contact details" : "Saved contact"}
+    >
       {props.addressEditable ? (
         <WrenInput
           ref={addressRef}
@@ -152,7 +157,7 @@ export function ContactEditor(props: ContactEditorProps) {
           props.onSave({ label, address, note, checkedOutsideWren })
         }
       />
-    </View>
+    </WrenFormSection>
   );
 }
 
@@ -167,9 +172,8 @@ const styles = StyleSheet.create({
   monoInput: { fontFamily: wrenFonts.monoRegular },
   noteInput: { minHeight: 84, textAlignVertical: "top" },
   readOnlyAddress: {
+    ...wrenBevels.sunken,
     backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderWidth: 1,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.monoRegular,
     fontSize: 14,

@@ -5,7 +5,6 @@ import {
   AppState,
   Keyboard,
   StyleSheet,
-  Text,
   type TextInput,
   View,
 } from "react-native";
@@ -23,9 +22,10 @@ import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAc
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenCheckbox } from "../../src/components/WrenCheckbox";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenFormSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { wrenSpace } from "../../src/design/wren";
 
 export default function AddNetworkScreen() {
   const database = useSQLiteContext();
@@ -142,10 +142,7 @@ export default function AddNetworkScreen() {
       title="Add network"
     >
       <View style={styles.form}>
-        <View style={styles.section}>
-          <Text accessibilityRole="header" style={styles.sectionLabel}>
-            Network
-          </Text>
+        <WrenFormSection title="Network">
           <WrenInput
             ref={chainNumberRef}
             editable={!verifying}
@@ -182,12 +179,9 @@ export default function AddNetworkScreen() {
             returnKeyType="next"
             value={name}
           />
-        </View>
+        </WrenFormSection>
 
-        <View style={styles.section}>
-          <Text accessibilityRole="header" style={styles.sectionLabel}>
-            Native currency
-          </Text>
+        <WrenFormSection title="Native currency">
           <WrenInput
             ref={currencyNameRef}
             editable={!verifying}
@@ -241,12 +235,9 @@ export default function AddNetworkScreen() {
             valueRole="technical"
             value={decimals}
           />
-        </View>
+        </WrenFormSection>
 
-        <View style={styles.section}>
-          <Text accessibilityRole="header" style={styles.sectionLabel}>
-            Endpoints
-          </Text>
+        <WrenFormSection title="Endpoints">
           <WrenInput
             ref={explorerRef}
             autoCapitalize="none"
@@ -289,7 +280,7 @@ export default function AddNetworkScreen() {
             valueRole="technical"
             value={rpcUrl}
           />
-        </View>
+        </WrenFormSection>
 
         <WrenNotice
           message="Wren checks the network ID but cannot verify the endpoint. The endpoint can see your IP address and requests."
@@ -328,9 +319,4 @@ export default function AddNetworkScreen() {
 
 const styles = StyleSheet.create({
   form: { gap: wrenSpace[4] },
-  section: { gap: wrenSpace[3] },
-  sectionLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textMuted,
-  },
 });

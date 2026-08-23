@@ -76,7 +76,8 @@ test("Home account and network choices use the shared compact radio control", ()
   assert.match(scopeChooser, /<WrenSelectionOption/u);
   assert.match(selection, /accessibilityRole="radio"/u);
   assert.doesNotMatch(selection, /selectedRail/u);
-  assert.match(selection, /borderWidth: 1/u);
+  assert.match(selection, /\.\.\.wrenTactileBevels\.neutral/u);
+  assert.match(selection, /optionSelected: \{ \.\.\.wrenSelectionInset \}/u);
   assert.match(selection, /fontFamily: wrenFonts\.uiSemibold/u);
   assert.doesNotMatch(selection, /WrenIcon/u);
   assert.match(
@@ -87,6 +88,18 @@ test("Home account and network choices use the shared compact radio control", ()
   assert.doesNotMatch(home, />Selected</u);
   assert.match(home, /borderRadius: wrenRadii\.control/u);
   assert.doesNotMatch(home, /borderRadius: wrenRadii\.md/u);
+  assert.doesNotMatch(
+    home,
+    /count=\{(?:allPortfolioPresentation\.count|walletAssetInventory\.length)\}/u,
+  );
+  assert.doesNotMatch(
+    source("src/components/home/HomeAssetSection.tsx"),
+    /assetCountLabel/u,
+  );
+  assert.doesNotMatch(
+    source("src/components/home/HomeAllAssetSection.tsx"),
+    /assetCountLabel/u,
+  );
   assert.match(
     scopePresentation,
     /Connected apps keep approved network access\./u,
@@ -119,9 +132,10 @@ test("Home authority and asset rows retain readable technical captions", () => {
     /<Text numberOfLines=\{1\} style=\{styles\.networkName\}/u,
   );
   assert.doesNotMatch(accountHeader, /hitSlop=\{4\}/u);
+  assert.match(accountHeader, /hitSlop=\{8\}/u);
   assert.match(
     accountHeader,
-    /iconAction: \{[\s\S]*height: 48,[\s\S]*width: 48/u,
+    /iconAction: \{[\s\S]*height: 32,[\s\S]*width: 32/u,
   );
   assert.match(assetRow, /rowContent:[\s\S]*flexDirection: "row"/u);
   assert.match(assetRow, /contentColumn: \{ flex: 1, minWidth: 0 \}/u);

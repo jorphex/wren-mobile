@@ -21,6 +21,10 @@ test("Activity timeline rows retain compact spacing without separator clutter", 
     "utf8",
   );
   assert.doesNotMatch(source, /borderBottomWidth/u);
-  assert.match(source, /row: \{[\s\S]*?marginBottom: wrenSpace\[1\]/u);
+  assert.doesNotMatch(source, /row: \{[^}]*marginBottom/u);
+  assert.match(
+    source,
+    /row: \{[\s\S]*?minHeight: 56,[\s\S]*?paddingVertical: wrenSpace\[1\]/u,
+  );
   assert.match(source, /activityNetworkLabel\(entry\.chainId\)/u);
 });

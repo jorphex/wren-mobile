@@ -13,6 +13,7 @@ import {
   type TransactionNotificationPermissionOutcome,
 } from "../../src/application/transactionNotificationRuntime.native";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenListSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -133,18 +134,24 @@ export default function NotificationSettingsScreen() {
         />
       ) : (
         <View style={styles.section}>
-          <WrenSwitch
-            accessibilityHint="Asks the device for permission when you turn this on."
-            checked={preference === "on"}
-            disabled={saving}
-            description="Get local status updates for submitted transactions."
-            label="Transaction status updates"
-            onCheckedChange={toggle}
-          />
-          <Text style={styles.supportingCopy}>
-            Background checks are best effort and may run for up to 30 days.
-            Alerts contain no wallet details, sound, or badge.
-          </Text>
+          <WrenListSection
+            footer={
+              <Text style={styles.supportingCopy}>
+                Background checks are best effort and may run for up to 30 days.
+                Alerts contain no wallet details, sound, or badge.
+              </Text>
+            }
+            title="Local alerts"
+          >
+            <WrenSwitch
+              accessibilityHint="Asks the device for permission when you turn this on."
+              checked={preference === "on"}
+              disabled={saving}
+              description="Get local status updates for submitted transactions."
+              label="Transaction status updates"
+              onCheckedChange={toggle}
+            />
+          </WrenListSection>
           {permissionMessage ? (
             <WrenNotice
               message={permissionMessage}

@@ -34,6 +34,7 @@ import { WrenInput } from "../WrenInput";
 import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
+import { WrenFilmFrame, WrenSunkenWell } from "../WrenSurface";
 import { WrenStateView } from "../WrenStateView";
 import { ActivityTimelineRow } from "./ActivityTimelineList";
 import { activityNetworkLabel } from "./activityNetworkPresentation";
@@ -124,8 +125,8 @@ export function ActivityScreen({
     >
       <FlatList
         contentContainerStyle={styles.content}
-        data={entries}
-        keyExtractor={(entry) => entry.operationId}
+        data={entries.length > 0 ? [entries] : []}
+        keyExtractor={() => "activity-timeline"}
         refreshControl={
           <RefreshControl
             colors={[wrenColors.gold]}
@@ -135,23 +136,38 @@ export function ActivityScreen({
             tintColor={wrenColors.gold}
           />
         }
-        renderItem={({ item }) => (
-          <ActivityTimelineRow
-            archived={archivedOperationIds.has(item.operationId)}
-            checkedAfterReconciliation={checkedUncertain.has(item.operationId)}
-            entry={item}
-            valuesHidden={valuesHidden}
-            onOpen={onOpen}
-            recoveryDisabled={recovery !== undefined}
-            {...(onArchive ? { onArchive } : {})}
-            {...(onCheckStatus ? { onCheckStatus } : {})}
-            {...(onRetryIdenticalBytes ? { onRetryIdenticalBytes } : {})}
-            {...(onRestore ? { onRestore } : {})}
-            {...(onSubmitSigned ? { onSubmitSigned } : {})}
-            {...(recovery?.operationId === item.operationId
-              ? { recoveryAction: recovery.action }
-              : {})}
-          />
+        renderItem={({ item: activityEntries }) => (
+          <WrenFilmFrame seed={1}>
+            <WrenSunkenWell>
+              {activityEntries.map((entry, index) => (
+                <View
+                  key={entry.operationId}
+                  style={index > 0 ? styles.timelineRowSeparated : undefined}
+                >
+                  <ActivityTimelineRow
+                    archived={archivedOperationIds.has(entry.operationId)}
+                    checkedAfterReconciliation={checkedUncertain.has(
+                      entry.operationId,
+                    )}
+                    entry={entry}
+                    valuesHidden={valuesHidden}
+                    onOpen={onOpen}
+                    recoveryDisabled={recovery !== undefined}
+                    {...(onArchive ? { onArchive } : {})}
+                    {...(onCheckStatus ? { onCheckStatus } : {})}
+                    {...(onRetryIdenticalBytes
+                      ? { onRetryIdenticalBytes }
+                      : {})}
+                    {...(onRestore ? { onRestore } : {})}
+                    {...(onSubmitSigned ? { onSubmitSigned } : {})}
+                    {...(recovery?.operationId === entry.operationId
+                      ? { recoveryAction: recovery.action }
+                      : {})}
+                  />
+                </View>
+              ))}
+            </WrenSunkenWell>
+          </WrenFilmFrame>
         )}
         ListHeaderComponent={
           <View>
@@ -447,21 +463,23 @@ function FilterRow<T extends string>({
   const { width } = useWindowDimensions();
   const stacked = largeText || width < 360;
   const choices = (
-    <View style={styles.filterOptions}>
-      {options.map(([value, text]) => {
-        const active = value === selected;
-        return (
-          <WrenSelectionOption
-            compact
-            key={value}
-            label={text}
-            onPress={() => onSelect(value)}
-            selected={active}
-            style={[styles.filter, stacked && styles.filterStacked]}
-          />
-        );
-      })}
-    </View>
+    <WrenSunkenWell style={styles.filterWell}>
+      <View style={styles.filterOptions}>
+        {options.map(([value, text]) => {
+          const active = value === selected;
+          return (
+            <WrenSelectionOption
+              compact
+              key={value}
+              label={text}
+              onPress={() => onSelect(value)}
+              selected={active}
+              style={[styles.filter, stacked && styles.filterStacked]}
+            />
+          );
+        })}
+      </View>
+    </WrenSunkenWell>
   );
   return (
     <WrenSelectionGroup
@@ -502,6 +520,10 @@ const styles = StyleSheet.create({
     paddingTop: wrenSpace[4],
   },
   noticeBlock: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
+  timelineRowSeparated: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   controls: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
   archiveControl: {
     alignItems: "center",
@@ -527,13 +549,14 @@ const styles = StyleSheet.create({
   filterOptions: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: wrenSpace[2],
+    gap: wrenSpace[1],
   },
+  filterWell: { padding: wrenSpace[1] },
   filter: {
-    flexBasis: "47%",
+    flexBasis: 88,
     flexGrow: 1,
     minHeight: wrenTargets.action,
-    minWidth: 136,
+    minWidth: 80,
   },
   filterStacked: { flexBasis: "100%", minWidth: 0 },
   evidenceNote: {

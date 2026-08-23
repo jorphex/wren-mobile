@@ -65,18 +65,9 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(homeAssets, /normalizedLeft/u);
   assert.match(homeAssets, /left\.assetId\.localeCompare\(right\.assetId\)/u);
   assert.doesNotMatch(wallet, /walletAssetOverflow|Assets · \+/u);
-  assert.match(
-    homeAssets,
-    /const assetCountLabel = `\$\{count\} \$\{count === 1 \? "asset" : "assets"\}`/u,
-  );
-  assert.match(
-    homeAssets,
-    /<Text style=\{styles\.actionLabel\}>\{assetCountLabel\}<\/Text>/u,
-  );
-  assert.match(
-    homeAssets,
-    /accessibilityLabel=\{`View all \$\{assetCountLabel\}`\}/u,
-  );
+  assert.doesNotMatch(homeAssets, /assetCountLabel|\{count\} assets?/u);
+  assert.match(homeAssets, /accessibilityLabel="View and manage assets"/u);
+  assert.match(homeAssets, />View all<\/Text>/u);
   assert.match(homeAssets, /if \(!presentation\) \{/u);
   assert.match(wallet, /balance\.snapshot\.baseUnits === 0n\) continue/u);
   assert.doesNotMatch(wallet, /sortedVisibleTokens/u);
@@ -97,7 +88,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(wallet, /translateX: 10/u);
   assert.match(wallet, /hero=\{[\s\S]*displayAccount \? \(/u);
   assert.match(wallet, /networkPresentationName/u);
-  assert.match(control, /navigateOnce\("\/earn"\)/u);
+  assert.match(wallet, /onEarn=\{\(\) => navigateOnce\("\/earn"\)\}/u);
   assert.match(control, /showChevron/u);
   assert.match(wallet, /useAccountRegistry\(database\)/u);
   assert.match(wallet, /accountRegistry\.snapshot\.selected/u);
@@ -111,30 +102,25 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(balanceSummary, /minHeight: 48/u);
   assert.match(balanceSummary, /selectable=\{balancesVisible\}/u);
   assert.match(balanceSummary, /minWidth: 0/u);
-  assert.match(balanceSummary, /lineHeight: 36/u);
+  assert.match(balanceSummary, /lineHeight: 34/u);
   assert.match(
     balanceSummary,
-    /fontFamily: wrenFonts\.monoRegular[\s\S]*?fontSize: 28/u,
+    /fontFamily: wrenFonts\.uiRegular[\s\S]*?fontSize: 29/u,
   );
   assert.doesNotMatch(wallet, /marginTop: -16/u);
   assert.match(quickActions, /rootLargeText: \{ flexWrap: "wrap" \}/u);
-  assert.match(quickActions, /minHeight: 48/u);
-  assert.match(quickActions, /name=\{icon\} size=\{18\}/u);
+  assert.match(quickActions, /minHeight: 60/u);
+  assert.match(quickActions, /name=\{icon\}[\s\S]*?size=\{19\}/u);
   assert.match(
     accountHeader,
     /color: wrenColors\.textPrimary[\s\S]*?fontFamily: wrenFonts\.uiSemibold[\s\S]*?fontSize: 16/u,
   );
   assert.match(
     accountHeader,
-    /network: \{[\s\S]*?minHeight: 48[\s\S]*?paddingHorizontal: wrenSpace\[1\]/u,
+    /network: \{[\s\S]*?minHeight: 48[\s\S]*?paddingHorizontal: wrenSpace\[2\]/u,
   );
-  assert.doesNotMatch(
-    accountHeader.slice(
-      accountHeader.indexOf("network: {"),
-      accountHeader.indexOf("networkLargeText:"),
-    ),
-    /borderWidth/u,
-  );
+  assert.match(accountHeader, /wrenTactileBevels\.neutral/u);
+  assert.doesNotMatch(accountHeader, /LinearGradient/u);
   assert.match(assetRow, /positionValue:[\s\S]*?color: wrenColors\.textMuted/u);
   assert.match(layout, /useSafeAreaInsets/u);
   assert.match(

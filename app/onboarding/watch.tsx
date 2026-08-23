@@ -20,6 +20,7 @@ import { EnsResolutionFeedback } from "../../src/components/EnsResolutionFeedbac
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenFormSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
@@ -246,54 +247,56 @@ export default function OnboardingWatchScreen() {
           />
         </View>
       ) : null}
-      <WrenInput
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={
-          !busy &&
-          vault.phase === "ready" &&
-          !onboardingSettlement.pendingCompletion
-        }
-        {...(fieldError === undefined ? {} : { error: fieldError })}
-        label="EVM address"
-        maxLength={255}
-        onChangeText={(value) => {
-          resolver.current?.abort();
-          setReviewEns(undefined);
-          setAddress(value);
-          setFieldError(undefined);
-          setMessage(undefined);
-        }}
-        placeholder="0x… or name.eth"
-        spellCheck={false}
-        valueRole="technical"
-        value={address}
-      />
-      <EnsResolutionFeedback resolution={displayedEns} />
-      <WrenInput
-        autoCapitalize="words"
-        autoCorrect
-        editable={
-          !busy &&
-          vault.phase === "ready" &&
-          !onboardingSettlement.pendingCompletion
-        }
-        label="Label (optional)"
-        maxLength={MAX_ACCOUNT_LABEL_LENGTH}
-        onChangeText={(value) => {
-          labelEdited.current = true;
-          setLabel(value);
-          setFieldError(undefined);
-          setMessage(undefined);
-        }}
-        onSubmitEditing={() => void finish()}
-        placeholder={
-          displayedEns.phase === "resolved"
-            ? displayedEns.observation.name
-            : "Watch account"
-        }
-        value={label}
-      />
+      <WrenFormSection title="Account details">
+        <WrenInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={
+            !busy &&
+            vault.phase === "ready" &&
+            !onboardingSettlement.pendingCompletion
+          }
+          {...(fieldError === undefined ? {} : { error: fieldError })}
+          label="EVM address"
+          maxLength={255}
+          onChangeText={(value) => {
+            resolver.current?.abort();
+            setReviewEns(undefined);
+            setAddress(value);
+            setFieldError(undefined);
+            setMessage(undefined);
+          }}
+          placeholder="0x… or name.eth"
+          spellCheck={false}
+          valueRole="technical"
+          value={address}
+        />
+        <EnsResolutionFeedback resolution={displayedEns} />
+        <WrenInput
+          autoCapitalize="words"
+          autoCorrect
+          editable={
+            !busy &&
+            vault.phase === "ready" &&
+            !onboardingSettlement.pendingCompletion
+          }
+          label="Label (optional)"
+          maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+          onChangeText={(value) => {
+            labelEdited.current = true;
+            setLabel(value);
+            setFieldError(undefined);
+            setMessage(undefined);
+          }}
+          onSubmitEditing={() => void finish()}
+          placeholder={
+            displayedEns.phase === "resolved"
+              ? displayedEns.observation.name
+              : "Watch account"
+          }
+          value={label}
+        />
+      </WrenFormSection>
       {notice ? (
         <WrenNotice
           message={notice}

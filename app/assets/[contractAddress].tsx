@@ -46,6 +46,10 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -492,14 +496,19 @@ export default function AssetDetailScreen() {
 
           <View style={styles.section}>
             <AssetSectionLabel>Token details</AssetSectionLabel>
-            <View style={styles.facts}>
-              <AssetFact
-                label="Contract"
-                mono
-                value={definition.contractAddress}
-              />
-              <AssetFact label="Decimals" value={String(definition.decimals)} />
-            </View>
+            <WrenFilmFrame seed={2}>
+              <WrenSunkenWell style={styles.facts}>
+                <AssetFact
+                  label="Contract"
+                  mono
+                  value={definition.contractAddress}
+                />
+                <AssetFact
+                  label="Decimals"
+                  value={String(definition.decimals)}
+                />
+              </WrenSunkenWell>
+            </WrenFilmFrame>
           </View>
           <WrenButton
             label={copyFeedback ? "Contract copied" : "Copy contract"}
@@ -515,7 +524,8 @@ export default function AssetDetailScreen() {
           {detail.kind === "custom" ? (
             <View style={styles.section}>
               <AssetSectionLabel>Added to Wren</AssetSectionLabel>
-              <View style={styles.facts}>
+              <WrenFilmFrame seed={4}>
+                <WrenSunkenWell style={styles.facts}>
                 <AssetFact
                   label="Observed block"
                   mono
@@ -527,18 +537,21 @@ export default function AssetDetailScreen() {
                     detail.record.userAcceptedAtMs,
                   ).toLocaleString()}
                 />
-              </View>
+                </WrenSunkenWell>
+              </WrenFilmFrame>
             </View>
           ) : (
             <View style={styles.section}>
               <AssetSectionLabel>Discovery</AssetSectionLabel>
-              <View style={styles.facts}>
+              <WrenFilmFrame seed={5}>
+                <WrenSunkenWell style={styles.facts}>
                 <AssetFact label="Source" value="Wren reviewed catalog" />
                 <AssetFact
                   label="Catalog revision"
                   value={String(detail.catalog.catalogRevision)}
                 />
-              </View>
+                </WrenSunkenWell>
+              </WrenFilmFrame>
             </View>
           )}
           <View style={styles.sourceNote}>
@@ -659,10 +672,6 @@ const styles = StyleSheet.create({
   },
   section: { gap: wrenSpace[3] },
   facts: {
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
-    borderWidth: 1,
     paddingHorizontal: wrenSpace[3],
   },
   sourceNote: { gap: wrenSpace[2] },

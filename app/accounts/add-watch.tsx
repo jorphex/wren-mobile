@@ -23,6 +23,7 @@ import { EnsResolutionFeedback } from "../../src/components/EnsResolutionFeedbac
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenFormSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
@@ -353,56 +354,58 @@ export default function AddWatchAccountScreen() {
           />
         </WrenNotice>
       ) : null}
-      <WrenInput
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={
-          !adding &&
-          !navigationPending &&
-          !pendingActivationId &&
-          vault.phase === "ready"
-        }
-        {...(fieldError === undefined ? {} : { error: fieldError })}
-        label="Wallet address"
-        onChangeText={(value) => {
-          resolver.current?.abort();
-          setReviewEns(undefined);
-          setAddress(value);
-          setFieldError(undefined);
-          setMessage(undefined);
-        }}
-        maxLength={255}
-        placeholder="0x… or name.eth"
-        spellCheck={false}
-        valueRole="technical"
-        value={address}
-      />
-      <EnsResolutionFeedback resolution={displayedEns} />
-      <WrenInput
-        autoCapitalize="words"
-        autoCorrect
-        editable={
-          !adding &&
-          !navigationPending &&
-          !pendingActivationId &&
-          vault.phase === "ready"
-        }
-        label="Label (optional)"
-        maxLength={MAX_ACCOUNT_LABEL_LENGTH}
-        onChangeText={(value) => {
-          labelEdited.current = true;
-          setLabel(value);
-          setFieldError(undefined);
-          setMessage(undefined);
-        }}
-        onSubmitEditing={() => void addWatchAccount()}
-        placeholder={
-          displayedEns.phase === "resolved"
-            ? displayedEns.observation.name
-            : "Watch account"
-        }
-        value={label}
-      />
+      <WrenFormSection title="Account details">
+        <WrenInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={
+            !adding &&
+            !navigationPending &&
+            !pendingActivationId &&
+            vault.phase === "ready"
+          }
+          {...(fieldError === undefined ? {} : { error: fieldError })}
+          label="Wallet address"
+          onChangeText={(value) => {
+            resolver.current?.abort();
+            setReviewEns(undefined);
+            setAddress(value);
+            setFieldError(undefined);
+            setMessage(undefined);
+          }}
+          maxLength={255}
+          placeholder="0x… or name.eth"
+          spellCheck={false}
+          valueRole="technical"
+          value={address}
+        />
+        <EnsResolutionFeedback resolution={displayedEns} />
+        <WrenInput
+          autoCapitalize="words"
+          autoCorrect
+          editable={
+            !adding &&
+            !navigationPending &&
+            !pendingActivationId &&
+            vault.phase === "ready"
+          }
+          label="Label (optional)"
+          maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+          onChangeText={(value) => {
+            labelEdited.current = true;
+            setLabel(value);
+            setFieldError(undefined);
+            setMessage(undefined);
+          }}
+          onSubmitEditing={() => void addWatchAccount()}
+          placeholder={
+            displayedEns.phase === "resolved"
+              ? displayedEns.observation.name
+              : "Watch account"
+          }
+          value={label}
+        />
+      </WrenFormSection>
       {message ? (
         <WrenNotice
           message={message}

@@ -12,8 +12,11 @@ import { compactAddress } from "../../design/addressPresentation";
 import {
   wrenColors,
   wrenFonts,
+  wrenPressedBevels,
   wrenRadii,
+  wrenShadows,
   wrenSpace,
+  wrenTactileBevels,
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
@@ -50,24 +53,20 @@ export function HomeAccountHeader({
 }>) {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.15;
-  const accountPress = useWrenPressFeedback();
-  const copyPress = useWrenPressFeedback();
   const networkPress = useWrenPressFeedback();
   return (
     <View style={[styles.root, largeText && styles.rootLargeText]}>
       <View style={styles.accountGroup}>
-        <AnimatedPressable
+        <Pressable
           ref={accountLauncherRef}
           accessibilityHint="Choose the account Wallet uses"
           accessibilityLabel={`${accountName}, ${accountAddress}`}
           accessibilityRole="button"
+          hitSlop={8}
           onPress={onOpenAccount}
-          onPressIn={accountPress.onPressIn}
-          onPressOut={accountPress.onPressOut}
-          style={[
+          style={({ pressed }) => [
             styles.account,
-            accountPress.style,
-            accountPress.pressed && styles.pressed,
+            pressed && styles.flatPressed,
           ]}
         >
           <View accessibilityElementsHidden style={styles.accountMark}>
@@ -89,8 +88,8 @@ export function HomeAccountHeader({
               {compactAddress(accountAddress)}
             </Text>
           </View>
-        </AnimatedPressable>
-        <AnimatedPressable
+        </Pressable>
+        <Pressable
           accessibilityHint="Copies the complete account address"
           accessibilityLabel={
             addressCopied
@@ -98,13 +97,11 @@ export function HomeAccountHeader({
               : `Copy account address ${accountAddress}`
           }
           accessibilityRole="button"
+          hitSlop={8}
           onPress={onCopyAddress}
-          onPressIn={copyPress.onPressIn}
-          onPressOut={copyPress.onPressOut}
-          style={[
+          style={({ pressed }) => [
             styles.iconAction,
-            copyPress.style,
-            copyPress.pressed && styles.pressed,
+            pressed && styles.flatPressed,
           ]}
         >
           <WrenIcon
@@ -114,7 +111,7 @@ export function HomeAccountHeader({
             name={addressCopied ? "check" : "copy"}
             size={16}
           />
-        </AnimatedPressable>
+        </Pressable>
       </View>
       <View style={[styles.actions, largeText && styles.actionsLargeText]}>
         <AnimatedPressable
@@ -122,6 +119,7 @@ export function HomeAccountHeader({
           accessibilityHint="Choose which networks Wallet shows"
           accessibilityLabel={`Network scope, ${networkName}${networkScope === "home" ? ", Home network" : ""}`}
           accessibilityRole="button"
+          hitSlop={6}
           onPress={onOpenNetwork}
           onPressIn={networkPress.onPressIn}
           onPressOut={networkPress.onPressOut}
@@ -129,7 +127,7 @@ export function HomeAccountHeader({
             styles.network,
             largeText && styles.networkLargeText,
             networkPress.style,
-            networkPress.pressed && styles.pressed,
+            networkPress.pressed && styles.networkPressed,
           ]}
         >
           <View
@@ -201,10 +199,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: wrenRadii.control,
     justifyContent: "center",
-    height: 48,
-    width: 48,
+    height: 32,
+    width: 32,
   },
   network: {
+    ...wrenShadows.control,
+    ...wrenTactileBevels.neutral,
     alignItems: "center",
     borderRadius: wrenRadii.control,
     flexShrink: 0,
@@ -213,7 +213,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     maxWidth: 122,
     minHeight: 48,
-    paddingHorizontal: wrenSpace[1],
+    paddingHorizontal: wrenSpace[2],
   },
   networkLargeText: { flex: 1, maxWidth: undefined },
   networkIndicator: { borderRadius: 4, height: 8, width: 8 },
@@ -224,5 +224,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 19,
   },
-  pressed: { backgroundColor: wrenColors.hover },
+  flatPressed: { backgroundColor: wrenColors.hover },
+  networkPressed: {
+    ...wrenPressedBevels.neutral,
+    backgroundColor: wrenColors.active,
+    elevation: 0,
+  },
 });

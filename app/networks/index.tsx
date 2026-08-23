@@ -9,7 +9,6 @@ import {
 } from "react";
 import {
   AccessibilityInfo,
-  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -33,8 +32,11 @@ import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { useWrenPressFeedback } from "../../src/components/useWrenPressFeedback";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import {
   useWrenLargeTextLayout,
@@ -372,13 +374,33 @@ export default function NetworksScreen() {
           />
         ) : (
           <View style={styles.registry}>
-            <View style={styles.networkGroup}>{mainnets.map(renderChain)}</View>
+            <WrenFilmFrame seed={2}>
+              <WrenSunkenWell>
+                {mainnets.map((chain, index) => (
+                  <View
+                    key={chain.id}
+                    style={index > 0 ? styles.chainSeparated : undefined}
+                  >
+                    {renderChain(chain)}
+                  </View>
+                ))}
+              </WrenSunkenWell>
+            </WrenFilmFrame>
             {testnets.length > 0 ? (
               <View style={styles.testnetSection}>
                 <Text style={styles.sectionLabel}>Testnets</Text>
-                <View style={styles.networkGroup}>
-                  {testnets.map(renderChain)}
-                </View>
+                <WrenFilmFrame seed={4}>
+                  <WrenSunkenWell>
+                    {testnets.map((chain, index) => (
+                      <View
+                        key={chain.id}
+                        style={index > 0 ? styles.chainSeparated : undefined}
+                      >
+                        {renderChain(chain)}
+                      </View>
+                    ))}
+                  </WrenSunkenWell>
+                </WrenFilmFrame>
               </View>
             ) : null}
             <WrenButton
@@ -453,22 +475,15 @@ function NetworkIdentityButton({
   onPress: () => void;
   selected: boolean;
 }>) {
-  const pressFeedback = useWrenPressFeedback(disabled);
   return (
-    <AnimatedPressable
+    <Pressable
       accessibilityHint="Edit RPC endpoints"
       accessibilityLabel={`${name}${selected ? ", Home network" : ""}, Chain ID ${chain.id.slice("eip155:".length)}`}
       accessibilityRole="button"
       accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
-      onPressIn={pressFeedback.onPressIn}
-      onPressOut={pressFeedback.onPressOut}
-      style={[
-        styles.chainIdentity,
-        pressFeedback.style,
-        pressFeedback.pressed && styles.pressed,
-      ]}
+      style={({ pressed }) => [styles.chainIdentity, pressed && styles.pressed]}
     >
       <NetworkMark chainId={chain.id} size={28} testnet={chain.testnet} />
       <View style={styles.identity}>
@@ -483,15 +498,16 @@ function NetworkIdentityButton({
       <View accessibilityElementsHidden style={styles.editAffordance}>
         <WrenIcon color={wrenColors.textMuted} name="chevron-right" size={18} />
       </View>
-    </AnimatedPressable>
+    </Pressable>
   );
 }
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
 const styles = StyleSheet.create({
   registry: { gap: wrenSpace[5] },
-  networkGroup: { gap: wrenSpace[2] },
+  chainSeparated: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   testnetSection: { gap: wrenSpace[2] },
   sectionLabel: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
   chain: {

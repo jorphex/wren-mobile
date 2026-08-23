@@ -26,6 +26,7 @@ import {
 import { WrenButton } from "../../src/components/WrenButton";
 import {
   WrenFactRow,
+  WrenFormSection,
   WrenLedgerSection,
   WrenListSection,
 } from "../../src/components/WrenLedger";
@@ -281,10 +282,7 @@ export default function VaultSettingsScreen() {
               />
             </WrenListSection>
           ) : null}
-          <View style={styles.dangerSection}>
-            <Text accessibilityRole="header" style={styles.sectionTitle}>
-              Permanently delete vault
-            </Text>
+          <WrenFormSection title="Permanently delete vault">
             {!pending ? (
               <Text style={styles.body}>
                 Permanently deletes this vault and its accounts from this
@@ -331,7 +329,7 @@ export default function VaultSettingsScreen() {
               onPress={() => void runDeletion()}
               variant="danger"
             />
-          </View>
+          </WrenFormSection>
         </View>
       )}
     </WrenScreen>
@@ -340,14 +338,7 @@ export default function VaultSettingsScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
-  dangerSection: {
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    gap: wrenSpace[3],
-    paddingTop: wrenSpace[4],
-  },
   actionStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  sectionTitle: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   retry: { gap: wrenSpace[2] },
 });

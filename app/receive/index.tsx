@@ -22,6 +22,10 @@ import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenQrCode } from "../../src/components/WrenQrCode";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { wrenColors, wrenFonts, wrenSpace } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
@@ -194,6 +198,7 @@ export default function ReceiveScreen() {
               accessibilityHint="Copies the complete account address"
               label={copied ? "Address copied" : "Copy address"}
               onPress={copyAddress}
+              feedback="impact"
               style={styles.shelfAction}
             />
           </WrenActionShelf>
@@ -243,44 +248,53 @@ export default function ReceiveScreen() {
         />
       ) : chain ? (
         <>
-          <View style={styles.destination}>
-            <Text style={styles.accountName}>
-              {labels[account.id] ??
-                (account.type === "watch" ? "Watch account" : "Local wallet")}
-              {" · "}
-              {networkName}
-            </Text>
-          </View>
-
-          {paymentUri ? (
-            <View style={styles.qr}>
-              <View
-                style={[
-                  styles.qrFrame,
-                  { height: qrFrameSize, width: qrFrameSize },
-                ]}
-              >
-                <WrenQrCode
-                  label={qrLabel}
-                  maxSize={qrFrameSize}
-                  value={paymentUri}
-                />
+          <WrenFilmFrame seed={19}>
+            <WrenSunkenWell style={styles.requestWell}>
+              <View style={styles.destination}>
+                <Text style={styles.accountName}>
+                  {labels[account.id] ??
+                    (account.type === "watch"
+                      ? "Watch account"
+                      : "Local wallet")}
+                  {" · "}
+                  {networkName}
+                </Text>
               </View>
-              {amountState.error ? (
-                <Text style={styles.addressOnlyCue}>Address only</Text>
-              ) : null}
-            </View>
-          ) : null}
 
-          <View style={styles.addressBlock}>
-            <Text
-              accessibilityLabel={`Full address ${account.address}`}
-              selectable
-              style={styles.address}
-            >
-              {account.address}
-            </Text>
-          </View>
+              {paymentUri ? (
+                <View style={styles.qr}>
+                  <View
+                    style={[
+                      styles.qrFrame,
+                      { height: qrFrameSize, width: qrFrameSize },
+                    ]}
+                  >
+                    <WrenQrCode
+                      label={qrLabel}
+                      maxSize={qrFrameSize}
+                      value={paymentUri}
+                    />
+                  </View>
+                  {amountState.error ? (
+                    <Text style={styles.addressOnlyCue}>Address only</Text>
+                  ) : null}
+                </View>
+              ) : null}
+
+              <View style={styles.addressBlock}>
+                <Text
+                  accessibilityLabel={`Full address ${account.address}`}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.72}
+                  numberOfLines={1}
+                  selectable
+                  style={styles.address}
+                >
+                  {account.address}
+                </Text>
+              </View>
+            </WrenSunkenWell>
+          </WrenFilmFrame>
 
           {copyError ? (
             <WrenNotice
@@ -324,6 +338,11 @@ export default function ReceiveScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
+  requestWell: {
+    alignItems: "stretch",
+    gap: wrenSpace[3],
+    padding: wrenSpace[3],
+  },
   destination: { alignItems: "center" },
   accountName: {
     color: wrenColors.textPrimary,

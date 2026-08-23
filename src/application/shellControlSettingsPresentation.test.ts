@@ -41,7 +41,6 @@ test("Control is a flat mobile ledger with every live management destination", (
   assert.match(control, /<ControlSection label="Tools" rows=\{toolRows\} \/>/u);
   for (const title of [
     "Accounts",
-    "Earn",
     "Contacts",
     "Connected apps",
     "Networks",
@@ -54,8 +53,10 @@ test("Control is a flat mobile ledger with every live management destination", (
       1,
     );
   }
-  assert.match(control, /Inspect requests locally without signing\./u);
-  assert.doesNotMatch(control, /<Image|headerAction=/u);
+  assert.match(control, /Read-only request tools\./u);
+  assert.match(control, /<Image/u);
+  assert.doesNotMatch(control, /ControlTiles|ControlTile/u);
+  assert.doesNotMatch(control, /headerAction=/u);
 });
 
 test("Settings uses the shared ledger and identifies the plaintext data boundary", () => {

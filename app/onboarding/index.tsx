@@ -54,11 +54,12 @@ export default function OnboardingWelcomeScreen() {
       }
       title="Welcome"
     >
-      <View style={styles.boundary}>
-        <Text style={styles.boundaryLabel}>SELF-CUSTODY</Text>
-        <Text style={styles.boundaryCopy}>
-          Wren cannot recover a lost recovery phrase or private key.
-        </Text>
+      <View style={styles.boundaryFrame}>
+        <WrenNotice
+          message="Wren cannot recover a lost recovery phrase or private key."
+          title="Self-custody"
+          tone="warning"
+        />
       </View>
       {vault.phase === "starting" ? (
         <WrenNotice
@@ -86,17 +87,7 @@ export default function OnboardingWelcomeScreen() {
 const styles = StyleSheet.create({
   actions: { gap: wrenSpace[2] },
   body: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
-  boundary: {
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
-    borderWidth: 1,
-    gap: wrenSpace[2],
-    marginTop: "auto",
-    padding: wrenSpace[4],
-  },
-  boundaryCopy: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  boundaryLabel: { ...wrenTextStyles.caption, color: wrenColors.gold },
+  boundaryFrame: { marginTop: "auto" },
   content: { flexGrow: 1 },
   compactContent: { gap: wrenSpace[3] },
   heading: wrenTextStyles.display,

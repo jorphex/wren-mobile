@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   type ComponentRef,
+  type PropsWithChildren,
 } from "react";
 import {
   AccessibilityInfo,
@@ -57,23 +58,23 @@ import { WrenInput } from "../../src/components/WrenInput";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import {
   WrenFactRow,
+  WrenFormSection,
   WrenLedgerSection,
 } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import type { Account } from "../../src/domain/account";
 import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
-import {
-  wrenColors,
-  wrenFonts,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../src/design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 interface DetailState {
   readonly account: Account;
@@ -431,62 +432,64 @@ export default function AccountDetailScreen() {
               title="Account action stopped"
             />
           ) : null}
-          <View style={styles.identity}>
-            <Text selectable style={styles.identityAddress}>
-              {detail.account.address}
-            </Text>
-            <WrenActionShelf style={styles.identityActions}>
-              <WrenButton
-                accessibilityHint="Copies the full public address"
-                disabled={busy}
-                label={addressCopied ? "Copied" : "Copy address"}
-                onPress={() => void copyAddress()}
-                variant="secondary"
-              />
-              <WrenButton
-                disabled={busy || renaming}
-                label="Rename"
-                onPress={() => setRenaming(true)}
-                variant="secondary"
-              />
-            </WrenActionShelf>
-            {renaming ? (
-              <View style={styles.rename}>
-                <WrenInput
-                  autoCapitalize="words"
-                  autoCorrect
-                  editable={!busy && !savingLabel}
-                  label="Account label"
-                  maxLength={MAX_ACCOUNT_LABEL_LENGTH}
-                  onChangeText={setLabelDraft}
-                  placeholder={defaultAccountLabel(detail.account)}
-                  value={labelDraft}
+          <WrenFilmFrame seed={1}>
+            <WrenSunkenWell style={styles.identity}>
+              <Text selectable style={styles.identityAddress}>
+                {detail.account.address}
+              </Text>
+              <WrenActionShelf style={styles.identityActions}>
+                <WrenButton
+                  accessibilityHint="Copies the full public address"
+                  disabled={busy}
+                  label={addressCopied ? "Copied" : "Copy address"}
+                  onPress={() => void copyAddress()}
+                  variant="secondary"
                 />
-                <WrenActionShelf style={styles.renameActions}>
-                  <WrenButton
-                    busy={savingLabel}
-                    busyLabel="Saving…"
-                    disabled={
-                      busy ||
-                      labelDraft.trim().length === 0 ||
-                      labelDraft.trim() === detail.label
-                    }
-                    label="Save label"
-                    onPress={() => void saveLabel()}
+                <WrenButton
+                  disabled={busy || renaming}
+                  label="Rename"
+                  onPress={() => setRenaming(true)}
+                  variant="secondary"
+                />
+              </WrenActionShelf>
+              {renaming ? (
+                <View style={styles.rename}>
+                  <WrenInput
+                    autoCapitalize="words"
+                    autoCorrect
+                    editable={!busy && !savingLabel}
+                    label="Account label"
+                    maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+                    onChangeText={setLabelDraft}
+                    placeholder={defaultAccountLabel(detail.account)}
+                    value={labelDraft}
                   />
-                  <WrenButton
-                    disabled={busy || savingLabel}
-                    label="Cancel"
-                    onPress={() => {
-                      setLabelDraft(detail.label ?? "");
-                      setRenaming(false);
-                    }}
-                    variant="secondary"
-                  />
-                </WrenActionShelf>
-              </View>
-            ) : null}
-          </View>
+                  <WrenActionShelf style={styles.renameActions}>
+                    <WrenButton
+                      busy={savingLabel}
+                      busyLabel="Saving…"
+                      disabled={
+                        busy ||
+                        labelDraft.trim().length === 0 ||
+                        labelDraft.trim() === detail.label
+                      }
+                      label="Save label"
+                      onPress={() => void saveLabel()}
+                    />
+                    <WrenButton
+                      disabled={busy || savingLabel}
+                      label="Cancel"
+                      onPress={() => {
+                        setLabelDraft(detail.label ?? "");
+                        setRenaming(false);
+                      }}
+                      variant="secondary"
+                    />
+                  </WrenActionShelf>
+                </View>
+              ) : null}
+            </WrenSunkenWell>
+          </WrenFilmFrame>
           {selectionSettlementPending ? (
             <View style={styles.section}>
               <WrenNotice
@@ -532,10 +535,7 @@ export default function AccountDetailScreen() {
             state={awareness}
           />
           {detail.account.type === "watch" ? (
-            <View style={styles.section}>
-              <Text accessibilityRole="header" style={styles.sectionLabel}>
-                Signing
-              </Text>
+            <WrenFormSection title="Signing">
               <Text style={styles.note}>
                 {"Watch-only account. It can't sign or send."}
               </Text>
@@ -546,13 +546,10 @@ export default function AccountDetailScreen() {
                 onPress={() => void navigateOnce("/accounts/add")}
                 variant="secondary"
               />
-            </View>
+            </WrenFormSection>
           ) : null}
           {seedVaultId ? (
-            <View style={styles.section}>
-              <Text accessibilityRole="header" style={styles.sectionLabel}>
-                Recovery phrase
-              </Text>
+            <WrenFormSection title="Recovery phrase">
               <SeedDerivationAction
                 disabled={busy}
                 onOpen={() =>
@@ -569,12 +566,9 @@ export default function AccountDetailScreen() {
                 onPress={() => navigateOnce(`/vaults/${seedVaultId}`)}
                 variant="secondary"
               />
-            </View>
+            </WrenFormSection>
           ) : privateKeyVaultId ? (
-            <View style={styles.section}>
-              <Text accessibilityRole="header" style={styles.sectionLabel}>
-                Private key
-              </Text>
+            <WrenFormSection title="Private key">
               <WrenButton
                 accessibilityHint="Opens separate vault controls"
                 disabled={busy}
@@ -582,12 +576,9 @@ export default function AccountDetailScreen() {
                 onPress={() => navigateOnce(`/vaults/${privateKeyVaultId}`)}
                 variant="secondary"
               />
-            </View>
+            </WrenFormSection>
           ) : null}
-          <View style={styles.dangerZone}>
-            <Text accessibilityRole="header" style={styles.dangerLabel}>
-              Remove from Wren
-            </Text>
+          <WrenFormSection title="Remove from Wren">
             {detail.account.type === "watch" ||
             (detail.account.type === "seed" &&
               (detail.vaultAccountCount ?? 0) > 1) ? (
@@ -611,7 +602,7 @@ export default function AccountDetailScreen() {
                 this account together.
               </Text>
             )}
-          </View>
+          </WrenFormSection>
         </View>
       )}
       <WrenReviewOverlay
@@ -680,7 +671,7 @@ function Eip7702AwarenessFacts({
   if (state.phase !== "ready") {
     if (state.phase === "private") return null;
     return (
-      <View style={[styles.awareness, styles.awarenessNeutral]}>
+      <AwarenessSurface neutral>
         <Text accessibilityRole="header" style={styles.sectionTitle}>
           EIP-7702 delegation
         </Text>
@@ -689,14 +680,14 @@ function Eip7702AwarenessFacts({
             ? "Checking the selected Home network…"
             : "Delegation check unavailable. No delegation status is shown."}
         </Text>
-      </View>
+      </AwarenessSurface>
     );
   }
 
   const { observation } = state;
   if (observation.status === "none") {
     return (
-      <View style={[styles.awareness, styles.awarenessNeutral]}>
+      <AwarenessSurface neutral>
         <Text accessibilityRole="header" style={styles.sectionTitle}>
           EIP-7702 delegation
         </Text>
@@ -705,7 +696,7 @@ function Eip7702AwarenessFacts({
         <WrenEvidenceText trust="configured-rpc">
           Configured RPC · eth_getCode
         </WrenEvidenceText>
-      </View>
+      </AwarenessSurface>
     );
   }
 
@@ -716,7 +707,7 @@ function Eip7702AwarenessFacts({
         ? "The configured RPC returned empty code for this delegate. This can also be a precompile."
         : "Calls to this account run the delegate's code in this account's context.";
   return (
-    <View style={styles.awareness}>
+    <AwarenessSurface>
       <Text accessibilityRole="header" style={styles.sectionTitle}>
         EIP-7702 delegation
       </Text>
@@ -762,7 +753,22 @@ function Eip7702AwarenessFacts({
       <WrenEvidenceText trust="configured-rpc">
         Configured RPC · eth_getCode
       </WrenEvidenceText>
-    </View>
+    </AwarenessSurface>
+  );
+}
+
+function AwarenessSurface({
+  children,
+  neutral = false,
+}: PropsWithChildren<{ readonly neutral?: boolean }>) {
+  return (
+    <WrenFilmFrame seed={4}>
+      <WrenSunkenWell
+        style={[styles.awareness, neutral && styles.awarenessNeutral]}
+      >
+        {children}
+      </WrenSunkenWell>
+    </WrenFilmFrame>
   );
 }
 
@@ -966,17 +972,11 @@ const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
   awareness: {
     backgroundColor: wrenColors.warningSoft,
-    borderColor: wrenColors.borderSubtle,
-    borderWidth: 1,
     gap: wrenSpace[3],
     padding: wrenSpace[4],
   },
-  awarenessNeutral: { backgroundColor: wrenColors.card },
+  awarenessNeutral: { backgroundColor: "rgba(5, 8, 6, 0.58)" },
   identity: {
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
-    borderWidth: 1,
     gap: wrenSpace[3],
     padding: wrenSpace[4],
   },
@@ -988,11 +988,6 @@ const styles = StyleSheet.create({
   rename: { gap: wrenSpace[3] },
   renameActions: { justifyContent: "flex-start" },
   section: { gap: wrenSpace[3] },
-  sectionLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiSemibold,
-  },
   fact: {
     gap: wrenSpace[2],
   },
@@ -1013,16 +1008,4 @@ const styles = StyleSheet.create({
   },
   signerWarning: { ...wrenTextStyles.small, color: wrenColors.warning },
   revocationAction: { gap: wrenSpace[3] },
-  dangerZone: {
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    gap: wrenSpace[3],
-    marginTop: wrenSpace[2],
-    paddingTop: wrenSpace[5],
-  },
-  dangerLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.danger,
-    fontFamily: wrenFonts.uiSemibold,
-  },
 });

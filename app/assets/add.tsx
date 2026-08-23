@@ -37,6 +37,10 @@ import {
   WrenSelectionOption,
 } from "../../src/components/WrenSelection";
 import { WrenSheet } from "../../src/components/WrenSheet";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { EvmChainConfig } from "../../src/domain/chain";
@@ -461,27 +465,31 @@ export default function AddAssetScreen() {
           </View>
           <View style={styles.section}>
             <AssetSectionLabel>Token details</AssetSectionLabel>
-            <View style={styles.facts}>
-              <AssetFact
-                label="Decimals"
-                value={String(evidence.definition.decimals)}
-              />
-              <AssetFact
-                label="Contract"
-                mono
-                value={evidence.definition.contractAddress}
-              />
-            </View>
+            <WrenFilmFrame seed={2}>
+              <WrenSunkenWell style={styles.facts}>
+                <AssetFact
+                  label="Decimals"
+                  value={String(evidence.definition.decimals)}
+                />
+                <AssetFact
+                  label="Contract"
+                  mono
+                  value={evidence.definition.contractAddress}
+                />
+              </WrenSunkenWell>
+            </WrenFilmFrame>
           </View>
           <View style={styles.section}>
             <AssetSectionLabel>Observation</AssetSectionLabel>
-            <View style={styles.facts}>
-              <AssetFact
-                label="Block"
-                value={String(evidence.anchor.number)}
-                mono
-              />
-            </View>
+            <WrenFilmFrame seed={4}>
+              <WrenSunkenWell style={styles.facts}>
+                <AssetFact
+                  label="Block"
+                  value={String(evidence.anchor.number)}
+                  mono
+                />
+              </WrenSunkenWell>
+            </WrenFilmFrame>
           </View>
           <View style={styles.warning}>
             <WrenEvidenceText trust="configured-rpc">
@@ -528,10 +536,6 @@ const styles = StyleSheet.create({
   },
   section: { gap: wrenSpace[3] },
   facts: {
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
-    borderWidth: 1,
     paddingHorizontal: wrenSpace[3],
   },
   network: {

@@ -30,6 +30,7 @@ import { WrenNotice, type WrenNoticeTone } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
 import { WrenScreen } from "../WrenScreen";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
+import { WrenSunkenWell } from "../WrenSurface";
 import {
   useWrenLargeTextLayout,
   wrenColors,
@@ -310,25 +311,30 @@ export function SettingsDataScreen({
           RPC endpoints, contacts, accounts, keys, and connected apps stay.
         </Text>
         <Text style={styles.modeLabel}>Built-in networks</Text>
-        <WrenSelectionGroup
-          style={[styles.restoreMode, largeText && styles.restoreModeLargeText]}
-        >
-          {(["merge", "replace"] as const).map((candidate) => (
-            <WrenSelectionOption
-              key={candidate}
-              label={
-                candidate === "merge" ? "Merge networks" : "Replace networks"
-              }
-              onPress={() => {
-                setMode(candidate);
-                setPending(undefined);
-              }}
-              selected={mode === candidate}
-              disabled={busy}
-              style={styles.restoreChoice}
-            />
-          ))}
-        </WrenSelectionGroup>
+        <WrenSunkenWell style={styles.restoreWell}>
+          <WrenSelectionGroup
+            style={[
+              styles.restoreMode,
+              largeText && styles.restoreModeLargeText,
+            ]}
+          >
+            {(["merge", "replace"] as const).map((candidate) => (
+              <WrenSelectionOption
+                key={candidate}
+                label={
+                  candidate === "merge" ? "Merge networks" : "Replace networks"
+                }
+                onPress={() => {
+                  setMode(candidate);
+                  setPending(undefined);
+                }}
+                selected={mode === candidate}
+                disabled={busy}
+                style={styles.restoreChoice}
+              />
+            ))}
+          </WrenSelectionGroup>
+        </WrenSunkenWell>
         <WrenButton
           busy={busy}
           busyLabel="Reading export…"
@@ -476,6 +482,7 @@ const styles = StyleSheet.create({
   restoreMode: { flexDirection: "row", gap: wrenSpace[2] },
   restoreModeLargeText: { flexDirection: "column" },
   restoreChoice: { flex: 1 },
+  restoreWell: { padding: wrenSpace[1] },
   sectionFlow: { gap: wrenSpace[3] },
   note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   modeLabel: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },

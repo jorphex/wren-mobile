@@ -1,6 +1,5 @@
 import { useRef, type ComponentRef } from "react";
 import {
-  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -14,6 +13,7 @@ import type {
 } from "../../application/activityTimeline";
 import { formatBaseUnits } from "../../domain/balance";
 import {
+  wrenBevels,
   wrenColors,
   wrenFonts,
   wrenSpace,
@@ -23,7 +23,6 @@ import {
 } from "../../design/wren";
 import { compactAddress } from "../../design/addressPresentation";
 import { WrenButton } from "../WrenButton";
-import { useWrenPressFeedback } from "../useWrenPressFeedback";
 import {
   activityNativeSymbol,
   activityNetworkLabel,
@@ -225,7 +224,6 @@ export function ActivityTimelineRow({
   readonly valuesHidden?: boolean;
 }) {
   const retryLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
-  const pressFeedback = useWrenPressFeedback(recoveryDisabled);
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const copy = STATUS_COPY[entry.status];
@@ -323,24 +321,21 @@ export function ActivityTimelineRow({
   return (
     <View style={[styles.row, showDetail && styles.rowWithDetail]}>
       {transactionEntry ? (
-        <AnimatedPressable
+        <Pressable
           accessibilityHint="Opens transaction details"
           accessibilityLabel={accessibilityLabel}
           accessibilityRole="button"
           accessibilityState={{ disabled: recoveryDisabled }}
           disabled={recoveryDisabled}
           onPress={() => onOpen(entry.operationId)}
-          onPressIn={pressFeedback.onPressIn}
-          onPressOut={pressFeedback.onPressOut}
-          style={[
+          style={({ pressed }) => [
             styles.summaryPressable,
             recoveryDisabled && styles.summaryDisabled,
-            pressFeedback.style,
-            pressFeedback.pressed && styles.pressed,
+            pressed && styles.pressed,
           ]}
         >
           {summary}
-        </AnimatedPressable>
+        </Pressable>
       ) : (
         <View
           accessible
@@ -434,8 +429,6 @@ export function ActivityTimelineRow({
   );
 }
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
 function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
   const tone = STATUS_TONES[status];
   return (
@@ -465,16 +458,13 @@ function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
 
 const styles = StyleSheet.create({
   row: {
-    marginBottom: wrenSpace[1],
     minHeight: 56,
+    paddingHorizontal: wrenSpace[2],
     paddingVertical: wrenSpace[1],
   },
   rowWithDetail: { paddingBottom: wrenSpace[2] },
   recovery: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: 8,
-    borderWidth: 1,
+    ...wrenBevels.sunken,
     gap: wrenSpace[2],
     marginBottom: wrenSpace[3],
     marginLeft: 36,
@@ -563,13 +553,11 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   tile: {
+    ...wrenBevels.sunken,
     alignItems: "center",
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderSubtle,
-    borderWidth: 1,
-    height: 28,
+    height: 34,
     justifyContent: "center",
-    width: 28,
+    width: 34,
   },
   pixelGrid: { gap: 1, height: 14, width: 14 },
   pixelRow: { flexDirection: "row", gap: 1, height: 2 },

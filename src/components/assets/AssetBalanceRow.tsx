@@ -1,5 +1,4 @@
 import {
-  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -16,9 +15,9 @@ import {
 } from "../../design/wren";
 import { AssetMark, assetChainColorFor } from "./AssetMark";
 import { MASKED_BALANCE_VALUE, maskBalanceValue } from "./useBalancePrivacyPresentation";
-import { useWrenPressFeedback } from "../useWrenPressFeedback";
+import { WrenIconWell } from "../WrenSurface";
 
-const ASSET_MARK_WIDTH = 32;
+const ASSET_MARK_WIDTH = 42;
 const ASSET_ROW_GAP = wrenSpace[2];
 
 export interface AssetBalanceQuote {
@@ -63,7 +62,6 @@ export function AssetBalanceRow({
   readonly onPress?: () => void;
   readonly quote?: AssetBalanceQuote;
 }) {
-  const pressFeedback = useWrenPressFeedback(!onPress);
   const { fontScale } = useWindowDimensions();
   const stacked = fontScale >= wrenTextScale.large;
   const amountSuffix = ` ${symbol}`;
@@ -91,12 +89,14 @@ export function AssetBalanceRow({
   const content = (
     <View style={styles.rowContent}>
       <View accessibilityElementsHidden style={styles.mark}>
-        <AssetMark
-          chainId={chainId}
-          {...(contractAddress ? { contractAddress } : {})}
-          native={native}
-          symbol={symbol}
-        />
+        <WrenIconWell>
+          <AssetMark
+            chainId={chainId}
+            {...(contractAddress ? { contractAddress } : {})}
+            native={native}
+            symbol={symbol}
+          />
+        </WrenIconWell>
       </View>
       <View style={styles.contentColumn}>
         <View
@@ -127,6 +127,9 @@ export function AssetBalanceRow({
               style={[styles.amountColumn, stacked && styles.amountStacked]}
             >
               <Text
+                adjustsFontSizeToFit
+                minimumFontScale={0.68}
+                numberOfLines={1}
                 style={[styles.amount, stacked && styles.amountTextStacked]}
               >
                 {masked ? MASKED_BALANCE_VALUE : amountValue}
@@ -156,6 +159,9 @@ export function AssetBalanceRow({
               </Text>
             </Text>
             <Text
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
+              numberOfLines={1}
               style={[
                 styles.positionValue,
                 stacked && styles.positionValueStacked,
@@ -181,7 +187,7 @@ export function AssetBalanceRow({
     );
   }
   return (
-    <AnimatedPressable
+    <Pressable
       accessibilityHint={
         accessibilityHint ??
         (native ? "Opens this asset" : "Opens token details")
@@ -189,16 +195,12 @@ export function AssetBalanceRow({
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       onPress={onPress}
-      onPressIn={pressFeedback.onPressIn}
-      onPressOut={pressFeedback.onPressOut}
-      style={[styles.row, pressFeedback.style, pressFeedback.pressed && styles.pressed]}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
       {content}
-    </AnimatedPressable>
+    </Pressable>
   );
 }
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const styles = StyleSheet.create({
   row: {
@@ -209,6 +211,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: ASSET_ROW_GAP,
     minHeight: 56,
+    paddingHorizontal: wrenSpace[2],
     paddingVertical: wrenSpace[1],
   },
   contentColumn: { flex: 1, minWidth: 0 },

@@ -27,6 +27,10 @@ import { WrenInput } from "../../src/components/WrenInput";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import {
+  WrenFilmFrame,
+  WrenSunkenWell,
+} from "../../src/components/WrenSurface";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
@@ -353,8 +357,8 @@ export default function ContactsScreen() {
         ) : (
           <FlatList
             contentContainerStyle={styles.content}
-            data={visibleContacts}
-            keyExtractor={(contact) => contact.id}
+            data={visibleContacts.length > 0 ? [visibleContacts] : []}
+            keyExtractor={() => "contacts"}
             keyboardShouldPersistTaps="handled"
             ListHeaderComponent={
               <View style={styles.search}>
@@ -414,35 +418,46 @@ export default function ContactsScreen() {
                 title="No matching contacts"
               />
             }
-            renderItem={({ item: contact }) => (
-              <WrenListRow
-                accessibilityHint="View or edit this saved contact"
-                accessibilityLabel={`${contact.label}, full address ${contact.address}, ${contactProvenance(contact)}, not verified by Wren`}
-                leading={
-                  <WrenIcon
-                    color={wrenColors.textSecondary}
-                    name="contacts"
-                    size={20}
-                  />
-                }
-                onPress={() =>
-                  navigateOnce({
-                    pathname: "/contacts/[id]",
-                    params: { id: contact.id },
-                  })
-                }
-                showChevron
-                subtitle={[
-                  compactAddress(contact.address),
-                  contactProvenance(contact),
-                  ...(largeText &&
-                  contact.note &&
-                  Array.from(contact.note).length <= 48
-                    ? [contact.note]
-                    : []),
-                ].join("\n")}
-                title={contact.label}
-              />
+            renderItem={({ item: contactRows }) => (
+              <WrenFilmFrame seed={3}>
+                <WrenSunkenWell>
+                  {contactRows.map((contact, index) => (
+                    <View
+                      key={contact.id}
+                      style={index > 0 ? styles.contactSeparated : undefined}
+                    >
+                      <WrenListRow
+                        accessibilityHint="View or edit this saved contact"
+                        accessibilityLabel={`${contact.label}, full address ${contact.address}, ${contactProvenance(contact)}, not verified by Wren`}
+                        leading={
+                          <WrenIcon
+                            color={wrenColors.textSecondary}
+                            name="contacts"
+                            size={20}
+                          />
+                        }
+                        onPress={() =>
+                          navigateOnce({
+                            pathname: "/contacts/[id]",
+                            params: { id: contact.id },
+                          })
+                        }
+                        showChevron
+                        subtitle={[
+                          compactAddress(contact.address),
+                          contactProvenance(contact),
+                          ...(largeText &&
+                          contact.note &&
+                          Array.from(contact.note).length <= 48
+                            ? [contact.note]
+                            : []),
+                        ].join("\n")}
+                        title={contact.label}
+                      />
+                    </View>
+                  ))}
+                </WrenSunkenWell>
+              </WrenFilmFrame>
             )}
             showsVerticalScrollIndicator={false}
           />
@@ -496,6 +511,10 @@ const styles = StyleSheet.create({
   screenContent: { flex: 1, gap: 0, paddingBottom: 0 },
   content: { gap: 0 },
   search: { gap: wrenSpace[2] },
+  contactSeparated: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   emptyContacts: { gap: wrenSpace[3] },
   emptyArchive: { gap: wrenSpace[3] },

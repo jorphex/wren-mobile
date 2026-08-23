@@ -26,7 +26,6 @@ import {
   useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
-  wrenRadii,
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
@@ -199,24 +198,22 @@ export const NativeTransferComposer = forwardRef<
                 largeText && styles.recipientActionsLargeText,
               ]}
             >
-              <Pressable
+              <WrenButton
                 ref={recipientActionRef}
                 accessibilityLabel="Choose a saved contact"
-                accessibilityRole="button"
+                label="Saved contact"
                 onPress={props.onOpenContacts}
                 style={styles.secondaryButton}
-              >
-                <Text style={styles.secondaryText}>Saved contact</Text>
-              </Pressable>
-              <Pressable
+                variant="secondary"
+              />
+              <WrenButton
                 ref={scannerActionRef}
                 accessibilityLabel="Scan a recipient address"
-                accessibilityRole="button"
+                label="Scan"
                 onPress={props.onOpenScanner}
                 style={styles.secondaryButton}
-              >
-                <Text style={styles.secondaryText}>Scan</Text>
-              </Pressable>
+                variant="secondary"
+              />
             </View>
             {props.recentRecipientSuggestions}
             {props.recipientStatus === "resolving" ? (
@@ -688,19 +685,7 @@ const styles = StyleSheet.create({
     width: 1,
   },
   secondaryButton: {
-    alignItems: "center",
-    borderColor: wrenColors.borderStrong,
-    borderRadius: wrenRadii.control,
-    borderWidth: 1,
-    justifyContent: "center",
     flex: 1,
-    minHeight: 48,
-    paddingHorizontal: wrenSpace[4],
-  },
-  secondaryText: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
   },
   recipientActions: { flexDirection: "row", gap: wrenSpace[2] },
   recipientActionsLargeText: { flexDirection: "column" },

@@ -30,7 +30,6 @@ export function HomeAllAssetSection({
   balancesVisible,
   balancesStale,
   cached,
-  count,
   error,
   hasUnavailable,
   hasUnpriced,
@@ -43,7 +42,6 @@ export function HomeAllAssetSection({
   balancesVisible: boolean;
   balancesStale: boolean;
   cached: boolean;
-  count: number;
   error: string | undefined;
   hasUnavailable: boolean;
   hasUnpriced: boolean;
@@ -53,18 +51,17 @@ export function HomeAllAssetSection({
   onOpenToken: (contractAddress: string, chainId: string) => void;
   pricesStale: boolean;
 }>) {
-  const assetCountLabel = `${count} ${count === 1 ? "asset" : "assets"}`;
   return (
     <WrenListSection
       accessory={
         <Pressable
           accessibilityHint="View and manage the complete asset list"
-          accessibilityLabel={`View all ${assetCountLabel} across enabled networks`}
+          accessibilityLabel="View and manage assets across enabled networks"
           accessibilityRole="button"
           onPress={onOpenAll}
           style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
-          <Text style={styles.actionLabel}>{assetCountLabel}</Text>
+          <Text style={styles.actionLabel}>View all</Text>
         </Pressable>
       }
       footer={
