@@ -191,7 +191,7 @@ Issued At: 2025-01-01T00:00:00Z"""
     assertTrue(flow.contains("performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS"))
     assertTrue(presentation.contains("ColorStateList("))
     assertTrue(presentation.contains("-android.R.attr.state_enabled"))
-    assertTrue(presentation.contains("shape(context, elevated, border)"))
+    assertTrue(presentation.contains("tactileShape(context, elevated, border)"))
   }
 
   private fun review(

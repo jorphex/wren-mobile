@@ -11,6 +11,7 @@ import android.net.Uri
 import android.content.res.ColorStateList
 import android.graphics.text.LineBreaker
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
@@ -2668,17 +2669,28 @@ internal class AndroidSecretFlowController(
       cornerRadius = dp(5).toFloat()
       if (stroke != null) setStroke(dp(1), stroke)
     }
+    fun tactileShape(color: Int, lightEdge: Int): LayerDrawable = LayerDrawable(
+      arrayOf(
+        shape(AndroidWrenSigningUi.bevelDeep),
+        shape(color, lightEdge),
+      ),
+    ).apply {
+      setLayerInset(1, 0, 0, dp(1), dp(2))
+    }
     val normal = when {
-      secondary -> shape(WREN_PANEL, WREN_BORDER)
-      destructive -> shape(WREN_DANGER)
-      else -> shape(WREN_GOLD)
+      secondary -> tactileShape(WREN_ELEVATED, AndroidWrenSigningUi.bevelLight)
+      destructive -> tactileShape(WREN_DANGER, WREN_DANGER)
+      else -> tactileShape(WREN_GOLD, AndroidWrenSigningUi.goldEdge)
     }
     val pressed = when {
       secondary -> shape(WREN_ELEVATED, WREN_GOLD)
       destructive -> shape(AndroidWrenSigningUi.clayActive)
       else -> shape(WREN_GOLD_ACTIVE)
     }
-    addState(intArrayOf(-android.R.attr.state_enabled), shape(DISABLED_BACKGROUND, WREN_BORDER))
+    addState(
+      intArrayOf(-android.R.attr.state_enabled),
+      tactileShape(DISABLED_BACKGROUND, WREN_BORDER),
+    )
     addState(intArrayOf(android.R.attr.state_pressed), pressed)
     addState(intArrayOf(), normal)
   }

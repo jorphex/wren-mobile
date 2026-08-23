@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.text.LineBreaker
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.provider.Settings
@@ -58,16 +59,19 @@ internal object AndroidWrenSigningUi {
   val DIALOG_THEME: Int = android.R.style.Theme_Material_NoActionBar
   const val EYEBROW = "WREN  ·  SECURE REVIEW"
 
-  val canvas: Int = Color.rgb(9, 12, 10)
-  val inset: Int = Color.rgb(14, 18, 16)
-  val elevated: Int = Color.rgb(20, 26, 22)
-  val panel: Int = Color.rgb(23, 29, 25)
-  val border: Int = Color.rgb(52, 59, 53)
+  val canvas: Int = Color.rgb(5, 9, 7)
+  val inset: Int = Color.rgb(5, 8, 6)
+  val elevated: Int = Color.rgb(14, 18, 16)
+  val panel: Int = Color.rgb(17, 23, 19)
+  val border: Int = Color.rgb(43, 53, 45)
+  val bevelLight: Int = Color.rgb(57, 69, 60)
+  val bevelDeep: Int = Color.rgb(5, 8, 6)
   val textPrimary: Int = Color.rgb(242, 244, 239)
   val textSecondary: Int = Color.rgb(208, 214, 206)
   val textMuted: Int = Color.rgb(137, 149, 139)
   val textDisabled: Int = Color.rgb(99, 108, 101)
   val gold: Int = Color.rgb(166, 138, 97)
+  val goldEdge: Int = Color.rgb(200, 172, 129)
   val goldActive: Int = Color.rgb(148, 121, 83)
   val clay: Int = Color.rgb(223, 131, 119)
   val clayActive: Int = Color.rgb(195, 105, 96)
@@ -442,18 +446,34 @@ internal object AndroidWrenSigningUi {
     destructive: Boolean,
   ): StateListDrawable = StateListDrawable().apply {
     val normal = when {
-      secondary -> shape(context, panel, border)
-      destructive -> shape(context, clay)
-      else -> shape(context, gold)
+      secondary -> tactileShape(context, elevated, bevelLight)
+      destructive -> tactileShape(context, clay, clay)
+      else -> tactileShape(context, gold, goldEdge)
     }
     val pressed = when {
       secondary -> shape(context, elevated, gold)
       destructive -> shape(context, clayActive)
       else -> shape(context, goldActive)
     }
-    addState(intArrayOf(-android.R.attr.state_enabled), shape(context, elevated, border))
+    addState(
+      intArrayOf(-android.R.attr.state_enabled),
+      tactileShape(context, elevated, border),
+    )
     addState(intArrayOf(android.R.attr.state_pressed), pressed)
     addState(intArrayOf(), normal)
+  }
+
+  private fun tactileShape(
+    context: Context,
+    color: Int,
+    lightEdge: Int,
+  ): LayerDrawable = LayerDrawable(
+    arrayOf(
+      shape(context, bevelDeep),
+      shape(context, color, lightEdge),
+    ),
+  ).apply {
+    setLayerInset(1, 0, 0, context.dp(1), context.dp(2))
   }
 
   private fun shape(

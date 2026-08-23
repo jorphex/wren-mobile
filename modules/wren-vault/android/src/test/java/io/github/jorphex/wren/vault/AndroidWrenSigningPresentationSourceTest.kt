@@ -40,8 +40,8 @@ class AndroidWrenSigningPresentationSourceTest {
     listOf(
       "Theme_Material_NoActionBar",
       "WREN  ·  SECURE REVIEW",
-      "Color.rgb(9, 12, 10)",
-      "Color.rgb(20, 26, 22)",
+      "Color.rgb(5, 9, 7)",
+      "Color.rgb(14, 18, 16)",
       "Color.rgb(166, 138, 97)",
       "Color.rgb(223, 131, 119)",
       "setOnApplyWindowInsetsListener",
@@ -57,6 +57,8 @@ class AndroidWrenSigningPresentationSourceTest {
       "STATE_MOTION_MILLIS = 120L",
       "WrenSecureDialogAnimation",
       "StateListDrawable",
+      "LayerDrawable",
+      "tactileShape",
     ).forEach { required -> assertTrue(required, ui.contains(required)) }
     assertTrue(ui.windowed("WrenSecureDialogAnimation".length).count { it == "WrenSecureDialogAnimation" } >= 2)
   }
