@@ -3,6 +3,7 @@ import type { StyleProp, ViewStyle } from "react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
+  wrenBevels,
   wrenColors,
   wrenRadii,
   wrenSpace,
@@ -95,17 +96,19 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[2],
   },
   box: {
+    ...wrenBevels.sunken,
     alignItems: "center",
-    borderColor: wrenColors.borderStrong,
     borderRadius: wrenRadii.control,
-    borderWidth: 1,
     height: 24,
     justifyContent: "center",
     width: 24,
   },
   boxChecked: {
     backgroundColor: wrenColors.gold,
-    borderColor: wrenColors.gold,
+    borderBottomColor: "#513E28",
+    borderLeftColor: "#C8AC81",
+    borderRightColor: "#816A47",
+    borderTopColor: "#C8AC81",
   },
   mark: { ...wrenTextStyles.body, color: wrenColors.textInverse },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },

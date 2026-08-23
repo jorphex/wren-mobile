@@ -42,9 +42,12 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   assert.match(shelf, /action: \{ flex: 1, minHeight: wrenTargets\.action \}/u);
   assert.match(ledger, /A quiet grouped evidence surface/u);
   assert.match(ledger, /export function WrenListSection/u);
-  assert.match(ledger, /Repeated navigation and data rows grouped by rhythm/u);
-  assert.match(ledger, /listRows: \{ gap: wrenSpace\[1\] \}/u);
-  assert.doesNotMatch(ledger, /divided/u);
+  assert.match(ledger, /contained in one framed, sunken group/u);
+  assert.match(ledger, /<WrenFilmFrame/u);
+  assert.match(ledger, /<WrenSunkenWell/u);
+  assert.match(ledger, /function flattenRows/u);
+  assert.match(ledger, /child\.type === Fragment/u);
+  assert.match(ledger, /rowSeparated/u);
   assert.match(ledger, /readonly flow\?: boolean/u);
   assert.match(ledger, /readonly footer\?: ReactNode/u);
   assert.match(ledger, /accessibilityRole="header"/u);
@@ -71,7 +74,7 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   );
   assert.match(tokens, /export function useWrenLargeTextLayout\(\): boolean/u);
   assert.match(tokens, /return fontScale >= wrenTextScale\.large/u);
-  assert.match(tokens, /emphasized: 8,/u);
+  assert.match(tokens, /emphasized: 5,/u);
 });
 
 test("status, sheets, and non-native review overlays make state and focus explicit", async () => {

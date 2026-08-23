@@ -1,4 +1,10 @@
-import type { PropsWithChildren, ReactNode } from "react";
+import {
+  Children,
+  Fragment,
+  isValidElement,
+  type PropsWithChildren,
+  type ReactNode,
+} from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import { StyleSheet, Text, View } from "react-native";
 
@@ -6,12 +12,11 @@ import {
   useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
-  wrenRadii,
-  wrenShadows,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
+import { WrenFilmFrame, WrenSunkenWell } from "./WrenSurface";
 
 export type WrenLedgerSectionProps = PropsWithChildren<{
   readonly title?: string;
@@ -30,7 +35,41 @@ export type WrenListSectionProps = PropsWithChildren<{
   readonly style?: StyleProp<ViewStyle>;
 }>;
 
-/** Repeated navigation and data rows grouped by rhythm, never by divider lines or cards. */
+export type WrenFormSectionProps = PropsWithChildren<{
+  readonly title: string;
+  readonly accessory?: ReactNode;
+  readonly footer?: ReactNode;
+  readonly style?: StyleProp<ViewStyle>;
+}>;
+
+function sectionFilmSeed(title: string | undefined): number {
+  if (!title) return 0;
+  return [...title].reduce(
+    (total, character) => total + character.charCodeAt(0),
+    0,
+  );
+}
+
+function flattenRows(children: ReactNode): ReactNode[] {
+  return Children.toArray(children).flatMap((child) =>
+    isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment
+      ? flattenRows(child.props.children)
+      : [child],
+  );
+}
+
+function GroupedRows({ children }: PropsWithChildren) {
+  return flattenRows(children).map((child, index) => (
+    <View
+      key={index}
+      style={[styles.rowSlot, index > 0 && styles.rowSeparated]}
+    >
+      {child}
+    </View>
+  ));
+}
+
+/** Repeated navigation and data rows contained in one framed, sunken group. */
 export function WrenListSection({
   accessory,
   children,
@@ -55,13 +94,42 @@ export function WrenListSection({
           {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
         </View>
       ) : null}
-      <View style={styles.listRows}>{children}</View>
+      <WrenFilmFrame seed={sectionFilmSeed(title)}>
+        <WrenSunkenWell>
+          <GroupedRows>{children}</GroupedRows>
+        </WrenSunkenWell>
+      </WrenFilmFrame>
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );
 }
 
-/** A quiet grouped evidence surface with no repeated divider clutter. */
+/** Related inputs contained as one nested desktop-like instrument panel. */
+export function WrenFormSection({
+  accessory,
+  children,
+  footer,
+  style,
+  title,
+}: WrenFormSectionProps) {
+  const largeText = useWrenLargeTextLayout();
+  return (
+    <View style={[styles.section, style]}>
+      <View style={[styles.sectionHeader, largeText && styles.headerLargeText]}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>
+          {title}
+        </Text>
+        {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
+      </View>
+      <WrenFilmFrame seed={sectionFilmSeed(title)}>
+        <WrenSunkenWell style={styles.formFlow}>{children}</WrenSunkenWell>
+      </WrenFilmFrame>
+      {footer ? <View style={styles.footer}>{footer}</View> : null}
+    </View>
+  );
+}
+
+/** A quiet grouped evidence surface with one framed boundary and inset rows. */
 export function WrenLedgerSection({
   accessory,
   children,
@@ -87,7 +155,15 @@ export function WrenLedgerSection({
           {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
         </View>
       ) : null}
-      <View style={flow ? styles.flow : styles.rows}>{children}</View>
+      {flow ? (
+        <View style={styles.flow}>{children}</View>
+      ) : (
+        <WrenFilmFrame seed={sectionFilmSeed(title)}>
+          <WrenSunkenWell>
+            <GroupedRows>{children}</GroupedRows>
+          </WrenSunkenWell>
+        </WrenFilmFrame>
+      )}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );
@@ -159,18 +235,13 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
   accessory: { flexShrink: 1 },
-  rows: {
-    ...wrenShadows.control,
-    backgroundColor: wrenColors.card,
-    borderColor: wrenColors.borderSubtle,
-    borderRadius: wrenRadii.emphasized,
-    borderWidth: 1,
-    gap: wrenSpace[1],
-    overflow: "hidden",
-    paddingHorizontal: wrenSpace[3],
-  },
-  listRows: { gap: wrenSpace[1] },
   flow: { gap: wrenSpace[3] },
+  formFlow: { gap: wrenSpace[3], padding: wrenSpace[3] },
+  rowSlot: { minWidth: 0 },
+  rowSeparated: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   footer: { gap: wrenSpace[2], paddingTop: wrenSpace[2] },
   fact: {
     alignItems: "flex-start",
@@ -178,6 +249,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[4],
     justifyContent: "space-between",
     minHeight: wrenTargets.action,
+    paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[2],
   },
   factLargeText: { flexDirection: "column", gap: wrenSpace[2] },

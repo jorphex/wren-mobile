@@ -194,8 +194,8 @@ const styles = StyleSheet.create({
     opacity: 0.78,
   },
   sheet: {
-    backgroundColor: wrenColors.panel,
-    borderTopColor: wrenColors.borderSubtle,
+    backgroundColor: wrenColors.walletCanvas,
+    borderTopColor: wrenColors.bevelLight,
     borderTopLeftRadius: wrenRadii.emphasized,
     borderTopRightRadius: wrenRadii.emphasized,
     borderTopWidth: 1,
@@ -204,8 +204,9 @@ const styles = StyleSheet.create({
   },
   header: {
     alignItems: "center",
-    borderBottomColor: wrenColors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    backgroundColor: wrenColors.subtle,
+    borderBottomColor: wrenColors.separator,
+    borderBottomWidth: 1,
     flexDirection: "row",
     minHeight: 54,
     paddingHorizontal: wrenSpace[4],

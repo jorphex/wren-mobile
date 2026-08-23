@@ -245,8 +245,7 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
   },
   actionShelf: {
-    borderTopColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(5, 9, 7, 0.98)",
     padding: wrenSpace[4],
   },
   pressed: { opacity: 0.68 },

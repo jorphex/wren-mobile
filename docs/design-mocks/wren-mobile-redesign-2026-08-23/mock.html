@@ -1,0 +1,1562 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wren mobile redesign studies</title>
+    <style>
+      @font-face {
+        font-family: "Recursive";
+        src: url("../../../assets/fonts/RecursiveBody-Regular.ttf");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: "Recursive";
+        src: url("../../../assets/fonts/RecursiveBody-SemiBold.ttf");
+        font-weight: 600;
+      }
+      @font-face {
+        font-family: "Recursive Heading";
+        src: url("../../../assets/fonts/RecursiveHeading-Bold.ttf");
+        font-weight: 700;
+      }
+      @font-face {
+        font-family: "Fira Code";
+        src: url("../../../assets/fonts/FiraCode-Regular.ttf");
+        font-weight: 400;
+      }
+      :root {
+        --canvas: #090c0a;
+        --wallet: #070907;
+        --subtle: #0e1210;
+        --raised: #141a16;
+        --panel: #171d19;
+        --text: #f2f4ef;
+        --secondary: #d0d6ce;
+        --muted: #89958b;
+        --gold: #a68a61;
+        --focus: #bfa77e;
+        --moss: #87a880;
+        --moss-soft: rgba(135, 168, 128, 0.13);
+        --straw: #ddb467;
+        --clay: #df8377;
+        --mist: #8ab5c7;
+        --line: rgba(191, 167, 126, 0.16);
+        --quiet-line: rgba(208, 214, 206, 0.09);
+        --safe-top: 46px;
+        --nav: 74px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        min-height: 100%;
+        margin: 0;
+        background: #020302;
+      }
+      body {
+        color: var(--text);
+        font-family: "Recursive", sans-serif;
+        font-size: 15px;
+        -webkit-font-smoothing: antialiased;
+      }
+      button {
+        color: inherit;
+        font: inherit;
+      }
+      .phone {
+        position: relative;
+        width: 430px;
+        height: 932px;
+        overflow: hidden;
+        background:
+          linear-gradient(rgba(7, 9, 7, 0.94), rgba(7, 9, 7, 0.98)),
+          url("../../../assets/wren-grain.png") center / 320px repeat;
+      }
+      .status {
+        position: absolute;
+        inset: 0 0 auto;
+        z-index: 30;
+        height: var(--safe-top);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 21px 0;
+        color: var(--secondary);
+        font:
+          12px "Fira Code",
+          monospace;
+        letter-spacing: 0.3px;
+      }
+      .status-icons {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .signal {
+        width: 14px;
+        height: 10px;
+        border-left: 2px solid;
+        border-bottom: 2px solid;
+        transform: skew(-18deg);
+        opacity: 0.9;
+      }
+      .battery {
+        width: 17px;
+        height: 9px;
+        border: 1.5px solid;
+        position: relative;
+      }
+      .battery::after {
+        content: "";
+        position: absolute;
+        right: -3px;
+        top: 2px;
+        width: 2px;
+        height: 4px;
+        background: currentColor;
+      }
+      .battery::before {
+        content: "";
+        position: absolute;
+        inset: 2px;
+        right: 4px;
+        background: var(--secondary);
+      }
+      .content {
+        position: absolute;
+        inset: var(--safe-top) 0 var(--nav);
+        overflow: hidden;
+      }
+      .scroll {
+        height: 100%;
+        overflow: hidden;
+        padding: 0 18px 24px;
+      }
+      .topbar {
+        min-height: 58px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .wordmark {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 600;
+      }
+      .mark {
+        width: 30px;
+        height: 30px;
+        object-fit: contain;
+        filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
+      }
+      .eyebrow {
+        color: var(--muted);
+        font:
+          10px "Fira Code",
+          monospace;
+        text-transform: uppercase;
+        letter-spacing: 1.1px;
+      }
+      .mono {
+        font-family: "Fira Code", monospace;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .secondary {
+        color: var(--secondary);
+      }
+      .gold {
+        color: var(--straw);
+      }
+      .icon {
+        width: 20px;
+        height: 20px;
+        display: block;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .icon.small {
+        width: 16px;
+        height: 16px;
+      }
+      .round-icon,
+      .quiet-action {
+        min-width: 40px;
+        height: 40px;
+        border: 1px solid var(--quiet-line);
+        background: rgba(20, 26, 22, 0.62);
+        display: grid;
+        place-items: center;
+        border-radius: 10px;
+      }
+      .account-button {
+        height: 44px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        border: 0;
+        background: transparent;
+        padding: 0;
+      }
+      .identicon {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: conic-gradient(
+          from 30deg,
+          #a68a61,
+          #32473a,
+          #71533e,
+          #a68a61
+        );
+        border: 2px solid #1d251f;
+        box-shadow: 0 0 0 1px rgba(166, 138, 97, 0.35);
+      }
+      .account-copy {
+        display: grid;
+        text-align: left;
+        line-height: 1.12;
+      }
+      .account-copy strong {
+        font-size: 14px;
+      }
+      .account-copy span {
+        color: var(--muted);
+        font: 10px "Fira Code";
+        margin-top: 3px;
+      }
+      .network {
+        height: 36px;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0 10px;
+        color: var(--secondary);
+        background: rgba(14, 18, 16, 0.8);
+        border: 1px solid var(--quiet-line);
+        border-radius: 8px;
+        font-size: 12px;
+      }
+      .network-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #627eea;
+        box-shadow: 0 0 0 3px rgba(98, 126, 234, 0.12);
+      }
+      .balance {
+        margin-top: 13px;
+      }
+      .balance-label {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .balance-value {
+        margin-top: 5px;
+        font: 700 38px/1.08 "Recursive Heading";
+        letter-spacing: -1.4px;
+      }
+      .balance-change {
+        margin-top: 8px;
+        color: var(--moss);
+        font: 11px "Fira Code";
+      }
+      .actions {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+        margin-top: 18px;
+      }
+      .action {
+        height: 61px;
+        border: 1px solid var(--quiet-line);
+        border-radius: 10px;
+        background: rgba(14, 18, 16, 0.78);
+        display: grid;
+        place-items: center;
+        align-content: center;
+        gap: 5px;
+        color: var(--secondary);
+        font-size: 11px;
+      }
+      .action.primary {
+        color: #15120d;
+        background: var(--gold);
+        border-color: #c5a774;
+        font-weight: 600;
+      }
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 24px 1px 10px;
+      }
+      .section-head h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .section-head span,
+      .section-head button {
+        color: var(--muted);
+        font-size: 11px;
+        border: 0;
+        background: none;
+      }
+      .ledger {
+        border: 1px solid var(--quiet-line);
+        background: rgba(14, 18, 16, 0.58);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .sunken-well {
+        display: contents;
+      }
+      .asset-slot {
+        width: 42px;
+        height: 42px;
+        display: grid;
+        place-items: center;
+      }
+      .asset {
+        display: grid;
+        grid-template-columns: 42px minmax(0, 1fr) auto;
+        align-items: center;
+        min-height: 68px;
+        padding: 8px 13px;
+        gap: 10px;
+      }
+      .asset + .asset {
+        border-top: 1px solid var(--quiet-line);
+      }
+      .token {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        object-fit: cover;
+        background: #141a16;
+      }
+      .token.eth {
+        padding: 7px;
+        background: #202721;
+      }
+      .asset-name strong,
+      .asset-value strong {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .asset-name span,
+      .asset-value span {
+        display: block;
+        margin-top: 3px;
+        color: var(--muted);
+        font: 10px "Fira Code";
+      }
+      .asset-value {
+        text-align: right;
+      }
+      .recent-row {
+        min-height: 53px;
+        display: grid;
+        grid-template-columns: 38px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 11px;
+      }
+      .recent-row + .recent-row {
+        border-top: 1px solid var(--quiet-line);
+      }
+      .activity-slot {
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
+        color: var(--gold);
+      }
+      .recent-copy strong,
+      .recent-value strong {
+        display: block;
+        font-size: 12px;
+      }
+      .recent-copy span,
+      .recent-value span {
+        display: block;
+        margin-top: 3px;
+        color: var(--muted);
+        font: 9px "Fira Code";
+      }
+      .recent-value {
+        text-align: right;
+      }
+      .recent-value .positive {
+        color: var(--moss);
+      }
+      .nav {
+        position: absolute;
+        inset: auto 0 0;
+        z-index: 20;
+        height: var(--nav);
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        align-items: center;
+        padding: 4px 18px 10px;
+        border-top: 1px solid var(--quiet-line);
+        background: rgba(7, 9, 7, 0.96);
+        backdrop-filter: blur(18px);
+      }
+      .nav-item {
+        display: grid;
+        place-items: center;
+        gap: 3px;
+        color: #68746a;
+        font-size: 10px;
+      }
+      .nav-item.active {
+        color: var(--gold);
+      }
+      .nav-item .icon {
+        width: 21px;
+        height: 21px;
+      }
+
+      /* Control shared */
+      .screen-title {
+        margin: 5px 0 0;
+        font: 700 28px "Recursive Heading";
+        letter-spacing: -0.6px;
+      }
+      .screen-intro {
+        margin: 7px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .control-hero {
+        position: relative;
+        min-height: 118px;
+        padding: 10px 120px 13px 0;
+      }
+      .control-bird {
+        position: absolute;
+        right: 2px;
+        bottom: 2px;
+        width: 118px;
+        height: 118px;
+        object-fit: contain;
+        image-rendering: pixelated;
+      }
+      .module-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .module {
+        min-height: 104px;
+        padding: 13px;
+        border: 1px solid var(--quiet-line);
+        border-radius: 11px;
+        background: rgba(14, 18, 16, 0.66);
+      }
+      .module-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        color: var(--gold);
+      }
+      .module h3 {
+        margin: 10px 0 3px;
+        font-size: 14px;
+      }
+      .module p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .group-label {
+        margin: 21px 1px 9px;
+        color: var(--muted);
+        font: 10px "Fira Code";
+        letter-spacing: 1px;
+        text-transform: uppercase;
+      }
+      .control-list {
+        border: 1px solid var(--quiet-line);
+        border-radius: 11px;
+        background: rgba(14, 18, 16, 0.62);
+        overflow: hidden;
+      }
+      .control-row {
+        min-height: 57px;
+        display: grid;
+        grid-template-columns: 32px 1fr 18px;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 13px;
+      }
+      .control-row + .control-row {
+        border-top: 1px solid var(--quiet-line);
+      }
+      .control-row > .icon {
+        color: var(--gold);
+      }
+      .control-row strong {
+        display: block;
+        font-size: 13px;
+      }
+      .control-row span {
+        display: block;
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 10px;
+      }
+      .health {
+        color: var(--moss);
+        font: 10px "Fira Code";
+      }
+
+      /* Earn shared */
+      .earn-scroll {
+        padding: 0 0 24px;
+      }
+      .earn-inner {
+        padding: 0 18px;
+      }
+      .earn-hero {
+        position: relative;
+        min-height: 172px;
+        overflow: hidden;
+        background: #0a0e0c url("../../../assets/ui/earn-garden-header-v1.png")
+          center / cover no-repeat;
+      }
+      .earn-hero::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          90deg,
+          rgba(7, 10, 8, 0.99) 2%,
+          rgba(7, 10, 8, 0.88) 44%,
+          rgba(7, 10, 8, 0.18) 78%
+        );
+      }
+      .earn-hero-copy {
+        position: relative;
+        z-index: 2;
+        padding: 17px 19px;
+        width: 64%;
+      }
+      .yearn-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 10px;
+      }
+      .yearn-line img {
+        width: 58px;
+        height: auto;
+        opacity: 0.88;
+      }
+      .earn-hero h1 {
+        margin: 18px 0 5px;
+        font: 700 29px "Recursive Heading";
+      }
+      .earn-hero p {
+        margin: 0;
+        color: var(--secondary);
+        font-size: 12px;
+        line-height: 1.35;
+      }
+      .refresh {
+        position: absolute;
+        z-index: 3;
+        top: 15px;
+        right: 15px;
+        width: 36px;
+        height: 36px;
+        display: grid;
+        place-items: center;
+        color: var(--secondary);
+        background: rgba(14, 18, 16, 0.8);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .chain-tabs {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 3px;
+        margin: 14px 0 16px;
+        padding: 3px;
+        border: 1px solid var(--quiet-line);
+        border-radius: 9px;
+        background: rgba(14, 18, 16, 0.72);
+      }
+      .chain-tab {
+        height: 34px;
+        border: 0;
+        background: transparent;
+        border-radius: 6px;
+        color: var(--muted);
+        font-size: 10px;
+      }
+      .chain-tab.active {
+        color: var(--text);
+        background: #1b231d;
+        box-shadow: inset 0 0 0 1px var(--line);
+      }
+      .position-strip {
+        min-height: 66px;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 13px;
+        border: 1px solid var(--quiet-line);
+        border-radius: 10px;
+        background: rgba(14, 18, 16, 0.62);
+      }
+      .position-strip strong {
+        font-size: 12px;
+      }
+      .position-strip span {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font: 10px "Fira Code";
+      }
+      .position-strip .position-value {
+        text-align: right;
+      }
+      .vault-list {
+        display: grid;
+        gap: 8px;
+      }
+      .vault {
+        min-height: 82px;
+        display: grid;
+        grid-template-columns: 42px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 10px;
+        padding: 11px 12px;
+        border: 1px solid var(--quiet-line);
+        border-radius: 11px;
+        background: rgba(14, 18, 16, 0.62);
+      }
+      .vault img {
+        width: 38px;
+        height: 38px;
+        border-radius: 9px;
+        object-fit: cover;
+      }
+      .vault h3 {
+        margin: 0;
+        font-size: 13px;
+      }
+      .vault p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 10px;
+      }
+      .apy {
+        text-align: right;
+      }
+      .apy strong {
+        display: block;
+        color: var(--straw);
+        font: 600 14px "Fira Code";
+      }
+      .apy span {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 9px;
+        text-transform: uppercase;
+      }
+      .provider-note {
+        margin: 13px 2px 0;
+        color: #6f7a71;
+        font-size: 10px;
+        line-height: 1.35;
+      }
+
+      /* Direction A — Quiet Ledger */
+      .v1 {
+        --wren-card-film:
+          url("../../../assets/wren-grain.png"),
+          radial-gradient(
+            ellipse 72% 54% at 18% 14%,
+            rgba(126, 155, 115, 0.12),
+            transparent 72%
+          ),
+          radial-gradient(
+            ellipse 68% 48% at 78% 46%,
+            rgba(166, 138, 97, 0.095),
+            transparent 74%
+          ),
+          radial-gradient(
+            ellipse 66% 46% at 34% 88%,
+            rgba(111, 91, 126, 0.075),
+            transparent 76%
+          );
+      }
+      .v1.phone {
+        background-color: #050907;
+        background-image:
+          url("../../../assets/wren-grain.png"),
+          linear-gradient(180deg, rgba(10, 14, 11, 0.16), rgba(2, 5, 3, 0.42));
+        background-repeat: repeat, no-repeat;
+        background-size:
+          144px 144px,
+          100% 100%;
+      }
+      .v1 .nav {
+        background-color: rgba(5, 9, 7, 0.98);
+      }
+      .v1 .topbar {
+        border-bottom: 0;
+      }
+      .v1 .balance {
+        padding: 8px 1px 0;
+      }
+      .v1 .balance-label {
+        color: #7f8b81;
+        font-size: 11px;
+      }
+      .v1 .balance-value {
+        color: #cbd1ca;
+        font-family: "Recursive", sans-serif;
+        font-size: 29px;
+        font-weight: 400;
+        letter-spacing: -0.25px;
+      }
+      .v1 .actions {
+        margin-top: 16px;
+      }
+      .v1 .quiet-action,
+      .v1 .network,
+      .v1 .action,
+      .v1 .refresh {
+        border-radius: 4px;
+        background-color: #0e1210;
+        background-image: none;
+        backdrop-filter: none;
+        box-shadow: none;
+      }
+      .v1 .action {
+        border-top-color: #39453c;
+        border-left-color: #39453c;
+        border-right-color: #171e19;
+        border-bottom-color: #050806;
+        background-image: none;
+        box-shadow:
+          inset 0 -2px 0 rgba(0, 0, 0, 0.44),
+          0 2px 0 #020403,
+          0 3px 5px rgba(0, 0, 0, 0.26);
+      }
+      .v1 .action.primary {
+        border-top-color: #c8ac81;
+        border-left-color: #c8ac81;
+        border-right-color: #816a47;
+        border-bottom-color: #513e28;
+        background-color: #a68a61;
+        background-image: none;
+        box-shadow:
+          inset 0 -2px 0 rgba(56, 43, 26, 0.44),
+          0 2px 0 #3f3020,
+          0 3px 5px rgba(0, 0, 0, 0.28);
+      }
+      .v1 .ledger,
+      .v1 .module,
+      .v1 .control-list,
+      .v1 .position-strip,
+      .v1 .vault {
+        border-radius: 5px;
+        background-color: #111713;
+        background-image: var(--wren-card-film);
+        background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+        background-size:
+          144px 144px,
+          760px 840px,
+          760px 840px,
+          760px 840px;
+        background-position: var(--wren-card-position, 0 0, 0 0, 0 0, 0 0);
+        box-shadow: inset 0 1px rgba(255, 255, 255, 0.018);
+      }
+      .v1 .ledger {
+        padding: 4px;
+        overflow: visible;
+        border-color: #273129;
+        box-shadow:
+          inset 1px 1px 0 rgba(177, 194, 181, 0.055),
+          inset -1px -1px 0 #030504;
+      }
+      .v1 .asset-ledger {
+        --wren-card-position:
+          -31px 18px, -70px -120px, -70px -120px, -70px -120px;
+      }
+      .v1 .recent-ledger {
+        --wren-card-position:
+          39px -61px, -260px -470px, -260px -470px, -260px -470px;
+      }
+      .v1 .sunken-well {
+        display: block;
+        overflow: hidden;
+        border-top: 2px solid #020403;
+        border-left: 2px solid #020403;
+        border-right: 2px solid #2b352d;
+        border-bottom: 2px solid #2b352d;
+        background: rgba(5, 8, 6, 0.44);
+        box-shadow:
+          inset 1px 1px 0 rgba(0, 0, 0, 0.72),
+          inset -1px -1px 0 rgba(189, 204, 192, 0.035);
+      }
+      .v1 .asset-slot,
+      .v1 .activity-slot {
+        border-top: 2px solid #020403;
+        border-left: 2px solid #020403;
+        border-right: 2px solid #283129;
+        border-bottom: 2px solid #283129;
+        background-color: #080c09;
+        box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.58);
+      }
+      .v1 .asset-slot .token {
+        width: 30px;
+        height: 30px;
+      }
+      .v1 .asset-slot .token.eth {
+        padding: 6px;
+      }
+      .v1 .asset,
+      .v1 .recent-row {
+        min-height: 53px;
+      }
+      .v1 .asset + .asset,
+      .v1 .recent-row + .recent-row {
+        border-top: 1px solid #020403;
+        box-shadow: inset 0 1px rgba(126, 145, 130, 0.09);
+      }
+      .v1 .position-strip {
+        --wren-card-position:
+          47px -23px, -300px -610px, -300px -610px, -300px -610px;
+      }
+      .v1 .control-list {
+        --wren-card-position:
+          -58px 39px, -180px -410px, -180px -410px, -180px -410px;
+      }
+      .v1 .module:nth-child(1),
+      .v1 .vault:nth-child(1) {
+        --wren-card-position: 13px -37px, 0 -40px, 0 -40px, 0 -40px;
+      }
+      .v1 .module:nth-child(2),
+      .v1 .vault:nth-child(2) {
+        --wren-card-position:
+          -49px 22px, -360px -110px, -360px -110px, -360px -110px;
+      }
+      .v1 .module:nth-child(3),
+      .v1 .vault:nth-child(3) {
+        --wren-card-position:
+          61px 41px, -80px -510px, -80px -510px, -80px -510px;
+      }
+      .v1 .module:nth-child(4),
+      .v1 .vault:nth-child(4) {
+        --wren-card-position:
+          -17px -54px, -330px -610px, -330px -610px, -330px -610px;
+      }
+      .v1 .chain-tabs {
+        border-radius: 5px;
+      }
+      .v1 .chain-tab {
+        border-radius: 3px;
+      }
+      .v1 .control-hero {
+        min-height: 126px;
+        margin-top: 4px;
+        padding: 16px 132px 14px 14px;
+        overflow: hidden;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      .v1 .control-hero .screen-title {
+        font-size: 25px;
+      }
+      .v1 .control-hero .screen-intro {
+        max-width: 220px;
+        font-size: 11px;
+        line-height: 1.4;
+      }
+      .v1 .control-bird {
+        right: 6px;
+        bottom: -2px;
+        width: 122px;
+        height: 122px;
+      }
+      .v1 .control-module-ledger {
+        --wren-card-position:
+          17px -48px, -80px -210px, -80px -210px, -80px -210px;
+      }
+      .v1 .control-tool-ledger {
+        --wren-card-position:
+          -46px 31px, -390px -520px, -390px -520px, -390px -520px;
+      }
+      .v1 .control-module-ledger .sunken-well {
+        padding: 4px;
+      }
+      .v1 .module-grid {
+        gap: 4px;
+      }
+      .v1 .module {
+        min-height: 86px;
+        padding: 10px;
+        border-radius: 2px;
+        border-top-color: #39453c;
+        border-left-color: #39453c;
+        border-right-color: #171e19;
+        border-bottom-color: #050806;
+        background: rgba(12, 17, 14, 0.72);
+        box-shadow:
+          inset 0 -2px 0 rgba(0, 0, 0, 0.34),
+          0 2px 0 #020403;
+      }
+      .v1 .module h3 {
+        margin-top: 8px;
+      }
+      .v1 .module p {
+        font-size: 10px;
+      }
+      .v1 .control-tool-ledger .control-list {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        background-image: none;
+        box-shadow: none;
+      }
+      .v1 .control-row {
+        min-height: 51px;
+        padding: 6px 10px;
+      }
+      .v1 .control-icon-slot {
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
+        color: var(--gold);
+        border-top: 2px solid #020403;
+        border-left: 2px solid #020403;
+        border-right: 2px solid #283129;
+        border-bottom: 2px solid #283129;
+        background: #080c09;
+      }
+      .v1 .control-row > .icon {
+        color: var(--muted);
+      }
+      .v1 .control-row + .control-row {
+        border-top: 1px solid #020403;
+        box-shadow: inset 0 1px rgba(126, 145, 130, 0.09);
+      }
+      .v1 .group-label {
+        margin-top: 16px;
+      }
+      .v1 .earn-hero {
+        margin-bottom: 0;
+        min-height: 158px;
+      }
+      .v1 .earn-hero h1 {
+        font-size: 27px;
+      }
+      .v1 .refresh,
+      .v1 .chain-tab {
+        border-top-color: #39453c;
+        border-left-color: #39453c;
+        border-right-color: #171e19;
+        border-bottom-color: #050806;
+        box-shadow:
+          inset 0 -2px 0 rgba(0, 0, 0, 0.4),
+          0 2px 0 #020403;
+      }
+      .v1 .chain-ledger {
+        margin: 14px 0 15px;
+        --wren-card-position:
+          -39px 25px, -260px -70px, -260px -70px, -260px -70px;
+      }
+      .v1 .chain-tabs {
+        margin: 0;
+        padding: 4px;
+        gap: 4px;
+        border: 0;
+        background: transparent;
+      }
+      .v1 .chain-tab {
+        height: 31px;
+        border-style: solid;
+        border-width: 1px;
+        background: #0e1210;
+      }
+      .v1 .chain-tab.active {
+        color: #15120d;
+        border-top-color: #c8ac81;
+        border-left-color: #c8ac81;
+        border-right-color: #816a47;
+        border-bottom-color: #513e28;
+        background: #a68a61;
+        box-shadow:
+          inset 0 -2px 0 rgba(56, 43, 26, 0.4),
+          0 2px 0 #3f3020;
+      }
+      .v1 .position-ledger {
+        --wren-card-position:
+          47px -23px, -300px -610px, -300px -610px, -300px -610px;
+      }
+      .v1 .position-ledger .position-strip {
+        min-height: 58px;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        background-image: none;
+        box-shadow: none;
+      }
+      .v1 .position-strip .position-value strong {
+        font-weight: 400;
+      }
+      .v1 .vault-ledger {
+        --wren-card-position:
+          36px -55px, -90px -430px, -90px -430px, -90px -430px;
+      }
+      .v1 .vault-list {
+        display: block;
+      }
+      .v1 .vault {
+        min-height: 59px;
+        padding: 6px 10px;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        background-image: none;
+        box-shadow: none;
+      }
+      .v1 .vault + .vault {
+        border-top: 1px solid #020403;
+        box-shadow: inset 0 1px rgba(126, 145, 130, 0.09);
+      }
+      .v1 .vault-slot {
+        width: 42px;
+        height: 42px;
+        display: grid;
+        place-items: center;
+        border-top: 2px solid #020403;
+        border-left: 2px solid #020403;
+        border-right: 2px solid #283129;
+        border-bottom: 2px solid #283129;
+        background: #080c09;
+      }
+      .v1 .vault-slot img {
+        width: 32px;
+        height: 32px;
+        border-radius: 7px;
+      }
+      .v1 .apy strong {
+        font-size: 13px;
+      }
+      .v1 .provider-note {
+        margin-top: 10px;
+      }
+
+      /* Direction B — Garden Window */
+      .v2.phone {
+        background:
+          linear-gradient(rgba(9, 12, 10, 0.87), rgba(7, 9, 7, 0.98)),
+          url("../../../assets/ui/onboarding-welcome.png") center top / cover
+            no-repeat;
+      }
+      .v2 .content::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          to bottom,
+          transparent,
+          rgba(7, 9, 7, 0.72) 38%,
+          #070907 72%
+        );
+        pointer-events: none;
+      }
+      .v2 .scroll {
+        position: relative;
+        z-index: 1;
+        padding-inline: 20px;
+      }
+      .v2 .topbar {
+        min-height: 62px;
+      }
+      .v2 .account-button {
+        padding: 0 10px 0 7px;
+        background: rgba(10, 14, 11, 0.74);
+        border: 1px solid rgba(191, 167, 126, 0.18);
+        border-radius: 22px;
+        backdrop-filter: blur(10px);
+      }
+      .v2 .network {
+        border-radius: 18px;
+        backdrop-filter: blur(10px);
+      }
+      .v2 .balance {
+        margin-top: 56px;
+        text-align: center;
+      }
+      .v2 .balance-label {
+        color: var(--secondary);
+      }
+      .v2 .balance-value {
+        font-size: 47px;
+        text-shadow: 0 7px 22px #000;
+      }
+      .v2 .balance-change {
+        display: inline-block;
+        padding: 5px 8px;
+        border-radius: 14px;
+        background: rgba(10, 14, 11, 0.68);
+      }
+      .v2 .actions {
+        margin-top: 23px;
+        padding: 8px;
+        border: 1px solid var(--quiet-line);
+        border-radius: 16px;
+        background: rgba(7, 9, 7, 0.74);
+        backdrop-filter: blur(14px);
+      }
+      .v2 .action {
+        border: 0;
+        background: transparent;
+        border-radius: 10px;
+      }
+      .v2 .action.primary {
+        background: var(--gold);
+      }
+      .v2 .section-head {
+        margin-top: 23px;
+      }
+      .v2 .ledger {
+        border-radius: 16px;
+        background: rgba(14, 18, 16, 0.82);
+        backdrop-filter: blur(10px);
+      }
+      .v2 .control-hero {
+        margin: 0 -2px 16px;
+        min-height: 190px;
+        padding: 28px 150px 20px 0;
+      }
+      .v2 .control-bird {
+        width: 175px;
+        height: 175px;
+        right: -14px;
+        bottom: 4px;
+      }
+      .v2 .screen-title {
+        font-size: 31px;
+      }
+      .v2 .module-grid {
+        gap: 10px;
+      }
+      .v2 .module {
+        min-height: 112px;
+        border-radius: 16px;
+        background: linear-gradient(
+          145deg,
+          rgba(23, 29, 25, 0.9),
+          rgba(12, 16, 13, 0.82)
+        );
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+      }
+      .v2 .earn-hero {
+        min-height: 206px;
+      }
+      .v2 .earn-hero-copy {
+        padding-top: 32px;
+        width: 72%;
+      }
+      .v2 .earn-hero h1 {
+        margin-top: 24px;
+        font-size: 34px;
+      }
+      .v2 .chain-tabs {
+        border-radius: 15px;
+        margin-top: 16px;
+      }
+      .v2 .chain-tab {
+        border-radius: 11px;
+      }
+      .v2 .position-strip,
+      .v2 .vault {
+        border-radius: 15px;
+        background: linear-gradient(
+          145deg,
+          rgba(23, 29, 25, 0.86),
+          rgba(12, 16, 13, 0.82)
+        );
+      }
+      .v2 .earn-scroll {
+        padding-bottom: 22px;
+      }
+
+      /* Direction C — Joined Workbench */
+      .v3.phone {
+        background: #090c0a;
+      }
+      .v3 .content {
+        margin: 7px 8px 0;
+        border: 1px solid rgba(191, 167, 126, 0.13);
+        border-bottom: 0;
+        border-radius: 17px 17px 0 0;
+        background:
+          linear-gradient(rgba(9, 12, 10, 0.94), rgba(7, 9, 7, 0.98)),
+          url("../../../assets/wren-grain.png") center / 280px;
+        box-shadow:
+          inset 0 1px rgba(255, 255, 255, 0.025),
+          0 12px 40px rgba(0, 0, 0, 0.35);
+      }
+      .v3 .scroll {
+        padding-inline: 14px;
+      }
+      .v3 .topbar {
+        min-height: 54px;
+      }
+      .v3 .balance-console {
+        display: grid;
+        grid-template-columns: 1fr 94px;
+        gap: 8px;
+        margin-top: 9px;
+      }
+      .v3 .balance {
+        margin: 0;
+        min-height: 124px;
+        padding: 16px;
+        border: 1px solid var(--quiet-line);
+        background: #0e1210;
+        border-radius: 8px;
+      }
+      .v3 .balance-value {
+        font-size: 34px;
+      }
+      .v3 .console-side {
+        display: grid;
+        gap: 7px;
+      }
+      .v3 .console-stat {
+        padding: 11px 9px;
+        border: 1px solid var(--quiet-line);
+        border-radius: 8px;
+        background: #0e1210;
+      }
+      .v3 .console-stat strong {
+        display: block;
+        font: 12px "Fira Code";
+      }
+      .v3 .console-stat span {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 9px;
+      }
+      .v3 .actions {
+        grid-template-columns: 1.25fr repeat(3, 1fr);
+        margin-top: 8px;
+        gap: 6px;
+      }
+      .v3 .action {
+        height: 52px;
+        border-radius: 6px;
+        grid-auto-flow: column;
+        gap: 6px;
+      }
+      .v3 .action .icon {
+        width: 17px;
+        height: 17px;
+      }
+      .v3 .ledger {
+        border-radius: 8px;
+      }
+      .v3 .asset {
+        min-height: 64px;
+      }
+      .v3 .control-hero {
+        min-height: 104px;
+        padding: 12px 100px 10px 3px;
+      }
+      .v3 .control-bird {
+        width: 105px;
+        height: 105px;
+      }
+      .v3 .control-console {
+        display: grid;
+        grid-template-columns: 92px 1fr;
+        gap: 8px;
+      }
+      .v3 .control-index {
+        padding: 8px;
+        border: 1px solid var(--quiet-line);
+        border-radius: 8px;
+        background: #0e1210;
+      }
+      .v3 .index-item {
+        min-height: 48px;
+        display: grid;
+        place-items: center;
+        gap: 2px;
+        color: var(--muted);
+        font-size: 9px;
+        border-radius: 5px;
+      }
+      .v3 .index-item.active {
+        color: var(--straw);
+        background: rgba(166, 138, 97, 0.12);
+        box-shadow: inset 0 0 0 1px rgba(166, 138, 97, 0.2);
+      }
+      .v3 .control-list {
+        border-radius: 8px;
+      }
+      .v3 .control-row {
+        min-height: 59px;
+      }
+      .v3 .earn-hero {
+        margin: 0;
+        min-height: 166px;
+        border-radius: 16px 16px 0 0;
+      }
+      .v3 .earn-inner {
+        padding-inline: 14px;
+      }
+      .v3 .earn-workbench {
+        margin: 0 0 0;
+        padding: 0 11px 13px;
+        border: 1px solid var(--quiet-line);
+        border-top: 0;
+        border-radius: 0 0 12px 12px;
+        background: #0e1210;
+      }
+      .v3 .chain-tabs {
+        margin-top: 0;
+        border-radius: 0 0 7px 7px;
+        border-top: 0;
+      }
+      .v3 .vault-list {
+        grid-template-columns: 1fr 1fr;
+        gap: 7px;
+      }
+      .v3 .vault {
+        min-height: 112px;
+        grid-template-columns: 34px 1fr;
+        grid-template-rows: auto auto;
+        border-radius: 7px;
+      }
+      .v3 .vault img {
+        width: 32px;
+        height: 32px;
+      }
+      .v3 .apy {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        text-align: left;
+        padding-top: 6px;
+        border-top: 1px solid var(--quiet-line);
+      }
+      .v3 .apy strong {
+        font-size: 13px;
+      }
+      .v3 .provider-note {
+        font-size: 9px;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-chevron" viewBox="0 0 24 24">
+        <path d="m9 18 6-6-6-6" />
+      </symbol>
+      <symbol id="i-down" viewBox="0 0 24 24">
+        <path d="m7 10 5 5 5-5" />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 24 24">
+        <path d="M22 2 11 13" />
+        <path d="m22 2-7 20-4-9-9-4Z" />
+      </symbol>
+      <symbol id="i-receive" viewBox="0 0 24 24">
+        <path d="M12 3v13" />
+        <path d="m7 11 5 5 5-5" />
+        <path d="M5 21h14" />
+      </symbol>
+      <symbol id="i-leaf" viewBox="0 0 24 24">
+        <path d="M20 4c-7 0-12 3-12 9 0 3 2 5 5 5 6 0 7-7 7-14Z" />
+        <path d="M4 21c2-6 6-9 12-12" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.1 1" />
+        <path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.1-1" />
+      </symbol>
+      <symbol id="i-wallet" viewBox="0 0 24 24">
+        <path d="M4 6h15a2 2 0 0 1 2 2v10H4a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3h12" />
+        <path d="M16 11h5v4h-5a2 2 0 0 1 0-4Z" />
+      </symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24">
+        <path d="M3 12h4l2-6 4 12 2-6h6" />
+      </symbol>
+      <symbol id="i-control" viewBox="0 0 24 24">
+        <path d="M4 6h16M4 12h16M4 18h16" />
+        <circle cx="9" cy="6" r="2" />
+        <circle cx="15" cy="12" r="2" />
+        <circle cx="11" cy="18" r="2" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <circle cx="9" cy="8" r="3" />
+        <path d="M3 20c0-4 2-7 6-7s6 3 6 7" />
+        <path d="M16 4a3 3 0 0 1 0 6M17 13c3 0 4 3 4 6" />
+      </symbol>
+      <symbol id="i-contact" viewBox="0 0 24 24">
+        <rect x="4" y="3" width="16" height="18" rx="2" />
+        <circle cx="12" cy="9" r="2" />
+        <path d="M8 17c.5-3 2-4 4-4s3.5 1 4 4" />
+      </symbol>
+      <symbol id="i-network" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" />
+      </symbol>
+      <symbol id="i-token" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="m12 7 4 5-4 5-4-5Z" />
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="10" cy="10" r="6" />
+        <path d="m15 15 5 5" />
+      </symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3" />
+        <path
+          d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"
+        />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path d="M20 6v5h-5" />
+        <path d="M18 16a8 8 0 1 1 1-9l1 4" />
+      </symbol>
+    </svg>
+    <main id="app"></main>
+    <script>
+      const A = "../../../assets/";
+      const icon = (name, small = false) =>
+        `<svg class="icon${small ? " small" : ""}"><use href="#i-${name}"></use></svg>`;
+      const status = () =>
+        `<div class="status"><span>9:41</span><div class="status-icons"><span>5G</span><span class="signal"></span><span class="battery"></span></div></div>`;
+      const nav = (active) => `<nav class="nav">
+        <div class="nav-item ${active === "wallet" ? "active" : ""}">${icon("wallet")}<span>Wallet</span></div>
+        <div class="nav-item ${active === "activity" ? "active" : ""}">${icon("activity")}<span>Activity</span></div>
+        <div class="nav-item ${active === "control" ? "active" : ""}">${icon("control")}<span>Control</span></div>
+      </nav>`;
+      const account = () =>
+        `<button class="account-button"><span class="identicon"></span><span class="account-copy"><strong>Local wallet</strong><span>0x4c02…f24d</span></span>${icon("down", true)}</button>`;
+      const network = () =>
+        `<button class="network"><span class="network-dot"></span><span>Ethereum</span>${icon("down", true)}</button>`;
+      const topbar = () =>
+        `<header class="topbar">${account()}${network()}</header>`;
+      const assets =
+        () => `<div class="ledger asset-ledger"><div class="sunken-well">
+        <div class="asset"><span class="asset-slot"><img class="token eth" src="${A}tokens/ethereum-mainnet/weth.png"></span><div class="asset-name"><strong>Ethereum</strong><span>1.842 ETH</span></div><div class="asset-value"><strong>$6,420.18</strong><span>+2.4%</span></div></div>
+        <div class="asset"><span class="asset-slot"><img class="token" src="${A}tokens/ethereum-mainnet/usdt.png"></span><div class="asset-name"><strong>USDT</strong><span>2,840.00</span></div><div class="asset-value"><strong>$2,839.71</strong><span>0.0%</span></div></div>
+        <div class="asset"><span class="asset-slot"><img class="token" src="${A}tokens/ethereum-mainnet/aave.png"></span><div class="asset-name"><strong>Aave</strong><span>3.94 AAVE</span></div><div class="asset-value"><strong>$463.22</strong><span>−0.8%</span></div></div>
+      </div></div>`;
+      const recentActivity =
+        () => `<div class="ledger recent-ledger"><div class="sunken-well">
+        <div class="recent-row"><span class="activity-slot">${icon("receive", true)}</span><div class="recent-copy"><strong>Received USDT</strong><span>Today · 14:32</span></div><div class="recent-value"><strong class="positive">+$240.00</strong><span>Confirmed</span></div></div>
+        <div class="recent-row"><span class="activity-slot">${icon("send", true)}</span><div class="recent-copy"><strong>Sent Ethereum</strong><span>Today · 11:08</span></div><div class="recent-value"><strong>−$86.42</strong><span>Confirmed</span></div></div>
+        <div class="recent-row"><span class="activity-slot">${icon("leaf", true)}</span><div class="recent-copy"><strong>Deposited to yvUSD</strong><span>Yesterday · 18:41</span></div><div class="recent-value"><strong>−$500.00</strong><span>Earning</span></div></div>
+        <div class="recent-row"><span class="activity-slot">${icon("link", true)}</span><div class="recent-copy"><strong>Connected Uniswap</strong><span>Yesterday · 09:16</span></div><div class="recent-value"><strong>Session</strong><span>Active</span></div></div>
+      </div></div>`;
+      const wallet = (variant) => {
+        const consoleBalance =
+          variant === 3
+            ? `<div class="balance-console"><section class="balance"><div class="balance-label">Portfolio balance</div><div class="balance-value">$9,723<span style="color:var(--muted);font-size:22px">.11</span></div><div class="balance-change">+$214.80 · 2.26% today</div></section><aside class="console-side"><div class="console-stat"><strong>3</strong><span>Assets</span></div><div class="console-stat"><strong>1.84</strong><span>ETH</span></div></aside></div>`
+            : `<section class="balance"><div class="balance-label">Portfolio balance</div><div class="balance-value">$9,723.11</div><div class="balance-change">+$214.80 · 2.26% today</div></section>`;
+        const recent =
+          variant === 1
+            ? recentActivity()
+            : `<div class="position-strip"><div><strong>Received USDT</strong><span>Today · 14:32</span></div><div class="position-value"><strong>+$240.00</strong><span>Confirmed</span></div></div>`;
+        return `${status()}<section class="content"><div class="scroll">${topbar()}${consoleBalance}
+          <div class="actions"><button class="action primary">${icon("send")}<span>Send</span></button><button class="action">${icon("receive")}<span>Receive</span></button><button class="action">${icon("leaf")}<span>Earn</span></button><button class="action">${icon("link")}<span>Connect</span></button></div>
+          <div class="section-head"><h2>Assets</h2><span>Ethereum · 3</span></div>${assets()}
+          <div class="section-head"><h2>Recent</h2><button>View activity</button></div>${recent}
+        </div></section>${nav("wallet")}`;
+      };
+      const controlRows = () => `<div class="control-list">
+        <div class="control-row"><span class="control-icon-slot">${icon("users")}</span><div><strong>Accounts</strong><span>2 local · 1 watch-only</span></div>${icon("chevron", true)}</div>
+        <div class="control-row"><span class="control-icon-slot">${icon("contact")}</span><div><strong>Contacts</strong><span>Saved address labels</span></div>${icon("chevron", true)}</div>
+        <div class="control-row"><span class="control-icon-slot">${icon("link")}</span><div><strong>Connected apps</strong><span>1 active session</span></div>${icon("chevron", true)}</div>
+        <div class="control-row"><span class="control-icon-slot">${icon("network")}</span><div><strong>Networks</strong><span><b class="health">8 healthy</b> · 1 disabled</span></div>${icon("chevron", true)}</div>
+        <div class="control-row"><span class="control-icon-slot">${icon("search")}</span><div><strong>Inspector</strong><span>Read-only request tools</span></div>${icon("chevron", true)}</div>
+        <div class="control-row"><span class="control-icon-slot">${icon("settings")}</span><div><strong>Settings</strong><span>Privacy, alerts, and data</span></div>${icon("chevron", true)}</div>
+      </div>`;
+      const toolRows = () => `<div class="control-list">
+        <div class="control-row"><span class="control-icon-slot">${icon("contact")}</span><div><strong>Contacts</strong><span>Saved address labels</span></div>${icon("chevron", true)}</div>
+        <div class="control-row"><span class="control-icon-slot">${icon("token")}</span><div><strong>Tokens</strong><span>Visibility and custom assets</span></div>${icon("chevron", true)}</div>
+        <div class="control-row"><span class="control-icon-slot">${icon("search")}</span><div><strong>Inspector</strong><span>Read-only request tools</span></div>${icon("chevron", true)}</div>
+      </div>`;
+      const modules = () => `<div class="module-grid">
+        <div class="module"><div class="module-top">${icon("users")}${icon("chevron", true)}</div><h3>Accounts</h3><p>Signing and watch-only wallets.</p></div>
+        <div class="module"><div class="module-top">${icon("link")}${icon("chevron", true)}</div><h3>Connected apps</h3><p>Sessions and account access.</p></div>
+        <div class="module"><div class="module-top">${icon("network")}<span class="health">8 healthy</span></div><h3>Networks</h3><p>Chains and RPC endpoints.</p></div>
+        <div class="module"><div class="module-top">${icon("settings")}${icon("chevron", true)}</div><h3>Settings</h3><p>Privacy, alerts, and data.</p></div>
+      </div>`;
+      const control = (variant) => {
+        const body =
+          variant === 1
+            ? `<div class="group-label">Wallet</div><div class="ledger control-module-ledger"><div class="sunken-well">${modules()}</div></div><div class="group-label">Tools</div><div class="ledger control-tool-ledger"><div class="sunken-well">${toolRows()}</div></div>`
+            : variant === 2
+              ? `${modules()}<div class="group-label">More controls</div>${toolRows()}`
+              : `<div class="control-console"><aside class="control-index"><div class="index-item active">${icon("wallet", true)}<span>Wallet</span></div><div class="index-item">${icon("network", true)}<span>Network</span></div><div class="index-item">${icon("search", true)}<span>Tools</span></div><div class="index-item">${icon("settings", true)}<span>System</span></div></aside>${controlRows()}</div>`;
+        return `${status()}<section class="content"><div class="scroll"><header class="topbar"><div class="wordmark"><img class="mark" src="wren-mark.svg"><span>Wren</span></div><button class="quiet-action">${icon("search")}</button></header><section class="control-hero"><div class="eyebrow">Wallet management</div><h1 class="screen-title">Control center</h1><p class="screen-intro">Accounts, networks, permissions, and wallet behavior.</p><img class="control-bird" src="${A}ui/wren-control-center-v1.png"></section>${body}</div></section>${nav("control")}`;
+      };
+      const vaults = () => `<div class="vault-list">
+        <div class="vault"><span class="vault-slot"><img src="${A}tokens/desktop/ethereum-yvusd.png"></span><div><h3>yvUSD</h3><p>USDC · Ethereum</p></div><div class="apy"><strong>6.83%</strong><span>Est. APY</span></div></div>
+        <div class="vault"><span class="vault-slot"><img src="${A}tokens/desktop/ethereum-ybold.png"></span><div><h3>yBOLD</h3><p>BOLD · Ethereum</p></div><div class="apy"><strong>7.18%</strong><span>Est. APY</span></div></div>
+        <div class="vault"><span class="vault-slot"><img src="${A}tokens/desktop/base-yvusdc-h.png"></span><div><h3>USDC Horizon</h3><p>USDC · Base</p></div><div class="apy"><strong>4.63%</strong><span>Est. APY</span></div></div>
+        <div class="vault"><span class="vault-slot"><img src="${A}tokens/desktop/katana-yvvbeth.png"></span><div><h3>vbETH</h3><p>ETH · Katana</p></div><div class="apy"><strong>1.14%</strong><span>Est. APY</span></div></div>
+      </div>`;
+      const earn = (variant) => {
+        const position = `<div class="position-strip"><div><strong>Your positions</strong><span>Local wallet · 0x4c02…f24d</span></div><div class="position-value"><strong>$1,240.62</strong><span>2 vaults</span></div></div>`;
+        const tabs = `<div class="chain-tabs"><button class="chain-tab active">All</button><button class="chain-tab">ETH</button><button class="chain-tab">Base</button><button class="chain-tab">Katana</button></div>`;
+        const body =
+          variant === 1
+            ? `<div class="earn-inner"><div class="ledger chain-ledger"><div class="sunken-well">${tabs}</div></div><div class="ledger position-ledger"><div class="sunken-well">${position}</div></div><div class="section-head"><h2>Selected vaults</h2><span>4 available</span></div><div class="ledger vault-ledger"><div class="sunken-well">${vaults()}</div></div><p class="provider-note">APY is variable and not guaranteed. Yearn vaults carry smart-contract and strategy risk.</p></div>`
+            : variant === 3
+              ? `<div class="earn-workbench">${tabs}${position}<div class="section-head"><h2>Vaults</h2><span>4 available</span></div>${vaults()}<p class="provider-note">APY is variable and not guaranteed. Vaults carry smart-contract and strategy risk.</p></div>`
+              : `<div class="earn-inner">${tabs}${position}<div class="section-head"><h2>Selected vaults</h2><span>4 available</span></div>${vaults()}<p class="provider-note">APY is variable and not guaranteed. Yearn vaults carry smart-contract and strategy risk.</p></div>`;
+        return `${status()}<section class="content"><div class="scroll earn-scroll"><header class="earn-hero"><div class="earn-hero-copy"><div class="yearn-line"><span>Vaults from</span><img src="${A}ui/yearn-logo-white.svg"></div><h1>Earn</h1><p>Selected vaults, grouped by network.</p></div><button class="refresh">${icon("refresh")}</button></header>${body}</div></section>${nav("wallet")}`;
+      };
+      const params = new URLSearchParams(location.search);
+      const variant = Math.min(
+        3,
+        Math.max(1, Number(params.get("variant")) || 1),
+      );
+      const screen = ["wallet", "control", "earn"].includes(
+        params.get("screen"),
+      )
+        ? params.get("screen")
+        : "wallet";
+      const labels = ["", "Quiet Ledger", "Garden Window", "Joined Workbench"];
+      document.title = `${labels[variant]} — ${screen}`;
+      document.getElementById("app").innerHTML =
+        `<div class="phone v${variant}" data-direction="${labels[variant]}">${screen === "wallet" ? wallet(variant) : screen === "control" ? control(variant) : earn(variant)}</div>`;
+    </script>
+  </body>
+</html>

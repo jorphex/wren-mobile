@@ -2,7 +2,12 @@ import type { ReactNode } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import { StyleSheet, Text, View } from "react-native";
 
-import { wrenColors, wrenSpace, wrenTextStyles } from "../design/wren";
+import {
+  wrenColors,
+  wrenRadii,
+  wrenSpace,
+  wrenTextStyles,
+} from "../design/wren";
 import { WrenIcon, type WrenIconName } from "./WrenIcon";
 
 export type WrenNoticeTone =
@@ -84,6 +89,9 @@ export function WrenNotice({
 const styles = StyleSheet.create({
   root: {
     alignItems: "flex-start",
+    borderColor: wrenColors.borderSubtle,
+    borderRadius: wrenRadii.control,
+    borderWidth: 1,
     flexDirection: "row",
     gap: wrenSpace[3],
     padding: wrenSpace[3],

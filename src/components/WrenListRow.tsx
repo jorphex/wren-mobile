@@ -1,19 +1,18 @@
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
-import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
   useWrenLargeTextLayout,
-  useWrenReducedMotion,
   wrenColors,
   wrenFonts,
-  wrenMotion,
   wrenSelectedSurface,
   wrenSpace,
   wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
 import { WrenIcon } from "./WrenIcon";
+import { WrenIconWell } from "./WrenSurface";
 
 export type WrenListRowProps = Readonly<{
   title: string;
@@ -43,31 +42,11 @@ export function WrenListRow({
   trailing,
 }: WrenListRowProps) {
   const largeText = useWrenLargeTextLayout();
-  const reduceMotion = useWrenReducedMotion();
-  const [pressProgress] = useState(() => new Animated.Value(1));
-  const animatePress = (toValue: number) => {
-    pressProgress.stopAnimation();
-    if (reduceMotion) {
-      pressProgress.setValue(1);
-      return;
-    }
-    Animated.timing(pressProgress, {
-      duration: wrenMotion.fast,
-      toValue,
-      useNativeDriver: true,
-    }).start();
-  };
-  useEffect(
-    () => () => {
-      pressProgress.stopAnimation();
-    },
-    [pressProgress],
-  );
   const body = (
     <>
       {leading ? (
         <View accessibilityElementsHidden style={styles.leading}>
-          {leading}
+          <WrenIconWell>{leading}</WrenIconWell>
         </View>
       ) : null}
       <View style={styles.copy}>
@@ -115,34 +94,18 @@ export function WrenListRow({
       accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
-      onPressIn={() => animatePress(0)}
-      onPressOut={() => animatePress(1)}
       style={style}
     >
       {({ pressed }) => (
-        <Animated.View
+        <View
           style={[
             rowStyle,
             disabled && styles.disabled,
             pressed && styles.pressed,
-            !reduceMotion && {
-              opacity: pressProgress.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0.78, 1],
-              }),
-              transform: [
-                {
-                  translateY: pressProgress.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [1, 0],
-                  }),
-                },
-              ],
-            },
           ]}
         >
           {body}
-        </Animated.View>
+        </View>
       )}
     </Pressable>
   );
@@ -155,7 +118,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[3],
     minHeight: 56,
     paddingHorizontal: wrenSpace[2],
-    paddingVertical: wrenSpace[2],
+    paddingVertical: 6,
     width: "100%",
   },
   rowSelected: { ...wrenSelectedSurface },
@@ -169,7 +132,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     minHeight: wrenTargets.action,
-    width: 32,
+    width: 42,
   },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
   title: wrenTextStyles.body,
@@ -189,7 +152,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   endSlotLargeTextLeading: {
-    paddingLeft: 44,
+    paddingLeft: 54,
   },
   endSlotLargeTextChevronOnly: {
     justifyContent: "flex-end",

@@ -1,7 +1,6 @@
 import type { PropsWithChildren } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
-import { Image, StyleSheet, useWindowDimensions, View } from "react-native";
-import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
+import { Image, StyleSheet, View } from "react-native";
 
 import { wrenColors } from "../design/wren";
 
@@ -16,83 +15,18 @@ export type WrenBackgroundProps = PropsWithChildren<{
 }>;
 
 /**
- * The ordinary-wallet canvas: desktop Wren's layered charcoal, atmosphere,
- * and fine fixed grain. The raster tile is generated directly from desktop
- * Wren's stitched SVG turbulence because native SVG filters vary by platform.
+ * The ordinary-wallet canvas stays nearly black and neutral so account data
+ * remains quiet. Wren's colored atmosphere belongs to contained film frames,
+ * while this shared raster tile supplies only fixed fine grain.
  */
 export function WrenBackground({
   children,
   contentStyle,
-  motionSeed = 0,
   style,
   testID,
-  variant = "account",
 }: WrenBackgroundProps) {
-  const { height, width } = useWindowDimensions();
-  const dashboard = variant === "dashboard";
-  const horizontalShift = ((Math.abs(motionSeed) % 3) - 1) * width * 0.1;
-  const verticalShift = ((Math.abs(motionSeed + 1) % 3) - 1) * height * 0.045;
-  const mossX = width * (dashboard ? 0.98 : 0.02) + horizontalShift;
-  const brassX = width * (dashboard ? -0.02 : 1.02) - horizontalShift;
-  const violetX = width * (dashboard ? 0.88 : 0.12) + horizontalShift * 0.6;
-  const mossY = height * -0.08;
-  const brassY = height * 0.54 + verticalShift;
-  const violetY = height * 1.04 - verticalShift;
   return (
     <View style={[styles.root, style]} testID={testID}>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Svg
-          height="100%"
-          preserveAspectRatio="none"
-          style={StyleSheet.absoluteFill}
-          viewBox={`0 0 ${width} ${height}`}
-          width="100%"
-        >
-          <Defs>
-            <RadialGradient
-              cx={0}
-              cy={0}
-              gradientTransform={`translate(${mossX} ${mossY}) scale(${width * 0.94} ${height * 0.58})`}
-              gradientUnits="userSpaceOnUse"
-              id="wren-moss-wash"
-              r={1}
-            >
-              <Stop offset="0" stopColor="#7E9B73" stopOpacity={0.085} />
-              <Stop offset="0.7" stopColor="#7E9B73" stopOpacity={0} />
-            </RadialGradient>
-            <RadialGradient
-              cx={0}
-              cy={0}
-              gradientTransform={`translate(${brassX} ${brassY}) scale(${width * 0.82} ${height * 0.54})`}
-              gradientUnits="userSpaceOnUse"
-              id="wren-brass-wash"
-              r={1}
-            >
-              <Stop
-                offset="0"
-                stopColor={wrenColors.gold}
-                stopOpacity={0.065}
-              />
-              <Stop offset="0.72" stopColor={wrenColors.gold} stopOpacity={0} />
-            </RadialGradient>
-            <RadialGradient
-              cx={0}
-              cy={0}
-              gradientTransform={`translate(${violetX} ${violetY}) scale(${width * 0.72} ${height * 0.42})`}
-              gradientUnits="userSpaceOnUse"
-              id="wren-violet-wash"
-              r={1}
-            >
-              <Stop offset="0" stopColor="#6F5B7E" stopOpacity={0.045} />
-              <Stop offset="0.74" stopColor="#6F5B7E" stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-          <Rect fill={wrenColors.walletCanvas} height={height} width={width} />
-          <Rect fill="url(#wren-moss-wash)" height={height} width={width} />
-          <Rect fill="url(#wren-brass-wash)" height={height} width={width} />
-          <Rect fill="url(#wren-violet-wash)" height={height} width={width} />
-        </Svg>
-      </View>
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Image resizeMode="repeat" source={grainSource} style={styles.grain} />
       </View>
@@ -114,7 +48,7 @@ const styles = StyleSheet.create({
   },
   grain: {
     height: "100%",
-    opacity: 0.34,
+    opacity: 0.22,
     width: "100%",
   },
 });

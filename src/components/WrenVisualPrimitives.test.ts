@@ -5,6 +5,33 @@ import test from "node:test";
 const source = (name: string) =>
   readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
+test("Confluence uses one restrained film, a charcoal canvas, and role-correct tactile controls", async () => {
+  const [surface, background, button, tokens] = await Promise.all([
+    source("WrenSurface.tsx"),
+    source("WrenBackground.tsx"),
+    source("WrenButton.tsx"),
+    readFile(new URL("../design/wren.ts", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(tokens, /walletCanvas: "#080B09"/u);
+  assert.match(tokens, /separator: "rgba\(98, 118, 102, 0\.13\)"/u);
+  assert.match(tokens, /export const wrenTactileBevels/u);
+  assert.match(tokens, /export const wrenSelectionInset/u);
+  assert.match(tokens, /tactile: 90/u);
+  assert.match(surface, /const filmCrops = \[/u);
+  assert.match(surface, /wren-film-moss/u);
+  assert.match(surface, /wren-film-gold/u);
+  assert.match(surface, /wren-film-violet/u);
+  assert.match(surface, /wren-grain\.png/u);
+  assert.match(surface, /\.\.\.wrenBevels\.sunken/u);
+  assert.match(background, /backgroundColor: wrenColors\.walletCanvas/u);
+  assert.doesNotMatch(background, /RadialGradient|LinearGradient/u);
+  assert.match(button, /wrenTactileBevels\.primary/u);
+  assert.match(button, /wrenTactileBevels\.neutral/u);
+  assert.match(button, /wrenPressedBevels/u);
+  assert.doesNotMatch(button, /LinearGradient/u);
+});
+
 test("shared selections use a whole-surface cue without accents or approval marks", async () => {
   const selection = await source("WrenSelection.tsx");
 
@@ -18,7 +45,9 @@ test("shared selections use a whole-surface cue without accents or approval mark
   assert.doesNotMatch(selection, /WrenIcon/u);
   assert.doesNotMatch(selection, /name="(?:check|verified)"/u);
   assert.match(selection, /borderRadius: wrenRadii\.control/u);
-  assert.match(selection, /borderWidth: 1/u);
+  assert.match(selection, /\.\.\.wrenTactileBevels\.neutral/u);
+  assert.match(selection, /optionSelected: \{ \.\.\.wrenSelectionInset \}/u);
+  assert.match(selection, /wrenSelectionFeedback/u);
   assert.match(selection, /Animated\.timing/u);
   assert.match(selection, /useWrenReducedMotion/u);
   assert.match(selection, /minHeight: wrenTargets\.action/u);

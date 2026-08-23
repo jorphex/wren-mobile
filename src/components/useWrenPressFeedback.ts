@@ -23,7 +23,7 @@ export function useWrenPressFeedback(disabled = false) {
         return;
       }
       Animated.timing(progress, {
-        duration: wrenMotion.fast,
+        duration: wrenMotion.tactile,
         toValue,
         useNativeDriver: true,
       }).start();
@@ -54,15 +54,11 @@ export function useWrenPressFeedback(disabled = false) {
       reduceMotion || disabled
         ? undefined
         : {
-            opacity: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.82, 1],
-            }),
             transform: [
               {
                 translateY: progress.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [1, 0],
+                  outputRange: [2, 0],
                 }),
               },
             ],

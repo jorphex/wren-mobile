@@ -23,10 +23,13 @@ import {
   wrenRadii,
   wrenShadows,
   wrenMotion,
+  wrenPressedBevels,
   wrenSpace,
+  wrenTactileBevels,
   wrenTargets,
   wrenType,
 } from "../design/wren";
+import { wrenTactileFeedback } from "./WrenHaptics";
 
 export type WrenButtonProps = Readonly<{
   label: string;
@@ -40,6 +43,8 @@ export type WrenButtonProps = Readonly<{
   icon?: ReactNode;
   style?: StyleProp<ViewStyle>;
   testID?: string;
+  /** Opt in only for deliberate tactile actions; ordinary navigation stays quiet. */
+  feedback?: "none" | "impact";
 }>;
 
 export const WrenButton = forwardRef<
@@ -52,6 +57,7 @@ export const WrenButton = forwardRef<
     busy = false,
     busyLabel = "Please wait",
     disabled = false,
+    feedback = "none",
     icon,
     label,
     onPress,
@@ -63,6 +69,7 @@ export const WrenButton = forwardRef<
 ) {
   const reduceMotion = useWrenReducedMotion();
   const unavailable = disabled || busy;
+  const [focused, setFocused] = useState(false);
   const [pressProgress] = useState(() => new Animated.Value(1));
   const animatePress = (toValue: number) => {
     pressProgress.stopAnimation();
@@ -71,7 +78,7 @@ export const WrenButton = forwardRef<
       return;
     }
     Animated.timing(pressProgress, {
-      duration: wrenMotion.fast,
+      duration: wrenMotion.tactile,
       toValue,
       useNativeDriver: true,
     }).start();
@@ -90,7 +97,12 @@ export const WrenButton = forwardRef<
       accessibilityRole="button"
       accessibilityState={{ busy, disabled: unavailable }}
       disabled={unavailable}
-      onPress={onPress}
+      onBlur={() => setFocused(false)}
+      onFocus={() => setFocused(true)}
+      onPress={(event) => {
+        if (feedback === "impact") wrenTactileFeedback();
+        onPress(event);
+      }}
       onPressIn={() => animatePress(0)}
       onPressOut={() => animatePress(1)}
       style={style}
@@ -105,21 +117,20 @@ export const WrenButton = forwardRef<
             pressed && !unavailable && styles.pressedDepth,
             pressed && !unavailable && styles[`${variant}Pressed`],
             !reduceMotion && {
-              opacity: pressProgress.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0.82, 1],
-              }),
               transform: [
                 {
                   translateY: pressProgress.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [1, 0],
+                    outputRange: [2, 0],
                   }),
                 },
               ],
             },
           ]}
         >
+          {focused ? (
+            <View pointerEvents="none" style={styles.focusRing} />
+          ) : null}
           {icon ? (
             <View
               accessibilityElementsHidden
@@ -173,21 +184,15 @@ const styles = StyleSheet.create({
   },
   primary: {
     ...wrenShadows.control,
-    backgroundColor: wrenColors.gold,
-    borderBottomColor: "#655239",
-    borderColor: wrenColors.goldHover,
-    borderTopColor: "rgba(255, 255, 255, 0.16)",
-    borderWidth: 1,
+    ...wrenTactileBevels.primary,
   },
   secondary: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.borderStrong,
-    borderWidth: 1,
+    ...wrenShadows.control,
+    ...wrenTactileBevels.neutral,
   },
   danger: {
-    backgroundColor: wrenColors.dangerSoft,
-    borderColor: wrenColors.danger,
-    borderWidth: 1,
+    ...wrenShadows.control,
+    ...wrenTactileBevels.danger,
   },
   label: {
     flexGrow: 1,
@@ -209,6 +214,16 @@ const styles = StyleSheet.create({
   dangerLabel: { color: wrenColors.danger },
   disabled: { opacity: 0.52 },
   pressedDepth: { elevation: 0, shadowOpacity: 0.12 },
+  focusRing: {
+    borderColor: wrenColors.focus,
+    borderRadius: wrenRadii.control,
+    borderWidth: 1,
+    bottom: -3,
+    left: -3,
+    position: "absolute",
+    right: -3,
+    top: -3,
+  },
   busyHiddenIcon: { opacity: 0 },
   busyHiddenLabel: { opacity: 0 },
   busyIndicator: {
@@ -220,7 +235,16 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
   },
-  primaryPressed: { backgroundColor: wrenColors.goldActive },
-  secondaryPressed: { backgroundColor: wrenColors.active },
-  dangerPressed: { backgroundColor: wrenColors.dangerActive },
+  primaryPressed: {
+    ...wrenPressedBevels.primary,
+    backgroundColor: wrenColors.goldActive,
+  },
+  secondaryPressed: {
+    ...wrenPressedBevels.neutral,
+    backgroundColor: wrenColors.active,
+  },
+  dangerPressed: {
+    ...wrenPressedBevels.danger,
+    backgroundColor: wrenColors.dangerActive,
+  },
 });

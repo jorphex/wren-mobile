@@ -7,11 +7,17 @@ import {
   wrenColors,
   wrenFonts,
   wrenMotion,
+  wrenPressedBevels,
   wrenRadii,
+  wrenSelectionInset,
+  wrenShadows,
   wrenSpace,
+  wrenTactileBevels,
   wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
+import { useWrenPressFeedback } from "./useWrenPressFeedback";
+import { wrenSelectionFeedback } from "./WrenHaptics";
 
 export type WrenSelectionOptionProps = PropsWithChildren<{
   readonly label: string;
@@ -44,6 +50,11 @@ export function WrenSelectionOption({
   testID,
 }: WrenSelectionOptionProps) {
   const reduceMotion = useWrenReducedMotion();
+  const pressFeedback = useWrenPressFeedback(disabled || selected);
+  const select = () => {
+    if (!selected && !disabled) wrenSelectionFeedback();
+    onPress();
+  };
   const [selectionProgress] = useState(
     () => new Animated.Value(selected ? 1 : 0),
   );
@@ -70,7 +81,9 @@ export function WrenSelectionOption({
       accessibilityRole="radio"
       accessibilityState={{ checked: selected, disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={select}
+      onPressIn={pressFeedback.onPressIn}
+      onPressOut={pressFeedback.onPressOut}
       style={[styles.pressable, style]}
       testID={testID}
     >
@@ -82,15 +95,20 @@ export function WrenSelectionOption({
             {
               backgroundColor: selectionProgress.interpolate({
                 inputRange: [0, 1],
-                outputRange: ["rgba(23, 34, 25, 0)", wrenColors.mossSoft],
+                outputRange: [wrenColors.subtle, wrenColors.selectionInset],
               }),
               borderColor: selectionProgress.interpolate({
                 inputRange: [0, 1],
-                outputRange: ["rgba(69, 97, 69, 0)", wrenColors.mossBorder],
+                outputRange: [
+                  wrenColors.bevelLight,
+                  wrenColors.selectionInsetBorder,
+                ],
               }),
             },
+            pressFeedback.style,
+            selected && styles.optionSelected,
             disabled && styles.disabled,
-            pressed && !disabled && styles.pressed,
+            pressed && !disabled && !selected && styles.pressed,
           ]}
         >
           <View
@@ -127,10 +145,10 @@ const styles = StyleSheet.create({
   pressable: { minHeight: wrenTargets.action },
   group: { gap: wrenSpace[1] },
   option: {
+    ...wrenShadows.control,
+    ...wrenTactileBevels.neutral,
     alignItems: "center",
-    borderColor: "transparent",
     borderRadius: wrenRadii.control,
-    borderWidth: 1,
     flexDirection: "row",
     gap: wrenSpace[2],
     justifyContent: "space-between",
@@ -154,9 +172,14 @@ const styles = StyleSheet.create({
     textAlignVertical: "center",
   },
   labelSelected: {
-    color: wrenColors.textPrimary,
+    color: wrenColors.goldHover,
     fontFamily: wrenFonts.uiSemibold,
   },
-  pressed: { backgroundColor: wrenColors.active },
+  optionSelected: { ...wrenSelectionInset },
+  pressed: {
+    ...wrenPressedBevels.neutral,
+    backgroundColor: wrenColors.active,
+    elevation: 0,
+  },
   disabled: { opacity: 0.5 },
 });

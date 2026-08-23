@@ -7,8 +7,8 @@ import type { TextStyle, ViewStyle } from "react-native";
  * implementation, while the role names keep mobile surfaces purposeful.
  */
 export const wrenColors = {
-  canvas: "#090C0A",
-  walletCanvas: "#070907",
+  canvas: "#080B09",
+  walletCanvas: "#080B09",
   subtle: "#0E1210",
   elevated: "#141A16",
   panel: "#171D19",
@@ -23,8 +23,8 @@ export const wrenColors = {
   borderStrong: "#5A695C",
   textPrimary: "#F2F4EF",
   textSecondary: "#D0D6CE",
-  textTertiary: "#A9B3AA",
-  textMuted: "#89958B",
+  textTertiary: "#AEB8AF",
+  textMuted: "#99A49A",
   textDisabled: "#6E796F",
   textInverse: "#12150F",
   gold: "#A68A61",
@@ -56,6 +56,14 @@ export const wrenColors = {
   chainKatana: "#9B8B61",
   chainTestnet: "#B39A64",
   chainCustom: "#707A72",
+  bevelLight: "#39453C",
+  bevelDark: "#171E19",
+  bevelDeep: "#050806",
+  sunkenEdge: "#020403",
+  sunkenLift: "#2B352D",
+  separator: "rgba(98, 118, 102, 0.13)",
+  selectionInset: "#30291E",
+  selectionInsetBorder: "#6E5B3F",
 } as const;
 
 export const wrenSpace = {
@@ -77,22 +85,22 @@ export const wrenTargets = {
 } as const;
 
 export const wrenTextScale = {
-  large: 1.35,
+  large: 1.25,
   extraLarge: 1.4,
 } as const;
 
 export const wrenRadii = {
   input: 0,
-  sm: 5,
-  control: 5,
-  /** Desktop's 8 dp emphasized card and sheet edge. */
-  emphasized: 8,
+  sm: 4,
+  control: 4,
+  /** Quiet Ledger's slightly softer outer frame and sheet edge. */
+  emphasized: 5,
   /** @deprecated Prefer the role-based control radius. */
-  md: 5,
+  md: 4,
   /** @deprecated Prefer the role-based emphasized radius. */
-  lg: 8,
+  lg: 5,
   /** @deprecated Prefer the role-based emphasized radius. */
-  xl: 8,
+  xl: 5,
   pill: 999,
 } as const;
 
@@ -191,6 +199,13 @@ export const wrenTextStyles = {
  * a wallet ledger should read as a continuous surface, not a stack of cards.
  */
 export const wrenShadows = {
+  frame: {
+    elevation: 0,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.18,
+    shadowRadius: 1,
+  },
   control: {
     elevation: 2,
     shadowColor: "#000000",
@@ -207,6 +222,97 @@ export const wrenShadows = {
   },
 } as const satisfies Record<string, ViewStyle>;
 
+/**
+ * Hard-edged depth shared by ordinary controls and the approved Quiet Ledger
+ * direction. The light edge always stays on top/left and the dark edge on
+ * bottom/right so a press can move the face without changing its meaning.
+ */
+export const wrenBevels = {
+  neutral: {
+    backgroundColor: wrenColors.subtle,
+    borderBottomColor: wrenColors.bevelDeep,
+    borderLeftColor: wrenColors.bevelLight,
+    borderRightColor: wrenColors.bevelDark,
+    borderTopColor: wrenColors.bevelLight,
+    borderWidth: 1,
+  },
+  primary: {
+    backgroundColor: wrenColors.gold,
+    borderBottomColor: "#513E28",
+    borderLeftColor: "#C8AC81",
+    borderRightColor: "#816A47",
+    borderTopColor: "#C8AC81",
+    borderWidth: 1,
+  },
+  danger: {
+    backgroundColor: wrenColors.dangerSoft,
+    borderBottomColor: "#160706",
+    borderLeftColor: wrenColors.danger,
+    borderRightColor: "#5B2D29",
+    borderTopColor: wrenColors.danger,
+    borderWidth: 1,
+  },
+  sunken: {
+    backgroundColor: "rgba(5, 8, 6, 0.58)",
+    borderBottomColor: wrenColors.sunkenLift,
+    borderBottomWidth: 1,
+    borderLeftColor: wrenColors.sunkenEdge,
+    borderLeftWidth: 1,
+    borderRightColor: wrenColors.sunkenLift,
+    borderRightWidth: 1,
+    borderTopColor: wrenColors.sunkenEdge,
+    borderTopWidth: 1,
+  },
+} as const satisfies Record<string, ViewStyle>;
+
+/** Two-pixel construction reserved for controls that can actually be pressed. */
+export const wrenTactileBevels = {
+  neutral: {
+    ...wrenBevels.neutral,
+    borderWidth: 2,
+  },
+  primary: {
+    ...wrenBevels.primary,
+    borderWidth: 2,
+  },
+  danger: {
+    ...wrenBevels.danger,
+    borderWidth: 2,
+  },
+} as const satisfies Record<string, ViewStyle>;
+
+/** Inverted edges make a pressed control read as physically depressed. */
+export const wrenPressedBevels = {
+  neutral: {
+    borderBottomColor: wrenColors.bevelLight,
+    borderLeftColor: wrenColors.bevelDeep,
+    borderRightColor: wrenColors.bevelLight,
+    borderTopColor: wrenColors.bevelDeep,
+  },
+  primary: {
+    borderBottomColor: "#C8AC81",
+    borderLeftColor: "#513E28",
+    borderRightColor: "#C8AC81",
+    borderTopColor: "#513E28",
+  },
+  danger: {
+    borderBottomColor: wrenColors.danger,
+    borderLeftColor: "#160706",
+    borderRightColor: wrenColors.danger,
+    borderTopColor: "#160706",
+  },
+} as const satisfies Record<string, ViewStyle>;
+
+/** Persistent choices are inset, never raised like an unpressed action. */
+export const wrenSelectionInset = {
+  ...wrenBevels.sunken,
+  backgroundColor: wrenColors.selectionInset,
+  borderBottomColor: wrenColors.selectionInsetBorder,
+  borderRightColor: wrenColors.selectionInsetBorder,
+  elevation: 0,
+  shadowOpacity: 0,
+} as const satisfies ViewStyle;
+
 /** Whole-surface state for a current row; never replace it with a rail or checkmark. */
 export const wrenSelectedSurface = {
   backgroundColor: wrenColors.mossSoft,
@@ -216,6 +322,7 @@ export const wrenSelectedSurface = {
 } as const satisfies ViewStyle;
 
 export const wrenMotion = {
+  tactile: 90,
   fast: 120,
   standard: 180,
   slow: 240,

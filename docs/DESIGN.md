@@ -12,6 +12,14 @@ inside a phone shell. Use restrained pixel art for onboarding, empty states,
 and selected education. Keep signing, recovery material, deletion, and other
 high-risk decisions opaque, compact, factual, and art-free.
 
+The approved confluence study in
+`docs/design-mocks/wren-confluence-2026-08-23/` is the production composition
+authority. Its material hierarchy is deliberate: flat page structure, one
+lightly sunken frame around a bounded collection or field, small contrast wells
+for marks, and raised geometry only for direct actions. The Wren film texture
+belongs on bounded collection frames as varied crops of one material; it is not
+a page wash or a different color treatment for every card.
+
 Use familiar wallet language: Wallet, Accounts, Assets, Activity, Contacts,
 Networks, Vaults, Send, Receive, and Review. Character belongs in atmosphere
 and tactile details, never in euphemisms for risk or authority.
@@ -23,8 +31,10 @@ and tactile details, never in euphemisms for risk or authority.
   cannot reflow without losing meaning; it never replaces the vertical owner.
 - Keep route headers compact. A route has one visible title hierarchy and, when
   needed, one short consequence-oriented subtitle.
-- Use flat ledger rows and spacing for repeated information. Avoid ornamental
-  cards, nested bordered boxes, and desktop-width forms.
+- Use flat ledger rows inside one shallow framed collection for repeated
+  information. Keep the frame and row boundaries quiet; never nest large wells
+  or turn every row into a card. Avoid ornamental card stacks and desktop-width
+  forms.
 - Use sheets only for short, reversible choices. They size to content, isolate
   accessibility focus, restore launcher focus, and never contain an
   authority-bearing decision.
@@ -45,13 +55,21 @@ and bounded technical data. Functional text stays at or above 12 px.
 Controls use the compact 5 dp radius; emphasized cards and sheets use the
 desktop-aligned 8 dp radius.
 
+The canvas is near-black charcoal-green, never absolute black. Direct actions
+use the shared square-edged two-pixel tactile bevel and invert that bevel while
+pressed. Page heroes, summaries, notices, account identity, and ordinary row
+navigation remain flat. Decorative inventory counts such as “3 assets,” “2
+vaults,” or “4 available” are omitted; numbers remain when they are balances,
+limits, transaction evidence, or actionable live state.
+
 Gold means action/focus; moss and mist are supporting information; straw is a
 warning; clay is failure or danger. Color never carries state alone. Token and
 network marks are selected only by canonical identity. Unknown assets retain a
 deterministic local fallback and a visible unverified label.
 
-Mutually exclusive choices use the shared compact selection row: a quiet moss
-surface, complete low-contrast outline, and stronger label weight when checked.
+Mutually exclusive choices use the shared compact selection row: a dark inset
+surface, complete low-contrast gold outline, and stronger gold label weight
+when selected.
 Selection never uses a leading or side accent, check, approval or safety mark,
 pill, or explanatory state label. Compact filters keep a 48 dp semantic target
 while avoiding reserved icon space.
@@ -67,8 +85,10 @@ are deliberately rectilinear rather than pills.
   horizontal separator lines. Evidence facts may share one quiet grouped inset.
 - The system Reduce Motion setting disables nonessential movement. Loading
   keeps a static accessible label even when its spinner is suppressed.
-- Haptics are semantic and sparse: selection, successful commit, warning, and
-  failure only. They never substitute for visible or spoken feedback.
+- Haptics are semantic and sparse: a light response for deliberate tactile
+  actions or changed selection, plus successful commit, warning, and failure.
+  Ordinary rows and passive surfaces never vibrate. Haptics never substitute
+  for visible or spoken feedback.
 - Every async action exposes an honest busy, cancelled, failed, or settled state.
   Background, blur, and unmount withdraw stale presentation work.
 - Registry refresh may suspend connected-app admission while retaining the last

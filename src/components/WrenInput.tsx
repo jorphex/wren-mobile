@@ -3,6 +3,7 @@ import type { TextInputProps } from "react-native";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import {
+  wrenBevels,
   wrenColors,
   wrenFonts,
   wrenLineHeights,
@@ -105,10 +106,8 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiSemibold,
   },
   input: {
-    backgroundColor: wrenColors.inset,
-    borderColor: wrenColors.border,
+    ...wrenBevels.sunken,
     borderRadius: wrenRadii.input,
-    borderWidth: 2,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiRegular,
     fontSize: wrenType.body,

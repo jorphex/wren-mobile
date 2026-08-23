@@ -28,6 +28,7 @@ const iconNames = [
   "qr",
   "receive",
   "refresh",
+  "search",
   "send",
   "settings",
   "tokens",
@@ -163,6 +164,12 @@ const glyphs: Readonly<
     <>
       <Path d="M20 7v5h-5" />
       <Path d="M18.5 15a7 7 0 1 1 .2-6.2L20 12" />
+    </>,
+  ),
+  search: line(
+    <>
+      <Circle cx={10.5} cy={10.5} r={6.5} />
+      <Path d="m15.2 15.2 4.3 4.3" />
     </>,
   ),
   send: line(<Path d="M5 19 19 5M10 5h9v9" />),
