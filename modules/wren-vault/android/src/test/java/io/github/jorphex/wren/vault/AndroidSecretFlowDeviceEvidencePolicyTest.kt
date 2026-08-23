@@ -20,6 +20,12 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
       "freezesText = false",
       "IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS",
       "customSelectionActionModeCallback",
+      "customInsertionActionModeCallback",
+      "ensurePasteAction(menu)",
+      "menu.findItem(android.R.id.paste)",
+      "clipboardHasPrimaryClip()",
+      "override fun performLongClick()",
+      "startActionMode(secretActionModeCallback, ActionMode.TYPE_FLOATING)",
       "override fun onTextContextMenuItem",
       "override fun onKeyShortcut",
       "override fun performAccessibilityAction",
@@ -38,7 +44,6 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
     assertTrue(!flow.contains("Paste from clipboard"))
     assertTrue(!flow.contains("replaceFromWrenPaste"))
     assertTrue(!flow.contains("coerceToText"))
-    assertTrue(!flow.contains("customInsertionActionModeCallback"))
   }
 
   @Test fun `private key copy is native revealed sensitive bounded and ownership guarded`() {
@@ -160,6 +165,8 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
     val flow = source("AndroidSecretFlow.kt")
     val generated = flow.substringAfter("private fun showGeneratedPrivateKey(")
       .substringBefore("private fun showGeneratedPrivateKeyVerification()")
+    val verification = flow.substringAfter("private fun showGeneratedPrivateKeyVerification()")
+      .substringBefore("private fun showGeneratedPrivateKeyDiscardConfirmation()")
     val displaySurface = flow.substringAfter("private fun privateKeyDisplaySurface(")
       .substringBefore("private companion object")
 
@@ -176,7 +183,6 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
       "val keyActions = LinearLayout(activity)",
       "orientation = LinearLayout.HORIZONTAL",
       "addView(keyActions)",
-      "clearOwnedPrivateKeyClipboard()",
     )
     assertContainsAll(
       displaySurface,
@@ -191,6 +197,19 @@ class AndroidSecretFlowDeviceEvidencePolicyTest {
     assertTrue(!generated.contains("addView(copyButton)\n      addView(button"))
     assertTrue(!generated.contains("copyButton.isEnabled = false"))
     assertTrue(!generated.contains("copyButton.visibility"))
+    assertContainsAll(
+      verification,
+      "written or copied backup",
+      "allowPaste = true",
+    )
+    assertTrue(!generated.contains("clearOwnedPrivateKeyClipboard()"))
+    assertTrue(!verification.contains("clearOwnedPrivateKeyClipboard()"))
+    val commit = flow.substringAfter("private fun startGeneratedPrivateKeyCommit()")
+      .substringBefore("private fun startKeystorePicker()")
+    assertTrue(
+      commit.indexOf("clearOwnedPrivateKeyClipboard()") <
+        commit.indexOf("authenticateCreate(\"Authorize private-key creation\""),
+    )
   }
 
   @Test fun `generated secret outcomes stay reachable truthful and exposure timed`() {

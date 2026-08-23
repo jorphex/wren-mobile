@@ -134,43 +134,47 @@ internal class AndroidSecretEditText(
   private val maxPasteUtf8Bytes: Int,
   private val allowPaste: Boolean = true,
 ) : EditText(context) {
+  private fun handleSecretAction(mode: ActionMode?, item: MenuItem?): Boolean = when (item?.itemId) {
+    android.R.id.paste,
+    android.R.id.pasteAsPlainText -> {
+      val handled = if (allowPaste) pasteFromSystemClipboard() else true
+      mode?.finish()
+      handled
+    }
+    android.R.id.copy,
+    android.R.id.cut,
+    android.R.id.shareText -> true
+    else -> false
+  }
+
   private val secretActionModeCallback = object : ActionMode.Callback {
     override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
       removeUnsafeActions(menu)
-      // A selection menu can contain only actions we remove. Keeping the mode alive lets the
-      // framework add and invoke its normal insertion Paste action when a clipboard is present.
-      return true
+      ensurePasteAction(menu)
+      return menu?.size()?.let { it > 0 } == true
     }
 
     override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
       removeUnsafeActions(menu)
+      ensurePasteAction(menu)
       return true
     }
 
-    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = when (item?.itemId) {
-      android.R.id.paste,
-      android.R.id.pasteAsPlainText -> {
-        val handled = if (allowPaste) pasteFromSystemClipboard() else true
-        mode?.finish()
-        handled
-      }
-      android.R.id.copy,
-      android.R.id.cut,
-      android.R.id.shareText -> true
-      else -> false
-    }
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean =
+      handleSecretAction(mode, item)
 
     override fun onDestroyActionMode(mode: ActionMode?) = Unit
   }
 
   init {
-    // Editable text retains Android's own cursor and insertion Paste affordance. Filtering the
-    // insertion action mode itself makes the empty-field floating toolbar disappear on Android 15
-    // and 16, so Android owns that menu and onTextContextMenuItem still bounds the actual paste.
-    // The selection menu remains filtered because selected secret text must not expose outbound
-    // copy, cut, share, or Process Text actions.
+    // Android does not reliably populate an empty password field's insertion toolbar. Supply the
+    // normal Paste item ourselves while retaining the framework toolbar and bounding the actual
+    // clipboard read below. Selection still cannot expose outbound secret actions.
     isLongClickable = true
     customSelectionActionModeCallback = secretActionModeCallback
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      customInsertionActionModeCallback = secretActionModeCallback
+    }
   }
 
   override fun onTextContextMenuItem(id: Int): Boolean = when (id) {
@@ -199,6 +203,17 @@ internal class AndroidSecretEditText(
     AccessibilityNodeInfo.ACTION_COPY,
     AccessibilityNodeInfo.ACTION_CUT -> false
     else -> super.performAccessibilityAction(action, arguments)
+  }
+
+  override fun performLongClick(): Boolean {
+    if (allowPaste && text.isNullOrEmpty() && clipboardHasPrimaryClip()) {
+      requestFocus()
+      setSelection(0)
+      if (startActionMode(secretActionModeCallback, ActionMode.TYPE_FLOATING) != null) {
+        return true
+      }
+    }
+    return super.performLongClick()
   }
 
   private fun pasteFromSystemClipboard(): Boolean {
@@ -258,6 +273,16 @@ internal class AndroidSecretEditText(
       }
     }
   }
+
+  private fun ensurePasteAction(menu: Menu?) {
+    if (!allowPaste || menu == null || menu.findItem(android.R.id.paste) != null) return
+    if (!clipboardHasPrimaryClip()) return
+    menu.add(Menu.NONE, android.R.id.paste, Menu.NONE, android.R.string.paste)
+      .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+  }
+
+  private fun clipboardHasPrimaryClip(): Boolean =
+    context.getSystemService(ClipboardManager::class.java)?.hasPrimaryClip() == true
 
   private fun isPasteShortcut(keyCode: Int, event: KeyEvent?): Boolean =
     event != null && (
@@ -1205,7 +1230,6 @@ internal class AndroidSecretFlowController(
           recoveryText = null
           visible = false
           revealButton.text = "Show"
-          clearOwnedPrivateKeyClipboard()
           keyValue.announceForAccessibility("Private key hidden")
         } else {
           if (!secureWindowActive()) {
@@ -1263,8 +1287,6 @@ internal class AndroidSecretFlowController(
   private fun showGeneratedPrivateKeyVerification() {
     if (pendingGeneratedPrivateKey == null) return reject(Failure.INTERRUPTED)
     generatedPrivateKeyVerificationActive = true
-    // A copied display value must not satisfy the written-backup challenge.
-    clearOwnedPrivateKeyClipboard()
     cancelRecoveryTimeout()
     recoveryText?.text = ""
     recoveryText?.contentDescription = null
@@ -1273,13 +1295,13 @@ internal class AndroidSecretFlowController(
       addView(label(activity, "Verify your private key", 26))
       addView(label(
         activity,
-        "The key is now hidden. Enter the complete key from your written copy before Wren creates the account.",
+        "The key is now hidden. Enter the complete key from your written or copied backup before Wren creates the account.",
         17,
       ))
       val field = hardenedSecretInput(
         activity,
         privateKey = true,
-        allowPaste = false,
+        allowPaste = true,
       )
       input = field
       addView(label(activity, "Private key", 16).apply { labelFor = field.id })
@@ -1319,7 +1341,6 @@ internal class AndroidSecretFlowController(
   private fun showGeneratedPrivateKeyDiscardConfirmation() {
     val returnToVerification = generatedPrivateKeyVerificationActive
     cancelRecoveryTimeout()
-    clearOwnedPrivateKeyClipboard()
     input?.text?.clear()
     input = null
     recoveryText?.text = ""
@@ -1361,6 +1382,9 @@ internal class AndroidSecretFlowController(
       showInputError("That key does not match your saved copy. Try again.")
       return
     }
+    // Exact verification is the final point where this copied key is needed. Clear it while the
+    // secure field still owns focus, before system authentication can obscure clipboard identity.
+    clearOwnedPrivateKeyClipboard()
     authenticateCreate("Authorize private-key creation", generatedCommit@{
       val pending = pendingGeneratedPrivateKey ?: run {
         reject(Failure.INTERRUPTED)

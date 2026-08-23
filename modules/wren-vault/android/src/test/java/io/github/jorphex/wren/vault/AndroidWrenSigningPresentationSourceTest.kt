@@ -199,7 +199,7 @@ class AndroidWrenSigningPresentationSourceTest {
       "EditorInfo.IME_FLAG_NO_EXTRACT_UI",
       "IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS",
       "clearOwnedPrivateKeyClipboard()",
-      "allowPaste = false",
+      "allowPaste = true",
     )
     assertFalse(android.contains("Color.rgb("))
     assertFalse(android.contains("Typeface.create("))

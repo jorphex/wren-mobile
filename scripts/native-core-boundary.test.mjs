@@ -617,7 +617,7 @@ describe("native core boundary", () => {
     );
     assert.match(
       flow,
-      /private fun showGeneratedPrivateKeyVerification\(\)[\s\S]*clearOwnedPrivateKeyClipboard\(\)[\s\S]*allowPaste = false/,
+      /private fun showGeneratedPrivateKeyVerification\(\)[\s\S]*written or copied backup[\s\S]*allowPaste = true/,
     );
     assert.match(
       flow,
@@ -626,7 +626,7 @@ describe("native core boundary", () => {
     assert.match(flow, /SOFT_INPUT_ADJUST_RESIZE/);
     assert.match(
       flow,
-      /generated\.matches\(candidate\)[\s\S]*authenticateCreate\("Authorize private-key creation"/,
+      /generated\.matches\(candidate\)[\s\S]*clearOwnedPrivateKeyClipboard\(\)[\s\S]*authenticateCreate\("Authorize private-key creation"/,
     );
     assert.match(
       flow,
