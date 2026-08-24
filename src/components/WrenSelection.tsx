@@ -88,38 +88,39 @@ export function WrenSelectionOption({
       testID={testID}
     >
       {({ pressed }) => (
-        <Animated.View
-          style={[
-            styles.option,
-            compact && styles.optionCompact,
-            {
-              backgroundColor: selectionProgress.interpolate({
-                inputRange: [0, 1],
-                outputRange: [wrenColors.subtle, wrenColors.selectionInset],
-              }),
-              borderColor: selectionProgress.interpolate({
-                inputRange: [0, 1],
-                outputRange: [
-                  wrenColors.bevelLight,
-                  wrenColors.selectionInsetBorder,
-                ],
-              }),
-            },
-            pressFeedback.style,
-            selected && styles.optionSelected,
-            disabled && styles.disabled,
-            pressed && !disabled && !selected && styles.pressed,
-          ]}
-        >
-          <View
-            style={[styles.copy, children === undefined && styles.labelCopy]}
+        <Animated.View style={pressFeedback.style}>
+          <Animated.View
+            style={[
+              styles.option,
+              compact && styles.optionCompact,
+              {
+                backgroundColor: selectionProgress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [wrenColors.subtle, wrenColors.selectionInset],
+                }),
+                borderColor: selectionProgress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [
+                    wrenColors.bevelLight,
+                    wrenColors.selectionInsetBorder,
+                  ],
+                }),
+              },
+              selected && styles.optionSelected,
+              disabled && styles.disabled,
+              pressed && !disabled && !selected && styles.pressed,
+            ]}
           >
-            {children ?? (
-              <Text style={[styles.label, selected && styles.labelSelected]}>
-                {label}
-              </Text>
-            )}
-          </View>
+            <View
+              style={[styles.copy, children === undefined && styles.labelCopy]}
+            >
+              {children ?? (
+                <Text style={[styles.label, selected && styles.labelSelected]}>
+                  {label}
+                </Text>
+              )}
+            </View>
+          </Animated.View>
         </Animated.View>
       )}
     </Pressable>

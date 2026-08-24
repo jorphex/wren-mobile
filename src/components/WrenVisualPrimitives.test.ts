@@ -57,6 +57,10 @@ test("shared selections use a whole-surface cue without accents or approval mark
   assert.match(selection, /wrenSelectionFeedback/u);
   assert.match(selection, /Animated\.timing/u);
   assert.match(selection, /useWrenReducedMotion/u);
+  assert.match(
+    selection,
+    /<Animated\.View style=\{pressFeedback\.style\}>\s*<Animated\.View/u,
+  );
   assert.match(selection, /minHeight: wrenTargets\.action/u);
   assert.doesNotMatch(selection, /hitSlop=/u);
   assert.doesNotMatch(selection, /borderRadius: 999/u);
