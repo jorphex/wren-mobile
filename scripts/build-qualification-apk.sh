@@ -95,7 +95,12 @@ cd "$project_dir"
 WREN_QUALIFICATION_BUILD=1 npx expo prebuild --clean --platform android --no-install
 
 cd "$project_dir/android"
-./gradlew --no-daemon -PwrenQualificationBuild=true :app:assembleRelease
+./gradlew \
+  --no-daemon \
+  --no-parallel \
+  --max-workers="${WREN_GRADLE_MAX_WORKERS:-1}" \
+  -PwrenQualificationBuild=true \
+  :app:assembleRelease
 
 mkdir -p "$artifact_dir"
 chmod 700 "$artifact_dir"
