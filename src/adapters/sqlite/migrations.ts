@@ -33,6 +33,7 @@ import {
   MAX_WALLET_CALL_RECEIPT_LOGS,
 } from "../../domain/walletCallReceipt";
 import { MAX_WALLET_CALL_STATUS_ID_BYTES } from "../../domain/walletCallStatus";
+import { configureForeignKeyExclusiveTransactions } from "./exclusiveTransactions";
 import {
   canonicalRecentRecipient,
   MAX_RECENT_RECIPIENTS,
@@ -133,6 +134,7 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
   await database.execAsync(
     "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;",
   );
+  configureForeignKeyExclusiveTransactions(database);
 
   await database.withExclusiveTransactionAsync(async (transaction) => {
     const versionRow = await transaction.getFirstAsync<UserVersionRow>(

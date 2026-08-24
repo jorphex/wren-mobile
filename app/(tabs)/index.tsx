@@ -1660,17 +1660,17 @@ export default function HomeScreen() {
               />
             )}
           </>
-        ) : !accountRegistryReady ? (
-          <WrenStateView
-            kind="loading"
-            message="Loading the saved account registry…"
-            title="Loading accounts"
-          />
         ) : accountRegistryFailed ? (
           <WrenStateView
             kind="error"
             message="Could not load the saved account registry."
             title="Accounts unavailable"
+          />
+        ) : !accountRegistryReady ? (
+          <WrenStateView
+            kind="loading"
+            message="Loading the saved account registry…"
+            title="Loading accounts"
           />
         ) : (
           <WrenEmptyState
@@ -1728,13 +1728,13 @@ export default function HomeScreen() {
           />
         ) : activeSheet === "accounts" ? (
           <>
-            {!accountRegistryReady ? (
-              <Text accessibilityLiveRegion="polite" style={styles.sheetBody}>
-                Loading saved accounts…
-              </Text>
-            ) : accountRegistryFailed ? (
+            {accountRegistryFailed ? (
               <Text accessibilityRole="alert" style={styles.error}>
                 Could not load some saved accounts. The list may be incomplete.
+              </Text>
+            ) : !accountRegistryReady ? (
+              <Text accessibilityLiveRegion="polite" style={styles.sheetBody}>
+                Loading saved accounts…
               </Text>
             ) : null}
             {walletConnect.state.sessions > 0 ? (
