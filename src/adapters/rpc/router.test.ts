@@ -498,14 +498,14 @@ test("expires a read session at its overall deadline", async () => {
     chainId: "eip155:1",
     endpoints: [endpointA],
     timeoutMs: 100,
-    readSessionTimeoutMs: 10,
+    readSessionTimeoutMs: 100,
     transport: async (_url, init) => {
       calls += 1;
       return replyTo(init, "0x1");
     },
   });
   const session = await rpc.openReadSession(READ_METHODS);
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => setTimeout(resolve, 125));
 
   await assert.rejects(
     () => session.request("eth_blockNumber", []),
