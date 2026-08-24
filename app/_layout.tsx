@@ -109,6 +109,7 @@ export default function RootLayout() {
           <BootstrapGate
             qualificationBuild={qualificationBuild}
             onDecision={markBootstrapSettled}
+            onRetry={retryDatabase}
           />
         </SQLiteProvider>
         {!bootstrapSettled && (watchdogExpired || splashReleased) ? (
@@ -178,9 +179,11 @@ function BootstrapPending() {
 function BootstrapGate({
   qualificationBuild,
   onDecision,
+  onRetry,
 }: Readonly<{
   qualificationBuild: boolean;
   onDecision: () => void;
+  onRetry: () => void;
 }>) {
   const database = useSQLiteContext();
   const [state, setState] = useState<
@@ -236,10 +239,12 @@ function BootstrapGate({
   }
 
   return (
-    <ProductStack
-      qualificationBuild={qualificationBuild}
-      returning={state.returning}
-    />
+    <ProductRuntimeBoundary onRetry={onRetry}>
+      <ProductStack
+        qualificationBuild={qualificationBuild}
+        returning={state.returning}
+      />
+    </ProductRuntimeBoundary>
   );
 }
 
@@ -252,8 +257,9 @@ function ProductStack({
   const productStack = (
     <Stack
       screenOptions={{
-        animation: reduceMotion ? "none" : "slide_from_right",
+        animation: reduceMotion ? "none" : "fade",
         contentStyle: { backgroundColor: wrenColors.walletCanvas },
+        freezeOnBlur: true,
         headerShown: false,
       }}
     >
@@ -299,10 +305,12 @@ function BootstrapProblem({
   message,
   onRetry,
   onVisible,
+  title = "Wren could not start",
 }: Readonly<{
   message: string;
   onRetry?: () => void;
   onVisible?: () => void;
+  title?: string;
 }>) {
   useEffect(() => {
     onVisible?.();
@@ -315,10 +323,34 @@ function BootstrapProblem({
         message={message}
         {...(onRetry ? { actionLabel: "Try again" } : {})}
         {...(onRetry ? { onAction: onRetry } : {})}
-        title="Wren could not start"
+        title={title}
       />
     </WrenScreen>
   );
+}
+
+class ProductRuntimeBoundary extends Component<
+  Readonly<{ children: ReactNode; onRetry: () => void }>,
+  Readonly<{ failed: boolean }>
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override render() {
+    if (this.state.failed) {
+      return (
+        <BootstrapProblem
+          message="This screen stopped unexpectedly. Reopen Wren and try again."
+          onRetry={this.props.onRetry}
+          title="Wren could not continue"
+        />
+      );
+    }
+    return this.props.children;
+  }
 }
 
 class BootstrapBoundary extends Component<

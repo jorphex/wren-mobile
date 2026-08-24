@@ -8,8 +8,9 @@ export function WrenRouteStack() {
   return (
     <Stack
       screenOptions={{
-        animation: reduceMotion ? "none" : "slide_from_right",
+        animation: reduceMotion ? "none" : "fade",
         contentStyle: { backgroundColor: wrenColors.walletCanvas },
+        freezeOnBlur: true,
         headerShown: false,
       }}
     />

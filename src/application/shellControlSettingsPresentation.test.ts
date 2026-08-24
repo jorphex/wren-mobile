@@ -23,6 +23,7 @@ test("the wallet tab shell owns bottom insets, text scaling, and restrained tab 
   assert.match(tabs, /tabBarAllowFontScaling: true/u);
   assert.match(tabs, /tabBarHideOnKeyboard: true/u);
   assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
+  assert.match(tabs, /freezeOnBlur: true/u);
   for (const label of ["Wallet", "Activity", "Control"]) {
     assert.match(
       tabs,
@@ -55,6 +56,8 @@ test("Control is a flat mobile ledger with every live management destination", (
   }
   assert.match(control, /Read-only request tools\./u);
   assert.match(control, /<Image/u);
+  assert.match(control, /heroTitle: \{\s*\.\.\.wrenTextStyles\.title,/u);
+  assert.doesNotMatch(control, /fontSize: 25|backgroundMotionSeed/u);
   assert.doesNotMatch(control, /ControlTiles|ControlTile/u);
   assert.doesNotMatch(control, /headerAction=/u);
 });

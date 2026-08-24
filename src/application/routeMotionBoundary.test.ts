@@ -5,10 +5,8 @@ import test from "node:test";
 test("all nested product stacks share reduced-motion-aware route presentation", () => {
   const stack = readFileSync("src/components/WrenRouteStack.tsx", "utf8");
   assert.match(stack, /useWrenReducedMotion/u);
-  assert.match(
-    stack,
-    /animation: reduceMotion \? "none" : "slide_from_right"/u,
-  );
+  assert.match(stack, /animation: reduceMotion \? "none" : "fade"/u);
+  assert.match(stack, /freezeOnBlur: true/u);
 
   for (const route of [
     "accounts",
@@ -23,4 +21,17 @@ test("all nested product stacks share reduced-motion-aware route presentation", 
     assert.match(source, /<WrenRouteStack \/>/u, route);
     assert.doesNotMatch(source, /<Stack/u, route);
   }
+});
+
+test("the root stack freezes blurred screens and route failures do not impersonate database failures", () => {
+  const root = readFileSync("app/_layout.tsx", "utf8");
+  assert.match(root, /animation: reduceMotion \? "none" : "fade"/u);
+  assert.match(root, /freezeOnBlur: true/u);
+  assert.match(root, /class ProductRuntimeBoundary/u);
+  assert.match(root, /This screen stopped unexpectedly\./u);
+  assert.match(root, /title="Wren could not continue"/u);
+  assert.match(
+    root,
+    /class BootstrapBoundary[\s\S]*Wren could not open local data/u,
+  );
 });
