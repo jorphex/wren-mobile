@@ -90,6 +90,7 @@ if [[ ! "$walletconnect_project_id" =~ ^[0-9a-fA-F]{32}$ ]]; then
   echo "EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID must be a valid Reown project ID for qualification builds" >&2
   exit 1
 fi
+export NODE_ENV=production
 
 cd "$project_dir"
 WREN_QUALIFICATION_BUILD=1 npx expo prebuild --clean --platform android --no-install

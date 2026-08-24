@@ -61,6 +61,7 @@ test("qualification requires both an explicit config environment and Gradle prop
     buildScript,
     /WREN_QUALIFICATION_BUILD=1 npx expo prebuild --clean --platform android/u,
   );
+  assert.match(buildScript, /export NODE_ENV=production/u);
   assert.match(buildScript, /-PwrenQualificationBuild=true/u);
   assert.match(buildScript, /EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID/u);
   assert.match(buildScript, /valid Reown project ID for qualification builds/u);
