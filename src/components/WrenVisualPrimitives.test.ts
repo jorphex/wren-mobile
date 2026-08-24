@@ -96,6 +96,7 @@ test("switch and header actions preserve compact native geometry", async () => {
   assert.match(headerAction, /minHeight: wrenTargets\.action/u);
   assert.match(headerAction, /minWidth: wrenTargets\.action/u);
   assert.match(headerAction, /readonly label: string/u);
+  assert.match(headerAction, /!focused && styles\.hidden/u);
   assert.match(screen, /alwaysBounceVertical=\{false\}/u);
   assert.match(screen, /overScrollMode="never"/u);
   assert.match(screen, /paddingBottom: wrenSpace\[4\]/u);

@@ -1,6 +1,7 @@
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
+import * as SystemUI from "expo-system-ui";
 import { SQLiteProvider, useSQLiteContext } from "expo-sqlite";
 import { StatusBar } from "expo-status-bar";
 import {
@@ -10,7 +11,7 @@ import {
   useEffect,
   useState,
 } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import WrenVaultModule from "../modules/wren-vault";
@@ -34,6 +35,10 @@ import {
   wrenTextStyles,
 } from "../src/design/wren";
 import { SweepRecoveryMonitor } from "../src/components/sweep/SweepRecoveryMonitor";
+
+// SDK 57 SystemUI owns the native root behind React. Match the wallet canvas
+// before any route can transition so Android never exposes its light default.
+void SystemUI.setBackgroundColorAsync(wrenColors.walletCanvas);
 
 // SDK 57 requires this at module scope so the native splash cannot disappear
 // before the local, fail-closed bootstrap decision is usable.
@@ -254,10 +259,15 @@ function ProductStack({
 }: Readonly<{ qualificationBuild: boolean; returning: boolean }>) {
   const database = useSQLiteContext();
   const reduceMotion = useWrenReducedMotion();
+  const routeAnimation = reduceMotion
+    ? "none"
+    : Platform.OS === "android"
+      ? "slide_from_right"
+      : "fade";
   const productStack = (
     <Stack
       screenOptions={{
-        animation: reduceMotion ? "none" : "fade",
+        animation: routeAnimation,
         contentStyle: { backgroundColor: wrenColors.walletCanvas },
         freezeOnBlur: true,
         headerShown: false,
@@ -378,7 +388,7 @@ class BootstrapBoundary extends Component<
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { backgroundColor: wrenColors.walletCanvas, flex: 1 },
   qualificationStatus: {
     alignItems: "center",
     backgroundColor: wrenColors.danger,

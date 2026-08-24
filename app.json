@@ -6,6 +6,7 @@
     "platforms": ["ios", "android"],
     "scheme": "wren",
     "orientation": "portrait",
+    "backgroundColor": "#080B09",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "updates": {
@@ -33,6 +34,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-system-ui",
       "expo-sqlite",
       "expo-font",
       "expo-notifications",

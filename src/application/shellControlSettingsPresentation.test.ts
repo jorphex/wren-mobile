@@ -22,7 +22,7 @@ test("the wallet tab shell owns bottom insets, text scaling, and restrained tab 
   assert.match(tabs, /paddingBottom: insets\.bottom \+ 4/u);
   assert.match(tabs, /tabBarAllowFontScaling: true/u);
   assert.match(tabs, /tabBarHideOnKeyboard: true/u);
-  assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
+  assert.match(tabs, /animation: "none"/u);
   assert.match(tabs, /freezeOnBlur: true/u);
   for (const label of ["Wallet", "Activity", "Control"]) {
     assert.match(

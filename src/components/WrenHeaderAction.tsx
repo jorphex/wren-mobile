@@ -60,9 +60,10 @@ export const WrenHeaderAction = forwardRef<
           pressFeedback.pressed && styles.pressed,
         ]}
       >
-        {focused ? (
-          <View pointerEvents="none" style={styles.focusRing} />
-        ) : null}
+        <View
+          pointerEvents="none"
+          style={[styles.focusRing, !focused && styles.hidden]}
+        />
         {icon ? (
           <WrenIcon color={wrenColors.gold} name={icon} size={18} />
         ) : (
@@ -106,5 +107,6 @@ const styles = StyleSheet.create({
     right: -3,
     top: -3,
   },
+  hidden: { opacity: 0 },
   disabled: { opacity: 0.48 },
 });

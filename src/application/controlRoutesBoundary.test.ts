@@ -32,6 +32,10 @@ test("Contacts use the approved ledger, empty art, and exact retry states", () =
   assert.doesNotMatch(contacts, /Contact names are local labels/u);
   assert.doesNotMatch(contacts, /footer=\{/u);
   assert.doesNotMatch(contacts, /showChevron=\{false\}/u);
+  assert.match(
+    contacts,
+    /search: \{ gap: wrenSpace\[2\], paddingBottom: wrenSpace\[4\] \}/u,
+  );
   assert.match(contacts, /<WrenButton[\s\S]*?label="Add contact"/u);
   assert.match(contactDetail, /loadFailed/u);
   assert.match(contactDetail, /title="Contact unavailable"/u);
@@ -67,7 +71,7 @@ test("shared primitives respect system motion, text scale, and accessible contro
   assert.match(tokens, /useSyncExternalStore\(/u);
   assert.match(tokens, /page: 260,/u);
   assert.doesNotMatch(background, /useFocusEffect|Animated\.timing/u);
-  assert.match(tabs, /animation: reduceMotion \? "none" : "fade"/u);
+  assert.match(tabs, /animation: "none"/u);
   assert.match(tabs, /tabBarAllowFontScaling: true/u);
   assert.match(tabs, /fontScale >= wrenTextScale\.extraLarge/u);
   assert.match(button, /accessibilityRole="button"/u);

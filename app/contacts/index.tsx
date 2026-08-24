@@ -510,7 +510,7 @@ export default function ContactsScreen() {
 const styles = StyleSheet.create({
   screenContent: { flex: 1, gap: 0, paddingBottom: 0 },
   content: { gap: 0 },
-  search: { gap: wrenSpace[2] },
+  search: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
   contactSeparated: {
     borderTopColor: wrenColors.separator,
     borderTopWidth: 1,

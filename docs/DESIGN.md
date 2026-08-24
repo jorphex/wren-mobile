@@ -89,8 +89,10 @@ are deliberately rectilinear rather than pills.
 
 - Route continuity, sheets, presses, selection, resolution, and success may use
   the shared short motion tokens. Never animate indefinitely or delay an action.
-- Product routes use the native fade transition and freeze while blurred. Do not
-  animate textured screens laterally or keep an offscreen portfolio route active.
+- Bottom-tab changes are immediate. Pushed routes use the platform-native short
+  transition (Android slides; iOS fades) and freeze while blurred. Reduced Motion
+  removes both. The native root, splash, scene, and React canvas use the same dark
+  wallet color so a transition cannot expose a light default surface.
 - Ordinary uncontained navigation and data lists use spacing and grouping, not
   repeated rules. Rows inside one bounded sunken collection may use the shared
   low-alpha hairline to preserve scan rhythm; never add ornamental page-wide
