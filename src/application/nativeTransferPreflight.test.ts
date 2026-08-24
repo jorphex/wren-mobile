@@ -176,7 +176,9 @@ function feeHistory() {
   return {
     oldestBlock: "0xd",
     baseFeePerGas: Array.from({ length: 21 }, () => "0x3b9aca00"),
+    baseFeePerBlobGas: Array.from({ length: 21 }, () => "0x1"),
     gasUsedRatio: Array.from({ length: 20 }, () => 0.5),
+    blobGasUsedRatio: Array.from({ length: 20 }, () => 0.25),
     reward: Array.from({ length: 20 }, () => ["0x3b9aca0", "0x77359400"]),
   };
 }
@@ -295,6 +297,53 @@ describe("native transfer preflight orchestration", () => {
     assert.equal(simulationParams[1], ANCHOR_HASH);
     assert.equal(preflight.evidence.simulation.gasUsed, 21_000n);
     assert.equal(preflight.evidence.evaluatedAtMs, 1_000);
+    sqlite.close();
+  });
+
+  test("accepts current blob-aware fee history for a self-transfer", async () => {
+    const { sqlite, database, signer } = await fixture();
+    const session = new FakeReadSession(successfulReplies());
+    const recipient = resolveSendRecipient(
+      { kind: "address", address: signer.address },
+      [],
+    );
+
+    const preflight = await buildNativeTransferPreflight(
+      database as never,
+      new FakeRpc(session),
+      { signerId: signer.id, recipient, amountDecimal: "1" },
+      () => 1_000,
+    );
+
+    assert.deepEqual(preflight.risks, ["self-transfer"]);
+    assert.equal(preflight.evidence.simulation.succeeded, true);
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("builds fee-only evidence for an explicit zero-value transfer", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const session = new FakeReadSession(successfulReplies());
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    const preflight = await buildNativeTransferPreflight(
+      database as never,
+      new FakeRpc(session),
+      { signerId: signer.id, recipient, amountDecimal: "0" },
+      () => 1_000,
+    );
+
+    assert.equal(preflight.amount.baseUnits, 0n);
+    assert.equal(preflight.maximumCost, preflight.maximumFee);
+    assert.deepEqual(preflight.risks, [
+      "zero-value",
+      "local-contact-unverified",
+    ]);
+    assert.equal(preflight.evidence.simulation.succeeded, true);
+    assert.equal(session.closed, true);
     sqlite.close();
   });
 

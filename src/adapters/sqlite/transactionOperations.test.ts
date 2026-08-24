@@ -429,6 +429,18 @@ describe("SQLite transaction operation outbox", () => {
     database.close();
   });
 
+  test("persists a profile-discriminated zero-value native transfer", async () => {
+    const { database, adapter } = await setup();
+    const zeroValue = unsignedWith({ value: 0n });
+    const operation = await beginTransactionReview(adapter, {
+      ...reviewInput(2, 10),
+      unsignedTransaction: zeroValue,
+    });
+
+    assert.equal(Transaction.from(operation.unsignedTransaction).value, 0n);
+    database.close();
+  });
+
   test("persists a profile-discriminated contract call with zero value and calldata", async () => {
     const { database, adapter } = await setup();
     const contractUnsigned = unsignedWith({ value: 0n, data: "0x1234" });
@@ -1049,7 +1061,6 @@ describe("SQLite transaction operation outbox", () => {
         { accessList: [{ address: recipient, storageKeys: [] }] },
       ],
       ["zero recipient", { to: "0x0000000000000000000000000000000000000000" }],
-      ["zero value", { value: 0n }],
       ["zero gas", { gasLimit: 0n }],
       ["gas limit cap", { gasLimit: 12_500_001n }],
       ["max fee cap", { maxFeePerGas: 9_999_000_000_001n }],

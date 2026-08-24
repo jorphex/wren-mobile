@@ -427,7 +427,7 @@ internal object AndroidNativeTransferAnalyzer {
     )
     if (chainId == BigInteger.ZERO || chainId > MAX_UINT256 || nonce > MAX_UINT64 ||
       gas == BigInteger.ZERO || gas > MAX_GAS_LIMIT || priority > maximum ||
-      maximum > MAX_FEE_PER_GAS || value == BigInteger.ZERO ||
+      maximum > MAX_FEE_PER_GAS ||
       chainId != transaction[0] || nonce != transaction[1] || value != transaction[2] ||
       gas != transaction[3] || maximum != transaction[4] || priority != transaction[5] ||
       chainId.toString() != request.chain.id.substringAfter(':') ||
@@ -539,6 +539,7 @@ internal object AndroidNativeTransferReviewPolicy {
       if (request.feeEdit != null) {
         add("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
       }
+      if (analysis.value == BigInteger.ZERO) add("This transaction sends no native currency, but it can still spend a network fee.")
       if (request.signer.addressBytes.contentEquals(request.recipientBytes)) add("You are sending to this same account.")
       if (request.chain.testnet) add("This transfer is on a test network.")
       if (request.contact != null) add("The saved recipient label is local and not verified.")

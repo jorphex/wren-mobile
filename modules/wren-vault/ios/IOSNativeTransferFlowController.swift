@@ -325,7 +325,7 @@ enum IOSNativeTransferRequestParser {
       let accessList = value["accessList"] as? [Any], accessList.isEmpty,
       let chainId = decimal(value["chainId"], digits: 78), chainId > .zero,
       let nonce = decimal(value["nonce"], digits: 16), nonce <= maximumSafeNonce,
-      let amount = decimal(value["value"], digits: 78), amount > .zero,
+      let amount = decimal(value["value"], digits: 78),
       let gas = decimal(value["gasLimit"], digits: 8), gas > .zero, gas <= maximumGas,
       let maximum = decimal(value["maxFeePerGas"], digits: 78), maximum <= maximumFee,
       let priority = decimal(value["maxPriorityFeePerGas"], digits: 78), priority <= maximum,
@@ -692,6 +692,7 @@ enum IOSNativeTransferReviewPolicy {
       )
     } else { feeEditReview = nil }
     var warnings = [String]()
+    if analysis.value == .zero { warnings.append("This transaction sends no native currency, but it can still spend a network fee.") }
     if request.signer.addressBytes == request.recipientBytes { warnings.append("You are sending to this same account.") }
     if request.chain.testnet { warnings.append("This transfer is on a test network.") }
     if request.contact != nil { warnings.append("The saved recipient label is local and not verified.") }

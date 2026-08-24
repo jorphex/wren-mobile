@@ -22,6 +22,8 @@ function dateText(value: number): string {
 
 function riskText(risk: NativeTransferPreflight["risks"][number]): string {
   switch (risk) {
+    case "zero-value":
+      return "This transaction sends no native currency, but it can still spend a network fee.";
     case "testnet":
       return "Test network — these funds may not have real-world value.";
     case "self-transfer":
@@ -55,6 +57,13 @@ export const SendDraftReview = forwardRef<
         message="Fees and live checks come next. Nothing is signed or sent here."
         title="Draft only"
       />
+      {review.risks.includes("zero-value") ? (
+        <WrenNotice
+          message="This sends no native currency, but it can still spend a network fee."
+          title="Network fee still applies"
+          tone="warning"
+        />
+      ) : null}
       <WrenLedgerSection title="Transfer">
         <WrenFactRow
           detail={`${review.chain.currency.symbol} · ${review.chain.id}${review.chain.testnet ? " · Test network" : ""}`}

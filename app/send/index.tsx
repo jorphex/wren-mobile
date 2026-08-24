@@ -67,7 +67,11 @@ import type { SecretAccount } from "../../src/domain/account";
 import { formatBaseUnits } from "../../src/domain/balance";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import type { Contact } from "../../src/domain/contact";
-import type { NativeTransferPreflight } from "../../src/domain/nativeTransferPreflight";
+import {
+  NATIVE_TRANSFER_PREFLIGHT_VALIDATION,
+  NativeTransferPreflightError,
+  type NativeTransferPreflight,
+} from "../../src/domain/nativeTransferPreflight";
 import type { Erc20TransferPreflight } from "../../src/domain/erc20TransferPreflight";
 import type { NativeMaxQuote } from "../../src/domain/nativeMaxQuote";
 import {
@@ -126,6 +130,7 @@ const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 interface SendMessage {
   readonly text: string;
   readonly tone: "error" | "notice";
+  readonly title?: string;
 }
 
 interface PublicState {
@@ -163,21 +168,47 @@ function ensFailureKind(error: unknown): RecipientError {
     : "ens-unavailable";
 }
 
-function safeFailure(error: unknown, preflight = false): string {
+function safeFailure(error: unknown, preflight = false): SendMessage {
   if (error instanceof NativeTransferPreflightAuthorityError) {
     if (error.code === "unsupported-fee-semantics") {
-      return "This network is not yet available for final checks.";
+      return {
+        text: "This network is not yet available for final checks.",
+        title: "Network unsupported",
+        tone: "error",
+      };
     }
     if (error.code === "signer-unavailable") {
-      return "This wallet is no longer available. Choose it again.";
+      return {
+        text: "This wallet is no longer available. Choose it again.",
+        title: "Wallet changed",
+        tone: "error",
+      };
     }
     if (error.code === "network-changed") {
-      return "The network changed while checking. Review current network data again.";
+      return {
+        text: "The network changed while checking. Review current network data again.",
+        title: "Network changed",
+        tone: "error",
+      };
     }
   }
-  return preflight
-    ? "Final checks failed. Nothing was signed or sent. Try again."
-    : "Transfer review could not be prepared. Nothing was signed or sent. Try again.";
+  if (
+    error instanceof NativeTransferPreflightError &&
+    error.code === NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance
+  ) {
+    return {
+      text: "This account needs enough native currency to pay the network fee.",
+      title: "Network fee required",
+      tone: "error",
+    };
+  }
+  return {
+    text: preflight
+      ? "Final checks failed. Nothing was signed or sent. Try again."
+      : "Transfer review could not be prepared. Nothing was signed or sent. Try again.",
+    title: preflight ? "Final check failed" : "Review unavailable",
+    tone: "error",
+  };
 }
 
 export default function SendScreen() {
@@ -596,7 +627,6 @@ export default function SendScreen() {
     Boolean(resolvedRecipient) &&
     recipientStatus === "resolved" &&
     amountBaseUnits !== undefined &&
-    amountBaseUnits > 0n &&
     balanceKnown &&
     amountBaseUnits <= nativeBalance.balance.baseUnits;
   const renderedScanGeneration = scanGeneration.current;
@@ -749,7 +779,7 @@ export default function SendScreen() {
       setStage("review");
     } catch (error) {
       if (generation === requestGeneration.current && focused.current) {
-        setMessage({ text: safeFailure(error), tone: "error" });
+        setMessage(safeFailure(error));
       }
     } finally {
       if (generation === requestGeneration.current) {
@@ -827,7 +857,7 @@ export default function SendScreen() {
             tone: "error",
           });
         } else {
-          setMessage({ text: safeFailure(error, true), tone: "error" });
+          setMessage(safeFailure(error, true));
         }
       }
     } finally {
@@ -1414,7 +1444,10 @@ export default function SendScreen() {
           {message ? (
             <WrenNotice
               message={message.text}
-              title={message.tone === "error" ? "Transfer changed" : "Note"}
+              title={
+                message.title ??
+                (message.tone === "error" ? "Transfer changed" : "Note")
+              }
               tone={message.tone === "error" ? "danger" : "info"}
             />
           ) : null}
@@ -2013,7 +2046,10 @@ function Erc20SendScreen({
           {message ? (
             <WrenNotice
               message={message.text}
-              title={message.tone === "error" ? "Transfer changed" : "Note"}
+              title={
+                message.title ??
+                (message.tone === "error" ? "Transfer changed" : "Note")
+              }
               tone={message.tone === "error" ? "danger" : "info"}
             />
           ) : null}

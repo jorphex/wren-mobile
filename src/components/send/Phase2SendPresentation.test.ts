@@ -15,6 +15,12 @@ test("Send uses one shared route scroll owner and fixed stage actions", async ()
     /<ScrollView|function SendCanvas|function Header/u,
   );
   assert.match(route, /label="Review transfer"/u);
+  assert.doesNotMatch(route, /amountBaseUnits\s*>\s*0n/u);
+  assert.match(
+    route,
+    /NATIVE_TRANSFER_PREFLIGHT_VALIDATION\.InsufficientBalance/u,
+  );
+  assert.match(route, /title: "Network fee required"/u);
   assert.match(route, /label="Check fee"/u);
   assert.match(route, /label="Open native review"/u);
   assert.match(route, /label="View Activity"/u);
@@ -37,6 +43,8 @@ test("native and token final checks share ledger and notice language", async () 
   assert.match(review, /WrenLedgerSection title="Authority"/u);
   assert.match(review, /WrenLedgerSection title="Cost"/u);
   assert.match(review, /title="Final check expired"/u);
+  assert.match(review, /review\.risks\.includes\("zero-value"\)/u);
+  assert.match(review, /title="Network fee still applies"/u);
   assert.match(token, /Token fee and final check/u);
   assert.match(token, /<WrenLedgerSection title="Authority">/u);
   assert.match(token, /<WrenLedgerSection title="Cost">/u);

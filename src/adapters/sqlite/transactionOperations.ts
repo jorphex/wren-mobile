@@ -294,7 +294,7 @@ function canonicalizeUnsignedTransaction(
   }
   if (
     (profile === NATIVE_TRANSFER_TRANSACTION_PROFILE &&
-      (transaction.value <= 0n || transaction.data !== "0x")) ||
+      transaction.data !== "0x") ||
     ((profile === CONTRACT_CALL_TRANSACTION_PROFILE ||
       profile === EARN_WORKFLOW_TRANSACTION_PROFILE) &&
       (transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2 ||

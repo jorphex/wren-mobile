@@ -35,7 +35,6 @@ export const NATIVE_TRANSFER_PREFLIGHT_VALIDATION = Object.freeze({
   SenderCodePresent: "sender-code-present",
   GasInvalid: "gas-invalid",
   FeeInvalid: "fee-invalid",
-  ZeroValue: "zero-value",
   InsufficientBalance: "insufficient-balance",
   ExpiryInvalid: "expiry-invalid",
   PreparedInvalid: "prepared-invalid",
@@ -257,6 +256,7 @@ export interface NativeTransferPreflight {
 }
 
 export type NativeTransferPreflightRisk =
+  | "zero-value"
   | "self-transfer"
   | "local-contact-unverified"
   | "testnet"
@@ -736,9 +736,37 @@ export function deriveEip1559FeeInput(
   maxPriorityFeePerGas: string;
   maxFeePerGas: string;
 }> {
+  const requiredKeys = [
+    "oldestBlock",
+    "baseFeePerGas",
+    "gasUsedRatio",
+    "reward",
+  ] as const;
+  // The execution API adds these optional EIP-4844 histories to the same
+  // response. They do not price a type-2 transfer, but remain part of the
+  // strict RPC boundary and must be canonical when a client returns them.
+  const optionalKeys = ["baseFeePerBlobGas", "blobGasUsedRatio"] as const;
+  let receivedKeys: readonly PropertyKey[];
+  try {
+    receivedKeys = Reflect.ownKeys(value as object);
+  } catch {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
+  const allowedKeys: readonly string[] = [...requiredKeys, ...optionalKeys];
+  if (
+    requiredKeys.some((key) => !receivedKeys.includes(key)) ||
+    receivedKeys.some(
+      (key) => typeof key !== "string" || !allowedKeys.includes(key),
+    )
+  ) {
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+  }
   const record = exactRecord(
     value,
-    ["oldestBlock", "baseFeePerGas", "gasUsedRatio", "reward"],
+    [
+      ...requiredKeys,
+      ...optionalKeys.filter((key) => receivedKeys.includes(key)),
+    ],
     NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid,
   );
   const oldestBlock = uint64(
@@ -783,6 +811,35 @@ export function deriveEip1559FeeInput(
       fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
     return entry;
   });
+  if (record.baseFeePerBlobGas !== undefined) {
+    if (
+      !Array.isArray(record.baseFeePerBlobGas) ||
+      record.baseFeePerBlobGas.length !== 21
+    ) {
+      fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+    }
+    record.baseFeePerBlobGas.forEach((entry) => {
+      quantity(entry, NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+    });
+  }
+  if (record.blobGasUsedRatio !== undefined) {
+    if (
+      !Array.isArray(record.blobGasUsedRatio) ||
+      record.blobGasUsedRatio.length !== 20
+    ) {
+      fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+    }
+    record.blobGasUsedRatio.forEach((entry) => {
+      if (
+        typeof entry !== "number" ||
+        !Number.isFinite(entry) ||
+        entry < 0 ||
+        entry > 1
+      ) {
+        fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
+      }
+    });
+  }
   const rewards = record.reward.map((row) => {
     if (!Array.isArray(row) || row.length !== 2)
       fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
@@ -1021,8 +1078,6 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
   if (limit === 0n) fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.GasInvalid);
   const gas = Object.freeze({ estimated, limit });
   const fee = canonicalFee(record.fee, feeEdit);
-  if (draft.amount.baseUnits === 0n)
-    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.ZeroValue);
   const maximumFee = multiply(
     gas.limit,
     fee.kind === "eip1559" ? fee.maxFeePerGas : fee.gasPrice,
@@ -1375,6 +1430,7 @@ export function createNativeTransferPreflight(
   }
   const evaluatedAtMs = record.evaluatedAtMs as number;
   const risks: NativeTransferPreflightRisk[] = [];
+  if (prepared.draft.amount.baseUnits === 0n) risks.push("zero-value");
   if (prepared.draft.signer.address === prepared.draft.recipient.address)
     risks.push("self-transfer");
   if (prepared.draft.recipient.contact) risks.push("local-contact-unverified");
@@ -1461,6 +1517,7 @@ function finalRisks(value: unknown): readonly NativeTransferPreflightRisk[] {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape);
   }
   const allowed: readonly NativeTransferPreflightRisk[] = [
+    "zero-value",
     "self-transfer",
     "local-contact-unverified",
     "testnet",
@@ -1864,9 +1921,6 @@ export function revalidateNativeTransferPreflight(
   } else {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
   }
-  if (draft.amount.baseUnits === 0n) {
-    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.ZeroValue);
-  }
   const maximumFee = multiply(
     gas.limit,
     fee.kind === "eip1559" ? fee.maxFeePerGas : fee.gasPrice,
@@ -2028,6 +2082,7 @@ export function revalidateNativeTransferPreflight(
   }>;
 
   const expectedRisks: NativeTransferPreflightRisk[] = [];
+  if (draft.amount.baseUnits === 0n) expectedRisks.push("zero-value");
   if (draft.signer.address === draft.recipient.address)
     expectedRisks.push("self-transfer");
   if (draft.recipient.contact) expectedRisks.push("local-contact-unverified");

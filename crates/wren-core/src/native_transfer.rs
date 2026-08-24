@@ -232,9 +232,6 @@ pub fn analyze_native_transfer(
     }
 
     let value = uint256(value, NativeTransferError::InvalidValue)?;
-    if is_zero(&value) {
-        return Err(NativeTransferError::InvalidValue);
-    }
     if !data.is_empty() {
         return Err(NativeTransferError::NonEmptyData);
     }
@@ -494,6 +491,17 @@ mod tests {
     }
 
     #[test]
+    fn admits_a_canonical_zero_value_native_transfer() {
+        let unsigned = hex(
+            "02e801078459682f008506fc23ac008252089411111111111111111111111111111111111111118080c0",
+        );
+        let analysis = analyze_native_transfer(&unsigned).unwrap();
+
+        assert_eq!(analysis.value(), &[0_u8; 32]);
+        assert_eq!(analysis.destination().as_bytes(), &[0x11; 20]);
+    }
+
+    #[test]
     fn rejects_noncanonical_rlp_trailing_bytes_and_wrong_field_counts() {
         let valid = unsigned_from_encoded_fields(&base_fields());
 
@@ -571,7 +579,6 @@ mod tests {
                 encoded_string(&[0; 20]),
                 NativeTransferError::InvalidDestination,
             ),
-            (6, encoded_string(&[]), NativeTransferError::InvalidValue),
             (7, encoded_string(&[1]), NativeTransferError::NonEmptyData),
             (8, vec![0xc1, 0x80], NativeTransferError::NonEmptyAccessList),
         ];

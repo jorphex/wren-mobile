@@ -119,6 +119,18 @@ class AndroidNativeTransferPolicyTest {
   }
 
   @Test
+  fun `zero value remains reviewable and requires a fee warning acknowledgement`() {
+    val candidate = request("transaction" to transaction(value = "0"))
+    val parsed = requireNotNull(AndroidNativeTransferRequestParser.parse(candidate, NOW))
+    val decoded = requireNotNull(AndroidNativeTransferAnalyzer.decode(analysis(parsed), parsed))
+    val review = requireNotNull(AndroidNativeTransferReviewPolicy.review(parsed, decoded, false))
+
+    assertEquals("0 ETH", review.amount)
+    assertEquals("0.00063 ETH", review.maximumTotal)
+    assertTrue(review.warnings.first().contains("no native currency"))
+  }
+
+  @Test
   fun `self transfer testnet and recipient code warnings cannot be caller supplied`() {
     val recipient = ADDRESS
     val self = request(
@@ -203,12 +215,13 @@ class AndroidNativeTransferPolicyTest {
   private fun transaction(
     to: String = RECIPIENT,
     chainId: String = "1",
+    value: String = "1000000000000000000",
   ): Map<String, Any?> = mapOf(
     "type" to "eip1559",
     "chainId" to chainId,
     "nonce" to "0",
     "to" to to,
-    "value" to "1000000000000000000",
+    "value" to value,
     "gasLimit" to "21000",
     "maxFeePerGas" to "30000000000",
     "maxPriorityFeePerGas" to "1000000000",

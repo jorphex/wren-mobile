@@ -89,6 +89,23 @@ final class IOSNativeTransferFlowTests: XCTestCase {
     ))
   }
 
+  func testZeroValueRemainsReviewableAndRequiresAFeeWarningAcknowledgement() throws {
+    var candidate = request(availableBalance: "630000000000000")
+    var transaction = candidate["transaction"] as! [String: Any]
+    transaction["value"] = "0"
+    transaction["unsignedSerialized"] = "0x02e801078459682f008506fc23ac008252089411111111111111111111111111111111111111118080c0"
+    candidate["transaction"] = transaction
+    let parsed = try XCTUnwrap(IOSNativeTransferRequestParser.parse(candidate, nowMs: 1_010))
+    let analysis = try XCTUnwrap(IOSNativeTransferAnalyzer.analyze(parsed))
+    let review = try XCTUnwrap(IOSNativeTransferReviewPolicy.review(
+      request: parsed, analysis: analysis, pendingBackup: false
+    ))
+
+    XCTAssertEqual(review.amount, "0 ETH")
+    XCTAssertEqual(review.maximumTotal, "0.00063 ETH")
+    XCTAssertTrue(review.warnings.first?.contains("no native currency") == true)
+  }
+
   func testRejectsExtraFieldsAndTransactionTextThatDisagreesWithRustBytes() throws {
     var extra = request(); extra["digest"] = String(repeating: "0", count: 64)
     XCTAssertNil(IOSNativeTransferRequestParser.parse(extra, nowMs: 1_010))

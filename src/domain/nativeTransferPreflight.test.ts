@@ -405,7 +405,22 @@ describe("native transfer preflight", () => {
     );
   });
 
-  test("fails closed for balance, zero value, sender code, unsupported fee semantics, and expiry", () => {
+  test("admits a zero-value transfer with explicit risk and exact fee-only cost", () => {
+    const input = {
+      ...validInput(),
+      amount: { decimal: "0", baseUnits: 0n },
+    };
+    const prepared = prepareNativeTransferPreflight(input);
+    const review = finalReview(input);
+
+    assert.equal(prepared.simulationCall.value, "0x0");
+    assert.equal(review.amount.baseUnits, 0n);
+    assert.equal(review.maximumCost, review.maximumFee);
+    assert.deepEqual(review.risks, ["zero-value"]);
+    assert.deepEqual(revalidateNativeTransferPreflight(review), review);
+  });
+
+  test("fails closed for balance, sender code, unsupported fee semantics, and expiry", () => {
     const input = validInput();
     expectCode(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance, () =>
       prepareNativeTransferPreflight({
@@ -414,12 +429,6 @@ describe("native transfer preflight", () => {
           anchored: "0xde0b6b3a7640000",
           pending: "0xde0b6b3a7640000",
         },
-      }),
-    );
-    expectCode(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.ZeroValue, () =>
-      prepareNativeTransferPreflight({
-        ...input,
-        amount: { decimal: "0", baseUnits: 0n },
       }),
     );
     expectCode(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.SenderCodePresent, () =>
@@ -479,24 +488,23 @@ describe("native transfer preflight", () => {
   });
 
   test("derives the mainnet/Sepolia fee-history policy without app-side selection", () => {
-    const output = deriveEip1559FeeInput(
-      {
-        oldestBlock: "0x1",
-        baseFeePerGas: Array.from(
-          { length: 21 },
-          (_, index) => `0x${(index + 1).toString(16)}`,
-        ),
-        gasUsedRatio: Array.from({ length: 20 }, (_, index) =>
-          index === 0 ? 0.01 : index === 1 ? 0.95 : 0.5,
-        ),
-        reward: Array.from({ length: 20 }, (_, index) => [
-          `0x${(index + 1).toString(16)}`,
-          "0x0",
-        ]),
-      },
-      "0x14",
-      "0x14",
-    );
+    const feeHistory = {
+      oldestBlock: "0x1",
+      baseFeePerGas: Array.from(
+        { length: 21 },
+        (_, index) => `0x${(index + 1).toString(16)}`,
+      ),
+      baseFeePerBlobGas: Array.from({ length: 21 }, () => "0x1"),
+      gasUsedRatio: Array.from({ length: 20 }, (_, index) =>
+        index === 0 ? 0.01 : index === 1 ? 0.95 : 0.5,
+      ),
+      blobGasUsedRatio: Array.from({ length: 20 }, () => 0.25),
+      reward: Array.from({ length: 20 }, (_, index) => [
+        `0x${(index + 1).toString(16)}`,
+        "0x0",
+      ]),
+    };
+    const output = deriveEip1559FeeInput(feeHistory, "0x14", "0x14");
     assert.deepEqual(output, {
       kind: "eip1559",
       nextBaseFeePerGas: "0x15",
@@ -511,6 +519,20 @@ describe("native transfer preflight", () => {
           gasUsedRatio: [],
           reward: [],
         },
+        "0x14",
+        "0x14",
+      ),
+    );
+    assert.throws(() =>
+      deriveEip1559FeeInput(
+        { ...feeHistory, blobGasUsedRatio: [1.1] },
+        "0x14",
+        "0x14",
+      ),
+    );
+    assert.throws(() =>
+      deriveEip1559FeeInput(
+        { ...feeHistory, futureFeeField: [] },
         "0x14",
         "0x14",
       ),
