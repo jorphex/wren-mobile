@@ -13,12 +13,15 @@ and selected education. Keep signing, recovery material, deletion, and other
 high-risk decisions opaque, compact, factual, and art-free.
 
 The approved confluence study in
-`docs/design-mocks/wren-confluence-2026-08-23/` is the production composition
-authority. Its material hierarchy is deliberate: flat page structure, one
+`docs/design-mocks/wren-confluence-2026-08-23/` is the production material and
+composition reference. Its material hierarchy is deliberate: flat page structure, one
 lightly sunken frame around a bounded collection or field, small contrast wells
 for marks, and raised geometry only for direct actions. The Wren film texture
 belongs on bounded collection frames as varied crops of one material; it is not
 a page wash or a different color treatment for every card.
+Study balances, daily changes, counts, and activity rows are illustrative, not
+product data authority. Production shows them only when Wren owns truthful,
+bounded evidence without adding a duplicate polling or persistence owner.
 
 Use familiar wallet language: Wallet, Accounts, Assets, Activity, Contacts,
 Networks, Vaults, Send, Receive, and Review. Character belongs in atmosphere
@@ -52,15 +55,20 @@ and tactile details, never in euphemisms for risk or authority.
 The canonical roles live in `src/design/wren.ts`. Use Recursive for human UI
 text and Fira Code only for addresses, hashes, paths, URLs, exact quantities,
 and bounded technical data. Functional text stays at or above 12 px.
-Controls use the compact 5 dp radius; emphasized cards and sheets use the
-desktop-aligned 8 dp radius.
+Generated identity glyphs inside asset marks may use 10 px as artwork geometry;
+they are never the row's readable label and retain an accessible asset name.
+Controls use the compact 4 dp radius; emphasized frames and sheets use 5 dp.
+The privacy-sensitive Wallet balance deliberately uses the quieter 29 px
+`balance` role instead of the 32 px display role.
 
-The canvas is near-black charcoal-green, never absolute black. Direct actions
-use the shared square-edged two-pixel tactile bevel and invert that bevel while
-pressed. Page heroes, summaries, notices, account identity, and ordinary row
-navigation remain flat. Decorative inventory counts such as “3 assets,” “2
-vaults,” or “4 available” are omitted; numbers remain when they are balances,
-limits, transaction evidence, or actionable live state.
+Mobile deliberately consolidates Desktop's shell and wallet canvases into one
+near-black charcoal-green `#080B09` canvas, never absolute black. Its
+mobile-adjusted `#99A49A` muted text role preserves small-copy readability on
+that canvas. Direct actions use the shared square-edged two-pixel tactile bevel
+and invert that bevel while pressed. Page heroes, summaries, notices, account
+identity, and ordinary row navigation remain flat. Decorative inventory counts
+such as “3 assets,” “2 vaults,” or “4 available” are omitted; numbers remain
+when they are balances, limits, transaction evidence, or actionable live state.
 
 Gold means action/focus; moss and mist are supporting information; straw is a
 warning; clay is failure or danger. Color never carries state alone. Token and
@@ -81,8 +89,12 @@ are deliberately rectilinear rather than pills.
 
 - Route continuity, sheets, presses, selection, resolution, and success may use
   the shared short motion tokens. Never animate indefinitely or delay an action.
-- Ordinary navigation and data lists use spacing and grouping, not repeated
-  horizontal separator lines. Evidence facts may share one quiet grouped inset.
+- Product routes use the native fade transition and freeze while blurred. Do not
+  animate textured screens laterally or keep an offscreen portfolio route active.
+- Ordinary uncontained navigation and data lists use spacing and grouping, not
+  repeated rules. Rows inside one bounded sunken collection may use the shared
+  low-alpha hairline to preserve scan rhythm; never add ornamental page-wide
+  separators or a rule after the final row.
 - The system Reduce Motion setting disables nonessential movement. Loading
   keeps a static accessible label even when its spinner is suppressed.
 - Haptics are semantic and sparse: a light response for deliberate tactile
@@ -97,15 +109,30 @@ are deliberately rectilinear rather than pills.
 
 ## Onboarding and accounts
 
-First run leads with visible Create new, Import existing, Watch-only, and
-account-free choices. Recovery education belongs inside secret branches. Create
-recovery phrase and Create private key are distinct from their import flows.
+First run uses a two-stage funnel. Welcome leads with **Set up Wren** and
+**Watch an address**; the next setup screen exposes Create new, Import existing,
+and account-free choices. Recovery education belongs inside secret branches.
+Create recovery phrase and Create private key are distinct from their import flows.
 Watch ENS names resolve while typing after a complete `.eth` suffix, show the
 full resolved address plus configured-Mainnet provenance, and re-resolve before
 one-tap admission.
 
 Account detail leads with identity, full address, and Copy. Rename is secondary;
 capabilities and vault management follow; irreversible removal stays last.
+
+## Wallet and Receive
+
+Wallet opens on **All networks** for a new installation, then restores the last
+All/Home scope as a public presentation preference. The selected Home chain is
+still owned separately by the durable chain registry. The inline asset preview
+shows at most six complete rows; when more exist, one final **More assets / View
+all** row closes the frame and opens the complete Assets route.
+
+Receive inherits Wallet's scope. **All networks** presents the shared EVM
+address as a chain-neutral address QR and does not offer an amount. Choosing one
+enabled network produces an exact chain-bound EIP-681 request and exposes the
+optional native amount. Explicit invalid or disabled network routes fail closed;
+Receive never silently substitutes Ethereum or another network.
 
 ## Native secure screens
 

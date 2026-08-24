@@ -11,6 +11,10 @@ One non-production Wallet, Earn, and Control study combining:
 The artwork is richest in Earn, quieter in Wallet, and deliberately secondary in Control. Product
 behavior and production routes are unchanged.
 
+Balances, daily changes, counts, and activity rows in these static screens are demo content. The
+production app may use their composition only when it has truthful bounded evidence; it must not
+fabricate a performance delta or create another polling/data owner merely to populate the mock.
+
 The refinement pass keeps only three material levels: flat editorial canvas, sunken collections, and
 raised actions. Wallet uses a shallow grounded horizon, Earn separates selection from execution and
 keeps its position summary flat, and Control presents capability state inline instead of duplicating it
