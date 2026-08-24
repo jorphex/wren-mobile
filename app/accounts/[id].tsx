@@ -629,9 +629,7 @@ export default function AccountDetailScreen() {
               />
             ) : (
               <Text style={styles.note}>
-                This account cannot be removed on its own. Its secret belongs to
-                the vault. Open Vault settings above to delete the vault and
-                this account together.
+                This is the vault’s only account. Delete it from Vault settings.
               </Text>
             )}
           </WrenFormSection>

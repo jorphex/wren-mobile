@@ -215,7 +215,7 @@ const styles = StyleSheet.create({
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },
   dangerLabel: { color: wrenColors.danger },
-  disabled: { opacity: 0.52 },
+  disabled: { opacity: 0.38 },
   hidden: { opacity: 0 },
   pressedDepth: { elevation: 0, shadowOpacity: 0.12 },
   focusRing: {

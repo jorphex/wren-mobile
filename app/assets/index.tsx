@@ -865,7 +865,7 @@ export default function AssetsScreen() {
                   <Text numberOfLines={1} style={styles.selectorValueMono}>
                     {visibleAccount
                       ? compactAddress(visibleAccount.address)
-                      : "Manage accounts"}
+                      : "Choose account"}
                   </Text>
                 </View>
               </Pressable>
@@ -936,7 +936,7 @@ export default function AssetsScreen() {
                 <Text style={styles.clearActionText}>Clear</Text>
               </Pressable>
             </View>
-            {inventoryLoaded ? (
+            {inventoryLoaded && query.trim().length > 0 ? (
               <Text accessibilityLiveRegion="polite" style={styles.resultStatus}>
                 {resultStatus}
               </Text>

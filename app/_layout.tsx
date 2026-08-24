@@ -11,7 +11,7 @@ import {
   useEffect,
   useState,
 } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import WrenVaultModule from "../modules/wren-vault";
@@ -259,11 +259,7 @@ function ProductStack({
 }: Readonly<{ qualificationBuild: boolean; returning: boolean }>) {
   const database = useSQLiteContext();
   const reduceMotion = useWrenReducedMotion();
-  const routeAnimation = reduceMotion
-    ? "none"
-    : Platform.OS === "android"
-      ? "slide_from_right"
-      : "fade";
+  const routeAnimation = reduceMotion ? "none" : "fade";
   const productStack = (
     <Stack
       screenOptions={{

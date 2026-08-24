@@ -210,7 +210,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[1],
     justifyContent: "center",
-    maxWidth: 122,
+    maxWidth: 148,
     minHeight: 48,
     paddingHorizontal: wrenSpace[2],
   },

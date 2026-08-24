@@ -285,7 +285,7 @@ test("Receive preserves exact account and requested-network authority", () => {
   assert.match(receive, /<WrenActionShelf/u);
   assert.match(receive, /title="Receive network"/u);
   assert.match(receive, /label="All enabled networks"/u);
-  assert.match(receive, /This request is for \$\{networkName\}/u);
+  assert.match(receive, /\$\{networkName\} request · sender must use/u);
   assert.doesNotMatch(receive, /Only receive assets supported on/u);
   assert.match(
     home,

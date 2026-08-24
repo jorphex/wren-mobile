@@ -187,7 +187,7 @@ test("account removal and pending vault recovery remain distinct", async () => {
   assert.match(account, /Remove this account from Wren\?/u);
   assert.match(account, /does not delete the vault/u);
   assert.match(account, /If the account is still listed, try again/u);
-  assert.match(vault, /Permanently delete vault/u);
+  assert.match(vault, /title="Delete vault"/u);
   assert.match(vault, /this vault and its accounts/u);
   assert.match(vault, /not available right now/u);
   assert.match(vault, /build or device/u);

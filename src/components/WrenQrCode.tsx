@@ -43,7 +43,7 @@ export function WrenQrCode({
       viewBox={`0 0 ${qr.size} ${qr.size}`}
       width={size}
     >
-      <Rect fill="#E8ECE6" height={qr.size} width={qr.size} />
+      <Rect fill="#D3D8D0" height={qr.size} width={qr.size} />
       <Path d={path} fill="#090C0A" />
     </Svg>
   );

@@ -21,4 +21,5 @@ test("Activity visibility stays secondary while 360 dp filters remain two-up", (
   assert.match(source, /useWindowDimensions/u);
   assert.match(source, /const stacked = largeText \|\| width < 360/u);
   assert.match(source, /filterStacked: \{ flexBasis: "100%", minWidth: 0 \}/u);
+  assert.match(source, /snapshot\.entries\.length > 0 \? \(/u);
 });

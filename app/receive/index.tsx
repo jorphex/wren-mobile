@@ -379,8 +379,8 @@ export default function ReceiveScreen() {
 
             <Text style={styles.networkNote}>
               {allNetworks
-                ? "This EVM address is shared across enabled networks. Choose one network to request an amount."
-                : `This request is for ${networkName}. Confirm the sender uses the same network.`}
+                ? "Choose a network to request an amount."
+                : `${networkName} request · sender must use the same network.`}
             </Text>
           </>
         ) : null}
@@ -392,8 +392,8 @@ export default function ReceiveScreen() {
         visible={networkSheetOpen}
       >
         <Text style={styles.networkChoiceCopy}>
-          All networks shares only your address. Choose one network for an exact
-          payment request and optional native amount.
+          All networks shares the address only. Choose one network to add an
+          optional native amount.
         </Text>
         <WrenSunkenWell style={styles.networkWell}>
           <WrenSelectionGroup style={styles.networkOptions}>

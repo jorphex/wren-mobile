@@ -42,6 +42,7 @@ import {
   wrenSpace,
   wrenTextStyles,
 } from "../../src/design/wren";
+import { compactAddress } from "../../src/design/addressPresentation";
 
 const VAULT_ID = /^[0-9a-f]{32}$/;
 const PROTECTED_ACTION_SETTLEMENT_MILLIS = wrenMotion.page + wrenMotion.fast;
@@ -268,16 +269,23 @@ export default function VaultSettingsScreen() {
                   : "Private key"
               }
             />
-            <WrenFactRow
-              label="Accounts on this device"
-              value={snapshot.accounts.length}
-            />
             {snapshot.accounts.map((account, index) => (
               <WrenFactRow
                 key={account.id}
-                label={`Account ${index + 1}`}
-                value={account.address}
-                valueRole="technical"
+                label={
+                  snapshot.accounts.length === 1
+                    ? "Account"
+                    : `Account ${index + 1}`
+                }
+                value={
+                  <Text
+                    accessibilityLabel={`Account address ${account.address}`}
+                    numberOfLines={1}
+                    style={styles.addressValue}
+                  >
+                    {compactAddress(account.address)}
+                  </Text>
+                }
               />
             ))}
           </WrenLedgerSection>
@@ -288,7 +296,7 @@ export default function VaultSettingsScreen() {
                   accessibilityHint="Opens a protected, timed secret view after device authentication"
                   disabled={!nativeAvailable}
                   onPress={() => void reveal()}
-                  subtitle="Uses device authentication. The protected native view closes when Wren leaves the foreground."
+                  subtitle="Authenticate to open a protected secret view."
                   title={
                     snapshot.vault.type === "seed"
                       ? "View recovery phrase"
@@ -325,12 +333,11 @@ export default function VaultSettingsScreen() {
               />
             </WrenListSection>
           ) : null}
-          <WrenFormSection title="Permanently delete vault">
+          <WrenFormSection title="Delete vault">
             {!pending ? (
               <Text style={styles.body}>
-                Permanently deletes this vault and its accounts from this
-                device. Blockchain funds remain on-chain. Wren cannot recover
-                the deleted secret.
+                Deletes this vault and its accounts from this device. Funds stay
+                on-chain. This cannot be undone.
               </Text>
             ) : null}
             {vaultLifecycle.phase === "starting" ? (
@@ -366,7 +373,7 @@ export default function VaultSettingsScreen() {
                   : "Opens a protected irreversible deletion review"
               }
               disabled={!nativeAvailable}
-              label={pending ? "Retry deletion" : "Review vault deletion"}
+              label={pending ? "Retry deletion" : "Review deletion"}
               onPress={() => void runDeletion()}
               variant="danger"
             />
@@ -379,6 +386,10 @@ export default function VaultSettingsScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
+  addressValue: {
+    ...wrenTextStyles.mono,
+    color: wrenColors.textPrimary,
+  },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   retry: { gap: wrenSpace[2] },
 });

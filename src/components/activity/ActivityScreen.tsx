@@ -215,30 +215,32 @@ export function ActivityScreen({
           </View>
         }
         ListFooterComponent={
-          <>
-            <Text style={styles.evidenceNote}>
-              Shows local records and recent token transfers.
-              {hasNetworkEvidence
-                ? " Network data may be incomplete; this is not a full history."
-                : " This is not a full history."}
-            </Text>
-            {onClear && snapshot.entries.some(canClearActivityEntry) ? (
-              <WrenButton
-                accessibilityHint="Removes eligible recent records, all settled connected-app and incoming-token presentation records, and saved recent recipients. Older transaction records not shown stay on this device."
-                accessibilityLabel="Clear recent Activity records"
-                label="Clear recent records"
-                onPress={() =>
-                  onClear(
-                    snapshot.entries.filter(canClearActivityEntry),
-                    clearLauncherRef.current,
-                  )
-                }
-                ref={clearLauncherRef}
-                style={styles.clear}
-                variant="danger"
-              />
-            ) : null}
-          </>
+          snapshot.entries.length > 0 ? (
+            <>
+              <Text style={styles.evidenceNote}>
+                Shows local records and recent token transfers.
+                {hasNetworkEvidence
+                  ? " Network data may be incomplete; this is not a full history."
+                  : " This is not a full history."}
+              </Text>
+              {onClear && snapshot.entries.some(canClearActivityEntry) ? (
+                <WrenButton
+                  accessibilityHint="Removes eligible recent records, all settled connected-app and incoming-token presentation records, and saved recent recipients. Older transaction records not shown stay on this device."
+                  accessibilityLabel="Clear recent Activity records"
+                  label="Clear recent records"
+                  onPress={() =>
+                    onClear(
+                      snapshot.entries.filter(canClearActivityEntry),
+                      clearLauncherRef.current,
+                    )
+                  }
+                  ref={clearLauncherRef}
+                  style={styles.clear}
+                  variant="danger"
+                />
+              ) : null}
+            </>
+          ) : null
         }
         ListEmptyComponent={
           <EmptyState

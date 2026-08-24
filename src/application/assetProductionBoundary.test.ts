@@ -339,6 +339,7 @@ describe("Assets production boundary", () => {
     assert.match(index, /placeholder="Name or symbol"/u);
     assert.match(index, /assetInventoryResultStatus/u);
     assert.match(index, /\{resultStatus\}/u);
+    assert.match(index, /inventoryLoaded && query\.trim\(\)\.length > 0/u);
     assert.match(manage, /placeholder="Name, symbol, network, or contract"/u);
     assert.match(manage, /query,[\s\S]*"token"/u);
     assert.match(manage, /withExclusiveTransactionAsync/u);
