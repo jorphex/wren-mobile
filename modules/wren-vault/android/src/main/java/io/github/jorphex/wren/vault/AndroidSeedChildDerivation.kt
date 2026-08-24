@@ -286,6 +286,6 @@ internal class AndroidSeedChildDerivationController(
   }
 
   private fun wipePublicBuffer(buffer: ByteBuffer) {
-    if (!buffer.isReadOnly) for (index in 0 until buffer.capacity()) buffer.put(index, 0)
+    AndroidByteBufferWiper.wipe(buffer)
   }
 }

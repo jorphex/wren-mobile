@@ -45,7 +45,8 @@ internal class AndroidEarnWorkflowSigningFlowFragment : DialogFragment() {
     if (parentFragmentManager.isStateSaved) {
       dismissAllowingStateLoss()
     } else {
-      parentFragmentManager.beginTransaction().remove(this).commitNow()
+      dismiss()
+      parentFragmentManager.executePendingTransactions()
     }
   }
   companion object {
@@ -104,31 +105,29 @@ internal class AndroidEarnWorkflowSigningFlowController(
     val maximumExecutionFee = call.gasLimit.multiply(call.maxFeePerGas)
     val l1Fee = call.additionalFee?.l1Fee ?: java.math.BigInteger.ZERO
     val maximumNetworkCost = maximumExecutionFee.add(l1Fee)
-    val maximumTotal = maximumNetworkCost.add(call.value)
-    val minimumBalance = call.anchoredBalance.min(call.pendingBalance)
     fun nativeAmount(value: java.math.BigInteger) =
-      "${AndroidNativeTransferReviewPolicy.formatUnits(value, 18, call.chain.currencySymbol)} · $value wei"
+      AndroidNativeTransferReviewPolicy.formatUnits(value, 18, call.chain.currencySymbol)
+    val vaultLabel = if (review.variantName == review.vaultName) {
+      review.vaultName
+    } else {
+      "${review.vaultName} · ${review.variantName}"
+    }
     return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(text(context, review.title, 28, true))
-      fact(context, "${review.symbol} amount", review.amount, mono = true, strong = true)
-      fact(context, "Position", review.variantName)
-      fact(context, "Built-in Earn catalog", review.vaultName)
-      fact(context, "Network", "${review.networkName} · ${call.chain.id}")
+      fact(context, "Amount", review.amount.substringBefore(" · "), strong = true)
+      fact(context, "Vault", vaultLabel)
+      fact(context, "Network", review.networkName)
       fact(context, "From", call.signer.address, mono = true)
-      fact(context, "Additional L1 data fee", nativeAmount(l1Fee), mono = true)
-      fact(context, "Maximum network cost (execution + L1 data fee)", nativeAmount(maximumNetworkCost), mono = true)
-      fact(context, "Maximum transaction total", nativeAmount(maximumTotal), mono = true)
-      fact(context, "Balance after maximum", nativeAmount(minimumBalance.subtract(maximumTotal)), mono = true)
-      addView(text(context, "Acknowledge before continuing", 18, true))
-      review.warnings.forEachIndexed { index, warning -> addView(acknowledgment(context, index, warning)) }
-      addView(text(context, "Technical details", 18, true))
-      fact(context, "Target", call.destinationAddress, mono = true)
-      fact(context, "Full calldata", call.calldataHex, mono = true)
-      fact(context, "Anchor (configured-RPC advisory)", "${request.anchorNumber} · ${request.anchorHash}", mono = true)
-      fact(context, "Review expires", expiryLabel(call.evidenceExpiresAtMs))
+      fact(context, "Maximum fee", nativeAmount(maximumNetworkCost), mono = true)
+      if (l1Fee.signum() > 0) fact(context, "Includes L1 data fee", nativeAmount(l1Fee), mono = true)
+      if (review.warnings.isNotEmpty()) {
+        addView(text(context, "Confirm", 18, true))
+        review.warnings.forEachIndexed { index, warning -> addView(acknowledgment(context, index, warning)) }
+      }
+      fact(context, "Contract", call.destinationAddress, mono = true)
       addView(AndroidWrenSigningUi.divider(context))
-      addView(button(context, "Reject", true, ::rejectByUser))
-      approval = button(context, "Continue to authentication", false, ::approve).also(::addView)
+      addView(button(context, "Cancel", true, ::rejectByUser))
+      approval = button(context, "Continue", false, ::approve).also(::addView)
       updateApproval()
     }.also { root = it }
   }

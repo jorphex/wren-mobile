@@ -20,6 +20,21 @@ import type {
   WalletCallNativeCalls as DomainWalletCallNativeCalls,
 } from "../../../src/domain/walletCallNative";
 
+export type WrenVaultBridgeSigner =
+  | Readonly<{
+      readonly id: string;
+      readonly type: "seed";
+      readonly address: string;
+      readonly vaultId: string;
+      readonly derivationPath: string;
+    }>
+  | Readonly<{
+      readonly id: string;
+      readonly type: "private-key";
+      readonly address: string;
+      readonly vaultId: string;
+    }>;
+
 export interface WrenVaultStatus {
   readonly schemaVersion: 8;
   readonly implementation: "foundation-core-canary";
@@ -182,13 +197,7 @@ export interface WrenVaultEip1559ReplacementSigningRequest {
   readonly confirmable: false;
   readonly operationId: string;
   readonly replacementKind: "speed-up" | "cancel";
-  readonly signer: Readonly<{
-    readonly id: string;
-    readonly type: "seed" | "private-key";
-    readonly address: string;
-    readonly vaultId: string;
-    readonly derivationPath: string | null;
-  }>;
+  readonly signer: WrenVaultBridgeSigner;
   readonly chain: Readonly<{
     readonly id: `eip155:${string}`;
     readonly name: string;
@@ -444,13 +453,7 @@ export interface WrenVaultNativeTransferSigningRequest {
   readonly phase: "native-transfer-signing-request";
   readonly confirmable: false;
   readonly operationId: string;
-  readonly signer: Readonly<{
-    readonly id: string;
-    readonly type: "seed" | "private-key";
-    readonly address: string;
-    readonly vaultId: string;
-    readonly derivationPath: string | null;
-  }>;
+  readonly signer: WrenVaultBridgeSigner;
   readonly chain: Readonly<{
     readonly id: string;
     readonly name: string;
@@ -513,8 +516,9 @@ export type WrenVaultNativeTransferSigningResult =
 /** Canonical domain wire; native generic admission remains independently chain-restricted. */
 export type WrenVaultContractCallSigningRequest = Omit<
   DomainContractCallSigningRequest,
-  "reviewEvidence"
+  "reviewEvidence" | "signer"
 > & {
+  readonly signer: WrenVaultBridgeSigner;
   readonly reviewEvidence: Omit<
     DomainContractCallSigningRequest["reviewEvidence"],
     "feeEdit"
@@ -540,12 +544,19 @@ export type WrenVaultContractCallSigningResult =
 /** Canonical domain aliases prevent bridge/native-contract drift. */
 export type WrenVaultWalletCall = DomainWalletCallNativeCall;
 export type WrenVaultWalletCallBundleCalls = DomainWalletCallNativeCalls;
-export type WrenVaultWalletCallBundleReviewRequest =
-  DomainWalletCallBundleReviewRequest;
+export type WrenVaultWalletCallBundleReviewRequest = Omit<
+  DomainWalletCallBundleReviewRequest,
+  "signer"
+> & { readonly signer: WrenVaultBridgeSigner };
 export type WrenVaultWalletCallBundleReviewResult =
   DomainWalletCallBundleReviewResult;
-export type WrenVaultSignNextWalletCallRequest =
-  DomainSignNextWalletCallRequest;
+export type WrenVaultSignNextWalletCallRequest = Omit<
+  DomainSignNextWalletCallRequest,
+  "request"
+> & {
+  readonly request:
+    WrenVaultNativeTransferSigningRequest | WrenVaultContractCallSigningRequest;
+};
 export type WrenVaultSignNextWalletCallResult = DomainSignNextWalletCallResult;
 
 /**
@@ -556,8 +567,9 @@ export type WrenVaultSignNextWalletCallResult = DomainSignNextWalletCallResult;
  */
 export type WrenVaultErc20TransferSigningRequest = Omit<
   DomainErc20TransferSigningRequest,
-  "reviewEvidence"
+  "reviewEvidence" | "signer"
 > & {
+  readonly signer: WrenVaultBridgeSigner;
   readonly reviewEvidence: Omit<
     DomainErc20TransferSigningRequest["reviewEvidence"],
     "feeEdit"
@@ -566,12 +578,16 @@ export type WrenVaultErc20TransferSigningRequest = Omit<
 export type WrenVaultErc20TransferSigningResult =
   DomainErc20TransferSigningAuthorization;
 
-export type WrenVaultEip7702RevocationSigningRequest =
-  DomainEip7702RevocationSigningRequest;
+export type WrenVaultEip7702RevocationSigningRequest = Omit<
+  DomainEip7702RevocationSigningRequest,
+  "signer"
+> & { readonly signer: WrenVaultBridgeSigner };
 export type WrenVaultEip7702RevocationSigningResult =
   DomainEip7702RevocationSigningAuthorization;
 
 /** Canonical fixed-catalog Earn workflow bridge; distribution remains independently gated. */
-export type WrenVaultEarnWorkflowSigningRequest =
-  DomainEarnWorkflowSigningRequest;
+export type WrenVaultEarnWorkflowSigningRequest = Omit<
+  DomainEarnWorkflowSigningRequest,
+  "contractCall"
+> & { readonly contractCall: WrenVaultContractCallSigningRequest };
 export type WrenVaultEarnWorkflowSigningResult = DomainEarnWorkflowNativeResult;

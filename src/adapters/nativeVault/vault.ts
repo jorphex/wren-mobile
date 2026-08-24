@@ -1,9 +1,13 @@
 import WrenVaultModule from "../../../modules/wren-vault";
 import type {
   WrenVaultContractCallSigningRequest,
+  WrenVaultEarnWorkflowSigningRequest,
+  WrenVaultEip7702RevocationSigningRequest,
   WrenVaultEip1559FeeEditPreparation,
   WrenVaultErc20TransferSigningRequest,
   WrenVaultNativeTransferSigningRequest,
+  WrenVaultSignNextWalletCallRequest,
+  WrenVaultWalletCallBundleReviewRequest,
 } from "../../../modules/wren-vault";
 
 import type { SecretAccount } from "../../domain/account";
@@ -80,6 +84,7 @@ import {
   assertSweepCallSigningResult,
   normalizeSweepCallSigningRequest,
 } from "./sweep";
+import { encodeNativeBridgeSigner } from "./bridgeSigner";
 
 let activeSweepOperationId: `txop:${string}` | null = null;
 const EIP712_REQUEST_IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
@@ -114,6 +119,7 @@ function nativeTransferRequest(
   const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
   return {
     ...request,
+    signer: encodeNativeBridgeSigner(request.signer),
     reviewEvidence: feeEdit
       ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
       : reviewEvidence,
@@ -126,6 +132,7 @@ function nativeContractCallRequest(
   const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
   return {
     ...request,
+    signer: encodeNativeBridgeSigner(request.signer),
     reviewEvidence: feeEdit
       ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
       : reviewEvidence,
@@ -138,6 +145,7 @@ function nativeErc20TransferRequest(
   const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
   return {
     ...request,
+    signer: encodeNativeBridgeSigner(request.signer),
     reviewEvidence: feeEdit
       ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
       : reviewEvidence,
@@ -354,9 +362,15 @@ export const nativeVault: VaultPort &
     await WrenVaultModule.cancelErc20TransferSigningFlowAsync(operationId);
   },
   async eip7702Revocation(request: Eip7702RevocationSigningRequest) {
+    const nativeRequest: WrenVaultEip7702RevocationSigningRequest = {
+      ...request,
+      signer: encodeNativeBridgeSigner(request.signer),
+    };
     return verifyEip7702RevocationSigningResult(
       request,
-      await WrenVaultModule.presentEip7702RevocationSigningFlowAsync(request),
+      await WrenVaultModule.presentEip7702RevocationSigningFlowAsync(
+        nativeRequest,
+      ),
     );
   },
   async reviewReplacement(
@@ -374,7 +388,7 @@ export const nativeVault: VaultPort &
       confirmable: false,
       operationId: input.attemptId,
       replacementKind: input.replacementKind,
-      signer: input.signer,
+      signer: encodeNativeBridgeSigner(input.signer),
       chain: {
         id: input.chain.id as `eip155:${string}`,
         name: input.chain.name,
@@ -465,7 +479,11 @@ export const nativeVault: VaultPort &
     ).catch(() => undefined);
   },
   async earnWorkflow(request: EarnWorkflowSigningRequest) {
-    const raw = await WrenVaultModule.earnWorkflow(request);
+    const nativeRequest: WrenVaultEarnWorkflowSigningRequest = {
+      ...request,
+      contractCall: nativeContractCallRequest(request.contractCall),
+    };
+    const raw = await WrenVaultModule.earnWorkflow(nativeRequest);
     verifyEarnWorkflowNativeResult(request, raw);
     return raw;
   },
@@ -476,9 +494,13 @@ export const nativeVault: VaultPort &
     await WrenVaultModule.cancelEarnWorkflowSigningFlowAsync(operationId);
   },
   async reviewWalletCallBundle(request: WalletCallBundleReviewRequest) {
+    const nativeRequest: WrenVaultWalletCallBundleReviewRequest = {
+      ...request,
+      signer: encodeNativeBridgeSigner(request.signer),
+    };
     return verifyWalletCallBundleReviewResult(
       request,
-      await WrenVaultModule.presentWalletCallBundleReviewAsync(request),
+      await WrenVaultModule.presentWalletCallBundleReviewAsync(nativeRequest),
     );
   },
   async signNextWalletCall(input: SignNextWalletCallRequest) {
@@ -486,7 +508,14 @@ export const nativeVault: VaultPort &
     if (!Number.isSafeInteger(input.callIndex) || input.callIndex < 0) {
       throw new Error("Invalid wallet-call index");
     }
-    const result = await WrenVaultModule.signNextWalletCallAsync(input);
+    const nativeInput: WrenVaultSignNextWalletCallRequest = {
+      ...input,
+      request:
+        input.request.kind === "nativeTransfer"
+          ? nativeTransferRequest(input.request)
+          : nativeContractCallRequest(input.request),
+    };
+    const result = await WrenVaultModule.signNextWalletCallAsync(nativeInput);
     return input.request.kind === "nativeTransfer"
       ? verifyNativeTransferSigningResult(input.request, result)
       : verifyContractCallSigningResult(input.request, result);

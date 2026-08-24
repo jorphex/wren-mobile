@@ -45,7 +45,8 @@ internal class AndroidEip7702RevocationSigningFlowFragment : DialogFragment() {
     if (parentFragmentManager.isStateSaved) {
       dismissAllowingStateLoss()
     } else {
-      parentFragmentManager.beginTransaction().remove(this).commitNow()
+      dismiss()
+      parentFragmentManager.executePendingTransactions()
     }
   }
   companion object {

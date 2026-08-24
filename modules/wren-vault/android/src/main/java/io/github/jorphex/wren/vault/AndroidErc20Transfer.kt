@@ -98,7 +98,9 @@ internal object AndroidErc20TransferRequestParser {
       value["profile"] != "erc20-transfer-type2-v1" || value["confirmable"] != false
     ) return null
     val operationId = (value["operationId"] as? String)?.takeIf(OPERATION_ID::matches) ?: return null
-    val signer = parseSigner(record(value["signer"], SIGNER_KEYS) ?: return null) ?: return null
+    val signerValue = value["signer"] as? Map<*, *> ?: return null
+    val signerKeys = if (signerValue["type"] == "seed") SIGNER_SEED_KEYS else SIGNER_PRIVATE_KEY_KEYS
+    val signer = parseSigner(record(signerValue, signerKeys) ?: return null) ?: return null
     val chain = parseChain(record(value["chain"], CHAIN_KEYS) ?: return null) ?: return null
     val token = record(value["token"], TOKEN_KEYS) ?: return null
     val tokenAddress = (token["contractAddress"] as? String)?.takeIf(::canonicalAddress) ?: return null
@@ -199,7 +201,7 @@ internal object AndroidErc20TransferRequestParser {
     val addressBytes = decodeHex(address) ?: return null
     val path = value["derivationPath"]
     if ((type == "seed" && (path !is String || !canonicalPath(path))) ||
-      (type == "private-key" && path != null)
+      (type == "private-key" && value.containsKey("derivationPath"))
     ) return null
     val id = "local:$vaultId:${address.lowercase()}"
     if (value["id"] != id) return null
@@ -266,7 +268,8 @@ internal object AndroidErc20TransferRequestParser {
   private fun safeInt(value: Number?): Int? = safeLong(value)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
 
   private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "signer", "chain", "token", "transfer", "transaction", "reviewEvidence", "configFingerprint", "preflightReviewFingerprint", "evidenceExpiresAtMs", "createdAtMs")
-  private val SIGNER_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
   private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
   private val CURRENCY_KEYS = setOf("symbol", "decimals")
   private val TOKEN_KEYS = setOf("contractAddress", "decimals", "provenanceFingerprint")

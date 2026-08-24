@@ -84,7 +84,9 @@ internal object AndroidEip1559ReplacementRequestParser {
       "cancel" -> AndroidEip1559ReplacementKind.CANCEL
       else -> return null
     }
-    val signerRecord = record(value["signer"], SIGNER_KEYS) ?: return null
+    val signerValue = value["signer"] as? Map<*, *> ?: return null
+    val signerKeys = if (signerValue["type"] == "seed") SIGNER_SEED_KEYS else SIGNER_PRIVATE_KEY_KEYS
+    val signerRecord = record(signerValue, signerKeys) ?: return null
     val address = signerRecord["address"] as? String ?: return null
     if (!ADDRESS.matches(address) || address.substring(2).all { it == '0' }) return null
     val signerBytes = decodeHex(address) ?: return null
@@ -134,7 +136,7 @@ internal object AndroidEip1559ReplacementRequestParser {
     if (accountType != "seed" && accountType != "private-key") return null
     val path = value["derivationPath"]
     if ((accountType == "seed" && (path !is String || !CANONICAL_PATH.matches(path))) ||
-      (accountType == "private-key" && path != null)
+      (accountType == "private-key" && value.containsKey("derivationPath"))
     ) return null
     val expectedId = "local:$vaultId:${address.lowercase()}"
     if (value["id"] != expectedId) return null
@@ -158,7 +160,8 @@ internal object AndroidEip1559ReplacementRequestParser {
   private fun safeTime(value: Number?): Long? = value?.toLong()?.takeIf { it >= 0 && it <= MAX_TIME_MS && it.toDouble() == value.toDouble() }
 
   private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "replacementKind", "signer", "chain", "parent", "replacement", "candidates", "configFingerprint", "intentFingerprint", "observedAtMs", "evidenceExpiresAtMs")
-  private val SIGNER_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
   private val CHAIN_KEYS = setOf("id", "name", "testnet")
   private val PARENT_KEYS = setOf("signedSerialized", "hash")
   private val REPLACEMENT_KEYS = setOf("unsignedSerialized")
@@ -366,6 +369,6 @@ private fun word(value: BigInteger): ByteArray = value.toByteArray().let { encod
 }
 private fun direct(bytes: ByteArray): ByteBuffer = ByteBuffer.allocateDirect(bytes.size.coerceAtLeast(1)).apply { put(bytes); flip() }
 private fun outputBytes(buffer: ByteBuffer, length: Int): ByteArray = ByteArray(length).also { buffer.duplicate().apply { position(0); limit(length) }.get(it) }
-private fun wipe(buffer: ByteBuffer) { for (index in 0 until buffer.capacity()) buffer.put(index, 0) }
+private fun wipe(buffer: ByteBuffer) = AndroidByteBufferWiper.wipe(buffer)
 private fun hex(bytes: ByteArray): String = buildString(2 + bytes.size * 2) { append("0x"); bytes.forEach { append("%02x".format(it.toInt() and 0xff)) } }
 private fun decimalWord(bytes: ByteArray, offset: Int): String = BigInteger(1, bytes.copyOfRange(offset, offset + 32)).toString()

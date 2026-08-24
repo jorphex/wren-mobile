@@ -23,10 +23,6 @@ import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import expo.modules.kotlin.Promise
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -88,7 +84,8 @@ internal class AndroidNativeTransferSigningFlowFragment : DialogFragment() {
     if (parentFragmentManager.isStateSaved) {
       dismissAllowingStateLoss()
     } else {
-      parentFragmentManager.beginTransaction().remove(this).commitNow()
+      dismiss()
+      parentFragmentManager.executePendingTransactions()
     }
   }
 
@@ -171,8 +168,6 @@ internal class AndroidNativeTransferSigningFlowController(
       section(context, "Network", "${request.chain.name} · ${request.chain.id}")
       section(context, "From", request.signer.address, mono = true)
       section(context, "Maximum fee", review.maximumFee, mono = true)
-      section(context, "Maximum total", review.maximumTotal, mono = true)
-      section(context, "Balance after maximum fee", review.balanceAfter, mono = true)
       review.feeEdit?.let { fee ->
         addView(label(context, "Fees edited", 18, heading = true))
         section(context, "Original max base fee per gas", "${fee.originalMaxBaseFeePerGas} wei", mono = true)
@@ -196,22 +191,12 @@ internal class AndroidNativeTransferSigningFlowController(
         revealDetails(context)
       }.also(details::addView)
       addView(details)
-
-      section(
-        context,
-        "Network check (not a guarantee)",
-        "The app network check reported success at block ${request.simulationBlockNumber}, using " +
-          "${request.simulationGasUsed} gas. This does not guarantee execution.",
-      )
-      addView(label(context, "Warnings", 18, heading = true))
-      if (review.warnings.isEmpty()) {
-        addView(value(context, "No additional warning acknowledgement is required for this review."))
-      } else {
+      if (review.warnings.isNotEmpty()) {
+        addView(label(context, "Check", 18, heading = true))
         review.warnings.forEach { warning ->
           addView(acknowledgment(context, warning))
         }
       }
-      section(context, "Review expires", formatExpiry(request.evidenceExpiresAtMs))
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = button(context, "Sign transfer", action = ::approve).also { addView(it) }
@@ -261,8 +246,11 @@ internal class AndroidNativeTransferSigningFlowController(
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometric = null
           if (settled.get()) return
-          if (!AndroidKeystoreAuthentication.acceptsPrompt(result) ||
-            !securityActive() || !isSignerAdmitted() || timedOperation !== ticket
+          val promptAccepted = AndroidKeystoreAuthentication.acceptsPrompt(result)
+          val active = securityActive()
+          val admitted = isSignerAdmitted()
+          val currentTicket = timedOperation === ticket
+          if (!promptAccepted || !active || !admitted || !currentTicket
           ) {
             coordinator.cancel(ticket)
             timedOperation = null
@@ -270,8 +258,12 @@ internal class AndroidNativeTransferSigningFlowController(
           }
           timedOperation = null
           when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
-            is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
-            is AndroidVaultOpenStart.Failed -> reject(mapFailure(authorized.reason))
+            is AndroidVaultOpenStart.Ready -> {
+              finishAuthorized(authorized.operation)
+            }
+            is AndroidVaultOpenStart.Failed -> {
+              reject(mapFailure(authorized.reason))
+            }
             is AndroidVaultOpenStart.Authorize,
             is AndroidVaultOpenStart.AuthenticateTimed -> settle("interrupted")
           }
@@ -363,6 +355,20 @@ internal class AndroidNativeTransferSigningFlowController(
     detailsButton?.visibility = View.GONE
     section(context, "Nonce", initialAnalysis.nonce.toString(), mono = true, receiver = container)
     section(context, "Gas limit", initialAnalysis.gasLimit.toString(), mono = true, receiver = container)
+    section(
+      context,
+      "Simulation block",
+      request.simulationBlockNumber.toString(),
+      mono = true,
+      receiver = container,
+    )
+    section(
+      context,
+      "Estimated gas used",
+      request.simulationGasUsed.toString(),
+      mono = true,
+      receiver = container,
+    )
     section(
       context,
       "Maximum fee per gas",
@@ -507,8 +513,8 @@ internal class AndroidNativeTransferSigningFlowController(
   private fun acknowledgment(context: Context, warning: String) =
     AndroidWrenSigningUi.acknowledgment(
       context,
-      "I understand this warning.",
-      "Acknowledge warning: $warning",
+      warning,
+      "Acknowledge: $warning",
       { updateApproval() },
     ).also(acknowledgmentBoxes::add)
 
@@ -518,11 +524,6 @@ internal class AndroidNativeTransferSigningFlowController(
     secondary: Boolean = false,
     action: () -> Unit,
   ): Button = AndroidWrenSigningUi.button(context, content, secondary, action = action)
-
-  private fun formatExpiry(milliseconds: Long): String =
-    SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply {
-      timeZone = TimeZone.getTimeZone("UTC")
-    }.format(Date(milliseconds))
 
   private fun hex(bytes: ByteArray): String = buildString(2 + bytes.size * 2) {
     append("0x")

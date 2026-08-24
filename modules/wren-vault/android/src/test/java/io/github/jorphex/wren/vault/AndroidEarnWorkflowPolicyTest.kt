@@ -53,7 +53,7 @@ class AndroidEarnWorkflowPolicyTest {
     assertNull(AndroidEarnWorkflowReviewPolicy.derive(policy, AndroidEarnWorkflowStepProfile.APPROVAL_EXACT, owner, request.copy(destinationAddress = "0x696d02Db93291651ED510704c9b286841d506987")))
   }
 
-  @Test fun `every approval review keeps allowance consequences and contract outcome disclaimer`() {
+  @Test fun `every approval review keeps one short allowance consequence`() {
     val owner = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
     val amount = BigInteger.valueOf(42)
     val policy = AndroidEarnWorkflowPolicyRequest(
@@ -74,11 +74,11 @@ class AndroidEarnWorkflowPolicyTest {
         call.anchorNumber, call.anchorHash, call,
       )
       val warnings = requireNotNull(AndroidEarnWorkflowReviewPolicy.review(request, false)).warnings
-      assertTrue(warnings.any { it.contains("smart-contract interaction") })
-      assertTrue(warnings.any {
-        if (profile == AndroidEarnWorkflowStepProfile.APPROVAL_RESET) it.contains("allowance to zero")
-        else it.contains("exact amount shown")
-      })
+      assertEquals(1, warnings.size)
+      assertTrue(
+        if (profile == AndroidEarnWorkflowStepProfile.APPROVAL_RESET) warnings.single().contains("allowance to zero")
+        else warnings.single().contains("amount shown"),
+      )
     }
   }
 

@@ -87,7 +87,8 @@ internal class AndroidContractCallSigningFlowFragment : DialogFragment() {
     if (parentFragmentManager.isStateSaved) {
       dismissAllowingStateLoss()
     } else {
-      parentFragmentManager.beginTransaction().remove(this).commitNow()
+      dismiss()
+      parentFragmentManager.executePendingTransactions()
     }
   }
 

@@ -1127,7 +1127,8 @@ class WrenVaultModule : Module() {
                 "stepIndex" to stepIndex,
                 "contractCall" to mapOf("outcome" to "expired", "identity" to identity),
               ))
-            } else when (val analysis = AndroidContractCallAnalyzer.analyze(parsed.contractCall)) {
+            } else {
+              when (val analysis = AndroidContractCallAnalyzer.analyze(parsed.contractCall)) {
               is AndroidContractCallAnalysisResult.Failed -> {
                 parsed.clear()
                 promise.reject("E_EARN_WORKFLOW_INVALID_REQUEST", "The Earn workflow request is invalid.", null)
@@ -1147,8 +1148,12 @@ class WrenVaultModule : Module() {
                       parsed.contractCall.selectedChainAuthority() == snapshot.selectedChainAuthority
                   },
                   promise,
-                ) { signingFlow = null }.also { signingFlow = it; it.present() }
+                ) { signingFlow = null }.also {
+                  signingFlow = it
+                  it.present()
+                }
               }
+            }
             }
           }
         }

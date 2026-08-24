@@ -38,8 +38,9 @@ class AndroidWrenSigningPresentationSourceTest {
       assertTrue(name, flow.contains("showNow(activity.supportFragmentManager"))
       assertFalse(name, flow.contains(".show(activity.supportFragmentManager"))
       assertTrue(name, flow.contains("parentFragmentManager.isStateSaved"))
-      assertTrue(name, flow.contains("remove(this).commitNow()"))
-      assertFalse(name, flow.contains("parentFragmentManager.executePendingTransactions()"))
+      assertTrue(name, flow.contains("dismiss()"))
+      assertTrue(name, flow.contains("parentFragmentManager.executePendingTransactions()"))
+      assertFalse(name, flow.contains("beginTransaction().remove(this)"))
       assertFalse(name, flow.contains("fun closeFromController() = dismissAllowingStateLoss()"))
     }
   }
@@ -106,7 +107,7 @@ class AndroidWrenSigningPresentationSourceTest {
       "This action clears the account's EIP-7702 delegation",
       "Technical details",
     )
-    assertOrdered(source("AndroidEarnWorkflowSigningFlow.kt"), "review.symbol} amount", "Full calldata")
+    assertOrdered(source("AndroidEarnWorkflowSigningFlow.kt"), "\"Amount\"", "\"Contract\"")
   }
 
   @Test

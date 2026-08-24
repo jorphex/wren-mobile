@@ -87,7 +87,8 @@ internal class AndroidEip1559ReplacementSigningFlowFragment : DialogFragment() {
     if (parentFragmentManager.isStateSaved) {
       dismissAllowingStateLoss()
     } else {
-      parentFragmentManager.beginTransaction().remove(this).commitNow()
+      dismiss()
+      parentFragmentManager.executePendingTransactions()
     }
   }
 

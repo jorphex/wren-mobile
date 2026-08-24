@@ -127,7 +127,7 @@ class AndroidNativeTransferPolicyTest {
 
     assertEquals("0 ETH", review.amount)
     assertEquals("0.00063 ETH", review.maximumTotal)
-    assertTrue(review.warnings.first().contains("no native currency"))
+    assertTrue(review.warnings.first().contains("No currency moves"))
   }
 
   @Test

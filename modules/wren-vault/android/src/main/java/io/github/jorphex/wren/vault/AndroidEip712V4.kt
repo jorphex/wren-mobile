@@ -219,7 +219,7 @@ internal object AndroidEip712V4Analyzer {
   }
 
   private fun direct(bytes: ByteArray): ByteBuffer = ByteBuffer.allocateDirect(bytes.size.coerceAtLeast(1)).apply { put(bytes); flip() }
-  private fun wipe(buffer: ByteBuffer) { for (i in 0 until buffer.capacity()) buffer.put(i, 0) }
+  private fun wipe(buffer: ByteBuffer) = AndroidByteBufferWiper.wipe(buffer)
   private const val CORE_OK = 0
   private const val CORE_INVALID_ARGUMENT = 1
   private const val ANALYSIS_LENGTH = 100

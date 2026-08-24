@@ -398,10 +398,13 @@ internal object AndroidSweepCallRequestParser {
     }
   }
 
-  private fun signerMap(signer: AndroidNativeTransferSigner) = mapOf<String, Any?>(
-    "id" to signer.id, "type" to signer.accountType, "address" to signer.address,
-    "vaultId" to signer.vaultId, "derivationPath" to signer.derivationPath,
-  )
+  private fun signerMap(signer: AndroidNativeTransferSigner) = buildMap<String, Any> {
+    put("id", signer.id)
+    put("type", signer.accountType)
+    put("address", signer.address)
+    put("vaultId", signer.vaultId)
+    signer.derivationPath?.let { put("derivationPath", it) }
+  }
 
   private fun chainMap(chain: AndroidNativeTransferChain) = mapOf(
     "id" to chain.id, "name" to chain.name, "testnet" to chain.testnet,

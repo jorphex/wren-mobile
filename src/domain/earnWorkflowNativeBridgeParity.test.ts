@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type {
   WrenVaultEarnWorkflowSigningRequest,
   WrenVaultEarnWorkflowSigningResult,
+  WrenVaultContractCallSigningRequest,
 } from "../../modules/wren-vault/src/WrenVault.types";
 import type {
   EarnWorkflowNativeResult,
@@ -22,14 +23,17 @@ type Equal<Left, Right> =
     : false;
 type Assert<Condition extends true> = Condition;
 
+type ExpectedWireRequest = Omit<EarnWorkflowSigningRequest, "contractCall"> & {
+  readonly contractCall: WrenVaultContractCallSigningRequest;
+};
 type RequestParity = Assert<
-  Equal<WrenVaultEarnWorkflowSigningRequest, EarnWorkflowSigningRequest>
+  Equal<WrenVaultEarnWorkflowSigningRequest, ExpectedWireRequest>
 >;
 type ResultParity = Assert<
   Equal<WrenVaultEarnWorkflowSigningResult, EarnWorkflowNativeResult>
 >;
 
-test("native Earn bridge types remain identical to the workflow verifier contract", () => {
+test("native Earn bridge preserves the workflow contract with an Expo-safe signer", () => {
   const requestParity: RequestParity = true;
   const resultParity: ResultParity = true;
   assert.equal(requestParity, true);

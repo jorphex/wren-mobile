@@ -118,7 +118,9 @@ internal object AndroidContractCallRequestParser {
     val intentValue = decimal(intentCall["value"], 78, MAX_UINT256) ?: return null
     val intentDataHex = data(intentCall["data"], MAX_DATA_BYTES, true) ?: return null
 
-    val signer = parseSigner(record(value["signer"], SIGNER_KEYS) ?: return null) ?: return null
+    val signerValue = value["signer"] as? Map<*, *> ?: return null
+    val signerKeys = if (signerValue["type"] == "seed") SIGNER_SEED_KEYS else SIGNER_PRIVATE_KEY_KEYS
+    val signer = parseSigner(record(signerValue, signerKeys) ?: return null) ?: return null
     val chain = parseChain(record(value["chain"], CHAIN_KEYS) ?: return null, rail) ?: return null
     if (signer.address != intentAccount || chain.id != intentChain) return null
 
@@ -274,7 +276,7 @@ internal object AndroidContractCallRequestParser {
     val address = address(value["address"]) ?: return null
     val path = value["derivationPath"]
     if ((type == "seed" && (path !is String || !canonicalPath(path))) ||
-      (type == "private-key" && path != null)
+      (type == "private-key" && value.containsKey("derivationPath"))
     ) return null
     val id = "local:$vaultId:${address.lowercase()}"
     if (value["id"] != id) return null
@@ -362,7 +364,8 @@ internal object AndroidContractCallRequestParser {
   private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "intent", "signer", "chain", "transaction", "reviewEvidence", "preflightFingerprint", "configFingerprint", "observedAtMs", "evaluatedAtMs", "evidenceExpiresAtMs", "createdAtMs")
   private val INTENT_KEYS = setOf("identity", "fingerprint", "expiresAtMs", "account", "chainId", "call")
   private val CALL_KEYS = setOf("to", "value", "data")
-  private val SIGNER_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
   private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
   private val CURRENCY_KEYS = setOf("symbol", "decimals")
   private val TRANSACTION_KEYS = setOf("type", "chainId", "nonce", "to", "value", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "data", "accessList", "unsignedSerialized")
@@ -536,7 +539,7 @@ internal object AndroidContractCallAnalyzer {
     code[1] == 0x01.toByte() && code[2] == 0x00.toByte()
   private fun word(bytes: ByteArray, offset: Int) = BigInteger(1, bytes.copyOfRange(offset, offset + 32))
   private fun direct(bytes: ByteArray) = ByteBuffer.allocateDirect(bytes.size.coerceAtLeast(1)).apply { put(bytes); flip() }
-  private fun wipe(buffer: ByteBuffer) { for (index in 0 until buffer.capacity()) buffer.put(index, 0) }
+  private fun wipe(buffer: ByteBuffer) = AndroidByteBufferWiper.wipe(buffer)
   private const val CORE_OK = 0
   private const val CORE_INVALID_ARGUMENT = 1
   private const val ANALYSIS_LENGTH = 1_116
@@ -797,7 +800,7 @@ internal object AndroidContractCallFinalizer {
     value.rawTransaction.fill(0); value.transactionHash.fill(0); value.recoveredSigner.fill(0)
   }
   private fun direct(bytes: ByteArray) = ByteBuffer.allocateDirect(bytes.size.coerceAtLeast(1)).apply { put(bytes); flip() }
-  private fun wipe(buffer: ByteBuffer) { for (index in 0 until buffer.capacity()) buffer.put(index, 0) }
+  private fun wipe(buffer: ByteBuffer) = AndroidByteBufferWiper.wipe(buffer)
   private const val CORE_OK = 0
   private const val CORE_INVALID_ARGUMENT = 1
   private const val MAX_TRANSACTION_BYTES = 1_024

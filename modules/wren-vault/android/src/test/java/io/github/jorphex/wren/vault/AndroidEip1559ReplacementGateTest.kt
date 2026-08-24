@@ -99,7 +99,7 @@ class AndroidEip1559ReplacementGateTest {
       "confirmable" to false,
       "operationId" to "txra:${"1".repeat(32)}",
       "replacementKind" to "speed-up",
-      "signer" to mapOf("id" to "local:$vaultId:$address", "type" to "private-key", "address" to address, "vaultId" to vaultId, "derivationPath" to null),
+      "signer" to mapOf("id" to "local:$vaultId:$address", "type" to "private-key", "address" to address, "vaultId" to vaultId),
       "chain" to mapOf("id" to "eip155:1", "name" to "Mainnet", "testnet" to false),
       "parent" to mapOf("signedSerialized" to PARENT_SIGNED, "hash" to "0x36829c4ba1564880e2a34c3a9a055e38bb30fac0b34e6ee15c79a982f926229c"),
       "replacement" to mapOf("unsignedSerialized" to REPLACEMENT_UNSIGNED),

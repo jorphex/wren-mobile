@@ -5,6 +5,7 @@ import type {
   WrenVaultErc20TransferSigningRequest,
   WrenVaultErc20TransferSigningResult,
   WrenVaultEip1559FeeEditPreparation,
+  WrenVaultBridgeSigner,
 } from "../../modules/wren-vault/src/WrenVault.types";
 import type {
   Erc20TransferSigningAuthorization,
@@ -25,8 +26,9 @@ type Assert<Condition extends true> = Condition;
 
 type ExpectedWireRequest = Omit<
   Erc20TransferSigningRequest,
-  "reviewEvidence"
+  "reviewEvidence" | "signer"
 > & {
+  readonly signer: WrenVaultBridgeSigner;
   readonly reviewEvidence: Omit<
     Erc20TransferSigningRequest["reviewEvidence"],
     "feeEdit"

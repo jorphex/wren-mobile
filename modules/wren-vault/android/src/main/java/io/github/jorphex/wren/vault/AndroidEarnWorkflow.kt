@@ -192,21 +192,12 @@ internal object AndroidEarnWorkflowReviewPolicy {
   fun review(request: AndroidEarnWorkflowRequest, pendingBackup: Boolean): Review? {
     val derived = derive(request.policy, request.stepProfile, request.authority.accountAddress, request.contractCall) ?: return null
     val warnings = buildList {
-      add("This is one independent Earn step. It does not authorize any later step, and a partial workflow may need separate recovery.")
       when (request.stepProfile) {
-        AndroidEarnWorkflowStepProfile.APPROVAL_RESET -> add("This approval reset sets the existing allowance to zero. Wren must observe zero again before an exact approval can be prepared.")
-        AndroidEarnWorkflowStepProfile.APPROVAL_EXACT -> add("This approval is limited to the exact amount shown. It is not a standing or unlimited approval.")
+        AndroidEarnWorkflowStepProfile.APPROVAL_RESET -> add("Reset this vault allowance to zero.")
+        AndroidEarnWorkflowStepProfile.APPROVAL_EXACT -> add("Approve only the amount shown for this vault.")
         AndroidEarnWorkflowStepProfile.ACTION -> Unit
       }
-      add("This is a smart-contract interaction. Wren cannot guarantee execution or the contract outcome.")
-      if (request.policy.action == "start-cooldown") add("Starting cooldown changes the withdrawal timing. Read the vault terms before continuing.")
-      if (request.contractCall.additionalFee is AndroidContractCallAdditionalFee.OpStack) {
-        add("Base includes the exact additional L1 data fee shown. It is included in the maximum network cost and balance after maximum.")
-      } else {
-        add("This fixed Earn route has no separate L1 data fee; the additional fee is exactly zero.")
-      }
-      add("Configured-RPC observations are advisory. They can change before this transaction executes.")
-      add("Signing returns only this step's raw transaction. Wren does not submit it or authorize a later step from this review.")
+      if (request.policy.action == "start-cooldown") add("Starting cooldown changes when you can withdraw.")
       if (pendingBackup) add("This wallet backup has not been verified.")
     }
     return derived.copy(warnings = warnings)
@@ -230,7 +221,7 @@ internal object AndroidEarnWorkflowReviewPolicy {
       call.chain.id != vault.chainId || call.signer.address != owner
     ) return null
     return Review(
-      "Review Earn: ${expected.title}", expected.amount, vault.displayName, variant.name,
+      expected.title, expected.amount, vault.displayName, variant.name,
       vault.networkName, expected.symbol, expected.decimals, expected.targetRole, emptyList(),
     )
   }

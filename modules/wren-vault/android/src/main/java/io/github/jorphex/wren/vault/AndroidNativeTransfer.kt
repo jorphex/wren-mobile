@@ -74,7 +74,9 @@ internal object AndroidNativeTransferRequestParser {
       value["phase"] != "native-transfer-signing-request" || value["confirmable"] != false
     ) return null
     val operationId = (value["operationId"] as? String)?.takeIf(OPERATION_ID::matches) ?: return null
-    val signer = parseSigner(record(value["signer"], SIGNER_KEYS) ?: return null) ?: return null
+    val signerValue = value["signer"] as? Map<*, *> ?: return null
+    val signerKeys = if (signerValue["type"] == "seed") SIGNER_SEED_KEYS else SIGNER_PRIVATE_KEY_KEYS
+    val signer = parseSigner(record(signerValue, signerKeys) ?: return null) ?: return null
     val chain = parseChain(record(value["chain"], CHAIN_KEYS) ?: return null) ?: return null
     val recipientRecord = value["recipient"] as? Map<*, *> ?: return null
     if (recipientRecord.keys.any { it !is String }) return null
@@ -164,7 +166,7 @@ internal object AndroidNativeTransferRequestParser {
     val addressBytes = decodeAddress(address) ?: return null
     val path = value["derivationPath"]
     if ((type == "seed" && (path !is String || !canonicalPath(path))) ||
-      (type == "private-key" && path != null)
+      (type == "private-key" && value.containsKey("derivationPath"))
     ) return null
     val expectedId = "local:$vaultId:${address.lowercase()}"
     if (value["id"] != expectedId) return null
@@ -338,7 +340,8 @@ internal object AndroidNativeTransferRequestParser {
   private fun lowerHex(value: Char) = value in '0'..'9' || value in 'a'..'f'
 
   private val ROOT_KEYS = setOf("kind", "phase", "confirmable", "operationId", "signer", "chain", "recipient", "transaction", "reviewEvidence", "preflightFingerprint", "configFingerprint", "evidenceExpiresAtMs", "createdAtMs")
-  private val SIGNER_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
   private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
   private val CURRENCY_KEYS = setOf("symbol", "decimals")
   private val RECIPIENT_KEYS = setOf("address")
@@ -491,7 +494,7 @@ internal object AndroidNativeTransferAnalyzer {
 
   private fun word(bytes: ByteArray, offset: Int) = BigInteger(1, bytes.copyOfRange(offset, offset + 32))
   private fun direct(bytes: ByteArray) = ByteBuffer.allocateDirect(bytes.size).apply { put(bytes); flip() }
-  private fun wipe(buffer: ByteBuffer) { for (index in 0 until buffer.capacity()) buffer.put(index, 0) }
+  private fun wipe(buffer: ByteBuffer) = AndroidByteBufferWiper.wipe(buffer)
   private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
   private val MAX_UINT64 = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE)
   private val MAX_GAS_LIMIT = BigInteger.valueOf(12_500_000L)
@@ -539,8 +542,13 @@ internal object AndroidNativeTransferReviewPolicy {
       if (request.feeEdit != null) {
         add("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
       }
-      if (analysis.value == BigInteger.ZERO) add("This transaction sends no native currency, but it can still spend a network fee.")
-      if (request.signer.addressBytes.contentEquals(request.recipientBytes)) add("You are sending to this same account.")
+      val zeroValue = analysis.value == BigInteger.ZERO
+      val selfTransfer = request.signer.addressBytes.contentEquals(request.recipientBytes)
+      when {
+        zeroValue && selfTransfer -> add("Self-transfer: no currency moves; only the network fee is spent.")
+        zeroValue -> add("No currency moves; only the network fee is spent.")
+        selfTransfer -> add("This sends currency back to the same account.")
+      }
       if (request.chain.testnet) add("This transfer is on a test network.")
       if (request.contact != null) add("The saved recipient label is local and not verified.")
       if (request.recipientCode == "contract") add("The recipient contains contract code.")
@@ -642,7 +650,7 @@ internal object AndroidNativeTransferFinalizer {
     value.rawTransaction.fill(0); value.transactionHash.fill(0); value.recoveredSigner.fill(0)
   }
 
-  private fun wipe(buffer: ByteBuffer) { for (index in 0 until buffer.capacity()) buffer.put(index, 0) }
+  private fun wipe(buffer: ByteBuffer) = AndroidByteBufferWiper.wipe(buffer)
   private const val CORE_OK = 0
   private const val CORE_INVALID_ARGUMENT = 1
   private const val SIGNATURE_LENGTH = 65

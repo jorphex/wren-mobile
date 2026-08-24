@@ -1116,8 +1116,9 @@ describe("native core boundary", () => {
     );
     assert.match(
       types,
-      /export type WrenVaultContractCallSigningRequest = Omit<\s*DomainContractCallSigningRequest,\s*"reviewEvidence"\s*>/,
+      /export type WrenVaultContractCallSigningRequest = Omit<\s*DomainContractCallSigningRequest,\s*"reviewEvidence" \| "signer"\s*>/,
     );
+    assert.match(types, /readonly signer: WrenVaultBridgeSigner/);
     assert.match(
       types,
       /DomainContractCallSigningRequest\["reviewEvidence"\],\s*"feeEdit"/,

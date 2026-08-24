@@ -51,7 +51,9 @@ internal object AndroidEip7702RevocationRequestParser {
       value["profile"] != "eip7702-self-revocation-type4-v1" || value["confirmable"] != false
     ) return null
     val operationId = string(value["operationId"], 37)?.takeIf(OPERATION_ID::matches) ?: return null
-    val signer = parseSigner(record(value["signer"], SIGNER_KEYS) ?: return null) ?: return null
+    val signerValue = value["signer"] as? Map<*, *> ?: return null
+    val signerKeys = if (signerValue["type"] == "seed") SIGNER_SEED_KEYS else SIGNER_PRIVATE_KEY_KEYS
+    val signer = parseSigner(record(signerValue, signerKeys) ?: return null) ?: return null
     val chain = (value["chain"] as? Map<*, *>) ?: return null
     if (chain.keys != CHAIN_KEYS || chain["id"] !is String || !CAIP_CHAIN.matches(chain["id"] as String)) return null
     val chainId = chain["id"] as String
@@ -112,7 +114,7 @@ internal object AndroidEip7702RevocationRequestParser {
     val vaultId = (value["vaultId"] as? String)?.takeIf { VAULT_ID.matches(it) } ?: return null
     val path = value["derivationPath"]
     if (type == "seed" && (path !is String || !PATH.matches(path))) return null
-    if (type == "private-key" && path != null) return null
+    if (type == "private-key" && value.containsKey("derivationPath")) return null
     return AndroidEip7702RevocationSigner(id, vaultId, type, address, decodeHex(address) ?: return null, path as String?)
   }
 
@@ -151,7 +153,8 @@ internal object AndroidEip7702RevocationRequestParser {
   }
 
   private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "signer", "chain", "transaction", "reviewEvidence", "preflightFingerprint", "configFingerprint", "evidenceExpiresAtMs", "createdAtMs")
-  private val SIGNER_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
+  private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
   private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
   private val CURRENCY_KEYS = setOf("symbol", "decimals")
   private val TRANSACTION_KEYS = setOf("chainId", "nonce", "authorizationNonce", "expectedFinalNonce", "to", "value", "data", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "authorizationAddress", "templateSerialized")
