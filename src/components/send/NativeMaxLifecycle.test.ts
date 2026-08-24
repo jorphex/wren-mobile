@@ -18,9 +18,8 @@ test("expired native Max cannot be promoted through an old review request", asyn
   for (const required of [
     "cancelRequests();",
     'setStage("new");',
-    "setReviewRequest(undefined);",
-    "setReview(undefined);",
-    "setPreflight(undefined);",
+    "setExecutionOutcome(undefined);",
+    "setMaxQuote(undefined);",
     'text: "Max quote expired. Calculate Max again."',
   ]) {
     assert.match(

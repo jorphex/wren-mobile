@@ -57,7 +57,7 @@ test("Earn uses the shared Wren-native screen, list, and state system", () => {
   const primitives = earnPrimitives;
   assert.match(overview, /WrenScreen/u);
   assert.match(overview, /WrenStateView/u);
-  assert.match(overview, /WrenEvidenceText/u);
+  assert.doesNotMatch(overview, /WrenEvidenceText/u);
   assert.match(overview, /hero=\{<EarnHero \/>\}/u);
   assert.match(detail, /WrenScreen/u);
   assert.doesNotMatch(detail, /WrenEvidenceText/u);
@@ -91,21 +91,17 @@ test("Kong metadata remains account-free and optional", () => {
   assert.match(catalogHook, /createKongEarnCatalogMetadataAdapter\(\)/u);
   assert.match(catalogHook, /kong\.fetch\(\)\.catch\(\(\) => undefined\)/u);
   assert.doesNotMatch(catalogHook, /kong\.fetch\([^)]*[Aa]ccount/u);
-  assert.match(overview, /Yearn Kong · APY, TVL, and risk/u);
-  assert.match(overview, /WrenEvidenceText trust="third-party"/u);
-  assert.match(overview, /catalog\.metadataPhase === "loading"/u);
-  assert.match(
-    overview,
-    /vault list is fixed locally\. Unverified Yearn APY, TVL, and risk data is unavailable/iu,
-  );
+  assert.doesNotMatch(overview, /Yearn Kong|WrenEvidenceText/u);
+  assert.doesNotMatch(overview, /Market observations|market data unavailable/u);
   assert.doesNotMatch(detail, /Yearn Kong|formatObservationTime/u);
 });
 
-test("Earn detail keeps unavailable remote evidence quiet and real positions conditional", () => {
+test("Earn detail keeps unavailable evidence and position internals quiet", () => {
   assert.match(detail, /catalog\.phase === "ready"/u);
-  assert.match(detail, /<EarnSection label="Account" list>/u);
-  assert.match(detail, /const hasVisiblePosition = positionSnapshot/u);
-  assert.match(detail, /visibleEarnPositionVariants\(snapshot\)/u);
+  assert.match(detail, /<EarnAccountSelector/u);
+  assert.doesNotMatch(detail, /<EarnSection label="Account" list>/u);
+  assert.match(detail, /styles\.marketSummary/u);
+  assert.doesNotMatch(detail, /label="Yearn data"/u);
   assert.match(detail, /View on Yearn \(external\)/u);
   assert.doesNotMatch(detail, /smart-contract and strategy risk/u);
   assert.match(detail, /useSingleNavigation/u);
@@ -118,16 +114,14 @@ test("Earn detail keeps unavailable remote evidence quiet and real positions con
     /accessibilityLabel=\{`\$\{earnVariantTitle[\s\S]*\$\{description\}`\}/u,
   );
   assert.match(detail, /Deposit BOLD through the fixed zap/u);
-  assert.match(detail, /hasVisiblePosition && positionSnapshot/u);
-  assert.match(detail, /<EarnSection label="Position">/u);
-  assert.doesNotMatch(detail, /<EarnSection flow label="Position">/u);
+  assert.doesNotMatch(detail, /PositionState|CooldownFacts/u);
+  assert.doesNotMatch(detail, /<EarnSection[^>]*label="Position"/u);
+  assert.match(detail, /Higher APY with a timed exit/u);
 });
 
 test("Earn account-derived values follow the fail-closed global privacy setting", () => {
   assert.match(detail, /useBalancePrivacyPresentation\(database, \[\]\)/u);
   assert.match(detail, /valuesHidden=\{privacy\.accountValuesHidden\}/u);
-  assert.match(detail, /valuesHidden = true/u);
-  assert.match(detail, /\? MASKED_BALANCE_VALUE/u);
   assert.match(workflowActions, /valuesHidden = true/u);
   assert.match(
     workflowActions,
@@ -158,7 +152,7 @@ test("position reads are one-vault, focus-scoped, and cancelled on blur or backg
     detail,
     /Balance, position, and cooldown|No vault shares were found/u,
   );
-  assert.match(detail, /Position data is over five minutes old/u);
+  assert.doesNotMatch(detail, /Position data is over five minutes old/u);
 });
 
 test("Earn route delegates qualification-only mutation to its bounded action surface", () => {
@@ -168,12 +162,19 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
   assert.match(workflowActions, /canExecuteEarnWorkflow === true/u);
   assert.match(workflowActions, /WorkflowAvailability/u);
   assert.match(workflowActions, /Checking action availability/u);
-  assert.match(workflowActions, /cannot open secure Earn reviews/u);
+  assert.match(workflowActions, /Secure Earn review is unavailable/u);
   assert.match(workflowActions, /Action availability could not be checked/u);
   assert.match(workflowActions, /executeQualificationEarnWorkflowStep/u);
+  assert.match(detail, /metadata=\{catalog\.metadata\}/u);
+  assert.match(workflowActions, /\.\.\.\(metadata \? \{ metadata \} : \{\}\)/u);
   assert.match(workflowActions, /new AbortController\(\)/u);
   assert.match(workflowActions, /signal: controller\.signal/u);
-  assert.match(workflowActions, /AppState\.addEventListener/u);
+  assert.doesNotMatch(workflowActions, /AppState\.addEventListener/u);
+  assert.match(workflowRuntime, /protectedReviewActive/u);
+  assert.match(
+    workflowRuntime,
+    /state !== "active" && !protectedReviewActive/u,
+  );
   assert.match(workflowActions, /return invalidateAttempt;/u);
   assert.match(workflowActions, /actionGate\.release\(\)/u);
   assert.match(workflowActions, /EarnAmountInputError/u);

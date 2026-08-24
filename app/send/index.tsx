@@ -1,10 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import {
-  useFocusEffect,
-  useLocalSearchParams,
-  useNavigation,
-  useRouter,
-} from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -16,29 +11,16 @@ import {
   findNodeHandle,
 } from "react-native";
 
-import { RpcRouter } from "../../src/adapters/rpc/router";
+import { RpcAdapterError, RpcRouter } from "../../src/adapters/rpc/router";
 import { readEvmChainRegistryInTransaction } from "../../src/adapters/sqlite/chains";
 import { listContactsInTransaction } from "../../src/adapters/sqlite/contacts";
 import { readAccountRegistryInTransaction } from "../../src/adapters/sqlite/accountRegistry";
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
 import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
-import { compactContactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
-import {
-  buildNativeSendReview,
-  type NativeSendReviewRequest,
-} from "../../src/application/nativeSendReview";
-import {
-  buildNativeTransferPreflight,
-  NativeTransferPreflightAuthorityError,
-} from "../../src/application/nativeTransferPreflight";
-import {
-  buildNativeMax,
-  revalidateNativeMaxForPreflight,
-} from "../../src/application/nativeMax";
-import {
-  buildProductionErc20TransferPreflight,
-  Erc20TransferExecutionError,
-} from "../../src/application/erc20TransferExecution";
+import type { NativeSendReviewRequest } from "../../src/application/nativeSendReview";
+import { NativeTransferPreflightAuthorityError } from "../../src/application/nativeTransferPreflight";
+import { buildNativeMax } from "../../src/application/nativeMax";
+import { Erc20TransferExecutionError } from "../../src/application/erc20TransferExecution";
 import {
   cancelProductionTransactionExecution,
   executeAndSubmitErc20Transfer,
@@ -70,19 +52,14 @@ import type { Contact } from "../../src/domain/contact";
 import {
   NATIVE_TRANSFER_PREFLIGHT_VALIDATION,
   NativeTransferPreflightError,
-  type NativeTransferPreflight,
 } from "../../src/domain/nativeTransferPreflight";
-import type { Erc20TransferPreflight } from "../../src/domain/erc20TransferPreflight";
 import type { NativeMaxQuote } from "../../src/domain/nativeMaxQuote";
 import {
   isSendSupportedChain,
   parseSendRouteAsset,
   type SendRouteAsset,
 } from "../../src/domain/sendRouteAsset";
-import {
-  parseNativeSendAmount,
-  type NativeSendReview,
-} from "../../src/domain/send";
+import { parseNativeSendAmount } from "../../src/domain/send";
 import {
   classifyManualRecipientInput,
   resolveSendRecipient,
@@ -113,18 +90,11 @@ import {
   SendOutcome,
   type SendOutcomeState,
 } from "../../src/components/send/SendOutcome";
-import {
-  SendDraftReview,
-  SendFinalCheck,
-} from "../../src/components/send/SendReview";
-import {
-  Erc20FinalCheck,
-  Erc20TransferComposer,
-} from "../../src/components/send/Erc20SendPresentation";
+import { Erc20TransferComposer } from "../../src/components/send/Erc20SendPresentation";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import { wrenSpace } from "../../src/design/wren";
 
-type Stage = "new" | "review" | "evidence" | "outcome";
+type Stage = "new" | "outcome";
 const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 
 interface SendMessage {
@@ -202,11 +172,24 @@ function safeFailure(error: unknown, preflight = false): SendMessage {
       tone: "error",
     };
   }
+  if (error instanceof RpcAdapterError) {
+    return {
+      text:
+        error.code === "wrong-chain"
+          ? "The RPC answered for another network. Check this network in Control."
+          : "Could not reach this network. Try again or check its RPC in Control.",
+      title:
+        error.code === "wrong-chain"
+          ? "Wrong network response"
+          : "Network unavailable",
+      tone: "error",
+    };
+  }
   return {
     text: preflight
-      ? "Final checks failed. Nothing was signed or sent. Try again."
-      : "Transfer review could not be prepared. Nothing was signed or sent. Try again.",
-    title: preflight ? "Final check failed" : "Review unavailable",
+      ? "Could not check this transfer. Try again."
+      : "Could not prepare this transfer. Try again.",
+    title: preflight ? "Check failed" : "Review unavailable",
     tone: "error",
   };
 }
@@ -244,24 +227,17 @@ export default function SendScreen() {
     useState<ParsedAddressQr["format"]>();
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [stage, setStage] = useState<Stage>("new");
-  const [reviewRequest, setReviewRequest] = useState<NativeSendReviewRequest>();
-  const [review, setReview] = useState<NativeSendReview>();
-  const [reviewRecipientProvenance, setReviewRecipientProvenance] =
-    useState<string>();
-  const [preflight, setPreflight] = useState<NativeTransferPreflight>();
   const [maxQuote, setMaxQuote] = useState<NativeMaxQuote>();
-  const [loading, setLoading] = useState<
-    "max" | "review" | "preflight" | "execution"
-  >();
+  const [loading, setLoading] = useState<"max" | "execution">();
   const [message, setMessage] = useState<SendMessage>();
   const [executionOutcome, setExecutionOutcome] = useState<SendOutcomeState>();
-  const [evidenceStale, setEvidenceStale] = useState(false);
   const loadGeneration = useRef(0);
   const requestGeneration = useRef(0);
   const activeRouter = useRef<RpcRouter | undefined>(undefined);
   const ensRevalidationAbort = useRef<AbortController | undefined>(undefined);
   const maxAmountDerived = useRef(false);
   const executionAbort = useRef<AbortController | undefined>(undefined);
+  const protectedReviewActive = useRef(false);
   const focused = useRef(false);
   const [isFocused, setIsFocused] = useState(false);
   const scanConsumed = useRef(false);
@@ -353,13 +329,8 @@ export default function SendScreen() {
   const invalidateReview = useCallback(() => {
     cancelRequests();
     setStage("new");
-    setReviewRequest(undefined);
-    setReview(undefined);
-    setReviewRecipientProvenance(undefined);
-    setPreflight(undefined);
     clearMaxAmount();
     setExecutionOutcome(undefined);
-    setEvidenceStale(false);
     setMessage(undefined);
   }, [cancelRequests, clearMaxAmount]);
 
@@ -453,6 +424,11 @@ export default function SendScreen() {
       invalidateReview();
       setPublicState(undefined);
       const subscription = AppState.addEventListener("change", (nextState) => {
+        // Android's device-credential prompt temporarily changes AppState.
+        // The native signer owns that protected interval and independently
+        // rejects a result if foreground authority is lost. Cancelling here
+        // would cancel the signer simply because the user authenticated.
+        if (protectedReviewActive.current) return;
         if (nextState !== "active") {
           loadGeneration.current += 1;
           invalidateReview();
@@ -490,18 +466,6 @@ export default function SendScreen() {
   );
 
   useEffect(() => {
-    if (!preflight) return;
-    const expiry = preflight.evidence.expiresAtMs;
-    const expire = () => {
-      setEvidenceStale(true);
-    };
-    const delay = Math.max(0, expiry - Date.now());
-    const timer = setTimeout(expire, delay);
-    if (delay === 0) expire();
-    return () => clearTimeout(timer);
-  }, [preflight]);
-
-  useEffect(() => {
     if (!maxQuote) return;
     const delay = Math.max(0, maxQuote.evidence.expiresAtMs - Date.now());
     const timer = setTimeout(() => {
@@ -512,12 +476,7 @@ export default function SendScreen() {
       }
       setMaxQuote(undefined);
       setStage("new");
-      setReviewRequest(undefined);
-      setReview(undefined);
-      setReviewRecipientProvenance(undefined);
-      setPreflight(undefined);
       setExecutionOutcome(undefined);
-      setEvidenceStale(false);
       setMessage({
         text: "Max quote expired. Calculate Max again.",
         tone: "error",
@@ -716,183 +675,11 @@ export default function SendScreen() {
     selectedSigner,
   ]);
 
-  const buildReview = useCallback(async () => {
-    if (!publicState || !selectedSigner || !canReview) return;
-    cancelRequests();
-    const generation = requestGeneration.current;
-    setLoading("review");
-    setMessage(undefined);
-    try {
-      if (!(await revalidateEnsForAdmission())) {
-        if (generation === requestGeneration.current && focused.current) {
-          setMessage({
-            text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address.",
-            tone: "error",
-          });
-        }
-        return;
-      }
-      if (
-        generation !== requestGeneration.current ||
-        !focused.current ||
-        AppState.currentState !== "active"
-      )
-        return;
-      const recipient = recipientInput();
-      if (!recipient) return;
-      const request: NativeSendReviewRequest = Object.freeze({
-        signerId: selectedSigner.id,
-        recipient,
-        amountDecimal,
-      });
-      const rpc = new RpcRouter({
-        chainId: publicState.chain.id,
-        endpoints: publicState.chain.rpcEndpoints,
-      });
-      activeRouter.current = rpc;
-      const next = await buildNativeSendReview(database, rpc, request);
-      if (
-        generation !== requestGeneration.current ||
-        !focused.current ||
-        AppState.currentState !== "active"
-      )
-        return;
-      setReviewRequest(request);
-      setReview(next);
-      setReviewRecipientProvenance(
-        recipient.kind === "contact"
-          ? `${recipient.label} · local label · ${compactContactOutsideWrenStatus(
-              publicState.contacts.find(
-                (contact) => contact.id === recipient.contactId,
-              )?.checkedOutsideWrenAt,
-            )}`
-          : manualRecipientProvenance === "ens" && ensObservation
-            ? `ENS ${ensObservation.name} · resolved on Ethereum Mainnet`
-            : manualRecipientProvenance === "scanned"
-              ? scannedFormat === "ethereum-uri"
-                ? "Scanned address-only Ethereum URI"
-                : "Scanned bare address"
-              : "Manual address",
-      );
-      setPreflight(undefined);
-      setEvidenceStale(false);
-      setStage("review");
-    } catch (error) {
-      if (generation === requestGeneration.current && focused.current) {
-        setMessage(safeFailure(error));
-      }
-    } finally {
-      if (generation === requestGeneration.current) {
-        activeRouter.current = undefined;
-        setLoading(undefined);
-      }
-    }
-  }, [
-    amountDecimal,
-    canReview,
-    cancelRequests,
-    database,
-    publicState,
-    ensObservation,
-    manualRecipientProvenance,
-    scannedFormat,
-    revalidateEnsForAdmission,
-    recipientInput,
-    selectedSigner,
-  ]);
-
-  const buildPreflight = useCallback(async () => {
-    if (!reviewRequest || !publicState) return;
-    cancelRequests();
-    const generation = requestGeneration.current;
-    setLoading("preflight");
-    setMessage(undefined);
-    try {
-      if (generation !== requestGeneration.current || !focused.current) return;
-      if (!(await revalidateEnsForAdmission())) {
-        if (generation === requestGeneration.current && focused.current) {
-          setMessage({
-            text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address.",
-            tone: "error",
-          });
-        }
-        return;
-      }
-      if (
-        generation !== requestGeneration.current ||
-        !focused.current ||
-        AppState.currentState !== "active"
-      )
-        return;
-      const rpc = new RpcRouter({
-        chainId: publicState.chain.id,
-        endpoints: publicState.chain.rpcEndpoints,
-      });
-      activeRouter.current = rpc;
-      const currentRecipient = recipientInput();
-      if (!currentRecipient) return;
-      const next = maxQuote
-        ? await revalidateNativeMaxForPreflight(
-            database,
-            rpc,
-            maxQuote,
-            currentRecipient,
-          )
-        : await buildNativeTransferPreflight(database, rpc, reviewRequest);
-      if (
-        generation !== requestGeneration.current ||
-        !focused.current ||
-        AppState.currentState !== "active"
-      )
-        return;
-      setPreflight(next);
-      setEvidenceStale(false);
-      setStage("evidence");
-    } catch (error) {
-      if (generation === requestGeneration.current && focused.current) {
-        if (maxQuote) {
-          invalidateReview();
-          setMessage({
-            text: "Max quote expired. Calculate Max again.",
-            tone: "error",
-          });
-        } else {
-          setMessage(safeFailure(error, true));
-        }
-      }
-    } finally {
-      if (generation === requestGeneration.current) {
-        activeRouter.current = undefined;
-        setLoading(undefined);
-      }
-    }
-  }, [
-    cancelRequests,
-    database,
-    invalidateReview,
-    publicState,
-    maxQuote,
-    revalidateEnsForAdmission,
-    recipientInput,
-    reviewRequest,
-  ]);
-
-  const backToNew = useCallback(() => {
-    cancelRequests();
-    setStage("new");
-    setReview(undefined);
-    setReviewRecipientProvenance(undefined);
-    setPreflight(undefined);
-    setExecutionOutcome(undefined);
-    setEvidenceStale(false);
-    setMessage(undefined);
-  }, [cancelRequests]);
-
   const executeTransfer = useCallback(async () => {
     if (
-      !reviewRequest ||
-      !preflight ||
-      evidenceStale ||
+      !publicState ||
+      !selectedSigner ||
+      !canReview ||
       loading !== undefined ||
       vault.phase !== "ready" ||
       !vault.status.canSignNativeTransfer
@@ -921,10 +708,22 @@ export default function SendScreen() {
         AppState.currentState !== "active"
       )
         return;
+      const recipient = recipientInput();
+      if (!recipient) return;
+      const reviewRequest: NativeSendReviewRequest = Object.freeze({
+        signerId: selectedSigner.id,
+        recipient,
+        amountDecimal,
+      });
       const result = await executeAndSubmitNativeTransfer(
         database,
         reviewRequest,
-        { signal: abort.signal },
+        {
+          signal: abort.signal,
+          beforeNativeSigning: async () => {
+            protectedReviewActive.current = true;
+          },
+        },
       );
       if (
         generation !== requestGeneration.current ||
@@ -934,72 +733,46 @@ export default function SendScreen() {
         return;
       }
       if (result.outcome === "rejected") {
-        setMessage({
-          text: "Review declined. Nothing was signed or sent.",
-          tone: "notice",
-        });
+        setMessage(undefined);
         return;
       }
       if (result.outcome === "expired") {
-        setEvidenceStale(true);
         setMessage({
-          text: "The review expired. Run the final check again.",
+          text: "Fee changed. Review again.",
           tone: "error",
         });
         return;
       }
       if (result.outcome === "interrupted") {
-        setMessage({
-          text: "Review interrupted. Nothing was signed or sent.",
-          tone: "notice",
-        });
+        setMessage(undefined);
         return;
       }
       if (!("operation" in result)) throw new Error("invalid transfer result");
       setExecutionOutcome(result);
       setStage("outcome");
-    } catch {
+    } catch (error) {
       if (generation === requestGeneration.current && focused.current) {
-        setMessage({
-          text: "Transfer did not complete. Check Activity before trying again.",
-          tone: "error",
-        });
+        setMessage(safeFailure(error, true));
       }
     } finally {
+      protectedReviewActive.current = false;
       if (generation === requestGeneration.current) {
         executionAbort.current = undefined;
         setLoading(undefined);
       }
     }
   }, [
+    amountDecimal,
+    canReview,
     cancelRequests,
     database,
-    evidenceStale,
     loading,
-    preflight,
+    publicState,
+    recipientInput,
     revalidateEnsForAdmission,
-    reviewRequest,
+    selectedSigner,
     vault,
   ]);
-
-  const backToReview = useCallback(() => {
-    cancelRequests();
-    setStage("review");
-    setPreflight(undefined);
-    setExecutionOutcome(undefined);
-    setEvidenceStale(false);
-    setMessage(undefined);
-  }, [cancelRequests]);
-
-  const navigation = useNavigation();
-  useEffect(() => {
-    return navigation.addListener("beforeRemove", (event) => {
-      if (stage === "new" || stage === "outcome") return;
-      event.preventDefault();
-      if (stage === "review") backToNew();
-      else backToReview();
-    });
-  }, [backToNew, backToReview, navigation, stage]);
 
   const setManualRecipient = useCallback(
     (value: string) => {
@@ -1094,53 +867,18 @@ export default function SendScreen() {
     <WrenActionShelf>
       {stage === "new" ? (
         <WrenButton
-          busy={loading === "review"}
-          busyLabel="Building review…"
-          disabled={!canReview || loading === "review"}
-          label="Review transfer"
-          onPress={() => void buildReview()}
+          accessibilityHint="Opens the protected review before anything is signed"
+          busy={loading === "execution"}
+          busyLabel="Opening secure review…"
+          disabled={
+            !canReview ||
+            loading !== undefined ||
+            vault.phase !== "ready" ||
+            !vault.status.canSignNativeTransfer
+          }
+          label="Review and send"
+          onPress={() => void executeTransfer()}
         />
-      ) : stage === "review" ? (
-        <>
-          <WrenButton
-            label="Edit transfer"
-            onPress={backToNew}
-            variant="secondary"
-          />
-          <WrenButton
-            busy={loading === "preflight"}
-            busyLabel="Checking…"
-            label="Check fee"
-            onPress={() => void buildPreflight()}
-          />
-        </>
-      ) : stage === "evidence" && preflight ? (
-        evidenceStale ? (
-          <WrenButton
-            busy={loading === "preflight"}
-            busyLabel="Checking…"
-            label="Refresh final check"
-            onPress={() => void buildPreflight()}
-          />
-        ) : (
-          <>
-            <WrenButton
-              label="Back"
-              onPress={backToReview}
-              variant="secondary"
-            />
-            <WrenButton
-              accessibilityHint="Rebuilds current evidence, then opens the native authority review"
-              busy={loading === "execution"}
-              busyLabel="Opening native review…"
-              disabled={
-                vault.phase !== "ready" || !vault.status.canSignNativeTransfer
-              }
-              label="Open native review"
-              onPress={() => void executeTransfer()}
-            />
-          </>
-        )
       ) : stage === "outcome" && executionOutcome ? (
         <>
           <WrenButton label="Done" onPress={leaveSend} variant="secondary" />
@@ -1155,12 +893,7 @@ export default function SendScreen() {
 
   if (publicError) {
     return (
-      <WrenScreen
-        hero={<View />}
-        onBack={leaveSend}
-        scroll={false}
-        title="Send"
-      >
+      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             actionLabel="Try again"
@@ -1177,12 +910,7 @@ export default function SendScreen() {
 
   if (!publicState) {
     return (
-      <WrenScreen
-        hero={<View />}
-        onBack={leaveSend}
-        scroll={false}
-        title="Send"
-      >
+      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             kind="loading"
@@ -1196,12 +924,7 @@ export default function SendScreen() {
 
   if (routeAsset.kind === "invalid") {
     return (
-      <WrenScreen
-        hero={<View />}
-        onBack={leaveSend}
-        scroll={false}
-        title="Send"
-      >
+      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             actionLabel="Back to assets"
@@ -1217,17 +940,12 @@ export default function SendScreen() {
 
   if (!isSendSupportedChain(publicState.chain.id)) {
     return (
-      <WrenScreen
-        hero={<View />}
-        onBack={leaveSend}
-        scroll={false}
-        title="Send"
-      >
+      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             actionLabel="Manage networks"
             kind="empty"
-            message="Sending is not available on this Home network. Nothing was signed or sent."
+            message="Choose a supported Home network."
             onAction={() => navigateOnce("/networks")}
             title="Send unavailable"
           />
@@ -1239,17 +957,12 @@ export default function SendScreen() {
   if (routeAsset.kind === "erc20") {
     if (routeAsset.chainId !== publicState.chain.id) {
       return (
-        <WrenScreen
-          hero={<View />}
-          onBack={leaveSend}
-          scroll={false}
-          title="Send token"
-        >
+        <WrenScreen onBack={leaveSend} scroll={false} title="Send token">
           <View style={styles.centered}>
             <WrenStateView
               actionLabel="Back to assets"
               kind="empty"
-              message="Set this token's network as Home before sending. Nothing was signed or sent."
+              message="Set this token's network as Home."
               onAction={() => navigateOnce("/assets")}
               title="Choose the token network"
             />
@@ -1263,12 +976,7 @@ export default function SendScreen() {
       vault.status.canTransferErc20 !== true
     ) {
       return (
-        <WrenScreen
-          hero={<View />}
-          onBack={leaveSend}
-          scroll={false}
-          title="Send token"
-        >
+        <WrenScreen onBack={leaveSend} scroll={false} title="Send token">
           <View style={styles.centered}>
             <WrenStateView
               actionLabel="Back to assets"
@@ -1287,7 +995,6 @@ export default function SendScreen() {
         onDone={leaveSend}
         onViewActivity={() => navigateOnce("/activity")}
         publicState={publicState}
-        qualificationBuild={vault.status.qualificationBuild}
         route={routeAsset}
       />
     );
@@ -1299,17 +1006,12 @@ export default function SendScreen() {
     routeAsset.chainId !== publicState.chain.id
   ) {
     return (
-      <WrenScreen
-        hero={<View />}
-        onBack={leaveSend}
-        scroll={false}
-        title="Send"
-      >
+      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             actionLabel="Manage networks"
             kind="empty"
-            message="Set this network as Home before sending. Nothing was signed or sent."
+            message="Set this network as Home."
             onAction={() => navigateOnce("/networks")}
             title="Choose the sending network"
           />
@@ -1320,18 +1022,7 @@ export default function SendScreen() {
 
   return (
     <>
-      <WrenScreen
-        actionShelf={actionShelf}
-        hero={<View />}
-        onBack={
-          stage === "new" || stage === "outcome"
-            ? leaveSend
-            : stage === "review"
-              ? backToNew
-              : backToReview
-        }
-        title="Send"
-      >
+      <WrenScreen actionShelf={actionShelf} onBack={leaveSend} title="Send">
         <View
           importantForAccessibility={
             contactPickerOpen || scanOpen ? "no-hide-descendants" : "auto"
@@ -1355,7 +1046,7 @@ export default function SendScreen() {
                     ? "Loading balance…"
                     : "Balance unavailable"
               }
-              canReview={canReview && loading !== "review"}
+              canReview={canReview && loading !== "execution"}
               canUseMax={
                 Boolean(selectedSigner) &&
                 Boolean(resolvedRecipient) &&
@@ -1399,7 +1090,7 @@ export default function SendScreen() {
               onOpenScanner={openScanner}
               onCopyRecipient={() => void copyResolvedRecipient()}
               onRefreshBalance={nativeBalance.refresh}
-              onReview={() => void buildReview()}
+              onReview={() => void executeTransfer()}
               onUseMax={() => void buildMax()}
               onSetManualAddress={setManualRecipient}
               recentRecipientSuggestions={
@@ -1417,25 +1108,6 @@ export default function SendScreen() {
               usingMax={loading === "max"}
               ref={stageHeading}
               signer={publicState.signer}
-            />
-          ) : stage === "review" && review ? (
-            <SendDraftReview
-              amountsHidden={privacy.accountValuesHidden}
-              recipientProvenance={reviewRecipientProvenance}
-              review={review}
-              ref={stageHeading}
-            />
-          ) : stage === "evidence" && preflight ? (
-            <SendFinalCheck
-              amountsHidden={privacy.accountValuesHidden}
-              evidenceStale={evidenceStale}
-              loading={loading === "preflight"}
-              preflight={preflight}
-              recipientProvenance={reviewRecipientProvenance}
-              ref={stageHeading}
-              signingAvailable={
-                vault.phase === "ready" && vault.status.canSignNativeTransfer
-              }
             />
           ) : stage === "outcome" && executionOutcome ? (
             <SendOutcome outcome={executionOutcome} ref={stageHeading} />
@@ -1504,15 +1176,12 @@ function Erc20SendScreen({
   onDone,
   onViewActivity,
   publicState,
-  qualificationBuild,
   route,
 }: {
   readonly focused: boolean;
   readonly onDone: () => void;
   readonly onViewActivity: () => void;
   readonly publicState: PublicState;
-  /** Native-attested build identity; never a caller-controlled product flag. */
-  readonly qualificationBuild: boolean;
   readonly route: Extract<SendRouteAsset, { readonly kind: "erc20" }>;
 }) {
   const database = useSQLiteContext();
@@ -1534,10 +1203,9 @@ function Erc20SendScreen({
     useState<RecipientStatus>("empty");
   const [recipientError, setRecipientError] = useState<RecipientError>();
   const [amountDecimal, setAmountDecimal] = useState("");
-  const [preflight, setPreflight] = useState<Erc20TransferPreflight>();
   const [outcome, setOutcome] = useState<SendOutcomeState>();
   const [message, setMessage] = useState<SendMessage>();
-  const [loading, setLoading] = useState<"review" | "execution">();
+  const [loading, setLoading] = useState<"execution">();
   const [contactOpen, setContactOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [scanError, setScanError] = useState<string>();
@@ -1545,10 +1213,10 @@ function Erc20SendScreen({
     Extract<AddressQrChainMatch, { kind: "chain-mismatch" }> | undefined
   >();
   const generation = useRef(0);
-  const router = useRef<RpcRouter | undefined>(undefined);
   const execution = useRef<AbortController | undefined>(undefined);
   const ensAdmission = useRef<AbortController | undefined>(undefined);
   const appIsActive = useRef(AppState.currentState === "active");
+  const protectedReviewActive = useRef(false);
   const scanConsumed = useRef(false);
   const heading = useRef<Text>(null);
 
@@ -1577,8 +1245,6 @@ function Erc20SendScreen({
 
   const cancel = useCallback(() => {
     generation.current += 1;
-    router.current?.cancelPending();
-    router.current = undefined;
     const activeExecution = execution.current;
     activeExecution?.abort();
     execution.current = undefined;
@@ -1604,11 +1270,13 @@ function Erc20SendScreen({
     appIsActive.current = AppState.currentState === "active";
     const subscription = AppState.addEventListener("change", (nextState) => {
       appIsActive.current = nextState === "active";
+      // Android authentication is part of the native review. The native
+      // boundary remains authoritative while its system prompt is visible.
+      if (protectedReviewActive.current) return;
       if (appIsActive.current) return;
       // Priced evidence is foreground-bound. A background transition discards
       // it and interrupts any native review owned by this screen.
       cancel();
-      setPreflight(undefined);
       setMessage(undefined);
     });
     return () => subscription.remove();
@@ -1636,25 +1304,12 @@ function Erc20SendScreen({
   }, [contactId, database, ensController, recipientText]);
 
   useEffect(() => {
-    if (!preflight) return;
-    const delay = Math.max(0, preflight.rail.evidence.expiresAtMs - Date.now());
-    const timer = setTimeout(() => {
-      setPreflight(undefined);
-      setMessage({
-        tone: "error",
-        text: "The final check expired. Review current network data again.",
-      });
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [preflight]);
-
-  useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const node = findNodeHandle(heading.current);
       if (node) AccessibilityInfo.setAccessibilityFocus(node);
     });
     return () => cancelAnimationFrame(frame);
-  }, [outcome, preflight]);
+  }, [outcome]);
 
   const resolvedRecipient = useMemo(() => {
     try {
@@ -1731,65 +1386,8 @@ function Erc20SendScreen({
     }
   }, [database, ensObservation, recipientSource]);
 
-  const buildReview = useCallback(async () => {
-    if (!canReview || !resolvedRecipient || amount === undefined) return;
-    cancel();
-    const request = generation.current;
-    setLoading("review");
-    setMessage(undefined);
-    try {
-      if (!(await revalidateEns())) {
-        throw new Erc20TransferExecutionError("authority-changed");
-      }
-      if (request !== generation.current || !focused || !appIsActive.current)
-        return;
-      const nextRouter = new RpcRouter({
-        chainId: publicState.chain.id,
-        endpoints: publicState.chain.rpcEndpoints,
-      });
-      router.current = nextRouter;
-      const next = await buildProductionErc20TransferPreflight(
-        database,
-        nextRouter,
-        {
-          signerId: publicState.signer.id,
-          contractAddress: route.contractAddress,
-          recipient: resolvedRecipient.address,
-          amountBaseUnits: amount,
-        },
-        qualificationBuild,
-      );
-      if (request !== generation.current || !focused || !appIsActive.current)
-        return;
-      setPreflight(next);
-    } catch {
-      if (request === generation.current && focused && appIsActive.current) {
-        setMessage({
-          tone: "error",
-          text: "Current token, balance, fee, and simulation checks could not be completed. Nothing was signed or sent.",
-        });
-      }
-    } finally {
-      if (request === generation.current) {
-        router.current = undefined;
-        setLoading(undefined);
-      }
-    }
-  }, [
-    amount,
-    canReview,
-    cancel,
-    database,
-    focused,
-    publicState,
-    qualificationBuild,
-    resolvedRecipient,
-    revalidateEns,
-    route.contractAddress,
-  ]);
-
   const executeTransfer = useCallback(async () => {
-    if (!preflight || !resolvedRecipient || amount === undefined) return;
+    if (!canReview || !resolvedRecipient || amount === undefined) return;
     cancel();
     const request = generation.current;
     const abort = new AbortController();
@@ -1810,26 +1408,24 @@ function Erc20SendScreen({
           recipient: resolvedRecipient.address,
           amountBaseUnits: amount,
         },
-        { signal: abort.signal },
+        {
+          signal: abort.signal,
+          beforeNativeSigning: async () => {
+            protectedReviewActive.current = true;
+          },
+        },
       );
       if (request !== generation.current || !focused || !appIsActive.current)
         return;
       if (result.outcome === "rejected") {
-        setMessage({
-          tone: "notice",
-          text: "Review declined. Nothing was signed or sent.",
-        });
+        setMessage(undefined);
       } else if (result.outcome === "expired") {
-        setPreflight(undefined);
         setMessage({
           tone: "error",
-          text: "The native review expired. Run the final check again.",
+          text: "Fee changed. Review again.",
         });
       } else if (result.outcome === "interrupted") {
-        setMessage({
-          tone: "notice",
-          text: "Review interrupted. Nothing was signed or sent.",
-        });
+        setMessage(undefined);
       } else if ("operation" in result) {
         setOutcome(result);
       }
@@ -1841,6 +1437,7 @@ function Erc20SendScreen({
         });
       }
     } finally {
+      protectedReviewActive.current = false;
       if (request === generation.current) {
         execution.current = undefined;
         setLoading(undefined);
@@ -1848,10 +1445,10 @@ function Erc20SendScreen({
     }
   }, [
     amount,
+    canReview,
     cancel,
     database,
     focused,
-    preflight,
     publicState.signer.id,
     resolvedRecipient,
     revalidateEns,
@@ -1861,7 +1458,6 @@ function Erc20SendScreen({
   const setRecipient = useCallback(
     (value: string, source: ManualRecipientProvenance = "manual") => {
       cancel();
-      setPreflight(undefined);
       setOutcome(undefined);
       setContactId(undefined);
       setEnsObservation(undefined);
@@ -1896,22 +1492,8 @@ function Erc20SendScreen({
   };
 
   const definition = token?.definition;
-  const editTokenTransfer = () => {
-    cancel();
-    setPreflight(undefined);
-    setMessage(undefined);
-  };
   const main = outcome ? (
     <SendOutcome outcome={outcome} ref={heading} />
-  ) : preflight && definition ? (
-    <Erc20FinalCheck
-      accountValuesHidden={privacy.accountValuesHidden}
-      chain={publicState.chain}
-      definition={definition}
-      preflight={preflight}
-      ref={heading}
-      signer={publicState.signer}
-    />
   ) : definition ? (
     <Erc20TransferComposer
       accountValuesHidden={privacy.accountValuesHidden}
@@ -1934,7 +1516,6 @@ function Erc20SendScreen({
       definition={definition}
       onAmountChange={(value) => {
         cancel();
-        setPreflight(undefined);
         setAmountDecimal(value);
       }}
       onChooseContact={() => contactFlight.run(() => setContactOpen(true))}
@@ -1967,7 +1548,7 @@ function Erc20SendScreen({
     <WrenStateView
       actionLabel="Refresh assets"
       kind="empty"
-      message="This token is not available in the current wallet inventory. Nothing was signed or sent."
+      message="This token is not in the current wallet inventory."
       onAction={portfolio.refresh}
       title="Token unavailable"
     />
@@ -2003,35 +1584,18 @@ function Erc20SendScreen({
                   />
                   <WrenButton label="View Activity" onPress={onViewActivity} />
                 </>
-              ) : preflight ? (
-                <>
-                  <WrenButton
-                    disabled={loading !== undefined}
-                    label="Edit transfer"
-                    onPress={editTokenTransfer}
-                    variant="secondary"
-                  />
-                  <WrenButton
-                    busy={loading === "execution"}
-                    busyLabel="Opening native review…"
-                    disabled={loading === "review"}
-                    label="Open native review"
-                    onPress={() => void executeTransfer()}
-                  />
-                </>
               ) : (
                 <WrenButton
-                  busy={loading === "review"}
-                  busyLabel="Checking…"
+                  busy={loading === "execution"}
+                  busyLabel="Opening secure review…"
                   disabled={!canReview}
-                  label="Review token transfer"
-                  onPress={() => void buildReview()}
+                  label="Review and send"
+                  onPress={() => void executeTransfer()}
                 />
               )}
             </WrenActionShelf>
           ) : undefined
         }
-        hero={<View />}
         onBack={onDone}
         title="Send token"
       >
@@ -2047,7 +1611,7 @@ function Erc20SendScreen({
               message={message.text}
               title={
                 message.title ??
-                (message.tone === "error" ? "Transfer changed" : "Note")
+                (message.tone === "error" ? "Check failed" : "Note")
               }
               tone={message.tone === "error" ? "danger" : "info"}
             />

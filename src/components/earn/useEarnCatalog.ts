@@ -13,7 +13,10 @@ import { subscribeToAccountRegistry } from "../../application/accountRegistry";
 import { readEarnReadAuthoritySnapshot } from "../../application/earnReadAuthority";
 import { startEarnReadLifecycle } from "../../application/earnReadLifecycle";
 import type { Account } from "../../domain/account";
-import type { EarnCatalogMetadataPort } from "../../ports/earnCatalogMetadata";
+import type {
+  EarnCatalogMetadataEvidence,
+  EarnCatalogMetadataPort,
+} from "../../ports/earnCatalogMetadata";
 
 export type EarnCatalogLoadPhase = "loading" | "ready" | "error";
 export type EarnMetadataLoadPhase =
@@ -25,6 +28,7 @@ interface EarnCatalogState {
   readonly accounts: readonly Account[];
   readonly selectedAccount: Account | undefined;
   readonly metadataPhase: EarnMetadataLoadPhase;
+  readonly metadata: EarnCatalogMetadataEvidence | undefined;
   readonly message: string | undefined;
 }
 
@@ -34,6 +38,7 @@ const INITIAL_STATE: EarnCatalogState = Object.freeze({
   accounts: Object.freeze([]),
   selectedAccount: undefined,
   metadataPhase: "loading",
+  metadata: undefined,
   message: undefined,
 });
 
@@ -94,6 +99,7 @@ export function useEarnCatalog() {
           accounts,
           selectedAccount: authority.selectedAccount ?? undefined,
           metadataPhase: "loading",
+          metadata: undefined,
           view: createEarnReadOnlyCatalogView(authority.chains),
           message: undefined,
         });
@@ -117,6 +123,7 @@ export function useEarnCatalog() {
       setState((current) => ({
         ...current,
         metadataPhase: metadata ? "ready" : "unavailable",
+        metadata,
         view: createEarnReadOnlyCatalogView(chains, metadata),
       }));
     } catch {

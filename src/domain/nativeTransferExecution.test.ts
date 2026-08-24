@@ -404,6 +404,18 @@ describe("native transfer execution boundary", () => {
     assert.equal(Transaction.from(rawTransaction).from, SIGNER.address);
   });
 
+  test("verifies a canonical zero-value transfer", async () => {
+    const reviewed = forgedRequest(request(), { value: 0n });
+    const rawTransaction = await signedRaw(reviewed);
+    const authorization = verifyNativeTransferSigningResult(reviewed, {
+      outcome: "signed",
+      identity: OPERATION_ID,
+      rawTransaction,
+    });
+    assert.equal(authorization.outcome, "signed");
+    assert.equal(Transaction.from(rawTransaction).value, 0n);
+  });
+
   test("accepts only exact frozen terminal evidence", () => {
     const reviewed = request();
     for (const outcome of ["rejected", "expired", "interrupted"] as const) {
@@ -622,7 +634,6 @@ describe("native transfer execution boundary", () => {
     const rawTransaction = await signedRaw(reviewed);
     const zeroAddress = "0x0000000000000000000000000000000000000000";
     const forged = [
-      forgedRequest(reviewed, { value: 0n }),
       forgedRequest(reviewed, { to: zeroAddress }),
       forgedRequest(reviewed, { gasLimit: 0n }),
       forgedRequest(reviewed, { gasLimit: 12_500_001n }),

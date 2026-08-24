@@ -14,16 +14,12 @@ import {
   defaultEarnDisplayVariant,
   earnVariantObservation,
   earnVaultExternalUrls,
-  formatEarnDuration,
-  formatEarnBaseUnits,
   formatUntrustedEarnPercent,
   formatUntrustedEarnRisk,
   formatUntrustedEarnUsd,
-  visibleEarnPositionVariants,
 } from "../../src/application/earnReadOnlyCatalog";
 import {
   EarnAccountSelector,
-  EarnFact,
   EarnNotice,
   EarnSection,
 } from "../../src/components/earn/EarnPrimitives";
@@ -41,19 +37,12 @@ import { WrenSunkenWell } from "../../src/components/WrenSurface";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { AssetMark } from "../../src/components/assets/AssetMark";
-import {
-  MASKED_BALANCE_VALUE,
-  useBalancePrivacyPresentation,
-} from "../../src/components/assets/useBalancePrivacyPresentation";
+import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import {
   getEarnVariants,
   getEarnVault,
   type EarnVariantId,
 } from "../../src/domain/earn";
-import type {
-  EarnPositionCooldown,
-  EarnVaultPositionSnapshot,
-} from "../../src/domain/earnPosition";
 import {
   useWrenLargeTextLayout,
   wrenColors,
@@ -86,7 +75,6 @@ export default function EarnVaultDetailScreen() {
     vault?.id ?? "",
   );
   const privacy = useBalancePrivacyPresentation(database, []);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [requestedVariant, setRequestedVariant] = useState<EarnVariantId>();
   const [externalError, setExternalError] = useState<string>();
   const [pullRefreshing, setPullRefreshing] = useState(false);
@@ -100,13 +88,6 @@ export default function EarnVaultDetailScreen() {
     const frame = requestAnimationFrame(() => setPullRefreshing(false));
     return () => cancelAnimationFrame(frame);
   }, [pullRefreshing, refreshing]);
-  const positionObservedAt =
-    position.phase === "ready" ? position.snapshot.retrievedAtMs : null;
-  useEffect(() => {
-    if (positionObservedAt === null) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, [positionObservedAt]);
   const leaveDetail = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/earn");
@@ -114,12 +95,7 @@ export default function EarnVaultDetailScreen() {
 
   if (!vault || !variants) {
     return (
-      <WrenScreen
-        backLabel="Earn"
-        onBack={leaveDetail}
-        subtitle="Read only"
-        title="Vault not found"
-      >
+      <WrenScreen backLabel="Earn" onBack={leaveDetail} title="Vault not found">
         <WrenStateView
           actionLabel="Back to Earn"
           kind="error"
@@ -144,15 +120,8 @@ export default function EarnVaultDetailScreen() {
     ? requestedVariant!
     : defaultEarnDisplayVariant(vault);
   const externalUrls = earnVaultExternalUrls(vault, item?.chain ?? null);
-  const lockedCooldown =
-    position.phase === "ready"
-      ? position.snapshot.variants.find(({ id }) => id === "locked")?.cooldown
-      : null;
   const positionSnapshot =
     position.phase === "ready" ? position.snapshot : undefined;
-  const hasVisiblePosition = positionSnapshot
-    ? visibleEarnPositionVariants(positionSnapshot).length > 0
-    : false;
   const openExternal = (url: string) =>
     externalLauncher.run(async () => {
       setExternalError(undefined);
@@ -225,7 +194,6 @@ export default function EarnVaultDetailScreen() {
                   const description = earnVariantDescription(
                     vault.kind,
                     variant.id,
-                    lockedCooldown,
                   );
                   return (
                     <WrenSelectionOption
@@ -282,61 +250,30 @@ export default function EarnVaultDetailScreen() {
         ) : null}
 
         {observation ? (
-          <EarnSection label="Yearn data">
-            <>
-              <EarnFact
-                label={observation.apy.label}
-                mono
-                value={formatUntrustedEarnPercent(observation.apy.value)}
-              />
-              <EarnFact
-                label="TVL"
-                mono
-                value={formatUntrustedEarnUsd(observation.tvlUsd)}
-              />
-              <EarnFact
-                label={
-                  selectedVariant === "locked"
-                    ? "Underlying vault risk"
-                    : "Risk"
-                }
-                value={
-                  observation.riskLevel === null
-                    ? "Unrated"
-                    : `${formatUntrustedEarnRisk(observation.riskLevel)} · Yearn level ${observation.riskLevel}/5`
-                }
-              />
-            </>
-          </EarnSection>
+          <Text style={styles.marketSummary}>
+            {formatUntrustedEarnPercent(observation.apy.value)} APY ·{" "}
+            {formatUntrustedEarnUsd(observation.tvlUsd)} TVL ·{" "}
+            {observation.riskLevel === null
+              ? "Unrated"
+              : `${formatUntrustedEarnRisk(observation.riskLevel)} risk`}
+          </Text>
         ) : null}
 
         {catalog.phase === "ready" ? (
-          <EarnSection label="Account" list>
-            <EarnAccountSelector
-              onManage={() =>
-                navigateOnce({
-                  pathname: "/",
-                  params: { origin: "earn", sheet: "accounts" },
-                })
-              }
-              selected={catalog.selectedAccount}
-            />
-          </EarnSection>
-        ) : null}
-
-        {hasVisiblePosition && positionSnapshot ? (
-          <EarnSection label="Position">
-            <PositionState
-              nowMs={nowMs}
-              snapshot={positionSnapshot}
-              vaultId={vault.id}
-              valuesHidden={privacy.accountValuesHidden}
-            />
-          </EarnSection>
+          <EarnAccountSelector
+            onManage={() =>
+              navigateOnce({
+                pathname: "/",
+                params: { origin: "earn", sheet: "accounts" },
+              })
+            }
+            selected={catalog.selectedAccount}
+          />
         ) : null}
 
         <EarnWorkflowActions
           account={catalog.selectedAccount}
+          metadata={catalog.metadata}
           onRefresh={() => {
             catalog.refresh();
             position.refresh();
@@ -385,176 +322,19 @@ export default function EarnVaultDetailScreen() {
   );
 }
 
-function PositionState({
-  snapshot,
-  vaultId,
-  nowMs,
-  valuesHidden = true,
-}: {
-  readonly snapshot: EarnVaultPositionSnapshot;
-  readonly vaultId: string;
-  readonly nowMs: number;
-  readonly valuesHidden?: boolean;
-}) {
-  const policies = getEarnVariants(vaultId) ?? [];
-  const visibleVariants = visibleEarnPositionVariants(snapshot);
-  const stale = nowMs - snapshot.retrievedAtMs > 5 * 60_000;
-  return (
-    <>
-      {stale ? (
-        <View style={styles.inlineNotice}>
-          <EarnNotice
-            text="Position data is over five minutes old. Pull to refresh."
-            tone="warning"
-          />
-        </View>
-      ) : null}
-      {visibleVariants.length > 0
-        ? visibleVariants.map((variant) => {
-            const policy = policies.find(({ id }) => id === variant.id);
-            if (!policy) return null;
-            return (
-              <View key={variant.id} style={styles.variantBlock}>
-                {variant.sharesBaseUnits !== 0n ? (
-                  <EarnFact
-                    label={variantLabel(vaultId, variant.id, policy.name)}
-                    mono
-                    value={
-                      valuesHidden
-                        ? MASKED_BALANCE_VALUE
-                        : `${formatEarnBaseUnits(
-                            variant.assetsBaseUnits,
-                            policy.asset.decimals,
-                          )} ${policy.asset.symbol}`
-                    }
-                  />
-                ) : null}
-                {variant.sharesBaseUnits !== 0n ? (
-                  <EarnFact
-                    label="Vault shares"
-                    mono
-                    value={
-                      valuesHidden
-                        ? MASKED_BALANCE_VALUE
-                        : `${formatEarnBaseUnits(
-                            variant.sharesBaseUnits,
-                            policy.decimals,
-                          )} ${policy.symbol}`
-                    }
-                  />
-                ) : null}
-                {variant.cooldown && variant.cooldown.status !== "none" ? (
-                  <CooldownFacts
-                    cooldown={variant.cooldown}
-                    decimals={policy.decimals}
-                    symbol={policy.symbol}
-                    valuesHidden={valuesHidden}
-                  />
-                ) : null}
-              </View>
-            );
-          })
-        : null}
-    </>
-  );
-}
-
-function CooldownFacts({
-  cooldown,
-  decimals,
-  symbol,
-  valuesHidden = true,
-}: {
-  readonly cooldown: EarnPositionCooldown;
-  readonly decimals: number;
-  readonly symbol: string;
-  readonly valuesHidden?: boolean;
-}) {
-  return (
-    <>
-      <EarnFact label="Cooldown" value={cooldownLabel(cooldown.status)} />
-      {cooldown.status === "expired" ? (
-        <View style={styles.inlineNotice}>
-          <EarnNotice
-            text="The withdrawal window expired. Start a new cooldown to withdraw."
-            tone="warning"
-          />
-        </View>
-      ) : null}
-      <EarnFact
-        label="Held shares"
-        mono
-        value={
-          valuesHidden
-            ? MASKED_BALANCE_VALUE
-            : `${formatEarnBaseUnits(
-                cooldown.sharesBaseUnits,
-                decimals,
-              )} ${symbol}`
-        }
-      />
-      <EarnFact
-        label="Cooldown ends"
-        value={formatUnixSeconds(cooldown.cooldownEnd)}
-      />
-      <EarnFact
-        label="Window ends"
-        value={formatUnixSeconds(cooldown.windowEnd)}
-      />
-    </>
-  );
-}
-
-function variantLabel(vaultId: string, id: string, fallback: string): string {
-  if (vaultId === "ethereum-yvusd") {
-    return id === "locked" ? "Locked" : "Flexible";
-  }
-  if (vaultId === "ethereum-ybold") {
-    return id === "staked" ? "Staked" : "Unstaked";
-  }
-  return fallback;
-}
-
 function earnVariantTitle(kind: string, id: EarnVariantId): string {
   if (kind === "yBOLD") return id === "direct" ? "Stake yBOLD" : "BOLD zap";
   return id === "locked" ? "Locked" : "Flexible";
 }
 
-function earnVariantDescription(
-  kind: string,
-  id: EarnVariantId,
-  cooldown: EarnPositionCooldown | null | undefined,
-): string {
+function earnVariantDescription(kind: string, id: EarnVariantId): string {
   if (kind === "yBOLD") {
     return id === "direct"
       ? "Stake existing yBOLD directly."
       : "Deposit BOLD through the fixed zap, or withdraw staked yBOLD.";
   }
-  if (id !== "locked") return "Deposit and withdraw without a cooldown.";
-  return cooldown
-    ? `Higher displayed APY with a ${formatEarnDuration(cooldown.cooldownDuration)} cooldown and ${formatEarnDuration(cooldown.withdrawalWindow)} withdrawal window.`
-    : "Higher displayed APY with a cooldown and a limited withdrawal window.";
-}
-
-function cooldownLabel(status: EarnPositionCooldown["status"]): string {
-  switch (status) {
-    case "none":
-      return "None";
-    case "cooling-down":
-      return "Cooling down";
-    case "withdrawal-window":
-      return "Withdrawal window";
-    case "expired":
-      return "Window expired";
-  }
-}
-
-function formatUnixSeconds(value: bigint): string {
-  const milliseconds = value * 1_000n;
-  if (milliseconds > 8_640_000_000_000_000n) {
-    return "Time outside supported range";
-  }
-  return new Date(Number(milliseconds)).toLocaleString();
+  if (id !== "locked") return "Deposit and withdraw anytime.";
+  return "Higher APY with a timed exit.";
 }
 
 const styles = StyleSheet.create({
@@ -574,6 +354,10 @@ const styles = StyleSheet.create({
   description: {
     ...wrenTextStyles.small,
     color: wrenColors.textTertiary,
+  },
+  marketSummary: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
   },
   variantChoices: {
     gap: wrenSpace[1],
@@ -623,6 +407,4 @@ const styles = StyleSheet.create({
     textDecorationLine: "underline",
   },
   pressed: { opacity: 0.72 },
-  variantBlock: { marginTop: wrenSpace[2] },
-  inlineNotice: { paddingVertical: wrenSpace[2] },
 });

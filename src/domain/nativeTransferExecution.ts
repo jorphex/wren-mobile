@@ -890,7 +890,6 @@ function canonicalRequest(
   }
   if (
     decoded.nonce > Number.MAX_SAFE_INTEGER ||
-    decoded.value === 0n ||
     decoded.gasLimit === 0n ||
     decoded.gasLimit > MAX_GAS_LIMIT ||
     decodedMaxFeePerGas === null ||

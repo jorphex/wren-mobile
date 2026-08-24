@@ -24,7 +24,7 @@ test("token sending is qualification-only and distribution stays an honest bound
   assert.doesNotMatch(boundary, /executeAndSubmitErc20Transfer|RpcRouter/u);
 });
 
-test("qualification token flow re-resolves ENS and uses exact preflight and durable execution", async () => {
+test("qualification token flow re-resolves ENS and delegates exact preflight to durable execution", async () => {
   const [source, presentation] = await Promise.all([
     readFile(
       fileURLToPath(new URL("../../../app/send/index.tsx", import.meta.url)),
@@ -37,15 +37,10 @@ test("qualification token flow re-resolves ENS and uses exact preflight and dura
   ]);
   const flow = source.slice(source.indexOf("function Erc20SendScreen"));
   assert.match(flow, /reResolveEnsObservation/u);
-  assert.match(flow, /buildProductionErc20TransferPreflight/u);
   assert.match(flow, /executeAndSubmitErc20Transfer/u);
-  assert.match(presentation, /preflight\.nativeFeeCoverage\.maximumFee/u);
-  assert.doesNotMatch(presentation, /preflight\.tokenBalance\.after/u);
-  assert.doesNotMatch(
-    presentation,
-    /preflight\.nativeFeeCoverage\.remainingMinimum/u,
-  );
-  assert.doesNotMatch(presentation, /preflight\.rail\.evidence\.expiresAtMs/u);
+  assert.doesNotMatch(flow, /buildProductionErc20TransferPreflight/u);
+  assert.doesNotMatch(flow, /Erc20FinalCheck/u);
+  assert.match(presentation, /<WrenFormSection title="Transfer">/u);
   assert.match(flow, /AppState\.addEventListener\("change"/u);
   assert.match(flow, /cancelProductionTransactionExecution/u);
   assert.match(flow, /appIsActive\.current/u);

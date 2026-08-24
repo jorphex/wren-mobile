@@ -8,9 +8,7 @@ import {
   EarnVaultRow,
 } from "../../src/components/earn/EarnPrimitives";
 import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
-import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
-import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import {
   WrenSelectionGroup,
@@ -87,13 +85,6 @@ export default function EarnOverviewScreen() {
         />
       ) : (
         <View style={styles.content}>
-          {catalog.message ? (
-            <WrenNotice
-              message={catalog.message}
-              title="Yearn market data unavailable"
-              tone="warning"
-            />
-          ) : null}
           <WrenSunkenWell style={styles.filters}>
             <WrenSelectionGroup style={styles.filterOptions}>
               <WrenSelectionOption
@@ -134,27 +125,6 @@ export default function EarnOverviewScreen() {
                 />
               ))}
           </EarnSection>
-
-          {catalog.metadataPhase === "ready" &&
-          catalog.view.metadataTrust === "third-party-unverified" ? (
-            <WrenEvidenceText trust="third-party">
-              {`Yearn Kong · APY, TVL, and risk · ${formatMetadataTime(catalog.view.metadataFetchedAtMs)}`}
-            </WrenEvidenceText>
-          ) : (
-            <WrenNotice
-              message={
-                catalog.metadataPhase === "loading"
-                  ? "Fetching unverified Yearn data…"
-                  : catalog.metadataPhase === "suspended"
-                    ? "Yearn data pauses in the background. The fixed local vault list remains available."
-                    : "The vault list is fixed locally. Unverified Yearn APY, TVL, and risk data is unavailable."
-              }
-              title="Market observations"
-              tone={
-                catalog.metadataPhase === "loading" ? "pending" : "uncertain"
-              }
-            />
-          )}
         </View>
       )}
     </WrenScreen>
@@ -183,10 +153,4 @@ function uniqueChains(
       ]),
     ).values(),
   ];
-}
-
-function formatMetadataTime(value: number | null): string {
-  return value === null
-    ? "update time unavailable"
-    : `updated ${new Date(value).toLocaleString()}`;
 }

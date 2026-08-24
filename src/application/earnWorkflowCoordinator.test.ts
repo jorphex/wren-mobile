@@ -12,6 +12,7 @@ import { EARN_CATALOG } from "../domain/earn";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import { buildAdmittedEarnWorkflowPreflight } from "./earnWorkflowCoordinator";
+import { EarnWorkflowPreflightError } from "./earnWorkflowPreflight";
 
 const OWNER = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
 const HASH = `0x${"ab".repeat(32)}` as const;
@@ -77,6 +78,7 @@ class Session implements RpcReadSession {
   constructor(
     private readonly rpcChainId = "0x1",
     private readonly assetDecimals = 18,
+    private readonly allowance = 7,
   ) {}
   async request(
     method: string,
@@ -93,6 +95,14 @@ class Session implements RpcReadSession {
         "0x313ce567"
     ) {
       return `0x${this.assetDecimals.toString(16).padStart(64, "0")}`;
+    }
+    if (
+      method === "eth_call" &&
+      (params[0] as { readonly data?: unknown } | undefined)?.data
+        ?.toString()
+        .startsWith("0xdd62ed3e")
+    ) {
+      return `0x${this.allowance.toString(16).padStart(64, "0")}`;
     }
     return `0x${"0".repeat(63)}7`;
   }
@@ -180,6 +190,50 @@ test("coordinator obtains fresh configured-RPC evidence and closes its pinned se
       .length >= 2,
   );
   assert.equal(rpc.session.closed, true);
+  sqlite.close();
+});
+
+test("coordinator preserves zero-allowance evidence for automatic approval planning", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = adapter(sqlite);
+  await migratePublicDatabase(database as never);
+  await admitSecretAccount(
+    database as never,
+    createSecretAccount({
+      type: "seed",
+      address: OWNER,
+      vaultId: "5".repeat(32),
+      derivationPath: "m/44'/60'/0'/0/0",
+    }),
+  );
+  const chain = (await readEvmChainRegistry(database as never)).selected;
+  const rpc = new Rpc(
+    computeRpcConfigFingerprint({
+      chainId: chain.id,
+      endpoints: chain.rpcEndpoints,
+    }),
+    new Session("0x1", 18, 0),
+  );
+  await assert.rejects(
+    buildAdmittedEarnWorkflowPreflight(
+      database as never,
+      rpc,
+      {
+        vaultId: "ethereum-yvusds-1",
+        variantId: "direct",
+        action: "deposit",
+        stage: "single",
+        amountBaseUnits: "7",
+      },
+      "approval-reset",
+      () => 1_000,
+      undefined,
+      { metadata: metadata() },
+    ),
+    (error) =>
+      error instanceof EarnWorkflowPreflightError &&
+      error.code === "evidence-mismatch",
+  );
   sqlite.close();
 });
 

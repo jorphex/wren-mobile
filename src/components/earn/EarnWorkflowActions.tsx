@@ -3,7 +3,7 @@ import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { formatUnits, parseUnits } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 
 import {
   listEarnLockedExitHandoffs,
@@ -19,6 +19,7 @@ import type {
   EarnVariantId,
 } from "../../domain/earn";
 import type { EarnVaultPositionSnapshot } from "../../domain/earnPosition";
+import type { EarnCatalogMetadataEvidence } from "../../ports/earnCatalogMetadata";
 import { useWrenLargeTextLayout, wrenSpace } from "../../design/wren";
 import { useSingleAction } from "../useSingleAction";
 import { useSingleNavigation } from "../useSingleNavigation";
@@ -140,6 +141,7 @@ function amountAssetFor(
 /** Qualification-only action panel. Each tap can sign at most one exact step. */
 export function EarnWorkflowActions({
   account,
+  metadata,
   onRefresh,
   snapshot,
   valuesHidden = true,
@@ -147,6 +149,7 @@ export function EarnWorkflowActions({
   vault,
 }: Readonly<{
   readonly account: Account | undefined;
+  readonly metadata: EarnCatalogMetadataEvidence | undefined;
   readonly onRefresh: () => void;
   readonly snapshot: EarnVaultPositionSnapshot | undefined;
   readonly valuesHidden?: boolean;
@@ -205,13 +208,6 @@ export function EarnWorkflowActions({
       actionGate.release();
     };
   }, [actionGate]);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") invalidateAttempt();
-    });
-    return () => subscription.remove();
-  }, [invalidateAttempt]);
 
   const load = useCallback(
     async (generation = viewGeneration.current) => {
@@ -352,10 +348,7 @@ export function EarnWorkflowActions({
           if (!current()) return;
           const profile = active ? resumeProfile : "auto";
           if (!profile) {
-            setMessage({
-              text: "This step is waiting for its transaction result in Activity.",
-              tone: "neutral",
-            });
+            setMessage(undefined);
             return;
           }
           const result = await executeQualificationEarnWorkflowStep(
@@ -365,6 +358,7 @@ export function EarnWorkflowActions({
               stepIndex: active?.steps.length ?? 0,
               request,
               profile,
+              ...(metadata ? { metadata } : {}),
               ...(handoff ? { lockedExitParentWorkflowId: handoff } : {}),
             },
             { signal: controller.signal },
@@ -372,10 +366,7 @@ export function EarnWorkflowActions({
           if (!current()) return;
           setMessage(
             result.outcome === "submitted"
-              ? {
-                  text: "Submitted. Wait for it in Activity before continuing.",
-                  tone: "neutral",
-                }
+              ? undefined
               : result.outcome === "uncertain"
                 ? {
                     text: "Submission is uncertain. Check Activity before retrying.",
@@ -394,7 +385,7 @@ export function EarnWorkflowActions({
             text:
               error instanceof EarnAmountInputError
                 ? error.message
-                : "Earn could not prepare this step. Nothing was signed.",
+                : "Could not prepare this step. Try again.",
             tone: "error",
           });
         } finally {
@@ -415,14 +406,14 @@ export function EarnWorkflowActions({
   }
   if (availability === "checking") {
     return (
-      <EarnSection aside="Secure review" flow label="Actions">
+      <EarnSection flow label="Actions">
         <EarnNotice busy text="Checking action availability…" />
       </EarnSection>
     );
   }
   if (availability === "error") {
     return (
-      <EarnSection aside="Secure review" flow label="Actions">
+      <EarnSection flow label="Actions">
         <EarnNotice
           text="Action availability could not be checked. Reopen this vault to try again."
           tone="error"
@@ -433,7 +424,7 @@ export function EarnWorkflowActions({
   if (availability === "unavailable") {
     return (
       <EarnSection aside="Unavailable" flow label="Actions">
-        <EarnNotice text="This device cannot open secure Earn reviews. Position details remain available." />
+        <EarnNotice text="Secure Earn review is unavailable on this device." />
       </EarnSection>
     );
   }
@@ -450,7 +441,7 @@ export function EarnWorkflowActions({
   const amountAsset = amountAssetFor(vault, variantId, currentAction);
   const amountSymbol = amountAsset.symbol;
   return (
-    <EarnSection label="Actions" aside="Secure review" flow>
+    <EarnSection label="Actions" flow>
       <WrenSunkenWell style={styles.choiceWell}>
         <WrenSelectionGroup style={styles.choices}>
           {allowed.map((action) => (
@@ -529,8 +520,7 @@ export function EarnWorkflowActions({
             label: "Open Activity",
             onPress: () => navigateOnce("/activity"),
           }}
-          text="This workflow is waiting for its submitted transaction to settle. Do not repeat it."
-          tone="warning"
+          text="Submitted. Check Activity before another step."
         />
       ) : hasAmbiguousLockedExitHandoffs &&
         currentAction === "withdraw" ? null : (

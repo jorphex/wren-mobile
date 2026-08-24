@@ -63,9 +63,13 @@ export async function executeQualificationEarnWorkflowStep(
 ): Promise<EarnWorkflowExecutionResult> {
   const lifecycle = new AbortController();
   const abortLifecycle = () => lifecycle.abort();
+  let protectedReviewActive = false;
   options.signal?.addEventListener("abort", abortLifecycle, { once: true });
   const appStateSubscription = AppState.addEventListener("change", (state) => {
-    if (state !== "active") abortLifecycle();
+    // Android's credential prompt is part of the protected native review and
+    // temporarily changes AppState. The native flow enforces foreground and
+    // signer authority itself, so aborting here would cancel valid auth.
+    if (state !== "active" && !protectedReviewActive) abortLifecycle();
   });
   let cancelRuntimeWork: (() => void) | undefined;
   if (options.signal?.aborted || AppState.currentState !== "active") {
@@ -158,9 +162,11 @@ export async function executeQualificationEarnWorkflowStep(
             if (activeNativeOperationId !== null)
               throw new EarnWorkflowExecutionError("unavailable");
             activeNativeOperationId = operationId;
+            protectedReviewActive = true;
             try {
               return await nativeVault.earnWorkflow(request);
             } finally {
+              protectedReviewActive = false;
               if (activeNativeOperationId === operationId) {
                 activeNativeOperationId = null;
               }

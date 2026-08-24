@@ -18,6 +18,7 @@ import type { RpcPort, RpcReadSession } from "../ports/rpc";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import {
   createEarnWorkflowPreflight,
+  EarnWorkflowPreflightError,
   type EarnWorkflowPreflight,
 } from "./earnWorkflowPreflight";
 import { isEarnWorkflowMetadataEligible } from "./earnWorkflowMetadata";
@@ -453,6 +454,15 @@ export async function buildAdmittedEarnWorkflowPreflight(
     );
   } catch (error) {
     if (error instanceof EarnWorkflowCoordinatorError) throw error;
+    // Automatic approval planning deliberately probes the reset profile first.
+    // A zero allowance is valid evidence that an exact approval is next, not
+    // an RPC transport failure.
+    if (
+      error instanceof EarnWorkflowPreflightError &&
+      error.code === "evidence-mismatch"
+    ) {
+      throw error;
+    }
     return fail("rpc-failed");
   } finally {
     options.signal?.removeEventListener("abort", cancel);

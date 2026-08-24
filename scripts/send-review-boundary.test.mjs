@@ -28,23 +28,19 @@ const executionRuntime = await readFile(
 
 test("keeps transfer execution production-wired and native-gated", () => {
   const productSend = `${sendRoute}\n${sendReview}`;
-  assert.match(sendRoute, /buildNativeSendReview/);
-  assert.match(sendRoute, /buildNativeTransferPreflight/);
+  assert.match(sendRoute, /NativeSendReviewRequest/);
   assert.match(sendRoute, /executeAndSubmitNativeTransfer/);
   assert.match(sendRoute, /vault\.status\.canSignNativeTransfer/);
-  assert.match(
-    productSend,
-    /This build or device cannot open the native signing review/,
-  );
-  assert.match(sendRoute, /label="Open native review"/);
+  assert.match(productSend, /Protected signing is unavailable on this device/);
+  assert.match(sendRoute, /label="Review and send"/);
   assert.match(
     sendRoute,
     /disabled=\{[\s\S]*vault\.phase !== "ready"[\s\S]*!vault\.status\.canSignNativeTransfer/u,
   );
   assert.match(sendRoute, /<WrenScreen[\s\S]*actionShelf=/u);
-  assert.match(
+  assert.doesNotMatch(
     sendRoute,
-    /evidenceStale[\s\S]*!vault\.status\.canSignNativeTransfer/,
+    /buildNativeSendReview|buildNativeTransferPreflight/,
   );
   assert.match(executionRuntime, /executeNativeTransfer\(/);
   assert.match(executionRuntime, /submitSignedTransaction\(/);

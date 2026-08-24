@@ -1,7 +1,6 @@
 import { forwardRef } from "react";
 import { StyleSheet, Text } from "react-native";
 
-import type { NativeSendReview } from "../../domain/send";
 import type { NativeTransferPreflight } from "../../domain/nativeTransferPreflight";
 import { formatBaseUnits } from "../../domain/balance";
 import { wrenTextStyles } from "../../design/wren";
@@ -19,64 +18,46 @@ function amountText(
 function riskText(risk: NativeTransferPreflight["risks"][number]): string {
   switch (risk) {
     case "zero-value":
-      return "This transaction sends no native currency, but it can still spend a network fee.";
+      return "No ETH will move. A network fee still applies.";
     case "testnet":
-      return "Test network — these funds may not have real-world value.";
+      return "This is a test network.";
     case "self-transfer":
-      return "The recipient is the sending account.";
+      return "Sending to this account.";
     case "local-contact-unverified":
       return "The saved contact label is local and unverified.";
     case "recipient-contract":
-      return "The recipient is a contract and may handle funds differently.";
+      return "Recipient is a contract.";
     case "recipient-eip-7702-delegation":
-      return "The recipient uses EIP-7702 delegation and behaves like programmable code.";
+      return "Recipient uses programmable code.";
   }
 }
 
-export const SendDraftReview = forwardRef<
-  Text,
-  {
-    readonly amountsHidden: boolean;
-    readonly recipientProvenance: string | undefined;
-    readonly review: NativeSendReview;
-  }
->(function SendDraftReview(
-  { amountsHidden, recipientProvenance, review },
-  headingRef,
-) {
-  return (
-    <>
-      <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
-        Review transfer
-      </Text>
-      <WrenLedgerSection title="Transfer">
-        <WrenFactRow
-          label="Amount"
-          value={`${amountsHidden ? MASKED_BALANCE_VALUE : review.amount.decimal} ${review.chain.currency.symbol}`}
-          valueRole="technical"
-        />
-        <WrenFactRow
-          detail={recipientProvenance ?? "Manual address"}
-          label="Send to"
-          value={review.recipient.address}
-          valueRole="technical"
-        />
-        <WrenFactRow
-          detail={`${review.chain.currency.symbol} · ${review.chain.id}${review.chain.testnet ? " · Test network" : ""}`}
-          label="Network"
-          value={review.chain.name}
-        />
-      </WrenLedgerSection>
-    </>
+function riskSummary(
+  risks: readonly NativeTransferPreflight["risks"][number][],
+): string {
+  const zeroValue = risks.includes("zero-value");
+  const selfTransfer = risks.includes("self-transfer");
+  const remaining = risks.filter(
+    (risk) => risk !== "zero-value" && risk !== "self-transfer",
   );
-});
+  const messages = [
+    ...(zeroValue && selfTransfer
+      ? ["Self-transfer: no ETH will move; only the network fee is spent."]
+      : zeroValue
+        ? ["No ETH will move; only the network fee is spent."]
+        : selfTransfer
+          ? ["This sends ETH back to the same account."]
+          : []),
+    ...remaining.map(riskText),
+  ];
+  return messages.join(" ");
+}
 
 export const SendFinalCheck = forwardRef<
   Text,
   {
     readonly amountsHidden: boolean;
     readonly evidenceStale: boolean;
-    readonly loading: boolean;
     readonly preflight: NativeTransferPreflight;
     readonly recipientProvenance: string | undefined;
     readonly signingAvailable: boolean;
@@ -85,7 +66,6 @@ export const SendFinalCheck = forwardRef<
   {
     amountsHidden,
     evidenceStale,
-    loading,
     preflight,
     recipientProvenance,
     signingAvailable,
@@ -97,44 +77,36 @@ export const SendFinalCheck = forwardRef<
       ? MASKED_BALANCE_VALUE
       : amountText(amount, preflight.chain.currency);
   const visibleRisks = preflight.risks.filter(
-    (risk) => risk !== "local-contact-unverified",
+    (risk) =>
+      risk !== "local-contact-unverified" &&
+      risk !== "zero-value" &&
+      risk !== "self-transfer",
   );
   return (
     <>
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
-        Fee and final check
+        Review transfer
       </Text>
       {!signingAvailable ? (
         <WrenNotice
-          message="This build or device cannot open the native signing review."
+          message="Protected signing is unavailable on this device."
           title="Signing unavailable"
           tone="warning"
         />
       ) : evidenceStale ? (
         <WrenNotice
-          message="Fee, balance, or network evidence may have changed. Refresh before continuing."
-          title="Final check expired"
+          message="Check the fee again before continuing."
+          title="Fee expired"
           tone="danger"
-        />
-      ) : loading ? (
-        <WrenNotice
-          message="Refreshing fee and network checks."
-          title="Checking network"
-          tone="pending"
         />
       ) : null}
 
       {visibleRisks.length ? (
-        <WrenLedgerSection title="Review first">
-          {visibleRisks.map((risk) => (
-            <WrenFactRow
-              emphasis="warning"
-              key={risk}
-              label="Risk"
-              value={riskText(risk)}
-            />
-          ))}
-        </WrenLedgerSection>
+        <WrenNotice
+          message={riskSummary(visibleRisks)}
+          title="Check"
+          tone="warning"
+        />
       ) : null}
 
       <WrenLedgerSection title="Transfer">
@@ -144,20 +116,15 @@ export const SendFinalCheck = forwardRef<
           value={value(preflight.maximumFee)}
         />
         <WrenFactRow
-          detail={recipientProvenance ?? "Manual address"}
+          {...(recipientProvenance ? { detail: recipientProvenance } : {})}
           label="Send to"
           value={preflight.recipient.address}
           valueRole="technical"
         />
         <WrenFactRow
-          detail={`${preflight.chain.currency.symbol} · ${preflight.chain.id}${preflight.chain.testnet ? " · Test network" : ""}`}
+          detail={preflight.chain.currency.symbol}
           label="Network"
           value={preflight.chain.name}
-        />
-        <WrenFactRow
-          label="From"
-          value={preflight.signer.address}
-          valueRole="technical"
         />
       </WrenLedgerSection>
     </>

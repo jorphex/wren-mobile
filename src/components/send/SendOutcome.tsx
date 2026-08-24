@@ -3,10 +3,10 @@ import { forwardRef } from "react";
 import { AccessibilityInfo, StyleSheet, Text } from "react-native";
 
 import type { TransactionOperation } from "../../adapters/sqlite/transactionOperations";
-import { wrenTextStyles } from "../../design/wren";
+import { compactAddress } from "../../design/addressPresentation";
+import { wrenColors, wrenTextStyles } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
-import { WrenNotice } from "../WrenNotice";
 
 export interface SendOutcomeState {
   readonly outcome: "submitted" | "uncertain" | "signed-not-submitted";
@@ -23,21 +23,18 @@ export const SendOutcome = forwardRef<
     outcome.outcome === "submitted"
       ? {
           title: "Submitted",
-          message:
-            "Sent to the network. Track confirmation in Activity; Wren will not submit it again.",
+          message: "Track confirmation in Activity.",
           tone: "success" as const,
         }
       : outcome.outcome === "uncertain"
         ? {
             title: "Submission uncertain",
-            message:
-              "The signed request may have been sent. Check its exact hash before retrying.",
+            message: "May have been sent. Check Activity before retrying.",
             tone: "uncertain" as const,
           }
         : {
             title: "Not submitted",
-            message:
-              "Wren did not confirm submission. Nothing will retry automatically.",
+            message: "Not sent. Nothing will retry automatically.",
             tone: "warning" as const,
           };
 
@@ -63,20 +60,29 @@ export const SendOutcome = forwardRef<
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
         {content.title}
       </Text>
-      <WrenNotice
-        message={content.message}
-        title={content.title}
-        tone={content.tone}
-      />
+      <Text
+        accessibilityLiveRegion="polite"
+        style={[
+          styles.message,
+          content.tone === "success"
+            ? styles.success
+            : content.tone === "uncertain"
+              ? styles.uncertain
+              : styles.warning,
+        ]}
+      >
+        {content.message}
+      </Text>
       {outcome.operation.hash ? (
-        <WrenLedgerSection title="Evidence">
+        <WrenLedgerSection title="Transaction">
           <WrenFactRow
-            label="Transaction hash"
-            value={outcome.operation.hash}
+            label="Hash"
+            value={compactAddress(outcome.operation.hash)}
             valueRole="technical"
           />
           <WrenButton
-            label="Copy transaction hash"
+            accessibilityLabel="Copy full transaction hash"
+            label="Copy hash"
             onPress={() => void copyHash()}
             variant="secondary"
           />
@@ -88,4 +94,8 @@ export const SendOutcome = forwardRef<
 
 const styles = StyleSheet.create({
   title: wrenTextStyles.title,
+  message: wrenTextStyles.body,
+  success: { color: wrenColors.success },
+  uncertain: { color: wrenColors.warning },
+  warning: { color: wrenColors.textSecondary },
 });

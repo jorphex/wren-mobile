@@ -147,7 +147,7 @@ export function EarnVaultRow({
     : "Yearn market data unavailable";
   return (
     <Pressable
-      accessibilityHint="Opens read-only vault details"
+      accessibilityHint="Opens vault details"
       accessibilityLabel={`${item.vault.name}, ${item.vault.asset.symbol}, ${item.vault.chainName}, ${networkStatus ? `${networkStatus}, ` : ""}${metadataLabel}`}
       accessibilityRole="button"
       onPress={onPress}
@@ -215,7 +215,7 @@ export function EarnAccountSelector({
   readonly onManage: () => void;
 }) {
   if (!selected) {
-    return <EarnNotice text="Add an account to read wallet positions." />;
+    return <EarnNotice text="Add an account to use Earn." />;
   }
   return (
     <WrenListRow

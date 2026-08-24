@@ -37,6 +37,7 @@ import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../WrenButton";
 import { WrenCameraScanner } from "../WrenCameraScanner";
 import { WrenInput } from "../WrenInput";
+import { WrenFormSection } from "../WrenLedger";
 import { WrenSheet } from "../WrenSheet";
 
 export type ManualRecipientProvenance = "manual" | "scanned" | "ens";
@@ -186,168 +187,170 @@ export const NativeTransferComposer = forwardRef<
       >
         New transfer
       </Text>
-      <Field label="Send to">
-        {props.contact ? (
-          <>
-            <ResolvedRecipient
-              address={props.contact.address}
-              copied={props.recipientCopied}
-              detail={`${props.contact.label} · Local label · ${contactProvenance(props.contact)}`}
-              onCopy={props.onCopyRecipient}
-            />
-            <Pressable
-              ref={recipientActionRef}
-              accessibilityRole="button"
-              onPress={props.onClearRecipient}
-              style={styles.inlineButton}
-            >
-              <Text style={styles.inlineText}>Choose another recipient</Text>
-            </Pressable>
-          </>
-        ) : (
-          <>
-            <WrenInput
-              ref={recipientRef}
-              autoCapitalize="none"
-              autoCorrect={false}
-              label="Recipient EVM address or ENS name"
-              labelVisible={false}
-              onChangeText={props.onSetManualAddress}
-              onBlur={() => {
-                setRecipientTouched(true);
-                setRecipientSelection({ start: 0, end: 0 });
-              }}
-              onFocus={() => setRecipientSelection(undefined)}
-              onSubmitEditing={() => amountRef.current?.focus()}
-              placeholder="0x… or name.eth"
-              returnKeyType="next"
-              selection={recipientSelection}
-              spellCheck={false}
-              valueRole="technical"
-              value={props.manualAddress}
-            />
-            <View
-              style={[
-                styles.recipientStatusSlot,
-                largeText && styles.recipientStatusSlotLargeText,
-              ]}
-            >
-              {recipientFeedback}
-            </View>
-            <View style={styles.recipientActions}>
-              <WrenButton
+      <WrenFormSection title="Transfer">
+        <Field label="Send to">
+          {props.contact ? (
+            <>
+              <ResolvedRecipient
+                address={props.contact.address}
+                copied={props.recipientCopied}
+                detail={`${props.contact.label} · Local label · ${contactProvenance(props.contact)}`}
+                onCopy={props.onCopyRecipient}
+              />
+              <Pressable
                 ref={recipientActionRef}
-                accessibilityLabel="Choose a saved contact"
-                label="Saved contact"
-                onPress={props.onOpenContacts}
-                style={styles.secondaryButton}
-                variant="secondary"
-              />
-              <WrenButton
-                ref={scannerActionRef}
-                accessibilityLabel="Scan a recipient address"
-                label="Scan"
-                onPress={props.onOpenScanner}
-                style={styles.secondaryButton}
-                variant="secondary"
-              />
-            </View>
-            {props.recentRecipientSuggestions}
-          </>
-        )}
-      </Field>
-      <Field label="Amount">
-        <WrenInput
-          ref={amountRef}
-          autoCorrect={false}
-          inputMode="decimal"
-          keyboardType="decimal-pad"
-          label={`Amount in ${props.chain.nativeCurrency.symbol}`}
-          labelVisible={false}
-          onChangeText={props.onAmountChange}
-          onBlur={() => setAmountTouched(true)}
-          onSubmitEditing={() => {
-            setAmountTouched(true);
-            if (props.canReview) props.onReview();
-          }}
-          placeholder="0"
-          returnKeyType="done"
-          valueRole="technical"
-          value={props.amountDecimal}
-        />
-        <View
-          style={[
-            styles.availableRow,
-            largeText && styles.availableRowLargeText,
-          ]}
-        >
-          <Text accessibilityLiveRegion="polite" style={styles.availableText}>
-            {props.balanceUnavailable
-              ? "Balance unavailable"
-              : `Available: ${props.amountsHidden ? MASKED_BALANCE_VALUE : props.balanceText}`}
-          </Text>
-          {props.balanceUnavailable ? (
-            <WrenButton
-              label="Refresh"
-              onPress={props.onRefreshBalance}
-              style={styles.maxButton}
-              variant="secondary"
-            />
+                accessibilityRole="button"
+                onPress={props.onClearRecipient}
+                style={styles.inlineButton}
+              >
+                <Text style={styles.inlineText}>Choose another recipient</Text>
+              </Pressable>
+            </>
           ) : (
-            <WrenButton
-              busy={props.usingMax}
-              busyLabel="Calculating Max…"
-              disabled={!props.canUseMax}
-              label="Max"
-              onPress={props.onUseMax}
-              style={styles.maxButton}
-              variant="secondary"
-            />
+            <>
+              <WrenInput
+                ref={recipientRef}
+                autoCapitalize="none"
+                autoCorrect={false}
+                label="Recipient EVM address or ENS name"
+                labelVisible={false}
+                onChangeText={props.onSetManualAddress}
+                onBlur={() => {
+                  setRecipientTouched(true);
+                  setRecipientSelection({ start: 0, end: 0 });
+                }}
+                onFocus={() => setRecipientSelection(undefined)}
+                onSubmitEditing={() => amountRef.current?.focus()}
+                placeholder="0x… or name.eth"
+                returnKeyType="next"
+                selection={recipientSelection}
+                spellCheck={false}
+                valueRole="technical"
+                value={props.manualAddress}
+              />
+              <View
+                style={[
+                  styles.recipientStatusSlot,
+                  largeText && styles.recipientStatusSlotLargeText,
+                ]}
+              >
+                {recipientFeedback}
+              </View>
+              <View style={styles.recipientActions}>
+                <WrenButton
+                  ref={recipientActionRef}
+                  accessibilityLabel="Choose a saved contact"
+                  label="Saved contact"
+                  onPress={props.onOpenContacts}
+                  style={styles.secondaryButton}
+                  variant="secondary"
+                />
+                <WrenButton
+                  ref={scannerActionRef}
+                  accessibilityLabel="Scan a recipient address"
+                  label="Scan"
+                  onPress={props.onOpenScanner}
+                  style={styles.secondaryButton}
+                  variant="secondary"
+                />
+              </View>
+              {props.recentRecipientSuggestions}
+            </>
           )}
-        </View>
-        {props.maxPrivacyHidden ? (
-          <Text accessibilityLiveRegion="polite" style={styles.hint}>
-            Show balances to use Max.
-          </Text>
-        ) : props.maxQuote ? (
-          <Text accessibilityLiveRegion="polite" style={styles.hint}>
-            Max reserves up to{" "}
-            {amountText(
-              props.maxQuote.evidence.maximumFee,
-              props.chain.nativeCurrency,
-            )}{" "}
-            for network fees.
-          </Text>
-        ) : null}
-        {amountTouched && props.amountInvalid ? (
-          <Text accessibilityRole="alert" style={styles.warning}>
-            Enter a valid amount for this network.
-          </Text>
-        ) : null}
-        {amountTouched && props.amountExceedsBalance ? (
-          <Text accessibilityRole="alert" style={styles.warning}>
-            Amount is greater than the known balance.
-          </Text>
-        ) : null}
-      </Field>
-      <Field label="Sending with">
-        <View style={styles.authoritySummary}>
-          <SendNetworkIdentity
-            chainId={props.chain.id}
-            name={props.chain.name}
-            symbol={props.chain.nativeCurrency.symbol}
-            testnet={props.chain.testnet}
+        </Field>
+        <Field label="Amount">
+          <WrenInput
+            ref={amountRef}
+            autoCorrect={false}
+            inputMode="decimal"
+            keyboardType="decimal-pad"
+            label={`Amount in ${props.chain.nativeCurrency.symbol}`}
+            labelVisible={false}
+            onChangeText={props.onAmountChange}
+            onBlur={() => setAmountTouched(true)}
+            onSubmitEditing={() => {
+              setAmountTouched(true);
+              if (props.canReview) props.onReview();
+            }}
+            placeholder="0"
+            returnKeyType="done"
+            valueRole="technical"
+            value={props.amountDecimal}
           />
-          <Text style={styles.authorityLabel}>From</Text>
-          <Text
-            accessibilityLabel={`From ${props.signer.address}`}
-            numberOfLines={1}
-            style={styles.authorityAddress}
+          <View
+            style={[
+              styles.availableRow,
+              largeText && styles.availableRowLargeText,
+            ]}
           >
-            {compactAddress(props.signer.address)}
-          </Text>
-        </View>
-      </Field>
+            <Text accessibilityLiveRegion="polite" style={styles.availableText}>
+              {props.balanceUnavailable
+                ? "Balance unavailable"
+                : `Available: ${props.amountsHidden ? MASKED_BALANCE_VALUE : props.balanceText}`}
+            </Text>
+            {props.balanceUnavailable ? (
+              <WrenButton
+                label="Refresh"
+                onPress={props.onRefreshBalance}
+                style={styles.maxButton}
+                variant="secondary"
+              />
+            ) : (
+              <WrenButton
+                busy={props.usingMax}
+                busyLabel="Calculating Max…"
+                disabled={!props.canUseMax}
+                label="Max"
+                onPress={props.onUseMax}
+                style={styles.maxButton}
+                variant="secondary"
+              />
+            )}
+          </View>
+          {props.maxPrivacyHidden ? (
+            <Text accessibilityLiveRegion="polite" style={styles.hint}>
+              Show balances to use Max.
+            </Text>
+          ) : props.maxQuote ? (
+            <Text accessibilityLiveRegion="polite" style={styles.hint}>
+              Max reserves up to{" "}
+              {amountText(
+                props.maxQuote.evidence.maximumFee,
+                props.chain.nativeCurrency,
+              )}{" "}
+              for network fees.
+            </Text>
+          ) : null}
+          {amountTouched && props.amountInvalid ? (
+            <Text accessibilityRole="alert" style={styles.warning}>
+              Enter a valid amount for this network.
+            </Text>
+          ) : null}
+          {amountTouched && props.amountExceedsBalance ? (
+            <Text accessibilityRole="alert" style={styles.warning}>
+              Amount is greater than the known balance.
+            </Text>
+          ) : null}
+        </Field>
+        <Field label="Sending with">
+          <View style={styles.authoritySummary}>
+            <SendNetworkIdentity
+              chainId={props.chain.id}
+              name={props.chain.name}
+              symbol={props.chain.nativeCurrency.symbol}
+              testnet={props.chain.testnet}
+            />
+            <Text style={styles.authorityLabel}>From</Text>
+            <Text
+              accessibilityLabel={`From ${props.signer.address}`}
+              numberOfLines={1}
+              style={styles.authorityAddress}
+            >
+              {compactAddress(props.signer.address)}
+            </Text>
+          </View>
+        </Field>
+      </WrenFormSection>
     </>
   );
 });

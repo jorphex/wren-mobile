@@ -4,7 +4,7 @@ import test from "node:test";
 
 const read = (path: string) => readFile(path, "utf8");
 
-test("Send uses one shared route scroll owner and fixed stage actions", async () => {
+test("Send uses one shared route scroll owner and one protected review", async () => {
   const route = await read("app/send/index.tsx");
   assert.match(route, /<WrenScreen[\s\S]*actionShelf=/u);
   assert.match(route, /const actionShelf = \(/u);
@@ -14,38 +14,56 @@ test("Send uses one shared route scroll owner and fixed stage actions", async ()
     route,
     /<ScrollView|function SendCanvas|function Header/u,
   );
-  assert.match(route, /label="Review transfer"/u);
+  assert.match(
+    route,
+    /const reviewRequest: NativeSendReviewRequest[\s\S]*await executeAndSubmitNativeTransfer/u,
+  );
+  assert.doesNotMatch(
+    route,
+    /buildNativeSendReview|buildNativeTransferPreflight|SendFinalCheck|stage === "evidence"/u,
+  );
   assert.doesNotMatch(route, /amountBaseUnits\s*>\s*0n/u);
   assert.match(
     route,
     /NATIVE_TRANSFER_PREFLIGHT_VALIDATION\.InsufficientBalance/u,
   );
   assert.match(route, /title: "Network fee required"/u);
-  assert.match(route, /label="Check fee"/u);
-  assert.match(route, /label="Open native review"/u);
+  assert.doesNotMatch(
+    route,
+    /stage === "review"|label="Check fee"|label="Review transfer"/u,
+  );
+  assert.match(route, /label="Review and send"/u);
   assert.match(route, /label="View Activity"/u);
   assert.match(
     route,
-    /routeAsset\.chainId !== publicState\.chain\.id[\s\S]*Set this token's network as Home before sending/u,
+    /routeAsset\.chainId !== publicState\.chain\.id[\s\S]*Set this token's network as Home\./u,
   );
   assert.match(
     route,
-    /routeAsset\.kind === "native"[\s\S]*routeAsset\.chainId !== publicState\.chain\.id[\s\S]*Set this network as Home before sending/u,
+    /routeAsset\.kind === "native"[\s\S]*routeAsset\.chainId !== publicState\.chain\.id[\s\S]*Set this network as Home\./u,
   );
 });
 
-test("native and token final checks keep only decision-critical evidence", async () => {
+test("Send delegates decision-critical evidence to the protected review", async () => {
   const [token, review, outcome] = await Promise.all([
     read("src/components/send/Erc20SendPresentation.tsx"),
     read("src/components/send/SendReview.tsx"),
     read("src/components/send/SendOutcome.tsx"),
   ]);
+  const route = await read("app/send/index.tsx");
+  assert.doesNotMatch(route, /SendFinalCheck|Erc20FinalCheck/u);
+  assert.match(route, /label="Review and send"/u);
+  assert.match(route, /busyLabel="Opening secure review…"/u);
   assert.match(review, /WrenLedgerSection title="Transfer"/u);
-  assert.match(review, /title="Final check expired"/u);
+  assert.match(review, /title="Fee expired"/u);
   assert.match(review, /case "zero-value"/u);
-  assert.doesNotMatch(review, /Draft only|Ready for native review/u);
+  assert.match(review, /risk !== "zero-value"[\s\S]*risk !== "self-transfer"/u);
+  assert.doesNotMatch(
+    review,
+    /Draft only|Ready for native review|SendDraftReview|Fee and final check/u,
+  );
   assert.doesNotMatch(review, /Maximum total|Balance after maximum|Nonce/u);
-  assert.match(token, /Token fee and final check/u);
+  assert.match(token, /Review token transfer/u);
   assert.match(token, /<WrenLedgerSection title="Transfer">/u);
   assert.doesNotMatch(token, /Ready for native review|Token balance after/u);
   assert.doesNotMatch(token, /Native balance after maximum|Valid until/u);
