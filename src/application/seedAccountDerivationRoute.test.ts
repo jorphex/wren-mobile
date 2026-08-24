@@ -114,3 +114,18 @@ test("vault settings keep protected recovery and account actions compact and dis
   assert.doesNotMatch(vaultDetail, /recoverySection/u);
   assert.doesNotMatch(vaultDetail, /deriveSection/u);
 });
+
+test("vault settings keep the React tree stable while native protected presenters attach", () => {
+  assert.match(
+    vaultDetail,
+    /const protectedAction = useRef<"reveal" \| "deletion" \| undefined>/u,
+  );
+  assert.match(
+    vaultDetail,
+    /if \(protectedAction\.current && !allowNavigation\.current\)/u,
+  );
+  assert.match(vaultDetail, /protectedAction\.current = "deletion"/u);
+  assert.match(vaultDetail, /protectedAction\.current = "reveal"/u);
+  assert.doesNotMatch(vaultDetail, /setRevealBusy|setDeletionBusy/u);
+  assert.doesNotMatch(vaultDetail, /busy=\{deletionBusy\}/u);
+});

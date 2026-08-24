@@ -75,7 +75,10 @@ internal class AndroidEip712V3SigningFlowFragment : DialogFragment() {
   override fun onCancel(dialog: android.content.DialogInterface) { controller?.rejectByUser(); super.onCancel(dialog) }
   override fun onDismiss(dialog: android.content.DialogInterface) { controller?.dismissedUnexpectedly(); super.onDismiss(dialog) }
   override fun onDestroy() { controller?.interruptForLifecycle(); controller = null; super.onDestroy() }
-  fun closeFromController() = dismissAllowingStateLoss()
+  fun closeFromController() {
+    if (parentFragmentManager.isStateSaved) dismissAllowingStateLoss() else dismiss()
+    parentFragmentManager.executePendingTransactions()
+  }
   companion object {
     private const val ARG = "wren.eip712-v3.session-id"
     fun show(activity: FragmentActivity, id: String): AndroidEip712V3SigningFlowFragment = AndroidEip712V3SigningFlowFragment().apply {

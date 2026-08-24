@@ -17,6 +17,30 @@ class AndroidWrenSigningPresentationSourceTest {
     "AndroidEip7702RevocationSigningFlow.kt",
     "AndroidEarnWorkflowSigningFlow.kt",
   )
+  private val protectedDialogFlows = listOf(
+    "AndroidSecretFlow.kt",
+    "AndroidSigningFlow.kt",
+    "AndroidNativeTransferSigningFlow.kt",
+    "AndroidContractCallSigningFlow.kt",
+    "AndroidErc20TransferSigningFlow.kt",
+    "AndroidEip712V3SigningFlow.kt",
+    "AndroidEip712V4SigningFlow.kt",
+    "AndroidEip1559ReplacementSigningFlow.kt",
+    "AndroidEip7702RevocationSigningFlow.kt",
+    "AndroidSweepCallSigningFlow.kt",
+    "AndroidEarnWorkflowSigningFlow.kt",
+  )
+
+  @Test
+  fun `protected dialogs detach synchronously before React promise settlement`() {
+    protectedDialogFlows.forEach { name ->
+      val flow = source(name)
+      assertTrue(name, flow.contains("parentFragmentManager.isStateSaved"))
+      assertTrue(name, flow.contains("else dismiss()"))
+      assertTrue(name, flow.contains("parentFragmentManager.executePendingTransactions()"))
+      assertFalse(name, flow.contains("fun closeFromController() = dismissAllowingStateLoss()"))
+    }
+  }
 
   @Test
   fun `every signing review uses the Wren secure full-screen grammar`() {

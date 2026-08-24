@@ -94,7 +94,10 @@ internal class AndroidSweepCallSigningFlowFragment : DialogFragment() {
     super.onDestroy()
   }
 
-  fun closeFromController() = dismissAllowingStateLoss()
+  fun closeFromController() {
+    if (parentFragmentManager.isStateSaved) dismissAllowingStateLoss() else dismiss()
+    parentFragmentManager.executePendingTransactions()
+  }
 
   companion object {
     private const val ARG_SESSION_ID = "wren.sweep-call.session-id"

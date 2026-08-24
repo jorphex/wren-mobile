@@ -41,7 +41,10 @@ internal class AndroidEip7702RevocationSigningFlowFragment : DialogFragment() {
   override fun onCancel(dialog: android.content.DialogInterface) { controller?.rejectByUser(); super.onCancel(dialog) }
   override fun onDismiss(dialog: android.content.DialogInterface) { controller?.dismissedUnexpectedly(); super.onDismiss(dialog) }
   override fun onDestroy() { controller?.interruptForLifecycle(); controller = null; super.onDestroy() }
-  fun closeFromController() = dismissAllowingStateLoss()
+  fun closeFromController() {
+    if (parentFragmentManager.isStateSaved) dismissAllowingStateLoss() else dismiss()
+    parentFragmentManager.executePendingTransactions()
+  }
   companion object {
     private const val ARG = "wren.eip7702-revocation.session-id"
     fun show(activity: FragmentActivity, id: String): AndroidEip7702RevocationSigningFlowFragment = AndroidEip7702RevocationSigningFlowFragment().apply { arguments = Bundle().apply { putString(ARG, id) }; isCancelable = true }.also { it.show(activity.supportFragmentManager, "wren.eip7702-revocation.$id") }

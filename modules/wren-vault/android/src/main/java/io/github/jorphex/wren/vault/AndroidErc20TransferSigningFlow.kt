@@ -79,7 +79,10 @@ internal class AndroidErc20TransferSigningFlowFragment : DialogFragment() {
     super.onDestroy()
   }
 
-  fun closeFromController() = dismissAllowingStateLoss()
+  fun closeFromController() {
+    if (parentFragmentManager.isStateSaved) dismissAllowingStateLoss() else dismiss()
+    parentFragmentManager.executePendingTransactions()
+  }
 
   companion object {
     private const val ARG_SESSION_ID = "wren.erc20-transfer.session-id"

@@ -61,14 +61,12 @@ export default function VaultSettingsScreen() {
   );
   const [snapshot, setSnapshot] = useState<ManagedVaultAccountSnapshot>();
   const [resolved, setResolved] = useState(false);
-  const [revealBusy, setRevealBusy] = useState(false);
-  const [deletionBusy, setDeletionBusy] = useState(false);
   const [message, setMessage] = useState<string>();
   const mounted = useRef(false);
   const generation = useRef(0);
   const loadedVaultId = useRef<string | undefined>(undefined);
   const allowNavigation = useRef(false);
-  const busy = revealBusy || deletionBusy;
+  const protectedAction = useRef<"reveal" | "deletion" | undefined>(undefined);
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
@@ -110,20 +108,25 @@ export default function VaultSettingsScreen() {
   useEffect(
     () =>
       navigation.addListener("beforeRemove", (event) => {
-        if (busy && !allowNavigation.current) event.preventDefault();
+        if (protectedAction.current && !allowNavigation.current) {
+          event.preventDefault();
+        }
       }),
-    [busy, navigation],
+    [navigation],
   );
 
   const leave = () => {
+    if (protectedAction.current) return;
     if (router.canGoBack()) router.back();
     else router.replace("/accounts");
   };
 
   const runDeletion = async () => {
-    if (!vaultId || busy) return;
-    setDeletionBusy(true);
-    setMessage(undefined);
+    if (!vaultId || protectedAction.current) return;
+    // Do not change the React tree while Android attaches the native secure
+    // presenter. Rapid busy/disabled mutations can be merged with that native
+    // fragment transaction by Fabric and leave its host tree inconsistent.
+    protectedAction.current = "deletion";
     try {
       const result = await deleteManagedVault(dependencies, vaultId);
       if (!mounted.current) return;
@@ -145,14 +148,15 @@ export default function VaultSettingsScreen() {
       if (!mounted.current) return;
       setMessage("Could not finish vault deletion. Retry to continue.");
     } finally {
-      if (mounted.current) setDeletionBusy(false);
+      protectedAction.current = undefined;
     }
   };
 
   const reveal = async () => {
-    if (!snapshot || !nativeAvailable || pending || busy) return;
-    setRevealBusy(true);
-    setMessage(undefined);
+    if (!snapshot || !nativeAvailable || pending || protectedAction.current) {
+      return;
+    }
+    protectedAction.current = "reveal";
     try {
       if (snapshot.vault.type === "seed") {
         await revealRecoveryPhrase(database, snapshot.vault.vaultId);
@@ -164,7 +168,7 @@ export default function VaultSettingsScreen() {
         setMessage("The protected secret view could not be opened. Try again.");
       }
     } finally {
-      if (mounted.current) setRevealBusy(false);
+      protectedAction.current = undefined;
     }
   };
 
@@ -176,7 +180,6 @@ export default function VaultSettingsScreen() {
 
   return (
     <WrenScreen
-      backDisabled={busy}
       backLabel="Account"
       onBack={leave}
       subtitle="Protected secrets and deletion."
@@ -239,18 +242,13 @@ export default function VaultSettingsScreen() {
               <WrenListSection title="Backup and recovery">
                 <WrenListRow
                   accessibilityHint="Opens a protected, timed secret view after device authentication"
-                  disabled={!nativeAvailable || revealBusy || deletionBusy}
+                  disabled={!nativeAvailable}
                   onPress={() => void reveal()}
                   subtitle="Uses device authentication. The protected native view closes when Wren leaves the foreground."
                   title={
                     snapshot.vault.type === "seed"
                       ? "View recovery phrase"
                       : "View private key"
-                  }
-                  trailing={
-                    revealBusy ? (
-                      <Text style={styles.actionStatus}>Opening…</Text>
-                    ) : undefined
                   }
                 />
               </WrenListSection>
@@ -270,12 +268,13 @@ export default function VaultSettingsScreen() {
             <WrenListSection title="Accounts">
               <WrenListRow
                 accessibilityHint="Choose another account number from this recovery phrase"
-                disabled={revealBusy || deletionBusy}
                 onPress={() =>
-                  navigateOnce({
-                    pathname: "/accounts/derive",
-                    params: { vaultId: snapshot.vault.vaultId },
-                  })
+                  protectedAction.current
+                    ? undefined
+                    : navigateOnce({
+                        pathname: "/accounts/derive",
+                        params: { vaultId: snapshot.vault.vaultId },
+                      })
                 }
                 subtitle="Add another address from this recovery phrase."
                 title="Add another account"
@@ -322,8 +321,6 @@ export default function VaultSettingsScreen() {
                   ? "Opens the protected deletion review again"
                   : "Opens a protected irreversible deletion review"
               }
-              busy={deletionBusy}
-              busyLabel={pending ? "Retrying deletion…" : "Opening review…"}
               disabled={!nativeAvailable}
               label={pending ? "Retry deletion" : "Review vault deletion"}
               onPress={() => void runDeletion()}
@@ -338,7 +335,6 @@ export default function VaultSettingsScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
-  actionStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   retry: { gap: wrenSpace[2] },
 });

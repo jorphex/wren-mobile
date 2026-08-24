@@ -83,7 +83,10 @@ internal class AndroidEip1559ReplacementSigningFlowFragment : DialogFragment() {
     super.onDestroy()
   }
 
-  fun closeFromController() = dismissAllowingStateLoss()
+  fun closeFromController() {
+    if (parentFragmentManager.isStateSaved) dismissAllowingStateLoss() else dismiss()
+    parentFragmentManager.executePendingTransactions()
+  }
 
   companion object {
     private const val ARG_SESSION_ID = "wren.eip1559-replacement.session-id"

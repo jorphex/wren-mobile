@@ -128,9 +128,10 @@ export const WrenButton = forwardRef<
             },
           ]}
         >
-          {focused ? (
-            <View pointerEvents="none" style={styles.focusRing} />
-          ) : null}
+          <View
+            pointerEvents="none"
+            style={[styles.focusRing, !focused && styles.hidden]}
+          />
           {icon ? (
             <View
               accessibilityElementsHidden
@@ -139,20 +140,22 @@ export const WrenButton = forwardRef<
               {icon}
             </View>
           ) : null}
-          {busy ? (
-            <View accessibilityElementsHidden style={styles.busyIndicator}>
-              <ActivityIndicator
-                color={
-                  variant === "primary"
-                    ? wrenColors.textInverse
-                    : variant === "danger"
-                      ? wrenColors.danger
-                      : wrenColors.textPrimary
-                }
-                size="small"
-              />
-            </View>
-          ) : null}
+          <View
+            accessibilityElementsHidden
+            style={[styles.busyIndicator, !busy && styles.hidden]}
+          >
+            <ActivityIndicator
+              animating={busy}
+              color={
+                variant === "primary"
+                  ? wrenColors.textInverse
+                  : variant === "danger"
+                    ? wrenColors.danger
+                    : wrenColors.textPrimary
+              }
+              size="small"
+            />
+          </View>
           <Text
             style={[
               styles.label,
@@ -213,6 +216,7 @@ const styles = StyleSheet.create({
   secondaryLabel: { color: wrenColors.textPrimary },
   dangerLabel: { color: wrenColors.danger },
   disabled: { opacity: 0.52 },
+  hidden: { opacity: 0 },
   pressedDepth: { elevation: 0, shadowOpacity: 0.12 },
   focusRing: {
     borderColor: wrenColors.focus,

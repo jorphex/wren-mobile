@@ -149,6 +149,9 @@ test("status, sheets, and non-native review overlays make state and focus explic
   assert.doesNotMatch(button, />\s*Selected\s*</u);
   assert.match(button, /busyLabel = "Please wait"/u);
   assert.match(button, /busyHiddenLabel/u);
+  assert.match(button, /animating=\{busy\}/u);
+  assert.match(button, /!busy && styles\.hidden/u);
+  assert.match(button, /!focused && styles\.hidden/u);
   assert.match(button, /busyIndicator:[\s\S]*position: "absolute"/u);
   assert.match(button, /style=\{\[styles\.iconSlot/u);
   assert.match(button, /labelWithIcon/u);
