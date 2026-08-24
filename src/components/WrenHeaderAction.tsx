@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { forwardRef, useState, type ComponentRef } from "react";
 import type { WrenIconName } from "./WrenIcon";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -20,25 +20,27 @@ type WrenHeaderActionContent =
   | { readonly icon: WrenIconName; readonly label?: never }
   | { readonly icon?: never; readonly label: string };
 
-export function WrenHeaderAction({
-  accessibilityLabel,
-  busy = false,
-  disabled = false,
-  icon,
-  label,
-  onPress,
-}: Readonly<{
+type WrenHeaderActionProps = Readonly<{
   readonly accessibilityLabel: string;
   readonly busy?: boolean;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }> &
-  WrenHeaderActionContent) {
+  WrenHeaderActionContent;
+
+export const WrenHeaderAction = forwardRef<
+  ComponentRef<typeof Pressable>,
+  WrenHeaderActionProps
+>(function WrenHeaderAction(
+  { accessibilityLabel, busy = false, disabled = false, icon, label, onPress },
+  ref,
+) {
   const unavailable = busy || disabled;
   const [focused, setFocused] = useState(false);
   const pressFeedback = useWrenPressFeedback(unavailable);
   return (
     <Pressable
+      ref={ref}
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ busy, disabled: unavailable }}
@@ -69,7 +71,9 @@ export function WrenHeaderAction({
       </Animated.View>
     </Pressable>
   );
-}
+});
+
+WrenHeaderAction.displayName = "WrenHeaderAction";
 
 const styles = StyleSheet.create({
   action: {

@@ -152,6 +152,10 @@ test("Home keeps the total stable and names all-network native units honestly to
   assert.doesNotMatch(balance, /adjustsFontSizeToFit/u);
   assert.doesNotMatch(balance, /minimumFontScale/u);
   assert.match(balance, /styles\.balanceRow/u);
+  assert.match(balance, />Portfolio balance</u);
+  assert.match(balance, /styles\.unitBadge/u);
+  assert.match(balance, /<HomeBalanceHorizon/u);
+  assert.match(balance, /\.\.\.wrenTextStyles\.balance/u);
   assert.doesNotMatch(balance, /numberOfLines/u);
   assert.match(balance, /not a sum of native units/u);
   assert.match(home, /`≈ \$\{nativeCurrencySymbol\} /u);
@@ -179,7 +183,6 @@ test("Home pull to refresh settles after the active scope finishes", () => {
 test("Home All networks uses enabled portfolio evidence without changing Home", () => {
   const home = source("app/(tabs)/index.tsx");
   const allAssets = source("src/components/home/HomeAllAssetSection.tsx");
-  const allBalance = source("src/components/home/HomeAllBalanceSummary.tsx");
   assert.match(home, /type HomeAssetScope = NetworkScope/u);
   assert.match(
     home,
@@ -202,16 +205,36 @@ test("Home All networks uses enabled portfolio evidence without changing Home", 
   assert.match(home, /enabledAssetPortfolios\.stale/u);
   assert.match(allAssets, /Showing last known prices\. Refresh failed\./u);
   assert.match(home, /enabledAssetPortfolioPrices\.stale === true/u);
-  assert.doesNotMatch(allBalance, /Native units vary by network/u);
   const selectedAssets = source("src/components/home/HomeAssetSection.tsx");
   assert.match(selectedAssets, /Showing last known data\. Refresh failed\./u);
   assert.match(home, /assetPortfolio\.refreshFailed === true/u);
+  assert.match(home, /useState<HomeAssetScope>\("all"\)/u);
+  assert.match(home, /readHomeNetworkScopePreference\(AsyncStorage\)/u);
+  assert.match(home, /writeHomeNetworkScopePreference\(AsyncStorage, scope\)/u);
   assert.match(home, /const allNativeTotalText/u);
   assert.match(home, /balanceDisplayUnit === "fiat"/u);
-  assert.doesNotMatch(allBalance, /Native units vary by network/u);
   const accountHeader = source("src/components/home/HomeAccountHeader.tsx");
   assert.match(accountHeader, /Network scope, \$\{networkName\}/u);
   assert.match(accountHeader, /Choose which networks Wallet shows/u);
+});
+
+test("Home caps the preview at six complete rows and exposes one continuation row", () => {
+  const home = source("app/(tabs)/index.tsx");
+  const selectedAssets = source("src/components/home/HomeAssetSection.tsx");
+  const allAssets = source("src/components/home/HomeAllAssetSection.tsx");
+
+  assert.match(home, /const MAX_WALLET_ASSET_PREVIEW = 6/u);
+  assert.match(
+    home,
+    /hasMore=\{\s*walletAssetInventory\.length > walletAssetPreview\.length\s*\}/u,
+  );
+  assert.match(home, /allPortfolioPresentation\.count >/u);
+  assert.match(selectedAssets, /HomeAssetContinuation/u);
+  assert.match(selectedAssets, /More assets\. View all/u);
+  assert.match(selectedAssets, /View all ›/u);
+  assert.match(allAssets, /<HomeAssetContinuation onPress=\{onOpenAll\} \/>/u);
+  assert.doesNotMatch(selectedAssets, /accessory=\{/u);
+  assert.doesNotMatch(allAssets, /accessory=\{/u);
 });
 
 test("Home closes and recovers WalletConnect pairing from its lifecycle", () => {
@@ -235,14 +258,21 @@ test("Home closes and recovers WalletConnect pairing from its lifecycle", () => 
 });
 
 test("Receive preserves exact account and requested-network authority", () => {
+  const home = source("app/(tabs)/index.tsx");
   const receive = source("app/receive/index.tsx");
   assert.match(receive, /createReceivePaymentUri/u);
+  assert.match(receive, /createReceiveAddressUri/u);
   assert.match(
     receive,
-    /candidate\.enabled && candidate\.id === requestedChain/u,
+    /candidate\.enabled && candidate\.id === receiveNetwork/u,
   );
   assert.match(receive, /Wren did not use a different network/u);
-  assert.match(receive, /if \(!account \|\| !chain\) return undefined/u);
+  assert.match(receive, /if \(!account\) return undefined/u);
+  assert.match(
+    receive,
+    /if \(allNetworks\) return createReceiveAddressUri\(account\.address\)/u,
+  );
+  assert.match(receive, /if \(!chain\) return undefined/u);
   assert.match(
     receive,
     /amountState\.error \? undefined : amountState\.amount/u,
@@ -253,4 +283,12 @@ test("Receive preserves exact account and requested-network authority", () => {
     /accessibilityLabel=\{`Full address \$\{account\.address\}`\}/u,
   );
   assert.match(receive, /<WrenActionShelf/u);
+  assert.match(receive, /title="Receive network"/u);
+  assert.match(receive, /label="All enabled networks"/u);
+  assert.match(receive, /This request is for \$\{networkName\}/u);
+  assert.doesNotMatch(receive, /Only receive assets supported on/u);
+  assert.match(
+    home,
+    /homeAssetScope === "home" && chainSnapshot[\s\S]*params: \{ chainId: chainSnapshot\.selected\.id \}/u,
+  );
 });

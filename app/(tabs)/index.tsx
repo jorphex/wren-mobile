@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
@@ -25,6 +26,10 @@ import {
   AccountSelectionSettlementPendingError,
   selectCurrentAccount,
 } from "../../src/application/accountRegistry";
+import {
+  readHomeNetworkScopePreference,
+  writeHomeNetworkScopePreference,
+} from "../../src/adapters/asyncStorage/homeNetworkScopePreference";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
 import {
   readChainRegistry,
@@ -137,7 +142,7 @@ const emptyAccountsImage =
 const EMPTY_PORTFOLIO_TOKENS = Object.freeze(
   [],
 ) as AssetPortfolioSnapshot["tokens"];
-const MAX_WALLET_ASSET_PREVIEW = 7;
+const MAX_WALLET_ASSET_PREVIEW = 6;
 
 const walletCallStatusCopy = (status: number) => {
   switch (status) {
@@ -211,7 +216,9 @@ export default function HomeScreen() {
   const [copyFeedback, setCopyFeedback] = useState<"address" | undefined>();
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
-  const [homeAssetScope, setHomeAssetScope] = useState<HomeAssetScope>("home");
+  const [homeAssetScope, setHomeAssetScopeState] =
+    useState<HomeAssetScope>("all");
+  const homeAssetScopeTouched = useRef(false);
   const [walletRefreshing, setWalletRefreshing] = useState(false);
   const pullRefreshSawLoading = useRef(false);
   const [activeSheet, setActiveSheet] = useState<HomeSheet>(null);
@@ -245,6 +252,24 @@ export default function HomeScreen() {
     accountRegistry.phase === "ready"
       ? (accountRegistry.snapshot.selected ?? undefined)
       : undefined;
+
+  useEffect(() => {
+    let active = true;
+    void readHomeNetworkScopePreference(AsyncStorage).then((scope) => {
+      if (active && !homeAssetScopeTouched.current) {
+        setHomeAssetScopeState(scope);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const setHomeAssetScope = useCallback((scope: HomeAssetScope) => {
+    homeAssetScopeTouched.current = true;
+    setHomeAssetScopeState(scope);
+    void writeHomeNetworkScopePreference(AsyncStorage, scope);
+  }, []);
 
   useEffect(
     () => () => {
@@ -1502,7 +1527,16 @@ export default function HomeScreen() {
                 openSheet("walletconnect", connectSheetLauncher.current)
               }
               onEarn={() => navigateOnce("/earn")}
-              onReceive={() => navigateOnce("/receive")}
+              onReceive={() =>
+                navigateOnce(
+                  homeAssetScope === "home" && chainSnapshot
+                    ? {
+                        pathname: "/receive",
+                        params: { chainId: chainSnapshot.selected.id },
+                      }
+                    : "/receive",
+                )
+              }
               onSend={() => navigateOnce("/send")}
             />
 
@@ -1559,6 +1593,10 @@ export default function HomeScreen() {
                     : undefined
                 }
                 hasUnavailable={allPortfolioPresentation.hasUnavailable}
+                hasMore={
+                  allPortfolioPresentation.count >
+                  allPortfolioPresentation.items.length
+                }
                 hasUnpriced={allPortfolioPresentation.hasUnpriced}
                 items={allPortfolioPresentation.items}
                 loading={
@@ -1588,6 +1626,9 @@ export default function HomeScreen() {
                     assetPortfolioPrices.cached === true)
                 }
                 chainId={chainSnapshot?.selected.id ?? "eip155:1"}
+                hasMore={
+                  walletAssetInventory.length > walletAssetPreview.length
+                }
                 hasUnpriced={portfolioValuation.hasUnpriced}
                 items={walletAssetPreview}
                 nativeBalanceText={nativeBalanceText}

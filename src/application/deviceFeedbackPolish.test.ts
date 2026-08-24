@@ -5,7 +5,7 @@ import test from "node:test";
 const receive = readFileSync("app/receive/index.tsx", "utf8");
 const networkEditor = readFileSync("app/networks/[chainId].tsx", "utf8");
 
-test("Receive keeps one exact, chain-bound payment request for its QR and share action", () => {
+test("Receive distinguishes chain-neutral addresses from exact chain-bound requests", () => {
   assert.match(receive, /value=\{paymentUri\}/u);
   assert.match(
     receive,
@@ -22,8 +22,9 @@ test("Receive keeps one exact, chain-bound payment request for its QR and share 
   );
   assert.match(
     receive,
-    /requestedChain\s*\?[\s\S]*candidate\.id === requestedChain/u,
+    /if \(allNetworks\) return createReceiveAddressUri\(account\.address\)/u,
   );
+  assert.match(receive, /candidate\.id === receiveNetwork/u);
   assert.match(receive, /Wren did not use a different network/u);
   assert.match(
     receive,
@@ -32,21 +33,34 @@ test("Receive keeps one exact, chain-bound payment request for its QR and share 
   assert.match(receive, /const sharePaymentRequest = \(\) =>/u);
   assert.match(receive, /if \(!paymentUri \|\| amountState\.error\) return;/u);
   assert.match(receive, /message: paymentUri/u);
-  assert.match(receive, /title: "Wren payment request"/u);
+  assert.match(
+    receive,
+    /title: allNetworks \? "Wren address" : "Wren payment request"/u,
+  );
   assert.match(
     receive,
     /const canSharePaymentRequest = Boolean\(paymentUri && !amountState\.error\)/u,
   );
   assert.match(receive, /disabled=\{!canSharePaymentRequest\}/u);
   assert.match(receive, />\s*Address only\s*</u);
-  assert.match(receive, /label="Share request"/u);
-  assert.match(receive, /accessibilityLabel="Share payment request"/u);
+  assert.match(
+    receive,
+    /label=\{allNetworks \? "Share address" : "Share request"\}/u,
+  );
+  assert.match(
+    receive,
+    /allNetworks \? "Share address" : "Share payment request"/u,
+  );
   assert.match(receive, /Clipboard\.setStringAsync\(account\.address\)/u);
   assert.match(receive, /setCopyError\(/u);
   assert.match(receive, /Select the address below and copy it manually/u);
-  assert.match(receive, /hasRequestedChain && !chain/u);
+  assert.match(
+    receive,
+    /malformedRequestedChain \|\| \(!allNetworks && !chain\)/u,
+  );
   assert.match(receive, /requesting \$\{amount\.trim\(\)\}/u);
-  assert.doesNotMatch(receive, /message: account\.address/u);
+  assert.match(receive, /title="Receive network"/u);
+  assert.doesNotMatch(receive, /Only receive assets supported on/u);
   assert.doesNotMatch(receive, /paymentUri:/u);
 });
 

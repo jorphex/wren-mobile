@@ -9,12 +9,7 @@ import {
   createAssetPricePresentation,
   type NativeAssetPricePresentation,
 } from "../../application/assetPricePresentation";
-import {
-  wrenColors,
-  wrenRadii,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 import {
   AssetBalanceRow,
   type AssetBalanceQuote,
@@ -68,6 +63,7 @@ export function HomeAssetSection({
   balancesVisible,
   cached,
   chainId,
+  hasMore,
   hasUnpriced,
   items,
   nativeBalanceText,
@@ -85,6 +81,7 @@ export function HomeAssetSection({
   balancesVisible: boolean;
   cached: boolean;
   chainId: string;
+  hasMore: boolean;
   hasUnpriced: boolean;
   items: readonly HomeWalletAssetInventoryItem[];
   nativeBalanceText: string;
@@ -101,17 +98,6 @@ export function HomeAssetSection({
 }>) {
   return (
     <WrenListSection
-      accessory={
-        <Pressable
-          accessibilityHint="View and manage the complete asset list"
-          accessibilityLabel="View and manage assets"
-          accessibilityRole="button"
-          onPress={onOpenAll}
-          style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-        >
-          <Text style={styles.actionLabel}>View all</Text>
-        </Pressable>
-      }
       footer={
         cached || nativeBalanceUnavailable || hasUnpriced ? (
           <>
@@ -187,7 +173,25 @@ export function HomeAssetSection({
           />
         );
       })}
+      {hasMore ? <HomeAssetContinuation onPress={onOpenAll} /> : null}
     </WrenListSection>
+  );
+}
+
+export function HomeAssetContinuation({
+  onPress,
+}: Readonly<{ onPress: () => void }>) {
+  return (
+    <Pressable
+      accessibilityHint="Opens the complete asset list"
+      accessibilityLabel="More assets. View all"
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.continuation, pressed && styles.pressed]}
+    >
+      <Text style={styles.continuationLabel}>More assets</Text>
+      <Text style={styles.continuationAction}>View all ›</Text>
+    </Pressable>
   );
 }
 
@@ -221,15 +225,22 @@ function homeAssetQuote(
 }
 
 const styles = StyleSheet.create({
-  action: {
+  continuation: {
     alignItems: "center",
-    borderRadius: wrenRadii.control,
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 72,
-    paddingHorizontal: wrenSpace[2],
+    flexDirection: "row",
+    justifyContent: "space-between",
+    minHeight: 52,
+    paddingHorizontal: wrenSpace[3],
+    paddingVertical: wrenSpace[2],
   },
-  actionLabel: { ...wrenTextStyles.small, color: wrenColors.gold },
+  continuationAction: {
+    ...wrenTextStyles.small,
+    color: wrenColors.gold,
+  },
+  continuationLabel: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+  },
   cached: { ...wrenTextStyles.caption, color: wrenColors.warning },
   warning: { ...wrenTextStyles.caption, color: wrenColors.warning },
   note: { ...wrenTextStyles.caption, color: wrenColors.textMuted },

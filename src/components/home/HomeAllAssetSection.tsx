@@ -1,16 +1,12 @@
-import { Pressable, StyleSheet, Text } from "react-native";
+import { StyleSheet, Text } from "react-native";
 
 import {
   type AssetBalanceQuote,
   AssetBalanceRow,
 } from "../assets/AssetBalanceRow";
 import { WrenListSection } from "../WrenLedger";
-import {
-  wrenColors,
-  wrenRadii,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../design/wren";
+import { wrenColors, wrenTextStyles } from "../../design/wren";
+import { HomeAssetContinuation } from "./HomeAssetSection";
 
 export type HomeAllAssetPreviewItem = Readonly<{
   assetId: string;
@@ -31,6 +27,7 @@ export function HomeAllAssetSection({
   balancesStale,
   cached,
   error,
+  hasMore,
   hasUnavailable,
   hasUnpriced,
   items,
@@ -43,6 +40,7 @@ export function HomeAllAssetSection({
   balancesStale: boolean;
   cached: boolean;
   error: string | undefined;
+  hasMore: boolean;
   hasUnavailable: boolean;
   hasUnpriced: boolean;
   items: readonly HomeAllAssetPreviewItem[];
@@ -53,17 +51,6 @@ export function HomeAllAssetSection({
 }>) {
   return (
     <WrenListSection
-      accessory={
-        <Pressable
-          accessibilityHint="View and manage the complete asset list"
-          accessibilityLabel="View and manage assets across enabled networks"
-          accessibilityRole="button"
-          onPress={onOpenAll}
-          style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-        >
-          <Text style={styles.actionLabel}>View all</Text>
-        </Pressable>
-      }
       footer={
         cached ||
         balancesStale ||
@@ -134,22 +121,13 @@ export function HomeAllAssetSection({
           unverified={item.unverified}
         />
       ))}
+      {hasMore ? <HomeAssetContinuation onPress={onOpenAll} /> : null}
     </WrenListSection>
   );
 }
 
 const styles = StyleSheet.create({
-  action: {
-    alignItems: "center",
-    borderRadius: wrenRadii.control,
-    justifyContent: "center",
-    minHeight: 48,
-    minWidth: 72,
-    paddingHorizontal: wrenSpace[2],
-  },
-  actionLabel: { ...wrenTextStyles.small, color: wrenColors.gold },
   cached: { ...wrenTextStyles.caption, color: wrenColors.warning },
   warning: { ...wrenTextStyles.caption, color: wrenColors.warning },
   note: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  pressed: { backgroundColor: wrenColors.hover },
 });

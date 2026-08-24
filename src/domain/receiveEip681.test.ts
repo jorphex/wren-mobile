@@ -2,9 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  createReceiveAddressUri,
   createReceivePaymentUri,
   parseNativeReceiveAmount,
 } from "./receiveEip681";
+
+test("creates a chain-neutral address URI without inventing a network", () => {
+  assert.equal(
+    createReceiveAddressUri("0x000000000000000000000000000000000000dead"),
+    "ethereum:0x000000000000000000000000000000000000dEaD",
+  );
+  assert.throws(() => createReceiveAddressUri("0x1234"));
+});
 
 test("creates an exact chain-bound EIP-681 receive URI", () => {
   assert.equal(

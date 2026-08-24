@@ -80,3 +80,8 @@ export function createReceivePaymentUri(
       : `?value=${amountBaseUnits.toString(10)}`;
   return `ethereum:${checksummedAddress}@${decimalChainId}${value}`;
 }
+
+/** Chain-neutral EIP-681 address URI for an EVM address shared across networks. */
+export function createReceiveAddressUri(address: string): `ethereum:${string}` {
+  return `ethereum:${getAddress(address)}`;
+}
