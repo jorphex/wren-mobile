@@ -28,6 +28,7 @@ import {
 const REQUEST_KEYS = new Set(["signerId", "recipient", "amountDecimal"]);
 const MAX_REQUEST_SIGNER_ID_LENGTH = 256;
 const PREFLIGHT_LIFETIME_MS = 60_000;
+const SIMPLE_SELF_TRANSFER_GAS = "0x5208";
 const HASH = /^0x[0-9a-f]{64}$/;
 const PREFLIGHT_RPC_METHODS = Object.freeze([
   "eth_getBlockByNumber",
@@ -422,10 +423,19 @@ async function buildNativeTransferPreflightForFeePolicy(
       maxPriorityFeePerGas: executionFee.maxPriorityFeePerGas,
       accessList: [],
     });
-    const gasEstimate = await read(session, "eth_estimateGas", [
-      transaction,
-      anchoredBlock.number,
-    ]);
+    // A no-code EOA sending an empty-input transaction to itself consumes the
+    // protocol intrinsic gas exactly. Avoid asking the RPC to estimate this
+    // one shape: common endpoints reject an unfunded zero-value self-transfer
+    // before we can classify the missing network fee for the user.
+    const gasEstimate =
+      initialSigner.address === initialRecipient.address &&
+      senderCode === "0x" &&
+      recipientCode === "0x"
+        ? SIMPLE_SELF_TRANSFER_GAS
+        : await read(session, "eth_estimateGas", [
+            transaction,
+            anchoredBlock.number,
+          ]);
     await requireCanonicalAnchor(session, anchoredBlock);
     const preparationAuthority = await rereadAuthority(
       database,

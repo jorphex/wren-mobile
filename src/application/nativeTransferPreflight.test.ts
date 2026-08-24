@@ -13,6 +13,10 @@ import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { clearPendingAccountActivation } from "../adapters/sqlite/pendingAccountActivation";
 import { createSecretAccount } from "../domain/account";
 import { createContact } from "../domain/contact";
+import {
+  NATIVE_TRANSFER_PREFLIGHT_VALIDATION,
+  NativeTransferPreflightError,
+} from "../domain/nativeTransferPreflight";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import { resolveSendRecipient } from "./sendRecipient";
 import {
@@ -220,6 +224,12 @@ function successfulReplies(): readonly unknown[] {
   ];
 }
 
+function successfulSelfTransferReplies(): readonly unknown[] {
+  const replies = [...successfulReplies()];
+  replies.splice(9, 1);
+  return replies;
+}
+
 describe("native transfer preflight orchestration", () => {
   test("uses one pinned session and the exact bounded read sequence", async () => {
     const { sqlite, database, signer, contact } = await fixture();
@@ -302,7 +312,7 @@ describe("native transfer preflight orchestration", () => {
 
   test("accepts current blob-aware fee history for a self-transfer", async () => {
     const { sqlite, database, signer } = await fixture();
-    const session = new FakeReadSession(successfulReplies());
+    const session = new FakeReadSession(successfulSelfTransferReplies());
     const recipient = resolveSendRecipient(
       { kind: "address", address: signer.address },
       [],
@@ -317,6 +327,44 @@ describe("native transfer preflight orchestration", () => {
 
     assert.deepEqual(preflight.risks, ["self-transfer"]);
     assert.equal(preflight.evidence.simulation.succeeded, true);
+    assert.equal(
+      session.calls.some((call) => call.method === "eth_estimateGas"),
+      false,
+    );
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("classifies an unfunded zero-value self-transfer before remote gas estimation", async () => {
+    const { sqlite, database, signer } = await fixture();
+    const replies = [...successfulSelfTransferReplies()];
+    replies[1] = "0x0";
+    replies[5] = "0x0";
+    const session = new FakeReadSession(replies);
+    const recipient = resolveSendRecipient(
+      { kind: "address", address: signer.address },
+      [],
+    );
+
+    await assert.rejects(
+      () =>
+        buildNativeTransferPreflight(database as never, new FakeRpc(session), {
+          signerId: signer.id,
+          recipient,
+          amountDecimal: "0",
+        }),
+      (error: unknown) =>
+        error instanceof NativeTransferPreflightError &&
+        error.code === NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance,
+    );
+    assert.equal(
+      session.calls.some((call) => call.method === "eth_estimateGas"),
+      false,
+    );
+    assert.equal(
+      session.calls.some((call) => call.method === "eth_simulateV1"),
+      false,
+    );
     assert.equal(session.closed, true);
     sqlite.close();
   });
