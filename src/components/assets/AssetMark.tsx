@@ -238,6 +238,7 @@ const styles = StyleSheet.create({
     width: 46,
   },
   identityGlyph: {
+    // Identity-mark geometry, not functional copy; the row carries the label.
     fontFamily: wrenFonts.monoSemibold,
     fontSize: 10,
     lineHeight: 14,

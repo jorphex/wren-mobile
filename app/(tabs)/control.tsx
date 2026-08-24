@@ -72,12 +72,7 @@ export default function ControlScreen() {
   ];
 
   return (
-    <WrenScreen
-      backgroundMotionSeed={2}
-      hero={<ControlHero />}
-      presentation="tab"
-      title="Control"
-    >
+    <WrenScreen hero={<ControlHero />} presentation="tab" title="Control">
       <ControlSection label="Wallet" rows={walletRows} />
       <ControlSection label="Tools" rows={toolRows} />
     </WrenScreen>
@@ -158,10 +153,9 @@ const styles = StyleSheet.create({
     gap: wrenSpace[2],
   },
   wordmarkText: {
+    ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiSemibold,
-    fontSize: 16,
-    lineHeight: 21,
   },
   hero: {
     justifyContent: "center",
@@ -185,8 +179,6 @@ const styles = StyleSheet.create({
   },
   heroTitle: {
     ...wrenTextStyles.title,
-    fontSize: 25,
-    lineHeight: 31,
     marginTop: wrenSpace[1],
   },
   heroSubtitle: {

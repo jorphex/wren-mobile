@@ -384,10 +384,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   vaultApy: {
+    ...wrenTextStyles.sheetTitle,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.monoMedium,
-    fontSize: 17,
-    lineHeight: 21,
   },
   vaultApyLabel: {
     ...wrenTextStyles.caption,

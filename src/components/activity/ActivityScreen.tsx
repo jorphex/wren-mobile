@@ -107,7 +107,6 @@ export function ActivityScreen({
 
   return (
     <WrenScreen
-      backgroundMotionSeed={1}
       contentStyle={styles.screenContent}
       headerAction={
         <WrenHeaderAction

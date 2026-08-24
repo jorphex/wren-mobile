@@ -3,11 +3,11 @@ import { AccessibilityInfo, useWindowDimensions } from "react-native";
 import type { TextStyle, ViewStyle } from "react-native";
 
 /**
- * The dark-native Wren palette. These values mirror the current desktop
- * implementation, while the role names keep mobile surfaces purposeful.
+ * The dark-native Wren palette. It adapts Desktop's separate shell and wallet
+ * canvases into one quieter mobile canvas while preserving Wren's material and
+ * semantic color relationships.
  */
 export const wrenColors = {
-  canvas: "#080B09",
   walletCanvas: "#080B09",
   subtle: "#0E1210",
   elevated: "#141A16",
@@ -64,6 +64,16 @@ export const wrenColors = {
   separator: "rgba(98, 118, 102, 0.13)",
   selectionInset: "#30291E",
   selectionInsetBorder: "#6E5B3F",
+  filmFrame: "#111713",
+  filmFrameBorder: "#273129",
+  filmMoss: "#7E9B73",
+  filmViolet: "#6F5B7E",
+  primaryBevelDeep: "#513E28",
+  primaryBevelLight: "#C8AC81",
+  primaryBevelDark: "#816A47",
+  dangerBevelDeep: "#160706",
+  dangerBevelDark: "#5B2D29",
+  shadow: "#000000",
 } as const;
 
 export const wrenSpace = {
@@ -95,17 +105,13 @@ export const wrenRadii = {
   control: 4,
   /** Quiet Ledger's slightly softer outer frame and sheet edge. */
   emphasized: 5,
-  /** @deprecated Prefer the role-based control radius. */
-  md: 4,
-  /** @deprecated Prefer the role-based emphasized radius. */
-  lg: 5,
-  /** @deprecated Prefer the role-based emphasized radius. */
-  xl: 5,
   pill: 999,
 } as const;
 
 export const wrenType = {
   display: 32,
+  /** Deliberately quieter than display for the privacy-sensitive wallet total. */
+  balance: 29,
   title: 24,
   heading: 20,
   sheetTitle: 18,
@@ -118,6 +124,7 @@ export const wrenType = {
 
 export const wrenLineHeights = {
   display: 38,
+  balance: 34,
   title: 30,
   heading: 25,
   sheetTitle: 25,
@@ -154,6 +161,13 @@ export const wrenTextStyles = {
     letterSpacing: -0.32,
     lineHeight: wrenLineHeights.display,
   },
+  balance: {
+    color: wrenColors.textSecondary,
+    fontFamily: wrenFonts.uiRegular,
+    fontSize: wrenType.balance,
+    letterSpacing: -0.25,
+    lineHeight: wrenLineHeights.balance,
+  },
   title: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiHeadingSemibold,
@@ -167,6 +181,13 @@ export const wrenTextStyles = {
     fontSize: wrenType.heading,
     letterSpacing: -0.16,
     lineHeight: wrenLineHeights.heading,
+  },
+  sheetTitle: {
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiHeadingSemibold,
+    fontSize: wrenType.sheetTitle,
+    letterSpacing: -0.1,
+    lineHeight: wrenLineHeights.sheetTitle,
   },
   body: {
     color: wrenColors.textPrimary,
@@ -201,21 +222,21 @@ export const wrenTextStyles = {
 export const wrenShadows = {
   frame: {
     elevation: 0,
-    shadowColor: "#000000",
+    shadowColor: wrenColors.shadow,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.18,
     shadowRadius: 1,
   },
   control: {
     elevation: 2,
-    shadowColor: "#000000",
+    shadowColor: wrenColors.shadow,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.28,
     shadowRadius: 4,
   },
   raised: {
     elevation: 4,
-    shadowColor: "#000000",
+    shadowColor: wrenColors.shadow,
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.22,
     shadowRadius: 18,
@@ -238,17 +259,17 @@ export const wrenBevels = {
   },
   primary: {
     backgroundColor: wrenColors.gold,
-    borderBottomColor: "#513E28",
-    borderLeftColor: "#C8AC81",
-    borderRightColor: "#816A47",
-    borderTopColor: "#C8AC81",
+    borderBottomColor: wrenColors.primaryBevelDeep,
+    borderLeftColor: wrenColors.primaryBevelLight,
+    borderRightColor: wrenColors.primaryBevelDark,
+    borderTopColor: wrenColors.primaryBevelLight,
     borderWidth: 1,
   },
   danger: {
     backgroundColor: wrenColors.dangerSoft,
-    borderBottomColor: "#160706",
+    borderBottomColor: wrenColors.dangerBevelDeep,
     borderLeftColor: wrenColors.danger,
-    borderRightColor: "#5B2D29",
+    borderRightColor: wrenColors.dangerBevelDark,
     borderTopColor: wrenColors.danger,
     borderWidth: 1,
   },
@@ -290,16 +311,16 @@ export const wrenPressedBevels = {
     borderTopColor: wrenColors.bevelDeep,
   },
   primary: {
-    borderBottomColor: "#C8AC81",
-    borderLeftColor: "#513E28",
-    borderRightColor: "#C8AC81",
-    borderTopColor: "#513E28",
+    borderBottomColor: wrenColors.primaryBevelLight,
+    borderLeftColor: wrenColors.primaryBevelDeep,
+    borderRightColor: wrenColors.primaryBevelLight,
+    borderTopColor: wrenColors.primaryBevelDeep,
   },
   danger: {
     borderBottomColor: wrenColors.danger,
-    borderLeftColor: "#160706",
+    borderLeftColor: wrenColors.dangerBevelDeep,
     borderRightColor: wrenColors.danger,
-    borderTopColor: "#160706",
+    borderTopColor: wrenColors.dangerBevelDeep,
   },
 } as const satisfies Record<string, ViewStyle>;
 
@@ -326,7 +347,7 @@ export const wrenMotion = {
   fast: 120,
   standard: 180,
   slow: 240,
-  /** Deliberate route atmosphere transition; never run before preference resolves. */
+  /** Reserved for deliberate route atmosphere transitions. */
   page: 260,
 } as const;
 

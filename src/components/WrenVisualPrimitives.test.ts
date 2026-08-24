@@ -14,6 +14,9 @@ test("Confluence uses one restrained film, a charcoal canvas, and role-correct t
   ]);
 
   assert.match(tokens, /walletCanvas: "#080B09"/u);
+  assert.doesNotMatch(tokens, /\n\s*canvas:/u);
+  assert.match(tokens, /balance: 29/u);
+  assert.match(tokens, /filmFrame: "#111713"/u);
   assert.match(tokens, /separator: "rgba\(98, 118, 102, 0\.13\)"/u);
   assert.match(tokens, /export const wrenTactileBevels/u);
   assert.match(tokens, /export const wrenSelectionInset/u);
@@ -22,10 +25,14 @@ test("Confluence uses one restrained film, a charcoal canvas, and role-correct t
   assert.match(surface, /wren-film-moss/u);
   assert.match(surface, /wren-film-gold/u);
   assert.match(surface, /wren-film-violet/u);
+  assert.match(surface, /wrenColors\.filmMoss/u);
+  assert.match(surface, /wrenColors\.filmViolet/u);
+  assert.match(surface, /wrenColors\.filmFrame/u);
   assert.match(surface, /wren-grain\.png/u);
   assert.match(surface, /\.\.\.wrenBevels\.sunken/u);
   assert.match(background, /backgroundColor: wrenColors\.walletCanvas/u);
   assert.doesNotMatch(background, /RadialGradient|LinearGradient/u);
+  assert.doesNotMatch(background, /motionSeed|variant/u);
   assert.match(button, /wrenTactileBevels\.primary/u);
   assert.match(button, /wrenTactileBevels\.neutral/u);
   assert.match(button, /wrenPressedBevels/u);
@@ -88,6 +95,7 @@ test("switch and header actions preserve compact native geometry", async () => {
   assert.match(screen, /alwaysBounceVertical=\{false\}/u);
   assert.match(screen, /overScrollMode="never"/u);
   assert.match(screen, /paddingBottom: wrenSpace\[4\]/u);
+  assert.doesNotMatch(screen, /backgroundMotionSeed|motionSeed|variant=/u);
 });
 
 test("assigned routes consume shared selection and header action primitives", async () => {

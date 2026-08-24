@@ -104,11 +104,7 @@ const styles = StyleSheet.create({
     width: 24,
   },
   boxChecked: {
-    backgroundColor: wrenColors.gold,
-    borderBottomColor: "#513E28",
-    borderLeftColor: "#C8AC81",
-    borderRightColor: "#816A47",
-    borderTopColor: "#C8AC81",
+    ...wrenBevels.primary,
   },
   mark: { ...wrenTextStyles.body, color: wrenColors.textInverse },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },

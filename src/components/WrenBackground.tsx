@@ -8,10 +8,6 @@ export type WrenBackgroundProps = PropsWithChildren<{
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   testID?: string;
-  /** Mirrors the desktop dashboard or selected-account atmospheric direction. */
-  variant?: "account" | "dashboard";
-  /** Selects a deterministic wash arrangement for the current route. */
-  motionSeed?: number;
 }>;
 
 /**

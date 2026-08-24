@@ -184,10 +184,9 @@ const styles = StyleSheet.create({
   },
   identity: { flex: 1, minWidth: 0 },
   name: {
+    ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiSemibold,
-    fontSize: 16,
-    lineHeight: 21,
   },
   address: {
     ...wrenTextStyles.mono,

@@ -57,8 +57,16 @@ export function WrenFilmFrame({
                 id={`wren-film-moss-${suffix}`}
                 r={1}
               >
-                <Stop offset="0" stopColor="#7E9B73" stopOpacity={0.12} />
-                <Stop offset="0.72" stopColor="#7E9B73" stopOpacity={0} />
+                <Stop
+                  offset="0"
+                  stopColor={wrenColors.filmMoss}
+                  stopOpacity={0.12}
+                />
+                <Stop
+                  offset="0.72"
+                  stopColor={wrenColors.filmMoss}
+                  stopOpacity={0}
+                />
               </RadialGradient>
               <RadialGradient
                 gradientTransform="translate(600 390) scale(290 205)"
@@ -83,8 +91,16 @@ export function WrenFilmFrame({
                 id={`wren-film-violet-${suffix}`}
                 r={1}
               >
-                <Stop offset="0" stopColor="#6F5B7E" stopOpacity={0.075} />
-                <Stop offset="0.76" stopColor="#6F5B7E" stopOpacity={0} />
+                <Stop
+                  offset="0"
+                  stopColor={wrenColors.filmViolet}
+                  stopOpacity={0.075}
+                />
+                <Stop
+                  offset="0.76"
+                  stopColor={wrenColors.filmViolet}
+                  stopOpacity={0}
+                />
               </RadialGradient>
             </Defs>
             <Rect
@@ -156,8 +172,8 @@ const grainSource = require("../../assets/wren-grain.png") as number;
 const styles = StyleSheet.create({
   frame: {
     ...wrenShadows.frame,
-    backgroundColor: "#111713",
-    borderColor: "#273129",
+    backgroundColor: wrenColors.filmFrame,
+    borderColor: wrenColors.filmFrameBorder,
     borderRadius: wrenRadii.control,
     borderWidth: 1,
     overflow: "hidden",

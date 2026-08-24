@@ -40,14 +40,12 @@ export type WrenScreenProps = PropsWithChildren<{
   refreshControl?: ScrollViewProps["refreshControl"];
   testID?: string;
   presentation?: "route" | "tab";
-  backgroundMotionSeed?: number;
 }>;
 
 /** Shared pushed-route shell with one scroll owner and an optional fixed action shelf. */
 export function WrenScreen({
   backLabel = "Back",
   backDisabled = false,
-  backgroundMotionSeed = 3,
   children,
   actionShelf,
   contentStyle,
@@ -93,11 +91,7 @@ export function WrenScreen({
   );
 
   return (
-    <WrenBackground
-      motionSeed={backgroundMotionSeed}
-      {...(testID === undefined ? {} : { testID })}
-      variant="dashboard"
-    >
+    <WrenBackground {...(testID === undefined ? {} : { testID })}>
       <SafeAreaView
         {...(tabRoot ? { edges: ["top", "left", "right"] as const } : {})}
         style={styles.safeArea}
