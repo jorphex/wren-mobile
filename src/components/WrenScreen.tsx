@@ -12,7 +12,6 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import {
-  useWrenLargeTextLayout,
   wrenColors,
   wrenLineHeights,
   wrenSpace,
@@ -62,11 +61,8 @@ export function WrenScreen({
   title,
 }: WrenScreenProps) {
   const tabRoot = presentation === "tab";
-  const largeText = useWrenLargeTextLayout();
   const fixedShelf = actionShelf ?? footer;
   const hasRouteHeader = !tabRoot && (onBack !== undefined || headerAction);
-  const twoRowRouteHeader =
-    largeText && onBack !== undefined && headerAction !== undefined;
   const content = (
     <View style={[styles.content, tabRoot && styles.tabContent, contentStyle]}>
       {hero ?? (
@@ -97,9 +93,7 @@ export function WrenScreen({
         style={styles.safeArea}
       >
         {hasRouteHeader ? (
-          <View
-            style={[styles.header, twoRowRouteHeader && styles.headerLargeText]}
-          >
+          <View style={styles.header}>
             {onBack ? (
               <Pressable
                 accessibilityLabel={backLabel}
@@ -125,14 +119,7 @@ export function WrenScreen({
             ) : (
               <View style={styles.headerSide} />
             )}
-            <View
-              style={[
-                styles.headerAction,
-                twoRowRouteHeader && styles.headerActionLargeText,
-              ]}
-            >
-              {headerAction}
-            </View>
+            <View style={styles.headerAction}>{headerAction}</View>
           </View>
         ) : null}
         <KeyboardAvoidingView
@@ -179,16 +166,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     minHeight: wrenTargets.action,
     minWidth: 72,
-  },
-  headerLargeText: {
-    alignItems: "flex-start",
-    flexWrap: "wrap",
-    minHeight: wrenTargets.action * 2,
-  },
-  headerActionLargeText: {
-    alignItems: "flex-start",
-    flexGrow: 1,
-    minWidth: "100%",
   },
   back: {
     alignItems: "center",

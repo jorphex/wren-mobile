@@ -4,6 +4,8 @@ import {
   AccessibilityInfo,
   findNodeHandle,
   FlatList,
+  Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -18,6 +20,7 @@ import type { SecretAccount } from "../../domain/account";
 import type { EvmChainConfig } from "../../domain/chain";
 import type { Contact } from "../../domain/contact";
 import type { NativeMaxQuote } from "../../domain/nativeMaxQuote";
+import { compactAddress } from "../../design/addressPresentation";
 import type {
   ParsedAddressQr,
   AddressQrChainMatch,
@@ -91,12 +94,16 @@ export const NativeTransferComposer = forwardRef<
     readonly usingMax: boolean;
   }
 >(function NativeTransferComposer(props, headingRef) {
+  const recipientRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const amountRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const recipientActionRef = useRef<React.ElementRef<typeof Pressable>>(null);
   const scannerActionRef = useRef<React.ElementRef<typeof Pressable>>(null);
   const contactPickerWasOpen = useRef(false);
   const scannerWasOpen = useRef(false);
   const [amountTouched, setAmountTouched] = useState(false);
+  const [recipientSelection, setRecipientSelection] = useState<
+    { start: number; end: number } | undefined
+  >(undefined);
   const [recipientTouched, setRecipientTouched] = useState(false);
   const largeText = useWrenLargeTextLayout();
   const recipientFeedback = props.manualCanonicalAddress ? (
@@ -161,6 +168,15 @@ export const NativeTransferComposer = forwardRef<
     return () => clearTimeout(timer);
   }, [props.scannerOpen]);
 
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const subscription = Keyboard.addListener("keyboardDidHide", () => {
+      recipientRef.current?.blur();
+      amountRef.current?.blur();
+    });
+    return () => subscription.remove();
+  }, []);
+
   return (
     <>
       <Text
@@ -191,6 +207,7 @@ export const NativeTransferComposer = forwardRef<
         ) : (
           <>
             <WrenInput
+              ref={recipientRef}
               autoCapitalize="none"
               autoCorrect={false}
               label="Recipient EVM address or ENS name"
@@ -198,10 +215,13 @@ export const NativeTransferComposer = forwardRef<
               onChangeText={props.onSetManualAddress}
               onBlur={() => {
                 setRecipientTouched(true);
+                setRecipientSelection({ start: 0, end: 0 });
               }}
+              onFocus={() => setRecipientSelection(undefined)}
               onSubmitEditing={() => amountRef.current?.focus()}
               placeholder="0x… or name.eth"
               returnKeyType="next"
+              selection={recipientSelection}
               spellCheck={false}
               valueRole="technical"
               value={props.manualAddress}
@@ -214,12 +234,7 @@ export const NativeTransferComposer = forwardRef<
             >
               {recipientFeedback}
             </View>
-            <View
-              style={[
-                styles.recipientActions,
-                largeText && styles.recipientActionsLargeText,
-              ]}
-            >
+            <View style={styles.recipientActions}>
               <WrenButton
                 ref={recipientActionRef}
                 accessibilityLabel="Choose a saved contact"
@@ -325,12 +340,11 @@ export const NativeTransferComposer = forwardRef<
           />
           <Text style={styles.authorityLabel}>From</Text>
           <Text
-            ellipsizeMode="middle"
+            accessibilityLabel={`From ${props.signer.address}`}
             numberOfLines={1}
-            selectable
             style={styles.authorityAddress}
           >
-            {props.signer.address}
+            {compactAddress(props.signer.address)}
           </Text>
         </View>
       </Field>
@@ -356,12 +370,11 @@ function ResolvedRecipient({
           {detail}
         </Text>
         <Text
-          ellipsizeMode="middle"
+          accessibilityLabel={`Resolved address ${address}`}
           numberOfLines={1}
-          selectable
           style={styles.resolvedAddress}
         >
-          {address}
+          {compactAddress(address)}
         </Text>
       </View>
       <Pressable
@@ -607,12 +620,11 @@ export function SendNetworkIdentity({
 export function SendAddress({ value }: { readonly value: string }) {
   return (
     <Text
-      ellipsizeMode="middle"
+      accessibilityLabel={`Wallet address ${value}`}
       numberOfLines={1}
-      selectable
       style={styles.address}
     >
-      {value}
+      {compactAddress(value)}
     </Text>
   );
 }
@@ -707,7 +719,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   recipientActions: { flexDirection: "row", gap: wrenSpace[2] },
-  recipientActionsLargeText: { flexDirection: "column" },
   inlineButton: {
     alignSelf: "flex-start",
     justifyContent: "center",

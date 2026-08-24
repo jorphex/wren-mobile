@@ -60,15 +60,16 @@ test("native sending keeps the editable choices compact without removing recipie
   assert.match(source, /label="Max"/u);
   assert.doesNotMatch(source, /label="Use Max"/u);
   assert.match(source, /recipientActions: \{ flexDirection: "row"/u);
-  assert.match(
-    source,
-    /recipientActionsLargeText: \{ flexDirection: "column"/u,
-  );
+  assert.doesNotMatch(source, /recipientActionsLargeText/u);
   assert.match(source, /<Field label="Sending with">/u);
-  assert.match(source, /numberOfLines=\{1\}/u);
+  assert.match(source, /compactAddress\(props\.signer\.address\)/u);
+  assert.match(source, /compactAddress\(address\)/u);
   assert.match(source, /style=\{styles\.authorityAddress\}/u);
-  assert.match(source, /\{props\.signer\.address\}/u);
-  assert.match(source, /ellipsizeMode="middle"/u);
+  assert.match(source, /Keyboard\.addListener\("keyboardDidHide"/u);
+  assert.match(source, /recipientRef\.current\?\.blur\(\)/u);
+  assert.match(source, /amountRef\.current\?\.blur\(\)/u);
+  assert.match(source, /setRecipientSelection\(\{ start: 0, end: 0 \}\)/u);
+  assert.match(source, /selection=\{recipientSelection\}/u);
 });
 
 test("recent recipient choices keep the shared action target", async () => {

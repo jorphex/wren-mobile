@@ -82,10 +82,11 @@ test("token composer puts recipient and amount before concise sending authority"
     /Only the qualification build can open the native token review/u,
   );
   assert.match(token, /recipientActions: \{ flexDirection: "row"/u);
-  assert.match(token, /recipientActionsLargeText: \{ flexDirection: "column"/u);
-  assert.match(token, /numberOfLines=\{1\}/u);
+  assert.doesNotMatch(token, /recipientActionsLargeText/u);
+  assert.match(token, /compactAddress\(props\.signer\.address\)/u);
+  assert.match(token, /Keyboard\.addListener\("keyboardDidHide"/u);
+  assert.match(token, /selection=\{recipientSelection\}/u);
   assert.match(token, /style=\{styles\.authorityAddress\}/u);
-  assert.match(token, /\{props\.signer\.address\}/u);
 });
 
 test("admitted-only fee and Sweep seams remain absent from product routes", async () => {

@@ -21,10 +21,8 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
     screen,
     /const hasRouteHeader = !tabRoot && \(onBack !== undefined \|\| headerAction\)/u,
   );
-  assert.match(
-    screen,
-    /const twoRowRouteHeader =\s+largeText && onBack !== undefined && headerAction !== undefined/u,
-  );
+  assert.doesNotMatch(screen, /twoRowRouteHeader|headerActionLargeText/u);
+  assert.match(screen, /header: \{[\s\S]*?flexDirection: "row"/u);
   assert.match(screen, /scroll \? \(/u);
   assert.match(
     screen,

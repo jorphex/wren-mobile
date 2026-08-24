@@ -1,5 +1,12 @@
-import { forwardRef, type ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { forwardRef, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  Keyboard,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 
 import { formatAssetAmount } from "../../application/assetPortfolio";
 import type { SecretAccount } from "../../domain/account";
@@ -8,6 +15,7 @@ import type { EvmChainConfig } from "../../domain/chain";
 import type { Contact } from "../../domain/contact";
 import type { Erc20TransferPreflight } from "../../domain/erc20TransferPreflight";
 import { formatBaseUnits } from "../../domain/balance";
+import { compactAddress } from "../../design/addressPresentation";
 import {
   useWrenLargeTextLayout,
   wrenColors,
@@ -129,7 +137,20 @@ export const Erc20TransferComposer = forwardRef<
     signer: SecretAccount;
   }>
 >(function Erc20TransferComposer(props, headingRef) {
+  const recipientRef = useRef<TextInput>(null);
+  const amountRef = useRef<TextInput>(null);
+  const [recipientSelection, setRecipientSelection] = useState<
+    { start: number; end: number } | undefined
+  >(undefined);
   const largeText = useWrenLargeTextLayout();
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const subscription = Keyboard.addListener("keyboardDidHide", () => {
+      recipientRef.current?.blur();
+      amountRef.current?.blur();
+    });
+    return () => subscription.remove();
+  }, []);
   const recipientFeedback = props.resolvedRecipientAddress ? (
     <View style={styles.resolvedRecipient}>
       <Text numberOfLines={1} style={styles.resolvedLabel}>
@@ -181,12 +202,18 @@ export const Erc20TransferComposer = forwardRef<
           ) : (
             <>
               <WrenInput
+                ref={recipientRef}
                 autoCapitalize="none"
                 autoCorrect={false}
                 label="Recipient EVM address or ENS name"
                 labelVisible={false}
+                onBlur={() => setRecipientSelection({ start: 0, end: 0 })}
                 onChangeText={props.onRecipientChange}
+                onFocus={() => setRecipientSelection(undefined)}
+                onSubmitEditing={() => amountRef.current?.focus()}
                 placeholder="0x… or name.eth"
+                returnKeyType="next"
+                selection={recipientSelection}
                 value={props.recipientText}
                 valueRole="technical"
               />
@@ -198,12 +225,7 @@ export const Erc20TransferComposer = forwardRef<
               >
                 {recipientFeedback}
               </View>
-              <View
-                style={[
-                  styles.recipientActions,
-                  largeText && styles.recipientActionsLargeText,
-                ]}
-              >
+              <View style={styles.recipientActions}>
                 <WrenButton
                   label="Saved contact"
                   onPress={props.onChooseContact}
@@ -225,6 +247,7 @@ export const Erc20TransferComposer = forwardRef<
       <ComposerSection title="Amount">
         <View style={styles.formSection}>
           <WrenInput
+            ref={amountRef}
             autoCorrect={false}
             inputMode="decimal"
             keyboardType="decimal-pad"
@@ -254,12 +277,11 @@ export const Erc20TransferComposer = forwardRef<
           </Text>
           <Text style={styles.authorityLabel}>From</Text>
           <Text
-            ellipsizeMode="middle"
+            accessibilityLabel={`From ${props.signer.address}`}
             numberOfLines={1}
-            selectable
             style={styles.authorityAddress}
           >
-            {props.signer.address}
+            {compactAddress(props.signer.address)}
           </Text>
         </View>
       </ComposerSection>
@@ -299,7 +321,6 @@ const styles = StyleSheet.create({
   },
   unverified: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   recipientActions: { flexDirection: "row", gap: wrenSpace[2] },
-  recipientActionsLargeText: { flexDirection: "column" },
   recipientAction: { flex: 1 },
   resolvedRecipient: { gap: wrenSpace[1] },
   resolvedLabel: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
