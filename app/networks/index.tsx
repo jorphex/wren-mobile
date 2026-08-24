@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
   useCallback,
@@ -37,6 +37,7 @@ import {
   WrenSunkenWell,
 } from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import {
   useWrenLargeTextLayout,
@@ -131,7 +132,7 @@ export default function NetworksScreen() {
     }
   }, [refresh, retrying]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       let active = true;
       const reload = async () => {

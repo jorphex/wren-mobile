@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -8,6 +7,7 @@ import {
   readAccountRegistry,
   subscribeToAccountRegistry,
 } from "./accountRegistry";
+import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 export type AccountRegistryViewState =
   | Readonly<{ phase: "loading"; snapshot?: never; message?: never }>
@@ -86,7 +86,7 @@ export function useAccountRegistry(database: SQLiteDatabase, active = true) {
     };
   }, [cancel, load]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       focused.current = true;
       void load();

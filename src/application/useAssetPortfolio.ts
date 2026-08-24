@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -26,6 +25,7 @@ import {
 } from "./assetPortfolio";
 import { mergeAssetPortfolioPages } from "./assetPortfolioPageMerge";
 import { selectedPortfolioNeedsRefresh } from "./assetPortfolioRefreshPolicy";
+import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 export {
   assetPortfolioCachedEvidenceKind,
@@ -249,7 +249,7 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
     };
   }, [invalidateAuthority]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       focused.current = true;
       let force = revision !== handledRevision.current;

@@ -1,7 +1,14 @@
 import type { PropsWithChildren } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
-import { Image, StyleSheet, View } from "react-native";
-import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
+import { StyleSheet, View } from "react-native";
+import Svg, {
+  Circle,
+  Defs,
+  Pattern,
+  RadialGradient,
+  Rect,
+  Stop,
+} from "react-native-svg";
 
 import {
   wrenBevels,
@@ -11,19 +18,17 @@ import {
   wrenSpace,
 } from "../design/wren";
 
-const FILM_WIDTH = 760;
-const FILM_HEIGHT = 840;
-const filmCrops = [
-  { left: -70, top: -120 },
-  { left: -260, top: -470 },
-  { left: -300, top: -610 },
-  { left: -80, top: -510 },
-  { left: -360, top: -110 },
-  { left: -330, top: -610 },
+const filmSnapshots = [
+  { gold: [78, 42], moss: [18, 16], violet: [34, 84] },
+  { gold: [26, 78], moss: [74, 20], violet: [88, 68] },
+  { gold: [82, 74], moss: [36, 24], violet: [12, 62] },
+  { gold: [16, 46], moss: [68, 82], violet: [82, 18] },
+  { gold: [54, 16], moss: [12, 72], violet: [76, 66] },
+  { gold: [88, 52], moss: [42, 86], violet: [18, 24] },
 ] as const;
 
 export type WrenFilmFrameProps = PropsWithChildren<{
-  /** Chooses a deterministic crop from one shared Wren film. */
+  /** Chooses a deterministic snapshot from one shared Wren film. */
   readonly seed?: number;
   readonly style?: StyleProp<ViewStyle>;
   readonly contentStyle?: StyleProp<ViewStyle>;
@@ -38,93 +43,122 @@ export function WrenFilmFrame({
   style,
   testID,
 }: WrenFilmFrameProps) {
-  const crop = filmCrops[Math.abs(seed) % filmCrops.length] ?? filmCrops[0];
-  const suffix = Math.abs(seed) % filmCrops.length;
+  const suffix = Math.abs(seed) % filmSnapshots.length;
+  const snapshot = filmSnapshots[suffix] ?? filmSnapshots[0];
   return (
     <View style={[styles.frame, style]} testID={testID}>
       <View pointerEvents="none" style={styles.filmClip}>
-        <View style={[styles.film, { left: crop.left, top: crop.top }]}>
-          <Svg
-            height={FILM_HEIGHT}
-            preserveAspectRatio="none"
-            viewBox={`0 0 ${FILM_WIDTH} ${FILM_HEIGHT}`}
-            width={FILM_WIDTH}
-          >
-            <Defs>
-              <RadialGradient
-                gradientTransform="translate(140 120) scale(310 230)"
-                gradientUnits="userSpaceOnUse"
-                id={`wren-film-moss-${suffix}`}
-                r={1}
-              >
-                <Stop
-                  offset="0"
-                  stopColor={wrenColors.filmMoss}
-                  stopOpacity={0.12}
-                />
-                <Stop
-                  offset="0.72"
-                  stopColor={wrenColors.filmMoss}
-                  stopOpacity={0}
-                />
-              </RadialGradient>
-              <RadialGradient
-                gradientTransform="translate(600 390) scale(290 205)"
-                gradientUnits="userSpaceOnUse"
-                id={`wren-film-gold-${suffix}`}
-                r={1}
-              >
-                <Stop
-                  offset="0"
-                  stopColor={wrenColors.gold}
-                  stopOpacity={0.095}
-                />
-                <Stop
-                  offset="0.74"
-                  stopColor={wrenColors.gold}
-                  stopOpacity={0}
-                />
-              </RadialGradient>
-              <RadialGradient
-                gradientTransform="translate(260 730) scale(280 195)"
-                gradientUnits="userSpaceOnUse"
-                id={`wren-film-violet-${suffix}`}
-                r={1}
-              >
-                <Stop
-                  offset="0"
-                  stopColor={wrenColors.filmViolet}
-                  stopOpacity={0.075}
-                />
-                <Stop
-                  offset="0.76"
-                  stopColor={wrenColors.filmViolet}
-                  stopOpacity={0}
-                />
-              </RadialGradient>
-            </Defs>
-            <Rect
-              fill={`url(#wren-film-moss-${suffix})`}
-              height={FILM_HEIGHT}
-              width={FILM_WIDTH}
-            />
-            <Rect
-              fill={`url(#wren-film-gold-${suffix})`}
-              height={FILM_HEIGHT}
-              width={FILM_WIDTH}
-            />
-            <Rect
-              fill={`url(#wren-film-violet-${suffix})`}
-              height={FILM_HEIGHT}
-              width={FILM_WIDTH}
-            />
-          </Svg>
-          <Image
-            resizeMode="repeat"
-            source={grainSource}
-            style={styles.grain}
+        <Svg
+          height="100%"
+          preserveAspectRatio="none"
+          viewBox="0 0 100 100"
+          width="100%"
+        >
+          <Defs>
+            <RadialGradient
+              cx={`${snapshot.moss[0]}%`}
+              cy={`${snapshot.moss[1]}%`}
+              id={`wren-film-moss-${suffix}`}
+              r="68%"
+            >
+              <Stop
+                offset="0"
+                stopColor={wrenColors.filmMoss}
+                stopOpacity={0.12}
+              />
+              <Stop
+                offset="0.72"
+                stopColor={wrenColors.filmMoss}
+                stopOpacity={0}
+              />
+            </RadialGradient>
+            <RadialGradient
+              cx={`${snapshot.gold[0]}%`}
+              cy={`${snapshot.gold[1]}%`}
+              id={`wren-film-gold-${suffix}`}
+              r="64%"
+            >
+              <Stop
+                offset="0"
+                stopColor={wrenColors.gold}
+                stopOpacity={0.095}
+              />
+              <Stop offset="0.74" stopColor={wrenColors.gold} stopOpacity={0} />
+            </RadialGradient>
+            <RadialGradient
+              cx={`${snapshot.violet[0]}%`}
+              cy={`${snapshot.violet[1]}%`}
+              id={`wren-film-violet-${suffix}`}
+              r="62%"
+            >
+              <Stop
+                offset="0"
+                stopColor={wrenColors.filmViolet}
+                stopOpacity={0.075}
+              />
+              <Stop
+                offset="0.76"
+                stopColor={wrenColors.filmViolet}
+                stopOpacity={0}
+              />
+            </RadialGradient>
+            <Pattern
+              height="7"
+              id={`wren-film-grain-${suffix}`}
+              patternUnits="userSpaceOnUse"
+              width="7"
+            >
+              <Circle
+                cx="1"
+                cy="2"
+                fill={wrenColors.textPrimary}
+                opacity={0.07}
+                r="0.3"
+              />
+              <Circle
+                cx="5"
+                cy="1"
+                fill={wrenColors.textPrimary}
+                opacity={0.045}
+                r="0.24"
+              />
+              <Circle
+                cx="3"
+                cy="6"
+                fill={wrenColors.textPrimary}
+                opacity={0.055}
+                r="0.22"
+              />
+              <Circle
+                cx="6"
+                cy="4"
+                fill={wrenColors.textInverse}
+                opacity={0.05}
+                r="0.28"
+              />
+            </Pattern>
+          </Defs>
+          <Rect
+            fill={`url(#wren-film-moss-${suffix})`}
+            height="100"
+            width="100"
           />
-        </View>
+          <Rect
+            fill={`url(#wren-film-gold-${suffix})`}
+            height="100"
+            width="100"
+          />
+          <Rect
+            fill={`url(#wren-film-violet-${suffix})`}
+            height="100"
+            width="100"
+          />
+          <Rect
+            fill={`url(#wren-film-grain-${suffix})`}
+            height="100"
+            width="100"
+          />
+        </Svg>
       </View>
       <View style={[styles.frameContent, contentStyle]}>{children}</View>
     </View>
@@ -167,8 +201,6 @@ export function WrenIconWell({
   );
 }
 
-const grainSource = require("../../assets/wren-grain.png") as number;
-
 const styles = StyleSheet.create({
   frame: {
     ...wrenShadows.frame,
@@ -186,19 +218,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: 0,
     top: 0,
-  },
-  film: {
-    height: FILM_HEIGHT,
-    position: "absolute",
-    width: FILM_WIDTH,
-  },
-  grain: {
-    left: 0,
-    position: "absolute",
-    top: 0,
-    height: FILM_HEIGHT,
-    opacity: 0.32,
-    width: FILM_WIDTH,
   },
   frameContent: { zIndex: 1 },
   sunken: {

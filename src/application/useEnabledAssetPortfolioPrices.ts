@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 
@@ -18,6 +17,7 @@ import {
   batchedAssetPortfolioPendingAssetIds,
   batchedAssetPortfolioRequestedAssetIds,
 } from "./assetPortfolioPriceBatches";
+import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 export const ENABLED_ASSET_PORTFOLIO_PRICE_REFRESH_MS = 5 * 60 * 1_000;
 
@@ -166,7 +166,7 @@ export function useEnabledAssetPortfolioPrices(
     if (active) setRevision((current) => current + 1);
   }, [active]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       void revision;
       focused.current = true;

@@ -180,7 +180,7 @@ test("account removal and pending vault recovery remain distinct", async () => {
     source("app/vaults/[vaultId].tsx"),
   ]);
 
-  assert.match(accounts, /useFocusEffect/u);
+  assert.match(accounts, /useWrenFocusEffect/u);
   assert.match(accounts, /listPendingVaultDeletions/u);
   assert.match(accounts, /Account removal paused/u);
   assert.match(accounts, /These accounts are disabled until removal finishes/u);
@@ -376,7 +376,7 @@ test("shared route motion stays native and respects Reduce Motion", async () => 
   assert.match(sendRoute, /<WrenScreen/u);
   assert.match(sendComposer, /<WrenSheet/u);
   assert.doesNotMatch(sendComposer, /<Modal/u);
-  assert.match(sheet, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
+  assert.match(sheet, /animationType=\{reduceMotion \? "none" : "fade"\}/u);
   assert.match(sheet, /useWrenReducedMotion/u);
 });
 

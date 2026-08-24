@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 
@@ -7,6 +6,7 @@ import {
   subscribeToChainRegistry,
   type ChainRegistrySnapshot,
 } from "./chainRegistry";
+import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 export type ChainRegistryViewState =
   | Readonly<{ phase: "loading"; snapshot?: never; message?: never }>
@@ -57,7 +57,7 @@ export function useChainRegistry(database: SQLiteDatabase) {
     }
   }, [database]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       void revision;
       focused.current = true;

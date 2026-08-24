@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 
@@ -6,6 +5,7 @@ import { readNativeAssetPrice } from "../adapters/defiLlama/nativeAssetPrice";
 import type { EvmChainConfig } from "../domain/chain";
 import type { NativeAssetPriceObservation } from "../domain/nativeAssetPrice";
 import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
+import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 export const NATIVE_ASSET_PRICE_REFRESH_MS = 5 * 60 * 1_000;
 
@@ -102,7 +102,7 @@ export function useNativeAssetPrice(chain: EvmChainConfig | undefined) {
     setRevision((current) => current + 1);
   }, []);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       void revision;
       focused.current = true;

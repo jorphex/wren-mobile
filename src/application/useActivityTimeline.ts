@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -9,6 +8,7 @@ import {
   type ActivityTimelineObserver,
   type ActivityTimelineSnapshot,
 } from "./activityTimeline";
+import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 /**
  * Owns Activity observation only while its route is focused and foregrounded.
@@ -21,7 +21,7 @@ export function useActivityTimeline(database: SQLiteDatabase) {
   const [refreshing, setRefreshing] = useState(false);
   const observerRef = useRef<ActivityTimelineObserver | undefined>(undefined);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       let focused = true;
       const observer = createActivityTimelineObserver({

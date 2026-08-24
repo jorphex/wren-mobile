@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -17,6 +16,7 @@ import type {
   EarnCatalogMetadataEvidence,
   EarnCatalogMetadataPort,
 } from "../../ports/earnCatalogMetadata";
+import { useWrenFocusEffect } from "../useWrenFocusEffect";
 
 export type EarnCatalogLoadPhase = "loading" | "ready" | "error";
 export type EarnMetadataLoadPhase =
@@ -146,7 +146,7 @@ export function useEarnCatalog() {
     }
   }, [database, stopWork]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       // Recreate this focus scope after an explicit refresh request.
       void revision;

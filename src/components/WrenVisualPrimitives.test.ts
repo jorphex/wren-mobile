@@ -21,17 +21,19 @@ test("Confluence uses one restrained film, a charcoal canvas, and role-correct t
   assert.match(tokens, /export const wrenTactileBevels/u);
   assert.match(tokens, /export const wrenSelectionInset/u);
   assert.match(tokens, /tactile: 90/u);
-  assert.match(surface, /const filmCrops = \[/u);
+  assert.match(surface, /const filmSnapshots = \[/u);
   assert.match(surface, /wren-film-moss/u);
   assert.match(surface, /wren-film-gold/u);
   assert.match(surface, /wren-film-violet/u);
   assert.match(surface, /wrenColors\.filmMoss/u);
   assert.match(surface, /wrenColors\.filmViolet/u);
   assert.match(surface, /wrenColors\.filmFrame/u);
-  assert.match(surface, /wren-grain\.png/u);
+  assert.match(surface, /<Pattern/u);
+  assert.match(surface, /wren-film-grain/u);
   assert.match(surface, /\.\.\.wrenBevels\.sunken/u);
   assert.match(background, /backgroundColor: wrenColors\.walletCanvas/u);
   assert.doesNotMatch(background, /RadialGradient|LinearGradient/u);
+  assert.doesNotMatch(background, /<Image|wren-grain/u);
   assert.doesNotMatch(background, /motionSeed|variant/u);
   assert.match(button, /wrenTactileBevels\.primary/u);
   assert.match(button, /wrenTactileBevels\.neutral/u);
@@ -53,9 +55,13 @@ test("shared selections use a whole-surface cue without accents or approval mark
   assert.doesNotMatch(selection, /name="(?:check|verified)"/u);
   assert.match(selection, /borderRadius: wrenRadii\.control/u);
   assert.match(selection, /\.\.\.wrenTactileBevels\.neutral/u);
-  assert.match(selection, /optionSelected: \{ \.\.\.wrenSelectionInset \}/u);
+  assert.match(selection, /selectionSurface: \{/u);
+  assert.match(selection, /\.\.\.wrenSelectionInset/u);
+  assert.match(selection, /\{ opacity: selectionProgress \}/u);
   assert.match(selection, /wrenSelectionFeedback/u);
   assert.match(selection, /Animated\.timing/u);
+  assert.match(selection, /useNativeDriver: true/u);
+  assert.doesNotMatch(selection, /backgroundColor: selectionProgress/u);
   assert.match(selection, /useWrenReducedMotion/u);
   assert.match(
     selection,

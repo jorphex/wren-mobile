@@ -133,7 +133,7 @@ export function WrenReviewOverlay({
 
   return (
     <Modal
-      animationType={reduceMotion ? "none" : "slide"}
+      animationType={reduceMotion ? "none" : "fade"}
       onRequestClose={() => {
         if (!pending) onCancel();
       }}
@@ -142,6 +142,7 @@ export function WrenReviewOverlay({
       }}
       presentationStyle="fullScreen"
       statusBarTranslucent
+      transparent
       visible={visible}
     >
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
@@ -196,7 +197,7 @@ export function WrenReviewOverlay({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { backgroundColor: wrenColors.walletCanvas, flex: 1 },
   hero: { gap: wrenSpace[2] },
   title: wrenTextStyles.title,
   consequence: { ...wrenTextStyles.body, color: wrenColors.textSecondary },

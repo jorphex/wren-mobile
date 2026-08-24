@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -8,6 +7,7 @@ import type { Account } from "../domain/account";
 import type { AccountProfile } from "../domain/accountProfile";
 import { subscribeToAccountRegistry } from "./accountRegistryEvents";
 import { subscribeToAccountProfiles } from "./accountProfileEvents";
+import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 const EMPTY_PROFILES: ReadonlyMap<Account["id"], AccountProfile> = new Map();
 
@@ -61,7 +61,7 @@ export function useAccountProfiles(database: SQLiteDatabase) {
     };
   }, [load]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       focused.current = true;
       if (dirty.current) void load();

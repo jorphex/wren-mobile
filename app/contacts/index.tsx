@@ -1,7 +1,7 @@
 import { getRandomBytesAsync } from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import { File, Paths } from "expo-file-system";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState, type ComponentRef } from "react";
@@ -33,6 +33,7 @@ import {
 } from "../../src/components/WrenSurface";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import {
   useWrenLargeTextLayout,
   wrenColors,
@@ -86,7 +87,7 @@ export default function ContactsScreen() {
     }
   }, [database]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       void refresh();
       return () => {

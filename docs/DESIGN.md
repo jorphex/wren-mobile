@@ -89,10 +89,19 @@ are deliberately rectilinear rather than pills.
 
 - Route continuity, sheets, presses, selection, resolution, and success may use
   the shared short motion tokens. Never animate indefinitely or delay an action.
-- Bottom-tab changes are immediate. Pushed routes use the platform-native short
-  transition (Android slides; iOS fades) and freeze while blurred. Reduced Motion
-  removes both. The native root, splash, scene, and React canvas use the same dark
-  wallet color so a transition cannot expose a light default surface.
+- Bottom-tab changes are immediate. Pushed routes use one short native fade;
+  translating two texture-rich screens across the viewport is deliberately
+  avoided. Inactive screens remain live so protected native flows can unwind
+  without stale Fabric work. Reduced Motion removes the fade. The native root,
+  splash, scene, and React canvas use the same dark wallet color so a transition
+  cannot expose a light default surface.
+- Route-sized canvases stay solid and cheap to composite. Fine texture appears
+  only inside bounded film frames, where vector snapshots avoid route-time bitmap
+  uploads. Focus-scoped database and network refreshes begin after presentation
+  settles unless an explicit user refresh requires immediate work.
+- Selection transitions animate only the inset surface opacity on the native
+  driver; color interpolation never competes with input or route work on the JS
+  thread.
 - Ordinary uncontained navigation and data lists use spacing and grouping, not
   repeated rules. Rows inside one bounded sunken collection may use the shared
   low-alpha hairline to preserve scan rhythm; never add ornamental page-wide

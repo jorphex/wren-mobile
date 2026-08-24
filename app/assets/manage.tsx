@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -39,6 +39,7 @@ import {
   WrenSunkenWell,
 } from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import type { EvmChainConfig } from "../../src/domain/chain";
 import {
   revalidateBalancePrivacyScope,
@@ -142,7 +143,7 @@ export default function ManageLocalTokensScreen() {
     }
   }, [database]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       focused.current = true;
       const onAppState = (nextState: string) => {

@@ -9,7 +9,7 @@ test("all-network balances remain activation, focus, foreground and registry own
   );
   assert.match(source, /active = true/u);
   assert.match(source, /if \(!active\) \{[\s\S]*?cancel\(false\)/u);
-  assert.match(source, /useFocusEffect/u);
+  assert.match(source, /useWrenFocusEffect/u);
   assert.match(source, /subscribeToChainRegistry/u);
   assert.match(source, /ENABLED_ASSET_PORTFOLIOS_HOOK_DEADLINE_MS = 35_000/u);
   assert.match(source, /AssetPortfolioPresentation/u);

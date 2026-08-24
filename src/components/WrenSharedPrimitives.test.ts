@@ -124,7 +124,8 @@ test("status, sheets, and non-native review overlays make state and focus explic
     review,
     /<SafeAreaProvider initialMetrics=\{initialWindowMetrics\}>/u,
   );
-  assert.match(review, /reduceMotion \? "none" : "slide"/u);
+  assert.match(review, /reduceMotion \? "none" : "fade"/u);
+  assert.match(review, /transparent/u);
   assert.match(review, /accessibilityViewIsModal/u);
   assert.doesNotMatch(review, /announceForAccessibility/u);
   assert.match(review, /<WrenScreen/u);

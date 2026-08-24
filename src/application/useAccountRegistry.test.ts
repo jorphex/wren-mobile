@@ -15,7 +15,7 @@ test("account presentation survives blur and background but authority changes wi
   assert.match(source, /cancel\(visible\)/u);
   assert.match(source, /if \(visible\) void load\(\)/u);
   assert.ok(
-    source.indexOf("useEffect(() => {") < source.indexOf("useFocusEffect("),
+    source.indexOf("useEffect(() => {") < source.indexOf("useWrenFocusEffect("),
     "registry notifications must remain subscribed while the route is blurred",
   );
   assert.match(source, /else cancel\(false\)/u);

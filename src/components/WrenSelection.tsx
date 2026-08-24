@@ -68,7 +68,7 @@ export function WrenSelectionOption({
     const animation = Animated.timing(selectionProgress, {
       duration: wrenMotion.fast,
       toValue: selected ? 1 : 0,
-      useNativeDriver: false,
+      useNativeDriver: true,
     });
     animation.start();
     return () => animation.stop();
@@ -93,24 +93,14 @@ export function WrenSelectionOption({
             style={[
               styles.option,
               compact && styles.optionCompact,
-              {
-                backgroundColor: selectionProgress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [wrenColors.subtle, wrenColors.selectionInset],
-                }),
-                borderColor: selectionProgress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [
-                    wrenColors.bevelLight,
-                    wrenColors.selectionInsetBorder,
-                  ],
-                }),
-              },
-              selected && styles.optionSelected,
               disabled && styles.disabled,
               pressed && !disabled && !selected && styles.pressed,
             ]}
           >
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.selectionSurface, { opacity: selectionProgress }]}
+            />
             <View
               style={[styles.copy, children === undefined && styles.labelCopy]}
             >
@@ -176,7 +166,11 @@ const styles = StyleSheet.create({
     color: wrenColors.goldHover,
     fontFamily: wrenFonts.uiSemibold,
   },
-  optionSelected: { ...wrenSelectionInset },
+  selectionSurface: {
+    ...StyleSheet.absoluteFill,
+    ...wrenSelectionInset,
+    borderRadius: wrenRadii.control,
+  },
   pressed: {
     ...wrenPressedBevels.neutral,
     backgroundColor: wrenColors.active,

@@ -13,7 +13,7 @@ describe("incoming Activity refresh lifecycle", () => {
       "utf8",
     );
 
-    assert.match(source, /useFocusEffect\(/u);
+    assert.match(source, /useWrenFocusEffect\(/u);
     assert.match(source, /incoming\.cancel\(\);/u);
     assert.match(
       source,

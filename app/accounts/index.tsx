@@ -1,4 +1,4 @@
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -22,6 +22,7 @@ import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import { compactAddress } from "../../src/design/addressPresentation";
 import type { Account } from "../../src/domain/account";
@@ -43,7 +44,7 @@ export default function AccountsScreen() {
   >([]);
   const vaultPresentationGeneration = useRef(0);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       if (registry.phase !== "ready") return;
       let active = true;

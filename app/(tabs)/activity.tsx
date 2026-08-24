@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -15,6 +14,7 @@ import {
   updateCheckedUncertain,
 } from "../../src/application/activityRecoveryPolicy";
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
+import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
@@ -125,7 +125,7 @@ export default function ActivityRoute() {
     [isInteractive, refreshIncoming, refreshTimeline],
   );
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       focusedRef.current = true;
       void refreshActivity(false);

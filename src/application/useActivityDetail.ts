@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -9,6 +8,7 @@ import {
   type ActivityDetailObserver,
   type ActivityDetailSnapshot,
 } from "./activityDetail";
+import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 /**
  * Keeps one operation's public projection only while its route is focused and
@@ -24,7 +24,7 @@ export function useActivityDetail(
   const [refreshing, setRefreshing] = useState(false);
   const observerRef = useRef<ActivityDetailObserver | undefined>(undefined);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       let focused = true;
       const observer = createActivityDetailObserver({

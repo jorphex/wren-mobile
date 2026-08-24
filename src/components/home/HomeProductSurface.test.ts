@@ -77,7 +77,9 @@ test("Home account and network choices use the shared compact radio control", ()
   assert.match(selection, /accessibilityRole="radio"/u);
   assert.doesNotMatch(selection, /selectedRail/u);
   assert.match(selection, /\.\.\.wrenTactileBevels\.neutral/u);
-  assert.match(selection, /optionSelected: \{ \.\.\.wrenSelectionInset \}/u);
+  assert.match(selection, /selectionSurface: \{/u);
+  assert.match(selection, /\.\.\.wrenSelectionInset/u);
+  assert.match(selection, /useNativeDriver: true/u);
   assert.match(selection, /fontFamily: wrenFonts\.uiSemibold/u);
   assert.doesNotMatch(selection, /WrenIcon/u);
   assert.match(

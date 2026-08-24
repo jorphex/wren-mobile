@@ -10,7 +10,7 @@ test("account profile refresh retains the last exact labels after a transient re
   assert.match(source, /subscribeToAccountRegistry/u);
   assert.match(source, /subscribeToAccountProfiles/u);
   assert.ok(
-    source.indexOf("useEffect(() => {") < source.indexOf("useFocusEffect("),
+    source.indexOf("useEffect(() => {") < source.indexOf("useWrenFocusEffect("),
     "label notifications must mark the mount dirty while blurred",
   );
   assert.match(source, /dirty\.current = true/u);

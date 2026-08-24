@@ -136,7 +136,7 @@ test("Earn account-derived values follow the fail-closed global privacy setting"
 
 test("position reads are one-vault, focus-scoped, and cancelled on blur or background", () => {
   assert.match(positionHook, /readEarnVaultPosition/u);
-  assert.match(positionHook, /useFocusEffect/u);
+  assert.match(positionHook, /useWrenFocusEffect/u);
   assert.match(positionHook, /AppState\.addEventListener/u);
   assert.match(positionHook, /abortController\.current\?\.abort\(\)/u);
   assert.match(positionHook, /hasCurrentEarnPositionAuthority/u);

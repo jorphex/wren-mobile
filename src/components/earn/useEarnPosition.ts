@@ -1,4 +1,3 @@
-import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -20,6 +19,7 @@ import {
 import type { Account } from "../../domain/account";
 import type { EvmChainConfig } from "../../domain/chain";
 import type { EarnVaultPositionSnapshot } from "../../domain/earnPosition";
+import { useWrenFocusEffect } from "../useWrenFocusEffect";
 
 export type EarnPositionState =
   | Readonly<{ phase: "no-account" }>
@@ -176,7 +176,7 @@ export function useEarnPosition(
     stopWork();
   }, [authority?.identity, stopWork]);
 
-  useFocusEffect(
+  useWrenFocusEffect(
     useCallback(() => {
       // Recreate this focus scope after an explicit refresh request.
       void revision;

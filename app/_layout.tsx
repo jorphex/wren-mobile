@@ -259,7 +259,7 @@ function ProductStack({
 }: Readonly<{ qualificationBuild: boolean; returning: boolean }>) {
   const database = useSQLiteContext();
   const reduceMotion = useWrenReducedMotion();
-  const routeAnimation = reduceMotion ? "none" : "slide_from_right";
+  const routeAnimation = reduceMotion ? "none" : "fade";
   const productStack = (
     <Stack
       screenOptions={{
