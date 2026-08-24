@@ -26,6 +26,7 @@ export class NativeAuthorityCoordinator {
   #transitionEpoch: number | undefined;
   #transitionBarrier: Promise<void> | undefined;
   #releaseTransition: (() => void) | undefined;
+  #publishTransitionStatus = true;
   #lifecycleLock: Promise<void> | undefined;
   #tail: Promise<void> = Promise.resolve();
   #statusListeners = new Set<() => void>();
@@ -43,12 +44,15 @@ export class NativeAuthorityCoordinator {
     return this.#epoch;
   }
 
-  async beginLockedTransition(): Promise<NativeAuthorityTransition> {
+  async beginLockedTransition(
+    options: Readonly<{ publishStatus?: boolean }> = {},
+  ): Promise<NativeAuthorityTransition> {
     if (this.#lifecycleLock) {
       throw new Error("Native authority is locking for app background");
     }
     const epoch = this.invalidate();
     this.#transitionEpoch = epoch;
+    this.#publishTransitionStatus = options.publishStatus !== false;
     this.#transitionBarrier = new Promise<void>((resolve) => {
       this.#releaseTransition = resolve;
     });
@@ -240,21 +244,33 @@ export class NativeAuthorityCoordinator {
 
   async finishTransition(epoch: number) {
     this.#assertTransition(epoch);
+    const publishStatus = this.#publishTransitionStatus;
     this.#clearTransition();
-    this.#notifyStatusChanged();
+    if (publishStatus) this.#notifyStatusChanged();
   }
 
   async abortTransition(epoch: number) {
     if (this.#transitionEpoch !== epoch) return;
-    await this.lockAndInvalidate();
+    if (this.#publishTransitionStatus) {
+      await this.lockAndInvalidate();
+      return;
+    }
+    this.invalidate();
+    await this.#enqueue(async () => this.native.lock());
+  }
+
+  /** Publishes a transition already settled behind a native presentation boundary. */
+  publishStatusChanged(): void {
+    this.#notifyStatusChanged();
   }
 
   async #lockTransitionAfterFailure(epoch: number) {
     if (this.#transitionEpoch !== epoch || this.#epoch !== epoch) return;
+    const publishStatus = this.#publishTransitionStatus;
     try {
       await this.#lockAfterFailure();
     } finally {
-      this.#notifyStatusChanged();
+      if (publishStatus) this.#notifyStatusChanged();
     }
   }
 
@@ -266,6 +282,7 @@ export class NativeAuthorityCoordinator {
 
   #clearTransition() {
     this.#transitionEpoch = undefined;
+    this.#publishTransitionStatus = true;
     this.#releaseTransition?.();
     this.#releaseTransition = undefined;
     this.#transitionBarrier = undefined;

@@ -333,6 +333,50 @@ describe("native authority coordinator", () => {
     assert.equal(events, 2);
   });
 
+  test("can defer transition status until a native presenter has settled", async () => {
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {},
+      async reconcile() {
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+    let events = 0;
+    coordinator.subscribeStatus(() => {
+      events += 1;
+    });
+
+    const finished = await coordinator.beginLockedTransition({
+      publishStatus: false,
+    });
+    await finished.finish();
+    assert.equal(events, 0);
+    coordinator.publishStatusChanged();
+    assert.equal(events, 1);
+
+    const aborted = await coordinator.beginLockedTransition({
+      publishStatus: false,
+    });
+    await aborted.abort();
+    assert.equal(events, 1);
+    coordinator.publishStatusChanged();
+    assert.equal(events, 2);
+
+    const failed = await coordinator.beginLockedTransition({
+      publishStatus: false,
+    });
+    await assert.rejects(() =>
+      failed.reconcileCommitted(async () => {
+        throw new Error("snapshot failed");
+      }),
+    );
+    assert.equal(events, 2);
+    coordinator.publishStatusChanged();
+    assert.equal(events, 3);
+  });
+
   test("publishes locked status when committed reconciliation fails", async () => {
     const coordinator = new NativeAuthorityCoordinator({
       async lock() {},

@@ -48,11 +48,14 @@ export function createProductionAccountRemovalAuthority(
 
 export function createProductionAccountRemovalDependencies(
   database: SQLiteDatabase,
+  options: Readonly<{ deferNativeStatusPublication?: boolean }> = {},
 ): AccountRemovalDependencies {
   return Object.freeze({
     persistence: createAccountRemovalPersistence(database),
     authority: createProductionAccountRemovalAuthority(database),
-    native: createProductionAccountRemovalNativeBoundary(),
+    native: createProductionAccountRemovalNativeBoundary(
+      options.deferNativeStatusPublication === true,
+    ),
     notifyCommitted: notifyAccountRegistryChanged,
   });
 }

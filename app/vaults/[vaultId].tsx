@@ -17,6 +17,7 @@ import { createDeferredAccountRegistryNotification } from "../../src/application
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { canDeriveSeedAccounts } from "../../src/application/nativeSeedAccountDerivation";
 import {
+  nativeAuthorityCoordinator,
   revealPrivateKey,
   revealRecoveryPhrase,
 } from "../../src/application/nativeSecretAccounts";
@@ -76,7 +77,11 @@ export default function VaultSettingsScreen() {
     [],
   );
   const dependencies = useMemo<AccountRemovalDependencies>(() => {
-    const production = createProductionAccountRemovalDependencies(database);
+    const production = createProductionAccountRemovalDependencies(database, {
+      // Android credential and secure-dialog windows must be fully gone before
+      // their resulting React state can update under Fabric.
+      deferNativeStatusPublication: true,
+    });
     return Object.freeze({
       ...production,
       notifyCommitted: registryNotification.defer,
@@ -91,12 +96,18 @@ export default function VaultSettingsScreen() {
   const allowNavigation = useRef(false);
   const protectedAction = useRef<"reveal" | "deletion" | undefined>(undefined);
 
-  const publishRegistryAfterInteractions = useCallback(() => {
-    InteractionManager.runAfterInteractions(registryNotification.flush);
+  const publishStateAfterInteractions = useCallback(() => {
+    InteractionManager.runAfterInteractions(() => {
+      registryNotification.flush();
+      nativeAuthorityCoordinator.publishStatusChanged();
+    });
   }, [registryNotification]);
-  const publishRegistryAfterNavigation = useCallback(() => {
+  const publishStateAfterNavigation = useCallback(() => {
     setTimeout(() => {
-      InteractionManager.runAfterInteractions(registryNotification.flush);
+      InteractionManager.runAfterInteractions(() => {
+        registryNotification.flush();
+        nativeAuthorityCoordinator.publishStatusChanged();
+      });
     }, wrenMotion.page);
   }, [registryNotification]);
 
@@ -163,12 +174,12 @@ export default function VaultSettingsScreen() {
       const result = await deleteManagedVault(dependencies, vaultId);
       await settleProtectedPresenter();
       if (!mounted.current) {
-        publishRegistryAfterInteractions();
+        publishStateAfterInteractions();
         return;
       }
       if (result.outcome === "deleted") {
         allowNavigation.current = true;
-        publishRegistryAfterNavigation();
+        publishStateAfterNavigation();
         router.dismissTo({
           pathname: "/accounts",
           params: { notice: "vault-deleted" },
@@ -178,19 +189,20 @@ export default function VaultSettingsScreen() {
       if (result.deletionPending) {
         setMessage(undefined);
       }
+      publishStateAfterInteractions();
       await load();
     } catch {
       await settleProtectedPresenter();
       if (!mounted.current) {
-        publishRegistryAfterInteractions();
+        publishStateAfterInteractions();
         return;
       }
       await load();
       if (!mounted.current) {
-        publishRegistryAfterInteractions();
+        publishStateAfterInteractions();
         return;
       }
-      publishRegistryAfterInteractions();
+      publishStateAfterInteractions();
       setMessage("Could not finish vault deletion. Retry to continue.");
     } finally {
       protectedAction.current = undefined;

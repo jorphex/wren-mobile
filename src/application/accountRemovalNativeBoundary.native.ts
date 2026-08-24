@@ -8,11 +8,16 @@ import type {
 import type { VaultReconciliationSnapshot } from "../ports/vault";
 
 /** App-only binding; tests import the pure accountRemoval module instead. */
-export function createProductionAccountRemovalNativeBoundary(): AccountRemovalNativeBoundary {
+export function createProductionAccountRemovalNativeBoundary(
+  deferStatusPublication = false,
+): AccountRemovalNativeBoundary {
   return Object.freeze({
     async beginTransition(): Promise<AccountRemovalNativeTransition> {
-      const transition =
-        await nativeAuthorityCoordinator.beginLockedTransition();
+      const transition = await nativeAuthorityCoordinator.beginLockedTransition(
+        {
+          publishStatus: !deferStatusPublication,
+        },
+      );
       return Object.freeze({
         mutate: <Result>(operation: () => Promise<Result>) =>
           transition.mutate(operation),

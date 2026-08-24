@@ -13,6 +13,10 @@ const productionRuntime = readFileSync(
   "src/application/accountRemovalRuntime.native.ts",
   "utf8",
 );
+const nativeBoundary = readFileSync(
+  "src/application/accountRemovalNativeBoundary.native.ts",
+  "utf8",
+);
 
 const account = createSecretAccount({
   type: "seed",
@@ -74,6 +78,14 @@ describe("production account-removal WalletConnect authority", () => {
     assert.doesNotMatch(
       productionRuntime,
       /getWalletConnectTransport\(\s*candidateProjectId\s*\)/u,
+    );
+    assert.match(
+      productionRuntime,
+      /options\.deferNativeStatusPublication === true/u,
+    );
+    assert.match(
+      nativeBoundary,
+      /beginLockedTransition\(\s*\{\s*publishStatus: !deferStatusPublication,?\s*\},?\s*\)/u,
     );
   });
 
