@@ -16,10 +16,6 @@ function amountText(
   return `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`;
 }
 
-function dateText(value: number): string {
-  return new Date(value).toLocaleString();
-}
-
 function riskText(risk: NativeTransferPreflight["risks"][number]): string {
   switch (risk) {
     case "zero-value":
@@ -53,26 +49,10 @@ export const SendDraftReview = forwardRef<
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
         Review transfer
       </Text>
-      <WrenNotice
-        message="Fees and live checks come next. Nothing is signed or sent here."
-        title="Draft only"
-      />
-      {review.risks.includes("zero-value") ? (
-        <WrenNotice
-          message="This sends no native currency, but it can still spend a network fee."
-          title="Network fee still applies"
-          tone="warning"
-        />
-      ) : null}
       <WrenLedgerSection title="Transfer">
         <WrenFactRow
-          detail={`${review.chain.currency.symbol} · ${review.chain.id}${review.chain.testnet ? " · Test network" : ""}`}
-          label="Network"
-          value={review.chain.name}
-        />
-        <WrenFactRow
-          label="From"
-          value={review.signer.address}
+          label="Amount"
+          value={`${amountsHidden ? MASKED_BALANCE_VALUE : review.amount.decimal} ${review.chain.currency.symbol}`}
           valueRole="technical"
         />
         <WrenFactRow
@@ -82,14 +62,9 @@ export const SendDraftReview = forwardRef<
           valueRole="technical"
         />
         <WrenFactRow
-          detail={`Balance before fees: ${
-            amountsHidden
-              ? MASKED_BALANCE_VALUE
-              : amountText(review.balance.baseUnits, review.chain.currency)
-          }`}
-          label="Amount"
-          value={`${amountsHidden ? MASKED_BALANCE_VALUE : review.amount.decimal} ${review.chain.currency.symbol}`}
-          valueRole="technical"
+          detail={`${review.chain.currency.symbol} · ${review.chain.id}${review.chain.testnet ? " · Test network" : ""}`}
+          label="Network"
+          value={review.chain.name}
         />
       </WrenLedgerSection>
     </>
@@ -121,6 +96,9 @@ export const SendFinalCheck = forwardRef<
     amountsHidden
       ? MASKED_BALANCE_VALUE
       : amountText(amount, preflight.chain.currency);
+  const visibleRisks = preflight.risks.filter(
+    (risk) => risk !== "local-contact-unverified",
+  );
   return (
     <>
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
@@ -140,21 +118,15 @@ export const SendFinalCheck = forwardRef<
         />
       ) : loading ? (
         <WrenNotice
-          message="Refreshing fee, balance, nonce, and simulation evidence."
+          message="Refreshing fee and network checks."
           title="Checking network"
           tone="pending"
         />
-      ) : (
-        <WrenNotice
-          message="The native review will repeat the exact authority before approval."
-          title="Ready for native review"
-          tone="info"
-        />
-      )}
+      ) : null}
 
-      {preflight.risks.length ? (
+      {visibleRisks.length ? (
         <WrenLedgerSection title="Review first">
-          {preflight.risks.map((risk) => (
+          {visibleRisks.map((risk) => (
             <WrenFactRow
               emphasis="warning"
               key={risk}
@@ -165,7 +137,18 @@ export const SendFinalCheck = forwardRef<
         </WrenLedgerSection>
       ) : null}
 
-      <WrenLedgerSection title="Authority">
+      <WrenLedgerSection title="Transfer">
+        <WrenFactRow label="Amount" value={value(preflight.amount.baseUnits)} />
+        <WrenFactRow
+          label="Maximum network fee"
+          value={value(preflight.maximumFee)}
+        />
+        <WrenFactRow
+          detail={recipientProvenance ?? "Manual address"}
+          label="Send to"
+          value={preflight.recipient.address}
+          valueRole="technical"
+        />
         <WrenFactRow
           detail={`${preflight.chain.currency.symbol} · ${preflight.chain.id}${preflight.chain.testnet ? " · Test network" : ""}`}
           label="Network"
@@ -175,41 +158,6 @@ export const SendFinalCheck = forwardRef<
           label="From"
           value={preflight.signer.address}
           valueRole="technical"
-        />
-        <WrenFactRow
-          detail={recipientProvenance ?? "Manual address"}
-          label="Send to"
-          value={preflight.recipient.address}
-          valueRole="technical"
-        />
-      </WrenLedgerSection>
-
-      <WrenLedgerSection title="Cost">
-        <WrenFactRow label="Amount" value={value(preflight.amount.baseUnits)} />
-        <WrenFactRow
-          label="Maximum network fee"
-          value={value(preflight.maximumFee)}
-        />
-        <WrenFactRow
-          label="Maximum total"
-          value={value(preflight.maximumCost)}
-        />
-        <WrenFactRow
-          label="Balance after maximum"
-          value={value(preflight.remainingBalance)}
-        />
-      </WrenLedgerSection>
-
-      <WrenLedgerSection title="Evidence">
-        <WrenFactRow
-          label="Nonce"
-          value={preflight.evidence.nonces.anchored.toString()}
-          valueRole="technical"
-        />
-        <WrenFactRow
-          detail={`Checked ${dateText(preflight.evidence.evaluatedAtMs)}`}
-          label="Valid until"
-          value={dateText(preflight.evidence.expiresAtMs)}
         />
       </WrenLedgerSection>
     </>

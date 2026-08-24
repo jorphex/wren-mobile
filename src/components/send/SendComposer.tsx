@@ -49,10 +49,6 @@ function amountText(
   return `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`;
 }
 
-function dateText(value: number): string {
-  return new Date(value).toLocaleString();
-}
-
 function contactProvenance(contact: Contact): string {
   return compactContactOutsideWrenStatus(contact.checkedOutsideWrenAt);
 }
@@ -61,7 +57,6 @@ export const NativeTransferComposer = forwardRef<
   Text,
   {
     readonly amountsHidden: boolean;
-    readonly amountBaseUnits: bigint | undefined;
     readonly amountDecimal: string;
     readonly amountExceedsBalance: boolean;
     readonly amountInvalid: boolean;
@@ -105,6 +100,39 @@ export const NativeTransferComposer = forwardRef<
   const [amountTouched, setAmountTouched] = useState(false);
   const [recipientTouched, setRecipientTouched] = useState(false);
   const largeText = useWrenLargeTextLayout();
+  const recipientFeedback = props.manualCanonicalAddress ? (
+    <ResolvedRecipient
+      address={props.manualCanonicalAddress}
+      copied={props.recipientCopied}
+      detail={
+        props.manualRecipientProvenance === "ens"
+          ? `ENS ${props.manualAddress.trim()} · Resolved on Ethereum Mainnet`
+          : props.manualRecipientProvenance === "scanned"
+            ? props.scannedFormat === "ethereum-uri"
+              ? "Scanned address-only Ethereum URI"
+              : "Scanned bare address"
+            : "Manual address"
+      }
+      onCopy={props.onCopyRecipient}
+    />
+  ) : props.recipientStatus === "resolving" ? (
+    <Text accessibilityLiveRegion="polite" style={styles.hintInline}>
+      Resolving ENS…
+    </Text>
+  ) : !props.recipientValid &&
+    (recipientTouched || props.recipientStatus === "error") ? (
+    <Text accessibilityRole="alert" style={styles.warningInline}>
+      {props.recipientStatus === "error"
+        ? props.recipientError === "ens-unavailable"
+          ? "ENS is unavailable. Enter the full address or try again."
+          : props.recipientError === "ens-no-record"
+            ? "No address found for this ENS name."
+            : "Enter a valid, nonzero EVM address or ENS name."
+        : props.manualAddress.trim().length > 0
+          ? "Enter a valid address or complete ENS name."
+          : "Enter an address or choose a saved contact."}
+    </Text>
+  ) : null;
 
   useEffect(() => {
     if (props.contactPickerOpen) {
@@ -139,7 +167,6 @@ export const NativeTransferComposer = forwardRef<
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
         New transfer
       </Text>
-      <Text style={styles.body}>Review before anything is signed or sent.</Text>
       <Field label="Send to">
         {props.contact ? (
           <>
@@ -176,22 +203,14 @@ export const NativeTransferComposer = forwardRef<
               valueRole="technical"
               value={props.manualAddress}
             />
-            {props.manualCanonicalAddress ? (
-              <ResolvedRecipient
-                address={props.manualCanonicalAddress}
-                copied={props.recipientCopied}
-                detail={
-                  props.manualRecipientProvenance === "ens"
-                    ? `ENS ${props.manualAddress.trim()} · Resolved on Ethereum Mainnet`
-                    : props.manualRecipientProvenance === "scanned"
-                      ? props.scannedFormat === "ethereum-uri"
-                        ? "Scanned address-only Ethereum URI"
-                        : "Scanned bare address"
-                      : "Manual address"
-                }
-                onCopy={props.onCopyRecipient}
-              />
-            ) : null}
+            <View
+              style={[
+                styles.recipientStatusSlot,
+                largeText && styles.recipientStatusSlotLargeText,
+              ]}
+            >
+              {recipientFeedback}
+            </View>
             <View
               style={[
                 styles.recipientActions,
@@ -216,27 +235,8 @@ export const NativeTransferComposer = forwardRef<
               />
             </View>
             {props.recentRecipientSuggestions}
-            {props.recipientStatus === "resolving" ? (
-              <Text accessibilityLiveRegion="polite" style={styles.hint}>
-                Resolving ENS…
-              </Text>
-            ) : null}
           </>
         )}
-        {!props.recipientValid &&
-        (recipientTouched || props.recipientStatus === "error") ? (
-          <Text accessibilityRole="alert" style={styles.warning}>
-            {props.recipientStatus === "error"
-              ? props.recipientError === "ens-unavailable"
-                ? "ENS lookup is unavailable. Enter the full address or try again."
-                : props.recipientError === "ens-no-record"
-                  ? "This ENS name has no address. Enter the full address instead."
-                  : "Enter a valid, nonzero EVM address or ENS name."
-              : props.manualAddress.trim().length > 0
-                ? "Enter a valid, nonzero EVM address or wait for ENS."
-                : "Enter a full EVM address or choose a saved contact."}
-          </Text>
-        ) : null}
       </Field>
       <Field label="Amount">
         <WrenInput
@@ -277,26 +277,18 @@ export const NativeTransferComposer = forwardRef<
             variant="secondary"
           />
         </View>
-        <Text
-          accessibilityLiveRegion={props.maxQuote ? "polite" : undefined}
-          style={styles.hint}
-        >
-          {props.maxPrivacyHidden
-            ? "Max details are hidden while balances are hidden."
-            : props.maxQuote
-              ? `Max reserves up to ${amountText(props.maxQuote.evidence.maximumFee, props.chain.nativeCurrency)} for network fees. A remainder may stay if the actual fee is lower. Quote expires ${dateText(props.maxQuote.evidence.expiresAtMs)}.`
-              : "Max reserves the highest estimated fee. Any unused amount stays in your wallet."}
-        </Text>
         {props.maxPrivacyHidden ? (
           <Text accessibilityLiveRegion="polite" style={styles.hint}>
             Show balances to use Max.
           </Text>
-        ) : null}
-        {amountTouched &&
-        props.amountBaseUnits !== undefined &&
-        props.amountBaseUnits === 0n ? (
-          <Text accessibilityRole="alert" style={styles.warning}>
-            Amount must be greater than zero.
+        ) : props.maxQuote ? (
+          <Text accessibilityLiveRegion="polite" style={styles.hint}>
+            Max reserves up to{" "}
+            {amountText(
+              props.maxQuote.evidence.maximumFee,
+              props.chain.nativeCurrency,
+            )}{" "}
+            for network fees.
           </Text>
         ) : null}
         {amountTouched && props.amountInvalid ? (
@@ -357,8 +349,15 @@ function ResolvedRecipient({
   return (
     <View style={styles.resolvedRecipient}>
       <View style={styles.resolvedRecipientCopy}>
-        <Text style={styles.unverified}>{detail}</Text>
-        <Text selectable style={styles.resolvedAddress}>
+        <Text numberOfLines={1} style={styles.unverified}>
+          {detail}
+        </Text>
+        <Text
+          ellipsizeMode="middle"
+          numberOfLines={1}
+          selectable
+          style={styles.resolvedAddress}
+        >
           {address}
         </Text>
       </View>
@@ -601,7 +600,12 @@ export function SendNetworkIdentity({
 
 export function SendAddress({ value }: { readonly value: string }) {
   return (
-    <Text selectable style={styles.address}>
+    <Text
+      ellipsizeMode="middle"
+      numberOfLines={1}
+      selectable
+      style={styles.address}
+    >
       {value}
     </Text>
   );
@@ -609,11 +613,6 @@ export function SendAddress({ value }: { readonly value: string }) {
 
 const styles = StyleSheet.create({
   title: wrenTextStyles.title,
-  body: {
-    ...wrenTextStyles.body,
-    color: wrenColors.textSecondary,
-    marginTop: wrenSpace[2],
-  },
   value: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
@@ -635,6 +634,8 @@ const styles = StyleSheet.create({
     color: wrenColors.warning,
     marginTop: wrenSpace[2],
   },
+  hintInline: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
+  warningInline: { ...wrenTextStyles.small, color: wrenColors.warning },
   unverified: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
@@ -659,6 +660,11 @@ const styles = StyleSheet.create({
     gap: wrenSpace[3],
     minHeight: 48,
   },
+  recipientStatusSlot: {
+    justifyContent: "center",
+    minHeight: 56,
+  },
+  recipientStatusSlotLargeText: { minHeight: 76 },
   resolvedRecipientCopy: { flex: 1, minWidth: 0 },
   resolvedAddress: {
     ...wrenTextStyles.mono,

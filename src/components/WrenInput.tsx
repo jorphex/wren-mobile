@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
     fontSize: wrenType.body,
     lineHeight: wrenLineHeights.body,
     minHeight: wrenTargets.input,
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: wrenSpace[4],
     paddingVertical: wrenSpace[3],
   },
   technicalInput: { fontFamily: wrenFonts.monoRegular },

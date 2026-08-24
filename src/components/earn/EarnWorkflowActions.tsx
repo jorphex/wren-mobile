@@ -373,12 +373,12 @@ export function EarnWorkflowActions({
           setMessage(
             result.outcome === "submitted"
               ? {
-                  text: "Submitted. Wait for a receipt in Activity before the next step. A receipt and confirmations do not prove finality.",
+                  text: "Submitted. Wait for it in Activity before continuing.",
                   tone: "neutral",
                 }
               : result.outcome === "uncertain"
                 ? {
-                    text: "Submission is uncertain. Check Activity; do not repeat this step.",
+                    text: "Submission is uncertain. Check Activity before retrying.",
                     tone: "error",
                   }
                 : {
@@ -422,7 +422,7 @@ export function EarnWorkflowActions({
     return (
       <EarnSection aside="Secure review" flow label="Actions">
         <EarnNotice
-          text="Action availability could not be checked. Nothing was signed. Reopen this vault to try again."
+          text="Action availability could not be checked. Reopen this vault to try again."
           tone="error"
         />
       </EarnSection>
@@ -438,10 +438,7 @@ export function EarnWorkflowActions({
   if (!snapshot) {
     return (
       <EarnSection aside="Secure review" flow label="Actions">
-        <EarnNotice
-          busy
-          text="Actions stay unavailable until Wren has a current position snapshot from the configured network."
-        />
+        <EarnNotice busy text="Waiting for current position data…" />
       </EarnSection>
     );
   }
@@ -458,19 +455,6 @@ export function EarnWorkflowActions({
       : actionLabel(currentAction);
   const amountAsset = amountAssetFor(vault, variantId, currentAction);
   const amountSymbol = amountAsset.symbol;
-  const actionContext = [
-    "One transaction per action. Exact approval may be required.",
-    ...(vault.chainId === "eip155:8453"
-      ? ["Before review, Wren verifies Base's extra Ethereum fee."]
-      : []),
-    ...(childExit
-      ? ["A confirmed earlier exit will use a fresh withdrawal quote."]
-      : currentAction === "withdraw" && variantId === "locked"
-        ? [
-            "Start exit converts the locked position. After it confirms, refresh to withdraw.",
-          ]
-        : []),
-  ].join(" ");
   return (
     <EarnSection label="Actions" aside="Secure review" flow>
       <WrenSunkenWell style={styles.choiceWell}>
@@ -495,7 +479,6 @@ export function EarnWorkflowActions({
           ))}
         </WrenSelectionGroup>
       </WrenSunkenWell>
-      <EarnNotice text={actionContext} />
       {hasAmbiguousLockedExitHandoffs && currentAction === "withdraw" ? (
         <EarnNotice
           action={{

@@ -30,7 +30,6 @@ import {
 import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { useEarnPosition } from "../../src/components/earn/useEarnPosition";
 import { EarnWorkflowActions } from "../../src/components/earn/EarnWorkflowActions";
-import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import {
@@ -47,7 +46,6 @@ import {
   useBalancePrivacyPresentation,
 } from "../../src/components/assets/useBalancePrivacyPresentation";
 import {
-  EARN_CATALOG_VERSION,
   getEarnVariants,
   getEarnVault,
   type EarnVariantId,
@@ -310,18 +308,6 @@ export default function EarnVaultDetailScreen() {
           ) : (
             <EarnNotice text="APY, TVL, and risk are unavailable. Vault details remain local." />
           )}
-          {observation || vault.kind === "yBOLD" ? (
-            <View style={styles.yearnFooter}>
-              {observation ? (
-                <WrenEvidenceText trust="third-party">
-                  {`Yearn Kong · updated ${formatObservationTime(catalog.view?.metadataFetchedAtMs ?? null)} · APY is not a return guarantee`}
-                </WrenEvidenceText>
-              ) : null}
-              {vault.kind === "yBOLD" ? (
-                <EarnNotice text="Deposits finish staked as ysyBOLD. Existing unstaked yBOLD is shown separately." />
-              ) : null}
-            </View>
-          ) : null}
         </EarnSection>
 
         <EarnSection label="Position">
@@ -375,11 +361,7 @@ export default function EarnVaultDetailScreen() {
           vault={vault}
         />
 
-        <EarnSection flow label="Risk and links">
-          <EarnNotice
-            text="Yearn vaults involve smart-contract and strategy risk. APY and TVL are third-party observations, not guarantees."
-            tone="warning"
-          />
+        <EarnSection flow label="Links">
           <Pressable
             accessibilityHint="Leaves Wren"
             accessibilityRole="link"
@@ -411,22 +393,6 @@ export default function EarnVaultDetailScreen() {
           {externalError ? (
             <EarnNotice text={externalError} tone="error" />
           ) : null}
-        </EarnSection>
-
-        <EarnSection label="Technical details">
-          <EarnFact label="Network" value={vault.chainName} />
-          <EarnFact label="Asset" value={vault.asset.symbol} />
-          <EarnFact label="Vault" mono selectable value={vault.address} />
-          <EarnFact
-            label="Asset contract"
-            mono
-            selectable
-            value={vault.asset.address}
-          />
-          <EarnFact
-            label="Built into Wren"
-            value={`Catalog version ${EARN_CATALOG_VERSION}`}
-          />
         </EarnSection>
       </View>
     </WrenScreen>
@@ -562,7 +528,7 @@ function PositionState({
                     }
                   />
                 ) : null}
-                {variant.cooldown ? (
+                {variant.cooldown && variant.cooldown.status !== "none" ? (
                   <CooldownFacts
                     cooldown={variant.cooldown}
                     decimals={policy.decimals}
@@ -574,21 +540,6 @@ function PositionState({
             );
           })
         : null}
-      {visibleVariants.length === 0 ? (
-        <View style={styles.inlineNotice}>
-          <EarnNotice text="No vault shares were found for this account." />
-        </View>
-      ) : null}
-      <EarnFact label="Block" mono value={snapshot.anchor.number.toString()} />
-      <EarnFact
-        label="Observed"
-        value={new Date(snapshot.retrievedAtMs).toLocaleString()}
-      />
-      <View style={styles.positionEvidence}>
-        <WrenEvidenceText trust="configured-rpc">
-          Balance, position, and cooldown
-        </WrenEvidenceText>
-      </View>
     </>
   );
 }
@@ -604,30 +555,17 @@ function CooldownFacts({
   readonly symbol: string;
   readonly valuesHidden?: boolean;
 }) {
-  if (cooldown.status === "none") {
-    return (
-      <>
-        <EarnFact label="Cooldown" value="Not started" />
-        <EarnFact
-          label="Cooldown duration"
-          value={formatEarnDuration(cooldown.cooldownDuration)}
-        />
-        <EarnFact
-          label="Withdrawal window"
-          value={formatEarnDuration(cooldown.withdrawalWindow)}
-        />
-      </>
-    );
-  }
   return (
     <>
       <EarnFact label="Cooldown" value={cooldownLabel(cooldown.status)} />
-      <View style={styles.inlineNotice}>
-        <EarnNotice
-          text={cooldownExplanation(cooldown.status)}
-          tone={cooldown.status === "expired" ? "warning" : "neutral"}
-        />
-      </View>
+      {cooldown.status === "expired" ? (
+        <View style={styles.inlineNotice}>
+          <EarnNotice
+            text="The withdrawal window expired. Start a new cooldown to withdraw."
+            tone="warning"
+          />
+        </View>
+      ) : null}
       <EarnFact
         label="Held shares"
         mono
@@ -647,14 +585,6 @@ function CooldownFacts({
       <EarnFact
         label="Window ends"
         value={formatUnixSeconds(cooldown.windowEnd)}
-      />
-      <EarnFact
-        label="Cooldown duration"
-        value={formatEarnDuration(cooldown.cooldownDuration)}
-      />
-      <EarnFact
-        label="Withdrawal window"
-        value={formatEarnDuration(cooldown.withdrawalWindow)}
       />
     </>
   );
@@ -704,29 +634,12 @@ function cooldownLabel(status: EarnPositionCooldown["status"]): string {
   }
 }
 
-function cooldownExplanation(status: EarnPositionCooldown["status"]): string {
-  switch (status) {
-    case "none":
-      return "No locked shares are cooling down.";
-    case "cooling-down":
-      return "Locked shares are cooling down and are not yet in the withdrawal window.";
-    case "withdrawal-window":
-      return "The withdrawal window is open for these cooled-down shares.";
-    case "expired":
-      return "The withdrawal window expired. A new cooldown is required before withdrawal.";
-  }
-}
-
 function formatUnixSeconds(value: bigint): string {
   const milliseconds = value * 1_000n;
   if (milliseconds > 8_640_000_000_000_000n) {
     return "Time outside supported range";
   }
   return new Date(Number(milliseconds)).toLocaleString();
-}
-
-function formatObservationTime(value: number | null): string {
-  return value === null ? "time unavailable" : new Date(value).toLocaleString();
 }
 
 const styles = StyleSheet.create({
@@ -751,7 +664,6 @@ const styles = StyleSheet.create({
     gap: wrenSpace[1],
   },
   variantWell: { padding: wrenSpace[1] },
-  yearnFooter: { gap: wrenSpace[2], paddingTop: wrenSpace[2] },
   variantHeading: {
     ...wrenTextStyles.small,
     color: wrenColors.textSecondary,
@@ -803,5 +715,4 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.72 },
   variantBlock: { marginTop: wrenSpace[2] },
   inlineNotice: { paddingVertical: wrenSpace[2] },
-  positionEvidence: { paddingTop: wrenSpace[2] },
 });

@@ -102,5 +102,8 @@ test("Earn presentation composes shared ledgers, notices, and controls", () => {
   assert.match(actions, /<WrenButton/u);
   assert.match(actions, /<WrenSelectionGroup/u);
   assert.match(actions, /<WrenSelectionOption/u);
-  assert.match(actions, /Base's extra Ethereum fee/u);
+  assert.doesNotMatch(
+    actions,
+    /One transaction per action|Base's extra Ethereum fee/u,
+  );
 });

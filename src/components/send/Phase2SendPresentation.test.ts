@@ -34,21 +34,21 @@ test("Send uses one shared route scroll owner and fixed stage actions", async ()
   );
 });
 
-test("native and token final checks share ledger and notice language", async () => {
+test("native and token final checks keep only decision-critical evidence", async () => {
   const [token, review, outcome] = await Promise.all([
     read("src/components/send/Erc20SendPresentation.tsx"),
     read("src/components/send/SendReview.tsx"),
     read("src/components/send/SendOutcome.tsx"),
   ]);
-  assert.match(review, /WrenLedgerSection title="Authority"/u);
-  assert.match(review, /WrenLedgerSection title="Cost"/u);
+  assert.match(review, /WrenLedgerSection title="Transfer"/u);
   assert.match(review, /title="Final check expired"/u);
-  assert.match(review, /review\.risks\.includes\("zero-value"\)/u);
-  assert.match(review, /title="Network fee still applies"/u);
+  assert.match(review, /case "zero-value"/u);
+  assert.doesNotMatch(review, /Draft only|Ready for native review/u);
+  assert.doesNotMatch(review, /Maximum total|Balance after maximum|Nonce/u);
   assert.match(token, /Token fee and final check/u);
-  assert.match(token, /<WrenLedgerSection title="Authority">/u);
-  assert.match(token, /<WrenLedgerSection title="Cost">/u);
-  assert.match(token, /Token contract/u);
+  assert.match(token, /<WrenLedgerSection title="Transfer">/u);
+  assert.doesNotMatch(token, /Ready for native review|Token balance after/u);
+  assert.doesNotMatch(token, /Native balance after maximum|Valid until/u);
   assert.match(
     token,
     /<Text accessibilityLiveRegion="polite" style=\{styles\.hint\}>[\s\S]*?Available: \{props\.availableAmount\}/u,
@@ -56,6 +56,19 @@ test("native and token final checks share ledger and notice language", async () 
   assert.match(outcome, /Submission uncertain/u);
   assert.match(outcome, /signed-not-submitted/u);
   assert.match(outcome, /Transaction hash/u);
+});
+
+test("recipient feedback reserves space and zero-value native sends remain valid", async () => {
+  const [composer, token] = await Promise.all([
+    read("src/components/send/SendComposer.tsx"),
+    read("src/components/send/Erc20SendPresentation.tsx"),
+  ]);
+  for (const source of [composer, token]) {
+    assert.match(source, /recipientStatusSlot/u);
+    assert.match(source, /minHeight: 56/u);
+  }
+  assert.doesNotMatch(composer, /Amount must be greater than zero/u);
+  assert.doesNotMatch(composer, /Review before anything is signed or sent/u);
 });
 
 test("token composer puts recipient and amount before concise sending authority", async () => {

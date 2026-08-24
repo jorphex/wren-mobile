@@ -259,6 +259,23 @@ export function EarnNotice({
   readonly action?: Readonly<{ label: string; onPress: () => void }>;
   readonly busy?: boolean;
 }) {
+  const actionControl = action ? (
+    <WrenButton
+      label={action.label}
+      onPress={action.onPress}
+      variant="secondary"
+    />
+  ) : null;
+  if (!busy && tone === "neutral") {
+    return (
+      <View style={styles.neutralNotice}>
+        <Text accessibilityLiveRegion="polite" style={styles.neutralNoticeText}>
+          {text}
+        </Text>
+        {actionControl}
+      </View>
+    );
+  }
   return (
     <View style={styles.noticeFlow}>
       <SharedWrenNotice
@@ -268,9 +285,7 @@ export function EarnNotice({
             ? "Checking Earn"
             : tone === "error"
               ? "Earn action unavailable"
-              : tone === "warning"
-                ? "Review before continuing"
-                : "Earn information"
+              : "Review before continuing"
         }
         tone={
           busy
@@ -282,13 +297,7 @@ export function EarnNotice({
                 : "info"
         }
       />
-      {action ? (
-        <WrenButton
-          label={action.label}
-          onPress={action.onPress}
-          variant="secondary"
-        />
-      ) : null}
+      {actionControl}
     </View>
   );
 }
@@ -337,6 +346,11 @@ const styles = StyleSheet.create({
   },
   sectionSeparated: {
     marginTop: wrenSpace[4],
+  },
+  neutralNotice: { gap: wrenSpace[2], paddingVertical: wrenSpace[1] },
+  neutralNoticeText: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textTertiary,
   },
   sectionAside: {
     ...wrenTextStyles.caption,

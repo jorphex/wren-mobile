@@ -34,10 +34,6 @@ function amountText(
   return `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`;
 }
 
-function dateText(value: number): string {
-  return new Date(value).toLocaleString();
-}
-
 export const Erc20FinalCheck = forwardRef<
   Text,
   Readonly<{
@@ -56,43 +52,7 @@ export const Erc20FinalCheck = forwardRef<
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
         Token fee and final check
       </Text>
-      <WrenNotice
-        message="Native review repeats the token contract, recipient, amount, and maximum network fee."
-        title="Ready for native review"
-      />
-      <WrenLedgerSection title="Authority">
-        <WrenFactRow
-          detail={`${chain.nativeCurrency.symbol} · ${chain.id}${chain.testnet ? " · Test network" : ""}`}
-          label="Network"
-          value={chain.name}
-        />
-        <WrenFactRow
-          label="From"
-          value={signer.address}
-          valueRole="technical"
-        />
-        <WrenFactRow
-          detail={definition.symbol}
-          label="Token"
-          value={definition.name}
-        />
-        <WrenFactRow
-          detail={
-            preflight.token.source === "reviewed-catalog"
-              ? "Wren reviewed catalog"
-              : "Added by you · metadata unverified"
-          }
-          label="Token contract"
-          value={definition.contractAddress}
-          valueRole="technical"
-        />
-        <WrenFactRow
-          label="Send to"
-          value={preflight.transfer.recipient}
-          valueRole="technical"
-        />
-      </WrenLedgerSection>
-      <WrenLedgerSection title="Cost">
+      <WrenLedgerSection title="Transfer">
         <WrenFactRow
           label="Token amount"
           value={
@@ -100,18 +60,6 @@ export const Erc20FinalCheck = forwardRef<
               ? MASKED_BALANCE_VALUE
               : formatAssetAmount(
                   preflight.transfer.amount,
-                  definition.decimals,
-                  definition.symbol,
-                )
-          }
-        />
-        <WrenFactRow
-          label="Token balance after"
-          value={
-            accountValuesHidden
-              ? MASKED_BALANCE_VALUE
-              : formatAssetAmount(
-                  preflight.tokenBalance.after,
                   definition.decimals,
                   definition.symbol,
                 )
@@ -129,21 +77,28 @@ export const Erc20FinalCheck = forwardRef<
           }
         />
         <WrenFactRow
-          label="Native balance after maximum"
-          value={
-            accountValuesHidden
-              ? MASKED_BALANCE_VALUE
-              : amountText(
-                  preflight.nativeFeeCoverage.remainingMinimum,
-                  chain.nativeCurrency,
-                )
-          }
+          label="Send to"
+          value={preflight.transfer.recipient}
+          valueRole="technical"
         />
-      </WrenLedgerSection>
-      <WrenLedgerSection title="Evidence">
         <WrenFactRow
-          label="Valid until"
-          value={dateText(preflight.rail.evidence.expiresAtMs)}
+          detail={`${chain.nativeCurrency.symbol} · ${chain.id}${chain.testnet ? " · Test network" : ""}`}
+          label="Network"
+          value={chain.name}
+        />
+        <WrenFactRow
+          label="From"
+          value={signer.address}
+          valueRole="technical"
+        />
+        <WrenFactRow
+          detail={
+            preflight.token.source === "reviewed-catalog"
+              ? "Wren reviewed catalog"
+              : "Added by you · metadata unverified"
+          }
+          label="Token"
+          value={`${definition.name} · ${definition.symbol}`}
         />
       </WrenLedgerSection>
     </>
@@ -175,6 +130,30 @@ export const Erc20TransferComposer = forwardRef<
   }>
 >(function Erc20TransferComposer(props, headingRef) {
   const largeText = useWrenLargeTextLayout();
+  const recipientFeedback = props.resolvedRecipientAddress ? (
+    <View style={styles.resolvedRecipient}>
+      <Text numberOfLines={1} style={styles.resolvedLabel}>
+        {props.recipientSource === "ens"
+          ? "ENS resolved on Ethereum Mainnet"
+          : props.recipientSource === "scanned"
+            ? "Scanned address"
+            : "Manual address"}
+      </Text>
+      <SendAddress value={props.resolvedRecipientAddress} />
+    </View>
+  ) : props.recipientStatus === "resolving" ? (
+    <Text accessibilityLiveRegion="polite" style={styles.hint}>
+      Resolving ENS…
+    </Text>
+  ) : props.recipientStatus === "error" ? (
+    <Text accessibilityRole="alert" style={styles.warning}>
+      {props.recipientError === "ens-no-record"
+        ? "No address found for this ENS name."
+        : props.recipientError === "ens-unavailable"
+          ? "ENS is unavailable. Enter the full address or try again."
+          : "Enter a valid, nonzero EVM address or ENS name."}
+    </Text>
+  ) : null;
   return (
     <>
       <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
@@ -207,38 +186,14 @@ export const Erc20TransferComposer = forwardRef<
                 value={props.recipientText}
                 valueRole="technical"
               />
-              {props.recipientStatus === "resolving" ? (
-                <WrenNotice
-                  message="Checking this complete ENS name on Ethereum Mainnet."
-                  title="Resolving ENS"
-                  tone="pending"
-                />
-              ) : null}
-              {props.resolvedRecipientAddress ? (
-                <View style={styles.resolvedRecipient}>
-                  <Text style={styles.resolvedLabel}>
-                    {props.recipientSource === "ens"
-                      ? "ENS resolved on Ethereum Mainnet"
-                      : props.recipientSource === "scanned"
-                        ? "Scanned address"
-                        : "Manual address"}
-                  </Text>
-                  <SendAddress value={props.resolvedRecipientAddress} />
-                </View>
-              ) : null}
-              {props.recipientStatus === "error" ? (
-                <WrenNotice
-                  message={
-                    props.recipientError === "ens-no-record"
-                      ? "This ENS name has no address."
-                      : props.recipientError === "ens-unavailable"
-                        ? "ENS lookup is unavailable. Enter the full address or try again."
-                        : "Enter a valid, nonzero EVM address or ENS name."
-                  }
-                  title="Recipient unavailable"
-                  tone="danger"
-                />
-              ) : null}
+              <View
+                style={[
+                  styles.recipientStatusSlot,
+                  largeText && styles.recipientStatusSlotLargeText,
+                ]}
+              >
+                {recipientFeedback}
+              </View>
               <View
                 style={[
                   styles.recipientActions,
@@ -317,6 +272,8 @@ const styles = StyleSheet.create({
   recipientAction: { flex: 1 },
   resolvedRecipient: { gap: wrenSpace[1] },
   resolvedLabel: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
+  recipientStatusSlot: { justifyContent: "center", minHeight: 56 },
+  recipientStatusSlotLargeText: { minHeight: 76 },
   authoritySummary: { gap: wrenSpace[1], paddingVertical: wrenSpace[1] },
   authorityPrimary: {
     ...wrenTextStyles.body,
@@ -333,4 +290,5 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
   },
   hint: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
+  warning: { ...wrenTextStyles.small, color: wrenColors.warning },
 });

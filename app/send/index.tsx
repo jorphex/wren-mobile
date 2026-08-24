@@ -1341,7 +1341,6 @@ export default function SendScreen() {
           {stage === "new" ? (
             <NativeTransferComposer
               amountsHidden={privacy.accountValuesHidden}
-              amountBaseUnits={amountBaseUnits}
               amountDecimal={amountDecimal}
               amountExceedsBalance={amountExceedsBalance}
               amountInvalid={amountInvalid}

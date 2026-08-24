@@ -53,14 +53,14 @@ test("Earn routes are normally navigable and catalog identities stay local", () 
   assert.doesNotMatch(catalogHook, /setChainEnabled|selectHomeChain/u);
 });
 
-test("Earn uses the shared Wren-native screen, list, state, and evidence system", () => {
+test("Earn uses the shared Wren-native screen, list, and state system", () => {
   const primitives = earnPrimitives;
   assert.match(overview, /WrenScreen/u);
   assert.match(overview, /WrenStateView/u);
   assert.match(overview, /WrenEvidenceText/u);
   assert.match(overview, /hero=\{<EarnHero \/>\}/u);
   assert.match(detail, /WrenScreen/u);
-  assert.match(detail, /WrenEvidenceText/u);
+  assert.doesNotMatch(detail, /WrenEvidenceText/u);
   assert.match(primitives, /AssetMark/u);
   assert.match(primitives, /earn-garden-header-v1\.png/u);
   assert.match(primitives, /YearnLogo/u);
@@ -98,7 +98,7 @@ test("Kong metadata remains account-free and optional", () => {
     overview,
     /vault list is fixed locally\. Unverified Yearn APY, TVL, and risk data is unavailable/iu,
   );
-  assert.match(detail, /formatObservationTime/u);
+  assert.doesNotMatch(detail, /Yearn Kong|formatObservationTime/u);
 });
 
 test("Earn detail distinguishes catalog authority from an empty account book", () => {
@@ -109,7 +109,7 @@ test("Earn detail distinguishes catalog authority from an empty account book", (
   assert.match(detail, /visibleEarnPositionVariants\(snapshot\)/u);
   assert.match(detail, /Manage networks/u);
   assert.match(detail, /View on Yearn \(external\)/u);
-  assert.match(detail, /smart-contract and strategy risk/u);
+  assert.doesNotMatch(detail, /smart-contract and strategy risk/u);
   assert.match(detail, /useSingleNavigation/u);
   assert.match(detail, /Choose how to earn/u);
   assert.match(detail, /const description = earnVariantDescription\(/u);
@@ -117,7 +117,7 @@ test("Earn detail distinguishes catalog authority from an empty account book", (
     detail,
     /accessibilityLabel=\{`\$\{earnVariantTitle[\s\S]*\$\{description\}`\}/u,
   );
-  assert.match(detail, /Deposits finish staked as ysyBOLD/u);
+  assert.match(detail, /Deposit BOLD through the fixed zap/u);
   assert.match(detail, /<EarnSection label="Position">/u);
   assert.doesNotMatch(detail, /<EarnSection flow label="Position">/u);
 });
@@ -150,7 +150,10 @@ test("position reads are one-vault, focus-scoped, and cancelled on blur or backg
   assert.match(catalogHook, /readEarnReadAuthoritySnapshot/u);
   assert.match(catalogHook, /startEarnReadLifecycle/u);
   assert.match(detail, /Reading this position from your configured RPC/u);
-  assert.match(detail, /WrenEvidenceText trust="configured-rpc"/u);
+  assert.doesNotMatch(
+    detail,
+    /Balance, position, and cooldown|No vault shares were found/u,
+  );
   assert.match(detail, /Position data is over five minutes old/u);
 });
 
@@ -172,13 +175,9 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
   assert.match(workflowActions, /EarnAmountInputError/u);
   assert.match(workflowActions, /"Start exit"/u);
   assert.doesNotMatch(workflowActions, /vault\.chainId !== "eip155:1"/u);
-  assert.match(
+  assert.doesNotMatch(
     workflowActions,
-    /One transaction per action\. Exact approval may be required\./u,
-  );
-  assert.match(
-    workflowActions,
-    /Before review, Wren verifies Base's extra Ethereum fee\./u,
+    /One transaction per action|Before review, Wren verifies Base/u,
   );
   assert.doesNotMatch(detail, /View only · no approvals/u);
   assert.doesNotMatch(workflowActions, /error\.message\.length/u);

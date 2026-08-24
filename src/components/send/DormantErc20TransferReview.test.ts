@@ -39,10 +39,13 @@ test("qualification token flow re-resolves ENS and uses exact preflight and dura
   assert.match(flow, /reResolveEnsObservation/u);
   assert.match(flow, /buildProductionErc20TransferPreflight/u);
   assert.match(flow, /executeAndSubmitErc20Transfer/u);
-  assert.match(presentation, /preflight\.tokenBalance\.after/u);
   assert.match(presentation, /preflight\.nativeFeeCoverage\.maximumFee/u);
-  assert.match(presentation, /preflight\.nativeFeeCoverage\.remainingMinimum/u);
-  assert.match(presentation, /preflight\.rail\.evidence\.expiresAtMs/u);
+  assert.doesNotMatch(presentation, /preflight\.tokenBalance\.after/u);
+  assert.doesNotMatch(
+    presentation,
+    /preflight\.nativeFeeCoverage\.remainingMinimum/u,
+  );
+  assert.doesNotMatch(presentation, /preflight\.rail\.evidence\.expiresAtMs/u);
   assert.match(flow, /AppState\.addEventListener\("change"/u);
   assert.match(flow, /cancelProductionTransactionExecution/u);
   assert.match(flow, /appIsActive\.current/u);
