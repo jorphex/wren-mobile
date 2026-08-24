@@ -1,15 +1,19 @@
 import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
+  InteractionManager,
   Keyboard,
   StyleSheet,
   type TextInput,
   View,
 } from "react-native";
 
-import { verifyAndSaveCustomChain } from "../../src/application/chainRegistry";
+import {
+  createDeferredChainRegistryNotification,
+  verifyAndSaveCustomChain,
+} from "../../src/application/chainRegistry";
 import {
   MAX_CHAIN_NAME_LENGTH,
   MAX_NATIVE_CURRENCY_NAME_LENGTH,
@@ -25,7 +29,7 @@ import { WrenInput } from "../../src/components/WrenInput";
 import { WrenFormSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import { wrenSpace } from "../../src/design/wren";
+import { wrenMotion, wrenSpace } from "../../src/design/wren";
 
 export default function AddNetworkScreen() {
   const database = useSQLiteContext();
@@ -53,6 +57,10 @@ export default function AddNetworkScreen() {
   const decimalsRef = useRef<TextInput>(null);
   const explorerRef = useRef<TextInput>(null);
   const rpcRef = useRef<TextInput>(null);
+  const registryNotification = useMemo(
+    () => createDeferredChainRegistryNotification(),
+    [],
+  );
 
   useEffect(
     () => () => {
@@ -71,6 +79,11 @@ export default function AddNetworkScreen() {
   const leaveAddNetwork = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/networks");
+  };
+  const publishRegistryAfterNavigation = () => {
+    setTimeout(() => {
+      InteractionManager.runAfterInteractions(registryNotification.flush);
+    }, wrenMotion.page);
   };
 
   const verifyAndSave = async () => {
@@ -116,8 +129,13 @@ export default function AddNetworkScreen() {
         nativeAuthorityCoordinator,
         validation.chain,
         controller.signal,
+        undefined,
+        registryNotification.defer,
       );
-      if (mounted.current) leaveAddNetwork();
+      publishRegistryAfterNavigation();
+      if (mounted.current) {
+        leaveAddNetwork();
+      }
     } catch (error) {
       if (activeProbe.current?.signal.aborted) return;
       if (mounted.current) {

@@ -424,7 +424,7 @@ export default function ContactsScreen() {
                   {contactRows.map((contact, index) => (
                     <View
                       key={contact.id}
-                      style={index > 0 ? styles.contactSeparated : undefined}
+                      style={index > 0 ? styles.contactSpaced : undefined}
                     >
                       <WrenListRow
                         accessibilityHint="View or edit this saved contact"
@@ -511,10 +511,7 @@ const styles = StyleSheet.create({
   screenContent: { flex: 1, gap: 0, paddingBottom: 0 },
   content: { gap: 0 },
   search: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
-  contactSeparated: {
-    borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-  },
+  contactSpaced: { marginTop: wrenSpace[1] },
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   emptyContacts: { gap: wrenSpace[3] },
   emptyArchive: { gap: wrenSpace[3] },

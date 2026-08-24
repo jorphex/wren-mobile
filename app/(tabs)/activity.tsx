@@ -3,12 +3,7 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 
-import {
-  archiveActivityOperation,
-  clearCompletedActivityHistory,
-  listArchivedActivityOperationIds,
-  restoreArchivedActivityOperation,
-} from "../../src/adapters/sqlite/activityArchive";
+import { clearCompletedActivityHistory } from "../../src/adapters/sqlite/activityArchive";
 import { canClearActivityEntry } from "../../src/application/activityListControls";
 import type { ActivityTimelineEntry } from "../../src/application/activityTimeline";
 import { useActivityTimeline } from "../../src/application/useActivityTimeline";
@@ -42,7 +37,6 @@ type RecoveryState = Readonly<{
 export default function ActivityRoute() {
   const database = useSQLiteContext();
   const navigateOnce = useSingleNavigation();
-  const archiveAction = useSingleAction();
   const clearAction = useSingleAction();
   const timeline = useActivityTimeline(database);
   const privacy = useBalancePrivacyPresentation(
@@ -71,9 +65,6 @@ export default function ActivityRoute() {
   const [notice, setNotice] = useState<
     { readonly message: string; readonly tone: "error" | "notice" } | undefined
   >();
-  const [archivedOperationIds, setArchivedOperationIds] = useState<
-    ReadonlySet<string>
-  >(() => new Set());
   const [retryCandidate, setRetryCandidate] = useState<string>();
   const [clearCandidates, setClearCandidates] =
     useState<readonly ActivityTimelineEntry[]>();
@@ -108,21 +99,6 @@ export default function ActivityRoute() {
     };
   }, [incoming]);
 
-  const loadArchives = useCallback(async () => {
-    if (!isInteractive()) return;
-    try {
-      const archived = await listArchivedActivityOperationIds(database);
-      if (isInteractive()) setArchivedOperationIds(archived);
-    } catch {
-      if (isInteractive()) {
-        setNotice({
-          message: "Local Activity visibility could not be read.",
-          tone: "error",
-        });
-      }
-    }
-  }, [database, isInteractive]);
-
   const refreshActivity = useCallback(
     async (resetUncertain: boolean) => {
       if (!isInteractive()) return;
@@ -135,7 +111,7 @@ export default function ActivityRoute() {
         if (!(await refreshIncoming())) return;
         if (generation !== refreshGeneration.current || !isInteractive())
           return;
-        await Promise.all([refreshTimeline(), loadArchives()]);
+        await refreshTimeline();
       } finally {
         if (
           resetUncertain &&
@@ -146,7 +122,7 @@ export default function ActivityRoute() {
         }
       }
     },
-    [isInteractive, loadArchives, refreshIncoming, refreshTimeline],
+    [isInteractive, refreshIncoming, refreshTimeline],
   );
 
   useFocusEffect(
@@ -178,66 +154,6 @@ export default function ActivityRoute() {
   }, [invalidateRouteWork, refreshActivity]);
 
   const refresh = useCallback(() => refreshActivity(true), [refreshActivity]);
-
-  const archive = useCallback(
-    (entry: ActivityTimelineEntry) => {
-      if (!isInteractive()) return;
-      archiveAction.run(async () => {
-        if (!isInteractive()) return;
-        try {
-          const changed = await archiveActivityOperation(database, {
-            operationId: entry.operationId,
-            expectedUpdatedAt: entry.updatedAt,
-            archivedAtMs: Date.now(),
-          });
-          if (!isInteractive()) return;
-          if (!changed) {
-            setNotice({
-              message:
-                "That Activity record changed before it could be archived.",
-              tone: "error",
-            });
-            return;
-          }
-          await loadArchives();
-          if (!isInteractive()) return;
-          setNotice({ message: "Archived on this device.", tone: "notice" });
-        } catch {
-          if (isInteractive()) {
-            setNotice({
-              message: "That Activity record could not be archived.",
-              tone: "error",
-            });
-          }
-        }
-      });
-    },
-    [archiveAction, database, isInteractive, loadArchives],
-  );
-
-  const restore = useCallback(
-    (operationId: string) => {
-      if (!isInteractive()) return;
-      archiveAction.run(async () => {
-        if (!isInteractive()) return;
-        try {
-          await restoreArchivedActivityOperation(database, operationId);
-          if (!isInteractive()) return;
-          await loadArchives();
-          if (!isInteractive()) return;
-          setNotice({ message: "Restored to Activity.", tone: "notice" });
-        } catch {
-          if (isInteractive()) {
-            setNotice({
-              message: "That Activity record could not be restored.",
-              tone: "error",
-            });
-          }
-        }
-      });
-    },
-    [archiveAction, database, isInteractive, loadArchives],
-  );
 
   const clear = useCallback(
     (entries: readonly ActivityTimelineEntry[], launcher: unknown) => {
@@ -271,7 +187,7 @@ export default function ActivityRoute() {
             })),
         );
         if (!isInteractive()) return;
-        await Promise.all([refreshTimeline(), loadArchives()]);
+        await refreshTimeline();
         if (!isInteractive()) return;
         setClearCandidates(undefined);
         setNotice({
@@ -299,7 +215,6 @@ export default function ActivityRoute() {
     clearing,
     database,
     isInteractive,
-    loadArchives,
     refreshTimeline,
   ]);
 
@@ -427,8 +342,6 @@ export default function ActivityRoute() {
     <>
       <ActivityScreen
         checkedUncertain={checkedUncertain}
-        archivedOperationIds={archivedOperationIds}
-        onArchive={archive}
         onCheckStatus={(operationId) => void runRecovery("check", operationId)}
         onClear={clear}
         onOpen={(operationId) =>
@@ -439,7 +352,6 @@ export default function ActivityRoute() {
         }
         onRefresh={() => void refresh()}
         onRetryIdenticalBytes={confirmRetry}
-        onRestore={restore}
         onSubmitSigned={(operationId) =>
           void runRecovery("submit", operationId)
         }

@@ -207,6 +207,32 @@ describe("transaction activity domain", () => {
     }
   });
 
+  test("keeps a zero-value native transfer visible in Activity", () => {
+    const zeroTransaction = Transaction.from({
+      type: 2,
+      chainId: 1,
+      nonce: 8,
+      to: recipient,
+      value: 0n,
+      gasLimit: 21_000n,
+      maxFeePerGas: 2_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+      data: "0x",
+      accessList: [],
+    });
+    zeroTransaction.signature = signer.signingKey.sign(
+      zeroTransaction.unsignedHash,
+    );
+    const activity = createTransactionActivity({
+      ...operation(),
+      rawTransaction: zeroTransaction.serialized,
+      transactionHash: keccak256(zeroTransaction.serialized),
+    });
+    assert.ok(activity);
+    assert.equal(activity.kind, "native-transfer");
+    assert.equal(activity.valueBaseUnits, 0n);
+  });
+
   test("projects contract-call activity from the profile-bound local bytes", () => {
     const activity = createTransactionActivity({
       ...operation(),

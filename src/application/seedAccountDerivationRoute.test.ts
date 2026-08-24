@@ -104,9 +104,12 @@ test("vault settings keep protected recovery and account actions compact and dis
   assert.match(vaultDetail, /<WrenListSection title="Backup and recovery">/u);
   assert.match(vaultDetail, /<WrenListSection title="Accounts">/u);
   assert.match(vaultDetail, /<WrenListRow/u);
-  assert.match(vaultDetail, /Authenticate to open a protected secret view/u);
+  assert.match(vaultDetail, /Opens a protected, timed secret view/u);
   assert.match(vaultDetail, /<WrenFormSection title="Delete vault">/u);
-  assert.match(vaultDetail, /This cannot be undone/u);
+  assert.doesNotMatch(
+    vaultDetail,
+    /Funds stay on-chain|This cannot be undone/u,
+  );
   assert.match(vaultDetail, /compactAddress\(account\.address\)/u);
   assert.doesNotMatch(vaultDetail, /Accounts on this device/u);
   assert.doesNotMatch(vaultDetail, /recoverySection/u);

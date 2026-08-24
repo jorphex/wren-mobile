@@ -592,15 +592,27 @@ export async function readActivityTimeline(
   // not refresh, infer, or broaden network-history authority.
   const includeSupplemental =
     options.includeSupplemental ?? options.dependencies === undefined;
+  let supplemental: readonly [
+    Awaited<ReturnType<typeof listWalletConnectActivityEvents>>,
+    Awaited<ReturnType<typeof listIncomingErc20Activity>>,
+    Awaited<ReturnType<typeof listEvmChainConfigs>>,
+    Awaited<ReturnType<typeof readAccountRegistry>>,
+  ] = [[], [], [], { accounts: [], selected: null }];
+  if (includeSupplemental) {
+    try {
+      supplemental = await Promise.all([
+        listWalletConnectActivityEvents(database),
+        listIncomingErc20Activity(database),
+        listEvmChainConfigs(database),
+        readAccountRegistry(database),
+      ]);
+    } catch {
+      // Optional request and discovery projections must not hide the durable
+      // local transaction outbox. A later observer cycle can restore them.
+    }
+  }
   const [walletConnectEvents, incomingErc20, chains, accountRegistry] =
-    includeSupplemental
-      ? await Promise.all([
-          listWalletConnectActivityEvents(database),
-          listIncomingErc20Activity(database),
-          listEvmChainConfigs(database),
-          readAccountRegistry(database),
-        ])
-      : [[], [], [], { accounts: [], selected: null }];
+    supplemental;
   assertActive(options.signal);
 
   const newest = [...operations].sort(

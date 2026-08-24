@@ -139,9 +139,9 @@ export function ContactEditor(props: ContactEditorProps) {
       />
       <WrenCheckbox
         checked={checkedOutsideWren}
-        description="Optional note that you compared the full address with another source."
+        description="I compared it with another source."
         disabled={props.busy}
-        label="Address checked elsewhere"
+        label="Full address compared"
         onCheckedChange={(checked) => {
           setCheckedOutsideWren(checked);
           props.onChange?.();
@@ -178,7 +178,7 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiSemibold,
   },
   monoInput: { fontFamily: wrenFonts.monoRegular },
-  noteInput: { minHeight: 84, textAlignVertical: "top" },
+  noteInput: { minHeight: 68, textAlignVertical: "top" },
   readOnlyAddress: {
     ...wrenBevels.sunken,
     backgroundColor: wrenColors.inset,

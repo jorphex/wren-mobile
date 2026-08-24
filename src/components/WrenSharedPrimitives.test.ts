@@ -45,7 +45,8 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   assert.match(ledger, /<WrenSunkenWell/u);
   assert.match(ledger, /function flattenRows/u);
   assert.match(ledger, /child\.type === Fragment/u);
-  assert.match(ledger, /rowSeparated/u);
+  assert.match(ledger, /rowSpaced/u);
+  assert.doesNotMatch(ledger, /borderTopWidth/u);
   assert.match(ledger, /readonly flow\?: boolean/u);
   assert.match(ledger, /readonly footer\?: ReactNode/u);
   assert.match(ledger, /accessibilityRole="header"/u);
@@ -146,11 +147,9 @@ test("status, sheets, and non-native review overlays make state and focus explic
   assert.doesNotMatch(button, /selected\?: boolean/u);
   assert.doesNotMatch(button, />\s*Selected\s*</u);
   assert.match(button, /busyLabel = "Please wait"/u);
-  assert.match(button, /busyHiddenLabel/u);
-  assert.match(button, /animating=\{busy\}/u);
-  assert.match(button, /!busy && styles\.hidden/u);
+  assert.match(button, /busy \? busyLabel : label/u);
+  assert.doesNotMatch(button, /ActivityIndicator/u);
   assert.match(button, /!focused && styles\.hidden/u);
-  assert.match(button, /busyIndicator:[\s\S]*position: "absolute"/u);
   assert.match(button, /style=\{\[styles\.iconSlot/u);
   assert.match(button, /labelWithIcon/u);
 });

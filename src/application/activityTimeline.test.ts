@@ -633,9 +633,9 @@ describe("production activity timeline", () => {
       new URL("../components/activity/ActivityScreen.tsx", import.meta.url),
       "utf8",
     );
-    assert.match(screenSource, /freshness === "fresh"/u);
-    assert.match(screenSource, /freshness === "stale"/u);
-    assert.match(screenSource, /Network data may be incomplete/u);
+    assert.match(screenSource, /snapshot\.phase === "stale"/u);
+    assert.match(screenSource, /Network data may be stale/u);
+    assert.match(screenSource, /Recent local activity only/u);
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
     assert.match(rowSource, /label: "Confirmed"/u);
     assert.match(rowSource, /label: "Network record changed"/u);

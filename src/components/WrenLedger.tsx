@@ -60,10 +60,7 @@ function flattenRows(children: ReactNode): ReactNode[] {
 
 function GroupedRows({ children }: PropsWithChildren) {
   return flattenRows(children).map((child, index) => (
-    <View
-      key={index}
-      style={[styles.rowSlot, index > 0 && styles.rowSeparated]}
-    >
+    <View key={index} style={[styles.rowSlot, index > 0 && styles.rowSpaced]}>
       {child}
     </View>
   ));
@@ -238,10 +235,7 @@ const styles = StyleSheet.create({
   flow: { gap: wrenSpace[3] },
   formFlow: { gap: wrenSpace[3], padding: wrenSpace[3] },
   rowSlot: { minWidth: 0 },
-  rowSeparated: {
-    borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-  },
+  rowSpaced: { marginTop: wrenSpace[1] },
   footer: { gap: wrenSpace[2], paddingTop: wrenSpace[2] },
   fact: {
     alignItems: "flex-start",

@@ -32,7 +32,7 @@ export default function WalletTabsLayout() {
       screenOptions={{
         headerShown: false,
         animation: "none",
-        freezeOnBlur: true,
+        freezeOnBlur: false,
         sceneStyle: { backgroundColor: wrenColors.walletCanvas },
         tabBarActiveTintColor: wrenColors.gold,
         tabBarInactiveTintColor: wrenColors.textMuted,

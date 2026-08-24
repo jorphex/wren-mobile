@@ -259,13 +259,13 @@ function ProductStack({
 }: Readonly<{ qualificationBuild: boolean; returning: boolean }>) {
   const database = useSQLiteContext();
   const reduceMotion = useWrenReducedMotion();
-  const routeAnimation = reduceMotion ? "none" : "fade";
+  const routeAnimation = reduceMotion ? "none" : "slide_from_right";
   const productStack = (
     <Stack
       screenOptions={{
         animation: routeAnimation,
         contentStyle: { backgroundColor: wrenColors.walletCanvas },
-        freezeOnBlur: true,
+        freezeOnBlur: false,
         headerShown: false,
       }}
     >

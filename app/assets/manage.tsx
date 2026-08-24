@@ -481,10 +481,7 @@ const styles = StyleSheet.create({
   inventoryFrameContent: { flex: 1 },
   inventoryWell: { flex: 1 },
   listContent: { flexGrow: 1, paddingBottom: wrenSpace[12] },
-  rowSeparator: {
-    borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-  },
+  rowSeparator: { height: wrenSpace[1] },
   footnote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,

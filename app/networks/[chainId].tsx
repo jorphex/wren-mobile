@@ -15,6 +15,7 @@ import {
 } from "react";
 import {
   AppState,
+  InteractionManager,
   Pressable,
   StyleSheet,
   Text,
@@ -33,6 +34,7 @@ import {
   nextRpcEndpointId,
 } from "../../src/application/chainEndpointEditor";
 import {
+  createDeferredChainRegistryNotification,
   readChainRegistry,
   verifyAndSaveChainEndpoints,
 } from "../../src/application/chainRegistry";
@@ -50,7 +52,12 @@ import {
   WrenFilmFrame,
   WrenSunkenWell,
 } from "../../src/components/WrenSurface";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import {
+  wrenColors,
+  wrenMotion,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import {
   MAX_RPC_ENDPOINT_URL_LENGTH,
@@ -84,6 +91,10 @@ export default function NetworkEndpointEditorScreen() {
   >(undefined);
   const editorFocusRef = useRef<ComponentRef<typeof Text>>(null);
   const endpointInputRefs = useRef(new Map<string, TextInput>());
+  const registryNotification = useMemo(
+    () => createDeferredChainRegistryNotification(),
+    [],
+  );
   const [discardVisible, setDiscardVisible] = useState(false);
   const [healthClock, setHealthClock] = useState(() => ({ nowMs: Date.now() }));
   useEffect(
@@ -141,6 +152,11 @@ export default function NetworkEndpointEditorScreen() {
   const leave = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/networks");
+  };
+  const publishRegistryAfterNavigation = () => {
+    setTimeout(() => {
+      InteractionManager.runAfterInteractions(registryNotification.flush);
+    }, wrenMotion.page);
   };
   const name = original
     ? networkPresentationName(original.id, original.name)
@@ -224,7 +240,9 @@ export default function NetworkEndpointEditorScreen() {
         original,
         edited,
         controller.signal,
+        registryNotification.defer,
       );
+      publishRegistryAfterNavigation();
       if (mounted.current) {
         allowRemoval.current = true;
         leave();

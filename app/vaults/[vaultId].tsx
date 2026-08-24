@@ -224,12 +224,7 @@ export default function VaultSettingsScreen() {
       : false;
 
   return (
-    <WrenScreen
-      backLabel="Account"
-      onBack={leave}
-      subtitle="Protected secrets and deletion."
-      title="Vault settings"
-    >
+    <WrenScreen backLabel="Account" onBack={leave} title="Vault settings">
       {!resolved ? (
         <WrenStateView
           kind="loading"
@@ -296,7 +291,6 @@ export default function VaultSettingsScreen() {
                   accessibilityHint="Opens a protected, timed secret view after device authentication"
                   disabled={!nativeAvailable}
                   onPress={() => void reveal()}
-                  subtitle="Authenticate to open a protected secret view."
                   title={
                     snapshot.vault.type === "seed"
                       ? "View recovery phrase"
@@ -334,12 +328,6 @@ export default function VaultSettingsScreen() {
             </WrenListSection>
           ) : null}
           <WrenFormSection title="Delete vault">
-            {!pending ? (
-              <Text style={styles.body}>
-                Deletes this vault and its accounts from this device. Funds stay
-                on-chain. This cannot be undone.
-              </Text>
-            ) : null}
             {vaultLifecycle.phase === "starting" ? (
               <WrenNotice
                 message="Deletion stays disabled until this check finishes."
@@ -390,6 +378,5 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.mono,
     color: wrenColors.textPrimary,
   },
-  body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   retry: { gap: wrenSpace[2] },
 });

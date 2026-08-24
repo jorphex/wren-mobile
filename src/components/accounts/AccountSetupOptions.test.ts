@@ -12,7 +12,8 @@ test("account setup uses one quiet grouped shared option language", () => {
   assert.match(options, /<WrenListRow/u);
   assert.match(options, /<WrenFilmFrame seed=\{title\.length\}>/u);
   assert.match(options, /<WrenSunkenWell>/u);
-  assert.match(options, /borderTopColor: wrenColors\.separator/u);
+  assert.match(options, /optionSpaced: \{ marginTop: wrenSpace\[1\] \}/u);
+  assert.doesNotMatch(options, /borderTopWidth/u);
   assert.match(add, /importKeystoreAccount/u);
   assert.match(add, /vault\.status\.canImportKeystore/u);
   assert.match(add, /Encrypted keystore/u);

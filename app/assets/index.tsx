@@ -1142,10 +1142,7 @@ const styles = StyleSheet.create({
   inventoryFrameContent: { flex: 1 },
   inventoryWell: { flex: 1 },
   listHeader: { gap: wrenSpace[3], padding: wrenSpace[2] },
-  assetRowSeparator: {
-    borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-  },
+  assetRowSeparator: { height: wrenSpace[1] },
   selectorRow: {
     alignItems: "stretch",
     flexDirection: "row",

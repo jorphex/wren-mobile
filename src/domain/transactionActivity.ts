@@ -734,8 +734,7 @@ export function createTransactionActivity(
     fail(TRANSACTION_ACTIVITY_VALIDATION.InvalidOperation);
   }
   if (
-    (source.profile === NATIVE_TRANSFER_PROFILE &&
-      (transaction.value <= 0n || transaction.data !== "0x")) ||
+    (source.profile === NATIVE_TRANSFER_PROFILE && transaction.data !== "0x") ||
     ((source.profile === CONTRACT_CALL_PROFILE ||
       source.profile === EARN_WORKFLOW_PROFILE) &&
       transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2) ||
@@ -837,7 +836,6 @@ function activitySnapshot(candidate: unknown): TransactionActivity {
   if (
     typeof record.valueBaseUnits !== "bigint" ||
     record.valueBaseUnits < 0n ||
-    (record.kind === "native-transfer" && record.valueBaseUnits === 0n) ||
     record.valueBaseUnits > MAX_UINT256 ||
     typeof record.nonce !== "bigint" ||
     record.nonce < 0n ||

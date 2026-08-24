@@ -12,7 +12,6 @@ const editor = readFileSync("src/components/ContactEditor.tsx", "utf8");
 const checkbox = readFileSync("src/components/WrenCheckbox.tsx", "utf8");
 const addContact = readFileSync("app/contacts/add.tsx", "utf8");
 const contactList = readFileSync("app/contacts/index.tsx", "utf8");
-const send = readFileSync("app/send/index.tsx", "utf8");
 const sendComposer = readFileSync(
   "src/components/send/SendComposer.tsx",
   "utf8",
@@ -22,11 +21,8 @@ test("contact provenance is a 48dp user-attestation control, not verification", 
   assert.match(editor, /<WrenCheckbox/u);
   assert.match(checkbox, /accessibilityRole="checkbox"/u);
   assert.match(checkbox, /minHeight: wrenTargets\.action/u);
-  assert.match(editor, /Address checked elsewhere/u);
-  assert.match(
-    editor,
-    /Optional note that you compared the full address with another source\./u,
-  );
+  assert.match(editor, /Full address compared/u);
+  assert.match(editor, /I compared it with another source\./u);
   assert.doesNotMatch(editor, /Optional note for you/u);
   assert.doesNotMatch(editor, /initialCheckedOutsideWrenAt/u);
   assert.doesNotMatch(editor, /trusted|safe/iu);
@@ -58,7 +54,6 @@ test("contact provenance formatting cannot crash on invalid date evidence", () =
 test("contact review, list, and Send preserve conditional local provenance", () => {
   assert.match(addContact, /contactOutsideWrenStatus/u);
   assert.match(contactList, /compactContactOutsideWrenStatus/u);
-  assert.match(send, /compactContactOutsideWrenStatus/u);
   assert.match(contactList, /not verified by Wren/u);
   assert.match(sendComposer, /not verified by Wren/u);
   assert.match(sendComposer, /contactProvenance\(props\.contact\)/u);

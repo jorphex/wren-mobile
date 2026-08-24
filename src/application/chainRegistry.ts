@@ -18,6 +18,7 @@ export interface ChainRegistrySnapshot {
 }
 
 export type ChainRegistryListener = (origin?: unknown) => void;
+export type ChainRegistryCommitNotification = (origin?: unknown) => void;
 
 const listeners = new Set<ChainRegistryListener>();
 let lastPresentationSnapshot: ChainRegistrySnapshot | undefined;
@@ -52,6 +53,28 @@ export function subscribeToChainRegistry(
   return () => listeners.delete(listener);
 }
 
+/** Holds one registry refresh until the route that committed it has settled. */
+export function createDeferredChainRegistryNotification(): Readonly<{
+  defer(origin?: unknown): void;
+  flush(): void;
+}> {
+  let pending = false;
+  let pendingOrigin: unknown;
+  return Object.freeze({
+    defer(origin?: unknown) {
+      pending = true;
+      pendingOrigin = origin;
+    },
+    flush() {
+      if (!pending) return;
+      pending = false;
+      const origin = pendingOrigin;
+      pendingOrigin = undefined;
+      notifyChainRegistryChanged(origin);
+    },
+  });
+}
+
 export async function selectHomeChain(
   database: SQLiteDatabase,
   nativeAuthority: NativeAuthorityCoordinator,
@@ -80,6 +103,7 @@ export async function verifyAndSaveCustomChain(
   chain: EvmChainConfig,
   signal?: AbortSignal,
   notificationOrigin?: unknown,
+  notifyCommitted: ChainRegistryCommitNotification = notifyChainRegistryChanged,
 ): Promise<EvmChainConfig> {
   if (chain.source !== "custom") throw new RpcAdapterError("configuration");
   await verifyReachableChainConfig(chain, signal);
@@ -88,6 +112,7 @@ export async function verifyAndSaveCustomChain(
     nativeAuthority,
     () => saveEvmChainConfig(database, chain),
     notificationOrigin,
+    notifyCommitted,
   );
 }
 
@@ -97,20 +122,27 @@ export async function verifyAndSaveChainEndpoints(
   expected: EvmChainConfig,
   edited: EvmChainConfig,
   signal?: AbortSignal,
+  notifyCommitted: ChainRegistryCommitNotification = notifyChainRegistryChanged,
 ): Promise<EvmChainConfig> {
   if (!sameChainIdentity(expected, edited)) {
     throw new RpcAdapterError("configuration");
   }
   await verifyReachableChainConfig(edited, signal);
-  return mutateAndNotify(database, nativeAuthority, async () => {
-    const current = (await readEvmChainRegistry(database)).chains.find(
-      ({ id }) => id === expected.id,
-    );
-    if (!current || !sameChainConfig(current, expected)) {
-      throw new RpcAdapterError("configuration");
-    }
-    return saveEvmChainConfig(database, edited);
-  });
+  return mutateAndNotify(
+    database,
+    nativeAuthority,
+    async () => {
+      const current = (await readEvmChainRegistry(database)).chains.find(
+        ({ id }) => id === expected.id,
+      );
+      if (!current || !sameChainConfig(current, expected)) {
+        throw new RpcAdapterError("configuration");
+      }
+      return saveEvmChainConfig(database, edited);
+    },
+    undefined,
+    notifyCommitted,
+  );
 }
 
 async function verifyReachableChainConfig(
@@ -193,6 +225,7 @@ async function mutateAndNotify<Result>(
   nativeAuthority: NativeAuthorityCoordinator,
   mutation: () => Promise<Result>,
   notificationOrigin?: unknown,
+  notifyCommitted: ChainRegistryCommitNotification = notifyChainRegistryChanged,
 ): Promise<Result> {
   const transition = await nativeAuthority.beginLockedTransition();
   let committed = false;
@@ -215,7 +248,7 @@ async function mutateAndNotify<Result>(
     }
     throw error;
   } finally {
-    if (committed) notifyChainRegistryChanged(notificationOrigin);
+    if (committed) notifyCommitted(notificationOrigin);
   }
 }
 

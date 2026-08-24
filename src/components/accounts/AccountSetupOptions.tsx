@@ -25,7 +25,7 @@ export function AccountSetupGroup({
           {Children.toArray(children).map((child, index) => (
             <View
               key={index}
-              style={index > 0 ? styles.optionSeparated : undefined}
+              style={index > 0 ? styles.optionSpaced : undefined}
             >
               {child}
             </View>
@@ -82,10 +82,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
     textTransform: "uppercase",
   },
-  optionSeparated: {
-    borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-  },
+  optionSpaced: { marginTop: wrenSpace[1] },
   icon: {
     alignItems: "center",
     justifyContent: "center",

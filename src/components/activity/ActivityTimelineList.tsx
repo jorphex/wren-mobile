@@ -123,6 +123,12 @@ function valueLabel(
     return "Token sent · raw amount in details";
   }
   if (entry.kind === "eip7702-revocation") return "Zero-value self-call";
+  if (
+    (entry.kind === "contract-call" || entry.kind === "earn-workflow-step") &&
+    entry.valueBaseUnits === 0n
+  ) {
+    return "";
+  }
   const symbol = activityNativeSymbol(entry.chainId);
   const exact = formatBaseUnits(entry.valueBaseUnits, 18);
   return `${exact} ${symbol}`;
@@ -194,29 +200,23 @@ function timeLabel(milliseconds: number): string {
 }
 
 export function ActivityTimelineRow({
-  archived = false,
   entry,
-  onArchive,
   onOpen,
   onCheckStatus,
   onRetryIdenticalBytes,
-  onRestore,
   onSubmitSigned,
   checkedAfterReconciliation = false,
   recoveryAction,
   recoveryDisabled = false,
   valuesHidden = true,
 }: {
-  readonly archived?: boolean;
   readonly entry: ActivityTimelineEntry;
-  readonly onArchive?: (entry: ActivityTimelineEntry) => void;
   readonly onOpen: (operationId: string) => void;
   readonly onCheckStatus?: (operationId: string) => void;
   readonly onRetryIdenticalBytes?: (
     operationId: string,
     launcher: unknown,
   ) => void;
-  readonly onRestore?: (operationId: string) => void;
   readonly onSubmitSigned?: (operationId: string) => void;
   readonly checkedAfterReconciliation?: boolean;
   readonly recoveryAction?: "check" | "retry" | "submit";
@@ -228,6 +228,7 @@ export function ActivityTimelineRow({
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const copy = STATUS_COPY[entry.status];
   const identity = identityLabel(entry);
+  const value = valueLabel(entry, valuesHidden);
   const transactionEntry =
     entry.kind !== "walletconnect-request" && entry.kind !== "incoming-erc20";
   const stale = entry.freshness === "stale";
@@ -271,15 +272,7 @@ export function ActivityTimelineRow({
     onCheckStatus !== undefined &&
     onRetryIdenticalBytes !== undefined;
   const showRecovery = showSignedAction || showUncertainActions;
-  const canArchive =
-    transactionEntry &&
-    entry.kind !== "earn-workflow-step" &&
-    (entry.status === "interrupted" ||
-      entry.status === "confirmed" ||
-      entry.status === "failed" ||
-      (entry.status === "monitoring-stopped" &&
-        entry.networkSubmission === "recorded"));
-  const accessibilityLabel = `${identity}. ${copy.label}. ${valueLabel(entry, valuesHidden)}. ${accessibilityContextLabel(entry)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`;
+  const accessibilityLabel = `${identity}. ${copy.label}.${value ? ` ${value}.` : ""} ${accessibilityContextLabel(entry)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`;
   const summary = (
     <>
       <View style={[styles.summary, largeText && styles.summaryLarge]}>
@@ -292,9 +285,7 @@ export function ActivityTimelineRow({
               style={[styles.primaryLine, largeText && styles.primaryLineLarge]}
             >
               <Text style={styles.title}>{identity}</Text>
-              <Text style={styles.amount}>
-                {valueLabel(entry, valuesHidden)}
-              </Text>
+              {value ? <Text style={styles.amount}>{value}</Text> : null}
             </View>
             <Text style={styles.context}>{contextLabel(entry)}</Text>
           </View>
@@ -408,23 +399,6 @@ export function ActivityTimelineRow({
           ) : null}
         </View>
       ) : null}
-      {archived && onRestore ? (
-        <View style={styles.archiveAction}>
-          <WrenButton
-            label="Restore to Activity"
-            onPress={() => onRestore(entry.operationId)}
-            variant="secondary"
-          />
-        </View>
-      ) : canArchive && onArchive ? (
-        <View style={styles.archiveAction}>
-          <WrenButton
-            label="Archive"
-            onPress={() => onArchive(entry)}
-            variant="secondary"
-          />
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -472,7 +446,6 @@ const styles = StyleSheet.create({
     padding: wrenSpace[3],
   },
   recoveryLarge: { marginLeft: 0 },
-  archiveAction: { paddingTop: wrenSpace[2] },
   recoveryTitle: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,

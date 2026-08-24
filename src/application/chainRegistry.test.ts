@@ -7,6 +7,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { createEvmChain } from "../domain/chain";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import {
+  createDeferredChainRegistryNotification,
   deleteCustomChain,
   notifyChainRegistryChanged,
   readChainRegistry,
@@ -110,6 +111,26 @@ function customChain() {
 }
 
 describe("application chain registry", () => {
+  test("can hold a committed refresh until route settlement", () => {
+    const notification = createDeferredChainRegistryNotification();
+    const origin = Object.freeze({ route: "network-editor" });
+    const notifications: unknown[] = [];
+    const unsubscribe = subscribeToChainRegistry((value) => {
+      notifications.push(value);
+    });
+    try {
+      notification.flush();
+      notification.defer(origin);
+      notification.defer(origin);
+      assert.deepEqual(notifications, []);
+      notification.flush();
+      notification.flush();
+      assert.deepEqual(notifications, [origin]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   test("exposes a post-commit-only refresh hook without leaking persistence into listeners", () => {
     let notifications = 0;
     const unsubscribe = subscribeToChainRegistry(() => {

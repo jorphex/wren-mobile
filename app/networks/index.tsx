@@ -379,7 +379,7 @@ export default function NetworksScreen() {
                 {mainnets.map((chain, index) => (
                   <View
                     key={chain.id}
-                    style={index > 0 ? styles.chainSeparated : undefined}
+                    style={index > 0 ? styles.chainSpaced : undefined}
                   >
                     {renderChain(chain)}
                   </View>
@@ -394,7 +394,7 @@ export default function NetworksScreen() {
                     {testnets.map((chain, index) => (
                       <View
                         key={chain.id}
-                        style={index > 0 ? styles.chainSeparated : undefined}
+                        style={index > 0 ? styles.chainSpaced : undefined}
                       >
                         {renderChain(chain)}
                       </View>
@@ -504,10 +504,7 @@ function NetworkIdentityButton({
 
 const styles = StyleSheet.create({
   registry: { gap: wrenSpace[5] },
-  chainSeparated: {
-    borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-  },
+  chainSpaced: { marginTop: wrenSpace[1] },
   testnetSection: { gap: wrenSpace[2] },
   sectionLabel: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
   chain: {

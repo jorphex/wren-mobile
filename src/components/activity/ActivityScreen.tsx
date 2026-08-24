@@ -39,18 +39,17 @@ import { WrenStateView } from "../WrenStateView";
 import { ActivityTimelineRow } from "./ActivityTimelineList";
 import { activityNetworkLabel } from "./activityNetworkPresentation";
 
+const NO_ARCHIVED_ACTIVITY: ReadonlySet<string> = new Set();
+
 export function ActivityScreen({
   snapshot,
   onBack,
-  onArchive,
   onClear,
   onOpen,
   onRefresh,
   onCheckStatus,
   onRetryIdenticalBytes,
   onSubmitSigned,
-  onRestore,
-  archivedOperationIds = new Set(),
   checkedUncertain = new Set(),
   recovery,
   notice,
@@ -59,9 +58,6 @@ export function ActivityScreen({
 }: {
   readonly snapshot: ActivityTimelineSnapshot;
   readonly onBack?: () => void;
-  readonly onArchive?: (
-    entry: ActivityTimelineSnapshot["entries"][number],
-  ) => void;
   readonly onClear?: (
     entries: readonly ActivityTimelineSnapshot["entries"][number][],
     launcher: unknown,
@@ -74,8 +70,6 @@ export function ActivityScreen({
     launcher: unknown,
   ) => void;
   readonly onSubmitSigned?: (operationId: string) => void;
-  readonly onRestore?: (operationId: string) => void;
-  readonly archivedOperationIds?: ReadonlySet<string>;
   readonly checkedUncertain?: ReadonlySet<string>;
   readonly recovery?: Readonly<{
     action: "check" | "retry" | "submit";
@@ -94,14 +88,11 @@ export function ActivityScreen({
   );
   const entries = useMemo(
     () =>
-      filterActivityEntries(snapshot.entries, archivedOperationIds, filters),
-    [archivedOperationIds, filters, snapshot.entries],
+      filterActivityEntries(snapshot.entries, NO_ARCHIVED_ACTIVITY, filters),
+    [filters, snapshot.entries],
   );
   const loading =
     snapshot.phase === "loading" || refreshing || recovery !== undefined;
-  const hasNetworkEvidence = snapshot.entries.some(
-    (entry) => entry.freshness === "fresh" || entry.freshness === "stale",
-  );
   const hasNotice = snapshot.phase === "stale" || snapshot.truncated;
   const canControl = snapshot.phase === "ready" || snapshot.phase === "stale";
 
@@ -141,10 +132,9 @@ export function ActivityScreen({
               {activityEntries.map((entry, index) => (
                 <View
                   key={entry.operationId}
-                  style={index > 0 ? styles.timelineRowSeparated : undefined}
+                  style={index > 0 ? styles.timelineRowSpacing : undefined}
                 >
                   <ActivityTimelineRow
-                    archived={archivedOperationIds.has(entry.operationId)}
                     checkedAfterReconciliation={checkedUncertain.has(
                       entry.operationId,
                     )}
@@ -152,12 +142,10 @@ export function ActivityScreen({
                     valuesHidden={valuesHidden}
                     onOpen={onOpen}
                     recoveryDisabled={recovery !== undefined}
-                    {...(onArchive ? { onArchive } : {})}
                     {...(onCheckStatus ? { onCheckStatus } : {})}
                     {...(onRetryIdenticalBytes
                       ? { onRetryIdenticalBytes }
                       : {})}
-                    {...(onRestore ? { onRestore } : {})}
                     {...(onSubmitSigned ? { onSubmitSigned } : {})}
                     {...(recovery?.operationId === entry.operationId
                       ? { recoveryAction: recovery.action }
@@ -178,7 +166,6 @@ export function ActivityScreen({
             </Text>
             {canControl ? (
               <ActivityControls
-                archivedOperationIds={archivedOperationIds}
                 entries={snapshot.entries}
                 filters={filters}
                 onChange={setFilters}
@@ -198,11 +185,9 @@ export function ActivityScreen({
                   />
                 ) : null}
                 {snapshot.phase === "stale" ? (
-                  <WrenNotice
-                    message="Showing the last configured-network result. Local records remain available."
-                    title="Network status is stale"
-                    tone="warning"
-                  />
+                  <Text accessibilityRole="alert" style={styles.staleStatus}>
+                    Network data may be stale
+                  </Text>
                 ) : null}
                 {snapshot.truncated ? (
                   <WrenNotice
@@ -218,10 +203,7 @@ export function ActivityScreen({
           snapshot.entries.length > 0 ? (
             <>
               <Text style={styles.evidenceNote}>
-                Shows local records and recent token transfers.
-                {hasNetworkEvidence
-                  ? " Network data may be incomplete; this is not a full history."
-                  : " This is not a full history."}
+                Recent local activity only.
               </Text>
               {onClear && snapshot.entries.some(canClearActivityEntry) ? (
                 <WrenButton
@@ -317,25 +299,16 @@ function EmptyState({
 }
 
 function ActivityControls({
-  archivedOperationIds,
   entries,
   filters,
   onChange,
 }: Readonly<{
-  archivedOperationIds: ReadonlySet<string>;
   entries: ActivityTimelineSnapshot["entries"];
   filters: ActivityListFilters;
   onChange: (next: ActivityListFilters) => void;
 }>) {
-  const visibleEntries = useMemo(
-    () =>
-      entries.filter(
-        (entry) =>
-          archivedOperationIds.has(entry.operationId) ===
-          (filters.visibility === "archived"),
-      ),
-    [archivedOperationIds, entries, filters.visibility],
-  );
+  const [expanded, setExpanded] = useState(false);
+  const visibleEntries = entries;
   const chains = useMemo(
     () => [...new Set(visibleEntries.map((entry) => entry.chainId))].sort(),
     [visibleEntries],
@@ -348,102 +321,91 @@ function ActivityControls({
     () => availableActivityStatusChoices(visibleEntries),
     [visibleEntries],
   );
-  const archivedCount = useMemo(
-    () =>
-      entries.filter((entry) => archivedOperationIds.has(entry.operationId))
-        .length,
-    [archivedOperationIds, entries],
-  );
-
   useEffect(() => {
     const next = normalizeActivityListFilters(
       filters,
       entries,
-      archivedOperationIds,
+      NO_ARCHIVED_ACTIVITY,
     );
     if (next !== filters) onChange(next);
-  }, [archivedOperationIds, entries, filters, onChange]);
+  }, [entries, filters, onChange]);
 
   if (entries.length === 0) return null;
 
+  const filtersActive =
+    filters.query.length > 0 ||
+    filters.status !== "all" ||
+    filters.kind !== "all" ||
+    filters.chainId !== "all";
+
   return (
     <View style={styles.controls}>
-      {visibleEntries.length > 1 ? (
-        <WrenInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          label="Search activity"
-          maxLength={160}
-          onChangeText={(query) => onChange({ ...filters, query })}
-          placeholder="Address or transaction ID (hash)"
-          returnKeyType="search"
-          valueRole="technical"
-          value={filters.query}
-        />
-      ) : null}
-      {archivedCount > 0 ? (
-        <Pressable
-          accessibilityHint={
-            filters.visibility === "archived"
-              ? "Shows current Activity records."
-              : "Shows locally archived Activity records."
-          }
-          accessibilityRole="button"
-          onPress={() =>
-            onChange({
-              ...filters,
-              visibility:
-                filters.visibility === "archived" ? "current" : "archived",
-            })
-          }
-          style={({ pressed }) => [
-            styles.archiveControl,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={styles.archiveControlText}>
-            {filters.visibility === "archived"
-              ? "Show current"
-              : `Show archived (${archivedCount})`}
-          </Text>
-        </Pressable>
-      ) : null}
-      {statusChoices.length > 1 ? (
-        <FilterRow
-          label="Status"
-          onSelect={(status) => onChange({ ...filters, status })}
-          options={[
-            ["all", "All"],
-            ...statusChoices.map(
-              (status) => [status, statusLabel(status)] as const,
-            ),
-          ]}
-          selected={filters.status}
-        />
-      ) : null}
-      {kinds.length > 1 ? (
-        <FilterRow
-          label="Type"
-          onSelect={(kind) => onChange({ ...filters, kind })}
-          options={[
-            ["all", "All"],
-            ...kinds.map((kind) => [kind, kindLabel(kind)] as const),
-          ]}
-          selected={filters.kind}
-        />
-      ) : null}
-      {chains.length > 1 ? (
-        <FilterRow
-          label="Network"
-          onSelect={(chainId) => onChange({ ...filters, chainId })}
-          options={[
-            ["all", "All"],
-            ...chains.map(
-              (chainId) => [chainId, activityNetworkLabel(chainId)] as const,
-            ),
-          ]}
-          selected={filters.chainId}
-        />
+      <WrenButton
+        label={
+          expanded
+            ? "Hide filters"
+            : filtersActive
+              ? "Filters active"
+              : "Filter activity"
+        }
+        onPress={() => setExpanded((current) => !current)}
+        style={styles.filterToggle}
+        variant="secondary"
+      />
+      {expanded ? (
+        <View style={styles.filterPanel}>
+          {visibleEntries.length > 1 ? (
+            <WrenInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              label="Search"
+              maxLength={160}
+              onChangeText={(query) => onChange({ ...filters, query })}
+              placeholder="Address or transaction hash"
+              returnKeyType="search"
+              valueRole="technical"
+              value={filters.query}
+            />
+          ) : null}
+          {statusChoices.length > 1 ? (
+            <FilterRow
+              label="Status"
+              onSelect={(status) => onChange({ ...filters, status })}
+              options={[
+                ["all", "All"],
+                ...statusChoices.map(
+                  (status) => [status, statusLabel(status)] as const,
+                ),
+              ]}
+              selected={filters.status}
+            />
+          ) : null}
+          {kinds.length > 1 ? (
+            <FilterRow
+              label="Type"
+              onSelect={(kind) => onChange({ ...filters, kind })}
+              options={[
+                ["all", "All"],
+                ...kinds.map((kind) => [kind, kindLabel(kind)] as const),
+              ]}
+              selected={filters.kind}
+            />
+          ) : null}
+          {chains.length > 1 ? (
+            <FilterRow
+              label="Network"
+              onSelect={(chainId) => onChange({ ...filters, chainId })}
+              options={[
+                ["all", "All"],
+                ...chains.map(
+                  (chainId) =>
+                    [chainId, activityNetworkLabel(chainId)] as const,
+                ),
+              ]}
+              selected={filters.chainId}
+            />
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
@@ -521,21 +483,13 @@ const styles = StyleSheet.create({
     paddingTop: wrenSpace[4],
   },
   noticeBlock: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
-  timelineRowSeparated: {
-    borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-  },
+  timelineRowSpacing: { marginTop: wrenSpace[1] },
   controls: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
-  archiveControl: {
-    alignItems: "center",
-    alignSelf: "flex-start",
-    justifyContent: "center",
-    minHeight: wrenTargets.action,
-  },
-  archiveControlText: {
+  filterToggle: { alignSelf: "flex-start", minWidth: 148 },
+  filterPanel: { gap: wrenSpace[3] },
+  staleStatus: {
     ...wrenTextStyles.small,
-    color: wrenColors.gold,
-    textDecorationLine: "underline",
+    color: wrenColors.warning,
   },
   filterLine: {
     alignItems: "stretch",

@@ -7,17 +7,20 @@ const source = readFileSync(
   "utf8",
 );
 
-test("Activity visibility stays secondary while 360 dp filters remain two-up", () => {
+test("Activity filters use compact progressive disclosure without archive clutter", () => {
   const controls = source.slice(
     source.indexOf("function ActivityControls"),
     source.indexOf("function FilterRow"),
   );
 
-  assert.match(controls, /<Pressable/u);
-  assert.match(controls, /Show current/u);
-  assert.match(controls, /Show archived/u);
-  assert.doesNotMatch(controls, /<WrenButton/u);
+  assert.match(controls, /<WrenButton/u);
+  assert.match(controls, /Filter activity/u);
+  assert.match(controls, /expanded/u);
   assert.doesNotMatch(controls, /WrenSelectionGroup/u);
+  assert.doesNotMatch(controls, /Show current|Show archived|archivedCount/u);
+  assert.doesNotMatch(source, /label="Archive"|Restore to Activity/u);
+  assert.match(source, /timelineRowSpacing/u);
+  assert.doesNotMatch(source, /timelineRowSeparated|borderTopWidth/u);
   assert.match(source, /useWindowDimensions/u);
   assert.match(source, /const stacked = largeText \|\| width < 360/u);
   assert.match(source, /filterStacked: \{ flexBasis: "100%", minWidth: 0 \}/u);
