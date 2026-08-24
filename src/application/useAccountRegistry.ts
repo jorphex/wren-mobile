@@ -71,11 +71,12 @@ export function useAccountRegistry(database: SQLiteDatabase, active = true) {
 
   useEffect(() => {
     const accountUnsubscribe = subscribeToAccountRegistry(() => {
-      cancel(true);
-      void load();
+      const visible = focused.current && AppState.currentState === "active";
+      cancel(visible);
+      if (visible) void load();
     });
     const appState = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active") void load();
+      if (nextState === "active" && focused.current) void load();
       else cancel(false);
     });
     return () => {

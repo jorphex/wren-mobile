@@ -83,6 +83,7 @@ function persistentDependencies(
 ): AccountRemovalDependencies {
   return {
     persistence: createAccountRemovalPersistence(database),
+    notifyCommitted() {},
     authority: {
       async readSelectedAccountId() {
         return null;
@@ -265,6 +266,9 @@ function fixture(
   };
   const dependencies: AccountRemovalDependencies = {
     persistence,
+    notifyCommitted() {
+      calls.push("notify");
+    },
     authority: {
       async readSelectedAccountId() {
         calls.push("read-selected");
@@ -391,13 +395,14 @@ describe("account removal orchestration", () => {
     });
     assert.equal(state.reconcileCount, 2);
     await assert.rejects(() => removeSeedChild(state.dependencies, second));
-    assert.deepEqual(state.calls.slice(0, 11), [
+    assert.deepEqual(state.calls.slice(0, 12), [
       "lock",
       "read-selected",
       "withdraw-account",
       "remove",
       "snapshot",
       "reconcile",
+      "notify",
       "lock",
       "read-selected",
       "remove",
@@ -418,6 +423,7 @@ describe("account removal orchestration", () => {
     assert.equal(state.pending, false);
     assert.equal(state.calls.includes("intent"), false);
     assert.equal(state.calls.includes("delete"), false);
+    assert.equal(state.calls.includes("notify"), false);
     assert.deepEqual(
       state.calls.filter((call) => call.startsWith("restore:")),
       [`restore:${first.id}`],
@@ -453,6 +459,7 @@ describe("account removal orchestration", () => {
     assert.equal(state.calls.includes("delete"), false);
     assert.equal(state.calls.includes("finalize"), false);
     assert.equal(state.calls.includes("abort"), true);
+    assert.ok(state.calls.indexOf("notify") > state.calls.indexOf("abort"));
   });
 
   test("keeps intent pending across every post-intent failure and retries finalization", async () => {
@@ -467,6 +474,7 @@ describe("account removal orchestration", () => {
       );
       assert.equal(failed.pending, true, options.fail);
       assert.equal(failed.exists, true, options.fail);
+      assert.equal(failed.calls.includes("notify"), true, options.fail);
       assert.equal(
         failed.calls.some((call) => call.startsWith("restore:")),
         false,
@@ -483,6 +491,7 @@ describe("account removal orchestration", () => {
       outcome: "deleted",
       finalized: "deleted",
     });
+    assert.equal(retry.calls.includes("notify"), true);
   });
 
   test("stops before intent when authority, lock, reconciliation, or authorization fails", async () => {

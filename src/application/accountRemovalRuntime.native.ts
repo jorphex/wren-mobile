@@ -14,6 +14,7 @@ import {
 } from "./accountRemoval";
 import { createAccountRemovalAuthority } from "./accountRemovalAuthority";
 import { createProductionAccountRemovalNativeBoundary } from "./accountRemovalNativeBoundary.native";
+import { notifyAccountRegistryChanged } from "./accountRegistryEvents";
 
 const PROJECT_ID = /^[0-9a-f]{32}$/i;
 
@@ -52,5 +53,6 @@ export function createProductionAccountRemovalDependencies(
     persistence: createAccountRemovalPersistence(database),
     authority: createProductionAccountRemovalAuthority(database),
     native: createProductionAccountRemovalNativeBoundary(),
+    notifyCommitted: notifyAccountRegistryChanged,
   });
 }

@@ -18,7 +18,6 @@ import {
   type SecretAccount,
 } from "../domain/account";
 import type { VaultReconciliationSnapshot } from "../ports/vault";
-import { notifyAccountRegistryChanged } from "./accountRegistryEvents";
 
 export interface AccountRemovalPersistence {
   readManagedVault(
@@ -90,6 +89,8 @@ export interface AccountRemovalDependencies {
   readonly persistence: AccountRemovalPersistence;
   readonly authority: AccountRemovalAuthority;
   readonly native: AccountRemovalNativeBoundary;
+  /** Publishes a committed public-registry change at the presentation boundary. */
+  notifyCommitted(): void;
 }
 
 export type RemoveSeedChildResult =
@@ -172,7 +173,7 @@ export async function removeSeedChild(
     }
     return abortPreservingOriginal(transition, error);
   } finally {
-    if (registryChanged) notifyAccountRegistryChanged();
+    if (registryChanged) dependencies.notifyCommitted();
   }
 }
 
@@ -207,6 +208,7 @@ export async function deleteManagedVault(
   const wasPending = vault.deletionRequestedAt !== null;
 
   const transition = await dependencies.native.beginTransition();
+  let registryChanged = false;
   let deletionIntentMayBeCommitted = wasPending;
   let withdrawnSelectedAccount: SecretAccount | undefined;
   let restoreHandled = false;
@@ -249,20 +251,18 @@ export async function deleteManagedVault(
       });
     }
 
-    const deletionRequest = assertVaultDeletionRequest(
+    assertVaultDeletionRequest(
       await transition.mutate(async () => {
         const result = await dependencies.persistence.requestVaultDeletion(
           vault.vaultId,
         );
         // `mutate` can still reject after this committed operation returns.
         deletionIntentMayBeCommitted = true;
+        registryChanged = result.outcome === "requested";
         return result;
       }),
       vault,
     );
-    if (deletionRequest.outcome === "requested") {
-      notifyAccountRegistryChanged();
-    }
     await reconcileTransition(transition, dependencies.persistence);
     assertVaultDeletionCompletion(
       await dependencies.native.deleteAuthorizedVault(vault.vaultId),
@@ -272,6 +272,7 @@ export async function deleteManagedVault(
         dependencies.persistence.finalizeVaultDeletion(vault.vaultId),
       ),
     );
+    registryChanged ||= finalized === "deleted";
     await reconcileTransition(transition, dependencies.persistence);
     await transition.finish();
     return Object.freeze({ outcome: "deleted", finalized });
@@ -286,6 +287,8 @@ export async function deleteManagedVault(
       );
     }
     return abortPreservingOriginal(transition, error);
+  } finally {
+    if (registryChanged) dependencies.notifyCommitted();
   }
 }
 

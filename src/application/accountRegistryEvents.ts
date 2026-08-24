@@ -18,3 +18,21 @@ export function notifyAccountRegistryChanged(): void {
     }
   }
 }
+
+/** Holds one presentation refresh until a native action and route transition settle. */
+export function createDeferredAccountRegistryNotification(): Readonly<{
+  defer(): void;
+  flush(): void;
+}> {
+  let pending = false;
+  return Object.freeze({
+    defer() {
+      pending = true;
+    },
+    flush() {
+      if (!pending) return;
+      pending = false;
+      notifyAccountRegistryChanged();
+    },
+  });
+}

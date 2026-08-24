@@ -6,13 +6,14 @@ import {
 } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { InteractionManager, StyleSheet, Text, View } from "react-native";
 
 import {
   deleteManagedVault,
   type AccountRemovalDependencies,
 } from "../../src/application/accountRemoval";
 import { createProductionAccountRemovalDependencies } from "../../src/application/accountRemovalRuntime.native";
+import { createDeferredAccountRegistryNotification } from "../../src/application/accountRegistryEvents";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { canDeriveSeedAccounts } from "../../src/application/nativeSeedAccountDerivation";
 import {
@@ -35,7 +36,12 @@ import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import {
+  wrenColors,
+  wrenMotion,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 
 const VAULT_ID = /^[0-9a-f]{32}$/;
 
@@ -55,10 +61,17 @@ export default function VaultSettingsScreen() {
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const vaultLifecycle = useVaultLifecycle(database);
-  const dependencies = useMemo<AccountRemovalDependencies>(
-    () => createProductionAccountRemovalDependencies(database),
-    [database],
+  const registryNotification = useMemo(
+    () => createDeferredAccountRegistryNotification(),
+    [],
   );
+  const dependencies = useMemo<AccountRemovalDependencies>(() => {
+    const production = createProductionAccountRemovalDependencies(database);
+    return Object.freeze({
+      ...production,
+      notifyCommitted: registryNotification.defer,
+    });
+  }, [database, registryNotification]);
   const [snapshot, setSnapshot] = useState<ManagedVaultAccountSnapshot>();
   const [resolved, setResolved] = useState(false);
   const [message, setMessage] = useState<string>();
@@ -67,6 +80,15 @@ export default function VaultSettingsScreen() {
   const loadedVaultId = useRef<string | undefined>(undefined);
   const allowNavigation = useRef(false);
   const protectedAction = useRef<"reveal" | "deletion" | undefined>(undefined);
+
+  const publishRegistryAfterInteractions = useCallback(() => {
+    InteractionManager.runAfterInteractions(registryNotification.flush);
+  }, [registryNotification]);
+  const publishRegistryAfterNavigation = useCallback(() => {
+    setTimeout(() => {
+      InteractionManager.runAfterInteractions(registryNotification.flush);
+    }, wrenMotion.page);
+  }, [registryNotification]);
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
@@ -129,10 +151,14 @@ export default function VaultSettingsScreen() {
     protectedAction.current = "deletion";
     try {
       const result = await deleteManagedVault(dependencies, vaultId);
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        publishRegistryAfterInteractions();
+        return;
+      }
       if (result.outcome === "deleted") {
         allowNavigation.current = true;
-        router.replace({
+        publishRegistryAfterNavigation();
+        router.dismissTo({
           pathname: "/accounts",
           params: { notice: "vault-deleted" },
         });
@@ -143,9 +169,16 @@ export default function VaultSettingsScreen() {
       }
       await load();
     } catch {
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        publishRegistryAfterInteractions();
+        return;
+      }
       await load();
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        publishRegistryAfterInteractions();
+        return;
+      }
+      publishRegistryAfterInteractions();
       setMessage("Could not finish vault deletion. Retry to continue.");
     } finally {
       protectedAction.current = undefined;

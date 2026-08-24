@@ -18,6 +18,7 @@ import {
 import {
   AccessibilityInfo,
   AppState,
+  InteractionManager,
   StyleSheet,
   Text,
   View,
@@ -29,6 +30,7 @@ import {
   selectCurrentAccount,
 } from "../../src/application/accountRegistry";
 import { notifyAccountProfilesChanged } from "../../src/application/accountProfileEvents";
+import { createDeferredAccountRegistryNotification } from "../../src/application/accountRegistryEvents";
 import { canDeriveSeedAccounts } from "../../src/application/nativeSeedAccountDerivation";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { PendingAccountActivationRequiredError } from "../../src/application/pendingAccountActivation";
@@ -74,7 +76,12 @@ import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import type { Account } from "../../src/domain/account";
 import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import {
+  wrenColors,
+  wrenMotion,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../src/design/wren";
 
 interface DetailState {
   readonly account: Account;
@@ -99,14 +106,24 @@ export default function AccountDetailScreen() {
   const { controller: walletConnect } = useWalletConnectContext();
   const delegationCopyAction = useSingleAction();
   const navigateOnce = useSingleNavigation();
-  const dependencies = useMemo<AccountRemovalDependencies>(
-    () => createProductionAccountRemovalDependencies(database),
-    [database],
+  const registryNotification = useMemo(
+    () => createDeferredAccountRegistryNotification(),
+    [],
   );
-  const watchDependencies = useMemo(
-    () => createWatchAccountRemovalDependencies(database),
-    [database],
-  );
+  const dependencies = useMemo<AccountRemovalDependencies>(() => {
+    const production = createProductionAccountRemovalDependencies(database);
+    return Object.freeze({
+      ...production,
+      notifyCommitted: registryNotification.defer,
+    });
+  }, [database, registryNotification]);
+  const watchDependencies = useMemo(() => {
+    const production = createWatchAccountRemovalDependencies(database);
+    return Object.freeze({
+      ...production,
+      notifyCommitted: registryNotification.defer,
+    });
+  }, [database, registryNotification]);
   const [detail, setDetail] = useState<DetailState>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -129,6 +146,14 @@ export default function AccountDetailScreen() {
     undefined,
   );
   const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
+  const publishRegistryAfterInteractions = useCallback(() => {
+    InteractionManager.runAfterInteractions(registryNotification.flush);
+  }, [registryNotification]);
+  const publishRegistryAfterNavigation = useCallback(() => {
+    setTimeout(() => {
+      InteractionManager.runAfterInteractions(registryNotification.flush);
+    }, wrenMotion.page);
+  }, [registryNotification]);
   const awareness = useEip7702Awareness(database, detail?.account.id);
   const seedVaultId =
     detail?.account.type === "seed" ? detail.account.vaultId : undefined;
@@ -242,6 +267,7 @@ export default function AccountDetailScreen() {
 
   const remove = async () => {
     if (!detail || busy) return;
+    let navigatingAway = false;
     setBusy(true);
     setError(undefined);
     try {
@@ -250,17 +276,23 @@ export default function AccountDetailScreen() {
       } else {
         await removeSeedChild(dependencies, detail.account);
       }
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        publishRegistryAfterInteractions();
+        return;
+      }
       allowNavigation.current = true;
-      router.replace("/accounts");
+      publishRegistryAfterNavigation();
+      router.dismissTo("/accounts");
+      navigatingAway = true;
     } catch {
+      publishRegistryAfterInteractions();
       if (mounted.current) {
         setError(
           "Account removal did not finish. If the account is still listed, try again.",
         );
       }
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current && !navigatingAway) setBusy(false);
     }
   };
 

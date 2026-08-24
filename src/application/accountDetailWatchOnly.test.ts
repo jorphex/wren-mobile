@@ -37,6 +37,14 @@ test("account removal keeps its generic domain module distinct from the native b
     /nextState !== "active"\) setRemovalReviewVisible\(false\)/u,
   );
   assert.match(detail, /It does not delete the vault or blockchain funds/u);
+  assert.match(detail, /createDeferredAccountRegistryNotification/u);
+  assert.match(
+    detail,
+    /InteractionManager\.runAfterInteractions\(registryNotification\.flush\)/u,
+  );
+  assert.match(detail, /router\.dismissTo\("\/accounts"\)/u);
+  assert.match(detail, /\}, wrenMotion\.page\)/u);
+  assert.match(detail, /mounted\.current && !navigatingAway/u);
   assert.doesNotMatch(
     detail,
     /import \{[^}]*Alert[^}]*\} from "react-native"/u,

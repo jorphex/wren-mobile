@@ -128,4 +128,11 @@ test("vault settings keep the React tree stable while native protected presenter
   assert.match(vaultDetail, /protectedAction\.current = "reveal"/u);
   assert.doesNotMatch(vaultDetail, /setRevealBusy|setDeletionBusy/u);
   assert.doesNotMatch(vaultDetail, /busy=\{deletionBusy\}/u);
+  assert.match(vaultDetail, /createDeferredAccountRegistryNotification/u);
+  assert.match(
+    vaultDetail,
+    /InteractionManager\.runAfterInteractions\(registryNotification\.flush\)/u,
+  );
+  assert.match(vaultDetail, /router\.dismissTo\(\{/u);
+  assert.match(vaultDetail, /\}, wrenMotion\.page\)/u);
 });
