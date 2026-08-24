@@ -47,7 +47,7 @@ internal class AndroidEip7702RevocationSigningFlowFragment : DialogFragment() {
   }
   companion object {
     private const val ARG = "wren.eip7702-revocation.session-id"
-    fun show(activity: FragmentActivity, id: String): AndroidEip7702RevocationSigningFlowFragment = AndroidEip7702RevocationSigningFlowFragment().apply { arguments = Bundle().apply { putString(ARG, id) }; isCancelable = true }.also { it.show(activity.supportFragmentManager, "wren.eip7702-revocation.$id") }
+    fun show(activity: FragmentActivity, id: String): AndroidEip7702RevocationSigningFlowFragment = AndroidEip7702RevocationSigningFlowFragment().apply { arguments = Bundle().apply { putString(ARG, id) }; isCancelable = true }.also { check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }; it.showNow(activity.supportFragmentManager, "wren.eip7702-revocation.$id") }
   }
 }
 

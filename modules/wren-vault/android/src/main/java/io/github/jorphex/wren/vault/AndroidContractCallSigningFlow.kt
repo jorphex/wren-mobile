@@ -96,7 +96,7 @@ internal class AndroidContractCallSigningFlowFragment : DialogFragment() {
         isCancelable = true
       }
       check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }
-      fragment.show(activity.supportFragmentManager, "wren.contract-call.$sessionId")
+      fragment.showNow(activity.supportFragmentManager, "wren.contract-call.$sessionId")
       return fragment
     }
   }

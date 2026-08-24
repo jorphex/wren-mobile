@@ -699,7 +699,7 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
         isCancelable = true
       }
       check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }
-      fragment.show(activity.supportFragmentManager, "wren.secret-flow.$sessionId")
+      fragment.showNow(activity.supportFragmentManager, "wren.secret-flow.$sessionId")
       return fragment
     }
   }

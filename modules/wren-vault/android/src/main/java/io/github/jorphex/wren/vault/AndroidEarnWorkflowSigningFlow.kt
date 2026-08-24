@@ -50,7 +50,7 @@ internal class AndroidEarnWorkflowSigningFlowFragment : DialogFragment() {
     fun show(activity: FragmentActivity, id: String) = AndroidEarnWorkflowSigningFlowFragment().apply {
       arguments = Bundle().apply { putString(ARG, id) }; isCancelable = true
       check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }
-      show(activity.supportFragmentManager, "wren.earn-workflow.$id")
+      showNow(activity.supportFragmentManager, "wren.earn-workflow.$id")
     }
   }
 }

@@ -93,7 +93,7 @@ internal class AndroidErc20TransferSigningFlowFragment : DialogFragment() {
         isCancelable = true
       }
       check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }
-      fragment.show(activity.supportFragmentManager, "wren.erc20-transfer.$sessionId")
+      fragment.showNow(activity.supportFragmentManager, "wren.erc20-transfer.$sessionId")
       return fragment
     }
   }

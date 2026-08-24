@@ -32,9 +32,11 @@ class AndroidWrenSigningPresentationSourceTest {
   )
 
   @Test
-  fun `protected dialogs detach synchronously before React promise settlement`() {
+  fun `protected dialogs attach and detach synchronously across the React boundary`() {
     protectedDialogFlows.forEach { name ->
       val flow = source(name)
+      assertTrue(name, flow.contains("showNow(activity.supportFragmentManager"))
+      assertFalse(name, flow.contains(".show(activity.supportFragmentManager"))
       assertTrue(name, flow.contains("parentFragmentManager.isStateSaved"))
       assertTrue(name, flow.contains("else dismiss()"))
       assertTrue(name, flow.contains("parentFragmentManager.executePendingTransactions()"))

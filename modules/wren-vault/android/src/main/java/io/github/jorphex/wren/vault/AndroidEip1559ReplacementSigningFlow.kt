@@ -97,7 +97,7 @@ internal class AndroidEip1559ReplacementSigningFlowFragment : DialogFragment() {
         isCancelable = true
       }
       check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }
-      fragment.show(activity.supportFragmentManager, "wren.eip1559-replacement.$sessionId")
+      fragment.showNow(activity.supportFragmentManager, "wren.eip1559-replacement.$sessionId")
       return fragment
     }
   }

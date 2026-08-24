@@ -83,7 +83,7 @@ internal class AndroidEip712V3SigningFlowFragment : DialogFragment() {
     private const val ARG = "wren.eip712-v3.session-id"
     fun show(activity: FragmentActivity, id: String): AndroidEip712V3SigningFlowFragment = AndroidEip712V3SigningFlowFragment().apply {
       arguments = Bundle().apply { putString(ARG, id) }; isCancelable = true
-    }.also { check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }; it.show(activity.supportFragmentManager, "wren.eip712-v3.$id") }
+    }.also { check(!activity.supportFragmentManager.isStateSaved) { "activity state is already saved" }; it.showNow(activity.supportFragmentManager, "wren.eip712-v3.$id") }
   }
 }
 
