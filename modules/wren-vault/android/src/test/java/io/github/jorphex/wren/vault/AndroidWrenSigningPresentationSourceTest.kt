@@ -38,8 +38,8 @@ class AndroidWrenSigningPresentationSourceTest {
       assertTrue(name, flow.contains("showNow(activity.supportFragmentManager"))
       assertFalse(name, flow.contains(".show(activity.supportFragmentManager"))
       assertTrue(name, flow.contains("parentFragmentManager.isStateSaved"))
-      assertTrue(name, flow.contains("else dismiss()"))
-      assertTrue(name, flow.contains("parentFragmentManager.executePendingTransactions()"))
+      assertTrue(name, flow.contains("remove(this).commitNow()"))
+      assertFalse(name, flow.contains("parentFragmentManager.executePendingTransactions()"))
       assertFalse(name, flow.contains("fun closeFromController() = dismissAllowingStateLoss()"))
     }
   }

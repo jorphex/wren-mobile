@@ -44,6 +44,15 @@ import {
 } from "../../src/design/wren";
 
 const VAULT_ID = /^[0-9a-f]{32}$/;
+const PROTECTED_ACTION_SETTLEMENT_MILLIS = wrenMotion.page + wrenMotion.fast;
+
+async function settleProtectedPresenter(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(() => {
+      InteractionManager.runAfterInteractions(resolve);
+    }, PROTECTED_ACTION_SETTLEMENT_MILLIS);
+  });
+}
 
 export default function VaultSettingsScreen() {
   const params = useLocalSearchParams<{
@@ -151,6 +160,7 @@ export default function VaultSettingsScreen() {
     protectedAction.current = "deletion";
     try {
       const result = await deleteManagedVault(dependencies, vaultId);
+      await settleProtectedPresenter();
       if (!mounted.current) {
         publishRegistryAfterInteractions();
         return;
@@ -169,6 +179,7 @@ export default function VaultSettingsScreen() {
       }
       await load();
     } catch {
+      await settleProtectedPresenter();
       if (!mounted.current) {
         publishRegistryAfterInteractions();
         return;

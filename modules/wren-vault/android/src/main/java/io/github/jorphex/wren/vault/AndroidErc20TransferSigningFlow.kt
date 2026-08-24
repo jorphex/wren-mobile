@@ -80,8 +80,11 @@ internal class AndroidErc20TransferSigningFlowFragment : DialogFragment() {
   }
 
   fun closeFromController() {
-    if (parentFragmentManager.isStateSaved) dismissAllowingStateLoss() else dismiss()
-    parentFragmentManager.executePendingTransactions()
+    if (parentFragmentManager.isStateSaved) {
+      dismissAllowingStateLoss()
+    } else {
+      parentFragmentManager.beginTransaction().remove(this).commitNow()
+    }
   }
 
   companion object {

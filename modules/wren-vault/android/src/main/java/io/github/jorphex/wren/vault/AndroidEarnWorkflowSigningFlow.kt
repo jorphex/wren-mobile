@@ -42,8 +42,11 @@ internal class AndroidEarnWorkflowSigningFlowFragment : DialogFragment() {
   override fun onDismiss(dialog: android.content.DialogInterface) { controller?.dismissedUnexpectedly(); super.onDismiss(dialog) }
   override fun onDestroy() { controller?.interruptForLifecycle(); controller = null; super.onDestroy() }
   fun closeFromController() {
-    if (parentFragmentManager.isStateSaved) dismissAllowingStateLoss() else dismiss()
-    parentFragmentManager.executePendingTransactions()
+    if (parentFragmentManager.isStateSaved) {
+      dismissAllowingStateLoss()
+    } else {
+      parentFragmentManager.beginTransaction().remove(this).commitNow()
+    }
   }
   companion object {
     private const val ARG = "wren.earn-workflow.session-id"

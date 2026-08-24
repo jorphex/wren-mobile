@@ -650,8 +650,11 @@ internal class AndroidSecretFlowFragment : DialogFragment() {
     // Settle React only after this host tree has been synchronously detached.
     // An async Fragment transaction can otherwise race Fabric route changes
     // after protected actions and corrupt the React mounting hierarchy.
-    if (parentFragmentManager.isStateSaved) dismissAllowingStateLoss() else dismiss()
-    parentFragmentManager.executePendingTransactions()
+    if (parentFragmentManager.isStateSaved) {
+      dismissAllowingStateLoss()
+    } else {
+      parentFragmentManager.beginTransaction().remove(this).commitNow()
+    }
   }
 
   fun replaceContent(content: android.view.View) {

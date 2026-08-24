@@ -135,4 +135,9 @@ test("vault settings keep the React tree stable while native protected presenter
   );
   assert.match(vaultDetail, /router\.dismissTo\(\{/u);
   assert.match(vaultDetail, /\}, wrenMotion\.page\)/u);
+  assert.match(
+    vaultDetail,
+    /PROTECTED_ACTION_SETTLEMENT_MILLIS = wrenMotion\.page \+ wrenMotion\.fast/u,
+  );
+  assert.match(vaultDetail, /await settleProtectedPresenter\(\)/u);
 });
