@@ -101,23 +101,24 @@ test("Kong metadata remains account-free and optional", () => {
   assert.doesNotMatch(detail, /Yearn Kong|formatObservationTime/u);
 });
 
-test("Earn detail distinguishes catalog authority from an empty account book", () => {
-  assert.match(detail, /catalog\.phase === "loading"/u);
-  assert.match(detail, /Loading accounts and networks/u);
-  assert.match(detail, /catalog\.phase === "error"/u);
-  assert.match(detail, /Accounts and networks are unavailable/u);
+test("Earn detail keeps unavailable remote evidence quiet and real positions conditional", () => {
+  assert.match(detail, /catalog\.phase === "ready"/u);
+  assert.match(detail, /<EarnSection label="Account" list>/u);
+  assert.match(detail, /const hasVisiblePosition = positionSnapshot/u);
   assert.match(detail, /visibleEarnPositionVariants\(snapshot\)/u);
-  assert.match(detail, /Manage networks/u);
   assert.match(detail, /View on Yearn \(external\)/u);
   assert.doesNotMatch(detail, /smart-contract and strategy risk/u);
   assert.match(detail, /useSingleNavigation/u);
-  assert.match(detail, /Choose how to earn/u);
+  assert.doesNotMatch(detail, /Choose how to earn/u);
+  assert.doesNotMatch(detail, /Fetching Yearn data/u);
+  assert.doesNotMatch(detail, /Position data is unavailable/u);
   assert.match(detail, /const description = earnVariantDescription\(/u);
   assert.match(
     detail,
     /accessibilityLabel=\{`\$\{earnVariantTitle[\s\S]*\$\{description\}`\}/u,
   );
   assert.match(detail, /Deposit BOLD through the fixed zap/u);
+  assert.match(detail, /hasVisiblePosition && positionSnapshot/u);
   assert.match(detail, /<EarnSection label="Position">/u);
   assert.doesNotMatch(detail, /<EarnSection flow label="Position">/u);
 });
@@ -149,7 +150,10 @@ test("position reads are one-vault, focus-scoped, and cancelled on blur or backg
   assert.match(positionHook, /useLayoutEffect/u);
   assert.match(catalogHook, /readEarnReadAuthoritySnapshot/u);
   assert.match(catalogHook, /startEarnReadLifecycle/u);
-  assert.match(detail, /Reading this position from your configured RPC/u);
+  assert.doesNotMatch(
+    detail,
+    /Reading this position from your configured RPC/u,
+  );
   assert.doesNotMatch(
     detail,
     /Balance, position, and cooldown|No vault shares were found/u,

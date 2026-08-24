@@ -156,10 +156,14 @@ export const Erc20TransferComposer = forwardRef<
   ) : null;
   return (
     <>
-      <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
+      <Text
+        ref={headingRef}
+        accessibilityRole="header"
+        style={styles.visuallyHidden}
+      >
         Send token
       </Text>
-      <WrenLedgerSection title="Recipient">
+      <ComposerSection title="Recipient">
         <View style={styles.formSection}>
           {props.selectedContact ? (
             <>
@@ -217,8 +221,8 @@ export const Erc20TransferComposer = forwardRef<
             </>
           )}
         </View>
-      </WrenLedgerSection>
-      <WrenLedgerSection title="Amount">
+      </ComposerSection>
+      <ComposerSection title="Amount">
         <View style={styles.formSection}>
           <WrenInput
             autoCorrect={false}
@@ -242,25 +246,52 @@ export const Erc20TransferComposer = forwardRef<
             />
           ) : null}
         </View>
-      </WrenLedgerSection>
-      <WrenLedgerSection title="Sending with">
+      </ComposerSection>
+      <ComposerSection title="Sending with">
         <View style={styles.authoritySummary}>
           <Text style={styles.authorityPrimary}>
             {props.definition.symbol} · {props.chain.name}
           </Text>
           <Text style={styles.authorityLabel}>From</Text>
-          <Text selectable style={styles.authorityAddress}>
+          <Text
+            ellipsizeMode="middle"
+            numberOfLines={1}
+            selectable
+            style={styles.authorityAddress}
+          >
             {props.signer.address}
           </Text>
         </View>
-      </WrenLedgerSection>
+      </ComposerSection>
     </>
   );
 });
 
+function ComposerSection({
+  children,
+  title,
+}: Readonly<{ children: ReactNode; title: string }>) {
+  return (
+    <View style={styles.composerSection}>
+      <Text accessibilityRole="header" style={styles.sectionLabel}>
+        {title}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   title: wrenTextStyles.title,
-  formSection: { gap: wrenSpace[3], paddingVertical: wrenSpace[2] },
+  composerSection: { gap: wrenSpace[2] },
+  sectionLabel: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiSemibold,
+    letterSpacing: 0.2,
+    textTransform: "uppercase",
+  },
+  formSection: { gap: wrenSpace[2] },
   value: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
@@ -272,8 +303,8 @@ const styles = StyleSheet.create({
   recipientAction: { flex: 1 },
   resolvedRecipient: { gap: wrenSpace[1] },
   resolvedLabel: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
-  recipientStatusSlot: { justifyContent: "center", minHeight: 56 },
-  recipientStatusSlotLargeText: { minHeight: 76 },
+  recipientStatusSlot: { justifyContent: "center", minHeight: 48 },
+  recipientStatusSlotLargeText: { minHeight: 64 },
   authoritySummary: { gap: wrenSpace[1], paddingVertical: wrenSpace[1] },
   authorityPrimary: {
     ...wrenTextStyles.body,
@@ -288,6 +319,13 @@ const styles = StyleSheet.create({
   authorityLabel: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
+  },
+  visuallyHidden: {
+    height: 1,
+    opacity: 0,
+    overflow: "hidden",
+    position: "absolute",
+    width: 1,
   },
   hint: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
   warning: { ...wrenTextStyles.small, color: wrenColors.warning },

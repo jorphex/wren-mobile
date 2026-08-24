@@ -404,6 +404,8 @@ export function EarnWorkflowActions({
     });
   };
 
+  if (!snapshot) return null;
+
   if (!account || account.type === "watch") {
     return (
       <EarnSection flow label="Actions">
@@ -435,14 +437,6 @@ export function EarnWorkflowActions({
       </EarnSection>
     );
   }
-  if (!snapshot) {
-    return (
-      <EarnSection aside="Secure review" flow label="Actions">
-        <EarnNotice busy text="Waiting for current position data…" />
-      </EarnSection>
-    );
-  }
-
   const childExit =
     currentAction === "withdraw" && lockedExitHandoff !== undefined;
   const currentActionLabel =

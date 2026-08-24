@@ -148,6 +148,11 @@ export default function EarnVaultDetailScreen() {
     position.phase === "ready"
       ? position.snapshot.variants.find(({ id }) => id === "locked")?.cooldown
       : null;
+  const positionSnapshot =
+    position.phase === "ready" ? position.snapshot : undefined;
+  const hasVisiblePosition = positionSnapshot
+    ? visibleEarnPositionVariants(positionSnapshot).length > 0
+    : false;
   const openExternal = (url: string) =>
     externalLauncher.run(async () => {
       setExternalError(undefined);
@@ -209,7 +214,6 @@ export default function EarnVaultDetailScreen() {
 
         {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
           <EarnSection flow label="Strategy">
-            <Text style={styles.variantHeading}>Choose how to earn</Text>
             <WrenSunkenWell style={styles.variantWell}>
               <WrenSelectionGroup style={styles.variantChoices}>
                 {variants.map((variant) => {
@@ -253,9 +257,11 @@ export default function EarnVaultDetailScreen() {
                               selected && styles.variantChoiceTextSelected,
                             ]}
                           >
-                            {formatUntrustedEarnPercent(
-                              variantObservation?.apy.value ?? null,
-                            )}
+                            {variantObservation
+                              ? formatUntrustedEarnPercent(
+                                  variantObservation.apy.value,
+                                )
+                              : "—"}
                           </Text>
                         </View>
                         <Text
@@ -275,8 +281,8 @@ export default function EarnVaultDetailScreen() {
           </EarnSection>
         ) : null}
 
-        <EarnSection label="Yearn data">
-          {observation ? (
+        {observation ? (
+          <EarnSection label="Yearn data">
             <>
               <EarnFact
                 label={observation.apy.label}
@@ -301,53 +307,33 @@ export default function EarnVaultDetailScreen() {
                 }
               />
             </>
-          ) : catalog.metadataPhase === "loading" ? (
-            <EarnNotice busy text="Fetching Yearn data…" />
-          ) : catalog.metadataPhase === "suspended" ? (
-            <EarnNotice text="Yearn data pauses in the background." />
-          ) : (
-            <EarnNotice text="APY, TVL, and risk are unavailable. Vault details remain local." />
-          )}
-        </EarnSection>
+          </EarnSection>
+        ) : null}
 
-        <EarnSection label="Position">
-          {catalog.phase === "loading" ? (
-            <View style={styles.inlineNotice}>
-              <EarnNotice busy text="Loading accounts and networks…" />
-            </View>
-          ) : catalog.phase === "error" ? (
-            <View style={styles.inlineNotice}>
-              <EarnNotice
-                action={{ label: "Try again", onPress: catalog.refresh }}
-                text="Accounts and networks are unavailable."
-                tone="error"
-              />
-            </View>
-          ) : (
-            <>
-              <EarnAccountSelector
-                onManage={() =>
-                  navigateOnce({
-                    pathname: "/",
-                    params: { origin: "earn", sheet: "accounts" },
-                  })
-                }
-                selected={catalog.selectedAccount}
-              />
-              <PositionState
-                nowMs={nowMs}
-                onRetry={position.refresh}
-                snapshot={
-                  position.phase === "ready" ? position.snapshot : undefined
-                }
-                state={position.phase}
-                vaultId={vault.id}
-                onManageNetworks={() => navigateOnce("/networks")}
-                valuesHidden={privacy.accountValuesHidden}
-              />
-            </>
-          )}
-        </EarnSection>
+        {catalog.phase === "ready" ? (
+          <EarnSection label="Account" list>
+            <EarnAccountSelector
+              onManage={() =>
+                navigateOnce({
+                  pathname: "/",
+                  params: { origin: "earn", sheet: "accounts" },
+                })
+              }
+              selected={catalog.selectedAccount}
+            />
+          </EarnSection>
+        ) : null}
+
+        {hasVisiblePosition && positionSnapshot ? (
+          <EarnSection label="Position">
+            <PositionState
+              nowMs={nowMs}
+              snapshot={positionSnapshot}
+              vaultId={vault.id}
+              valuesHidden={privacy.accountValuesHidden}
+            />
+          </EarnSection>
+        ) : null}
 
         <EarnWorkflowActions
           account={catalog.selectedAccount}
@@ -355,7 +341,7 @@ export default function EarnVaultDetailScreen() {
             catalog.refresh();
             position.refresh();
           }}
-          snapshot={position.phase === "ready" ? position.snapshot : undefined}
+          snapshot={positionSnapshot}
           valuesHidden={privacy.accountValuesHidden}
           variantId={selectedVariant}
           vault={vault}
@@ -400,75 +386,16 @@ export default function EarnVaultDetailScreen() {
 }
 
 function PositionState({
-  state,
   snapshot,
-  onRetry,
   vaultId,
   nowMs,
-  onManageNetworks,
   valuesHidden = true,
 }: {
-  readonly state:
-    | "no-account"
-    | "network-unavailable"
-    | "suspended"
-    | "loading"
-    | "ready"
-    | "error";
-  readonly snapshot: EarnVaultPositionSnapshot | undefined;
-  readonly onRetry: () => void;
+  readonly snapshot: EarnVaultPositionSnapshot;
   readonly vaultId: string;
   readonly nowMs: number;
-  readonly onManageNetworks: () => void;
   readonly valuesHidden?: boolean;
 }) {
-  if (state === "no-account") {
-    return (
-      <View style={styles.inlineNotice}>
-        <EarnNotice text="Add an account to read this position." />
-      </View>
-    );
-  }
-  if (state === "network-unavailable") {
-    return (
-      <View style={styles.inlineNotice}>
-        <EarnNotice
-          action={{ label: "Manage networks", onPress: onManageNetworks }}
-          text="This network is off. Position data was not requested."
-        />
-      </View>
-    );
-  }
-  if (state === "suspended") {
-    return (
-      <View style={styles.inlineNotice}>
-        <EarnNotice text="Position reads pause while Wren is in the background." />
-      </View>
-    );
-  }
-  if (state === "loading") {
-    return (
-      <View style={styles.inlineNotice}>
-        <EarnNotice
-          busy
-          text="Reading this position from your configured RPC…"
-        />
-      </View>
-    );
-  }
-  if (state === "error" || !snapshot) {
-    return (
-      <View style={styles.inlineNotice}>
-        <EarnNotice
-          action={{ label: "Try again", onPress: onRetry }}
-          text="Position data is unavailable. No partial RPC result is shown."
-          tone="error"
-        />
-      </View>
-    );
-  }
-
-  const vault = getEarnVault(vaultId);
   const policies = getEarnVariants(vaultId) ?? [];
   const visibleVariants = visibleEarnPositionVariants(snapshot);
   const stale = nowMs - snapshot.retrievedAtMs > 5 * 60_000;
@@ -482,18 +409,6 @@ function PositionState({
           />
         </View>
       ) : null}
-      <EarnFact
-        label="Wallet balance"
-        mono
-        value={
-          valuesHidden
-            ? MASKED_BALANCE_VALUE
-            : `${formatEarnBaseUnits(
-                snapshot.assetBalanceBaseUnits,
-                vault?.asset.decimals ?? 0,
-              )} ${vault?.asset.symbol ?? ""}`
-        }
-      />
       {visibleVariants.length > 0
         ? visibleVariants.map((variant) => {
             const policy = policies.find(({ id }) => id === variant.id);
@@ -664,14 +579,9 @@ const styles = StyleSheet.create({
     gap: wrenSpace[1],
   },
   variantWell: { padding: wrenSpace[1] },
-  variantHeading: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    width: "100%",
-  },
   variantChoice: {
     alignSelf: "stretch",
-    minHeight: 72,
+    minHeight: 56,
   },
   variantChoiceCopy: { gap: wrenSpace[1] },
   variantChoiceTop: {

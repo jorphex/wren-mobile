@@ -65,14 +65,10 @@ test("native sending keeps the editable choices compact without removing recipie
     /recipientActionsLargeText: \{ flexDirection: "column"/u,
   );
   assert.match(source, /<Field label="Sending with">/u);
-  assert.match(
-    source,
-    /<Text selectable style=\{styles\.authorityAddress\}>[\s\S]*props\.signer\.address/u,
-  );
-  assert.doesNotMatch(
-    source,
-    /<Text numberOfLines=\{1\} style=\{styles\.authorityAddress\}>/u,
-  );
+  assert.match(source, /numberOfLines=\{1\}/u);
+  assert.match(source, /style=\{styles\.authorityAddress\}/u);
+  assert.match(source, /\{props\.signer\.address\}/u);
+  assert.match(source, /ellipsizeMode="middle"/u);
 });
 
 test("recent recipient choices keep the shared action target", async () => {

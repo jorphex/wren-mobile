@@ -65,7 +65,7 @@ test("recipient feedback reserves space and zero-value native sends remain valid
   ]);
   for (const source of [composer, token]) {
     assert.match(source, /recipientStatusSlot/u);
-    assert.match(source, /minHeight: 56/u);
+    assert.match(source, /minHeight: 48/u);
   }
   assert.doesNotMatch(composer, /Amount must be greater than zero/u);
   assert.doesNotMatch(composer, /Review before anything is signed or sent/u);
@@ -73,9 +73,9 @@ test("recipient feedback reserves space and zero-value native sends remain valid
 
 test("token composer puts recipient and amount before concise sending authority", async () => {
   const token = await read("src/components/send/Erc20SendPresentation.tsx");
-  const recipient = token.indexOf('<WrenLedgerSection title="Recipient">');
-  const amount = token.indexOf('<WrenLedgerSection title="Amount">');
-  const authority = token.indexOf('<WrenLedgerSection title="Sending with">');
+  const recipient = token.indexOf('<ComposerSection title="Recipient">');
+  const amount = token.indexOf('<ComposerSection title="Amount">');
+  const authority = token.indexOf('<ComposerSection title="Sending with">');
   assert.ok(recipient >= 0 && recipient < amount && amount < authority);
   assert.doesNotMatch(
     token,
@@ -83,10 +83,9 @@ test("token composer puts recipient and amount before concise sending authority"
   );
   assert.match(token, /recipientActions: \{ flexDirection: "row"/u);
   assert.match(token, /recipientActionsLargeText: \{ flexDirection: "column"/u);
-  assert.match(
-    token,
-    /<Text selectable style=\{styles\.authorityAddress\}>[\s\S]*props\.signer\.address/u,
-  );
+  assert.match(token, /numberOfLines=\{1\}/u);
+  assert.match(token, /style=\{styles\.authorityAddress\}/u);
+  assert.match(token, /\{props\.signer\.address\}/u);
 });
 
 test("admitted-only fee and Sweep seams remain absent from product routes", async () => {

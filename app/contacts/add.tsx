@@ -137,13 +137,20 @@ export default function AddContactScreen() {
   );
   const review = async (value: ContactDraft) => {
     if (inFlight.current) return;
+    const addressInput = classifyManualRecipientInput(value.address);
+    if (addressInput.kind === "invalid") {
+      setError(
+        value.address.trim().length === 0 || value.label.trim().length === 0
+          ? "Enter a wallet address and name."
+          : "Enter a valid wallet address or ENS name.",
+      );
+      return;
+    }
     inFlight.current = true;
     allowRemoval.current = false;
     setBusy(true);
     setError(undefined);
-    const needsEnsResolution = !/^0x[0-9a-fA-F]{40}$/.test(
-      value.address.trim(),
-    );
+    const needsEnsResolution = addressInput.kind === "ens";
     try {
       setDraft(value);
       let resolvedAddress = value.address;
@@ -151,7 +158,7 @@ export default function AddContactScreen() {
       if (needsEnsResolution) {
         const controller = new AbortController();
         resolver.current = controller;
-        const input = classifyManualRecipientInput(value.address);
+        const input = addressInput;
         if (input.kind !== "ens") throw new Error("invalid ENS input");
         let observation: EnsResolutionObservation;
         if (ensObservation?.name === input.name) {

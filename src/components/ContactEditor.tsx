@@ -67,6 +67,8 @@ export function ContactEditor(props: ContactEditorProps) {
     setLabel(value);
     props.onChange?.();
   };
+  const labelLength = Array.from(label).length;
+  const noteLength = Array.from(note).length;
   return (
     <WrenFormSection
       style={styles.form}
@@ -114,7 +116,11 @@ export function ContactEditor(props: ContactEditorProps) {
         maxLength={MAX_CONTACT_LABEL_LENGTH * 4}
         placeholder="Alice"
         returnKeyType="next"
-        supportingText={`${Array.from(label).length}/${MAX_CONTACT_LABEL_LENGTH} characters`}
+        {...(labelLength >= MAX_CONTACT_LABEL_LENGTH - 20
+          ? {
+              supportingText: `${labelLength}/${MAX_CONTACT_LABEL_LENGTH}`,
+            }
+          : {})}
         onSubmitEditing={() => noteRef.current?.focus()}
       />
       <WrenInput
@@ -126,14 +132,16 @@ export function ContactEditor(props: ContactEditorProps) {
         maxLength={MAX_CONTACT_NOTE_LENGTH * 4}
         placeholder="How you know this contact"
         multiline
-        supportingText={`${Array.from(note).length}/${MAX_CONTACT_NOTE_LENGTH} characters`}
+        {...(noteLength >= MAX_CONTACT_NOTE_LENGTH - 40
+          ? { supportingText: `${noteLength}/${MAX_CONTACT_NOTE_LENGTH}` }
+          : {})}
         style={styles.noteInput}
       />
       <WrenCheckbox
         checked={checkedOutsideWren}
-        description="Records only your check. Wren does not verify the source, address, identity, recipient, or network."
+        description="Optional note that you compared the full address with another source."
         disabled={props.busy}
-        label="I checked the full address using another source"
+        label="Address checked elsewhere"
         onCheckedChange={(checked) => {
           setCheckedOutsideWren(checked);
           props.onChange?.();

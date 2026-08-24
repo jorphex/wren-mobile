@@ -34,7 +34,6 @@ import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../WrenButton";
 import { WrenCameraScanner } from "../WrenCameraScanner";
 import { WrenInput } from "../WrenInput";
-import { WrenListSection } from "../WrenLedger";
 import { WrenSheet } from "../WrenSheet";
 
 export type ManualRecipientProvenance = "manual" | "scanned" | "ens";
@@ -164,7 +163,11 @@ export const NativeTransferComposer = forwardRef<
 
   return (
     <>
-      <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
+      <Text
+        ref={headingRef}
+        accessibilityRole="header"
+        style={styles.visuallyHidden}
+      >
         New transfer
       </Text>
       <Field label="Send to">
@@ -264,18 +267,28 @@ export const NativeTransferComposer = forwardRef<
           ]}
         >
           <Text accessibilityLiveRegion="polite" style={styles.availableText}>
-            Available:{" "}
-            {props.amountsHidden ? MASKED_BALANCE_VALUE : props.balanceText}
+            {props.balanceUnavailable
+              ? "Balance unavailable"
+              : `Available: ${props.amountsHidden ? MASKED_BALANCE_VALUE : props.balanceText}`}
           </Text>
-          <WrenButton
-            busy={props.usingMax}
-            busyLabel="Calculating Max…"
-            disabled={!props.canUseMax}
-            label="Max"
-            onPress={props.onUseMax}
-            style={styles.maxButton}
-            variant="secondary"
-          />
+          {props.balanceUnavailable ? (
+            <WrenButton
+              label="Refresh"
+              onPress={props.onRefreshBalance}
+              style={styles.maxButton}
+              variant="secondary"
+            />
+          ) : (
+            <WrenButton
+              busy={props.usingMax}
+              busyLabel="Calculating Max…"
+              disabled={!props.canUseMax}
+              label="Max"
+              onPress={props.onUseMax}
+              style={styles.maxButton}
+              variant="secondary"
+            />
+          )}
         </View>
         {props.maxPrivacyHidden ? (
           <Text accessibilityLiveRegion="polite" style={styles.hint}>
@@ -301,21 +314,6 @@ export const NativeTransferComposer = forwardRef<
             Amount is greater than the known balance.
           </Text>
         ) : null}
-        {props.balanceUnavailable ? (
-          <>
-            <Text accessibilityRole="alert" style={styles.warning}>
-              Balance is unavailable, so review cannot continue.
-            </Text>
-            <Pressable
-              accessibilityLabel="Refresh balance"
-              accessibilityRole="button"
-              onPress={props.onRefreshBalance}
-              style={styles.inlineButton}
-            >
-              <Text style={styles.inlineText}>Refresh balance</Text>
-            </Pressable>
-          </>
-        ) : null}
       </Field>
       <Field label="Sending with">
         <View style={styles.authoritySummary}>
@@ -326,7 +324,12 @@ export const NativeTransferComposer = forwardRef<
             testnet={props.chain.testnet}
           />
           <Text style={styles.authorityLabel}>From</Text>
-          <Text selectable style={styles.authorityAddress}>
+          <Text
+            ellipsizeMode="middle"
+            numberOfLines={1}
+            selectable
+            style={styles.authorityAddress}
+          >
             {props.signer.address}
           </Text>
         </View>
@@ -563,9 +566,12 @@ function Field({
   readonly label: string;
 }) {
   return (
-    <WrenListSection title={label}>
+    <View style={styles.field}>
+      <Text accessibilityRole="header" style={styles.fieldLabel}>
+        {label}
+      </Text>
       <View style={styles.formSection}>{children}</View>
-    </WrenListSection>
+    </View>
   );
 }
 
@@ -612,7 +618,6 @@ export function SendAddress({ value }: { readonly value: string }) {
 }
 
 const styles = StyleSheet.create({
-  title: wrenTextStyles.title,
   value: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
@@ -623,7 +628,15 @@ const styles = StyleSheet.create({
     color: wrenColors.textPrimary,
     marginTop: wrenSpace[1],
   },
-  formSection: { gap: wrenSpace[2], paddingVertical: wrenSpace[2] },
+  field: { gap: wrenSpace[2] },
+  fieldLabel: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiSemibold,
+    letterSpacing: 0.2,
+    textTransform: "uppercase",
+  },
+  formSection: { gap: wrenSpace[2] },
   hint: {
     ...wrenTextStyles.small,
     color: wrenColors.textTertiary,
@@ -662,9 +675,9 @@ const styles = StyleSheet.create({
   },
   recipientStatusSlot: {
     justifyContent: "center",
-    minHeight: 56,
+    minHeight: 48,
   },
-  recipientStatusSlotLargeText: { minHeight: 76 },
+  recipientStatusSlotLargeText: { minHeight: 64 },
   resolvedRecipientCopy: { flex: 1, minWidth: 0 },
   resolvedAddress: {
     ...wrenTextStyles.mono,

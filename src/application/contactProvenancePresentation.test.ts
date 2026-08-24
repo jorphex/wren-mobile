@@ -22,10 +22,10 @@ test("contact provenance is a 48dp user-attestation control, not verification", 
   assert.match(editor, /<WrenCheckbox/u);
   assert.match(checkbox, /accessibilityRole="checkbox"/u);
   assert.match(checkbox, /minHeight: wrenTargets\.action/u);
-  assert.match(editor, /I checked the full address using another source/u);
+  assert.match(editor, /Address checked elsewhere/u);
   assert.match(
     editor,
-    /Records only your check\. Wren does not verify the source, address, identity, recipient, or network\./u,
+    /Optional note that you compared the full address with another source\./u,
   );
   assert.doesNotMatch(editor, /Optional note for you/u);
   assert.doesNotMatch(editor, /initialCheckedOutsideWrenAt/u);
@@ -82,6 +82,15 @@ test("add contact resolves ENS while typing and seeds only an untouched name", (
   assert.match(
     addContact,
     /label: value\.label\.trim\(\) \|\| resolvedName \|\| ""/u,
+  );
+  assert.match(
+    addContact,
+    /const addressInput = classifyManualRecipientInput/u,
+  );
+  assert.match(addContact, /if \(addressInput\.kind === "invalid"\)/u);
+  assert.ok(
+    addContact.indexOf('addressInput.kind === "invalid"') <
+      addContact.indexOf("inFlight.current = true"),
   );
 });
 
