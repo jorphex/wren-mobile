@@ -119,7 +119,7 @@ test("status, sheets, and non-native review overlays make state and focus explic
     review,
     /Do not use for secret, signature, or native WalletCall authority/u,
   );
-  assert.match(review, /presentationStyle="fullScreen"/u);
+  assert.match(review, /presentationStyle="overFullScreen"/u);
   assert.match(
     review,
     /<SafeAreaProvider initialMetrics=\{initialWindowMetrics\}>/u,

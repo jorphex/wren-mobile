@@ -15,7 +15,6 @@ import {
 } from "react";
 import {
   AppState,
-  InteractionManager,
   Pressable,
   StyleSheet,
   Text,
@@ -155,7 +154,9 @@ export default function NetworkEndpointEditorScreen() {
   };
   const publishRegistryAfterNavigation = () => {
     setTimeout(() => {
-      InteractionManager.runAfterInteractions(registryNotification.flush);
+      requestIdleCallback(registryNotification.flush, {
+        timeout: wrenMotion.slow,
+      });
     }, wrenMotion.page);
   };
   const name = original

@@ -1,6 +1,5 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback } from "react";
-import { InteractionManager } from "react-native";
 
 import { useWrenReducedMotion, wrenMotion } from "../design/wren";
 
@@ -20,14 +19,15 @@ export function useWrenFocusEffect(effect: FocusEffect): void {
     useCallback(() => {
       let active = true;
       let cleanup: void | (() => void);
-      let interaction: ReturnType<
-        typeof InteractionManager.runAfterInteractions
-      >;
+      let idle: ReturnType<typeof requestIdleCallback> | undefined;
       const timer = setTimeout(
         () => {
-          interaction = InteractionManager.runAfterInteractions(() => {
-            if (active) cleanup = effect();
-          });
+          idle = requestIdleCallback(
+            () => {
+              if (active) cleanup = effect();
+            },
+            { timeout: wrenMotion.slow },
+          );
         },
         reduceMotion ? 0 : wrenMotion.standard,
       );
@@ -35,7 +35,7 @@ export function useWrenFocusEffect(effect: FocusEffect): void {
       return () => {
         active = false;
         clearTimeout(timer);
-        interaction?.cancel();
+        if (idle !== undefined) cancelIdleCallback(idle);
         cleanup?.();
       };
     }, [effect, reduceMotion]),

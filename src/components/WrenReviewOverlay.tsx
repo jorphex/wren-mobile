@@ -140,7 +140,7 @@ export function WrenReviewOverlay({
       onShow={() => {
         focusAccessibility(titleRef.current);
       }}
-      presentationStyle="fullScreen"
+      presentationStyle="overFullScreen"
       statusBarTranslucent
       transparent
       visible={visible}

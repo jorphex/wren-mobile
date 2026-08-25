@@ -50,9 +50,9 @@ test("focus-scoped reads wait for route presentation and still clean up synchron
   const focus = readFileSync("src/components/useWrenFocusEffect.ts", "utf8");
   assert.match(focus, /useFocusEffect/u);
   assert.match(focus, /reduceMotion \? 0 : wrenMotion\.standard/u);
-  assert.match(focus, /InteractionManager\.runAfterInteractions/u);
+  assert.match(focus, /requestIdleCallback/u);
   assert.match(focus, /clearTimeout\(timer\)/u);
-  assert.match(focus, /interaction\?\.cancel\(\)/u);
+  assert.match(focus, /cancelIdleCallback\(idle\)/u);
   assert.match(focus, /cleanup\?\.\(\)/u);
 
   for (const sourcePath of [

@@ -3,7 +3,6 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
-  InteractionManager,
   Keyboard,
   StyleSheet,
   type TextInput,
@@ -82,7 +81,9 @@ export default function AddNetworkScreen() {
   };
   const publishRegistryAfterNavigation = () => {
     setTimeout(() => {
-      InteractionManager.runAfterInteractions(registryNotification.flush);
+      requestIdleCallback(registryNotification.flush, {
+        timeout: wrenMotion.slow,
+      });
     }, wrenMotion.page);
   };
 

@@ -6,7 +6,7 @@ import {
 } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { InteractionManager, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 import {
   deleteManagedVault,
@@ -51,7 +51,7 @@ const PROTECTED_ACTION_SETTLEMENT_MILLIS = wrenMotion.page + wrenMotion.fast;
 async function settleProtectedPresenter(): Promise<void> {
   await new Promise<void>((resolve) => {
     setTimeout(() => {
-      InteractionManager.runAfterInteractions(resolve);
+      requestIdleCallback(() => resolve(), { timeout: wrenMotion.slow });
     }, PROTECTED_ACTION_SETTLEMENT_MILLIS);
   });
 }
@@ -97,17 +97,23 @@ export default function VaultSettingsScreen() {
   const protectedAction = useRef<"reveal" | "deletion" | undefined>(undefined);
 
   const publishStateAfterInteractions = useCallback(() => {
-    InteractionManager.runAfterInteractions(() => {
-      registryNotification.flush();
-      nativeAuthorityCoordinator.publishStatusChanged();
-    });
+    requestIdleCallback(
+      () => {
+        registryNotification.flush();
+        nativeAuthorityCoordinator.publishStatusChanged();
+      },
+      { timeout: wrenMotion.slow },
+    );
   }, [registryNotification]);
   const publishStateAfterNavigation = useCallback(() => {
     setTimeout(() => {
-      InteractionManager.runAfterInteractions(() => {
-        registryNotification.flush();
-        nativeAuthorityCoordinator.publishStatusChanged();
-      });
+      requestIdleCallback(
+        () => {
+          registryNotification.flush();
+          nativeAuthorityCoordinator.publishStatusChanged();
+        },
+        { timeout: wrenMotion.slow },
+      );
     }, wrenMotion.page);
   }, [registryNotification]);
 
@@ -180,10 +186,10 @@ export default function VaultSettingsScreen() {
       if (result.outcome === "deleted") {
         allowNavigation.current = true;
         publishStateAfterNavigation();
-        router.dismissTo({
-          pathname: "/accounts",
-          params: { notice: "vault-deleted" },
-        });
+        // A vault lives in a different nested stack from its account detail.
+        // Settle at the stable management parent so no deleted account or vault
+        // route can remain beneath a replacement Accounts screen.
+        router.dismissTo("/control");
         return;
       }
       if (result.deletionPending) {

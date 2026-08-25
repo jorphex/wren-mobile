@@ -18,7 +18,7 @@ import {
 import {
   AccessibilityInfo,
   AppState,
-  InteractionManager,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -76,10 +76,12 @@ import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import type { Account } from "../../src/domain/account";
 import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
+import { compactAddress } from "../../src/design/addressPresentation";
 import {
   wrenColors,
   wrenMotion,
   wrenSpace,
+  wrenTargets,
   wrenTextStyles,
 } from "../../src/design/wren";
 
@@ -147,11 +149,15 @@ export default function AccountDetailScreen() {
   );
   const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
   const publishRegistryAfterInteractions = useCallback(() => {
-    InteractionManager.runAfterInteractions(registryNotification.flush);
+    requestIdleCallback(registryNotification.flush, {
+      timeout: wrenMotion.slow,
+    });
   }, [registryNotification]);
   const publishRegistryAfterNavigation = useCallback(() => {
     setTimeout(() => {
-      InteractionManager.runAfterInteractions(registryNotification.flush);
+      requestIdleCallback(registryNotification.flush, {
+        timeout: wrenMotion.slow,
+      });
     }, wrenMotion.page);
   }, [registryNotification]);
   const awareness = useEip7702Awareness(database, detail?.account.id);
@@ -282,7 +288,9 @@ export default function AccountDetailScreen() {
       }
       allowNavigation.current = true;
       publishRegistryAfterNavigation();
-      router.dismissTo("/accounts");
+      // Removal invalidates this detail. Reset nested account history before
+      // showing the surviving list so Back can never reopen the removed route.
+      router.dismissAll();
       navigatingAway = true;
     } catch {
       publishRegistryAfterInteractions();
@@ -699,47 +707,32 @@ function Eip7702AwarenessFacts({
   readonly state: ReturnType<typeof useEip7702Awareness>;
 }) {
   if (state.phase !== "ready") {
-    if (state.phase === "private") return null;
+    if (state.phase === "private" || state.phase === "loading") return null;
     return (
       <AwarenessSurface neutral>
         <Text accessibilityRole="header" style={styles.sectionTitle}>
-          EIP-7702 delegation
+          Delegation
         </Text>
         <Text style={styles.note}>
-          {state.phase === "loading"
-            ? "Checking the active network…"
-            : "Delegation check unavailable. No delegation status is shown."}
+          Status unavailable on the active network.
         </Text>
       </AwarenessSurface>
     );
   }
 
   const { observation } = state;
-  if (observation.status === "none") {
-    return (
-      <AwarenessSurface neutral>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>
-          EIP-7702 delegation
-        </Text>
-        <Text style={styles.note}>No EIP-7702 delegation observed.</Text>
-        <Fact label="Network" value={observation.chainName} />
-        <WrenEvidenceText trust="configured-rpc">
-          Configured RPC · eth_getCode
-        </WrenEvidenceText>
-      </AwarenessSurface>
-    );
-  }
+  if (observation.status === "none") return null;
 
   const detail =
     observation.status === "nested"
       ? "The first delegate also has a delegation marker. Wren does not follow further delegations."
       : observation.status === "empty-delegate-code"
         ? "The configured RPC returned empty code for this delegate. This can also be a precompile."
-        : "Calls to this account run the delegate's code in this account's context.";
+        : null;
   return (
     <AwarenessSurface>
       <Text accessibilityRole="header" style={styles.sectionTitle}>
-        EIP-7702 delegation
+        Delegated account
       </Text>
       <View style={styles.awarenessAlert}>
         <WrenIcon
@@ -749,39 +742,47 @@ function Eip7702AwarenessFacts({
           size={18}
         />
         <Text accessibilityRole="alert" style={styles.awarenessWarning}>
-          Another contract&apos;s code runs when this account is used. Its
-          address is shown below.
+          {account.type === "watch"
+            ? `This address uses contract code on ${observation.chainName}.`
+            : `Contract code can change how this account behaves on ${observation.chainName}.`}
         </Text>
       </View>
-      <Text style={styles.note}>{detail}</Text>
-      <Fact label="Network" value={observation.chainName} />
-      <View style={styles.fact}>
-        <Text style={styles.label}>First delegate</Text>
-        <Text selectable style={styles.mono}>
-          {observation.delegate}
-        </Text>
-        <WrenButton
-          accessibilityHint="Copies the full first delegate address"
-          label={copied ? "Delegate address copied" : "Copy first delegate"}
-          onPress={onCopyDelegate}
-          variant="secondary"
-        />
-      </View>
+      {detail ? <Text style={styles.note}>{detail}</Text> : null}
+      <WrenFactRow
+        label="Delegate"
+        value={
+          <Pressable
+            accessibilityHint="Copies the full delegate address"
+            accessibilityLabel={
+              copied ? "Delegate address copied" : "Copy delegate address"
+            }
+            accessibilityRole="button"
+            onPress={onCopyDelegate}
+            style={({ pressed }) => [
+              styles.delegateCopy,
+              pressed && styles.delegateCopyPressed,
+            ]}
+          >
+            <Text style={styles.mono}>
+              {compactAddress(observation.delegate)}
+            </Text>
+            <WrenIcon
+              color={copied ? wrenColors.success : wrenColors.textSecondary}
+              name={copied ? "check" : "copy"}
+              size={18}
+            />
+          </Pressable>
+        }
+      />
       {account.type !== "watch" ? (
-        <>
-          <Text style={styles.signerWarning}>
-            Delegated code can change how this account behaves. Review it before
-            signing.
-          </Text>
-          <Eip7702RevocationAction
-            accountId={account.id}
-            address={account.address}
-            onBusyChange={onBusyChange}
-          />
-        </>
+        <Eip7702RevocationAction
+          accountId={account.id}
+          address={account.address}
+          onBusyChange={onBusyChange}
+        />
       ) : null}
       <WrenEvidenceText trust="configured-rpc">
-        Configured RPC · eth_getCode
+        Checked through configured RPC · unverified
       </WrenEvidenceText>
     </AwarenessSurface>
   );
@@ -812,6 +813,7 @@ function Eip7702RevocationAction({
   readonly onBusyChange: (busy: boolean) => void;
 }) {
   const database = useSQLiteContext();
+  const navigateOnce = useSingleNavigation();
   const vault = useVaultLifecycle(database);
   const [busy, setBusy] = useState(false);
   const [reviewVisible, setReviewVisible] = useState(false);
@@ -887,11 +889,19 @@ function Eip7702RevocationAction({
       if (!active.current || controller.signal.aborted) return;
       if (result.outcome === "submitted") {
         setOutcome("submitted");
+        navigateOnce({
+          pathname: "/activity/[operationId]",
+          params: { operationId: result.operation.operationId },
+        });
       } else if (
         result.outcome === "uncertain" ||
         result.outcome === "signed-not-submitted"
       ) {
         setOutcome("needs-attention");
+        navigateOnce({
+          pathname: "/activity/[operationId]",
+          params: { operationId: result.operation.operationId },
+        });
       } else if (result.outcome === "rejected") {
         setOutcome(undefined);
       } else {
@@ -926,7 +936,7 @@ function Eip7702RevocationAction({
       />
       {outcome === "submitted" ? (
         <WrenNotice
-          message="Check Activity for the receipt and an empty-code check before treating the delegation as cleared."
+          message="Opening its transaction details. Clearance still requires the receipt and empty-code checks."
           tone="pending"
           title="Removal submitted"
         />
@@ -968,24 +978,6 @@ function Eip7702RevocationAction({
   );
 }
 
-function Fact({
-  label,
-  mono = false,
-  value,
-}: {
-  readonly label: string;
-  readonly mono?: boolean;
-  readonly value: string;
-}) {
-  return (
-    <WrenFactRow
-      label={label}
-      value={value}
-      valueRole={mono ? "technical" : "text"}
-    />
-  );
-}
-
 function defaultAccountLabel(account: Account): string {
   return account.type === "watch" ? "Watch account" : "Local wallet";
 }
@@ -1018,11 +1010,6 @@ const styles = StyleSheet.create({
   rename: { gap: wrenSpace[3] },
   renameActions: { justifyContent: "flex-start" },
   section: { gap: wrenSpace[3] },
-  fact: {
-    gap: wrenSpace[2],
-  },
-  label: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  value: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
   mono: { ...wrenTextStyles.mono, color: wrenColors.textPrimary },
   note: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   sectionTitle: { ...wrenTextStyles.small, color: wrenColors.textPrimary },
@@ -1036,6 +1023,13 @@ const styles = StyleSheet.create({
     color: wrenColors.warning,
     flex: 1,
   },
-  signerWarning: { ...wrenTextStyles.small, color: wrenColors.warning },
+  delegateCopy: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[2],
+    justifyContent: "flex-end",
+    minHeight: wrenTargets.action,
+  },
+  delegateCopyPressed: { opacity: 0.72 },
   revocationAction: { gap: wrenSpace[3] },
 });

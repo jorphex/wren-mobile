@@ -135,11 +135,8 @@ test("vault settings keep the React tree stable while native protected presenter
     vaultDetail,
     /nativeAuthorityCoordinator\.publishStatusChanged\(\)/u,
   );
-  assert.match(
-    vaultDetail,
-    /InteractionManager\.runAfterInteractions\(\(\) => \{/u,
-  );
-  assert.match(vaultDetail, /router\.dismissTo\(\{/u);
+  assert.match(vaultDetail, /requestIdleCallback\(\s*\(\) => \{/u);
+  assert.match(vaultDetail, /router\.dismissTo\("\/control"\)/u);
   assert.match(vaultDetail, /\}, wrenMotion\.page\)/u);
   assert.match(
     vaultDetail,

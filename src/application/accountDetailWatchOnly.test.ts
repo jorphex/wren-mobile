@@ -38,11 +38,8 @@ test("account removal keeps its generic domain module distinct from the native b
   );
   assert.match(detail, /It does not delete the vault or blockchain funds/u);
   assert.match(detail, /createDeferredAccountRegistryNotification/u);
-  assert.match(
-    detail,
-    /InteractionManager\.runAfterInteractions\(registryNotification\.flush\)/u,
-  );
-  assert.match(detail, /router\.dismissTo\("\/accounts"\)/u);
+  assert.match(detail, /requestIdleCallback\(registryNotification\.flush/u);
+  assert.match(detail, /router\.dismissAll\(\)/u);
   assert.match(detail, /\}, wrenMotion\.page\)/u);
   assert.match(detail, /mounted\.current && !navigatingAway/u);
   assert.doesNotMatch(
@@ -73,7 +70,7 @@ test("account detail renders only first-hop configured-RPC EIP-7702 awareness", 
     detail,
     /useEip7702Awareness\(database, detail\?\.account\.id\)/u,
   );
-  assert.match(detail, /No EIP-7702 delegation observed\./u);
+  assert.match(detail, /if \(observation\.status === "none"\) return null/u);
   assert.match(detail, /Wren does not follow further delegations\./u);
   assert.match(detail, /This can also be a precompile\./u);
   assert.match(
@@ -83,13 +80,13 @@ test("account detail renders only first-hop configured-RPC EIP-7702 awareness", 
   assert.match(detail, /name="alert"/u);
   assert.match(
     detail,
-    /Another contract&apos;s code runs when this account is used\. Its\s+address is shown below\./u,
+    /This address uses contract code on \$\{observation\.chainName\}\./u,
   );
   assert.match(
     detail,
-    /Delegated code can change how this account behaves\. Review it before\s+signing\./u,
+    /Contract code can change how this account behaves on \$\{observation\.chainName\}\./u,
   );
-  assert.match(detail, /Configured RPC · eth_getCode/u);
+  assert.match(detail, /Checked through configured RPC · unverified/u);
   assert.match(
     detail,
     /<Eip7702RevocationAction\s+accountId=\{account\.id\}\s+address=\{account\.address\}/u,
@@ -117,8 +114,9 @@ test("account detail renders only first-hop configured-RPC EIP-7702 awareness", 
   assert.match(detail, /vault\.status\.canRevokeEip7702 !== true/u);
   assert.match(
     detail,
-    /label=\{copied \? "Delegate address copied" : "Copy first delegate"\}/u,
+    /copied \? "Delegate address copied" : "Copy delegate address"/u,
   );
+  assert.match(detail, /compactAddress\(observation\.delegate\)/u);
   assert.match(detail, /Clipboard\.setStringAsync\(observation\.delegate\)/u);
   assert.match(
     detail,
@@ -128,8 +126,5 @@ test("account detail renders only first-hop configured-RPC EIP-7702 awareness", 
     detail,
     /Revoke delegation|revokeEip7702|Delegation removed/u,
   );
-  assert.match(
-    detail,
-    /signerWarning: \{ \.\.\.wrenTextStyles\.small, color: wrenColors\.warning \}/u,
-  );
+  assert.match(detail, /minHeight: wrenTargets\.action/u);
 });

@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -30,9 +30,6 @@ import type { Account } from "../../src/domain/account";
 export default function AccountsScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
-  const params = useLocalSearchParams<{ notice?: string | string[] }>();
-  const notice =
-    params.notice === "vault-deleted" ? "Vault deleted." : undefined;
   const navigateOnce = useSingleNavigation();
   const registry = useAccountRegistry(database);
   const profiles = useAccountProfiles(database);
@@ -103,14 +100,8 @@ export default function AccountsScreen() {
       }
       backLabel="Control"
       onBack={leaveAccounts}
-      subtitle="Wallets and watch-only addresses."
       title="Accounts"
     >
-      {notice ? (
-        <Text accessibilityLiveRegion="polite" style={styles.notice}>
-          {notice}
-        </Text>
-      ) : null}
       {registry.phase === "loading" ? (
         <WrenStateView
           kind="loading"
@@ -253,7 +244,6 @@ function accountLabel(
 }
 
 const styles = StyleSheet.create({
-  notice: { ...wrenTextStyles.small, color: wrenColors.success },
   content: { gap: wrenSpace[5] },
   section: { gap: wrenSpace[2] },
   emptyVaultMessage: {

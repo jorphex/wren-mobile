@@ -39,7 +39,7 @@ test("loading states and sheets expose the shared native idioms", () => {
   assert.match(sheet, /accessibilityViewIsModal/u);
   assert.match(sheet, /useWrenReducedMotion/u);
   const review = readFileSync("src/components/WrenReviewOverlay.tsx", "utf8");
-  assert.match(review, /presentationStyle="fullScreen"/u);
+  assert.match(review, /presentationStyle="overFullScreen"/u);
   assert.match(review, /accessibilityViewIsModal/u);
   assert.match(review, /useWrenReducedMotion/u);
 });
