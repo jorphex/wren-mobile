@@ -38,7 +38,12 @@ import { SweepRecoveryMonitor } from "../src/components/sweep/SweepRecoveryMonit
 
 // SDK 57 SystemUI owns the native root behind React. Match the wallet canvas
 // before any route can transition so Android never exposes its light default.
-void SystemUI.setBackgroundColorAsync(wrenColors.walletCanvas);
+// Activity replacement can invalidate this best-effort presentation call while
+// the dev client or Android is recreating the host. It must never surface as an
+// unhandled product error.
+void SystemUI.setBackgroundColorAsync(wrenColors.walletCanvas).catch(
+  () => undefined,
+);
 
 // SDK 57 requires this at module scope so the native splash cannot disappear
 // before the local, fail-closed bootstrap decision is usable.

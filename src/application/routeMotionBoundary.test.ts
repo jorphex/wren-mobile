@@ -28,7 +28,7 @@ test("the root stack keeps blurred screens live and route failures do not impers
   const root = readFileSync("app/_layout.tsx", "utf8");
   assert.match(
     root,
-    /SystemUI\.setBackgroundColorAsync\(wrenColors\.walletCanvas\)/u,
+    /SystemUI\.setBackgroundColorAsync\(wrenColors\.walletCanvas\)\.catch/u,
   );
   assert.match(root, /animation: routeAnimation/u);
   assert.match(root, /reduceMotion \? "none" : "fade"/u);
