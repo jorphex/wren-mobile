@@ -635,7 +635,6 @@ describe("production activity timeline", () => {
     );
     assert.match(screenSource, /snapshot\.phase === "stale"/u);
     assert.match(screenSource, /Network data may be stale/u);
-    assert.match(screenSource, /Recent local activity only/u);
     assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
     assert.match(rowSource, /label: "Confirmed"/u);
     assert.match(rowSource, /label: "Network record changed"/u);
@@ -648,30 +647,19 @@ describe("production activity timeline", () => {
     assert.match(rowSource, /return "Earn step"/u);
     assert.match(
       rowSource,
-      /entry\.kind !== "earn-workflow-step" &&\s*entry\.status === "signed" &&\s*onSubmitSigned !== undefined/u,
+      /onPress=\{\(\) => onOpen\(entry\.operationId\)\}/u,
     );
-    assert.match(
+    assert.doesNotMatch(
       rowSource,
-      /entry\.kind !== "earn-workflow-step" &&\s*entry\.status === "uncertain" &&\s*onCheckStatus !== undefined &&\s*onRetryIdenticalBytes !== undefined/u,
+      /onSubmitSigned|onCheckStatus|onRetryIdenticalBytes|checkedAfterReconciliation/u,
     );
     assert.match(rowSource, /Configured network reports a successful receipt/u);
     assert.match(rowSource, /does not prove finality/u);
-    assert.match(rowSource, /label="Check status"/u);
-    assert.match(rowSource, /label="Retry same signed transaction"/u);
-    assert.match(rowSource, /label="Submit signed transaction"/u);
-    assert.match(rowSource, /checkedAfterReconciliation/u);
     assert.match(
       rowSource,
       /const accessibilityLabel = `\$\{identity\}\.[\s\S]*\$\{accessibilityContextLabel\(entry\)\}/u,
     );
-    assert.match(
-      rowSource,
-      /accessibilityState=\{\{ disabled: recoveryDisabled \}\}[\s\S]*disabled=\{recoveryDisabled\}[\s\S]*recoveryDisabled && styles\.summaryDisabled/u,
-    );
-    assert.match(
-      rowSource,
-      /accessibilityLabel=\{`Full transaction hash \$\{entry\.transactionHash\}`\}[\s\S]*selectable[\s\S]*\{entry\.transactionHash\}/u,
-    );
+    assert.match(rowSource, /accessibilityHint="Opens transaction details"/u);
     assert.doesNotMatch(`${screenSource}\n${rowSource}`, /trust=/u);
   });
 

@@ -17,6 +17,7 @@ import type { Contact } from "../../domain/contact";
 import type { Erc20TransferPreflight } from "../../domain/erc20TransferPreflight";
 import { formatBaseUnits } from "../../domain/balance";
 import { compactAddress } from "../../design/addressPresentation";
+import { networkPresentationName } from "../../design/networkPresentation";
 import {
   useWrenLargeTextLayout,
   wrenColors,
@@ -134,6 +135,7 @@ export const Erc20TransferComposer = forwardRef<
     signer: SecretAccount;
   }>
 >(function Erc20TransferComposer(props, headingRef) {
+  const networkName = networkPresentationName(props.chain.id, props.chain.name);
   const recipientRef = useRef<TextInput>(null);
   const amountRef = useRef<TextInput>(null);
   const [recipientSelection, setRecipientSelection] = useState<
@@ -222,7 +224,7 @@ export const Erc20TransferComposer = forwardRef<
                 </View>
                 <View style={styles.recipientActions}>
                   <WrenButton
-                    label="Saved contact"
+                    label="Contacts"
                     onPress={props.onChooseContact}
                     style={styles.recipientAction}
                     variant="secondary"
@@ -268,7 +270,7 @@ export const Erc20TransferComposer = forwardRef<
         <ComposerSection title="Sending with">
           <Pressable
             accessibilityHint="Choose another asset or network"
-            accessibilityLabel={`Sending with ${props.definition.symbol} on ${props.chain.name}`}
+            accessibilityLabel={`Sending with ${props.definition.symbol} on ${networkName}`}
             accessibilityRole="button"
             onPress={props.onChooseAsset}
             style={({ pressed }) => [
@@ -277,7 +279,7 @@ export const Erc20TransferComposer = forwardRef<
             ]}
           >
             <Text style={styles.authorityPrimary}>
-              {props.definition.symbol} · {props.chain.name}
+              {props.definition.symbol} · {networkName}
             </Text>
             <Text style={styles.authorityLabel}>From</Text>
             <Text

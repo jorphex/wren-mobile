@@ -8,58 +8,47 @@ const screen = readFileSync(
 );
 const route = readFileSync("app/activity/[operationId].tsx", "utf8");
 
-test("Activity detail is a read-only inspector with distinct local and configured-network evidence", () => {
+test("Activity detail presents lifecycle, exact evidence, and in-place recovery", () => {
   assert.match(screen, /title="Transaction details"/u);
-  assert.match(screen, /Transfer and call facts/u);
-  assert.match(screen, /Configured-network evidence/u);
+  assert.match(screen, /<TransactionLifecycle/u);
+  assert.match(screen, /<TransactionRecoveryShelf/u);
+  assert.match(screen, /kind === "earn-workflow-step"/u);
+  assert.match(screen, /label="Submit transaction"/u);
+  assert.match(
+    screen,
+    /label=\{retryReady \? "Check again" : "Check status"\}/u,
+  );
+  assert.match(screen, /label="Retry same transaction"/u);
+  assert.match(screen, /<DetailSection title="Transaction">/u);
+  assert.match(screen, /title="Network evidence"/u);
   assert.match(screen, /Technical details/u);
-  assert.match(screen, /Receipt and confirmations do not prove finality\./u);
+  assert.match(screen, /Confirmations are not finality\./u);
+  assert.match(screen, /Show technical details/u);
+  assert.match(screen, /technicalVisible \? \(/u);
   assert.match(screen, /label="Receipt block hash"/u);
-  assert.match(
-    screen,
-    /Configured-network evidence is stale\. Showing the last observed result\./u,
-  );
+  assert.match(screen, /Live status may be out of date\./u);
   assert.match(screen, /<WrenNotice/u);
-  assert.match(screen, /tone=\{outcomeTone\(detail\.status\)\}/u);
-  assert.match(
-    screen,
-    /status === "failed" \|\| status === "reorged"\) return "danger"/u,
-  );
   assert.match(screen, /actionLabel="Try again"/u);
   assert.match(screen, /onAction=\{onRefresh\}/u);
   assert.match(
     screen,
     /const recipient = local\.erc20\?\.recipient \?\? local\.to/u,
   );
-  assert.match(screen, /return "Review cancelled";/u);
-  assert.match(screen, /No transaction was signed or sent\./u);
-  assert.match(screen, /return "Monitoring stopped";/u);
   assert.match(screen, /kind === "earn-workflow-step"/u);
   assert.match(screen, /return "Earn step"/u);
-  assert.match(
-    screen,
-    /stopped monitoring after 30 days\. No current network evidence is shown\./u,
-  );
-  assert.match(
-    screen,
-    /Local facts and configured-network evidence are separate\./u,
-  );
-  assert.match(screen, /return "Successful receipt";/u);
+  assert.match(screen, /"Successful receipt"/u);
   assert.match(
     screen,
     /value=\{receiptBlockNumber\(detail\.receipt\.blockNumber\)\}/u,
   );
   assert.match(screen, /\^0x\(\?:0\|\[1-9a-f\]\[0-9a-f\]\*\)\$\/u/u);
   assert.match(screen, /BigInt\(value\)\.toString\(10\)/u);
-  assert.match(
-    screen,
-    /earlier receipt changed or disappeared on the configured network\. Status is uncertain\./u,
-  );
-  assert.match(screen, /action: "Copy sender address"/u);
+  assert.match(screen, /action: "Copy from"/u);
   assert.match(screen, /copied: "Recipient address copied"/u);
   assert.match(screen, /hint: "Copies the exact transaction hash"/u);
-  assert.match(screen, /Recovery options are on the Activity list\./u);
-  assert.match(screen, /Submission options are on the Activity list\./u);
+  assert.match(screen, /compactAddress\(value\)/u);
+  assert.match(screen, /compactTransactionHash\(value\)/u);
+  assert.match(screen, /accessibilityRole="button"/u);
   assert.match(screen, /Number\.isSafeInteger\(value\)/u);
   assert.match(screen, /return "Unavailable";/u);
   assert.match(screen, /detail\.chain\.availability === "enabled"/u);
@@ -67,18 +56,9 @@ test("Activity detail is a read-only inspector with distinct local and configure
   assert.match(screen, /availability === "not-configured"/u);
   assert.match(screen, /"Not configured"/u);
   assert.match(screen, /"Configuration unavailable"/u);
-  assert.match(
-    screen,
-    /This network is not configured in Wren\. No current network evidence is available\./u,
-  );
-  assert.match(
-    screen,
-    /This network is disabled in Wren\. No current network evidence is available\./u,
-  );
-  assert.match(
-    screen,
-    /could not read this network configuration\. No current network evidence is shown\./u,
-  );
+  assert.match(screen, /Add this network to check live status\./u);
+  assert.match(screen, /Turn on this network to check live status\./u);
+  assert.match(screen, /Live status could not be checked\./u);
   assert.match(
     screen,
     /detail\.chain\.availability === "enabled" && detail\.receipt/u,
@@ -89,8 +69,14 @@ test("Activity detail is a read-only inspector with distinct local and configure
   assert.doesNotMatch(screen, /detail\.chain\.configuration/u);
   assert.doesNotMatch(
     screen,
-    /rawTransaction|unsignedTransaction|signedTransaction|explorer|share|broadcast|simulate|retry/iu,
+    /rawTransaction|unsignedTransaction|signedTransaction|explorer|share|simulate/iu,
   );
+  assert.match(route, /submitProductionSignedTransaction/u);
+  assert.match(route, /reconcileProductionUncertainTransaction/u);
+  assert.match(route, /retryProductionUncertainTransaction/u);
+  assert.match(route, /The exact transaction was found on the network\./u);
+  assert.match(route, /Wren will resend the exact signed bytes/u);
+  assert.match(route, /Duplicate transaction risk/u);
 });
 
 test("Activity detail copies only exact public values with bounded, fenced feedback", () => {

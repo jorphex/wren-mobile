@@ -1,5 +1,11 @@
-import type { ReactNode, RefObject } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import {
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import type {
   ActivityDetail,
@@ -8,21 +14,37 @@ import type {
 import type { Eip7702ClearanceViewState } from "../../application/useEip7702Clearance";
 import { formatBaseUnits } from "../../domain/balance";
 import { findReviewedTokenCatalogEntry } from "../../domain/reviewedTokenCatalog";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
+import { compactAddress } from "../../design/addressPresentation";
+import {
+  wrenColors,
+  wrenFonts,
+  wrenSpace,
+  wrenTargets,
+  wrenTextStyles,
+} from "../../design/wren";
 import { WrenButton } from "../WrenButton";
+import { WrenActionShelf } from "../WrenActionShelf";
+import { WrenIcon } from "../WrenIcon";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
+import { TransactionLifecycle } from "./TransactionLifecycle";
 
 export function ActivityDetailScreen({
   copyFeedback,
   copyFailure,
   eip7702Clearance,
   onBack,
+  onCheckStatus,
   onCopy,
   onRefresh,
+  onRequestRetry,
+  onSubmitSigned,
+  recoveryAction,
+  recoveryNotice,
+  retryReady = false,
   snapshot,
   tokenPresentation,
   titleRef,
@@ -32,8 +54,16 @@ export function ActivityDetailScreen({
   copyFailure?: string | undefined;
   eip7702Clearance: Eip7702ClearanceViewState;
   onBack: () => void;
+  onCheckStatus: () => void;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   onRefresh: () => void;
+  onRequestRetry: (launcher: unknown) => void;
+  onSubmitSigned: () => void;
+  recoveryAction?: "check" | "retry" | "submit" | undefined;
+  recoveryNotice?:
+    | Readonly<{ message: string; tone: "danger" | "success" | "warning" }>
+    | undefined;
+  retryReady?: boolean;
   snapshot: ActivityDetailSnapshot;
   tokenPresentation?: Readonly<{
     decimals: number;
@@ -43,11 +73,27 @@ export function ActivityDetailScreen({
   titleRef: RefObject<Text | null>;
   valuesHidden?: boolean;
 }>) {
+  const readyDetail =
+    snapshot.phase === "ready" || snapshot.phase === "stale"
+      ? snapshot.detail
+      : null;
   return (
     <WrenScreen
+      actionShelf={
+        readyDetail ? (
+          <TransactionRecoveryShelf
+            action={recoveryAction}
+            kind={readyDetail.local.kind}
+            onCheckStatus={onCheckStatus}
+            onRequestRetry={onRequestRetry}
+            onSubmitSigned={onSubmitSigned}
+            retryReady={retryReady}
+            status={readyDetail.status}
+          />
+        ) : undefined
+      }
       hero={<DetailTitle titleRef={titleRef} />}
       onBack={onBack}
-      subtitle="Local facts and configured-network evidence are separate."
       title="Transaction details"
     >
       {snapshot.phase === "loading" ? <LoadingState /> : null}
@@ -62,6 +108,7 @@ export function ActivityDetailScreen({
             detail={snapshot.detail}
             eip7702Clearance={eip7702Clearance}
             onCopy={onCopy}
+            recoveryNotice={recoveryNotice}
             refreshedAtMs={snapshot.refreshedAtMs}
             {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
             valuesHidden={valuesHidden}
@@ -74,18 +121,71 @@ export function ActivityDetailScreen({
   );
 }
 
+function TransactionRecoveryShelf({
+  action,
+  kind,
+  onCheckStatus,
+  onRequestRetry,
+  onSubmitSigned,
+  retryReady,
+  status,
+}: Readonly<{
+  action?: "check" | "retry" | "submit" | undefined;
+  kind: ActivityDetail["local"]["kind"];
+  onCheckStatus: () => void;
+  onRequestRetry: (launcher: unknown) => void;
+  onSubmitSigned: () => void;
+  retryReady: boolean;
+  status: ActivityDetail["status"];
+}>) {
+  const retryLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
+  if (kind === "earn-workflow-step") return null;
+  if (status === "signed") {
+    return (
+      <WrenActionShelf>
+        <WrenButton
+          busy={action === "submit"}
+          busyLabel="Submitting…"
+          disabled={action !== undefined}
+          label="Submit transaction"
+          onPress={onSubmitSigned}
+        />
+      </WrenActionShelf>
+    );
+  }
+  if (status !== "uncertain") return null;
+  return (
+    <WrenActionShelf>
+      <WrenButton
+        busy={action === "check"}
+        busyLabel="Checking…"
+        disabled={action !== undefined}
+        label={retryReady ? "Check again" : "Check status"}
+        onPress={onCheckStatus}
+        variant={retryReady ? "secondary" : "primary"}
+      />
+      {retryReady ? (
+        <WrenButton
+          busy={action === "retry"}
+          busyLabel="Retrying…"
+          disabled={action !== undefined}
+          label="Retry same transaction"
+          onPress={() => onRequestRetry(retryLauncherRef.current)}
+          ref={retryLauncherRef}
+          variant="danger"
+        />
+      ) : null}
+    </WrenActionShelf>
+  );
+}
+
 function DetailTitle({
   titleRef,
 }: Readonly<{ titleRef: RefObject<Text | null> }>) {
   return (
-    <View style={styles.titleBlock}>
-      <Text accessibilityRole="header" ref={titleRef} style={styles.title}>
-        Transaction details
-      </Text>
-      <Text style={styles.subtitle}>
-        Local facts and configured-network evidence are separate.
-      </Text>
-    </View>
+    <Text accessibilityRole="header" ref={titleRef} style={styles.title}>
+      Transaction details
+    </Text>
   );
 }
 
@@ -142,6 +242,7 @@ function DetailContent({
   detail,
   eip7702Clearance,
   onCopy,
+  recoveryNotice,
   refreshedAtMs,
   tokenPresentation,
   valuesHidden,
@@ -151,6 +252,9 @@ function DetailContent({
   detail: ActivityDetail;
   eip7702Clearance: Eip7702ClearanceViewState;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
+  recoveryNotice?:
+    | Readonly<{ message: string; tone: "danger" | "success" | "warning" }>
+    | undefined;
   refreshedAtMs: number | null;
   tokenPresentation?: Readonly<{
     decimals: number;
@@ -159,6 +263,7 @@ function DetailContent({
   }>;
   valuesHidden: boolean;
 }>) {
+  const [technicalVisible, setTechnicalVisible] = useState(false);
   const local = detail.local;
   const recipient = local.erc20?.recipient ?? local.to;
   const nativeValue = nativeValueLabel(
@@ -182,13 +287,27 @@ function DetailContent({
 
   return (
     <View style={styles.flow}>
-      <WrenNotice
-        message={outcomeDescription(detail.status)}
-        title={outcomeLabel(detail.status)}
-        tone={outcomeTone(detail.status)}
+      <TransactionLifecycle
+        chainName={detail.chain.name}
+        confirmations={detail.receipt?.confirmations ?? null}
+        status={detail.status}
       />
 
-      <DetailSection title="Transfer and call facts">
+      {recoveryNotice ? (
+        <WrenNotice
+          message={recoveryNotice.message}
+          title={
+            recoveryNotice.tone === "danger"
+              ? "Could not update"
+              : recoveryNotice.tone === "success"
+                ? "Transaction updated"
+                : "Check before retrying"
+          }
+          tone={recoveryNotice.tone}
+        />
+      ) : null}
+
+      <DetailSection title="Transaction">
         <Fact label="Type" value={kindLabel(local.kind)} />
         <CopyFact
           copied={copyFeedback === "From"}
@@ -227,6 +346,14 @@ function DetailContent({
               />
             ) : null}
           </>
+        ) : null}
+        {local.transactionHash ? (
+          <CopyFact
+            copied={copyFeedback === "Transaction hash"}
+            label="Transaction hash"
+            onCopy={onCopy}
+            value={local.transactionHash}
+          />
         ) : null}
       </DetailSection>
 
@@ -275,16 +402,8 @@ function DetailContent({
         </DetailSection>
       ) : null}
 
-      <DetailSection title="Configured-network evidence">
-        <Fact label="Network" value={detail.chain.name} />
-        <Fact
-          label="Network status"
-          value={
-            detail.chain.availability === "enabled"
-              ? networkStatusLabel(detail.freshness)
-              : networkAvailabilityLabel(detail.chain.availability)
-          }
-        />
+      {detail.chain.availability !== "enabled" ||
+      detail.freshness !== "fresh" ? (
         <WrenNotice
           message={networkEvidenceCopy(
             detail.chain.availability,
@@ -292,110 +411,126 @@ function DetailContent({
             refreshedAtMs,
           )}
           title="Network evidence"
-          tone={detail.freshness === "fresh" ? "info" : "uncertain"}
+          tone="uncertain"
         />
-        {detail.chain.availability === "enabled" && detail.receipt ? (
-          <>
-            <Fact
-              label="Receipt result"
-              value={
-                detail.receipt.status === 1
-                  ? "Successful receipt"
-                  : "Failed receipt"
-              }
-            />
-            <Fact
-              label="Receipt block"
-              mono
-              value={receiptBlockNumber(detail.receipt.blockNumber)}
-            />
-            <Fact
-              label="Receipt block hash"
-              mono
-              value={detail.receipt.blockHash}
-            />
-            <Fact
-              label="Confirmations"
-              value={String(detail.receipt.confirmations)}
-            />
-            <WrenNotice
-              message="Receipt and confirmations do not prove finality."
-              title="Finality is not claimed"
-              tone="warning"
-            />
-          </>
-        ) : null}
-      </DetailSection>
+      ) : null}
 
-      <DetailSection title="Technical details">
-        <Fact label="Profile" value={local.profile} />
-        <Fact label="Chain" value={local.chainId} />
-        <Fact
-          label="Raw native value"
-          mono
-          value={
-            valuesHidden
-              ? MASKED_BALANCE_VALUE
-              : String(local.nativeValueBaseUnits)
-          }
-        />
-        <Fact label="Nonce" value={String(local.nonce)} />
-        <Fact label="Gas limit" value={String(local.gasLimit)} />
-        <Fact
-          label="Maximum fee per gas"
-          value={
-            valuesHidden ? MASKED_BALANCE_VALUE : String(local.maxFeePerGas)
-          }
-        />
-        <Fact
-          label="Priority fee per gas"
-          value={
-            valuesHidden
-              ? MASKED_BALANCE_VALUE
-              : String(local.maxPriorityFeePerGas)
-          }
-        />
-        <Fact
-          label="Raw maximum fee reserve"
-          value={
-            valuesHidden
-              ? MASKED_BALANCE_VALUE
-              : String(local.maxFeeReserveBaseUnits)
-          }
-        />
-        <Fact label="Calldata bytes" value={String(local.calldataByteCount)} />
-        {local.erc20 ? (
-          <>
-            <Fact
-              label="Raw token amount"
-              mono
-              value={
-                valuesHidden
-                  ? MASKED_BALANCE_VALUE
-                  : String(local.erc20.amountBaseUnits)
-              }
-            />
-            <Fact
-              label="Token contract"
-              mono
-              value={local.erc20.tokenContract}
-            />
-          </>
-        ) : null}
-        {local.calldataSelector ? (
-          <Fact label="Calldata selector" mono value={local.calldataSelector} />
-        ) : null}
-        <Fact label="Created" value={timeLabel(local.createdAt)} />
-        <Fact label="Last updated" value={timeLabel(local.updatedAt)} />
-        {local.transactionHash ? (
-          <CopyFact
-            copied={copyFeedback === "Transaction hash"}
-            label="Transaction hash"
-            onCopy={onCopy}
-            value={local.transactionHash}
+      <WrenButton
+        accessibilityHint="Shows or hides raw transaction fields"
+        label={
+          technicalVisible ? "Hide technical details" : "Show technical details"
+        }
+        onPress={() => setTechnicalVisible((current) => !current)}
+        variant="secondary"
+      />
+      {technicalVisible ? (
+        <DetailSection title="Technical details">
+          <Fact label="Profile" value={local.profile} />
+          <Fact label="Network" value={detail.chain.name} />
+          <Fact label="Chain" value={local.chainId} />
+          <Fact
+            label="Network status"
+            value={
+              detail.chain.availability === "enabled"
+                ? networkStatusLabel(detail.freshness)
+                : networkAvailabilityLabel(detail.chain.availability)
+            }
           />
-        ) : null}
-      </DetailSection>
+          <Fact
+            label="Raw native value"
+            mono
+            value={
+              valuesHidden
+                ? MASKED_BALANCE_VALUE
+                : String(local.nativeValueBaseUnits)
+            }
+          />
+          <Fact label="Nonce" value={String(local.nonce)} />
+          <Fact label="Gas limit" value={String(local.gasLimit)} />
+          <Fact
+            label="Maximum fee per gas"
+            value={
+              valuesHidden ? MASKED_BALANCE_VALUE : String(local.maxFeePerGas)
+            }
+          />
+          <Fact
+            label="Priority fee per gas"
+            value={
+              valuesHidden
+                ? MASKED_BALANCE_VALUE
+                : String(local.maxPriorityFeePerGas)
+            }
+          />
+          <Fact
+            label="Raw maximum fee reserve"
+            value={
+              valuesHidden
+                ? MASKED_BALANCE_VALUE
+                : String(local.maxFeeReserveBaseUnits)
+            }
+          />
+          <Fact
+            label="Calldata bytes"
+            value={String(local.calldataByteCount)}
+          />
+          {local.erc20 ? (
+            <>
+              <Fact
+                label="Raw token amount"
+                mono
+                value={
+                  valuesHidden
+                    ? MASKED_BALANCE_VALUE
+                    : String(local.erc20.amountBaseUnits)
+                }
+              />
+              <Fact
+                label="Token contract"
+                mono
+                value={local.erc20.tokenContract}
+              />
+            </>
+          ) : null}
+          {local.calldataSelector ? (
+            <Fact
+              label="Calldata selector"
+              mono
+              value={local.calldataSelector}
+            />
+          ) : null}
+          {detail.chain.availability === "enabled" && detail.receipt ? (
+            <>
+              <Fact
+                label="Receipt result"
+                value={
+                  detail.receipt.status === 1
+                    ? "Successful receipt"
+                    : "Failed receipt"
+                }
+              />
+              <Fact
+                label="Receipt block"
+                mono
+                value={receiptBlockNumber(detail.receipt.blockNumber)}
+              />
+              <Fact
+                label="Receipt block hash"
+                mono
+                value={detail.receipt.blockHash}
+              />
+              <Fact
+                label="Confirmations"
+                value={String(detail.receipt.confirmations)}
+              />
+              <Text style={styles.caution}>
+                Confirmations are not finality.
+              </Text>
+            </>
+          ) : null}
+          <Fact label="Created" value={timeLabel(local.createdAt)} />
+          <Fact label="Last updated" value={timeLabel(local.updatedAt)} />
+        </DetailSection>
+      ) : null}
 
       {copyFeedback ? (
         <WrenNotice
@@ -447,19 +582,42 @@ function CopyFact({
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   value: string;
 }>) {
+  const copy = copyControlCopy(label);
+  const visibleValue =
+    label === "Transaction hash"
+      ? compactTransactionHash(value)
+      : compactAddress(value);
   return (
-    <View style={styles.copyFact}>
-      <Fact label={label} mono value={value} />
-      <WrenButton
-        accessibilityHint={copyControlCopy(label).hint}
-        label={
-          copied ? copyControlCopy(label).copied : copyControlCopy(label).action
-        }
-        onPress={() => onCopy(value, label)}
-        variant="secondary"
-      />
-    </View>
+    <WrenFactRow
+      label={label}
+      value={
+        <Pressable
+          accessibilityHint={copy.hint}
+          accessibilityLabel={copied ? copy.copied : copy.action}
+          accessibilityRole="button"
+          onPress={() => onCopy(value, label)}
+          style={({ pressed }) => [
+            styles.copyValue,
+            pressed && styles.copyValuePressed,
+          ]}
+        >
+          <Text numberOfLines={1} style={styles.copyValueText}>
+            {visibleValue}
+          </Text>
+          <WrenIcon
+            color={copied ? wrenColors.success : wrenColors.textSecondary}
+            name={copied ? "check" : "copy"}
+            size={18}
+          />
+        </Pressable>
+      }
+    />
   );
+}
+
+function compactTransactionHash(value: string): string {
+  if (value.length <= 18) return value;
+  return `${value.slice(0, 10)}…${value.slice(-8)}`;
 }
 
 function nativeValueLabel(
@@ -498,46 +656,6 @@ function kindLabel(kind: ActivityDetail["local"]["kind"]): string {
   return "Contract call";
 }
 
-function outcomeLabel(status: ActivityDetail["status"]): string {
-  if (status === "interrupted") return "Review cancelled";
-  if (status === "monitoring-stopped") return "Monitoring stopped";
-  if (status === "confirmed") return "Successful receipt";
-  if (status === "failed") return "Failed receipt";
-  if (status === "reorged") return "Receipt reorganization observed";
-  if (status === "submitted") return "Sent to network";
-  if (status === "uncertain") return "Submission uncertain";
-  return "Signed locally";
-}
-
-function outcomeDescription(status: ActivityDetail["status"]): string {
-  if (status === "interrupted") return "No transaction was signed or sent.";
-  if (status === "monitoring-stopped")
-    return "Wren stopped monitoring after 30 days. No current network evidence is shown.";
-  if (status === "confirmed")
-    return "The configured network reported a successful receipt. This does not imply finality.";
-  if (status === "failed")
-    return "The configured network reported a failed receipt. This does not imply finality.";
-  if (status === "reorged")
-    return "An earlier receipt changed or disappeared on the configured network. Status is uncertain.";
-  if (status === "submitted")
-    return "The local record says the transaction was sent. No receipt has been found yet.";
-  if (status === "uncertain")
-    return "The submission result is uncertain. No failure is implied. Recovery options are on the Activity list.";
-  return "The local record contains signed transaction facts. No network submission is recorded. Submission options are on the Activity list.";
-}
-
-function outcomeTone(
-  status: ActivityDetail["status"],
-): "danger" | "pending" | "success" | "uncertain" | "warning" {
-  if (status === "confirmed") return "success";
-  if (status === "failed" || status === "reorged") return "danger";
-  if (status === "uncertain" || status === "monitoring-stopped") {
-    return "uncertain";
-  }
-  if (status === "submitted") return "pending";
-  return "warning";
-}
-
 function networkStatusLabel(freshness: ActivityDetail["freshness"]): string {
   if (freshness === "fresh") return "Fresh observation";
   if (freshness === "stale") return "Stale observation";
@@ -560,23 +678,21 @@ function networkEvidenceCopy(
   refreshedAtMs: number | null,
 ): string {
   if (availability === "disabled") {
-    return "This network is disabled in Wren. No current network evidence is available.";
+    return "Turn on this network to check live status.";
   }
   if (availability === "not-configured") {
-    return "This network is not configured in Wren. No current network evidence is available.";
+    return "Add this network to check live status.";
   }
   if (availability === "unavailable") {
-    return "Wren could not read this network configuration. No current network evidence is shown.";
+    return "Live status could not be checked.";
   }
   const observed =
     refreshedAtMs === null ? "" : ` Last checked ${timeLabel(refreshedAtMs)}.`;
-  if (freshness === "fresh")
-    return `Configured-network evidence may be incomplete.${observed}`;
+  if (freshness === "fresh") return `Live status may be incomplete.${observed}`;
   if (freshness === "stale")
-    return `Configured-network evidence is stale. Showing the last observed result.${observed}`;
-  if (freshness === "durable-only")
-    return "No current configured-network observation is available. Showing the durable local record.";
-  return "No configured-network observation is available. Showing local transaction facts only.";
+    return `Live status may be out of date.${observed}`;
+  if (freshness === "durable-only") return "Live status has not been checked.";
+  return "Live status is unavailable.";
 }
 
 function timeLabel(value: number): string {
@@ -605,20 +721,20 @@ function copyControlCopy(
 ): Readonly<{ action: string; copied: string; hint: string }> {
   if (label === "From") {
     return Object.freeze({
-      action: "Copy sender address",
+      action: "Copy from",
       copied: "Sender address copied",
       hint: "Copies the exact sender address",
     });
   }
   if (label === "To") {
     return Object.freeze({
-      action: "Copy recipient address",
+      action: "Copy to",
       copied: "Recipient address copied",
       hint: "Copies the exact recipient address",
     });
   }
   return Object.freeze({
-    action: "Copy transaction hash",
+    action: "Copy hash",
     copied: "Transaction hash copied",
     hint: "Copies the exact transaction hash",
   });
@@ -631,14 +747,25 @@ function copyFeedbackMessage(
 }
 
 const styles = StyleSheet.create({
-  titleBlock: { gap: wrenSpace[2] },
   title: wrenTextStyles.title,
-  subtitle: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
   flow: { gap: wrenSpace[4] },
-  copyFact: { gap: wrenSpace[2] },
-  evidenceNote: {
+  copyValue: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[2],
+    justifyContent: "flex-end",
+    minHeight: wrenTargets.action,
+    minWidth: wrenTargets.action,
+  },
+  copyValuePressed: { opacity: 0.72 },
+  copyValueText: {
+    ...wrenTextStyles.body,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.monoRegular,
+  },
+  caution: {
     ...wrenTextStyles.small,
-    color: wrenColors.textTertiary,
-    paddingTop: wrenSpace[2],
+    color: wrenColors.warning,
+    padding: wrenSpace[3],
   },
 });

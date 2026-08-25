@@ -1,4 +1,3 @@
-import { useRef, type ComponentRef } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -22,7 +21,6 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { compactAddress } from "../../design/addressPresentation";
-import { WrenButton } from "../WrenButton";
 import {
   activityNativeSymbol,
   activityNetworkLabel,
@@ -202,28 +200,12 @@ function timeLabel(milliseconds: number): string {
 export function ActivityTimelineRow({
   entry,
   onOpen,
-  onCheckStatus,
-  onRetryIdenticalBytes,
-  onSubmitSigned,
-  checkedAfterReconciliation = false,
-  recoveryAction,
-  recoveryDisabled = false,
   valuesHidden = true,
 }: {
   readonly entry: ActivityTimelineEntry;
   readonly onOpen: (operationId: string) => void;
-  readonly onCheckStatus?: (operationId: string) => void;
-  readonly onRetryIdenticalBytes?: (
-    operationId: string,
-    launcher: unknown,
-  ) => void;
-  readonly onSubmitSigned?: (operationId: string) => void;
-  readonly checkedAfterReconciliation?: boolean;
-  readonly recoveryAction?: "check" | "retry" | "submit";
-  readonly recoveryDisabled?: boolean;
   readonly valuesHidden?: boolean;
 }) {
-  const retryLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= wrenTextScale.extraLarge;
   const copy = STATUS_COPY[entry.status];
@@ -260,18 +242,6 @@ export function ActivityTimelineRow({
     entry.status === "reorged" ||
     entry.status === "failed" ||
     entry.status === "monitoring-stopped";
-  const showSignedAction =
-    transactionEntry &&
-    entry.kind !== "earn-workflow-step" &&
-    entry.status === "signed" &&
-    onSubmitSigned !== undefined;
-  const showUncertainActions =
-    transactionEntry &&
-    entry.kind !== "earn-workflow-step" &&
-    entry.status === "uncertain" &&
-    onCheckStatus !== undefined &&
-    onRetryIdenticalBytes !== undefined;
-  const showRecovery = showSignedAction || showUncertainActions;
   const accessibilityLabel = `${identity}. ${copy.label}.${value ? ` ${value}.` : ""} ${accessibilityContextLabel(entry)}. ${detail}${confirmationCopy}${evidenceIdentity}${stale ? " Last observed network evidence is shown." : ""}`;
   const summary = (
     <>
@@ -316,12 +286,9 @@ export function ActivityTimelineRow({
           accessibilityHint="Opens transaction details"
           accessibilityLabel={accessibilityLabel}
           accessibilityRole="button"
-          accessibilityState={{ disabled: recoveryDisabled }}
-          disabled={recoveryDisabled}
           onPress={() => onOpen(entry.operationId)}
           style={({ pressed }) => [
             styles.summaryPressable,
-            recoveryDisabled && styles.summaryDisabled,
             pressed && styles.pressed,
           ]}
         >
@@ -336,69 +303,6 @@ export function ActivityTimelineRow({
           {summary}
         </View>
       )}
-      {showRecovery ? (
-        <View style={[styles.recovery, largeText && styles.recoveryLarge]}>
-          <Text accessibilityRole="header" style={styles.recoveryTitle}>
-            {showSignedAction
-              ? "Signed transaction ready"
-              : "Transaction needs review"}
-          </Text>
-          <Text style={styles.recoveryMessage}>
-            {showSignedAction
-              ? "Submit the saved signed transaction. Wren will not ask you to sign again."
-              : checkedAfterReconciliation
-                ? "No evidence for the exact hash was found. Retry only the same signed transaction."
-                : "Check the exact transaction hash before retrying."}
-          </Text>
-          {entry.transactionHash ? (
-            <Text
-              accessible
-              accessibilityLabel={`Full transaction hash ${entry.transactionHash}`}
-              selectable
-              style={styles.hash}
-            >
-              Transaction hash {entry.transactionHash}
-            </Text>
-          ) : null}
-          {showSignedAction ? (
-            <WrenButton
-              busy={recoveryAction === "submit"}
-              busyLabel="Submitting saved transaction…"
-              disabled={recoveryDisabled}
-              label="Submit signed transaction"
-              onPress={() => onSubmitSigned(entry.operationId)}
-            />
-          ) : null}
-          {showUncertainActions ? (
-            <View style={styles.recoveryActions}>
-              <WrenButton
-                busy={recoveryAction === "check"}
-                busyLabel="Checking status…"
-                disabled={recoveryDisabled}
-                label="Check status"
-                onPress={() => onCheckStatus(entry.operationId)}
-                variant="secondary"
-              />
-              {checkedAfterReconciliation ? (
-                <WrenButton
-                  busy={recoveryAction === "retry"}
-                  busyLabel="Retrying identical bytes…"
-                  disabled={recoveryDisabled}
-                  label="Retry same signed transaction"
-                  onPress={() =>
-                    onRetryIdenticalBytes(
-                      entry.operationId,
-                      retryLauncherRef.current,
-                    )
-                  }
-                  ref={retryLauncherRef}
-                  variant="danger"
-                />
-              ) : null}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -437,29 +341,6 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[1],
   },
   rowWithDetail: { paddingBottom: wrenSpace[2] },
-  recovery: {
-    ...wrenBevels.sunken,
-    gap: wrenSpace[2],
-    marginBottom: wrenSpace[3],
-    marginLeft: 36,
-    marginTop: wrenSpace[2],
-    padding: wrenSpace[3],
-  },
-  recoveryLarge: { marginLeft: 0 },
-  recoveryTitle: {
-    ...wrenTextStyles.body,
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-  },
-  recoveryMessage: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-  },
-  recoveryActions: { gap: wrenSpace[2] },
-  hash: {
-    ...wrenTextStyles.mono,
-    color: wrenColors.textMuted,
-  },
   summary: {
     alignItems: "center",
     flexDirection: "row",
@@ -467,7 +348,6 @@ const styles = StyleSheet.create({
     minHeight: 52,
   },
   summaryPressable: { minHeight: wrenTargets.action },
-  summaryDisabled: { opacity: 0.56 },
   summaryLarge: { alignItems: "flex-start" },
   summaryCopy: {
     alignItems: "center",

@@ -15,7 +15,7 @@ test("Activity fences route-owned work when it loses foreground authority", asyn
   );
   assert.match(
     source,
-    /const invalidateRouteWork = useCallback\(\(\) => \{[\s\S]*?refreshGeneration\.current \+= 1;[\s\S]*?controllerRef\.current\?\.abort\(\);[\s\S]*?incoming\.cancel\(\);[\s\S]*?setRecovery\(undefined\);[\s\S]*?setRetryCandidate\(undefined\);[\s\S]*?setClearCandidates\(undefined\)/u,
+    /const invalidateRouteWork = useCallback\(\(\) => \{[\s\S]*?refreshGeneration\.current \+= 1;[\s\S]*?incoming\.cancel\(\);[\s\S]*?setRefreshIndicatorVisible\(false\);[\s\S]*?setClearCandidates\(undefined\)/u,
   );
   assert.match(
     source,
@@ -28,7 +28,11 @@ test("Activity fences route-owned work when it loses foreground authority", asyn
   assert.match(source, /if \(!isInteractive\(\)\) return;/u);
   assert.match(
     source,
-    /if \(controller\.signal\.aborted \|\| !isInteractive\(\)\) return;/u,
+    /if \(generation !== refreshGeneration\.current \|\| !isInteractive\(\)\)/u,
+  );
+  assert.doesNotMatch(
+    source,
+    /onSubmitSigned|onCheckStatus|onRetryIdenticalBytes/u,
   );
 });
 

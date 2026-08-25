@@ -21,6 +21,7 @@ import type { EvmChainConfig } from "../../domain/chain";
 import type { Contact } from "../../domain/contact";
 import type { NativeMaxQuote } from "../../domain/nativeMaxQuote";
 import { compactAddress } from "../../design/addressPresentation";
+import { networkPresentationName } from "../../design/networkPresentation";
 import type {
   ParsedAddressQr,
   AddressQrChainMatch,
@@ -96,6 +97,7 @@ export const NativeTransferComposer = forwardRef<
     readonly usingMax: boolean;
   }
 >(function NativeTransferComposer(props, headingRef) {
+  const networkName = networkPresentationName(props.chain.id, props.chain.name);
   const recipientRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const amountRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const recipientActionRef = useRef<React.ElementRef<typeof Pressable>>(null);
@@ -241,7 +243,7 @@ export const NativeTransferComposer = forwardRef<
                 <WrenButton
                   ref={recipientActionRef}
                   accessibilityLabel="Choose a saved contact"
-                  label="Saved contact"
+                  label="Contacts"
                   onPress={props.onOpenContacts}
                   style={styles.secondaryButton}
                   variant="secondary"
@@ -336,7 +338,7 @@ export const NativeTransferComposer = forwardRef<
         <Field label="Sending with">
           <Pressable
             accessibilityHint="Choose another asset or network"
-            accessibilityLabel={`Sending with ${props.chain.nativeCurrency.symbol} on ${props.chain.name}`}
+            accessibilityLabel={`Sending with ${props.chain.nativeCurrency.symbol} on ${networkName}`}
             accessibilityRole="button"
             onPress={props.onChooseAsset}
             style={({ pressed }) => [
@@ -346,7 +348,7 @@ export const NativeTransferComposer = forwardRef<
           >
             <SendNetworkIdentity
               chainId={props.chain.id}
-              name={props.chain.name}
+              name={networkName}
               symbol={props.chain.nativeCurrency.symbol}
               testnet={props.chain.testnet}
             />
@@ -440,9 +442,6 @@ export function SendContactPicker({
       title="Saved contacts"
       visible={open}
     >
-      <Text style={styles.modalBody}>
-        Names are local labels, not verification. Review the full address.
-      </Text>
       <View style={styles.contactSearch}>
         <WrenInput
           autoCapitalize="none"
@@ -454,13 +453,15 @@ export function SendContactPicker({
           returnKeyType="search"
           value={query}
         />
-        <Text
-          accessibilityLiveRegion="polite"
-          style={styles.contactSearchStatus}
-        >
-          {visibleContacts.length}{" "}
-          {visibleContacts.length === 1 ? "contact" : "contacts"}
-        </Text>
+        {query.trim().length > 0 ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={styles.contactSearchStatus}
+          >
+            {visibleContacts.length}{" "}
+            {visibleContacts.length === 1 ? "contact" : "contacts"}
+          </Text>
+        ) : null}
       </View>
       <FlatList
         contentContainerStyle={styles.contactList}
@@ -686,7 +687,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[3],
     justifyContent: "space-between",
   },
-  availableRowLargeText: { alignItems: "flex-start", flexDirection: "column" },
+  availableRowLargeText: { alignItems: "center", flexDirection: "row" },
   availableText: {
     ...wrenTextStyles.small,
     color: wrenColors.textTertiary,
@@ -703,7 +704,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     minHeight: 48,
   },
-  recipientStatusSlotLargeText: { minHeight: 64 },
+  recipientStatusSlotLargeText: { minHeight: 56 },
   resolvedRecipientCopy: { flex: 1, minWidth: 0 },
   resolvedAddress: {
     ...wrenTextStyles.mono,

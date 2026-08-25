@@ -126,6 +126,14 @@ describe("transaction inspector", () => {
     assert.equal("rawTransaction" in native, false);
     assert.equal("unsignedTransaction" in native, false);
 
+    const zeroValue = inspectTransactionOperation(
+      source("native-transfer-type2-v1", "submitted", "0x", 0n),
+    );
+    assert.equal(zeroValue.kind, "native-transfer");
+    assert.equal(zeroValue.nativeValueBaseUnits, 0n);
+    assert.equal(zeroValue.calldataByteCount, 0);
+    assert.ok(zeroValue.transactionHash);
+
     const interrupted = inspectTransactionOperation(
       source("native-transfer-type2-v1", "interrupted"),
     );

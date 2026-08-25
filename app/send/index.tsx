@@ -93,15 +93,10 @@ import {
   type RecipientError,
   type RecipientStatus,
 } from "../../src/components/send/SendComposer";
-import {
-  SendOutcome,
-  type SendOutcomeState,
-} from "../../src/components/send/SendOutcome";
 import { Erc20TransferComposer } from "../../src/components/send/Erc20SendPresentation";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
-type Stage = "new" | "outcome";
 const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 
 interface SendMessage {
@@ -249,11 +244,9 @@ export default function SendScreen() {
   const [scannedFormat, setScannedFormat] =
     useState<ParsedAddressQr["format"]>();
   const [copyFeedback, setCopyFeedback] = useState(false);
-  const [stage, setStage] = useState<Stage>("new");
   const [maxQuote, setMaxQuote] = useState<NativeMaxQuote>();
   const [loading, setLoading] = useState<"max" | "execution">();
   const [message, setMessage] = useState<SendMessage>();
-  const [executionOutcome, setExecutionOutcome] = useState<SendOutcomeState>();
   const loadGeneration = useRef(0);
   const requestGeneration = useRef(0);
   const activeRouter = useRef<RpcRouter | undefined>(undefined);
@@ -399,9 +392,7 @@ export default function SendScreen() {
 
   const invalidateReview = useCallback(() => {
     cancelRequests();
-    setStage("new");
     clearMaxAmount();
-    setExecutionOutcome(undefined);
     setMessage(undefined);
   }, [cancelRequests, clearMaxAmount]);
 
@@ -572,8 +563,6 @@ export default function SendScreen() {
         setAmountDecimal("");
       }
       setMaxQuote(undefined);
-      setStage("new");
-      setExecutionOutcome(undefined);
       setMessage({
         text: "Max quote expired. Calculate Max again.",
         tone: "error",
@@ -588,7 +577,7 @@ export default function SendScreen() {
       if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
     });
     return () => cancelAnimationFrame(frame);
-  }, [stage]);
+  }, []);
 
   const leaveSend = () => {
     if (router.canGoBack()) router.back();
@@ -599,16 +588,10 @@ export default function SendScreen() {
     (choice: SendAssetChoice) => {
       cancelRequests();
       ensController.withdraw();
-      setManualAddress("");
-      setManualRecipientProvenance("manual");
-      setEnsObservation(undefined);
-      setRecipientStatus("empty");
-      setRecipientError(undefined);
-      setContactId(undefined);
+      // Asset changes invalidate amount and fee evidence, not the recipient the
+      // user already chose. The recipient is revalidated against the new route.
       setAmountDecimal("");
       setMaxQuote(undefined);
-      setStage("new");
-      setExecutionOutcome(undefined);
       setMessage(undefined);
       setAssetPickerOpen(false);
       router.replace(
@@ -880,8 +863,10 @@ export default function SendScreen() {
         return;
       }
       if (!("operation" in result)) throw new Error("invalid transfer result");
-      setExecutionOutcome(result);
-      setStage("outcome");
+      router.replace({
+        pathname: "/activity/[operationId]",
+        params: { operationId: result.operation.operationId },
+      });
     } catch (error) {
       if (generation === requestGeneration.current && focused.current) {
         setMessage(safeFailure(error, true));
@@ -902,6 +887,7 @@ export default function SendScreen() {
     publicState,
     recipientInput,
     revalidateEnsForAdmission,
+    router,
     selectedSigner,
     vault,
   ]);
@@ -997,29 +983,19 @@ export default function SendScreen() {
 
   const actionShelf = (
     <WrenActionShelf>
-      {stage === "new" ? (
-        <WrenButton
-          accessibilityHint="Opens the protected review before anything is signed"
-          busy={loading === "execution"}
-          busyLabel="Opening secure review…"
-          disabled={
-            !canReview ||
-            loading !== undefined ||
-            vault.phase !== "ready" ||
-            !vault.status.canSignNativeTransfer
-          }
-          label="Review and send"
-          onPress={() => void executeTransfer()}
-        />
-      ) : stage === "outcome" && executionOutcome ? (
-        <>
-          <WrenButton label="Done" onPress={leaveSend} variant="secondary" />
-          <WrenButton
-            label="View Activity"
-            onPress={() => navigateOnce("/activity")}
-          />
-        </>
-      ) : null}
+      <WrenButton
+        accessibilityHint="Opens the protected review before anything is signed"
+        busy={loading === "execution"}
+        busyLabel="Opening secure review…"
+        disabled={
+          !canReview ||
+          loading !== undefined ||
+          vault.phase !== "ready" ||
+          !vault.status.canSignNativeTransfer
+        }
+        label="Review and send"
+        onPress={() => void executeTransfer()}
+      />
     </WrenActionShelf>
   );
 
@@ -1146,7 +1122,12 @@ export default function SendScreen() {
           key={`${routeAsset.chainId}:${routeAsset.contractAddress}`}
           onChooseAsset={() => setAssetPickerOpen(true)}
           onDone={leaveSend}
-          onViewActivity={() => navigateOnce("/activity")}
+          onOpenOperation={(operationId) =>
+            router.replace({
+              pathname: "/activity/[operationId]",
+              params: { operationId },
+            })
+          }
           publicState={publicState}
           route={routeAsset}
         />
@@ -1175,90 +1156,86 @@ export default function SendScreen() {
           }
           style={styles.flow}
         >
-          {stage === "new" ? (
-            <NativeTransferComposer
-              amountsHidden={privacy.accountValuesHidden}
-              amountDecimal={amountDecimal}
-              amountExceedsBalance={amountExceedsBalance}
-              amountInvalid={amountInvalid}
-              balanceUnavailable={nativeBalance.phase === "error"}
-              balanceText={
-                balanceKnown
-                  ? amountText(
-                      nativeBalance.balance.baseUnits,
-                      publicState.chain.nativeCurrency,
-                    )
-                  : nativeBalance.phase === "loading"
-                    ? "Loading balance…"
-                    : "Balance unavailable"
-              }
-              canReview={canReview && loading !== "execution"}
-              canUseMax={
-                Boolean(selectedSigner) &&
-                Boolean(resolvedRecipient) &&
-                recipientStatus === "resolved" &&
-                loading === undefined &&
-                !privacy.accountValuesHidden
-              }
-              chain={publicState.chain}
-              contact={selectedContact}
-              contactPickerOpen={contactPickerOpen}
-              scannerOpen={scanOpen}
-              manualAddress={manualAddress}
-              manualCanonicalAddress={
-                resolvedRecipient?.kind === "address"
-                  ? resolvedRecipient.address
-                  : undefined
-              }
-              manualRecipientProvenance={manualRecipientProvenance}
-              scannedFormat={scannedFormat}
-              maxQuote={maxQuote}
-              maxPrivacyHidden={privacy.accountValuesHidden}
-              onAmountChange={(value) => {
-                cancelRequests();
-                clearMaxAmount();
-                setAmountDecimal(value);
-              }}
-              onClearRecipient={() => {
-                cancelRequests();
-                clearMaxAmount();
-                ensController.withdraw();
-                setCopyFeedback(false);
-                setEnsObservation(undefined);
-                setRecipientError(undefined);
-                setRecipientStatus("empty");
-                setContactId(undefined);
-                setManualRecipientProvenance("manual");
-                setScannedFormat(undefined);
-                setManualAddress("");
-              }}
-              onChooseAsset={() => setAssetPickerOpen(true)}
-              onOpenContacts={openContactPicker}
-              onOpenScanner={openScanner}
-              onCopyRecipient={() => void copyResolvedRecipient()}
-              onRefreshBalance={nativeBalance.refresh}
-              onReview={() => void executeTransfer()}
-              onUseMax={() => void buildMax()}
-              onSetManualAddress={setManualRecipient}
-              recentRecipientSuggestions={
-                <RecentRecipientSuggestions
-                  accountId={selectedSigner?.id}
-                  chainId={publicState.chain.id}
-                  database={database}
-                  onChoose={setManualRecipient}
-                />
-              }
-              recipientValid={Boolean(resolvedRecipient)}
-              recipientStatus={recipientStatus}
-              recipientError={recipientError}
-              recipientCopied={copyFeedback}
-              usingMax={loading === "max"}
-              ref={stageHeading}
-              signer={publicState.signer}
-            />
-          ) : stage === "outcome" && executionOutcome ? (
-            <SendOutcome outcome={executionOutcome} ref={stageHeading} />
-          ) : null}
+          <NativeTransferComposer
+            amountsHidden={privacy.accountValuesHidden}
+            amountDecimal={amountDecimal}
+            amountExceedsBalance={amountExceedsBalance}
+            amountInvalid={amountInvalid}
+            balanceUnavailable={nativeBalance.phase === "error"}
+            balanceText={
+              balanceKnown
+                ? amountText(
+                    nativeBalance.balance.baseUnits,
+                    publicState.chain.nativeCurrency,
+                  )
+                : nativeBalance.phase === "loading"
+                  ? "Loading balance…"
+                  : "Balance unavailable"
+            }
+            canReview={canReview && loading !== "execution"}
+            canUseMax={
+              Boolean(selectedSigner) &&
+              Boolean(resolvedRecipient) &&
+              recipientStatus === "resolved" &&
+              loading === undefined &&
+              !privacy.accountValuesHidden
+            }
+            chain={publicState.chain}
+            contact={selectedContact}
+            contactPickerOpen={contactPickerOpen}
+            scannerOpen={scanOpen}
+            manualAddress={manualAddress}
+            manualCanonicalAddress={
+              resolvedRecipient?.kind === "address"
+                ? resolvedRecipient.address
+                : undefined
+            }
+            manualRecipientProvenance={manualRecipientProvenance}
+            scannedFormat={scannedFormat}
+            maxQuote={maxQuote}
+            maxPrivacyHidden={privacy.accountValuesHidden}
+            onAmountChange={(value) => {
+              cancelRequests();
+              clearMaxAmount();
+              setAmountDecimal(value);
+            }}
+            onClearRecipient={() => {
+              cancelRequests();
+              clearMaxAmount();
+              ensController.withdraw();
+              setCopyFeedback(false);
+              setEnsObservation(undefined);
+              setRecipientError(undefined);
+              setRecipientStatus("empty");
+              setContactId(undefined);
+              setManualRecipientProvenance("manual");
+              setScannedFormat(undefined);
+              setManualAddress("");
+            }}
+            onChooseAsset={() => setAssetPickerOpen(true)}
+            onOpenContacts={openContactPicker}
+            onOpenScanner={openScanner}
+            onCopyRecipient={() => void copyResolvedRecipient()}
+            onRefreshBalance={nativeBalance.refresh}
+            onReview={() => void executeTransfer()}
+            onUseMax={() => void buildMax()}
+            onSetManualAddress={setManualRecipient}
+            recentRecipientSuggestions={
+              <RecentRecipientSuggestions
+                accountId={selectedSigner?.id}
+                chainId={publicState.chain.id}
+                database={database}
+                onChoose={setManualRecipient}
+              />
+            }
+            recipientValid={Boolean(resolvedRecipient)}
+            recipientStatus={recipientStatus}
+            recipientError={recipientError}
+            recipientCopied={copyFeedback}
+            usingMax={loading === "max"}
+            ref={stageHeading}
+            signer={publicState.signer}
+          />
           {message ? (
             <WrenNotice
               message={message.text}
@@ -1334,14 +1311,14 @@ function Erc20SendScreen({
   focused,
   onChooseAsset,
   onDone,
-  onViewActivity,
+  onOpenOperation,
   publicState,
   route,
 }: {
   readonly focused: boolean;
   readonly onChooseAsset: () => void;
   readonly onDone: () => void;
-  readonly onViewActivity: () => void;
+  readonly onOpenOperation: (operationId: string) => void;
   readonly publicState: PublicState;
   readonly route: Extract<SendRouteAsset, { readonly kind: "erc20" }>;
 }) {
@@ -1364,7 +1341,6 @@ function Erc20SendScreen({
     useState<RecipientStatus>("empty");
   const [recipientError, setRecipientError] = useState<RecipientError>();
   const [amountDecimal, setAmountDecimal] = useState("");
-  const [outcome, setOutcome] = useState<SendOutcomeState>();
   const [message, setMessage] = useState<SendMessage>();
   const [loading, setLoading] = useState<"execution">();
   const [contactOpen, setContactOpen] = useState(false);
@@ -1470,7 +1446,7 @@ function Erc20SendScreen({
       if (node) AccessibilityInfo.setAccessibilityFocus(node);
     });
     return () => cancelAnimationFrame(frame);
-  }, [outcome]);
+  }, []);
 
   const resolvedRecipient = useMemo(() => {
     try {
@@ -1588,7 +1564,7 @@ function Erc20SendScreen({
       } else if (result.outcome === "interrupted") {
         setMessage(undefined);
       } else if ("operation" in result) {
-        setOutcome(result);
+        onOpenOperation(result.operation.operationId);
       }
     } catch {
       if (request === generation.current && focused && appIsActive.current) {
@@ -1610,6 +1586,7 @@ function Erc20SendScreen({
     cancel,
     database,
     focused,
+    onOpenOperation,
     publicState.signer.id,
     resolvedRecipient,
     revalidateEns,
@@ -1619,7 +1596,6 @@ function Erc20SendScreen({
   const setRecipient = useCallback(
     (value: string, source: ManualRecipientProvenance = "manual") => {
       cancel();
-      setOutcome(undefined);
       setContactId(undefined);
       setEnsObservation(undefined);
       setRecipientError(undefined);
@@ -1653,9 +1629,7 @@ function Erc20SendScreen({
   };
 
   const definition = token?.definition;
-  const main = outcome ? (
-    <SendOutcome outcome={outcome} ref={heading} />
-  ) : definition ? (
+  const main = definition ? (
     <Erc20TransferComposer
       accountValuesHidden={privacy.accountValuesHidden}
       amountDecimal={amountDecimal}
@@ -1737,24 +1711,13 @@ function Erc20SendScreen({
         actionShelf={
           definition ? (
             <WrenActionShelf>
-              {outcome ? (
-                <>
-                  <WrenButton
-                    label="Done"
-                    onPress={onDone}
-                    variant="secondary"
-                  />
-                  <WrenButton label="View Activity" onPress={onViewActivity} />
-                </>
-              ) : (
-                <WrenButton
-                  busy={loading === "execution"}
-                  busyLabel="Opening secure review…"
-                  disabled={!canReview}
-                  label="Review and send"
-                  onPress={() => void executeTransfer()}
-                />
-              )}
+              <WrenButton
+                busy={loading === "execution"}
+                busyLabel="Opening secure review…"
+                disabled={!canReview}
+                label="Review and send"
+                onPress={() => void executeTransfer()}
+              />
             </WrenActionShelf>
           ) : undefined
         }

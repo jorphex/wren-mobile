@@ -270,6 +270,7 @@ export function EarnWorkflowActions({
   );
   const resumeProfile = matching ? nextProfile(matching) : null;
   const waiting = matching && resumeProfile === null;
+  const waitingOperationId = matching?.steps.at(-1)?.operationId;
   const hasAmbiguousLockedExitHandoffs =
     vault.id === "ethereum-yvusd" &&
     variantId === "locked" &&
@@ -364,6 +365,15 @@ export function EarnWorkflowActions({
             { signal: controller.signal },
           );
           if (!current()) return;
+          if (
+            result.outcome === "submitted" ||
+            result.outcome === "uncertain"
+          ) {
+            navigateOnce({
+              pathname: "/activity/[operationId]",
+              params: { operationId: result.operation.operationId },
+            });
+          }
           setMessage(
             result.outcome === "submitted"
               ? undefined
@@ -517,10 +527,16 @@ export function EarnWorkflowActions({
       {waiting ? (
         <EarnNotice
           action={{
-            label: "Open Activity",
-            onPress: () => navigateOnce("/activity"),
+            label: waitingOperationId ? "View transaction" : "Open Activity",
+            onPress: () =>
+              waitingOperationId
+                ? navigateOnce({
+                    pathname: "/activity/[operationId]",
+                    params: { operationId: waitingOperationId },
+                  })
+                : navigateOnce("/activity"),
           }}
-          text="Submitted. Check Activity before another step."
+          text="Waiting for this step to confirm."
         />
       ) : hasAmbiguousLockedExitHandoffs &&
         currentAction === "withdraw" ? null : (

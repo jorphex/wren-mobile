@@ -47,11 +47,6 @@ export function ActivityScreen({
   onClear,
   onOpen,
   onRefresh,
-  onCheckStatus,
-  onRetryIdenticalBytes,
-  onSubmitSigned,
-  checkedUncertain = new Set(),
-  recovery,
   notice,
   refreshing = false,
   valuesHidden = true,
@@ -64,17 +59,6 @@ export function ActivityScreen({
   ) => void;
   readonly onOpen: (operationId: string) => void;
   readonly onRefresh: () => void;
-  readonly onCheckStatus?: (operationId: string) => void;
-  readonly onRetryIdenticalBytes?: (
-    operationId: string,
-    launcher: unknown,
-  ) => void;
-  readonly onSubmitSigned?: (operationId: string) => void;
-  readonly checkedUncertain?: ReadonlySet<string>;
-  readonly recovery?: Readonly<{
-    action: "check" | "retry" | "submit";
-    operationId: string;
-  }>;
   readonly notice?: Readonly<{
     message: string;
     tone: "error" | "notice";
@@ -91,8 +75,7 @@ export function ActivityScreen({
       filterActivityEntries(snapshot.entries, NO_ARCHIVED_ACTIVITY, filters),
     [filters, snapshot.entries],
   );
-  const loading =
-    snapshot.phase === "loading" || refreshing || recovery !== undefined;
+  const loading = snapshot.phase === "loading" || refreshing;
   const hasNotice = snapshot.phase === "stale" || snapshot.truncated;
   const canControl = snapshot.phase === "ready" || snapshot.phase === "stale";
 
@@ -135,21 +118,9 @@ export function ActivityScreen({
                   style={index > 0 ? styles.timelineRowSpacing : undefined}
                 >
                   <ActivityTimelineRow
-                    checkedAfterReconciliation={checkedUncertain.has(
-                      entry.operationId,
-                    )}
                     entry={entry}
                     valuesHidden={valuesHidden}
                     onOpen={onOpen}
-                    recoveryDisabled={recovery !== undefined}
-                    {...(onCheckStatus ? { onCheckStatus } : {})}
-                    {...(onRetryIdenticalBytes
-                      ? { onRetryIdenticalBytes }
-                      : {})}
-                    {...(onSubmitSigned ? { onSubmitSigned } : {})}
-                    {...(recovery?.operationId === entry.operationId
-                      ? { recoveryAction: recovery.action }
-                      : {})}
                   />
                 </View>
               ))}
@@ -202,9 +173,6 @@ export function ActivityScreen({
         ListFooterComponent={
           snapshot.entries.length > 0 ? (
             <>
-              <Text style={styles.evidenceNote}>
-                Recent local activity only.
-              </Text>
               {onClear && snapshot.entries.some(canClearActivityEntry) ? (
                 <WrenButton
                   accessibilityHint="Removes eligible recent records, all settled connected-app and incoming-token presentation records, and saved recent recipients. Older transaction records not shown stay on this device."
@@ -514,11 +482,6 @@ const styles = StyleSheet.create({
     minWidth: 80,
   },
   filterStacked: { flexBasis: "100%", minWidth: 0 },
-  evidenceNote: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    paddingTop: wrenSpace[4],
-  },
   empty: {
     gap: wrenSpace[1],
     minHeight: 96,

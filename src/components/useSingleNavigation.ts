@@ -12,7 +12,7 @@ import {
   navigationLocationKey,
 } from "../application/navigationSingleFlight";
 
-/** Runs a forward Router action through the app-wide launch fence. */
+/** Pushes one forward destination through the app-wide launch fence. */
 export function useSingleNavigation() {
   const router = useRouter();
   const pathname = usePathname();
@@ -51,7 +51,7 @@ export function useSingleNavigation() {
     (href: Href) =>
       gate.run(owner.current, () => {
         launchedFromLocation.current = locationKey;
-        router.navigate(href);
+        router.push(href);
       }),
     [gate, locationKey, router],
   );

@@ -10,11 +10,18 @@ import {
 } from "react-native";
 
 import { useActivityDetail } from "../../src/application/useActivityDetail";
+import {
+  reconcileProductionUncertainTransaction,
+  retryProductionUncertainTransaction,
+  submitProductionSignedTransaction,
+} from "../../src/application/transactionExecutionRuntime.native";
 import { listCustomErc20Definitions } from "../../src/adapters/sqlite/customErc20Definitions";
 import { useEip7702Clearance } from "../../src/application/useEip7702Clearance";
 import { ActivityDetailScreen } from "../../src/components/activity/ActivityDetailScreen";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useSingleAction } from "../../src/components/useSingleAction";
+import { WrenNotice } from "../../src/components/WrenNotice";
+import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 
 type CopyLabel = "From" | "To" | "Transaction hash";
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
@@ -26,14 +33,25 @@ export default function ActivityDetailRoute() {
   const copyAction = useSingleAction();
   const params = useLocalSearchParams<{ operationId?: string | string[] }>();
   const titleRef = useRef<Text>(null);
+  const retryLauncherRef = useRef<unknown>(null);
   const focused = useRef(false);
   const appActive = useRef(AppState.currentState === "active");
+  const recoveryController = useRef<AbortController | undefined>(undefined);
   const copyGeneration = useRef(0);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
   const [copyFeedback, setCopyFeedback] = useState<CopyLabel>();
   const [copyFailure, setCopyFailure] = useState<string>();
+  const [recoveryAction, setRecoveryAction] = useState<
+    "check" | "retry" | "submit"
+  >();
+  const [recoveryNotice, setRecoveryNotice] = useState<
+    | Readonly<{ message: string; tone: "danger" | "success" | "warning" }>
+    | undefined
+  >();
+  const [retryReady, setRetryReady] = useState(false);
+  const [retryReviewVisible, setRetryReviewVisible] = useState(false);
   const [loadedTokenPresentation, setLoadedTokenPresentation] = useState<
     | Readonly<{
         identity: string;
@@ -126,8 +144,12 @@ export default function ActivityDetailRoute() {
       });
       return () => {
         focused.current = false;
+        recoveryController.current?.abort();
+        recoveryController.current = undefined;
         cancelAnimationFrame(frame);
         clearCopyFeedback();
+        setRecoveryAction(undefined);
+        setRetryReviewVisible(false);
       };
     }, [clearCopyFeedback]),
   );
@@ -139,6 +161,10 @@ export default function ActivityDetailRoute() {
       appActive.current = nextState === "active";
       if (!appActive.current) clearCopyFeedback();
       if (!appActive.current) {
+        recoveryController.current?.abort();
+        recoveryController.current = undefined;
+        setRecoveryAction(undefined);
+        setRetryReviewVisible(false);
         tokenPresentationGeneration.current += 1;
         setLoadedTokenPresentation(undefined);
       }
@@ -193,19 +219,146 @@ export default function ActivityDetailRoute() {
     else router.replace("/activity");
   }, [clearCopyFeedback, router]);
 
+  const runRecovery = useCallback(
+    async (action: "check" | "retry" | "submit") => {
+      if (
+        !operationId ||
+        recoveryController.current ||
+        !focused.current ||
+        !appActive.current
+      ) {
+        return;
+      }
+      const controller = new AbortController();
+      recoveryController.current = controller;
+      setRecoveryAction(action);
+      setRecoveryNotice(undefined);
+      try {
+        const options = { signal: controller.signal };
+        const result =
+          action === "submit"
+            ? await submitProductionSignedTransaction(
+                database,
+                operationId,
+                options,
+              )
+            : action === "check"
+              ? await reconcileProductionUncertainTransaction(
+                  database,
+                  operationId,
+                  options,
+                )
+              : await retryProductionUncertainTransaction(
+                  database,
+                  operationId,
+                  options,
+                );
+        if (
+          controller.signal.aborted ||
+          !focused.current ||
+          !appActive.current
+        ) {
+          return;
+        }
+        if (result.outcome === "submitted") {
+          setRetryReady(false);
+          setRecoveryNotice({
+            message:
+              action === "check"
+                ? "The exact transaction was found on the network."
+                : "The transaction was submitted.",
+            tone: "success",
+          });
+        } else {
+          setRetryReady(action === "check");
+          setRecoveryNotice({
+            message:
+              action === "check"
+                ? "No network evidence was found for this exact hash."
+                : "Submission is still uncertain. Check again before retrying.",
+            tone: "warning",
+          });
+        }
+        await detail.refresh();
+      } catch {
+        if (
+          !controller.signal.aborted &&
+          focused.current &&
+          appActive.current
+        ) {
+          setRecoveryNotice({
+            message:
+              action === "check"
+                ? "Status could not be checked. Nothing was resent."
+                : "The transaction could not be submitted. Check its status before trying again.",
+            tone: "danger",
+          });
+          await detail.refresh();
+        }
+      } finally {
+        if (recoveryController.current === controller) {
+          recoveryController.current = undefined;
+          if (focused.current && appActive.current) {
+            setRecoveryAction(undefined);
+          }
+        }
+      }
+    },
+    [database, detail, operationId],
+  );
+
+  const requestRetry = useCallback(
+    (launcher: unknown) => {
+      if (!retryReady || recoveryAction !== undefined) return;
+      retryLauncherRef.current = launcher;
+      setRetryReviewVisible(true);
+    },
+    [recoveryAction, retryReady],
+  );
+
+  const confirmRetry = useCallback(() => {
+    if (!retryReady || recoveryAction !== undefined) return;
+    setRetryReviewVisible(false);
+    void runRecovery("retry");
+  }, [recoveryAction, retryReady, runRecovery]);
+
   return (
-    <ActivityDetailScreen
-      eip7702Clearance={clearance}
-      {...(copyFeedback === undefined ? {} : { copyFeedback })}
-      {...(copyFailure === undefined ? {} : { copyFailure })}
-      onBack={onBack}
-      onCopy={onCopy}
-      onRefresh={detail.refresh}
-      snapshot={detail}
-      {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
-      titleRef={titleRef}
-      valuesHidden={privacy.accountValuesHidden}
-    />
+    <>
+      <ActivityDetailScreen
+        eip7702Clearance={clearance}
+        {...(copyFeedback === undefined ? {} : { copyFeedback })}
+        {...(copyFailure === undefined ? {} : { copyFailure })}
+        onBack={onBack}
+        onCheckStatus={() => void runRecovery("check")}
+        onCopy={onCopy}
+        onRefresh={detail.refresh}
+        onRequestRetry={requestRetry}
+        onSubmitSigned={() => void runRecovery("submit")}
+        recoveryAction={recoveryAction}
+        recoveryNotice={recoveryNotice}
+        retryReady={retryReady}
+        snapshot={detail}
+        {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
+        titleRef={titleRef}
+        valuesHidden={privacy.accountValuesHidden}
+      />
+      <WrenReviewOverlay
+        confirmLabel="Retry same transaction"
+        consequence="Wren will resend the exact signed bytes. It will not sign again."
+        kind="destructive"
+        onCancel={() => setRetryReviewVisible(false)}
+        onConfirm={confirmRetry}
+        restoreFocusRef={retryLauncherRef}
+        title="Retry this transaction?"
+        visible={retryReviewVisible}
+      >
+        <WrenNotice
+          message="Retry only after the exact hash was checked and no network evidence was found."
+          title="Duplicate transaction risk"
+          tone="warning"
+        />
+      </WrenReviewOverlay>
+    </>
   );
 }
 

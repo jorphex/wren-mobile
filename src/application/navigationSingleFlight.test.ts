@@ -164,6 +164,8 @@ test("forward route launchers use the shared location-admission fence", () => {
     .join("\n");
   assert.doesNotMatch(routeSources, /router\.(?:push|navigate)\(/u);
   assert.doesNotMatch(routeSources, /<Link\s+href=/u);
+  assert.match(navigationHook, /router\.push\(href\)/u);
+  assert.doesNotMatch(navigationHook, /router\.navigate\(href\)/u);
 });
 
 test("a parameter-only route transition releases a location fence", () => {

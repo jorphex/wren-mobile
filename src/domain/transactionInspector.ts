@@ -372,9 +372,7 @@ export function inspectTransactionOperation(
   const data = transaction.data;
   const calldataByteCount = (data.length - 2) / 2;
   const profileValid =
-    (source.profile === "native-transfer-type2-v1" &&
-      transaction.value > 0n &&
-      data === "0x") ||
+    (source.profile === "native-transfer-type2-v1" && data === "0x") ||
     ((source.profile === "single-contract-call-type2-v1" ||
       source.profile === "earn-workflow-contract-call-type2-v1") &&
       calldataByteCount <= 768) ||

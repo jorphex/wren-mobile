@@ -33,7 +33,13 @@ test("Send uses one shared route scroll owner and one protected review", async (
     /stage === "review"|label="Check fee"|label="Review transfer"/u,
   );
   assert.match(route, /label="Review and send"/u);
-  assert.match(route, /label="View Activity"/u);
+  assert.match(route, /pathname: "\/activity\/\[operationId\]"/u);
+  assert.match(route, /result\.operation\.operationId/u);
+  assert.match(
+    route,
+    /router\.replace\(\{\s*pathname: "\/activity\/\[operationId\]"/u,
+  );
+  assert.doesNotMatch(route, /label="View Activity"|<SendOutcome/u);
   assert.match(route, /selectActiveChain/u);
   assert.match(route, /<SendAssetChooser/u);
   assert.match(route, /onChooseAsset=\{/u);
@@ -41,10 +47,9 @@ test("Send uses one shared route scroll owner and one protected review", async (
 });
 
 test("Send delegates decision-critical evidence to the protected review", async () => {
-  const [token, review, outcome] = await Promise.all([
+  const [token, review] = await Promise.all([
     read("src/components/send/Erc20SendPresentation.tsx"),
     read("src/components/send/SendReview.tsx"),
-    read("src/components/send/SendOutcome.tsx"),
   ]);
   const route = await read("app/send/index.tsx");
   assert.doesNotMatch(route, /SendFinalCheck|Erc20FinalCheck/u);
@@ -67,9 +72,8 @@ test("Send delegates decision-critical evidence to the protected review", async 
     token,
     /<Text accessibilityLiveRegion="polite" style=\{styles\.hint\}>[\s\S]*?Available: \{props\.availableAmount\}/u,
   );
-  assert.match(outcome, /Submission uncertain/u);
-  assert.match(outcome, /signed-not-submitted/u);
-  assert.match(outcome, /Transaction hash/u);
+  assert.match(route, /onOpenOperation\(result\.operation\.operationId\)/u);
+  assert.doesNotMatch(route, /setOutcome\(|setExecutionOutcome\(/u);
 });
 
 test("recipient feedback reserves space and zero-value native sends remain valid", async () => {

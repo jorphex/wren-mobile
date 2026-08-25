@@ -217,23 +217,24 @@ test("passive product routes do not import signing or submission authority", asy
 });
 
 test("Activity recovery uses durable exact-byte submission authority", async () => {
-  const [activity, timeline] = await Promise.all([
+  const [activity, detail, timeline] = await Promise.all([
     source("app/(tabs)/activity.tsx"),
+    source("app/activity/[operationId].tsx"),
     source("src/components/activity/ActivityTimelineList.tsx"),
   ]);
 
-  assert.match(activity, /submitProductionSignedTransaction/u);
-  assert.match(activity, /reconcileProductionUncertainTransaction/u);
-  assert.match(activity, /retryProductionUncertainTransaction/u);
-  assert.match(activity, /canOfferIdenticalByteRetry/u);
-  assert.match(activity, /canStartIdenticalByteRetry/u);
-  assert.match(activity, /Retry identical signed transaction\?/u);
-  assert.match(activity, /It will not sign again/u);
-  assert.match(timeline, /label="Submit signed transaction"/u);
-  assert.match(timeline, /label="Check status"/u);
-  assert.match(timeline, /label="Retry same signed transaction"/u);
-  assert.doesNotMatch(activity, /executeAndSubmitNativeTransfer/u);
-  assert.doesNotMatch(activity, /executeAndSubmitContractCall/u);
+  assert.match(detail, /submitProductionSignedTransaction/u);
+  assert.match(detail, /reconcileProductionUncertainTransaction/u);
+  assert.match(detail, /retryProductionUncertainTransaction/u);
+  assert.match(detail, /Retry this transaction\?/u);
+  assert.match(detail, /It will not sign again/u);
+  assert.match(detail, /onSubmitSigned=\{/u);
+  assert.match(detail, /onCheckStatus=\{/u);
+  assert.match(detail, /onRequestRetry=\{/u);
+  assert.doesNotMatch(activity, /submitProductionSignedTransaction/u);
+  assert.doesNotMatch(timeline, /Retry same signed transaction/u);
+  assert.doesNotMatch(detail, /executeAndSubmitNativeTransfer/u);
+  assert.doesNotMatch(detail, /executeAndSubmitContractCall/u);
 });
 
 test("management routes use the shared Wren screen language", async () => {
@@ -290,8 +291,9 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
   assert.match(presenter, /presentWalletConnectMethods/u);
   assert.match(presenter, /networkPresentationName/u);
   assert.match(presenter, /controller\.state\.sessionViews\.map/u);
-  assert.match(wallet, /confirmDisconnectSession/u);
-  assert.match(wallet, /This ends the WalletConnect session for/u);
+  assert.match(wallet, /const confirmDisconnectSession/u);
+  assert.match(wallet, /await disconnectSession\(id\)/u);
+  assert.match(wallet, /All apps disconnected/u);
   assert.match(wallet, /proposalAuthority=\{walletConnectAuthority\}/u);
   assert.match(presenter, /proposal\.grantable\?\.methods \?\? \[\]/u);
   assert.match(walletConnectProvider, /supportedSessionMethods/u);

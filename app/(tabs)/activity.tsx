@@ -8,11 +8,6 @@ import type { ActivityTimelineEntry } from "../../src/application/activityTimeli
 import { useActivityTimeline } from "../../src/application/useActivityTimeline";
 import { refreshConfiguredIncomingErc20Activity } from "../../src/application/incomingErc20Activity";
 import { createIncomingActivityRefresh } from "../../src/application/incomingActivityRefresh";
-import {
-  canOfferIdenticalByteRetry,
-  canStartIdenticalByteRetry,
-  updateCheckedUncertain,
-} from "../../src/application/activityRecoveryPolicy";
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
 import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
@@ -20,19 +15,7 @@ import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import {
-  reconcileProductionUncertainTransaction,
-  retryProductionUncertainTransaction,
-  submitProductionSignedTransaction,
-} from "../../src/application/transactionExecutionRuntime.native";
-
-type RecoveryAction = "check" | "retry" | "submit";
 const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
-
-type RecoveryState = Readonly<{
-  action: RecoveryAction;
-  operationId: string;
-}>;
 
 export default function ActivityRoute() {
   const database = useSQLiteContext();
@@ -47,7 +30,6 @@ export default function ActivityRoute() {
   const mountedRef = useRef(true);
   const focusedRef = useRef(false);
   const appActiveRef = useRef(AppState.currentState === "active");
-  const controllerRef = useRef<AbortController | undefined>(undefined);
   const incoming = useMemo(
     () =>
       createIncomingActivityRefresh((signal) =>
@@ -58,18 +40,12 @@ export default function ActivityRoute() {
   const refreshIncoming = incoming.refresh;
   const refreshGeneration = useRef(0);
   const [refreshIndicatorVisible, setRefreshIndicatorVisible] = useState(false);
-  const [checkedUncertain, setCheckedUncertain] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const [recovery, setRecovery] = useState<RecoveryState | undefined>();
   const [notice, setNotice] = useState<
     { readonly message: string; readonly tone: "error" | "notice" } | undefined
   >();
-  const [retryCandidate, setRetryCandidate] = useState<string>();
   const [clearCandidates, setClearCandidates] =
     useState<readonly ActivityTimelineEntry[]>();
   const [clearing, setClearing] = useState(false);
-  const retryLauncherRef = useRef<unknown>(null);
   const clearLauncherRef = useRef<unknown>(null);
 
   const isInteractive = useCallback(
@@ -79,12 +55,8 @@ export default function ActivityRoute() {
 
   const invalidateRouteWork = useCallback(() => {
     refreshGeneration.current += 1;
-    controllerRef.current?.abort();
-    controllerRef.current = undefined;
     incoming.cancel();
     setRefreshIndicatorVisible(false);
-    setRecovery(undefined);
-    setRetryCandidate(undefined);
     setClearCandidates(undefined);
     setClearing(false);
   }, [incoming]);
@@ -94,7 +66,6 @@ export default function ActivityRoute() {
     return () => {
       mountedRef.current = false;
       refreshGeneration.current += 1;
-      controllerRef.current?.abort();
       incoming.cancel();
     };
   }, [incoming]);
@@ -104,7 +75,6 @@ export default function ActivityRoute() {
       if (!isInteractive()) return;
       const generation = ++refreshGeneration.current;
       if (resetUncertain) {
-        setCheckedUncertain(new Set());
         setRefreshIndicatorVisible(true);
       }
       try {
@@ -218,131 +188,9 @@ export default function ActivityRoute() {
     refreshTimeline,
   ]);
 
-  const runRecovery = useCallback(
-    async (action: RecoveryAction, operationId: string) => {
-      if (!isInteractive() || controllerRef.current) return;
-      const controller = new AbortController();
-      controllerRef.current = controller;
-      setRecovery({ action, operationId });
-      setNotice(undefined);
-      try {
-        const options = { signal: controller.signal };
-        const result =
-          action === "submit"
-            ? await submitProductionSignedTransaction(
-                database,
-                operationId,
-                options,
-              )
-            : action === "check"
-              ? await reconcileProductionUncertainTransaction(
-                  database,
-                  operationId,
-                  options,
-                )
-              : await retryProductionUncertainTransaction(
-                  database,
-                  operationId,
-                  options,
-                );
-        if (controller.signal.aborted || !isInteractive()) return;
-
-        if (result.outcome === "submitted") {
-          setCheckedUncertain((current) =>
-            updateCheckedUncertain(current, operationId, "submitted"),
-          );
-          setNotice({
-            message:
-              action === "check"
-                ? "The exact transaction hash was found on the network."
-                : "The saved transaction was submitted. Check Activity for network status.",
-            tone: "notice",
-          });
-        } else if (action === "check") {
-          setCheckedUncertain((current) =>
-            updateCheckedUncertain(current, operationId, "no-evidence"),
-          );
-          setNotice({
-            message:
-              "No exact-hash network evidence was found. You can retry the identical signed bytes.",
-            tone: "notice",
-          });
-        } else {
-          setCheckedUncertain((current) =>
-            updateCheckedUncertain(current, operationId, "failed"),
-          );
-          setNotice({
-            message:
-              "The submission result is uncertain. Check status before retrying.",
-            tone: "error",
-          });
-        }
-        await refreshTimeline();
-      } catch {
-        if (!controller.signal.aborted && isInteractive()) {
-          setCheckedUncertain((current) =>
-            updateCheckedUncertain(current, operationId, "failed"),
-          );
-          setNotice({
-            message:
-              action === "check"
-                ? "Could not check transaction status. Nothing was resent."
-                : "Could not complete the submission. Check status before trying again.",
-            tone: "error",
-          });
-          await refreshTimeline();
-        }
-      } finally {
-        if (controllerRef.current === controller) {
-          controllerRef.current = undefined;
-          if (isInteractive()) setRecovery(undefined);
-        }
-      }
-    },
-    [database, isInteractive, refreshTimeline],
-  );
-
-  const confirmRetry = useCallback(
-    (operationId: string, launcher: unknown) => {
-      if (!isInteractive()) return;
-      if (
-        !canOfferIdenticalByteRetry(
-          checkedUncertain,
-          operationId,
-          controllerRef.current !== undefined,
-        )
-      ) {
-        return;
-      }
-      retryLauncherRef.current = launcher;
-      setRetryCandidate(operationId);
-    },
-    [checkedUncertain, isInteractive],
-  );
-
-  const confirmRetryIdenticalBytes = useCallback(() => {
-    if (!retryCandidate || !isInteractive()) return;
-    const operationId = retryCandidate;
-    if (
-      !canStartIdenticalByteRetry(
-        checkedUncertain,
-        operationId,
-        controllerRef.current !== undefined,
-        true,
-      )
-    ) {
-      setRetryCandidate(undefined);
-      return;
-    }
-    setRetryCandidate(undefined);
-    void runRecovery("retry", operationId);
-  }, [checkedUncertain, isInteractive, retryCandidate, runRecovery]);
-
   return (
     <>
       <ActivityScreen
-        checkedUncertain={checkedUncertain}
-        onCheckStatus={(operationId) => void runRecovery("check", operationId)}
         onClear={clear}
         onOpen={(operationId) =>
           void navigateOnce({
@@ -351,32 +199,11 @@ export default function ActivityRoute() {
           })
         }
         onRefresh={() => void refresh()}
-        onRetryIdenticalBytes={confirmRetry}
-        onSubmitSigned={(operationId) =>
-          void runRecovery("submit", operationId)
-        }
         {...(notice ? { notice } : {})}
-        {...(recovery ? { recovery } : {})}
         refreshing={refreshIndicatorVisible}
         snapshot={timeline}
         valuesHidden={privacy.accountValuesHidden}
       />
-      <WrenReviewOverlay
-        confirmLabel="Retry identical bytes"
-        consequence="Wren will resend the exact signed bytes already stored for this transaction. It will not sign again. The network may still have accepted the first submission."
-        kind="destructive"
-        onCancel={() => setRetryCandidate(undefined)}
-        onConfirm={confirmRetryIdenticalBytes}
-        restoreFocusRef={retryLauncherRef}
-        title="Retry identical signed transaction?"
-        visible={retryCandidate !== undefined}
-      >
-        <WrenNotice
-          message="Only retry after the exact transaction hash was checked and no network evidence was found."
-          title="Duplicate submission risk"
-          tone="warning"
-        />
-      </WrenReviewOverlay>
       <WrenReviewOverlay
         confirmLabel="Clear local records"
         consequence="Removes eligible completed Activity records, connected-app request history, incoming-token activity, and saved recent recipients from this device. Older transaction records not shown stay. It does not remove on-chain history."

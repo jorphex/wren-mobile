@@ -18,15 +18,11 @@ test("consequential management choices use lifecycle-safe Wren review surfaces",
   }
 
   const activity = readFileSync(consequentialRoutes[0], "utf8");
-  assert.match(activity, /It will not sign again/u);
   assert.match(activity, /does not remove on-chain history/u);
   assert.match(activity, /Removes eligible completed Activity/u);
-  const timeline = readFileSync(
-    "src/components/activity/ActivityTimelineList.tsx",
-    "utf8",
-  );
-  assert.match(timeline, /Full transaction hash \$\{entry\.transactionHash\}/u);
-  assert.match(timeline, /\.\.\.wrenTextStyles\.mono/u);
+  const activityDetail = readFileSync("app/activity/[operationId].tsx", "utf8");
+  assert.match(activityDetail, /It will not sign again/u);
+  assert.match(activityDetail, /retryProductionUncertainTransaction/u);
 
   const contacts = readFileSync(consequentialRoutes[1], "utf8");
   assert.match(contacts, /Plain-text export/u);
@@ -55,10 +51,7 @@ test("review overlays restore focus to an exact launcher or stable editor target
     "src/components/activity/ActivityScreen.tsx",
     "utf8",
   );
-  const timeline = readFileSync(
-    "src/components/activity/ActivityTimelineList.tsx",
-    "utf8",
-  );
+  const activityDetail = readFileSync("app/activity/[operationId].tsx", "utf8");
   const endpoints = readFileSync("app/networks/[chainId].tsx", "utf8");
 
   assert.match(assets, /restoreFocusRef=\{[\s\S]*removalLauncherRef/u);
@@ -70,12 +63,11 @@ test("review overlays restore focus to an exact launcher or stable editor target
   assert.match(networks, /deleteLauncherRefs\.current\.get\(chain\.id\)/u);
   assert.match(networks, /restoreFocusRef=\{deleteLauncherRef\}/u);
   assert.match(networks, /dismissRestoreFocusRef: addNetworkRef/u);
-  assert.match(activity, /restoreFocusRef=\{retryLauncherRef\}/u);
   assert.match(activity, /restoreFocusRef=\{clearLauncherRef\}/u);
+  assert.match(activityDetail, /restoreFocusRef=\{retryLauncherRef\}/u);
   assert.match(screen, /clearLauncherRef\.current/u);
   assert.match(screen, /WrenSelectionOption/u);
   assert.doesNotMatch(screen, /borderRadius: wrenRadii\.control/u);
-  assert.match(timeline, /retryLauncherRef\.current/u);
   assert.match(
     endpoints,
     /<Text[\s\S]*ref=\{editorFocusRef\}[\s\S]*RPC endpoints/u,
