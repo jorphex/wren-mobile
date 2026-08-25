@@ -70,12 +70,8 @@ export function RecentRecipientSuggestions({
   return (
     <View accessibilityLabel="Recent recipients" style={styles.group}>
       <Text style={styles.label}>Recent recipients</Text>
-      <Text style={styles.note}>
-        Recent successful local sends only. Wren does not verify these
-        addresses.
-      </Text>
       <View style={styles.choices}>
-        {recipients.slice(0, 6).map((recipient) => (
+        {recipients.slice(0, 3).map((recipient) => (
           <Pressable
             key={recipient.address}
             accessibilityHint="Selects this address for review; it does not send automatically"
@@ -101,7 +97,6 @@ const styles = StyleSheet.create({
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.uiSemibold,
   },
-  note: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   choices: { flexDirection: "row", flexWrap: "wrap", gap: wrenSpace[2] },
   choice: {
     backgroundColor: wrenColors.inset,

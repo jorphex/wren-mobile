@@ -753,7 +753,6 @@ export default function AssetsScreen() {
       }
       onBack={goBack}
       scroll={false}
-      subtitle="Balances and local tokens."
       title="Assets"
     >
       <WrenFilmFrame
@@ -933,20 +932,21 @@ export default function AssetsScreen() {
                   value={query}
                 />
               </View>
-              <Pressable
-                accessibilityLabel="Clear asset search"
-                accessibilityRole="button"
-                accessibilityState={{ disabled: query.length === 0 }}
-                disabled={query.length === 0}
-                onPress={() => setQuery("")}
-                style={({ pressed }) => [
-                  styles.clearAction,
-                  pressed && styles.pressed,
-                  query.length === 0 && styles.disabled,
-                ]}
-              >
-                <Text style={styles.clearActionText}>Clear</Text>
-              </Pressable>
+              {query.length > 0 ? (
+                <Pressable
+                  accessibilityLabel="Clear asset search"
+                  accessibilityRole="button"
+                  onPress={() => setQuery("")}
+                  style={({ pressed }) => [
+                    styles.clearAction,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.clearActionText}>Clear</Text>
+                </Pressable>
+              ) : (
+                <View accessibilityElementsHidden style={styles.clearAction} />
+              )}
             </View>
             {inventoryLoaded && query.trim().length > 0 ? (
               <Text accessibilityLiveRegion="polite" style={styles.resultStatus}>

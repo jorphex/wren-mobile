@@ -347,7 +347,6 @@ export default function ManageLocalTokensScreen() {
       }
       onBack={goBack}
       scroll={false}
-      subtitle="Tokens you added and tokens you hid."
       title="Manage tokens"
     >
       <View style={styles.searchRow}>
@@ -363,22 +362,23 @@ export default function ManageLocalTokensScreen() {
             value={query}
           />
         </View>
-        <Pressable
-          accessibilityLabel="Clear token search"
-          accessibilityRole="button"
-          accessibilityState={{ disabled: query.length === 0 }}
-          disabled={query.length === 0}
-          onPress={() => setQuery("")}
-          style={({ pressed }) => [
-            styles.clearAction,
-            pressed && styles.pressed,
-            query.length === 0 && styles.disabled,
-          ]}
-        >
-          <Text style={styles.clearActionText}>Clear</Text>
-        </Pressable>
+        {query.length > 0 ? (
+          <Pressable
+            accessibilityLabel="Clear token search"
+            accessibilityRole="button"
+            onPress={() => setQuery("")}
+            style={({ pressed }) => [
+              styles.clearAction,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.clearActionText}>Clear</Text>
+          </Pressable>
+        ) : (
+          <View accessibilityElementsHidden style={styles.clearAction} />
+        )}
       </View>
-      {state ? (
+      {state && query.trim().length > 0 ? (
         <Text accessibilityLiveRegion="polite" style={styles.resultStatus}>
           {resultStatus}
         </Text>

@@ -325,12 +325,11 @@ describe("Assets production boundary", () => {
       assert.match(route, /styles\.clearAction/u);
       assert.match(route, /minHeight: 48/u);
       assert.match(route, /minWidth: 48/u);
+      assert.match(route, /\{query\.length > 0 \? \(/u);
       assert.match(
         route,
-        /accessibilityState=\{\{ disabled: query\.length === 0 \}\}/u,
+        /<View accessibilityElementsHidden style=\{styles\.clearAction\} \/>/u,
       );
-      assert.match(route, /disabled=\{query\.length === 0\}/u);
-      assert.match(route, /query\.length === 0 && styles\.disabled/u);
     }
     assert.match(index, /placeholder="Name or symbol"/u);
     assert.match(index, /assetInventoryResultStatus/u);

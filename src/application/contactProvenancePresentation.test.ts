@@ -51,8 +51,11 @@ test("contact provenance formatting cannot crash on invalid date evidence", () =
   );
 });
 
-test("contact review, list, and Send preserve conditional local provenance", () => {
-  assert.match(addContact, /contactOutsideWrenStatus/u);
+test("contact save, list, and Send preserve conditional local provenance", () => {
+  assert.match(addContact, /prepareNewContact/u);
+  assert.match(addContact, /insertContact\(database, contact\)/u);
+  assert.match(addContact, /actionLabel="Save contact"/u);
+  assert.doesNotMatch(addContact, /Confirm contact|Address to save/u);
   assert.match(contactList, /compactContactOutsideWrenStatus/u);
   assert.match(contactList, /not verified by Wren/u);
   assert.match(sendComposer, /not verified by Wren/u);
@@ -97,10 +100,8 @@ test("contact editing leads with the address and has an explicit comparison purp
     editor,
     /onSubmitEditing=\{\(\) => labelRef\.current\?\.focus\(\)\}/u,
   );
-  assert.ok(
-    addContact.indexOf("Address to save") <
-      addContact.indexOf("Name · {candidate.label}"),
-  );
+  assert.match(editor, /label="Full address compared"/u);
+  assert.match(editor, /description="I compared it with another source\."/u);
 });
 
 test("contact lists stay compact at large text without losing address provenance", () => {

@@ -2,14 +2,7 @@ import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { getRandomBytesAsync } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AccessibilityInfo,
-  AppState,
-  findNodeHandle,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { AppState } from "react-native";
 
 import {
   insertContact,
@@ -19,7 +12,6 @@ import {
   ContactPreparationError,
   prepareNewContact,
 } from "../../src/application/prepareContact";
-import { contactOutsideWrenStatus } from "../../src/application/contactProvenancePresentation";
 import {
   createEnsResolutionController,
   reResolveEnsObservation,
@@ -28,19 +20,7 @@ import {
 } from "../../src/application/ensResolution";
 import { classifyManualRecipientInput } from "../../src/application/sendRecipient";
 import { ContactEditor } from "../../src/components/ContactEditor";
-import { WrenButton } from "../../src/components/WrenButton";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import {
-  WrenFilmFrame,
-  WrenSunkenWell,
-} from "../../src/components/WrenSurface";
-import {
-  wrenColors,
-  wrenFonts,
-  wrenSpace,
-  wrenTextStyles,
-} from "../../src/design/wren";
-import type { Contact } from "../../src/domain/contact";
 
 interface ContactDraft {
   readonly label: string;
@@ -55,8 +35,6 @@ export default function AddContactScreen() {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [draft, setDraft] = useState<ContactDraft>();
-  const [candidate, setCandidate] = useState<Contact>();
   const [ensStatus, setEnsStatus] = useState<string>();
   const [suggestedLabel, setSuggestedLabel] = useState<string>();
   const [ensObservation, setEnsObservation] =
@@ -66,7 +44,6 @@ export default function AddContactScreen() {
   const allowRemoval = useRef(false);
   const resolver = useRef<AbortController | undefined>(undefined);
   const ensController = useMemo(() => createEnsResolutionController(), []);
-  const reviewHeading = useRef<Text>(null);
   useEffect(
     () => () => {
       mounted.current = false;
@@ -119,23 +96,14 @@ export default function AddContactScreen() {
       },
     });
   };
-  useEffect(() => {
-    if (!candidate) return;
-    AccessibilityInfo.announceForAccessibility("Confirm contact");
-    const frame = requestAnimationFrame(() => {
-      const handle = findNodeHandle(reviewHeading.current);
-      if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [candidate]);
   useEffect(
     () =>
       navigation.addListener("beforeRemove", (event) => {
-        if (candidate && busy && !allowRemoval.current) event.preventDefault();
+        if (busy && !allowRemoval.current) event.preventDefault();
       }),
-    [busy, candidate, navigation],
+    [busy, navigation],
   );
-  const review = async (value: ContactDraft) => {
+  const save = async (value: ContactDraft) => {
     if (inFlight.current) return;
     const addressInput = classifyManualRecipientInput(value.address);
     if (addressInput.kind === "invalid") {
@@ -151,9 +119,9 @@ export default function AddContactScreen() {
     setBusy(true);
     setError(undefined);
     const needsEnsResolution = addressInput.kind === "ens";
+    let resolvedAddress = value.address;
+    let preparedLabel = value.label.trim();
     try {
-      setDraft(value);
-      let resolvedAddress = value.address;
       let resolvedName: string | undefined;
       if (needsEnsResolution) {
         const controller = new AbortController();
@@ -197,7 +165,7 @@ export default function AddContactScreen() {
         label: value.label.trim() || resolvedName || "",
         address: resolvedAddress,
       };
-      setDraft(preparedValue);
+      preparedLabel = preparedValue.label;
       const contacts = await listContacts(database);
       const contact = await prepareNewContact(
         preparedValue,
@@ -205,47 +173,35 @@ export default function AddContactScreen() {
         Date.now(),
         getRandomBytesAsync,
       );
-      if (mounted.current) setCandidate(contact);
-    } catch (cause) {
-      if (mounted.current) {
-        setError(
-          needsEnsResolution && !(cause instanceof ContactPreparationError)
-            ? "ENS could not be resolved through the configured Ethereum RPC."
-            : contactPreparationCopy(cause),
-        );
-      }
-    } finally {
-      resolver.current = undefined;
-      inFlight.current = false;
-      if (mounted.current) setBusy(false);
-    }
-  };
-  const save = async () => {
-    if (!candidate || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await insertContact(database, candidate);
+      await insertContact(database, contact);
       if (mounted.current) {
         allowRemoval.current = true;
         if (router.canGoBack()) router.back();
         else router.replace("/contacts");
       }
-    } catch {
+    } catch (cause) {
       if (mounted.current) {
+        if (needsEnsResolution && !(cause instanceof ContactPreparationError)) {
+          setError(
+            "ENS could not be resolved through the configured Ethereum RPC.",
+          );
+          return;
+        }
+        if (cause instanceof ContactPreparationError) {
+          setError(contactPreparationCopy(cause));
+          return;
+        }
         try {
           const contacts = await listContacts(database);
           if (!mounted.current) return;
           const duplicateAddress = contacts.some(
-            (contact) => contact.address === candidate.address,
+            (contact) => contact.address === resolvedAddress,
           );
           const duplicateLabel = contacts.some(
             (contact) =>
-              contact.label.toLowerCase() === candidate.label.toLowerCase(),
+              contact.label.toLowerCase() === preparedLabel.toLowerCase(),
           );
           if (duplicateAddress || duplicateLabel) {
-            setCandidate(undefined);
             setError(
               duplicateAddress
                 ? "This address is already saved."
@@ -259,115 +215,38 @@ export default function AddContactScreen() {
         }
       }
     } finally {
+      resolver.current = undefined;
       inFlight.current = false;
       if (mounted.current) setBusy(false);
     }
   };
-  const edit = () => {
-    if (inFlight.current) return;
-    setCandidate(undefined);
-    setError(undefined);
-  };
   const goBack = () => {
-    if (candidate) {
-      edit();
-    } else {
-      if (router.canGoBack()) router.back();
-      else router.replace("/contacts");
-    }
+    if (router.canGoBack()) router.back();
+    else router.replace("/contacts");
   };
   return (
     <WrenScreen
       backDisabled={busy}
-      backLabel={candidate ? "Edit" : "Contacts"}
+      backLabel="Contacts"
       onBack={goBack}
-      subtitle={
-        candidate
-          ? "Confirm the exact local record before saving."
-          : "Saved labels are reusable across EVM networks."
-      }
-      title={candidate ? "Confirm contact" : "Add contact"}
+      subtitle="Saved labels are reusable across EVM networks."
+      title="Add contact"
     >
-      {candidate ? (
-        <View style={styles.review}>
-          <WrenFilmFrame seed={67}>
-            <WrenSunkenWell style={styles.reviewFacts}>
-              <Text
-                ref={reviewHeading}
-                accessibilityRole="header"
-                style={styles.sectionLabel}
-              >
-                Contact details
-              </Text>
-              <Text
-                accessibilityLabel={`Address to save: ${candidate.address}`}
-                selectable
-                style={styles.reviewAddress}
-              >
-                {candidate.address}
-              </Text>
-              <Text style={styles.reviewMetadata}>
-                Name · {candidate.label}
-              </Text>
-              {candidate.note ? (
-                <Text style={styles.reviewMetadata}>
-                  Note · {candidate.note}
-                </Text>
-              ) : null}
-              <Text style={styles.reviewMetadata}>
-                {contactOutsideWrenStatus(candidate.checkedOutsideWrenAt)}
-              </Text>
-            </WrenSunkenWell>
-          </WrenFilmFrame>
-          <Text style={styles.warning}>
-            This is only a local label. Check the full address before sending.
-          </Text>
-          {error ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-          ) : null}
-          <View style={styles.actions}>
-            <WrenButton
-              busy={busy}
-              busyLabel="Saving…"
-              label="Save contact"
-              onPress={() => void save()}
-            />
-            <WrenButton
-              accessibilityHint="Returns to edit. Nothing has been saved yet."
-              disabled={busy}
-              label="Edit"
-              onPress={edit}
-              variant="secondary"
-            />
-          </View>
-        </View>
-      ) : (
-        <ContactEditor
-          {...(draft
-            ? {
-                initialAddress: draft.address,
-                initialLabel: draft.label,
-                initialNote: draft.note,
-                initialCheckedOutsideWren: draft.checkedOutsideWren,
-              }
-            : {})}
-          actionLabel="Review"
-          addressEditable
-          busy={busy}
-          busyLabel="Preparing…"
-          error={error}
-          status={ensStatus}
-          suggestedLabel={suggestedLabel}
-          onAddressChange={addressChanged}
-          onChange={() => {
-            resolver.current?.abort();
-            setError(undefined);
-          }}
-          onSave={(value) => void review(value)}
-        />
-      )}
+      <ContactEditor
+        actionLabel="Save contact"
+        addressEditable
+        busy={busy}
+        busyLabel="Saving…"
+        error={error}
+        status={ensStatus}
+        suggestedLabel={suggestedLabel}
+        onAddressChange={addressChanged}
+        onChange={() => {
+          resolver.current?.abort();
+          setError(undefined);
+        }}
+        onSave={(value) => void save(value)}
+      />
     </WrenScreen>
   );
 }
@@ -384,27 +263,3 @@ function contactPreparationCopy(cause: unknown): string {
   }
   return "Couldn’t prepare contact. Try again.";
 }
-
-const styles = StyleSheet.create({
-  actions: { gap: wrenSpace[2] },
-  review: { gap: wrenSpace[5] },
-  reviewFacts: { gap: wrenSpace[3] },
-  sectionLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiMedium,
-  },
-  reviewAddress: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 15,
-    lineHeight: 24,
-    paddingVertical: wrenSpace[1],
-  },
-  reviewMetadata: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-  },
-  warning: { ...wrenTextStyles.small, color: wrenColors.warning },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
-});

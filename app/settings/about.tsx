@@ -29,7 +29,6 @@ export default function AboutWrenScreen() {
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/settings")
       }
-      subtitle="Standalone EVM wallet."
       title="About Wren"
     >
       <View style={styles.content}>

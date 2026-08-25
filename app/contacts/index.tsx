@@ -304,7 +304,6 @@ export default function ContactsScreen() {
         contentStyle={styles.screenContent}
         onBack={leaveContacts}
         scroll={!listOwnsScroll}
-        subtitle="Saved names for wallet addresses."
         title="Contacts"
       >
         {loading ? (
@@ -373,13 +372,15 @@ export default function ContactsScreen() {
                   returnKeyType="search"
                   value={query}
                 />
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.resultStatus}
-                >
-                  {visibleContacts.length}{" "}
-                  {visibleContacts.length === 1 ? "contact" : "contacts"}
-                </Text>
+                {query.trim().length > 0 ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={styles.resultStatus}
+                  >
+                    {visibleContacts.length}{" "}
+                    {visibleContacts.length === 1 ? "contact" : "contacts"}
+                  </Text>
+                ) : null}
                 <View
                   style={[
                     styles.archiveActions,

@@ -51,7 +51,6 @@ const displayNameFor = (chain: EvmChainConfig) =>
   networkPresentationName(chain.id, chain.name);
 
 const compareChains = (left: EvmChainConfig, right: EvmChainConfig) => {
-  if (left.enabled !== right.enabled) return left.enabled ? -1 : 1;
   const leftNumber = BigInt(left.id.slice("eip155:".length));
   const rightNumber = BigInt(right.id.slice("eip155:".length));
   if (leftNumber < rightNumber) return -1;

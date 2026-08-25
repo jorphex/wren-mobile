@@ -128,15 +128,10 @@ type HomeSheet =
 type BalanceDisplayUnit = "fiat" | "native";
 type HomeAssetScope = NetworkScope;
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
-type DisconnectReview =
-  | Readonly<{ kind: "all"; launcher: RefObject<unknown> }>
-  | Readonly<{
-      id: string;
-      kind: "session";
-      label: string;
-      origin: string | null;
-      launcher: RefObject<unknown>;
-    }>;
+type DisconnectReview = Readonly<{
+  kind: "all";
+  launcher: RefObject<unknown>;
+}>;
 
 const emptyAccountsImage =
   require("../../assets/ui/empty-accounts-v2.png") as number;
@@ -649,18 +644,15 @@ export default function HomeScreen() {
       label: name,
       url: origin,
     });
-    systemActionFlight.run(() => {
-      disconnectReviewOpen.current = true;
+    systemActionFlight.run(async () => {
       setDisconnectStatus(undefined);
       disconnectRestoreTarget.current = launcher.current;
-      setDisconnectReview({
-        id,
-        kind: "session",
-        label: requester.label,
-        origin: requester.url,
-        launcher,
-      });
-      systemActionFlight.release();
+      const disconnected = await disconnectSession(id);
+      if (!disconnected) return;
+      const status = `${requester.label} disconnected.`;
+      setDisconnectStatus(status);
+      disconnectRestoreTarget.current = disconnectStatusTarget.current;
+      AccessibilityInfo.announceForAccessibility(status);
     });
   };
 
@@ -674,15 +666,9 @@ export default function HomeScreen() {
   const confirmDisconnectReview = async () => {
     const review = disconnectReview;
     if (!review || walletConnect.busy) return;
-    const disconnected =
-      review.kind === "all"
-        ? await disconnectAllSessions()
-        : await disconnectSession(review.id);
+    const disconnected = await disconnectAllSessions();
     if (disconnected) {
-      const status =
-        review.kind === "all"
-          ? "All apps disconnected."
-          : `${review.label} disconnected.`;
+      const status = "All apps disconnected.";
       setDisconnectStatus(status);
       disconnectRestoreTarget.current = disconnectStatusTarget.current;
       AccessibilityInfo.announceForAccessibility(status);
@@ -2020,16 +2006,8 @@ export default function HomeScreen() {
         proposalAuthority={walletConnectAuthority}
       />
       <WrenReviewOverlay
-        confirmLabel={
-          disconnectReview?.kind === "all" ? "Disconnect all" : "Disconnect"
-        }
-        consequence={
-          disconnectReview?.kind === "all"
-            ? "Every WalletConnect session for this account will end. Apps must connect again to request access."
-            : disconnectReview?.kind === "session" && disconnectReview.origin
-              ? `This ends the WalletConnect session for ${disconnectReview.origin}.`
-              : "This WalletConnect session will end."
-        }
+        confirmLabel="Disconnect all"
+        consequence="Every WalletConnect session for this account will end. Apps must connect again to request access."
         {...(disconnectStatus
           ? { dismissRestoreFocusRef: disconnectStatusTarget }
           : {})}
@@ -2039,11 +2017,7 @@ export default function HomeScreen() {
         pending={walletConnect.busy}
         pendingLabel="Disconnecting…"
         restoreFocusRef={disconnectRestoreTarget}
-        title={
-          disconnectReview?.kind === "all"
-            ? "Disconnect all apps?"
-            : `Disconnect ${disconnectReview?.kind === "session" ? disconnectReview.label : "app"}?`
-        }
+        title="Disconnect all apps?"
         visible={disconnectReview !== undefined}
       />
     </>

@@ -109,16 +109,13 @@ export default function AssetDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [loadRetryable, setLoadRetryable] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [review, setReview] = useState<"hide" | "remove">();
+  const [review, setReview] = useState<"remove">();
   const [hideSaving, setHideSaving] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(false);
   const generation = useRef(0);
   const copyGeneration = useRef(0);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
-  );
-  const visibilityLauncherRef = useRef<ComponentRef<typeof WrenButton>>(
-    null,
   );
   const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(
     null,
@@ -353,30 +350,21 @@ export default function AssetDetailScreen() {
   const changeTokenVisibility = useCallback(() => {
     if (!privacyScope || privacy.saving || hideSaving || review) return;
     const hidden = privacy.hiddenAssetIds.has(privacyScope.assetId);
-    if (hidden) {
-      hideAlert.run(() => privacy.setAssetHidden(privacyScope, false));
-      return;
-    }
     hideAlert.run(() => {
-      setReview("hide");
+      setHideSaving(true);
+      void privacy
+        .setAssetHidden(privacyScope, !hidden)
+        .finally(() => {
+          if (focused.current) setHideSaving(false);
+          hideAlert.release();
+        });
     });
   }, [hideAlert, hideSaving, privacy, privacyScope, review]);
-  const confirmHide = useCallback(async () => {
-    if (!privacyScope || privacy.saving || hideSaving) return;
-    setHideSaving(true);
-    await privacy.setAssetHidden(privacyScope, true);
-    if (focused.current) {
-      setHideSaving(false);
-      setReview(undefined);
-      hideAlert.release();
-    }
-  }, [hideAlert, hideSaving, privacy, privacyScope]);
   const cancelReview = useCallback(() => {
-    if (removing || hideSaving) return;
+    if (removing) return;
     setReview(undefined);
     removalAlert.release();
-    hideAlert.release();
-  }, [hideAlert, hideSaving, removalAlert, removing]);
+  }, [removalAlert, removing]);
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace("/assets");
@@ -595,7 +583,6 @@ export default function AssetDetailScreen() {
                   : "Hide token"
               }
               onPress={changeTokenVisibility}
-              ref={visibilityLauncherRef}
               variant="secondary"
             />
           ) : null}
@@ -615,22 +602,16 @@ export default function AssetDetailScreen() {
       )}
       </WrenScreen>
       <WrenReviewOverlay
-        confirmLabel={review === "remove" ? "Remove token" : "Hide token"}
-        consequence={
-          review === "remove"
-            ? "This removes only Wren’s local token record. It does not move or change on-chain assets."
-            : "The token stays hidden until you show it again. On-chain assets are not affected."
-        }
-        kind={review === "remove" ? "destructive" : "review"}
+        confirmLabel="Remove token"
+        consequence="This removes only Wren’s local token record. It does not move or change on-chain assets."
+        kind="destructive"
         onCancel={cancelReview}
-        onConfirm={review === "remove" ? confirmRemove : () => void confirmHide()}
-        pending={review === "remove" ? removing : hideSaving}
-        pendingLabel={review === "remove" ? "Removing…" : "Hiding…"}
-        restoreFocusRef={
-          review === "remove" ? removalLauncherRef : visibilityLauncherRef
-        }
-        title={`${review === "remove" ? "Remove" : "Hide"} ${definition?.symbol ?? "token"}?`}
-        visible={review !== undefined}
+        onConfirm={confirmRemove}
+        pending={removing}
+        pendingLabel="Removing…"
+        restoreFocusRef={removalLauncherRef}
+        title={`Remove ${definition?.symbol ?? "token"}?`}
+        visible={review === "remove"}
       />
     </>
   );

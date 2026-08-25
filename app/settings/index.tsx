@@ -49,7 +49,6 @@ export default function SettingsScreen() {
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/control")
       }
-      subtitle="Private, device-only preferences and app info."
       title="Settings"
     >
       <WrenListSection title="Privacy">

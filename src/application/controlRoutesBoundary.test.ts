@@ -103,7 +103,6 @@ test("Network mutations and endpoint verification are synchronously fenced", () 
 test("Networks retain grouped marks with immediate toggles and bounded delete actions", () => {
   assert.match(networks, /filter\(\(chain\) => !chain\.testnet\)/u);
   assert.match(networks, /filter\(\(chain\) => chain\.testnet\)/u);
-  assert.match(networks, /left\.enabled !== right\.enabled/u);
   assert.match(networks, /BigInt\(left\.id\.slice/u);
   assert.match(networks, /Chain ID \{chain\.id\.slice/u);
   assert.doesNotMatch(networks, /Set as Home|Setting Home|Home network/u);
