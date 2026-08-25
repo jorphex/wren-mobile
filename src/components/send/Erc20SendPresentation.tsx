@@ -2,6 +2,7 @@ import { forwardRef, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Keyboard,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -118,6 +119,7 @@ export const Erc20TransferComposer = forwardRef<
     chain: EvmChainConfig;
     definition: Erc20AssetDefinition;
     onAmountChange: (value: string) => void;
+    onChooseAsset: () => void;
     onChooseContact: () => void;
     onChooseOtherRecipient: () => void;
     onRecipientChange: (value: string) => void;
@@ -264,7 +266,16 @@ export const Erc20TransferComposer = forwardRef<
           </View>
         </ComposerSection>
         <ComposerSection title="Sending with">
-          <View style={styles.authoritySummary}>
+          <Pressable
+            accessibilityHint="Choose another asset or network"
+            accessibilityLabel={`Sending with ${props.definition.symbol} on ${props.chain.name}`}
+            accessibilityRole="button"
+            onPress={props.onChooseAsset}
+            style={({ pressed }) => [
+              styles.authoritySummary,
+              pressed && styles.authoritySummaryPressed,
+            ]}
+          >
             <Text style={styles.authorityPrimary}>
               {props.definition.symbol} · {props.chain.name}
             </Text>
@@ -276,7 +287,8 @@ export const Erc20TransferComposer = forwardRef<
             >
               {compactAddress(props.signer.address)}
             </Text>
-          </View>
+            <Text style={styles.changeAsset}>Change</Text>
+          </Pressable>
         </ComposerSection>
       </WrenFormSection>
     </>
@@ -319,7 +331,20 @@ const styles = StyleSheet.create({
   resolvedLabel: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   recipientStatusSlot: { justifyContent: "center", minHeight: 48 },
   recipientStatusSlotLargeText: { minHeight: 64 },
-  authoritySummary: { gap: wrenSpace[1], paddingVertical: wrenSpace[1] },
+  authoritySummary: {
+    gap: wrenSpace[1],
+    paddingRight: 72,
+    paddingVertical: wrenSpace[1],
+  },
+  authoritySummaryPressed: { backgroundColor: wrenColors.hover },
+  changeAsset: {
+    ...wrenTextStyles.small,
+    color: wrenColors.gold,
+    fontFamily: wrenFonts.uiSemibold,
+    position: "absolute",
+    right: 0,
+    top: wrenSpace[2],
+  },
   authorityPrimary: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,

@@ -78,6 +78,7 @@ export const NativeTransferComposer = forwardRef<
     readonly maxPrivacyHidden: boolean;
     readonly onAmountChange: (value: string) => void;
     readonly onClearRecipient: () => void;
+    readonly onChooseAsset: () => void;
     readonly onCopyRecipient: () => void;
     readonly onOpenContacts: () => void;
     readonly onOpenScanner: () => void;
@@ -333,7 +334,16 @@ export const NativeTransferComposer = forwardRef<
           ) : null}
         </Field>
         <Field label="Sending with">
-          <View style={styles.authoritySummary}>
+          <Pressable
+            accessibilityHint="Choose another asset or network"
+            accessibilityLabel={`Sending with ${props.chain.nativeCurrency.symbol} on ${props.chain.name}`}
+            accessibilityRole="button"
+            onPress={props.onChooseAsset}
+            style={({ pressed }) => [
+              styles.authoritySummary,
+              pressed && styles.authoritySummaryPressed,
+            ]}
+          >
             <SendNetworkIdentity
               chainId={props.chain.id}
               name={props.chain.name}
@@ -348,7 +358,8 @@ export const NativeTransferComposer = forwardRef<
             >
               {compactAddress(props.signer.address)}
             </Text>
-          </View>
+            <Text style={styles.changeAsset}>Change</Text>
+          </Pressable>
         </Field>
       </WrenFormSection>
     </>
@@ -746,7 +757,20 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
     marginTop: 2,
   },
-  authoritySummary: { gap: wrenSpace[1], paddingVertical: wrenSpace[1] },
+  authoritySummary: {
+    gap: wrenSpace[1],
+    paddingRight: 72,
+    paddingVertical: wrenSpace[1],
+  },
+  authoritySummaryPressed: { backgroundColor: wrenColors.hover },
+  changeAsset: {
+    ...wrenTextStyles.small,
+    color: wrenColors.gold,
+    fontFamily: wrenFonts.uiSemibold,
+    position: "absolute",
+    right: 0,
+    top: wrenSpace[2],
+  },
   authorityAddress: {
     ...wrenTextStyles.caption,
     color: wrenColors.textPrimary,

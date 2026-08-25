@@ -34,14 +34,10 @@ test("Send uses one shared route scroll owner and one protected review", async (
   );
   assert.match(route, /label="Review and send"/u);
   assert.match(route, /label="View Activity"/u);
-  assert.match(
-    route,
-    /routeAsset\.chainId !== publicState\.chain\.id[\s\S]*Set this token's network as Home\./u,
-  );
-  assert.match(
-    route,
-    /routeAsset\.kind === "native"[\s\S]*routeAsset\.chainId !== publicState\.chain\.id[\s\S]*Set this network as Home\./u,
-  );
+  assert.match(route, /selectActiveChain/u);
+  assert.match(route, /<SendAssetChooser/u);
+  assert.match(route, /onChooseAsset=\{/u);
+  assert.doesNotMatch(route, /Home network|as Home/u);
 });
 
 test("Send delegates decision-critical evidence to the protected review", async () => {
@@ -105,6 +101,7 @@ test("token composer puts recipient and amount before concise sending authority"
   assert.match(token, /Keyboard\.addListener\("keyboardDidHide"/u);
   assert.match(token, /selection=\{recipientSelection\}/u);
   assert.match(token, /style=\{styles\.authorityAddress\}/u);
+  assert.match(token, /onPress=\{props\.onChooseAsset\}/u);
 });
 
 test("admitted-only fee and Sweep seams remain absent from product routes", async () => {

@@ -16,7 +16,10 @@ import { readEvmChainRegistryInTransaction } from "../../src/adapters/sqlite/cha
 import { listContactsInTransaction } from "../../src/adapters/sqlite/contacts";
 import { readAccountRegistryInTransaction } from "../../src/adapters/sqlite/accountRegistry";
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
-import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
+import {
+  selectActiveChain,
+  subscribeToChainRegistry,
+} from "../../src/application/chainRegistry";
 import type { NativeSendReviewRequest } from "../../src/application/nativeSendReview";
 import { NativeTransferPreflightAuthorityError } from "../../src/application/nativeTransferPreflight";
 import { buildNativeMax } from "../../src/application/nativeMax";
@@ -31,8 +34,10 @@ import {
   formatAssetAmount,
 } from "../../src/application/assetPortfolio";
 import { useAssetPortfolio } from "../../src/application/useAssetPortfolio";
+import { useEnabledAssetPortfolios } from "../../src/application/useEnabledAssetPortfolios";
 import { useNativeBalance } from "../../src/application/useNativeBalance";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
+import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import {
   MASKED_BALANCE_VALUE,
   useBalancePrivacyPresentation,
@@ -41,13 +46,15 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenSheet } from "../../src/components/WrenSheet";
+import { WrenSelectionOption } from "../../src/components/WrenSelection";
 import { RecentRecipientSuggestions } from "../../src/components/recipients/RecentRecipientSuggestions";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { SecretAccount } from "../../src/domain/account";
 import { formatBaseUnits } from "../../src/domain/balance";
-import type { EvmChainConfig } from "../../src/domain/chain";
+import type { Eip155ChainId, EvmChainConfig } from "../../src/domain/chain";
 import type { Contact } from "../../src/domain/contact";
 import {
   NATIVE_TRANSFER_PREFLIGHT_VALIDATION,
@@ -92,7 +99,7 @@ import {
 } from "../../src/components/send/SendOutcome";
 import { Erc20TransferComposer } from "../../src/components/send/Erc20SendPresentation";
 import { networkPresentationName } from "../../src/design/networkPresentation";
-import { wrenSpace } from "../../src/design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 type Stage = "new" | "outcome";
 const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
@@ -110,6 +117,21 @@ interface PublicState {
   readonly chains: readonly EvmChainConfig[];
   readonly contacts: readonly Contact[];
 }
+
+type SendAssetChoice =
+  | Readonly<{
+      kind: "native";
+      chainId: EvmChainConfig["id"];
+      label: string;
+      detail: string;
+    }>
+  | Readonly<{
+      kind: "erc20";
+      chainId: EvmChainConfig["id"];
+      contractAddress: string;
+      label: string;
+      detail: string;
+    }>;
 
 function amountText(
   value: bigint,
@@ -218,6 +240,7 @@ export default function SendScreen() {
   const [contactId, setContactId] = useState<string>();
   const [amountDecimal, setAmountDecimal] = useState("");
   const [contactPickerOpen, setContactPickerOpen] = useState(false);
+  const [assetPickerOpen, setAssetPickerOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [scannedMismatch, setScannedMismatch] = useState<
     Extract<AddressQrChainMatch, { kind: "chain-mismatch" }> | undefined
@@ -247,6 +270,10 @@ export default function SendScreen() {
   );
   const stageHeading = useRef<Text>(null);
   const vault = useVaultLifecycle(database);
+  const enabledAssets = useEnabledAssetPortfolios(
+    database,
+    assetPickerOpen && publicState !== undefined,
+  );
   const privacy = useBalancePrivacyPresentation(
     database,
     NO_BALANCE_PRIVACY_SCOPES,
@@ -260,6 +287,50 @@ export default function SendScreen() {
       contractAddress: params.contractAddress,
     });
   }, [params.asset, params.chainId, params.contractAddress]);
+
+  const assetChoices = useMemo<readonly SendAssetChoice[]>(() => {
+    if (!publicState) return Object.freeze([]);
+    const aggregate =
+      "portfolio" in enabledAssets ? enabledAssets.portfolio : undefined;
+    const tokenChoices =
+      aggregate?.chains.flatMap((chainPortfolio) =>
+        isSendSupportedChain(chainPortfolio.chain.id)
+          ? chainPortfolio.tokens.flatMap((token) => {
+              if (
+                token.balance.phase !== "ready" ||
+                token.balance.snapshot.baseUnits === 0n
+              )
+                return [];
+              const definition = assetPortfolioTokenDefinition(token);
+              return [
+                Object.freeze({
+                  kind: "erc20" as const,
+                  chainId: chainPortfolio.chain.id,
+                  contractAddress: definition.contractAddress,
+                  label: definition.symbol,
+                  detail: networkPresentationName(
+                    chainPortfolio.chain.id,
+                    chainPortfolio.chain.name,
+                  ),
+                }),
+              ];
+            })
+          : [],
+      ) ?? [];
+    return Object.freeze([
+      ...publicState.chains
+        .filter((chain) => chain.enabled && isSendSupportedChain(chain.id))
+        .map((chain) =>
+          Object.freeze({
+            kind: "native" as const,
+            chainId: chain.id,
+            label: chain.nativeCurrency.symbol,
+            detail: networkPresentationName(chain.id, chain.name),
+          }),
+        ),
+      ...tokenChoices,
+    ]);
+  }, [enabledAssets, publicState]);
 
   useEffect(() => () => ensController.dispose(), [ensController]);
 
@@ -355,6 +426,30 @@ export default function SendScreen() {
           contacts,
         });
       });
+      if (captured) {
+        const requestedChainId =
+          routeAsset.kind !== "invalid" ? routeAsset.chainId : undefined;
+        const target = requestedChainId
+          ? captured.chains.find(
+              (chain) =>
+                chain.id === requestedChainId &&
+                chain.enabled &&
+                isSendSupportedChain(chain.id),
+            )
+          : !isSendSupportedChain(captured.chain.id)
+            ? captured.chains.find(
+                (chain) => chain.enabled && isSendSupportedChain(chain.id),
+              )
+            : captured.chain;
+        if (target && target.id !== captured.chain.id) {
+          await selectActiveChain(
+            database,
+            nativeAuthorityCoordinator,
+            target.id,
+          );
+          return;
+        }
+      }
       if (
         !focused.current ||
         AppState.currentState !== "active" ||
@@ -383,7 +478,7 @@ export default function SendScreen() {
       setPublicState(undefined);
       setPublicError("Transfer details could not be loaded.");
     }
-  }, [database, router]);
+  }, [database, routeAsset, router]);
 
   const closeContactPicker = useCallback(() => {
     contactPickerFlight.release();
@@ -434,6 +529,7 @@ export default function SendScreen() {
           invalidateReview();
           closeContactPicker();
           closeScanner();
+          setAssetPickerOpen(false);
           setPublicState(undefined);
         } else if (focused.current) {
           invalidateReview();
@@ -459,6 +555,7 @@ export default function SendScreen() {
         unsubscribeChain();
         loadGeneration.current += 1;
         closeContactPicker();
+        setAssetPickerOpen(false);
         invalidateReview();
         setPublicState(undefined);
       };
@@ -497,6 +594,41 @@ export default function SendScreen() {
     if (router.canGoBack()) router.back();
     else router.replace("/");
   };
+
+  const chooseAsset = useCallback(
+    (choice: SendAssetChoice) => {
+      cancelRequests();
+      ensController.withdraw();
+      setManualAddress("");
+      setManualRecipientProvenance("manual");
+      setEnsObservation(undefined);
+      setRecipientStatus("empty");
+      setRecipientError(undefined);
+      setContactId(undefined);
+      setAmountDecimal("");
+      setMaxQuote(undefined);
+      setStage("new");
+      setExecutionOutcome(undefined);
+      setMessage(undefined);
+      setAssetPickerOpen(false);
+      router.replace(
+        choice.kind === "native"
+          ? {
+              pathname: "/send",
+              params: { asset: "native", chainId: choice.chainId },
+            }
+          : {
+              pathname: "/send",
+              params: {
+                asset: "erc20",
+                chainId: choice.chainId,
+                contractAddress: choice.contractAddress,
+              },
+            },
+      );
+    },
+    [cancelRequests, ensController, router],
+  );
 
   const recipientInput = useCallback((): ResolvedSendRecipient | undefined => {
     if (!publicState) return undefined;
@@ -945,7 +1077,7 @@ export default function SendScreen() {
           <WrenStateView
             actionLabel="Manage networks"
             kind="empty"
-            message="Choose a supported Home network."
+            message="Enable Ethereum or Sepolia, then try again."
             onAction={() => navigateOnce("/networks")}
             title="Send unavailable"
           />
@@ -954,22 +1086,40 @@ export default function SendScreen() {
     );
   }
 
-  if (routeAsset.kind === "erc20") {
-    if (routeAsset.chainId !== publicState.chain.id) {
-      return (
-        <WrenScreen onBack={leaveSend} scroll={false} title="Send token">
+  if (
+    routeAsset.chainId !== undefined &&
+    routeAsset.chainId !== publicState.chain.id
+  ) {
+    return (
+      <>
+        <WrenScreen onBack={leaveSend} scroll={false} title="Send">
           <View style={styles.centered}>
             <WrenStateView
-              actionLabel="Back to assets"
+              actionLabel="Choose another asset"
               kind="empty"
-              message="Set this token's network as Home."
-              onAction={() => navigateOnce("/assets")}
-              title="Choose the token network"
+              message="Sending this asset on its network is not available yet."
+              onAction={() => setAssetPickerOpen(true)}
+              title="Asset unavailable"
             />
           </View>
         </WrenScreen>
-      );
-    }
+        <SendAssetChooser
+          choices={assetChoices}
+          current={routeAsset}
+          currentChainId={publicState.chain.id}
+          error={
+            enabledAssets.phase === "error" ? enabledAssets.message : undefined
+          }
+          loading={enabledAssets.phase === "loading"}
+          onChoose={chooseAsset}
+          onClose={() => setAssetPickerOpen(false)}
+          visible={assetPickerOpen}
+        />
+      </>
+    );
+  }
+
+  if (routeAsset.kind === "erc20") {
     if (
       vault.phase !== "ready" ||
       vault.status.qualificationBuild !== true ||
@@ -990,33 +1140,29 @@ export default function SendScreen() {
       );
     }
     return (
-      <Erc20SendScreen
-        focused={isFocused}
-        onDone={leaveSend}
-        onViewActivity={() => navigateOnce("/activity")}
-        publicState={publicState}
-        route={routeAsset}
-      />
-    );
-  }
-
-  if (
-    routeAsset.kind === "native" &&
-    routeAsset.chainId !== undefined &&
-    routeAsset.chainId !== publicState.chain.id
-  ) {
-    return (
-      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
-        <View style={styles.centered}>
-          <WrenStateView
-            actionLabel="Manage networks"
-            kind="empty"
-            message="Set this network as Home."
-            onAction={() => navigateOnce("/networks")}
-            title="Choose the sending network"
-          />
-        </View>
-      </WrenScreen>
+      <>
+        <Erc20SendScreen
+          focused={isFocused}
+          key={`${routeAsset.chainId}:${routeAsset.contractAddress}`}
+          onChooseAsset={() => setAssetPickerOpen(true)}
+          onDone={leaveSend}
+          onViewActivity={() => navigateOnce("/activity")}
+          publicState={publicState}
+          route={routeAsset}
+        />
+        <SendAssetChooser
+          choices={assetChoices}
+          current={routeAsset}
+          currentChainId={publicState.chain.id}
+          error={
+            enabledAssets.phase === "error" ? enabledAssets.message : undefined
+          }
+          loading={enabledAssets.phase === "loading"}
+          onChoose={chooseAsset}
+          onClose={() => setAssetPickerOpen(false)}
+          visible={assetPickerOpen}
+        />
+      </>
     );
   }
 
@@ -1086,6 +1232,7 @@ export default function SendScreen() {
                 setScannedFormat(undefined);
                 setManualAddress("");
               }}
+              onChooseAsset={() => setAssetPickerOpen(true)}
               onOpenContacts={openContactPicker}
               onOpenScanner={openScanner}
               onCopyRecipient={() => void copyResolvedRecipient()}
@@ -1167,18 +1314,32 @@ export default function SendScreen() {
           );
         }}
       />
+      <SendAssetChooser
+        choices={assetChoices}
+        current={routeAsset}
+        currentChainId={publicState.chain.id}
+        error={
+          enabledAssets.phase === "error" ? enabledAssets.message : undefined
+        }
+        loading={enabledAssets.phase === "loading"}
+        onChoose={chooseAsset}
+        onClose={() => setAssetPickerOpen(false)}
+        visible={assetPickerOpen}
+      />
     </>
   );
 }
 
 function Erc20SendScreen({
   focused,
+  onChooseAsset,
   onDone,
   onViewActivity,
   publicState,
   route,
 }: {
   readonly focused: boolean;
+  readonly onChooseAsset: () => void;
   readonly onDone: () => void;
   readonly onViewActivity: () => void;
   readonly publicState: PublicState;
@@ -1518,6 +1679,7 @@ function Erc20SendScreen({
         cancel();
         setAmountDecimal(value);
       }}
+      onChooseAsset={onChooseAsset}
       onChooseContact={() => contactFlight.run(() => setContactOpen(true))}
       onChooseOtherRecipient={() => setRecipient("")}
       onRecipientChange={setRecipient}
@@ -1686,7 +1848,69 @@ function Erc20SendScreen({
   );
 }
 
+function SendAssetChooser({
+  choices,
+  current,
+  currentChainId,
+  error,
+  loading,
+  onChoose,
+  onClose,
+  visible,
+}: Readonly<{
+  choices: readonly SendAssetChoice[];
+  current: Exclude<SendRouteAsset, { readonly kind: "invalid" }>;
+  currentChainId: Eip155ChainId;
+  error: string | undefined;
+  loading: boolean;
+  onChoose: (choice: SendAssetChoice) => void;
+  onClose: () => void;
+  visible: boolean;
+}>) {
+  const selected = (choice: SendAssetChoice) =>
+    choice.kind === current.kind &&
+    choice.chainId === (current.chainId ?? currentChainId) &&
+    (choice.kind === "native" ||
+      (current.kind === "erc20" &&
+        choice.contractAddress === current.contractAddress));
+  return (
+    <WrenSheet onClose={onClose} title="Send asset" visible={visible}>
+      <View style={styles.assetChoices}>
+        {choices.map((choice) => (
+          <WrenSelectionOption
+            accessibilityHint={`Sends on ${choice.detail}`}
+            key={
+              choice.kind === "native"
+                ? `${choice.chainId}:native`
+                : `${choice.chainId}:${choice.contractAddress}`
+            }
+            label={`${choice.label} · ${choice.detail}`}
+            onPress={() => onChoose(choice)}
+            selected={selected(choice)}
+          />
+        ))}
+        {loading ? (
+          <Text accessibilityLiveRegion="polite" style={styles.assetChoiceNote}>
+            Loading token balances…
+          </Text>
+        ) : null}
+        {error ? (
+          <Text accessibilityRole="alert" style={styles.assetChoiceNote}>
+            Token balances are unavailable. Native assets can still be chosen.
+          </Text>
+        ) : null}
+      </View>
+    </WrenSheet>
+  );
+}
+
 const styles = StyleSheet.create({
   flow: { gap: wrenSpace[4] },
   centered: { flex: 1, justifyContent: "center", padding: wrenSpace[6] },
+  assetChoices: { gap: wrenSpace[2] },
+  assetChoiceNote: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+    marginTop: wrenSpace[1],
+  },
 });
