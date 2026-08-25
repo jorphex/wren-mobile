@@ -25,7 +25,6 @@ import {
   supportedSessionMethods,
   type SupportedSessionMethod,
 } from "../../domain/walletConnect";
-import { isWalletCallNativeSupportedChain } from "../../domain/walletCallNative";
 import type { VaultStatus } from "../../ports/vault";
 import { WalletConnectSafetyPresenter } from "./WalletConnectSafetyPresenter";
 
@@ -202,16 +201,13 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       qualificationBuild,
     ],
   );
-  const writeMethodsAdvertised =
-    authority.phase === "ready" &&
-    authority.account != null &&
-    authority.account?.type !== "watch" &&
-    (canExecuteWalletCalls || canSignNativeTransfer || canSignContractCall);
+  // Session chain scope follows the enabled registry. Individual write
+  // handlers still re-check support for the request's exact chain before any
+  // review or signing. Filtering the session itself to the native-transfer
+  // subset made ordinary Base proposals impossible to approve.
   const admissibleChains =
     authority.phase === "ready"
-      ? writeMethodsAdvertised
-        ? authority.supportedChains.filter(isWalletCallNativeSupportedChain)
-        : authority.supportedChains
+      ? authority.supportedChains
       : DEFAULT_SUPPORTED_CHAINS;
   const walletConnectAuthorityReady =
     authority.phase === "ready" &&

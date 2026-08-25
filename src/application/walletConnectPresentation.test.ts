@@ -78,11 +78,12 @@ test("the coordinator activates V3 only through the route-independent safety com
   assert.match(provider, /Local wallet/u);
 });
 
-test("WalletConnect advertises write methods only on chains every handler supports", () => {
+test("WalletConnect admits every enabled chain and rechecks exact-chain writes", () => {
   assert.match(
     provider,
-    /writeMethodsAdvertised[\s\S]*authority\.supportedChains\.filter\(isWalletCallNativeSupportedChain\)/u,
+    /const admissibleChains =[\s\S]*authority\.supportedChains/u,
   );
+  assert.doesNotMatch(provider, /filter\(isWalletCallNativeSupportedChain\)/u);
   assert.match(provider, /admissibleChains\.length > 0/u);
 });
 

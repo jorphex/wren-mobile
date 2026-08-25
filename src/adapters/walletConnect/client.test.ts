@@ -3060,6 +3060,56 @@ describe("WalletConnect transport settlement", () => {
     assert.deepEqual(client.approvals, []);
   });
 
+  test("approves a Base-only proposal when Base is enabled", async () => {
+    const client = new FakeWalletKitClient();
+    const event = proposalEvent(905);
+    event.params.requiredNamespaces.eip155.chains = ["eip155:8453"];
+    client.pendingProposals = { [event.id]: event.params };
+    const baseTopic = "b".repeat(64);
+    client.holdApprovals = true;
+    const transport = createTransport(client);
+    transport.setAccount(account, signingHandler(), [
+      "eip155:1",
+      "eip155:8453",
+    ]);
+    client.emit("session_proposal", event);
+
+    const approvalPromise = transport.approveProposal(event.id, account.id);
+    await client.approvalStarted;
+
+    const approval = client.approvals[0] as {
+      readonly namespaces: {
+        readonly eip155: {
+          readonly chains: readonly string[];
+          readonly accounts: readonly string[];
+          readonly methods: readonly string[];
+          readonly events: readonly string[];
+        };
+      };
+    };
+    assert.deepEqual(approval.namespaces.eip155.chains, ["eip155:8453"]);
+    assert.deepEqual(approval.namespaces.eip155.accounts, [
+      `eip155:8453:${account.address}`,
+    ]);
+    client.releaseApproval({
+      ...client.session,
+      topic: baseTopic,
+      namespaces: {
+        eip155: {
+          chains: [...approval.namespaces.eip155.chains],
+          accounts: [...approval.namespaces.eip155.accounts],
+          methods: [...approval.namespaces.eip155.methods],
+          events: [],
+        },
+      },
+    });
+    await approvalPromise;
+    assert.equal(
+      transport.sessionViews().some((session) => session.id === baseTopic),
+      true,
+    );
+  });
+
   test("returns safe approval categories and verifies the established session", async () => {
     const relayClient = new FakeWalletKitClient();
     const relayEvent = proposalEvent();
