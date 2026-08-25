@@ -19,6 +19,7 @@ import {
   revalidateEip1559FeeEditPreparation,
   type Eip1559FeeEditPreparation,
 } from "../domain/eip1559FeeEdit";
+import { decodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
 import {
   deriveEip1559FeeInput,
   parseCanonicalEthereumQuantity,
@@ -40,7 +41,7 @@ const PREFLIGHT_RPC_METHODS = Object.freeze([
   "eth_simulateV1",
   "eth_chainId",
 ]);
-const FIXED_EARN_PREFLIGHT_RPC_METHODS = Object.freeze([
+const ADDITIONAL_FEE_PREFLIGHT_RPC_METHODS = Object.freeze([
   ...PREFLIGHT_RPC_METHODS,
   "eth_call",
 ]);
@@ -422,6 +423,7 @@ function assertSupportedChain(chain: EvmChainConfig, fixedEarn = false): void {
   if (
     chain.id !== "eip155:1" &&
     chain.id !== "eip155:11155111" &&
+    chain.id !== "eip155:8453" &&
     (!fixedEarn || !FIXED_EARN_CHAIN_IDS.has(chain.id))
   ) {
     fail("unsupported-fee-semantics");
@@ -585,7 +587,7 @@ function exactFixedEarnUnsignedTransaction(
   }
 }
 
-async function fixedEarnAdditionalFee(
+async function opStackAdditionalFee(
   session: RpcReadSession,
   authority: AuthoritySnapshot,
   intent: WalletCallIntent,
@@ -642,7 +644,7 @@ async function fixedEarnAdditionalFee(
 /**
  * Builds one short-lived, nonconfirmable contract-call preflight. It owns no
  * native signing, persistence, submission, WalletConnect transport, or UI
- * authority and remains deliberately uninstantiated by production code.
+ * authority; production callers must compose each of those boundaries separately.
  */
 async function buildContractCallPreflightForRail(
   database: SQLiteDatabase,
@@ -652,6 +654,7 @@ async function buildContractCallPreflightForRail(
   optionsCandidate: ContractCallPreflightOptions = {},
   fixedEarn = false,
   feeEditCandidate?: unknown,
+  baseTransfer = false,
 ): Promise<ContractCallPreflight> {
   const options = captureOptions(optionsCandidate);
   const signal = options.signal;
@@ -673,6 +676,15 @@ async function buildContractCallPreflightForRail(
     }
     if (fixedEarn && !FIXED_EARN_REQUEST_IDENTITY.test(intent.identity)) {
       fail("invalid-request");
+    }
+    if (baseTransfer) {
+      if (
+        intent.identity !== "erc20-transfer" ||
+        intent.calls[0]?.value !== "0x0"
+      ) {
+        fail("invalid-request");
+      }
+      decodeErc20TransferCalldata(intent.calls[0].data);
     }
   } catch (error) {
     if (isIssuedError(error)) throw error;
@@ -724,7 +736,9 @@ async function buildContractCallPreflightForRail(
     acquiringSession = true;
     try {
       session = await rpc.openReadSession(
-        fixedEarn ? FIXED_EARN_PREFLIGHT_RPC_METHODS : PREFLIGHT_RPC_METHODS,
+        fixedEarn || initialAuthority.chain.id === "eip155:8453"
+          ? ADDITIONAL_FEE_PREFLIGHT_RPC_METHODS
+          : PREFLIGHT_RPC_METHODS,
       );
     } finally {
       acquiringSession = false;
@@ -848,18 +862,19 @@ async function buildContractCallPreflightForRail(
       feeEdit?.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
     );
     if (expiresAtMs <= observedAtMs) fail("expired");
-    const additionalFee = fixedEarn
-      ? await fixedEarnAdditionalFee(
-          session,
-          preparationAuthority,
-          intent,
-          anchor,
-          anchoredNonce,
-          gasEstimate,
-          executionFee,
-          signal,
-        )
-      : null;
+    const additionalFee =
+      fixedEarn || preparationAuthority.chain.id === "eip155:8453"
+        ? await opStackAdditionalFee(
+            session,
+            preparationAuthority,
+            intent,
+            anchor,
+            anchoredNonce,
+            gasEstimate,
+            executionFee,
+            signal,
+          )
+        : null;
     const prepared = prepare({
       intent: {
         identity: intent.identity,
@@ -965,7 +980,7 @@ async function buildContractCallPreflightForRail(
   }
 }
 
-/** Generic contract calls remain Mainnet/Sepolia-only. */
+/** Generic contract calls use exact fee semantics on Mainnet, Sepolia, and Base. */
 export function buildContractCallPreflight(
   database: SQLiteDatabase,
   rpc: RpcPort,
@@ -1003,6 +1018,46 @@ export function buildContractCallFeeEditPreflight(
     optionsCandidate,
     false,
     feeEditCandidate,
+  );
+}
+
+/** Exact ERC-20 transfer rail; Base admission cannot reach generic dapp calls. */
+export function buildErc20TransferContractCallPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  authorityCandidate: unknown,
+  paramsCandidate: unknown,
+  optionsCandidate: ContractCallPreflightOptions = {},
+): Promise<ContractCallPreflight> {
+  return buildContractCallPreflightForRail(
+    database,
+    rpc,
+    authorityCandidate,
+    paramsCandidate,
+    optionsCandidate,
+    false,
+    undefined,
+    true,
+  );
+}
+
+export function buildErc20TransferContractCallFeeEditPreflight(
+  database: SQLiteDatabase,
+  rpc: RpcPort,
+  authorityCandidate: unknown,
+  paramsCandidate: unknown,
+  feeEditCandidate: unknown,
+  optionsCandidate: ContractCallPreflightOptions = {},
+): Promise<ContractCallPreflight> {
+  return buildContractCallPreflightForRail(
+    database,
+    rpc,
+    authorityCandidate,
+    paramsCandidate,
+    optionsCandidate,
+    false,
+    feeEditCandidate,
+    true,
   );
 }
 

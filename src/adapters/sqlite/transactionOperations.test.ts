@@ -464,7 +464,7 @@ describe("SQLite transaction operation outbox", () => {
     database.close();
   });
 
-  test("admits Base and Katana only for the fixed Earn outbox profile", async () => {
+  test("admits exact Base fee-aware profiles while Katana remains fixed-Earn-only", async () => {
     const { database, adapter } = await setup();
     const contractUnsigned = unsignedWith({
       chainId: 8453,
@@ -491,17 +491,32 @@ describe("SQLite transaction operation outbox", () => {
     });
     assert.equal(katanaEarn.chainId, "eip155:747474");
 
-    await assert.rejects(() =>
-      beginTransactionReview(adapter, {
-        ...reviewInput(292, 102),
-        profile: "single-contract-call-type2-v1",
-        chainId: "eip155:8453",
-        unsignedTransaction: contractUnsigned,
+    const baseNative = await beginTransactionReview(adapter, {
+      ...reviewInput(292, 102),
+      chainId: "eip155:8453",
+      unsignedTransaction: unsignedWith({ chainId: 8453 }),
+    });
+    assert.equal(baseNative.chainId, "eip155:8453");
+    const baseErc20 = await beginTransactionReview(adapter, {
+      ...erc20ReviewInput(293, 103),
+      chainId: "eip155:8453",
+      unsignedTransaction: unsignedWith({
+        chainId: 8453,
+        value: 0n,
+        data: `0xa9059cbb${"0".repeat(24)}${recipient.slice(2).toLowerCase()}${"0".repeat(63)}1`,
       }),
-    );
+    });
+    assert.equal(baseErc20.chainId, "eip155:8453");
+    const baseCall = await beginTransactionReview(adapter, {
+      ...reviewInput(294, 104),
+      profile: "single-contract-call-type2-v1",
+      chainId: "eip155:8453",
+      unsignedTransaction: contractUnsigned,
+    });
+    assert.equal(baseCall.chainId, "eip155:8453");
     await assert.rejects(() =>
       beginTransactionReview(adapter, {
-        ...reviewInput(293, 103),
+        ...reviewInput(295, 105),
         profile: "native-transfer-type2-v1",
         chainId: "eip155:747474",
         unsignedTransaction: unsignedWith({ chainId: 747474 }),

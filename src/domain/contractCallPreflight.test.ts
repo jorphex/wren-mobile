@@ -334,7 +334,7 @@ describe("contract call preflight", () => {
     );
   });
 
-  test("admits only explicit fixed-Earn Base and Katana fee policies", () => {
+  test("admits exact Base and fixed-Earn Katana additional-fee policies", () => {
     const base = fixedEarnInput("eip155:8453");
     const baseReview = finalReview(base);
     assert.deepEqual(baseReview.evidence.additionalFee, {

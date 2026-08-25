@@ -129,8 +129,12 @@ const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
 const MAX_CONTRACT_CALL_DATA_BYTES = 768;
 const ERC20_TRANSFER_DATA =
   /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}$/;
-/** Ordinary transferable/call profiles stay deliberately Ethereum-only. */
-const GENERIC_EXECUTION_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
+const ETHEREUM_EXECUTION_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
+/** Base is admitted only for profiles with exact OP Stack fee evidence. */
+const TYPE_2_EXECUTION_CHAINS = new Set([
+  ...ETHEREUM_EXECUTION_CHAINS,
+  "eip155:8453",
+]);
 /**
  * The fixed-catalog Earn profile has its own admission rail.  This must not
  * become a general expansion of contract-call, transfer, or revocation
@@ -288,7 +292,11 @@ function canonicalizeUnsignedTransaction(
   const admittedChains =
     profile === EARN_WORKFLOW_TRANSACTION_PROFILE
       ? EARN_WORKFLOW_EXECUTION_CHAINS
-      : GENERIC_EXECUTION_CHAINS;
+      : profile === NATIVE_TRANSFER_TRANSACTION_PROFILE ||
+          profile === CONTRACT_CALL_TRANSACTION_PROFILE ||
+          profile === ERC20_TRANSFER_TRANSACTION_PROFILE
+        ? TYPE_2_EXECUTION_CHAINS
+        : ETHEREUM_EXECUTION_CHAINS;
   if (!admittedChains.has(chainId)) {
     invalid("unsupported transaction chain");
   }

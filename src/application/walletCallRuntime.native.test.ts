@@ -39,3 +39,12 @@ test("durably associates before submission and cancels all active work", () => {
   assert.match(source, /router\.cancelPending\(\)/u);
   assert.match(source, /cancelProductionTransactionExecution/u);
 });
+
+test("ordinary transaction execution admits exact Mainnet, Base, and Sepolia chains", () => {
+  const transactionHandler = source.slice(
+    source.indexOf("createProductionWalletConnectTransactionHandler"),
+  );
+  assert.match(transactionHandler, /chainId === "eip155:1"/u);
+  assert.match(transactionHandler, /chainId === "eip155:8453"/u);
+  assert.match(transactionHandler, /chainId === "eip155:11155111"/u);
+});

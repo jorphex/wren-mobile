@@ -392,7 +392,11 @@ export function createProductionWalletConnectTransactionHandler(
   let active: AbortController | undefined;
   return Object.freeze({
     supportsChain(chainId: string) {
-      return chainId === "eip155:1" || chainId === "eip155:11155111";
+      return (
+        chainId === "eip155:1" ||
+        chainId === "eip155:8453" ||
+        chainId === "eip155:11155111"
+      );
     },
     async executeSendTransaction(
       request: Parameters<

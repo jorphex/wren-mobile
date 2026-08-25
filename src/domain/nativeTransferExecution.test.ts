@@ -18,6 +18,7 @@ import {
   verifyNativeTransferSigningResult,
 } from "./nativeTransferExecution";
 import type { NativeTransferPreflight } from "./nativeTransferPreflight";
+import { OP_STACK_GAS_PRICE_ORACLE } from "./opStackFee";
 
 const PRIVATE_KEY =
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -38,6 +39,14 @@ function fingerprintFor(snapshot: NativeTransferPreflight): string {
           snapshot.fee.maxFeePerGas,
         ]
       : ["legacy", snapshot.fee.gasPrice];
+  const additionalFee = snapshot.evidence.additionalFee
+    ? [
+        snapshot.evidence.additionalFee.kind,
+        snapshot.evidence.additionalFee.l1Fee.toString(),
+        snapshot.evidence.additionalFee.oracle,
+        snapshot.evidence.additionalFee.unsignedTransaction,
+      ]
+    : ["none", "0"];
   return keccak256(
     toUtf8Bytes(
       JSON.stringify([
@@ -75,6 +84,7 @@ function fingerprintFor(snapshot: NativeTransferPreflight): string {
         snapshot.maximumFee.toString(),
         snapshot.maximumCost.toString(),
         snapshot.unsignedTransaction.serialized,
+        ...additionalFee,
         snapshot.evidence.observedAtMs,
         snapshot.evidence.expiresAtMs,
         [
@@ -184,6 +194,49 @@ function request(nowMs = Date.now()): NativeTransferSigningRequest {
   );
 }
 
+function basePreflight(nowMs = Date.now()): NativeTransferPreflight {
+  const source = preflight(nowMs);
+  if (source.unsignedTransaction.type !== "eip1559") {
+    throw new Error("expected type-2 preflight");
+  }
+  const l1Fee = 123n;
+  const unsignedSerialized = Transaction.from({
+    type: 2,
+    chainId: 8453,
+    nonce: Number(source.unsignedTransaction.nonce),
+    to: source.unsignedTransaction.to,
+    value: source.unsignedTransaction.value,
+    gasLimit: source.unsignedTransaction.gasLimit,
+    maxFeePerGas: source.unsignedTransaction.maxFeePerGas,
+    maxPriorityFeePerGas: source.unsignedTransaction.maxPriorityFeePerGas,
+    data: "0x",
+    accessList: [],
+  }).unsignedSerialized as `0x02${string}`;
+  const snapshot = {
+    ...source,
+    chain: { ...source.chain, id: "eip155:8453", name: "Base" },
+    evidence: {
+      ...source.evidence,
+      additionalFeeSemantics: "op-stack-l1-fee",
+      additionalFee: {
+        kind: "op-stack-l1-fee",
+        l1Fee,
+        oracle: OP_STACK_GAS_PRICE_ORACLE,
+        unsignedTransaction: unsignedSerialized,
+      },
+    },
+    maximumCost: source.maximumCost + l1Fee,
+    remainingBalance: source.remainingBalance - l1Fee,
+    unsignedTransaction: {
+      ...source.unsignedTransaction,
+      chainId: 8453n,
+      serialized: unsignedSerialized,
+    },
+    fingerprint: HASH_A,
+  } satisfies NativeTransferPreflight;
+  return { ...snapshot, fingerprint: fingerprintFor(snapshot) };
+}
+
 async function signedRaw(
   reviewed: NativeTransferSigningRequest,
   changes: Record<string, unknown> = {},
@@ -267,6 +320,47 @@ function expectCode(code: string, operation: () => unknown): void {
 }
 
 describe("native transfer execution boundary", () => {
+  test("preserves exact Base L1 fee evidence through protected signing", async () => {
+    const nowMs = Date.now();
+    const created = createNativeTransferSigningRequest(
+      basePreflight(nowMs),
+      OPERATION_ID,
+      nowMs + 2,
+    );
+
+    assert.equal(created.chain.id, "eip155:8453");
+    assert.deepEqual(created.reviewEvidence.additionalFee, {
+      kind: "op-stack-l1-fee",
+      l1Fee: "123",
+      oracle: OP_STACK_GAS_PRICE_ORACLE,
+      unsignedTransaction: created.transaction.unsignedSerialized,
+    });
+    const rawTransaction = await signedRaw(created);
+    const authorization = verifyNativeTransferSigningResult(created, {
+      outcome: "signed",
+      identity: OPERATION_ID,
+      rawTransaction,
+    });
+    assert.equal(authorization.outcome, "signed");
+    assert.equal(Transaction.from(rawTransaction).chainId, 8453n);
+
+    expectCode(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest, () =>
+      verifyNativeTransferSigningResult(
+        {
+          ...created,
+          reviewEvidence: {
+            ...created.reviewEvidence,
+            additionalFee: {
+              ...created.reviewEvidence.additionalFee!,
+              unsignedTransaction: "0x02c0",
+            },
+          },
+        },
+        { outcome: "rejected", identity: OPERATION_ID },
+      ),
+    );
+  });
+
   test("creates exact deeply frozen public type-2 signing provenance", () => {
     const created = request();
     assert.deepEqual(Object.keys(created), [

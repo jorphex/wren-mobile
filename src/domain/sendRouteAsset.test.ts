@@ -37,9 +37,13 @@ test("parses only native or exact canonical ERC-20 route identity", () => {
 });
 
 test("advertises only chains supported by both native transfer boundaries", () => {
-  assert.deepEqual(SEND_SUPPORTED_CHAIN_IDS, ["eip155:1", "eip155:11155111"]);
+  assert.deepEqual(SEND_SUPPORTED_CHAIN_IDS, [
+    "eip155:1",
+    "eip155:11155111",
+    "eip155:8453",
+  ]);
   assert.equal(isSendSupportedChain("eip155:1"), true);
-  assert.equal(isSendSupportedChain("eip155:8453"), false);
+  assert.equal(isSendSupportedChain("eip155:8453"), true);
 });
 
 test("rejects malformed, noncanonical, zero, and partial ERC-20 routes", () => {

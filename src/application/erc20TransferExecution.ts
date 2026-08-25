@@ -32,8 +32,8 @@ import {
 import { findReviewedTokenCatalogEntry } from "../domain/reviewedTokenCatalog";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
 import {
-  buildContractCallFeeEditPreflight,
-  buildContractCallPreflight,
+  buildErc20TransferContractCallFeeEditPreflight,
+  buildErc20TransferContractCallPreflight,
 } from "./contractCallPreflight";
 
 export const ERC20_TRANSFER_EXECUTION_ENABLED: boolean = false;
@@ -101,14 +101,14 @@ async function selectedToken(
   signal?: AbortSignal,
 ): Promise<{
   readonly signerAddress: string;
-  readonly chainId: "eip155:1" | "eip155:11155111";
+  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
   readonly token: PersistedErc20TokenIdentity;
 }> {
   assertExecutionActive(signal);
   let result:
     | {
         readonly signerAddress: string;
-        readonly chainId: "eip155:1" | "eip155:11155111";
+        readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
         readonly token: PersistedErc20TokenIdentity;
       }
     | undefined;
@@ -123,7 +123,8 @@ async function selectedToken(
       account.type === "watch" ||
       account.id !== input.signerId ||
       (chains.selected.id !== "eip155:1" &&
-        chains.selected.id !== "eip155:11155111")
+        chains.selected.id !== "eip155:11155111" &&
+        chains.selected.id !== "eip155:8453")
     )
       throw new Erc20TransferExecutionError("authority-changed");
     const configFingerprint = computeRpcConfigFingerprint({
@@ -303,11 +304,17 @@ async function buildAdmittedErc20TransferPreflightForFeePolicy(
   ]);
   const rail =
     feeEditCandidate === undefined
-      ? await buildContractCallPreflight(database, rpc, authority, params, {
-          nowMs: () => evaluatedAt,
-          ...(options.signal ? { signal: options.signal } : {}),
-        })
-      : await buildContractCallFeeEditPreflight(
+      ? await buildErc20TransferContractCallPreflight(
+          database,
+          rpc,
+          authority,
+          params,
+          {
+            nowMs: () => evaluatedAt,
+            ...(options.signal ? { signal: options.signal } : {}),
+          },
+        )
+      : await buildErc20TransferContractCallFeeEditPreflight(
           database,
           rpc,
           authority,

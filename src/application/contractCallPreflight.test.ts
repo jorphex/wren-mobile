@@ -14,6 +14,7 @@ import { BASE_GAS_PRICE_ORACLE } from "../domain/contractCallPreflight";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import {
   buildContractCallPreflight,
+  buildErc20TransferContractCallPreflight,
   buildFixedEarnContractCallPreflight,
   ContractCallPreflightAuthorityError,
 } from "./contractCallPreflight";
@@ -446,7 +447,64 @@ describe("contract call preflight application composition", () => {
     sqlite.close();
   });
 
-  test("rejects generic Base and never substitutes malformed or drifting L1 fee evidence", async () => {
+  test("admits only canonical ERC-20 transfers through the Base transfer rail", async () => {
+    const { sqlite, database } = await fixture();
+    const base = await selectBase(sqlite, database as never);
+    const fingerprint = computeRpcConfigFingerprint({
+      chainId: base.id,
+      endpoints: base.rpcEndpoints,
+    });
+    const calldata = `0xa9059cbb${"0".repeat(24)}${TARGET_ADDRESS.slice(2).toLowerCase()}${"0".repeat(63)}1`;
+    const session = new FakeReadSession(baseReplies());
+    const preflight = await buildErc20TransferContractCallPreflight(
+      database as never,
+      new FakeRpc(session, base.id, fingerprint),
+      {
+        ...authority(),
+        requestIdentity: "erc20-transfer",
+        approvedChainId: base.id,
+      },
+      params({
+        chainId: "0x2105",
+        calls: [{ to: TARGET_ADDRESS, value: "0x0", data: calldata }],
+      }),
+      { nowMs: () => 1_000 },
+    );
+
+    assert.equal(preflight.chain.id, base.id);
+    assert.equal(preflight.call.data, calldata);
+    assert.equal(preflight.call.value, 0n);
+    assert.equal(preflight.evidence.additionalFee?.l1Fee, 0x123n);
+    assert.equal(session.closed, true);
+
+    for (const [identity, data, value] of [
+      ["topic:42", calldata, "0x0"],
+      ["erc20-transfer", "0x1234", "0x0"],
+      ["erc20-transfer", calldata, "0x1"],
+    ] as const) {
+      const rejectedSession = new FakeReadSession(baseReplies());
+      await assert.rejects(() =>
+        buildErc20TransferContractCallPreflight(
+          database as never,
+          new FakeRpc(rejectedSession, base.id, fingerprint),
+          {
+            ...authority(),
+            requestIdentity: identity,
+            approvedChainId: base.id,
+          },
+          params({
+            chainId: "0x2105",
+            calls: [{ to: TARGET_ADDRESS, value, data }],
+          }),
+          { nowMs: () => 1_000 },
+        ),
+      );
+      assert.equal(rejectedSession.calls.length, 0);
+    }
+    sqlite.close();
+  });
+
+  test("admits generic Base only with exact non-drifting L1 fee evidence", async () => {
     for (const [oracleResult, oracleAnchor, code] of [
       ["0x1", block(), "rpc-failed"],
       [word(1n), block(`0x${"c".repeat(64)}`), "anchor-changed"],
@@ -480,29 +538,28 @@ describe("contract call preflight application composition", () => {
 
     const { sqlite, database } = await fixture();
     const base = await selectBase(sqlite, database as never);
-    const session = new FakeReadSession(successfulReplies());
-    await assert.rejects(
-      buildContractCallPreflight(
-        database as never,
-        new FakeRpc(
-          session,
-          base.id,
-          computeRpcConfigFingerprint({
-            chainId: base.id,
-            endpoints: base.rpcEndpoints,
-          }),
-        ),
-        {
-          ...authority(),
-          requestIdentity: `earn:earnwf:${"1".repeat(32)}:0`,
-          approvedChainId: "eip155:8453",
-        },
-        params({ chainId: "0x2105" }),
-        { nowMs: () => 1_000 },
+    const session = new FakeReadSession(baseReplies());
+    const preflight = await buildContractCallPreflight(
+      database as never,
+      new FakeRpc(
+        session,
+        base.id,
+        computeRpcConfigFingerprint({
+          chainId: base.id,
+          endpoints: base.rpcEndpoints,
+        }),
       ),
-      (error) => assertCode(error, "unsupported-fee-semantics"),
+      {
+        ...authority(),
+        requestIdentity: "topic:42",
+        approvedChainId: "eip155:8453",
+      },
+      params({ chainId: "0x2105" }),
+      { nowMs: () => 1_000 },
     );
-    assert.equal(session.calls.length, 0);
+    assert.equal(preflight.chain.id, "eip155:8453");
+    assert.equal(preflight.evidence.additionalFee?.l1Fee, 0x123n);
+    assert.equal(session.calls[11]?.method, "eth_call");
     sqlite.close();
 
     const drifted = await fixture();

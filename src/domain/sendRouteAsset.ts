@@ -5,6 +5,7 @@ import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
 export const SEND_SUPPORTED_CHAIN_IDS = Object.freeze([
   "eip155:1",
   "eip155:11155111",
+  "eip155:8453",
 ] as const);
 
 export function isSendSupportedChain(

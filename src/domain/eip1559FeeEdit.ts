@@ -55,7 +55,7 @@ export class Eip1559FeeEditError extends Error {
 export interface Eip1559FeeEditSource {
   readonly operationId: `txop:${string}`;
   readonly profile: Eip1559FeeEditSourceProfile;
-  readonly chainId: "eip155:1" | "eip155:11155111";
+  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
   readonly configFingerprint: `0x${string}`;
   readonly preflightFingerprint: `0x${string}`;
   readonly signerId: `local:${string}:${string}`;
@@ -78,7 +78,7 @@ export interface Eip1559FeeEditInput {
 
 export interface Eip1559FeeEditTransaction {
   readonly type: "eip1559";
-  readonly chainId: "eip155:1" | "eip155:11155111";
+  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
   readonly nonce: bigint;
   readonly to: string;
   readonly value: bigint;
@@ -220,10 +220,14 @@ function canonicalSource(candidate: unknown): Readonly<Eip1559FeeEditSource> {
     !OPERATION_ID.test(record.operationId)
   )
     fail("invalid-source");
-  let chainId: "eip155:1" | "eip155:11155111";
+  let chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
   try {
     const canonical = canonicalizeEip155ChainId(record.chainId);
-    if (canonical !== "eip155:1" && canonical !== "eip155:11155111")
+    if (
+      canonical !== "eip155:1" &&
+      canonical !== "eip155:11155111" &&
+      canonical !== "eip155:8453"
+    )
       fail("invalid-source");
     chainId = canonical;
   } catch (error) {
@@ -355,7 +359,7 @@ function sourceFingerprint(source: Eip1559FeeEditSource): `0x${string}` {
 
 function serialize(
   transaction: Readonly<{
-    chainId: "eip155:1" | "eip155:11155111";
+    chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
     nonce: bigint;
     to: string;
     value: bigint;
@@ -425,7 +429,7 @@ function canonicalOriginal(
     transaction.accessList.length !== 0 ||
     transaction.unsignedSerialized !== source.unsignedTransaction ||
     (source.profile === "native-transfer-type2-v1" &&
-      (transaction.value <= 0n || transaction.data !== "0x")) ||
+      transaction.data !== "0x") ||
     (source.profile === "erc20-transfer-type2-v1" &&
       (transaction.value !== 0n || !ERC20_TRANSFER_DATA.test(transaction.data)))
   )

@@ -7,6 +7,7 @@ import {
   type Erc20TransferPreflight,
 } from "./erc20TransferPreflight";
 import type { Eip1559FeeEditPreparation } from "./eip1559FeeEdit";
+import type { OpStackL1FeeEvidence } from "./opStackFee";
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -37,8 +38,8 @@ export interface Erc20TransferSigningRequest {
     derivationPath: string | null;
   }>;
   readonly chain: Readonly<{
-    readonly id: "eip155:1" | "eip155:11155111";
-    readonly name: "Mainnet" | "Sepolia";
+    readonly id: "eip155:1" | "eip155:11155111" | "eip155:8453";
+    readonly name: "Mainnet" | "Sepolia" | "Base";
     readonly testnet: boolean;
     readonly currency: Readonly<{
       readonly symbol: "ETH" | "sepETH";
@@ -73,6 +74,7 @@ export interface Erc20TransferSigningRequest {
     )[];
     /** Exact user-fee preparation, omitted from automatic-fee requests. */
     readonly feeEdit?: Eip1559FeeEditPreparation;
+    readonly additionalFee?: OpStackL1FeeEvidence;
   }>;
   readonly configFingerprint: `0x${string}`;
   /** Native ABI name: exact preflight evidence commitment. */
@@ -132,7 +134,9 @@ export function createErc20TransferSigningRequest(
     transaction.value !== 0n ||
     transaction.to.toLowerCase() !==
       preflight.token.contractAddress.toLowerCase() ||
-    (chain.id !== "eip155:1" && chain.id !== "eip155:11155111")
+    (chain.id !== "eip155:1" &&
+      chain.id !== "eip155:11155111" &&
+      chain.id !== "eip155:8453")
   )
     fail("invalid-preflight");
   const requestChain =
@@ -162,7 +166,20 @@ export function createErc20TransferSigningRequest(
               decimals: 18 as const,
             }),
           })
-        : fail("invalid-preflight");
+        : chain.id === "eip155:8453" &&
+            chain.name === "Base" &&
+            chain.testnet === false &&
+            chain.currency.symbol === "ETH"
+          ? Object.freeze({
+              id: "eip155:8453" as const,
+              name: "Base" as const,
+              testnet: false as const,
+              currency: Object.freeze({
+                symbol: "ETH" as const,
+                decimals: 18 as const,
+              }),
+            })
+          : fail("invalid-preflight");
   return Object.freeze({
     kind: "erc20Transfer",
     phase: "erc20-transfer-signing-request",
@@ -208,6 +225,9 @@ export function createErc20TransferSigningRequest(
       ]),
       ...(preflight.rail.evidence.feeEdit
         ? { feeEdit: preflight.rail.evidence.feeEdit }
+        : {}),
+      ...(preflight.rail.evidence.additionalFee?.kind === "op-stack-l1-fee"
+        ? { additionalFee: preflight.rail.evidence.additionalFee }
         : {}),
     }),
     configFingerprint: preflight.rail.evidence

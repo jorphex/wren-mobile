@@ -42,7 +42,7 @@ export class Erc20TransferPreflightError extends Error {
 }
 
 interface Erc20TokenIdentityBase {
-  readonly chainId: "eip155:1" | "eip155:11155111";
+  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
   readonly contractAddress: string;
   readonly decimals: number;
 }
@@ -239,7 +239,9 @@ function token(value: unknown): Readonly<PersistedErc20TokenIdentity> {
     ERC20_TRANSFER_PREFLIGHT_VALIDATION.TokenInvalid,
   );
   if (
-    (record.chainId !== "eip155:1" && record.chainId !== "eip155:11155111") ||
+    (record.chainId !== "eip155:1" &&
+      record.chainId !== "eip155:11155111" &&
+      record.chainId !== "eip155:8453") ||
     typeof record.decimals !== "number" ||
     !Number.isInteger(record.decimals) ||
     record.decimals < 0 ||
@@ -491,7 +493,7 @@ export function createErc20TransferPreflight(
   const nativeFeeCoverage = Object.freeze({
     anchored: rail.evidence.balances.anchored,
     pending: rail.evidence.balances.pending,
-    maximumFee: rail.maximumFee,
+    maximumFee: rail.maximumCost,
     remainingMinimum: rail.remainingBalance,
   });
   return Object.freeze({
@@ -564,7 +566,7 @@ export function validateErc20TransferPreflight(
   if (
     coverage.anchored !== rail.evidence.balances.anchored ||
     coverage.pending !== rail.evidence.balances.pending ||
-    coverage.maximumFee !== rail.maximumFee ||
+    coverage.maximumFee !== rail.maximumCost ||
     coverage.remainingMinimum !== rail.remainingBalance
   )
     fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.NativeFeeCoverageInvalid);
@@ -578,7 +580,7 @@ export function validateErc20TransferPreflight(
     nativeFeeCoverage: Object.freeze({
       anchored: rail.evidence.balances.anchored,
       pending: rail.evidence.balances.pending,
-      maximumFee: rail.maximumFee,
+      maximumFee: rail.maximumCost,
       remainingMinimum: rail.remainingBalance,
     }),
     rail,
@@ -634,7 +636,7 @@ export function createErc20TransferPreflightFromCompletedRail(
   const nativeFeeCoverage = Object.freeze({
     anchored: rail.evidence.balances.anchored,
     pending: rail.evidence.balances.pending,
-    maximumFee: rail.maximumFee,
+    maximumFee: rail.maximumCost,
     remainingMinimum: rail.remainingBalance,
   });
   return Object.freeze({

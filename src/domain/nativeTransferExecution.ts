@@ -11,6 +11,7 @@ import {
   revalidateEip1559FeeEditPreparation,
   type Eip1559FeeEditPreparation,
 } from "./eip1559FeeEdit";
+import { OP_STACK_GAS_PRICE_ORACLE } from "./opStackFee";
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -108,6 +109,12 @@ export interface NativeTransferSigningRequest {
       readonly succeeded: true;
     }>;
     readonly recipientCode: "no-code" | "contract" | "eip-7702-delegation";
+    readonly additionalFee?: Readonly<{
+      readonly kind: "op-stack-l1-fee";
+      readonly l1Fee: string;
+      readonly oracle: typeof OP_STACK_GAS_PRICE_ORACLE;
+      readonly unsignedTransaction: `0x02${string}`;
+    }>;
     /** Exact immutable user-fee preparation; omitted from automatic requests. */
     readonly feeEdit?: Eip1559FeeEditPreparation;
   }>;
@@ -487,12 +494,18 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
   }
 
   let hasFeeEdit = false;
+  let hasAdditionalFee = false;
   try {
     hasFeeEdit =
       root.evidence !== null &&
       typeof root.evidence === "object" &&
       !Array.isArray(root.evidence) &&
       Object.hasOwn(root.evidence, "feeEdit");
+    hasAdditionalFee =
+      root.evidence !== null &&
+      typeof root.evidence === "object" &&
+      !Array.isArray(root.evidence) &&
+      Object.hasOwn(root.evidence, "additionalFee");
   } catch {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight);
   }
@@ -501,6 +514,7 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
     [
       "configFingerprint",
       "additionalFeeSemantics",
+      ...(hasAdditionalFee ? ["additionalFee"] : []),
       ...(hasFeeEdit ? ["feeEdit"] : []),
       "block",
       "balances",
@@ -516,9 +530,30 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
   if (
     !validHash(root.fingerprint) ||
     !validHash(evidence.configFingerprint) ||
-    evidence.additionalFeeSemantics !== "none" ||
+    (evidence.additionalFeeSemantics !== "none" &&
+      evidence.additionalFeeSemantics !== "op-stack-l1-fee") ||
     !Number.isSafeInteger(evidence.expiresAtMs) ||
     (evidence.expiresAtMs as number) <= 0
+  ) {
+    fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight);
+  }
+  const additionalFee = hasAdditionalFee
+    ? exactRecord(
+        evidence.additionalFee,
+        ["kind", "l1Fee", "oracle", "unsignedTransaction"],
+        NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight,
+      )
+    : undefined;
+  if (
+    (chainId === "eip155:8453") !== !!additionalFee ||
+    (additionalFee &&
+      (evidence.additionalFeeSemantics !== "op-stack-l1-fee" ||
+        additionalFee.kind !== "op-stack-l1-fee" ||
+        typeof additionalFee.l1Fee !== "bigint" ||
+        additionalFee.l1Fee < 0n ||
+        additionalFee.l1Fee > MAX_UINT256 ||
+        additionalFee.oracle !== OP_STACK_GAS_PRICE_ORACLE ||
+        additionalFee.unsignedTransaction !== unsigned.serialized))
   ) {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight);
   }
@@ -631,6 +666,16 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
         succeeded: true as const,
       },
       recipientCode: validatedPreflight.evidence.code.recipient.classification,
+      ...(additionalFee
+        ? {
+            additionalFee: {
+              kind: "op-stack-l1-fee" as const,
+              l1Fee: (additionalFee.l1Fee as bigint).toString(),
+              oracle: OP_STACK_GAS_PRICE_ORACLE,
+              unsignedTransaction: unsigned.serialized as `0x02${string}`,
+            },
+          }
+        : {}),
       ...(feeEdit ? { feeEdit } : {}),
     },
     preflightFingerprint: root.fingerprint,
@@ -900,12 +945,18 @@ function canonicalRequest(
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
   }
   let hasFeeEdit = false;
+  let hasAdditionalFee = false;
   try {
     hasFeeEdit =
       root.reviewEvidence !== null &&
       typeof root.reviewEvidence === "object" &&
       !Array.isArray(root.reviewEvidence) &&
       Object.hasOwn(root.reviewEvidence, "feeEdit");
+    hasAdditionalFee =
+      root.reviewEvidence !== null &&
+      typeof root.reviewEvidence === "object" &&
+      !Array.isArray(root.reviewEvidence) &&
+      Object.hasOwn(root.reviewEvidence, "additionalFee");
   } catch {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
   }
@@ -915,6 +966,7 @@ function canonicalRequest(
       "availableBalance",
       "simulation",
       "recipientCode",
+      ...(hasAdditionalFee ? ["additionalFee"] : []),
       ...(hasFeeEdit ? ["feeEdit"] : []),
     ],
     NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest,
@@ -944,7 +996,32 @@ function canonicalRequest(
   const availableBalance = BigInt(reviewEvidence.availableBalance as string);
   const simulationBlockNumber = BigInt(reviewSimulation.blockNumber as string);
   const simulationGasUsed = BigInt(reviewSimulation.gasUsed as string);
-  const maximumCost = decoded.value + decoded.gasLimit * decodedMaxFeePerGas!;
+  const additionalFeeRecord = hasAdditionalFee
+    ? exactRecord(
+        reviewEvidence.additionalFee,
+        ["kind", "l1Fee", "oracle", "unsignedTransaction"],
+        NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest,
+      )
+    : undefined;
+  if (
+    (chainId === "eip155:8453") !== !!additionalFeeRecord ||
+    (additionalFeeRecord &&
+      (additionalFeeRecord.kind !== "op-stack-l1-fee" ||
+        !canonicalDecimalText(
+          additionalFeeRecord.l1Fee,
+          MAX_UINT256_DECIMAL_DIGITS,
+        ) ||
+        additionalFeeRecord.oracle !== OP_STACK_GAS_PRICE_ORACLE ||
+        additionalFeeRecord.unsignedTransaction !==
+          transaction.unsignedSerialized))
+  ) {
+    fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
+  }
+  const additionalL1Fee = additionalFeeRecord
+    ? BigInt(additionalFeeRecord.l1Fee as string)
+    : 0n;
+  const maximumCost =
+    decoded.value + decoded.gasLimit * decodedMaxFeePerGas! + additionalL1Fee;
   if (
     availableBalance > MAX_UINT256 ||
     maximumCost > MAX_UINT256 ||
@@ -1016,6 +1093,17 @@ function canonicalRequest(
       },
       recipientCode: reviewEvidence.recipientCode as
         "no-code" | "contract" | "eip-7702-delegation",
+      ...(additionalFeeRecord
+        ? {
+            additionalFee: {
+              kind: "op-stack-l1-fee" as const,
+              l1Fee: additionalL1Fee.toString(),
+              oracle: OP_STACK_GAS_PRICE_ORACLE,
+              unsignedTransaction:
+                transaction.unsignedSerialized as `0x02${string}`,
+            },
+          }
+        : {}),
       ...(feeEdit ? { feeEdit } : {}),
     },
     preflightFingerprint: root.preflightFingerprint as string,

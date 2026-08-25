@@ -154,6 +154,33 @@ describe("EIP-1559 pre-submission fee editing preparation", () => {
     });
   }
 
+  test("admits zero-value Base native edits and fee-bound Base contract calls", () => {
+    const zeroBaseSource = source("native-transfer-type2-v1", {
+      chainId: "eip155:8453",
+      unsignedTransaction: unsigned("native-transfer-type2-v1", {
+        chainId: 8453,
+        value: 0n,
+      }),
+    });
+    const prepared = prepareEip1559FeeEdit(
+      input("native-transfer-type2-v1", { source: zeroBaseSource }),
+    );
+    assert.equal(prepared.original.chainId, "eip155:8453");
+    assert.equal(prepared.original.value, 0n);
+
+    const contractCall = prepareEip1559FeeEdit(
+      input("single-contract-call-type2-v1", {
+        source: source("single-contract-call-type2-v1", {
+          chainId: "eip155:8453",
+          unsignedTransaction: unsigned("single-contract-call-type2-v1", {
+            chainId: 8453,
+          }),
+        }),
+      }),
+    );
+    assert.equal(contractCall.original.chainId, "eip155:8453");
+  });
+
   test("allows a zero priority fee but requires a positive, bounded max fee", () => {
     const prepared = prepareEip1559FeeEdit(
       input("native-transfer-type2-v1", {

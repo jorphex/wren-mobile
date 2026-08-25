@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
+import { Interface } from "ethers";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import {
@@ -9,6 +10,7 @@ import {
 } from "../adapters/sqlite/contacts";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
+import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { clearPendingAccountActivation } from "../adapters/sqlite/pendingAccountActivation";
 import { createSecretAccount } from "../domain/account";
@@ -17,6 +19,7 @@ import {
   NATIVE_TRANSFER_PREFLIGHT_VALIDATION,
   NativeTransferPreflightError,
 } from "../domain/nativeTransferPreflight";
+import { OP_STACK_GAS_PRICE_ORACLE } from "../domain/opStackFee";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import { resolveSendRecipient } from "./sendRecipient";
 import {
@@ -230,7 +233,119 @@ function successfulSelfTransferReplies(): readonly unknown[] {
   return replies;
 }
 
+function word(value: bigint): `0x${string}` {
+  return `0x${value.toString(16).padStart(64, "0")}`;
+}
+
+function baseReplies(
+  oracleResult: unknown = word(0x123n),
+  oracleAnchor: unknown = block(),
+): readonly unknown[] {
+  const replies = [...successfulReplies()];
+  replies.splice(11, 0, oracleResult, oracleAnchor);
+  replies[replies.length - 1] = "0x2105";
+  return replies;
+}
+
+async function selectBase(sqlite: DatabaseSync, database: SQLiteDatabase) {
+  sqlite.exec(
+    "UPDATE chains SET enabled = 1 WHERE id = 'eip155:8453'; UPDATE wallet_settings SET selected_chain_id = 'eip155:8453' WHERE singleton = 1;",
+  );
+  return (await readEvmChainRegistry(database)).selected;
+}
+
 describe("native transfer preflight orchestration", () => {
+  test("binds Base L1 data fee to the exact unsigned transfer and anchored RPC session", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    const base = await selectBase(sqlite, database as never);
+    const session = new FakeReadSession(baseReplies());
+    const rpc = new FakeRpc(
+      session,
+      base.id,
+      computeRpcConfigFingerprint({
+        chainId: base.id,
+        endpoints: base.rpcEndpoints,
+      }),
+    );
+    const recipient = resolveSendRecipient(
+      { kind: "contact", contactId: contact.id },
+      [contact],
+    );
+
+    const preflight = await buildNativeTransferPreflight(
+      database as never,
+      rpc,
+      { signerId: signer.id, recipient, amountDecimal: "1" },
+      () => 1_000,
+    );
+
+    assert.equal(preflight.chain.id, "eip155:8453");
+    assert.deepEqual(preflight.evidence.additionalFee, {
+      kind: "op-stack-l1-fee",
+      l1Fee: 0x123n,
+      oracle: OP_STACK_GAS_PRICE_ORACLE,
+      unsignedTransaction: preflight.unsignedTransaction.serialized,
+    });
+    assert.equal(
+      preflight.maximumCost,
+      preflight.amount.baseUnits + preflight.maximumFee + 0x123n,
+    );
+    assert.ok(rpc.allowedMethods?.includes("eth_call"));
+    const l1Call = session.calls[11];
+    assert.equal(l1Call?.method, "eth_call");
+    const l1Params = l1Call?.params as readonly [
+      Readonly<{ to: string; data: string }>,
+      Readonly<{ blockHash: string; requireCanonical: boolean }>,
+    ];
+    assert.equal(l1Params[0].to, OP_STACK_GAS_PRICE_ORACLE);
+    assert.deepEqual(l1Params[1], {
+      blockHash: ANCHOR_HASH,
+      requireCanonical: true,
+    });
+    const oracle = new Interface([
+      "function getL1Fee(bytes transaction) view returns (uint256)",
+    ]);
+    assert.equal(
+      oracle.decodeFunctionData("getL1Fee", l1Params[0].data)[0],
+      preflight.unsignedTransaction.serialized,
+    );
+    assert.equal(session.calls[12]?.method, "eth_getBlockByNumber");
+    assert.equal(session.closed, true);
+    sqlite.close();
+  });
+
+  test("fails closed on malformed or reorged Base fee evidence", async () => {
+    for (const [oracleResult, oracleAnchor] of [
+      ["0x1", block()],
+      [word(1n), block(`0x${"c".repeat(64)}`)],
+    ] as const) {
+      const { sqlite, database, signer, contact } = await fixture();
+      const base = await selectBase(sqlite, database as never);
+      const rpc = new FakeRpc(
+        new FakeReadSession(baseReplies(oracleResult, oracleAnchor)),
+        base.id,
+        computeRpcConfigFingerprint({
+          chainId: base.id,
+          endpoints: base.rpcEndpoints,
+        }),
+      );
+      const recipient = resolveSendRecipient(
+        { kind: "contact", contactId: contact.id },
+        [contact],
+      );
+
+      await assert.rejects(() =>
+        buildNativeTransferPreflight(database as never, rpc, {
+          signerId: signer.id,
+          recipient,
+          amountDecimal: "1",
+        }),
+      );
+      assert.equal(rpc.session.closed, true);
+      sqlite.close();
+    }
+  });
+
   test("uses one pinned session and the exact bounded read sequence", async () => {
     const { sqlite, database, signer, contact } = await fixture();
     const session = new FakeReadSession(successfulReplies());

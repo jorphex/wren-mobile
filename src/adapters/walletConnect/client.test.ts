@@ -1507,6 +1507,52 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(response.result, `0x${"a".repeat(64)}`);
   });
 
+  test("routes a Base eth_sendTransaction through a Base-qualified handler", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.chains = ["eip155:8453"];
+    client.session.namespaces.eip155.accounts = [
+      `eip155:8453:${account.address}`,
+    ];
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transport = createTransport(client);
+    let calls = 0;
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (chainId) => chainId === "eip155:8453",
+      executeSendTransaction: async (request) => {
+        calls += 1;
+        assert.equal(request.chainId, "eip155:8453");
+        return Object.freeze({
+          outcome: "submitted" as const,
+          transactionHash: `0x${"b".repeat(64)}`,
+        });
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:8453"],
+      undefined,
+      transactions,
+    );
+    client.emit("session_request", {
+      topic,
+      id: 751,
+      params: {
+        chainId: "eip155:8453",
+        request: {
+          method: "eth_sendTransaction",
+          params: [{ to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB" }],
+          expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+        },
+      },
+    });
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(calls, 1);
+    const response = client.responses[0]?.response as { result?: unknown };
+    assert.equal(response.result, `0x${"b".repeat(64)}`);
+  });
+
   test("rechecks a warning acknowledgement at request, queued, and pre-native boundaries", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.methods.push("eth_sendTransaction");

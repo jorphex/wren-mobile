@@ -16,7 +16,10 @@ import {
 import { createSecretAccount } from "../domain/account";
 import { createErc20TransferSigningRequest } from "../domain/erc20TransferExecution";
 import { prepareEip1559FeeEdit } from "../domain/eip1559FeeEdit";
-import { findReviewedTokenCatalogEntry } from "../domain/reviewedTokenCatalog";
+import {
+  findReviewedTokenCatalogEntry,
+  reviewedTokenCatalogForChain,
+} from "../domain/reviewedTokenCatalog";
 import {
   type RpcEndpointHealth,
   type RpcPort,
@@ -185,6 +188,13 @@ function contractReplies(): readonly unknown[] {
   ];
 }
 
+function baseContractReplies(): readonly unknown[] {
+  const replies = [...contractReplies()];
+  replies.splice(11, 0, `0x${123n.toString(16).padStart(64, "0")}`, block());
+  replies[replies.length - 1] = "0x2105";
+  return replies;
+}
+
 function tokenReplies(): readonly unknown[] {
   return [
     `0x${"0".repeat(63)}2`,
@@ -344,6 +354,55 @@ test("ERC-20 production runtime gates before constructing selected-chain RPC", a
   assert.ok(
     entry.indexOf("beforeNativeSigning: options.beforeNativeSigning") >= 0,
   );
+});
+
+test("an admitted Base ERC-20 transfer carries exact L1 fee evidence into native review", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(sqlite);
+  await migratePublicDatabase(database);
+  const signer = createSecretAccount({
+    type: "seed",
+    address: SENDER,
+    vaultId: "1".repeat(32),
+    derivationPath: "m/44'/60'/0'/0/0",
+  });
+  await admitSecretAccount(database, signer);
+  sqlite.exec(
+    "UPDATE chains SET enabled = 1 WHERE id = 'eip155:8453'; UPDATE wallet_settings SET selected_chain_id = 'eip155:8453' WHERE singleton = 1;",
+  );
+  const chain = (await readEvmChainRegistry(database)).selected;
+  const token = reviewedTokenCatalogForChain("eip155:8453")[0];
+  assert.ok(token);
+  const preflight = await buildAdmittedErc20TransferPreflight(
+    database,
+    new Rpc({ id: chain.id, endpoints: chain.rpcEndpoints }, [
+      new Session(baseContractReplies()),
+      new Session(tokenReplies()),
+    ]),
+    {
+      signerId: signer.id,
+      contractAddress: token.definition.contractAddress,
+      recipient: RECIPIENT,
+      amountBaseUnits: 1n,
+    },
+  );
+  const request = createErc20TransferSigningRequest(
+    preflight,
+    `txop:${"ab".repeat(16)}`,
+    preflight.rail.evidence.evaluatedAtMs,
+  );
+
+  assert.equal(request.chain.id, "eip155:8453");
+  assert.equal(request.reviewEvidence.additionalFee?.l1Fee, 123n);
+  assert.equal(
+    request.reviewEvidence.maximumNativeFee,
+    (preflight.rail.maximumFee + 123n).toString(),
+  );
+  assert.equal(
+    request.reviewEvidence.additionalFee?.unsignedTransaction,
+    request.transaction.unsignedSerialized,
+  );
+  sqlite.close();
 });
 
 test("native-transfer runtime requires its exact capability before constructing selected-chain RPC", async () => {

@@ -9,12 +9,15 @@ import {
   revalidateEip1559FeeEditPreparation,
   type Eip1559FeeEditPreparation,
 } from "./eip1559FeeEdit";
+import {
+  OP_STACK_GAS_PRICE_ORACLE,
+  type OpStackL1FeeEvidence,
+} from "./opStackFee";
 
 export const CONTRACT_CALL_PREFLIGHT_PROFILE =
   "single-contract-call-type2-v1" as const;
-/** Exact OP Stack oracle used only by the admitted fixed-Earn Base rail. */
-export const BASE_GAS_PRICE_ORACLE =
-  "0x420000000000000000000000000000000000000F" as const;
+/** @deprecated Import OP_STACK_GAS_PRICE_ORACLE from opStackFee instead. */
+export const BASE_GAS_PRICE_ORACLE = OP_STACK_GAS_PRICE_ORACLE;
 export const MAX_CONTRACT_CALL_DATA_BYTES = 768;
 export const MAX_CONTRACT_CALL_UNSIGNED_BYTES = 1_024;
 export const MAX_CONTRACT_CALL_PREFLIGHT_TTL_MS = 60_000;
@@ -38,13 +41,7 @@ const IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 export type ContractCallPreflightChainId =
   "eip155:1" | "eip155:11155111" | "eip155:8453" | "eip155:747474";
 export type ContractCallAdditionalFeeEvidence =
-  | Readonly<{ kind: "none"; l1Fee: bigint }>
-  | Readonly<{
-      kind: "op-stack-l1-fee";
-      l1Fee: bigint;
-      oracle: typeof BASE_GAS_PRICE_ORACLE;
-      unsignedTransaction: `0x02${string}`;
-    }>;
+  Readonly<{ kind: "none"; l1Fee: bigint }> | OpStackL1FeeEvidence;
 
 export const CONTRACT_CALL_PREFLIGHT_VALIDATION = Object.freeze({
   InvalidShape: "invalid-shape",
@@ -806,9 +803,8 @@ function canonicalPreparation(input: unknown): Canonical {
   }
 
   const chain = canonicalChain(root.chain);
-  // Base and Katana are admitted only when the dedicated fixed-Earn rail
-  // carries its explicit fee policy. Keeping this before intent projection
-  // preserves the generic contract-call boundary's historical rejection.
+  // Base requires exact OP Stack fee evidence on every rail. Katana remains
+  // reachable only through the fixed-Earn rail with its explicit fee policy.
   if (
     (chain.id === "eip155:8453" || chain.id === "eip155:747474") &&
     !hasAdditionalFee

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { Transaction } from "ethers";
 
 import {
   classifyEvmCode,
@@ -14,6 +15,7 @@ import {
   type NativeTransferPreflightInput,
 } from "./nativeTransferPreflight";
 import { prepareEip1559FeeEdit } from "./eip1559FeeEdit";
+import { OP_STACK_GAS_PRICE_ORACLE } from "./opStackFee";
 
 const SENDER = "0x000000000000000000000000000000000000dEaD";
 const RECIPIENT = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
@@ -71,6 +73,33 @@ function finalReview(input = validInput()) {
   });
 }
 
+function validBaseInput(l1Fee = 0x123n): NativeTransferPreflightInput {
+  const source = validInput();
+  const unsignedTransaction = Transaction.from({
+    type: 2,
+    chainId: 8453n,
+    nonce: 7,
+    to: RECIPIENT,
+    value: source.amount.baseUnits,
+    gasLimit: 31_500n,
+    maxFeePerGas: 2_265_625_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    data: "0x",
+    accessList: [],
+  }).unsignedSerialized as `0x02${string}`;
+  return {
+    ...source,
+    chain: { ...source.chain, id: "eip155:8453", name: "Base" },
+    additionalFeeSemantics: "op-stack-l1-fee",
+    additionalFee: {
+      kind: "op-stack-l1-fee",
+      l1Fee: `0x${l1Fee.toString(16)}`,
+      oracle: OP_STACK_GAS_PRICE_ORACLE,
+      unsignedTransaction,
+    },
+  };
+}
+
 function feeEditedInput(): NativeTransferPreflightInput {
   const source = validInput();
   const original = prepareNativeTransferPreflight(source).unsignedTransaction;
@@ -119,6 +148,40 @@ function expectCode(code: string, operation: () => unknown): void {
 }
 
 describe("native transfer preflight", () => {
+  test("requires exact transaction-bound Base L1 fee evidence", () => {
+    const input = validBaseInput();
+    const review = finalReview(input);
+
+    assert.equal(review.chain.id, "eip155:8453");
+    assert.equal(review.evidence.additionalFee?.l1Fee, 0x123n);
+    assert.equal(
+      review.maximumCost,
+      review.amount.baseUnits + review.maximumFee + 0x123n,
+    );
+    assert.deepEqual(revalidateNativeTransferPreflight(review), review);
+
+    expectCode(
+      NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+      () =>
+        prepareNativeTransferPreflight({
+          ...input,
+          additionalFee: undefined,
+          additionalFeeSemantics: "none",
+        }),
+    );
+    expectCode(
+      NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+      () =>
+        prepareNativeTransferPreflight({
+          ...input,
+          additionalFee: {
+            ...input.additionalFee!,
+            unsignedTransaction: `${input.additionalFee!.unsignedTransaction}00`,
+          },
+        }),
+    );
+  });
+
   test("derives an immutable EIP-1559 evidence review and exact simulation call", () => {
     const input = validInput();
     const prepared = prepareNativeTransferPreflight(input);
