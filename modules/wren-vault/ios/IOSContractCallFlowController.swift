@@ -161,7 +161,9 @@ enum IOSContractCallRequestParser {
       fields.targetAddress == targetAddress, fields.value == intentValue,
       fields.calldata == intentData,
       let evidence = value["reviewEvidence"] as? [String: Any],
-      Set(evidence.keys) == expectedEvidenceKeys(rail: rail, hasFeeEdit: evidence.keys.contains("feeEdit")),
+      Set(evidence.keys) == expectedEvidenceKeys(
+        rail: rail, chain: chain, hasFeeEdit: evidence.keys.contains("feeEdit")
+      ),
       let additionalFeeParse = parseAdditionalFee(
         evidence["additionalFee"], rail: rail, chain: chain,
         unsignedTransaction: fields.unsigned,
@@ -332,7 +334,7 @@ enum IOSContractCallRequestParser {
     if rail == .generic, id == "eip155:11155111", name == "Sepolia", testnet, symbol == "sepETH" {
       return IOSContractCallChain(id: id, name: name, testnet: true, symbol: symbol)
     }
-    if rail == .fixedEarn, id == "eip155:8453", name == "Base", !testnet, symbol == "ETH" {
+    if id == "eip155:8453", name == "Base", !testnet, symbol == "ETH" {
       return IOSContractCallChain(id: id, name: name, testnet: false, symbol: symbol)
     }
     if rail == .fixedEarn, id == "eip155:747474", name == "Katana", !testnet, symbol == "ETH" {
@@ -341,9 +343,11 @@ enum IOSContractCallRequestParser {
     return nil
   }
 
-  private static func expectedEvidenceKeys(rail: Rail, hasFeeEdit: Bool) -> Set<String> {
+  private static func expectedEvidenceKeys(
+    rail: Rail, chain: IOSContractCallChain, hasFeeEdit: Bool
+  ) -> Set<String> {
     var keys = evidenceKeys
-    if rail == .fixedEarn { keys.insert("additionalFee") }
+    if rail == .fixedEarn || chain.id == "eip155:8453" { keys.insert("additionalFee") }
     if rail == .generic, hasFeeEdit { keys.insert("feeEdit") }
     return keys
   }
@@ -352,7 +356,7 @@ enum IOSContractCallRequestParser {
     _ candidate: Any?, rail: Rail, chain: IOSContractCallChain,
     unsignedTransaction: Data, unsignedTransactionHex: String?
   ) -> AdditionalFeeParse? {
-    guard rail == .fixedEarn else {
+    guard rail == .fixedEarn || chain.id == "eip155:8453" else {
       return candidate == nil ? AdditionalFeeParse(value: nil) : nil
     }
     guard let value = candidate as? [String: Any], let kind = value["kind"] as? String else {

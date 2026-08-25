@@ -118,7 +118,7 @@ describe("iOS dormant Earn signing boundary", () => {
     );
     assert.match(
       contract,
-      /if rail == \.fixedEarn \{ keys\.insert\("additionalFee"\) \}/,
+      /if rail == \.fixedEarn \|\| chain\.id == "eip155:8453" \{ keys\.insert\("additionalFee"\) \}/,
     );
     assert.match(
       contract,

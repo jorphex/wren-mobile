@@ -72,7 +72,10 @@ authority. Send accepts strict address-only QR input, resolves ENS through enabl
 mainnet RPC with fresh same-address checks, and derives a short-lived native Max from conservative
 fee evidence. The exact ERC-20 transfer profile, Rust/FFI analyzer, and durable outbox discriminator
 are joined by exact native review/signing and one-shot recovery-aware submission in qualification
-builds. Activity additionally retains privacy-minimal settled WalletConnect request outcomes and
+builds. Base native Send, canonical ERC-20 Send, and single reviewed contract calls bind the exact
+unsigned type-2 bytes to a same-anchor GasPriceOracle L1 data fee; that fee is part of maximum
+native cost. Qualification WalletConnect `eth_sendTransaction` uses the same boundary, while
+multi-call Base bundles remain unadvertised. Activity additionally retains privacy-minimal settled WalletConnect request outcomes and
 bounded recent incoming ERC-20 observations from configured RPCs; it explicitly does not claim
 complete account history. Distribution JavaScript and platform launchers remain independently
 false-gated. Fee editing, replacement, and Sweep remain hidden product controls until their exact

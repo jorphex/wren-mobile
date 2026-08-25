@@ -78,6 +78,57 @@ class AndroidNativeTransferPolicyTest {
   }
 
   @Test
+  fun `Base requires exact transaction-bound L1 fee evidence`() {
+    val transaction = transaction(chainId = "8453")
+    val baseChain = mapOf(
+      "id" to "eip155:8453",
+      "name" to "Base",
+      "testnet" to false,
+      "currency" to mapOf("symbol" to "ETH", "decimals" to 18),
+    )
+    val additionalFee = mapOf(
+      "kind" to "op-stack-l1-fee",
+      "l1Fee" to "123",
+      "oracle" to "0x420000000000000000000000000000000000000F",
+      "unsignedTransaction" to transaction["unsignedSerialized"],
+    )
+    val baseEvidence = evidence() + ("additionalFee" to additionalFee)
+    val candidate = request(
+      "chain" to baseChain,
+      "transaction" to transaction,
+      "reviewEvidence" to baseEvidence,
+    )
+    val parsed = requireNotNull(AndroidNativeTransferRequestParser.parse(candidate, NOW))
+    assertEquals(BigInteger.valueOf(123), parsed.additionalFee?.l1Fee)
+    val decoded = requireNotNull(AndroidNativeTransferAnalyzer.decode(analysis(parsed), parsed))
+    val review = requireNotNull(AndroidNativeTransferReviewPolicy.review(parsed, decoded, false))
+    assertEquals("0.000630000000000123 ETH", review.maximumFee)
+
+    assertNull(
+      AndroidNativeTransferRequestParser.parse(
+        request("chain" to baseChain, "transaction" to transaction),
+        NOW,
+      ),
+    )
+    assertNull(
+      AndroidNativeTransferRequestParser.parse(
+        request("reviewEvidence" to baseEvidence),
+        NOW,
+      ),
+    )
+    assertNull(
+      AndroidNativeTransferRequestParser.parse(
+        candidate + (
+          "reviewEvidence" to
+            (baseEvidence +
+              ("additionalFee" to (additionalFee + ("unsignedTransaction" to "0x02c1"))))
+        ),
+        NOW,
+      ),
+    )
+  }
+
+  @Test
   fun `analysis decoder enforces all 248 byte schema fields and request provenance`() {
     val parsed = requireNotNull(AndroidNativeTransferRequestParser.parse(request(), NOW))
     val wire = analysis(parsed)

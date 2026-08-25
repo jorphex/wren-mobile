@@ -87,7 +87,7 @@ internal object AndroidContractCallRequestParser {
   fun parse(value: Map<String, Any?>, nowMs: Long): AndroidContractCallRequest? =
     parse(value, nowMs, AndroidContractCallParserRail.GENERIC)
 
-  /** The only rail that admits Base/Katana and exact fixed-Earn additional-fee evidence. */
+  /** The fixed-policy rail additionally admits Katana and fixed-Earn fee evidence. */
   fun parseFixedEarn(value: Map<String, Any?>, nowMs: Long): AndroidContractCallRequest? =
     parse(value, nowMs, AndroidContractCallParserRail.FIXED_EARN)
 
@@ -109,7 +109,8 @@ internal object AndroidContractCallRequestParser {
     val intentAccount = address(intent["account"]) ?: return null
     val intentChain = intent["chainId"] as? String ?: return null
     if (rail == AndroidContractCallParserRail.GENERIC &&
-      intentChain != "eip155:1" && intentChain != "eip155:11155111"
+      intentChain != "eip155:1" && intentChain != "eip155:8453" &&
+      intentChain != "eip155:11155111"
     ) return null
     if (rail == AndroidContractCallParserRail.FIXED_EARN && intentChain !in FIXED_EARN_CHAINS) {
       return null
@@ -148,16 +149,15 @@ internal object AndroidContractCallRequestParser {
     @Suppress("UNCHECKED_CAST") val evidenceCandidate = evidenceRaw as Map<String, Any?>
     val hasFeeEdit = evidenceCandidate.containsKey("feeEdit")
     val hasAdditionalFee = evidenceCandidate.containsKey("additionalFee")
-    if ((rail == AndroidContractCallParserRail.GENERIC && hasAdditionalFee) ||
-      (rail == AndroidContractCallParserRail.FIXED_EARN && (!hasAdditionalFee || hasFeeEdit))
+    val expectsAdditionalFee = rail == AndroidContractCallParserRail.FIXED_EARN ||
+      chain.id == "eip155:8453"
+    if (hasAdditionalFee != expectsAdditionalFee ||
+      (rail == AndroidContractCallParserRail.FIXED_EARN && hasFeeEdit)
     ) return null
     val evidence = record(
       evidenceCandidate,
-      when {
-        hasFeeEdit -> EVIDENCE_WITH_FEE_EDIT_KEYS
-        hasAdditionalFee -> EVIDENCE_WITH_ADDITIONAL_FEE_KEYS
-        else -> EVIDENCE_KEYS
-      },
+      EVIDENCE_KEYS + (if (hasFeeEdit) setOf("feeEdit") else emptySet()) +
+        (if (hasAdditionalFee) setOf("additionalFee") else emptySet()),
     ) ?: return null
     val anchor = record(evidence["anchor"], ANCHOR_KEYS) ?: return null
     val balances = record(evidence["balances"], BALANCE_KEYS) ?: return null
@@ -295,8 +295,7 @@ internal object AndroidContractCallRequestParser {
       value["id"] == "eip155:11155111" && value["name"] == "Sepolia" && value["testnet"] == true &&
         currency["symbol"] == "sepETH" && safeLong(currency["decimals"] as? Number) == 18L ->
         AndroidNativeTransferChain("eip155:11155111", "Sepolia", true, "sepETH", 18)
-      rail == AndroidContractCallParserRail.FIXED_EARN &&
-        value["id"] == "eip155:8453" && value["name"] == "Base" && value["testnet"] == false &&
+      value["id"] == "eip155:8453" && value["name"] == "Base" && value["testnet"] == false &&
         currency["symbol"] == "ETH" && safeLong(currency["decimals"] as? Number) == 18L ->
         AndroidNativeTransferChain("eip155:8453", "Base", false, "ETH", 18)
       rail == AndroidContractCallParserRail.FIXED_EARN &&
@@ -370,13 +369,11 @@ internal object AndroidContractCallRequestParser {
   private val CURRENCY_KEYS = setOf("symbol", "decimals")
   private val TRANSACTION_KEYS = setOf("type", "chainId", "nonce", "to", "value", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "data", "accessList", "unsignedSerialized")
   private val EVIDENCE_KEYS = setOf("anchor", "balances", "nonces", "gasEstimated", "nextBaseFeePerGas", "code", "simulation")
-  private val EVIDENCE_WITH_FEE_EDIT_KEYS = EVIDENCE_KEYS + "feeEdit"
   private val ANCHOR_KEYS = setOf("number", "hash", "gasLimit")
   private val BALANCE_KEYS = setOf("anchored", "pending")
   private val NONCE_KEYS = setOf("anchored", "pending")
   private val CODE_KEYS = setOf("sender", "target")
   private val SIMULATION_KEYS = setOf("blockNumber", "blockHash", "parentHash", "gasUsed", "callCount", "succeeded")
-  private val EVIDENCE_WITH_ADDITIONAL_FEE_KEYS = EVIDENCE_KEYS + "additionalFee"
   private val ADDITIONAL_FEE_NONE_KEYS = setOf("kind", "l1Fee")
   private val ADDITIONAL_FEE_OP_STACK_KEYS =
     setOf("kind", "l1Fee", "oracle", "unsignedTransaction")

@@ -168,6 +168,9 @@ internal class AndroidNativeTransferSigningFlowController(
       section(context, "Network", "${request.chain.name} · ${request.chain.id}")
       section(context, "From", request.signer.address, mono = true)
       section(context, "Maximum fee", review.maximumFee, mono = true)
+      review.additionalL1Fee?.let {
+        section(context, "L1 data fee", it, mono = true)
+      }
       review.feeEdit?.let { fee ->
         addView(label(context, "Fees edited", 18, heading = true))
         section(context, "Original max base fee per gas", "${fee.originalMaxBaseFeePerGas} wei", mono = true)
@@ -176,10 +179,10 @@ internal class AndroidNativeTransferSigningFlowController(
         section(context, "New max priority fee per gas", "${fee.newMaxPriorityFeePerGas} wei", mono = true)
         section(context, "Original max fee per gas", "${fee.originalMaxFeePerGas} wei", mono = true)
         section(context, "New max fee per gas", "${fee.newMaxFeePerGas} wei", mono = true)
-        section(context, "Original maximum network fee", fee.originalMaximumNetworkFee, mono = true)
-        section(context, "New maximum network fee", fee.newMaximumNetworkFee, mono = true)
-        section(context, "Original maximum total", fee.originalMaximumTotal, mono = true)
-        section(context, "New maximum total", fee.newMaximumTotal, mono = true)
+        section(context, "Original maximum execution fee", fee.originalMaximumNetworkFee, mono = true)
+        section(context, "New maximum execution fee", fee.newMaximumNetworkFee, mono = true)
+        section(context, "Original amount + execution fee", fee.originalMaximumTotal, mono = true)
+        section(context, "New amount + execution fee", fee.newMaximumTotal, mono = true)
       }
 
       val details = vertical(context).apply {

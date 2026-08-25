@@ -93,12 +93,14 @@ receipt/log recovery, and chain-scoped WalletConnect settlement. It is advertise
 qualification identity and exact wallet-call capability are both present. Contract-call preflight
 and native review remain separate capabilities so they cannot inherit native-transfer assumptions.
 
-The single-call layer accepts only one type-2 Mainnet or Sepolia call from an owned intent. It
+The single-call layer accepts only one type-2 Mainnet, Sepolia, or Base call from an owned intent. It
 atomically rechecks the admitted signer and selected chain three times, pins one RPC endpoint, binds
 state reads to one canonical block hash, derives bounded fee and gas policy, and accepts only a
 successful successor-block simulation before emitting immutable, nonconfirmable evidence. The
 evidence retains the exact calldata and bounded target code needed to rederive its risk projection;
-simulation return data and logs are validated then discarded. The production execution runtime
+simulation return data and logs are validated then discarded. A Base call additionally binds the
+same-anchor GasPriceOracle L1 data fee to its exact unsigned type-2 bytes and includes it in funding
+and protected review. The production execution runtime
 rebuilds this evidence, commits the exact review to the profile-aware outbox, invokes only the
 separately gated native signer, and submits only the resulting durable exact bytes. Qualification
 WalletConnect `eth_sendTransaction` and EIP-5792 can invoke this profile only while their exact
@@ -316,9 +318,11 @@ fee history and gas estimation are bracketed by canonical anchor checks, while t
 transaction is simulated on the anchor hash and must produce its immediate successor block with a
 matching parent. The review binds canonical fees, a capped gas limit, simulated gas use, serialized
 unsigned bytes, current and pending balance/nonce, code classifications, a final live chain-ID
-check, and a sub-minute lifetime. Only Ethereum mainnet and Sepolia currently have complete fee
-semantics; other chains fail closed. This stage exposes no confirmation, vault-signing, or broadcast
-operation.
+check, and a sub-minute lifetime. Ethereum mainnet and Sepolia use the EIP-1559 execution-fee rail.
+Base additionally calls the canonical GasPriceOracle at the same block anchor with the exact
+unsigned type-2 bytes; that transaction-bound L1 data fee is included in maximum cost and protected
+review. Missing, malformed, stale, or byte-mismatched Base evidence fails closed. Other chains remain
+unsupported. This stage exposes no confirmation, vault-signing, or broadcast operation.
 
 The gated execution boundary accepts only a fully revalidated instance of that evidence. Rust
 independently parses the exact canonical unsigned type-2 envelope, rejects legacy transactions,
@@ -338,9 +342,11 @@ as stale.
 ERC-20 transfer preparation has a distinct `erc20-transfer-type2-v1` profile. It admits one selected
 persisted token identity, a positive uint256 amount, zero native value, and exactly
 `transfer(address,uint256)` calldata; approval, permit, multicall, arbitrary calldata, and generic
-contract-call authority have no representation. Fresh canonical/pending token balances remain
-separate from native maximum-fee coverage, and the completed generic simulation rail is wrapped
-only after exact token/recipient/amount revalidation. Rust, the C ABI, JNI, and Swift bridge bind the
+contract-call authority have no representation. On Base, this exact transfer rail uses the same
+transaction-bound GasPriceOracle evidence as native Send and the separate single-call profile.
+Fresh canonical/pending token balances remain separate from native maximum-fee coverage, and the
+completed simulation rail is wrapped only after exact token/recipient/amount revalidation. Rust,
+the C ABI, JNI, and Swift bridge bind the
 signer, chain, RPC configuration, token contract, token-provenance fingerprint, decimals, and public
 preflight fingerprint. JavaScript and both platform launchers still reject before database/RPC or
 request decoding under independent literal-false gates. The native review helpers and ABI are
@@ -801,9 +807,9 @@ than qualification evidence.
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
 | Android secret lifecycle          | API 30+ physical devices; strong biometric and device credential; create/import/recover/reveal/backup/delete/derived child; capture, rotation, background, lock, biometric-set change, process death, storage artifacts, duplicate paths, and accessibility timeout                             | Pending; qualification-only capability         |
 | Android personal-sign and EIP-712 | SIWE time transitions, permit deadlines, full disclosure, biometric cancellation/retry, selected-account or reconciliation mutation during authentication, WalletConnect disconnect/expiry, TalkBack and large text                                                                             | Pending; qualification-only capabilities       |
-| Android native transfer           | Ethereum mainnet and Sepolia profiles; selected chain/config mutation during authentication; exact outbox persistence/restart; offline, timeout, wrong hash, reconcile, and identical-byte retry                                                                                                | Pending; qualification-only capability         |
-| Android ERC-20 transfer           | Exact token provenance/decimals/calldata; token and native-fee balances; signer/chain/config mutation; biometric cancellation; outbox/restart/submission; TalkBack and large text                                                                                                               | Pending; qualification-only capability         |
-| Android contract/wallet calls     | Full calldata/code and non-atomic bundle review; configured-RPC advisory labeling; signer/chain/config mutation; auth cancellation; exact signed-byte persistence, ordered settlement, and uncertain recovery                                                                                   | Pending; qualification-only capabilities       |
+| Android native transfer           | Ethereum mainnet/Sepolia execution fees plus Base exact L1 data-fee evidence; selected chain/config mutation during authentication; exact outbox persistence/restart; offline, timeout, wrong hash, reconcile, and identical-byte retry                                                         | Pending; qualification-only capability         |
+| Android ERC-20 transfer           | Exact token provenance/decimals/calldata; token and native-fee balances including Base L1 data fee; signer/chain/config mutation; biometric cancellation; outbox/restart/submission; TalkBack and large text                                                                                    | Pending; qualification-only capability         |
+| Android contract/wallet calls     | Mainnet/Sepolia execution fees plus Base exact L1 data-fee evidence; full calldata/code and non-atomic bundle review; configured-RPC advisory labeling; signer/chain/config mutation; auth cancellation; exact signed-byte persistence, ordered settlement, and uncertain recovery              | Pending; qualification-only capabilities       |
 | Android fixed-policy Earn         | Approval reset/exact/action ordering, locked receipt handoff, lifecycle cancellation, restart recovery, one-shot submission, TalkBack and large text                                                                                                                                            | Pending; qualification-only capability         |
 | Android release                   | Signed qualification install and cold start; backup-exclusion/restore behavior; no secrets in logs, screenshots, recents, or JavaScript; native-only private-key clipboard disclosure/sensitive marking/owned-entry clearing; recovery phrases remain non-copyable; supported API/device matrix | Pending; distribution gates stay false         |
 | iOS shared boundaries             | Xcode/CocoaPods compile plus device Keychain/LocalAuthentication, lifecycle/capture, VoiceOver, storage, signing-admission, and transaction tests                                                                                                                                               | Deferred to the macOS/device lane; gates false |

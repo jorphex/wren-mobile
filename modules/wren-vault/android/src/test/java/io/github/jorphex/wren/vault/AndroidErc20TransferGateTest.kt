@@ -42,6 +42,34 @@ class AndroidErc20TransferGateTest {
     assertNull(AndroidErc20TransferRequestParser.parse(request + ("transfer" to (transfer + ("amount" to "43"))), now))
   }
 
+  @Test fun `Base bridge request requires exact L1 data fee evidence`() {
+    val now = 1_700_000_000_000L
+    val mainnet = bridgeRequest(now)
+    val transaction = (mainnet["transaction"] as Map<*, *>) + ("chainId" to "8453")
+    val baseChain = mapOf(
+      "id" to "eip155:8453", "name" to "Base", "testnet" to false,
+      "currency" to mapOf("symbol" to "ETH", "decimals" to 18),
+    )
+    val additional = mapOf(
+      "kind" to "op-stack-l1-fee", "l1Fee" to "123",
+      "oracle" to "0x420000000000000000000000000000000000000F",
+      "unsignedTransaction" to transaction["unsignedSerialized"],
+    )
+    val evidence = (mainnet["reviewEvidence"] as Map<*, *>) +
+      mapOf("maximumNativeFee" to "135", "additionalFee" to additional)
+    val base = mainnet + mapOf(
+      "chain" to baseChain,
+      "transaction" to transaction,
+      "reviewEvidence" to evidence,
+    )
+    val parsed = requireNotNull(AndroidErc20TransferRequestParser.parse(base, now))
+    assertEquals(BigInteger.valueOf(123), parsed.additionalFee?.l1Fee)
+    assertEquals(BigInteger.valueOf(135), parsed.maximumNativeFee)
+
+    assertNull(AndroidErc20TransferRequestParser.parse(base - "reviewEvidence" + ("reviewEvidence" to (evidence - "additionalFee")), now))
+    assertNull(AndroidErc20TransferRequestParser.parse(mainnet + ("reviewEvidence" to evidence), now))
+  }
+
   private fun putWord(out: ByteArray, offset: Int, value: BigInteger) {
     val raw = value.toByteArray(); raw.copyInto(out, offset + 32 - raw.size)
   }

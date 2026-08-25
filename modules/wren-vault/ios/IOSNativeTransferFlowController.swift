@@ -153,6 +153,7 @@ struct IOSNativeTransferRequest: Sendable {
   let simulationBlockNumber: IOSUInt256
   let simulationGasUsed: IOSUInt256
   let recipientCode: String
+  let additionalFee: IOSContractCallAdditionalFee? = nil
   let evidenceExpiresAtMs: Int64
   let createdAtMs: Int64
   var feeEdit: IOSEip1559FeeEditProof? = nil
@@ -214,7 +215,9 @@ enum IOSNativeTransferRequestParser {
     guard let transaction = record(value["transaction"], keys: transactionKeys),
       let fields = parseTransaction(transaction, chain: chain, recipient: recipient),
       let evidence = value["reviewEvidence"] as? [String: Any],
-      Set(evidence.keys) == (evidence.keys.contains("feeEdit") ? evidenceKeys.union(["feeEdit"]) : evidenceKeys),
+      Set(evidence.keys) == evidenceKeys
+        .union(evidence.keys.contains("feeEdit") ? ["feeEdit"] : [])
+        .union(evidence.keys.contains("additionalFee") ? ["additionalFee"] : []),
       let simulation = record(evidence["simulation"], keys: simulationKeys),
       let balance = decimal(evidence["availableBalance"], digits: 78),
       let block = decimal(simulation["blockNumber"], digits: 20), block <= maximumUInt64,
@@ -231,6 +234,24 @@ enum IOSNativeTransferRequestParser {
       expiresAt > createdAt,
       expiresAt - createdAt <= maximumEvidenceTTL
     else { return nil }
+    let additionalFee: IOSContractCallAdditionalFee?
+    if let candidate = evidence["additionalFee"] {
+      guard chain.id == "eip155:8453",
+        let additional = record(candidate, keys: ["kind", "l1Fee", "oracle", "unsignedTransaction"]),
+        additional["kind"] as? String == "op-stack-l1-fee",
+        let l1Fee = decimal(additional["l1Fee"], digits: 78),
+        additional["oracle"] as? String == "0x420000000000000000000000000000000000000F",
+        additional["unsignedTransaction"] as? String == fields.hex
+      else { return nil }
+      additionalFee = .opStackL1Fee(
+        l1Fee: l1Fee,
+        oracle: "0x420000000000000000000000000000000000000F",
+        unsignedTransaction: fields.hex
+      )
+    } else {
+      guard chain.id != "eip155:8453" else { return nil }
+      additionalFee = nil
+    }
     let feeEdit: IOSEip1559FeeEditProof?
     if let candidate = evidence["feeEdit"] {
       guard let parsed = IOSEip1559FeeEditParser.parse(
@@ -257,6 +278,7 @@ enum IOSNativeTransferRequestParser {
       unsignedTransactionHex: fields.hex, unsignedTransaction: fields.bytes,
       availableBalance: balance, simulationBlockNumber: block,
       simulationGasUsed: gasUsed, recipientCode: recipientCode,
+      additionalFee: additionalFee,
       evidenceExpiresAtMs: expiresAt, createdAtMs: createdAt, feeEdit: feeEdit
     )
   }
@@ -294,7 +316,8 @@ enum IOSNativeTransferRequestParser {
     else { return nil }
     let builtInMatches =
       (id == "eip155:1" && name == "Mainnet" && !testnet && symbol == "ETH" && decimals == 18) ||
-      (id == "eip155:11155111" && name == "Sepolia" && testnet && symbol == "sepETH" && decimals == 18)
+      (id == "eip155:11155111" && name == "Sepolia" && testnet && symbol == "sepETH" && decimals == 18) ||
+      (id == "eip155:8453" && name == "Base" && !testnet && symbol == "ETH" && decimals == 18)
     guard builtInMatches else { return nil }
     return IOSNativeTransferChain(id: id, name: name, testnet: testnet,
                                   currencySymbol: symbol, currencyDecimals: Int(decimals))
@@ -640,6 +663,7 @@ struct IOSNativeTransferReview: Equatable {
   let maximumFee: String
   let maximumTotal: String
   let balanceAfter: String
+  let additionalL1Fee: String?
   let warnings: [String]
   let feeEdit: IOSNativeTransferFeeEditReview? = nil
 }
@@ -667,7 +691,8 @@ enum IOSNativeTransferReviewPolicy {
                      pendingBackup: Bool) -> IOSNativeTransferReview? {
     guard let gas = analysis.gasLimit.exactUInt64,
       let maximumFee = analysis.maxFeePerGas.multiplied(by: gas),
-      let maximumTotal = analysis.value.adding(maximumFee),
+      let maximumNetworkFee = maximumFee.adding(request.additionalFee?.l1Fee ?? .zero),
+      let maximumTotal = analysis.value.adding(maximumNetworkFee),
       let balanceAfter = request.availableBalance.subtracting(maximumTotal),
       request.simulationGasUsed <= analysis.gasLimit
     else { return nil }
@@ -704,9 +729,12 @@ enum IOSNativeTransferReviewPolicy {
     }
     return IOSNativeTransferReview(
       amount: format(analysis.value, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
-      maximumFee: format(maximumFee, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
+      maximumFee: format(maximumNetworkFee, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
       maximumTotal: format(maximumTotal, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
       balanceAfter: format(balanceAfter, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
+      additionalL1Fee: request.additionalFee.map {
+        format($0.l1Fee, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol)
+      },
       warnings: warnings, feeEdit: feeEditReview
     )
   }
@@ -1045,6 +1073,9 @@ private final class IOSNativeTransferViewController: UIViewController {
     if let contact = request.contact { addNote("Saved label: \(contact.label) — not verified") }
     addField("Amount", review.amount)
     addField("Maximum fee", review.maximumFee)
+    if let additionalL1Fee = review.additionalL1Fee {
+      addField("L1 data fee", additionalL1Fee)
+    }
     addField("Maximum total", review.maximumTotal)
     addField("Balance after", review.balanceAfter)
     if let fee = review.feeEdit {
@@ -1055,10 +1086,10 @@ private final class IOSNativeTransferViewController: UIViewController {
       addField("New max priority fee per gas", "\(fee.newMaxPriorityFeePerGas) wei", mono: true)
       addField("Original max fee per gas", "\(fee.originalMaxFeePerGas) wei", mono: true)
       addField("New max fee per gas", "\(fee.newMaxFeePerGas) wei", mono: true)
-      addField("Original maximum network fee", fee.originalMaximumNetworkFee, mono: true)
-      addField("New maximum network fee", fee.newMaximumNetworkFee, mono: true)
-      addField("Original maximum total", fee.originalMaximumTotal, mono: true)
-      addField("New maximum total", fee.newMaximumTotal, mono: true)
+      addField("Original maximum execution fee", fee.originalMaximumNetworkFee, mono: true)
+      addField("New maximum execution fee", fee.newMaximumNetworkFee, mono: true)
+      addField("Original amount + execution fee", fee.originalMaximumTotal, mono: true)
+      addField("New amount + execution fee", fee.newMaximumTotal, mono: true)
     }
     let detailsButton = makeButton("Transaction details", filled: false)
     detailsButton.contentHorizontalAlignment = .leading

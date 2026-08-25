@@ -165,6 +165,9 @@ internal class AndroidErc20TransferSigningFlowController(
       addFact(context, "Network", request.chain.name)
       addFact(context, "From", request.signer.address, mono = true)
       addFact(context, "Maximum network fee", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
+      request.additionalFee?.let {
+        addFact(context, "L1 data fee", "${units(it.l1Fee, 18)} ${request.chain.currencySymbol}", mono = true)
+      }
       request.feeEdit?.let { proof ->
         val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
         addView(text(context, "Fees edited", 18, true))
@@ -174,10 +177,8 @@ internal class AndroidErc20TransferSigningFlowController(
         addFact(context, "New max priority fee per gas", "${proof.edited.maxPriorityFeePerGas} wei", mono = true)
         addFact(context, "Original max fee per gas", "${proof.original.maxFeePerGas} wei", mono = true)
         addFact(context, "New max fee per gas", "${proof.edited.maxFeePerGas} wei", mono = true)
-        addFact(context, "Original maximum network fee", "${units(originalNetworkFee, 18)} ${request.chain.currencySymbol}", mono = true)
+        addFact(context, "Original maximum execution fee", "${units(originalNetworkFee, 18)} ${request.chain.currencySymbol}", mono = true)
         addFact(context, "New maximum network fee", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
-        addFact(context, "Original maximum total", "${units(originalNetworkFee, 18)} ${request.chain.currencySymbol}", mono = true)
-        addFact(context, "New maximum total", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
       }
       addFact(context, "Token balance after", units(facts.tokenBalanceAfter, facts.tokenDecimals), mono = true)
       addFact(context, "Native balance after maximum fee", "${units(facts.nativeBalanceAfter, 18)} ${request.chain.currencySymbol}", mono = true)

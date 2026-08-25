@@ -29,8 +29,9 @@ This replaces the former blanket exclusion of the second locked exit.
 Earn has no user fee-edit rail. Fees are automatic and bound to each exact type-2 transaction:
 Base reads the canonical Gas Price Oracle's L1 data fee for those exact unsigned bytes at the
 anchored block, and Ethereum/Katana carry an explicit zero additional fee. The additional fee is
-included in maximum cost and minimum-balance checks; generic Base calls and substituted/stale fee
-evidence fail closed.
+included in maximum cost and minimum-balance checks. The fixed-Earn rail grants no generic call
+authority. The separately admitted single-call profile may use Base only with its own
+transaction-bound evidence; substituted or stale evidence fails closed.
 
 The product execution entry remains a literal-false boundary. The qualification runtime separately
 requires the labeled qualification build, current native Earn capability, a live secret account,

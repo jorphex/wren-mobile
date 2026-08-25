@@ -99,6 +99,7 @@ struct IOSErc20TransferReviewRequest: Sendable {
   let preflightReviewFingerprint: Data
   let configFingerprint: String
   let maximumNativeFee: IOSUInt256
+  let additionalFee: IOSContractCallAdditionalFee? = nil
   let tokenBalanceAfter: IOSUInt256
   let nativeBalanceAfter: IOSUInt256
   let expiresAtMs: Int64
@@ -159,11 +160,13 @@ enum IOSErc20TransferRequestParser {
       unsignedHex.utf8.count % 2 == 0, matches(unsignedHex, "^0x02[0-9a-f]+$"),
       let unsigned = decodeHex(unsignedHex),
       let evidence = value["reviewEvidence"] as? [String: Any],
-      Set(evidence.keys) == (evidence.keys.contains("feeEdit") ? evidenceKeys.union(["feeEdit"]) : evidenceKeys),
+      Set(evidence.keys) == evidenceKeys
+        .union(evidence.keys.contains("feeEdit") ? ["feeEdit"] : [])
+        .union(evidence.keys.contains("additionalFee") ? ["additionalFee"] : []),
       let maximumNativeFee = decimal(evidence["maximumNativeFee"], 78),
       let tokenAfter = decimal(evidence["tokenBalanceAfter"], 78),
       let nativeAfter = decimal(evidence["nativeBalanceAfter"], 78),
-      let gas64 = gas.exactUInt64, maximum.multiplied(by: gas64) == maximumNativeFee,
+      let gas64 = gas.exactUInt64, let executionFee = maximum.multiplied(by: gas64),
       let provenanceText = evidence["provenance"] as? String,
       let provenance = parseProvenance(provenanceText),
       let warningStrings = evidence["warnings"] as? [String], warningStrings.count <= 3,
@@ -175,6 +178,25 @@ enum IOSErc20TransferRequestParser {
       nowMs >= 0, createdAt >= 0, createdAt <= nowMs, expiresAt > createdAt, expiresAt - createdAt <= 60_000,
       let chainId = IOSUInt256(decimal: String(chain.id.dropFirst("eip155:".count)), maximumDigits: 20)
     else { return nil }
+    let additionalFee: IOSContractCallAdditionalFee?
+    if let candidate = evidence["additionalFee"] {
+      guard chain.id == "eip155:8453",
+        let additional = record(candidate, ["kind", "l1Fee", "oracle", "unsignedTransaction"]),
+        additional["kind"] as? String == "op-stack-l1-fee",
+        let l1Fee = decimal(additional["l1Fee"], 78),
+        additional["oracle"] as? String == "0x420000000000000000000000000000000000000F",
+        additional["unsignedTransaction"] as? String == unsignedHex,
+        executionFee.adding(l1Fee) == maximumNativeFee
+      else { return nil }
+      additionalFee = .opStackL1Fee(
+        l1Fee: l1Fee,
+        oracle: "0x420000000000000000000000000000000000000F",
+        unsignedTransaction: unsignedHex
+      )
+    } else {
+      guard chain.id != "eip155:8453", executionFee == maximumNativeFee else { return nil }
+      additionalFee = nil
+    }
     let feeEdit: IOSEip1559FeeEditProof?
     if let candidate = evidence["feeEdit"] {
       guard let parsed = IOSEip1559FeeEditParser.parse(
@@ -203,6 +225,7 @@ enum IOSErc20TransferRequestParser {
       transactionData: calldata,
       preflightReviewFingerprint: review, configFingerprint: configText,
       maximumNativeFee: maximumNativeFee,
+      additionalFee: additionalFee,
       tokenBalanceAfter: tokenAfter, nativeBalanceAfter: nativeAfter, expiresAtMs: expiresAt,
       provenance: provenance, warnings: warnings, feeEdit: feeEdit
     )
@@ -231,6 +254,10 @@ enum IOSErc20TransferRequestParser {
     if id == "eip155:11155111", value["name"] as? String == "Sepolia", value["testnet"] as? Bool == true,
       currency["symbol"] as? String == "sepETH" {
       return IOSNativeTransferChain(id: id, name: "Sepolia", testnet: true, currencySymbol: "sepETH", currencyDecimals: 18)
+    }
+    if id == "eip155:8453", value["name"] as? String == "Base", value["testnet"] as? Bool == false,
+      currency["symbol"] as? String == "ETH" {
+      return IOSNativeTransferChain(id: id, name: "Base", testnet: false, currencySymbol: "ETH", currencyDecimals: 18)
     }
     return nil
   }
@@ -382,6 +409,7 @@ final class IOSErc20TransferReviewController {
       transactionMaxPriorityFeePerGas: proof.original.maxPriorityFeePerGas,
       transactionData: proof.original.data, preflightReviewFingerprint: sourcePreflight,
       configFingerprint: request.configFingerprint, maximumNativeFee: originalMaximumNativeFee,
+      additionalFee: nil,
       tokenBalanceAfter: request.tokenBalanceAfter, nativeBalanceAfter: request.nativeBalanceAfter,
       expiresAtMs: proof.expiresAtMs, provenance: request.provenance,
       warnings: request.warnings, feeEdit: nil
@@ -412,11 +440,13 @@ final class IOSErc20TransferReviewController {
       (0...255).contains(requestValue.tokenDecimals),
       requestValue.admission[136] == UInt8(requestValue.tokenDecimals), requestValue.preflightReviewFingerprint.count == 32,
       requestValue.admission[137..<169].elementsEqual(requestValue.preflightReviewFingerprint),
-      let fee = maximum.exactUInt64.flatMap({ gas.multiplied(by: $0) }), fee == requestValue.maximumNativeFee,
+      let fee = maximum.exactUInt64.flatMap({ gas.multiplied(by: $0) }),
+      let networkFee = fee?.adding(requestValue.additionalFee?.l1Fee ?? .zero),
+      networkFee == requestValue.maximumNativeFee,
       requestValue.tokenBalanceAfter >= .zero, requestValue.nativeBalanceAfter >= .zero
     else { return nil }
     return IOSErc20TransferReviewFacts(tokenContract: token, recipient: recipient, amount: amount, tokenDecimals: requestValue.tokenDecimals,
-      maximumNativeFee: fee, tokenBalanceAfter: requestValue.tokenBalanceAfter, nativeBalanceAfter: requestValue.nativeBalanceAfter,
+      maximumNativeFee: requestValue.maximumNativeFee, tokenBalanceAfter: requestValue.tokenBalanceAfter, nativeBalanceAfter: requestValue.nativeBalanceAfter,
       expiresAtMs: requestValue.expiresAtMs, provenance: requestValue.provenance, warnings: requestValue.warnings,
       digest: bytes.subdata(in: 232..<264), commitment: bytes.subdata(in: 264..<296))
   }
@@ -652,6 +682,9 @@ private final class IOSErc20TransferViewController: UIViewController {
     add("From", request.signerRecord.address); add("Token contract", hex(request.tokenContract)); add("Send to", hex(request.recipient))
     add("Token amount", IOSNativeTransferReviewPolicy.format(facts.amount, decimals: facts.tokenDecimals, symbol: "token units"))
     add("Maximum native fee", IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))
+    if let additionalFee = request.additionalFee {
+      add("L1 data fee", IOSNativeTransferReviewPolicy.format(additionalFee.l1Fee, decimals: 18, symbol: request.chain.currencySymbol))
+    }
     if let proof = request.feeEdit,
       let originalMaximumNetworkFee = proof.original.gasLimit.exactUInt64.flatMap({ proof.original.maxFeePerGas.multiplied(by: $0) }),
       let originalMaxBase = proof.original.maxFeePerGas.subtracting(proof.original.maxPriorityFeePerGas)
@@ -664,10 +697,8 @@ private final class IOSErc20TransferViewController: UIViewController {
       add("New max priority fee per gas", "\(proof.edited.maxPriorityFeePerGas.decimal) wei")
       add("Original max fee per gas", "\(proof.original.maxFeePerGas.decimal) wei")
       add("New max fee per gas", "\(proof.edited.maxFeePerGas.decimal) wei")
-      add("Original maximum network fee", IOSNativeTransferReviewPolicy.format(originalMaximumNetworkFee, decimals: 18, symbol: request.chain.currencySymbol))
+      add("Original maximum execution fee", IOSNativeTransferReviewPolicy.format(originalMaximumNetworkFee, decimals: 18, symbol: request.chain.currencySymbol))
       add("New maximum network fee", IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))
-      add("Original maximum total", IOSNativeTransferReviewPolicy.format(originalMaximumNetworkFee, decimals: 18, symbol: request.chain.currencySymbol))
-      add("New maximum total", IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))
       let acknowledgement = "I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown."
       let button = UIButton(type: .system); button.contentHorizontalAlignment = .leading
       button.setTitle("☐ " + acknowledgement, for: .normal); button.setTitle("☑ " + acknowledgement, for: .selected)

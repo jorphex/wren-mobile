@@ -43,6 +43,38 @@ final class IOSContractCallFlowTests: XCTestCase {
     }
   }
 
+  func testGenericBaseRequiresAndBindsExactL1FeeEvidence() throws {
+    var value = candidate()
+    var intent = value["intent"] as! [String: Any]
+    intent["chainId"] = "eip155:8453"
+    value["intent"] = intent
+    value["chain"] = [
+      "id": "eip155:8453", "name": "Base", "testnet": false,
+      "currency": ["symbol": "ETH", "decimals": NSNumber(value: 18)],
+    ]
+    let baseUnsigned =
+      "0x02ec82210507843b9aca0084870ab1a8830124f894d8da6bf26964af9d7eed9e03e53415d37aa9604580821234c0"
+    var transaction = value["transaction"] as! [String: Any]
+    transaction["chainId"] = "8453"
+    transaction["unsignedSerialized"] = baseUnsigned
+    value["transaction"] = transaction
+    var evidence = value["reviewEvidence"] as! [String: Any]
+    evidence["additionalFee"] = [
+      "kind": "op-stack-l1-fee", "l1Fee": "123",
+      "oracle": "0x420000000000000000000000000000000000000F",
+      "unsignedTransaction": baseUnsigned,
+    ]
+    value["reviewEvidence"] = evidence
+
+    let request = try XCTUnwrap(IOSContractCallRequestParser.parse(value, nowMs: 1_030))
+    XCTAssertEqual(request.chain.id, "eip155:8453")
+    XCTAssertEqual(request.additionalFee?.l1Fee.decimal, "123")
+
+    evidence.removeValue(forKey: "additionalFee")
+    value["reviewEvidence"] = evidence
+    XCTAssertNil(IOSContractCallRequestParser.parse(value, nowMs: 1_030))
+  }
+
   func testRejectsFeeNonceSimulationCodeAndTimeDrift() {
     var badFee = candidate(); mutate(&badFee, root: "reviewEvidence", child: "nextBaseFeePerGas", value: "999999999")
     XCTAssertNil(IOSContractCallRequestParser.parse(badFee, nowMs: 1_030))

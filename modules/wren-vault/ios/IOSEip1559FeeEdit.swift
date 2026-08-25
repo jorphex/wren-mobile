@@ -121,8 +121,7 @@ enum IOSEip1559FeeEditParser {
       original.fingerprint != edited.fingerprint,
       (original.maxFeePerGas != edited.maxFeePerGas ||
         original.maxPriorityFeePerGas != edited.maxPriorityFeePerGas),
-      (sourceProfile != "native-transfer-type2-v1" ||
-        (original.value > .zero && original.data == "0x")),
+      (sourceProfile != "native-transfer-type2-v1" || original.data == "0x"),
       (sourceProfile != "erc20-transfer-type2-v1" ||
         (original.value == .zero && matches(original.data, erc20TransferPattern))),
       let fees = record(root["fees"], feeKeys),
@@ -299,7 +298,7 @@ enum IOSEip1559FeeEditParser {
   private static let profiles: Set<String> = [
     "native-transfer-type2-v1", "single-contract-call-type2-v1", "erc20-transfer-type2-v1",
   ]
-  private static let chains: Set<String> = ["eip155:1", "eip155:11155111"]
+  private static let chains: Set<String> = ["eip155:1", "eip155:11155111", "eip155:8453"]
   private static let erc20TransferPattern =
     "^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}$"
   private static let maximumTTL: Int64 = 60_000

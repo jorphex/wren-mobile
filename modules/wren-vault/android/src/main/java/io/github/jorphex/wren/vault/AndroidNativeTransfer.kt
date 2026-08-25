@@ -46,6 +46,7 @@ internal data class AndroidNativeTransferRequest(
   val simulationBlockNumber: BigInteger,
   val simulationGasUsed: BigInteger,
   val recipientCode: String,
+  val additionalFee: AndroidContractCallAdditionalFee.OpStack? = null,
   val feeEdit: AndroidEip1559FeeEditProof?,
   val preflightFingerprint: String,
   val configFingerprint: String,
@@ -97,9 +98,12 @@ internal object AndroidNativeTransferRequestParser {
     @Suppress("UNCHECKED_CAST")
     val evidenceCandidate = evidenceRaw as Map<String, Any?>
     val hasFeeEdit = evidenceCandidate.containsKey("feeEdit")
+    val hasAdditionalFee = evidenceCandidate.containsKey("additionalFee")
     val evidence = record(
       evidenceCandidate,
-      if (hasFeeEdit) EVIDENCE_WITH_FEE_EDIT_KEYS else EVIDENCE_KEYS,
+      EVIDENCE_KEYS +
+        (if (hasFeeEdit) setOf("feeEdit") else emptySet()) +
+        (if (hasAdditionalFee) setOf("additionalFee") else emptySet()),
     ) ?: return null
     val simulation = record(evidence["simulation"], SIMULATION_KEYS) ?: return null
     val availableBalance = decimal(evidence["availableBalance"], 78) ?: return null
@@ -111,6 +115,23 @@ internal object AndroidNativeTransferRequestParser {
     val code = (evidence["recipientCode"] as? String)?.takeIf {
       it == "no-code" || it == "contract" || it == "eip-7702-delegation"
     } ?: return null
+    val additionalFee = if (hasAdditionalFee) {
+      val additional = record(
+        evidence["additionalFee"],
+        setOf("kind", "l1Fee", "oracle", "unsignedTransaction"),
+      ) ?: return null
+      val l1Fee = decimal(additional["l1Fee"], 78) ?: return null
+      if (chain.id != "eip155:8453" || additional["kind"] != "op-stack-l1-fee" ||
+        additional["oracle"] != OP_STACK_GAS_PRICE_ORACLE ||
+        additional["unsignedTransaction"] != transactionFields.hex
+      ) return null
+      AndroidContractCallAdditionalFee.OpStack(
+        l1Fee,
+        OP_STACK_GAS_PRICE_ORACLE,
+        transactionFields.hex,
+      )
+    } else null
+    if ((chain.id == "eip155:8453") != (additionalFee != null)) return null
     val preflightFingerprint = (value["preflightFingerprint"] as? String)
       ?.takeIf { it.isHash() } ?: return null
     val configFingerprint = (value["configFingerprint"] as? String)
@@ -150,6 +171,7 @@ internal object AndroidNativeTransferRequestParser {
       block,
       gasUsed,
       code,
+      additionalFee,
       feeEdit,
       preflightFingerprint,
       configFingerprint,
@@ -185,6 +207,7 @@ internal object AndroidNativeTransferRequestParser {
     val expectedMetadata = when (id) {
       "eip155:1" -> Triple("Mainnet", "ETH", false)
       "eip155:11155111" -> Triple("Sepolia", "sepETH", true)
+      "eip155:8453" -> Triple("Base", "ETH", false)
       else -> return null
     }
     if (name != expectedMetadata.first || symbol != expectedMetadata.second ||
@@ -349,7 +372,7 @@ internal object AndroidNativeTransferRequestParser {
   private val CONTACT_KEYS = setOf("contactId", "label", "address", "contactUpdatedAt", "trust")
   private val TRANSACTION_KEYS = setOf("type", "chainId", "nonce", "to", "value", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "data", "accessList", "unsignedSerialized")
   private val EVIDENCE_KEYS = setOf("availableBalance", "simulation", "recipientCode")
-  private val EVIDENCE_WITH_FEE_EDIT_KEYS = EVIDENCE_KEYS + "feeEdit"
+  private const val OP_STACK_GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000F"
   private val SIMULATION_KEYS = setOf("blockNumber", "gasUsed", "succeeded")
   private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
   private val VAULT_ID = Regex("[0-9a-f]{32}")
@@ -510,6 +533,7 @@ internal data class AndroidNativeTransferReview(
   val maximumFee: String,
   val maximumTotal: String,
   val balanceAfter: String,
+  val additionalL1Fee: String?,
   val feeEdit: AndroidEip1559FeeEditReview?,
   val warnings: List<String>,
 )
@@ -533,7 +557,8 @@ internal object AndroidNativeTransferReviewPolicy {
     analysis: AndroidNativeTransferAnalysis,
     pendingBackup: Boolean,
   ): AndroidNativeTransferReview? {
-    val maximumFee = analysis.gasLimit.multiply(analysis.maxFeePerGas)
+    val maximumExecutionFee = analysis.gasLimit.multiply(analysis.maxFeePerGas)
+    val maximumFee = maximumExecutionFee.add(request.additionalFee?.l1Fee ?: BigInteger.ZERO)
     val maximumTotal = analysis.value.add(maximumFee)
     if (maximumTotal > MAX_UINT256 || request.availableBalance < maximumTotal ||
       request.simulationGasUsed > analysis.gasLimit
@@ -560,6 +585,9 @@ internal object AndroidNativeTransferReviewPolicy {
       formatUnits(maximumFee, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(maximumTotal, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(request.availableBalance.subtract(maximumTotal), request.chain.currencyDecimals, request.chain.currencySymbol),
+      request.additionalFee?.let {
+        formatUnits(it.l1Fee, request.chain.currencyDecimals, request.chain.currencySymbol)
+      },
       request.feeEdit?.let { proof ->
         val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
         AndroidEip1559FeeEditReview(
@@ -570,9 +598,9 @@ internal object AndroidNativeTransferReviewPolicy {
           proof.original.maxFeePerGas.toString(),
           proof.edited.maxFeePerGas.toString(),
           formatUnits(originalNetworkFee, request.chain.currencyDecimals, request.chain.currencySymbol),
-          formatUnits(maximumFee, request.chain.currencyDecimals, request.chain.currencySymbol),
+          formatUnits(maximumExecutionFee, request.chain.currencyDecimals, request.chain.currencySymbol),
           formatUnits(proof.original.value.add(originalNetworkFee), request.chain.currencyDecimals, request.chain.currencySymbol),
-          formatUnits(maximumTotal, request.chain.currencyDecimals, request.chain.currencySymbol),
+          formatUnits(proof.original.value.add(maximumExecutionFee), request.chain.currencyDecimals, request.chain.currencySymbol),
         )
       },
       warnings,

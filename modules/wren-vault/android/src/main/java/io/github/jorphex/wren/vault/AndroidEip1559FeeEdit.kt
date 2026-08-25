@@ -108,8 +108,7 @@ internal object AndroidEip1559FeeEditParser {
       (original.maxFeePerGas == edited.maxFeePerGas &&
         original.maxPriorityFeePerGas == edited.maxPriorityFeePerGas)
     ) return invalid()
-    if ((sourceProfile == "native-transfer-type2-v1" &&
-        (original.value.signum() <= 0 || original.data != "0x")) ||
+    if ((sourceProfile == "native-transfer-type2-v1" && original.data != "0x") ||
       (sourceProfile == "erc20-transfer-type2-v1" &&
         (original.value.signum() != 0 || !ERC20_TRANSFER_DATA.matches(original.data)))
     ) return invalid()
@@ -277,7 +276,7 @@ internal object AndroidEip1559FeeEditParser {
   private val PROFILES = setOf(
     "native-transfer-type2-v1", "single-contract-call-type2-v1", "erc20-transfer-type2-v1",
   )
-  private val CHAINS = setOf("eip155:1", "eip155:11155111")
+  private val CHAINS = setOf("eip155:1", "eip155:11155111", "eip155:8453")
   private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
   private val SIGNER_ID = Regex("local:[0-9a-f]{32}:0x[0-9a-f]{40}")
   private val HASH = Regex("0x[0-9a-f]{64}")

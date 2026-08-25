@@ -107,7 +107,8 @@ class AndroidContractCallPolicyTest {
     )
     val parsedBase = requireNotNull(AndroidContractCallRequestParser.parseFixedEarn(base, NOW))
     assertEquals(BigInteger.valueOf(123), parsedBase.additionalFee?.l1Fee)
-    assertNull(AndroidContractCallRequestParser.parse(base, NOW))
+    val parsedGenericBase = requireNotNull(AndroidContractCallRequestParser.parse(base, NOW))
+    assertEquals(BigInteger.valueOf(123), parsedGenericBase.additionalFee?.l1Fee)
     assertNull(AndroidContractCallRequestParser.parseFixedEarn(
       fixedRequest("eip155:8453", "Base", "8453", (base["reviewEvidence"] as Map<String, Any?>).let {
         (it["additionalFee"] as Map<String, Any?>) + ("oracle" to RECIPIENT)
