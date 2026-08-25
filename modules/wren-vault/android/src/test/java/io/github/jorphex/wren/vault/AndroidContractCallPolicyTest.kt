@@ -247,8 +247,7 @@ class AndroidContractCallPolicyTest {
     assertEquals(
       listOf(
         "This is an opaque contract call. Wren cannot explain what the contract will do.",
-        AndroidContractCallReviewPolicy.RPC_EVIDENCE_WARNING,
-        "This wallet backup has not been verified.",
+        "Wallet backup not verified.",
       ),
       review.warnings,
     )
@@ -271,13 +270,12 @@ class AndroidContractCallPolicyTest {
     val parsed = requireNotNull(AndroidContractCallRequestParser.parse(custom, NOW))
     val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(parsed, risk = 31, targetClass = 2), parsed))
     val warnings = requireNotNull(AndroidContractCallReviewPolicy.review(parsed, decoded, false)).warnings
-    assertEquals(6, warnings.size)
+    assertEquals(5, warnings.size)
     assertTrue(warnings[0].contains("opaque"))
-    assertEquals(AndroidContractCallReviewPolicy.RPC_EVIDENCE_WARNING, warnings[1])
-    assertTrue(warnings[2].contains("native currency"))
-    assertTrue(warnings[3].contains("empty calldata"))
-    assertTrue(warnings[4].contains("test network"))
-    assertTrue(warnings[5].contains("EIP-7702"))
+    assertTrue(warnings[1].contains("native currency"))
+    assertTrue(warnings[2].contains("empty calldata"))
+    assertTrue(warnings[3].contains("test network"))
+    assertTrue(warnings[4].contains("EIP-7702"))
   }
 
   private fun analysis(

@@ -90,7 +90,7 @@ test("ordinary Android rejects V3 before parsing and uses only the V3 core path"
   assert.match(flow, /"signer" to signer/);
   assert.match(
     flow,
-    /V3 is opaque legacy typed data\. Missing fields may be omitted from the V3 signing digest\./,
+    /Legacy V3 may omit missing fields from the signed digest\./,
   );
   assert.match(flow, /Unverified requester/);
   assert.match(coordinator, /fun finishEip712V3Sign\(/);

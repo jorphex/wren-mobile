@@ -53,7 +53,7 @@ function amountText(
   return `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`;
 }
 
-function contactProvenance(contact: Contact): string {
+function contactProvenance(contact: Contact): string | undefined {
   return compactContactOutsideWrenStatus(contact.checkedOutsideWrenAt);
 }
 
@@ -477,7 +477,7 @@ export function SendContactPicker({
         }
         renderItem={({ item }) => (
           <Pressable
-            accessibilityLabel={`${item.label}, ${item.address}, local label, ${contactProvenance(item)}, not verified by Wren`}
+            accessibilityLabel={`${item.label}, ${item.address}, local label${contactProvenance(item) ? `, ${contactProvenance(item)}` : ""}, not verified by Wren`}
             accessibilityRole="button"
             onPress={() => onChoose(item)}
             style={({ pressed }) => [
@@ -487,7 +487,9 @@ export function SendContactPicker({
           >
             <Text style={styles.contactLabel}>{item.label}</Text>
             <SendAddress value={item.address} />
-            <Text style={styles.unverified}>{contactProvenance(item)}</Text>
+            {contactProvenance(item) ? (
+              <Text style={styles.unverified}>{contactProvenance(item)}</Text>
+            ) : null}
           </Pressable>
         )}
       />

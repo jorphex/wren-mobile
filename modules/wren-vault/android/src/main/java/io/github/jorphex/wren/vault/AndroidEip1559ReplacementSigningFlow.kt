@@ -23,10 +23,6 @@ import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import expo.modules.kotlin.Promise
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -112,8 +108,7 @@ internal class AndroidEip1559ReplacementSigningFlowFragment : DialogFragment() {
  * signed result is returned as explicitly non-broadcastable evidence for the separate app policy.
  */
 internal object AndroidEip1559ReplacementReviewCopy {
-  const val ATTEMPT_ONLY = "This signs a separate same-nonce attempt. Signing alone does not submit it. If it is submitted later, the original transaction may still confirm first."
-  const val ACKNOWLEDGEMENT = "I understand this is a separate same-nonce attempt; signing or later submission cannot guarantee the outcome."
+  const val ACKNOWLEDGEMENT = "I understand the original transaction may confirm first."
 
   fun consequence(kind: AndroidEip1559ReplacementKind): String = when (kind) {
     AndroidEip1559ReplacementKind.SPEED_UP ->
@@ -179,21 +174,11 @@ internal class AndroidEip1559ReplacementSigningFlowController(
         AndroidEip1559ReplacementKind.CANCEL -> "cancel"
       }
       addView(label(context, "Review $action", 28, heading = true))
-      section(context, "Attempt only", AndroidEip1559ReplacementReviewCopy.ATTEMPT_ONLY, strong = true)
-      section(
-        context,
-        "Exact action",
-        AndroidEip1559ReplacementReviewCopy.consequence(initialFacts.kind),
-      )
+      addView(AndroidWrenSigningUi.notice(context, "What this does", listOf(AndroidEip1559ReplacementReviewCopy.consequence(initialFacts.kind))))
       section(context, "Network", "eip155:${request.admission.chainId}")
       section(context, "From", request.signer.address, mono = true)
-      section(context, "Known same-nonce candidates", initialFacts.candidateCount.toString())
-      section(context, "Parent destination", initialFacts.parentDestination, mono = true)
-      section(context, "Parent value (base units)", initialFacts.parentValue, mono = true)
       section(context, "Parent max fee per gas", initialFacts.parentMaxFee, mono = true)
       section(context, "Replacement max fee per gas", initialFacts.replacementMaxFee, mono = true, strong = true)
-      section(context, "Parent calldata · full", initialFacts.parentCalldataHex, mono = true)
-      section(context, "Replacement calldata · full", initialFacts.replacementCalldataHex, mono = true)
 
       val technical = vertical(context).apply {
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
@@ -205,12 +190,10 @@ internal class AndroidEip1559ReplacementSigningFlowController(
       }.also(technical::addView)
       addView(technical)
 
-      addView(label(context, "Acknowledgements", 18, heading = true))
       addView(acknowledgment(context, AndroidEip1559ReplacementReviewCopy.ACKNOWLEDGEMENT))
       if (pendingBackup) {
-        addView(acknowledgment(context, "I understand this seed wallet backup has not been verified."))
+        addView(AndroidWrenSigningUi.notice(context, "Check", listOf("Wallet backup not verified.")))
       }
-      section(context, "Review expires", formatExpiry(request.expiresAtMs))
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = button(context, "Sign $action attempt", action = ::approve).also(::addView)
@@ -397,6 +380,11 @@ internal class AndroidEip1559ReplacementSigningFlowController(
   private fun revealDetails(context: Context) {
     val container = details ?: return
     detailsButton?.visibility = View.GONE
+    section(context, "Known same-nonce candidates", initialFacts.candidateCount.toString(), receiver = container)
+    section(context, "Parent destination", initialFacts.parentDestination, mono = true, receiver = container)
+    section(context, "Parent value (base units)", initialFacts.parentValue, mono = true, receiver = container)
+    section(context, "Parent calldata · full", initialFacts.parentCalldataHex, mono = true, receiver = container)
+    section(context, "Replacement calldata · full", initialFacts.replacementCalldataHex, mono = true, receiver = container)
     section(context, "Parent priority fee per gas", initialFacts.parentPriorityFee, mono = true, receiver = container)
     section(context, "Parent gas limit", initialFacts.parentGasLimit, mono = true, receiver = container)
     section(context, "Replacement priority fee per gas", initialFacts.replacementPriorityFee, mono = true, receiver = container)
@@ -512,7 +500,6 @@ internal class AndroidEip1559ReplacementSigningFlowController(
   private fun button(context: Context, content: String, secondary: Boolean = false, action: () -> Unit): Button = AndroidWrenSigningUi.button(context, content, secondary, action = action)
   private fun acknowledgment(context: Context, content: String): CheckBox = AndroidWrenSigningUi.acknowledgment(context, content, content) { updateApproval() }.also(acknowledgments::add)
   private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
-  private fun formatExpiry(milliseconds: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(milliseconds))
   private fun hex(bytes: ByteArray): String = buildString(2 + bytes.size * 2) {
     append("0x"); val alphabet = "0123456789abcdef"; bytes.forEach { byte -> val value = byte.toInt() and 0xff; append(alphabet[value ushr 4]); append(alphabet[value and 0x0f]) }
   }

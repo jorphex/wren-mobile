@@ -159,7 +159,8 @@ describe("native core boundary", () => {
     assert.match(module, /IOSErc20TransferFlowController/);
     assert.match(flow, /UIApplication\.didEnterBackgroundNotification/);
     assert.match(flow, /UIScreen\.capturedDidChangeNotification/);
-    assert.match(flow, /Acknowledge every warning before signing/);
+    assert.match(flow, /Review the transfer before signing/);
+    assert.doesNotMatch(flow, /Acknowledge every warning before signing/);
     assert.match(coordinator, /func erc20TransferSign\(/);
     assert.match(coordinator, /IOSVaultSecretOperations\.signEvmDigestNative/);
     assert.match(coordinator, /IOSErc20TransferCoreBridge\.finalize/);
@@ -864,19 +865,16 @@ describe("native core boundary", () => {
       /Witness hash \(only; witness content is hidden\)/,
     );
     assert.match(androidPolicy, /present \(content hidden\)/);
-    assert.match(androidFlow, /Recognized authorization structure/);
     assert.match(androidFlow, /Unverified requester/);
-    assert.match(
-      androidFlow,
-      /does not establish token, contract, or spender trust/,
-    );
+    assert.match(androidFlow, /I reviewed the authority and warnings above/);
     assert.match(androidPolicy, /NONCANONICAL_PERMIT2_CONTRACT/);
     assert.match(androidFlow, /AndroidEip712V4Analyzer\.analyze\(request\)/);
     assert.match(androidFlow, /AndroidEip712V4Analyzer\.same\(/);
     assert.match(androidFlow, /finishEip712V4Sign\(/);
     assert.match(androidFlow, /isSignerAdmitted\(\)/);
     assert.match(androidFlow, /FLAG_SECURE/);
-    assert.match(androidFlow, /hiddenBranches\.isEmpty\(\)/);
+    assert.match(androidFlow, /Show technical details/);
+    assert.match(androidFlow, /Show raw data/);
     assert.match(androidFlow, /rawDisclosure\?\.addView/);
     assert.match(androidFlow, /else -> reject\(Failure\.AUTH\)/);
     assert.match(androidFlow, /humanBranchLabel\(id\)/);
@@ -1034,7 +1032,11 @@ describe("native core boundary", () => {
     );
     assert.match(androidPolicy, /WrenCoreNative\.finalizeNativeTransfer\(/);
     assert.match(androidFlow, /WindowManager\.LayoutParams\.FLAG_SECURE/);
-    assert.match(androidFlow, /acknowledgmentBoxes\.all \{ it\.isChecked \}/);
+    assert.doesNotMatch(androidFlow, /acknowledgmentBoxes/);
+    assert.match(
+      androidFlow,
+      /fun approve\(\)[\s\S]*securityActive\(\)[\s\S]*isSignerAdmitted\(\)/,
+    );
     assert.match(androidFlow, /isSignerAdmitted\(\)/);
     assert.match(androidCoordinator, /fun finishNativeTransferSign\(/);
     assert.match(androidCoordinator, /AndroidNativeTransferAnalyzer\.same\(/);
@@ -1185,7 +1187,14 @@ describe("native core boundary", () => {
     assert.match(androidPolicy, /bytes\[347\].*0/);
     assert.match(androidPolicy, /WrenCoreNative\.finalizeContractCall\(/);
     assert.match(androidFlow, /FLAG_SECURE/);
-    assert.match(androidFlow, /acknowledgments\.all \{ it\.isChecked \}/);
+    assert.match(
+      androidFlow,
+      /acknowledgments\.singleOrNull\(\)\?\.isChecked == true/,
+    );
+    assert.match(
+      androidFlow,
+      /I reviewed the contract, value, data, and maximum fee/,
+    );
     assert.match(androidCoordinator, /fun finishContractCallSign\(/);
     assert.match(androidCoordinator, /AndroidContractCallAnalyzer\.same\(/);
     assert.match(

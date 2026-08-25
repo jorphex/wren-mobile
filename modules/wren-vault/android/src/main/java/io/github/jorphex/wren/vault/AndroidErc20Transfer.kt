@@ -112,7 +112,7 @@ internal object AndroidErc20TransferRequestParser {
     val transfer = record(value["transfer"], TRANSFER_KEYS) ?: return null
     val recipientAddress = (transfer["recipient"] as? String)?.takeIf(::canonicalAddress) ?: return null
     val recipient = decodeHex(recipientAddress) ?: return null
-    val amount = decimal(transfer["amount"], 78)?.takeIf { it.signum() > 0 } ?: return null
+    val amount = decimal(transfer["amount"], 78) ?: return null
     val transaction = record(value["transaction"], TRANSACTION_KEYS) ?: return null
     if (transaction["to"] != tokenAddress || transaction["value"] != "0" ||
       transaction["chainId"] != chain.id.substringAfter(':')
@@ -504,7 +504,7 @@ internal class AndroidErc20TransferReviewController(
     if (chain != admissionValue.chainId || nonce != expectedNonce || priority != expectedMaxPriorityFeePerGas ||
       maximum != expectedMaxFeePerGas || gas != expectedGasLimit || priority > maximum || gas.signum() <= 0 ||
       !token.contentEquals(admissionValue.tokenContract) ||
-      !recipient.contentEquals(request.recipient) || amount != request.amount || amount.signum() <= 0 || request.admission.tokenDecimals !in 0..255 ||
+      !recipient.contentEquals(request.recipient) || amount != request.amount || amount.signum() < 0 || request.admission.tokenDecimals !in 0..255 ||
       gas.multiply(maximum).add(additionalL1Fee) != maximumNativeFee || maximumNativeFee.signum() < 0 ||
       request.tokenBalanceAfter.signum() < 0 || request.nativeBalanceAfter.signum() < 0 || commitment.all { it == 0.toByte() }
     ) return null

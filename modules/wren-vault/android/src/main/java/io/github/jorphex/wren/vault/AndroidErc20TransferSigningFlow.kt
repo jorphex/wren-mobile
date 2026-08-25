@@ -10,7 +10,6 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
@@ -21,10 +20,6 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import expo.modules.kotlin.Promise
 import java.math.BigInteger
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -120,13 +115,15 @@ internal class AndroidErc20TransferSigningFlowController(
   private val preflightReviewFingerprint =
     "0x${request.admission.preflightReviewFingerprint.joinToString("") { "%02x".format(it.toInt() and 0xff) }}"
   private val warnings = buildList {
+    if (facts.amount == BigInteger.ZERO) add("Zero-value token transfer: only the network fee is spent.")
     if (request.feeEdit != null) {
-      add("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
+      add("Custom fees can delay confirmation. Network cost can reach the maximum shown.")
     }
-    if (pendingBackup) add("Back up this account before sending funds.")
-    for (warning in facts.warnings) add(warningCopy(warning))
+    if (pendingBackup) add("Wallet backup not verified.")
+    for (warning in facts.warnings) {
+      if (warning != AndroidErc20TransferWarning.UNVERIFIED_RECIPIENT) add(warningCopy(warning))
+    }
   }
-  private val boxes = mutableListOf<CheckBox>()
   private val mainHandler = Handler(Looper.getMainLooper())
   private var fragment: AndroidErc20TransferSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
@@ -170,36 +167,40 @@ internal class AndroidErc20TransferSigningFlowController(
       }
       request.feeEdit?.let { proof ->
         val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
-        addView(text(context, "Fees edited", 18, true))
-        addFact(context, "Original max base fee per gas", "${proof.original.maxFeePerGas.subtract(proof.original.maxPriorityFeePerGas)} wei", mono = true)
-        addFact(context, "New max base fee per gas", "${proof.maxBaseFeePerGas} wei", mono = true)
-        addFact(context, "Original max priority fee per gas", "${proof.original.maxPriorityFeePerGas} wei", mono = true)
-        addFact(context, "New max priority fee per gas", "${proof.edited.maxPriorityFeePerGas} wei", mono = true)
-        addFact(context, "Original max fee per gas", "${proof.original.maxFeePerGas} wei", mono = true)
-        addFact(context, "New max fee per gas", "${proof.edited.maxFeePerGas} wei", mono = true)
-        addFact(context, "Original maximum execution fee", "${units(originalNetworkFee, 18)} ${request.chain.currencySymbol}", mono = true)
-        addFact(context, "New maximum network fee", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
+        addFact(
+          context,
+          "Fees edited",
+          "${units(originalNetworkFee, 18)} → ${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}",
+          mono = true,
+        )
       }
-      addFact(context, "Token balance after", units(facts.tokenBalanceAfter, facts.tokenDecimals), mono = true)
-      addFact(context, "Native balance after maximum fee", "${units(facts.nativeBalanceAfter, 18)} ${request.chain.currencySymbol}", mono = true)
-      addFact(
-        context,
-        "Token source",
-        if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) "Added by you · metadata is not verified" else "Reviewed bundled catalog",
-      )
+      if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) {
+        addFact(context, "Token source", "Added by you · metadata is not verified")
+      }
       addFact(context, "Token contract", address(facts.tokenContract), mono = true)
-      if (warnings.isNotEmpty()) {
-        addView(text(context, "Confirm warnings", 18, true))
-        warnings.forEachIndexed { index, warning ->
-          addView(AndroidWrenSigningUi.acknowledgment(
-            context,
-            warning,
-            "Acknowledge warning ${index + 1}: $warning",
-            { updateApproval() },
-          ).also(boxes::add))
-        }
+      val technical = AndroidWrenSigningUi.vertical(context).apply {
+        background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
+        setPadding(dp(10), dp(10), dp(10), 0)
       }
-      addFact(context, "Review expires", formatExpiry(request.expiresAtMs))
+      val technicalDetails = AndroidWrenSigningUi.vertical(context).apply {
+        visibility = View.GONE
+        addFact(context, "Nonce", facts.nonce.toString(), mono = true)
+        addFact(context, "Gas limit", facts.gasLimit.toString(), mono = true)
+        addFact(context, "Maximum fee per gas", facts.maxFeePerGas.toString(), mono = true)
+        addFact(context, "Priority fee per gas", facts.maxPriorityFeePerGas.toString(), mono = true)
+      }
+      lateinit var technicalButton: Button
+      technicalButton = action(context, "Show technical details", secondary = true) {
+        technicalButton.visibility = View.GONE
+        technicalDetails.visibility = View.VISIBLE
+        technicalDetails.announceForAccessibility("Technical details shown")
+      }
+      technical.addView(technicalButton)
+      technical.addView(technicalDetails)
+      addView(technical)
+      if (warnings.isNotEmpty()) {
+        addView(AndroidWrenSigningUi.notice(context, "Check", warnings))
+      }
       addView(AndroidWrenSigningUi.divider(context))
       addView(action(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = action(context, "Sign token transfer", action = ::approve).also(::addView)
@@ -222,7 +223,6 @@ internal class AndroidErc20TransferSigningFlowController(
   override fun interruptForLifecycle() = settle("interrupted")
 
   private fun approve() {
-    if (warnings.isNotEmpty() && boxes.any { !it.isChecked }) return updateApproval(true)
     if (expired()) return settle("expired")
     facts.warnings.forEach(review::acknowledge)
     if (review.beginAuthorization(System.currentTimeMillis()) != null || !securityActive() || !admissionIsCurrent()) {
@@ -376,11 +376,9 @@ internal class AndroidErc20TransferSigningFlowController(
 
   private fun expired(): Boolean = System.currentTimeMillis() >= request.expiresAtMs
 
-  private fun updateApproval(announce: Boolean = false) {
-    val ready = boxes.all(CheckBox::isChecked)
-    approve?.isEnabled = ready
-    approve?.alpha = if (ready) 1f else 0.45f
-    if (announce && !ready) announce(approve, "Confirm each warning before signing.")
+  private fun updateApproval() {
+    approve?.isEnabled = true
+    approve?.alpha = 1f
   }
 
   private fun settleSigned(evidence: AndroidErc20TransferSignedEvidence) {
@@ -474,9 +472,6 @@ internal class AndroidErc20TransferSigningFlowController(
     return if (fraction.isEmpty()) whole else "$whole.$fraction"
   }
 
-  private fun formatExpiry(value: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply {
-    timeZone = TimeZone.getTimeZone("UTC")
-  }.format(Date(value))
 
   private fun warningCopy(value: AndroidErc20TransferWarning): String = when (value) {
     AndroidErc20TransferWarning.TESTNET -> "This transfer uses a test network."

@@ -157,8 +157,7 @@ class AndroidNativeTransferPolicyTest {
     assertEquals("0.99937 ETH", review.balanceAfter)
     assertEquals(
       listOf(
-        "The saved recipient label is local and not verified.",
-        "This wallet backup has not been verified.",
+        "Wallet backup not verified.",
       ),
       review.warnings,
     )
@@ -170,7 +169,7 @@ class AndroidNativeTransferPolicyTest {
   }
 
   @Test
-  fun `zero value remains reviewable and requires a fee warning acknowledgement`() {
+  fun `zero value remains reviewable and explains that only the fee is spent`() {
     val candidate = request("transaction" to transaction(value = "0"))
     val parsed = requireNotNull(AndroidNativeTransferRequestParser.parse(candidate, NOW))
     val decoded = requireNotNull(AndroidNativeTransferAnalyzer.decode(analysis(parsed), parsed))
@@ -178,7 +177,7 @@ class AndroidNativeTransferPolicyTest {
 
     assertEquals("0 ETH", review.amount)
     assertEquals("0.00063 ETH", review.maximumTotal)
-    assertTrue(review.warnings.first().contains("No currency moves"))
+    assertTrue(review.warnings.first().contains("only the network fee is spent"))
   }
 
   @Test

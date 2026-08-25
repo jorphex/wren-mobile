@@ -161,23 +161,14 @@ internal class AndroidContractCallSigningFlowController(
       addView(label(context, "Review contract call", 28, heading = true))
       section(context, "Native value", review.nativeValue, mono = true, strong = true)
       section(context, "Contract", request.destinationAddress, mono = true)
-      section(context, "Network", "${request.chain.name} · ${request.chain.id}")
+      section(context, "Network", request.chain.name)
       section(context, "From", request.signer.address, mono = true)
-      section(context, "Transaction maximum fee", review.maximumFee, mono = true)
-      section(context, "Transaction maximum total", review.maximumTotal, mono = true)
-      section(context, "Network balance after maximum (unverified)", review.balanceAfter, mono = true)
+      section(context, "Maximum fee", review.maximumFee, mono = true)
+      if (initialAnalysis.value.signum() > 0) {
+        section(context, "Maximum total", review.maximumTotal, mono = true)
+      }
       review.feeEdit?.let { fee ->
-        addView(label(context, "Fees edited", 18, heading = true))
-        section(context, "Original max base fee per gas", "${fee.originalMaxBaseFeePerGas} wei", mono = true)
-        section(context, "New max base fee per gas", "${fee.newMaxBaseFeePerGas} wei", mono = true)
-        section(context, "Original max priority fee per gas", "${fee.originalMaxPriorityFeePerGas} wei", mono = true)
-        section(context, "New max priority fee per gas", "${fee.newMaxPriorityFeePerGas} wei", mono = true)
-        section(context, "Original max fee per gas", "${fee.originalMaxFeePerGas} wei", mono = true)
-        section(context, "New max fee per gas", "${fee.newMaxFeePerGas} wei", mono = true)
-        section(context, "Original maximum network fee", fee.originalMaximumNetworkFee, mono = true)
-        section(context, "New maximum network fee", fee.newMaximumNetworkFee, mono = true)
-        section(context, "Original maximum total", fee.originalMaximumTotal, mono = true)
-        section(context, "New maximum total", fee.newMaximumTotal, mono = true)
+        section(context, "Fees edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true)
       }
 
       val details = vertical(context).apply {
@@ -185,23 +176,13 @@ internal class AndroidContractCallSigningFlowController(
         setPadding(dp(10), dp(10), dp(10), 0)
       }
       detailsContainer = details
-      detailsButton = button(context, "Show transaction details and network observations", secondary = true) { revealDetails(context) }
+      detailsButton = button(context, "Show technical details", secondary = true) { revealDetails(context) }
         .also(details::addView)
       addView(details)
-
-      section(
-        context, "Network check from the app (unverified)",
-        "The app reports that a network simulation succeeded at block ${request.simulationBlockNumber} using " +
-          "${request.simulationGasUsed} gas. Wren has not verified this evidence. It does not guarantee " +
-          "current state or execution.",
-      )
-      addView(label(context, "Warnings", 18, heading = true))
-      review.warnings.forEach { warning ->
-        addView(acknowledgment(context, warning))
+      if (review.warnings.isNotEmpty()) {
+        addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
       }
-      // Calldata is consequential authority and is never collapsed or truncated.
-      section(context, "Full calldata", request.calldataHex, mono = true)
-      section(context, "Review expires", formatExpiry(request.evidenceExpiresAtMs))
+      addView(acknowledgment(context, "I reviewed the contract, value, data, and maximum fee."))
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = button(context, "Sign contract call", action = ::approve).also(::addView)
@@ -404,6 +385,9 @@ internal class AndroidContractCallSigningFlowController(
     section(context, "Transaction gas limit", initialAnalysis.gasLimit.toString(), true, receiver = container)
     section(context, "Transaction maximum fee per gas", "${initialAnalysis.maxFeePerGas} wei", true, receiver = container)
     section(context, "Transaction priority fee per gas", "${initialAnalysis.maxPriorityFeePerGas} wei", true, receiver = container)
+    section(context, "Chain ID", request.chain.id, true, receiver = container)
+    section(context, "Full calldata", request.calldataHex, true, receiver = container)
+    section(context, "Review expires", formatExpiry(request.evidenceExpiresAtMs), receiver = container)
     section(context, "Transaction calldata hash", hex(initialAnalysis.calldataHash), true, receiver = container)
     section(context, "Unsigned transaction digest", hex(initialAnalysis.digest), true, receiver = container)
     section(context, "Rust review commitment", hex(initialAnalysis.reviewCommitment), true, receiver = container)
@@ -416,6 +400,12 @@ internal class AndroidContractCallSigningFlowController(
     section(context, "Advisory simulation block", "${request.simulationBlockNumber} · ${request.simulationBlockHash}", true, receiver = container)
     section(context, "Advisory simulation parent hash", request.simulationParentHash, true, receiver = container)
     section(context, "Advisory simulation gas used", request.simulationGasUsed.toString(), true, receiver = container)
+    section(
+      context,
+      "Simulation",
+      "Succeeded through the configured RPC at block ${request.simulationBlockNumber}; execution is not guaranteed.",
+      receiver = container,
+    )
     section(context, "Advisory target code hash", hex(initialAnalysis.targetCodeHash), true, receiver = container)
     section(context, "Advisory full target bytecode", request.targetCodeHex, true, receiver = container)
     section(
@@ -532,11 +522,11 @@ internal class AndroidContractCallSigningFlowController(
   private fun securityActive() = !captureDetected.get() && !expired() &&
     activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
     ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
-  private fun ready() = acknowledgments.all { it.isChecked }
+  private fun ready() = acknowledgments.singleOrNull()?.isChecked == true
   private fun updateApproval(announce: Boolean = false) {
     val enabled = ready()
     approve?.isEnabled = enabled
-    if (announce && !enabled) approve?.let { announce(it, "Acknowledge every warning before signing") }
+    if (announce && !enabled) approve?.let { announce(it, "Confirm the contract-call review before signing") }
   }
 
   private fun announceReview(message: String) {
@@ -560,12 +550,11 @@ internal class AndroidContractCallSigningFlowController(
     AndroidWrenSigningUi.label(context, content, size, heading)
   private fun value(context: Context, content: String, mono: Boolean = false, strong: Boolean = false) =
     AndroidWrenSigningUi.value(context, content, mono, strong)
-  private fun acknowledgment(context: Context, warning: String) =
+  private fun acknowledgment(context: Context, content: String) =
     AndroidWrenSigningUi.acknowledgment(
       context,
-      "I understand this warning.",
-      "Acknowledge warning: $warning",
-      { updateApproval() },
+      content,
+      changed = { updateApproval() },
     ).also(acknowledgments::add)
   private fun button(context: Context, content: String, secondary: Boolean = false, action: () -> Unit) =
     AndroidWrenSigningUi.button(context, content, secondary, action = action)

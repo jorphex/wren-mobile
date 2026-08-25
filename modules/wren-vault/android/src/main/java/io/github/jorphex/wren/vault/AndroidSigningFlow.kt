@@ -27,10 +27,7 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -552,7 +549,6 @@ internal class AndroidSigningFlowController(
       request.requesterUrl?.let {
         addView(value(context, AndroidPersonalSignReviewPolicy.safeMetadataDisplay(it)))
       }
-      addView(label(context, "Warnings", 18))
       val warnings = verticalContainer(context)
       warningContainer = warnings
       addView(warnings)
@@ -578,12 +574,11 @@ internal class AndroidSigningFlowController(
         hexButton = showHex
         addView(showHex)
       }
-      addSection(context, "Signing request expires", formatExpiry(request.expiresAt))
       val acknowledgments = verticalContainer(context)
       acknowledgmentContainer = acknowledgments
       addView(acknowledgments)
       renderAcknowledgments()
-      val guidance = value(context, "Show the full message before signing.")
+      val guidance = value(context, "Review the full message before signing.")
       approvalGuidance = guidance
       addView(guidance)
       val status = value(context, "").apply { visibility = View.GONE }
@@ -887,7 +882,7 @@ internal class AndroidSigningFlowController(
       AndroidPersonalSignRisk.NON_PRINTING_CHARACTERS in review.risks && !showingHex ->
       "Show as hex before signing."
     !messageInspectionReady() -> "Show the full message before signing."
-    else -> "Confirm each acknowledgment before signing."
+    else -> "Confirm the warning before signing."
   }
 
   private fun approvalReady(): Boolean {
@@ -1088,7 +1083,7 @@ internal class AndroidSigningFlowController(
   private fun renderWarnings() {
     val container = warningContainer ?: return
     container.removeAllViews()
-    for (risk in review.risks) {
+    for (risk in review.risks.filterNot { it == AndroidPersonalSignRisk.UNVERIFIED_REQUESTER }) {
       container.addView(value(container.context, riskCopy(risk)))
     }
   }
@@ -1097,13 +1092,9 @@ internal class AndroidSigningFlowController(
     val container = acknowledgmentContainer ?: return
     container.removeAllViews()
     acknowledgmentBoxes.clear()
-    container.visibility = if (review.siweLooking) View.VISIBLE else View.GONE
-    if (!review.siweLooking) return
-    container.addView(acknowledgment(
-      container.context,
-      "I understand the requester and claimed domain are unverified.",
-    ))
-    if (review.risks.any { it in SIWE_ELEVATED_RISKS }) {
+    val elevated = review.siweLooking && review.risks.any { it in SIWE_ELEVATED_RISKS }
+    container.visibility = if (elevated) View.VISIBLE else View.GONE
+    if (elevated) {
       container.addView(acknowledgment(
         container.context,
         "I reviewed these warnings and still want to sign.",
@@ -1182,11 +1173,6 @@ internal class AndroidSigningFlowController(
     AndroidPersonalSignRisk.SIWE_MALFORMED ->
       "This looks like a Sign-In with Ethereum message, but its format is invalid."
   }
-
-  private fun formatExpiry(expiresAt: Long): String = SimpleDateFormat(
-    "yyyy-MM-dd HH:mm:ss 'UTC'",
-    Locale.ROOT,
-  ).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(expiresAt * 1_000L))
 
   private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 

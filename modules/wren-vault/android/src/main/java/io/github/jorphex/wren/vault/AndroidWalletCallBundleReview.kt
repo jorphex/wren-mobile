@@ -3,6 +3,7 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -95,6 +96,13 @@ internal class AndroidWalletCallBundleReviewController(
       }
       addView(AndroidWrenSigningUi.fact(activity, "Account", request.signerAddress, monospace = true))
       addView(AndroidWrenSigningUi.fact(activity, "Network", request.chainId))
+      val technical = AndroidWrenSigningUi.vertical(activity).apply {
+        background = AndroidWrenSigningUi.panelBackground(activity, insetPanel = true)
+        setPadding(dp(10), dp(10), dp(10), 0)
+      }
+      val technicalDetails = AndroidWrenSigningUi.vertical(activity).apply {
+        visibility = View.GONE
+      }
       request.calls.forEachIndexed { index, call ->
         addView(text("Call ${index + 1} of ${request.calls.size}", 18, heading = true))
         val wei = BigInteger(call.value.removePrefix("0x"), 16)
@@ -106,26 +114,34 @@ internal class AndroidWalletCallBundleReviewController(
           strong = true,
         ))
         addView(AndroidWrenSigningUi.fact(activity, "To", call.to, monospace = true))
-        addView(AndroidWrenSigningUi.fact(activity, "Raw value", call.value, monospace = true))
         addView(AndroidWrenSigningUi.fact(
           activity,
-          "Calldata · ${(call.data.length - 2) / 2} bytes",
-          call.data,
+          "Data",
+          if (call.data == "0x") "None" else "${(call.data.length - 2) / 2} bytes · ${call.data.take(10)}",
           monospace = true,
         ))
+        technicalDetails.addView(AndroidWrenSigningUi.fact(activity, "Call ${index + 1} raw value", call.value, monospace = true))
+        technicalDetails.addView(AndroidWrenSigningUi.fact(activity, "Call ${index + 1} full calldata", call.data, monospace = true))
       }
-      addView(text("What sequential means", 18, heading = true))
-      addView(text("An earlier call may complete even if a later call fails. Completed calls cannot be undone."))
-      addView(text("Each call gets a separate device-lock confirmation."))
+      lateinit var technicalButton: Button
+      technicalButton = AndroidWrenSigningUi.button(activity, "Show technical details", secondary = true) {
+        technicalButton.visibility = View.GONE
+        technicalDetails.visibility = View.VISIBLE
+      }
+      technical.addView(technicalButton)
+      technical.addView(technicalDetails)
+      addView(technical)
+      addView(AndroidWrenSigningUi.notice(
+        activity,
+        "Sequential calls",
+        listOf("Earlier calls may complete if a later call fails. Each call has its own confirmation."),
+      ))
       lateinit var acknowledgement: CheckBox
       acknowledgement = AndroidWrenSigningUi.acknowledgment(
         activity,
         "I understand that some calls may complete while others fail.",
       ) { continueButton?.isEnabled = acknowledgement.isChecked }
       addView(acknowledgement)
-      addView(text(
-        "Review expires ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(request.expiresAtMs))}",
-      ))
       addView(AndroidWrenSigningUi.divider(activity))
       addView(AndroidWrenSigningUi.button(activity, "Reject", secondary = true) { settle("rejected") })
       continueButton = AndroidWrenSigningUi.button(activity, "Continue") { approve() }.apply {
@@ -193,4 +209,7 @@ internal class AndroidWalletCallBundleReviewController(
     activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
     dialog?.isShowing == true &&
       (((dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0)
+
+  private fun dp(value: Int): Int =
+    (value * activity.resources.displayMetrics.density).toInt()
 }

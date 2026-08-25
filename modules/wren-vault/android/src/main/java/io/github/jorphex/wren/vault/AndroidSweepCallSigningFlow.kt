@@ -21,10 +21,6 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import expo.modules.kotlin.Promise
 import java.math.BigInteger
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -166,6 +162,20 @@ internal class AndroidSweepCallSigningFlowController(
 
   fun createView(context: Context, owner: AndroidSweepCallSigningFlowFragment): View {
     fragment = owner
+    val reviewWarnings = buildList {
+      if (continuationAdmission.priorSignedCalls.isNotEmpty()) add(AndroidSweepCallReviewCopy.PRIOR_NATIVE_SESSION)
+      when (val profile = prepared) {
+        is AndroidSweepPreparedProfile.Native -> addAll(profile.review.warnings)
+        is AndroidSweepPreparedProfile.Erc20 -> addAll(
+          profile.request.warnings
+            .filterNot { it == AndroidErc20TransferWarning.UNVERIFIED_RECIPIENT }
+            .map(::erc20WarningCopy),
+        )
+      }
+      add(AndroidSweepCallReviewCopy.PARTIAL_COMPLETION)
+      add(AndroidSweepCallReviewCopy.NO_AUTOMATIC_SUFFIX)
+      if (pendingBackup) add("Wallet backup not verified.")
+    }
     return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(AndroidWrenSigningUi.label(
         context,
@@ -173,27 +183,8 @@ internal class AndroidSweepCallSigningFlowController(
         27,
         heading = true,
       ))
-      fact(context, "Execution", "Sequential and non-atomic")
-      fact(
-        context,
-        "Earlier in this native session",
-        if (continuationAdmission.priorSignedCalls.isEmpty()) "No prior calls" else
-          "${continuationAdmission.priorSignedCalls.size} transfer${if (continuationAdmission.priorSignedCalls.size == 1) " was" else "s were"} signed in this native session",
-      )
-      continuationAdmission.priorSignedCalls.forEach { completed ->
-        fact(
-          context,
-          "Transfer ${completed.index + 1} signed in this native session",
-          "${completed.transactionHash}\n${completed.operationId}",
-          mono = true,
-        )
-      }
-      if (continuationAdmission.priorSignedCalls.isNotEmpty()) {
-        warning(context, AndroidSweepCallReviewCopy.PRIOR_NATIVE_SESSION)
-        acknowledgement(context, AndroidSweepCallReviewCopy.PRIOR_NATIVE_SESSION)
-      }
       fact(context, "From", request.signer.address, mono = true)
-      fact(context, "Network", "${request.chain.name} · ${request.chain.id}")
+      fact(context, "Network", request.chain.name)
 
       when (val profile = prepared) {
         is AndroidSweepPreparedProfile.Native -> {
@@ -206,10 +197,6 @@ internal class AndroidSweepCallSigningFlowController(
             strong = true,
           )
           fact(context, "Recipient", request.callTo, mono = true)
-          profile.review.warnings.forEach {
-            warning(context, it)
-            acknowledgement(context, it)
-          }
         }
         is AndroidSweepPreparedProfile.Erc20 -> {
           fact(context, "Current action", "Transfer the selected token balance", strong = true)
@@ -221,54 +208,44 @@ internal class AndroidSweepCallSigningFlowController(
             strong = true,
           )
           fact(context, "Recipient", address(profile.facts.recipient), mono = true)
-          fact(context, "Token contract", request.callTo, mono = true)
-          profile.request.warnings.forEach { entry ->
-            val copy = erc20WarningCopy(entry)
-            warning(context, copy)
-            acknowledgement(context, copy)
-          }
         }
       }
-
-      fact(context, "Calldata", request.callData, mono = true)
-      fact(context, "Nonce", request.nonce.toString(), mono = true)
-      fact(context, "Gas estimate", request.gasEstimate.toString(), mono = true)
-      fact(context, "Gas limit", request.gasLimit.toString(), mono = true)
-      fact(context, "Maximum fee per gas", request.maxFeePerGas.toString(), mono = true)
-      fact(context, "Priority fee per gas", request.maxPriorityFeePerGas.toString(), mono = true)
       fact(
         context,
-        "Maximum execution fee",
-        formatUnits(request.executionMaximumFee, 18, request.chain.currencySymbol),
+        "Maximum fee",
+        formatUnits(request.executionMaximumFee.add(request.l1Fee), 18, request.chain.currencySymbol),
         mono = true,
       )
-      fact(
-        context,
-        "Additional data fee",
-        formatUnits(request.l1Fee, 18, request.chain.currencySymbol),
-        mono = true,
-      )
-      fact(context, "Configured-RPC check", simulationCopy(), mono = request.simulation.source == "eth-simulate-v1")
-      fact(context, "Evidence fingerprint", request.evidenceFingerprint, mono = true)
-      fact(context, "Unsigned transaction", request.unsignedTransactionHex, mono = true)
-
-      addView(AndroidWrenSigningUi.label(context, "Partial completion", 18, heading = true))
-      warning(context, AndroidSweepCallReviewCopy.PARTIAL_COMPLETION)
-      acknowledgement(context, AndroidSweepCallReviewCopy.PARTIAL_COMPLETION)
-      warning(context, AndroidSweepCallReviewCopy.NO_AUTOMATIC_SUFFIX)
-      acknowledgement(context, AndroidSweepCallReviewCopy.NO_AUTOMATIC_SUFFIX)
-      if (pendingBackup) {
-        val backup = "This account backup has not been verified."
-        warning(context, backup)
-        acknowledgement(context, backup)
+      if (request.remainingCallCount > 0) {
+        fact(context, "After this", "${request.remainingCallCount} transfer${if (request.remainingCallCount == 1) " remains" else "s remain"}")
       }
-      fact(
-        context,
-        "Transfers remaining after this one",
-        "${request.remainingCallCount} · they will not auto-run",
-        strong = true,
-      )
-      fact(context, "Review expires", formatExpiry(request.expiresAtMs))
+      addView(AndroidWrenSigningUi.notice(context, "Check", reviewWarnings))
+
+      val technical = AndroidWrenSigningUi.vertical(context).apply {
+        background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
+        setPadding(dp(10), dp(10), dp(10), 0)
+      }
+      lateinit var technicalButton: Button
+      technicalButton = AndroidWrenSigningUi.button(context, "Show technical details", secondary = true) {
+        technicalButton.visibility = View.GONE
+        technical.fact(context, "Chain ID", request.chain.id, mono = true)
+        technical.fact(context, "Calldata", request.callData, mono = true)
+        technical.fact(context, "Nonce", request.nonce.toString(), mono = true)
+        technical.fact(context, "Gas estimate", request.gasEstimate.toString(), mono = true)
+        technical.fact(context, "Gas limit", request.gasLimit.toString(), mono = true)
+        technical.fact(context, "Maximum fee per gas", request.maxFeePerGas.toString(), mono = true)
+        technical.fact(context, "Priority fee per gas", request.maxPriorityFeePerGas.toString(), mono = true)
+        technical.fact(context, "Simulation", simulationCopy(), mono = request.simulation.source == "eth-simulate-v1")
+        technical.fact(context, "Evidence fingerprint", request.evidenceFingerprint, mono = true)
+        technical.fact(context, "Unsigned transaction", request.unsignedTransactionHex, mono = true)
+        continuationAdmission.priorSignedCalls.forEach { completed ->
+          technical.fact(context, "Prior transfer ${completed.index + 1}", completed.transactionHash, mono = true)
+        }
+      }
+      technical.addView(technicalButton)
+      addView(technical)
+
+      acknowledgement(context, AndroidSweepCallReviewCopy.PARTIAL_COMPLETION)
       addView(AndroidWrenSigningUi.divider(context))
       addView(AndroidWrenSigningUi.button(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = AndroidWrenSigningUi.button(context, "Sign this transfer", action = ::approve)
@@ -625,7 +602,7 @@ internal class AndroidSweepCallSigningFlowController(
     val ready = acknowledgements.all(CheckBox::isChecked)
     approve?.isEnabled = ready
     approve?.alpha = if (ready) 1f else 0.45f
-    if (announce && !ready) approve?.announceForAccessibility("Acknowledge each Sweep risk before signing.")
+    if (announce && !ready) approve?.announceForAccessibility("Confirm the partial-completion risk before signing.")
   }
 
   private fun LinearLayout.fact(
@@ -638,15 +615,11 @@ internal class AndroidSweepCallSigningFlowController(
     addView(AndroidWrenSigningUi.fact(context, heading, content, mono, strong))
   }
 
-  private fun LinearLayout.warning(context: Context, content: String) {
-    addView(AndroidWrenSigningUi.value(context, content))
-  }
-
   private fun LinearLayout.acknowledgement(context: Context, content: String) {
     addView(AndroidWrenSigningUi.acknowledgment(
       context,
-      "I understand.",
-      "Acknowledge Sweep risk: $content",
+      "I understand some transfers may complete while later ones fail.",
+      "Confirm partial-completion risk: $content",
       { updateApproval() },
     ).also(acknowledgements::add))
   }
@@ -676,12 +649,10 @@ internal class AndroidSweepCallSigningFlowController(
       "Token metadata is treated as custom and is not independently verified."
   }
 
-  private fun formatExpiry(value: Long): String = SimpleDateFormat(
-    "yyyy-MM-dd HH:mm:ss 'UTC'",
-    Locale.US,
-  ).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(value))
-
   private fun address(bytes: ByteArray): String = hex(bytes)
+
+  private fun dp(value: Int): Int =
+    (value * activity.resources.displayMetrics.density).toInt()
 
   private fun hex(bytes: ByteArray): String = buildString(2 + bytes.size * 2) {
     append("0x")

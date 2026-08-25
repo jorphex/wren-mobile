@@ -193,12 +193,12 @@ internal object AndroidEarnWorkflowReviewPolicy {
     val derived = derive(request.policy, request.stepProfile, request.authority.accountAddress, request.contractCall) ?: return null
     val warnings = buildList {
       when (request.stepProfile) {
-        AndroidEarnWorkflowStepProfile.APPROVAL_RESET -> add("Reset this vault allowance to zero.")
-        AndroidEarnWorkflowStepProfile.APPROVAL_EXACT -> add("Approve only the amount shown for this vault.")
+        AndroidEarnWorkflowStepProfile.APPROVAL_RESET -> add("This step resets the vault allowance to zero.")
+        AndroidEarnWorkflowStepProfile.APPROVAL_EXACT -> add("This step allows only the amount shown.")
         AndroidEarnWorkflowStepProfile.ACTION -> Unit
       }
       if (request.policy.action == "start-cooldown") add("Starting cooldown changes when you can withdraw.")
-      if (pendingBackup) add("This wallet backup has not been verified.")
+      if (pendingBackup) add("Wallet backup not verified.")
     }
     return derived.copy(warnings = warnings)
   }

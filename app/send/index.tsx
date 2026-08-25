@@ -211,6 +211,44 @@ function safeFailure(error: unknown, preflight = false): SendMessage {
   };
 }
 
+function erc20Failure(error: unknown): SendMessage {
+  if (error instanceof Erc20TransferExecutionError) {
+    if (error.code === "authority-changed") {
+      return {
+        text: "The account, network, token, recipient, or fee changed. Review again.",
+        title: "Transfer changed",
+        tone: "error",
+      };
+    }
+    if (error.code === "token-unavailable") {
+      return {
+        text: "This token is no longer available in the wallet.",
+        title: "Token unavailable",
+        tone: "error",
+      };
+    }
+    if (error.code === "rpc-failed") {
+      return {
+        text: "Could not check current network data. Try again.",
+        title: "Network unavailable",
+        tone: "error",
+      };
+    }
+    if (error.code === "unavailable") {
+      return {
+        text: "Secure token review is unavailable right now.",
+        title: "Send unavailable",
+        tone: "error",
+      };
+    }
+  }
+  return {
+    text: "Could not prepare this transfer. Try again.",
+    title: "Review unavailable",
+    tone: "error",
+  };
+}
+
 export default function SendScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
@@ -289,11 +327,7 @@ export default function SendScreen() {
       aggregate?.chains.flatMap((chainPortfolio) =>
         isSendSupportedChain(chainPortfolio.chain.id)
           ? chainPortfolio.tokens.flatMap((token) => {
-              if (
-                token.balance.phase !== "ready" ||
-                token.balance.snapshot.baseUnits === 0n
-              )
-                return [];
+              if (token.balance.phase !== "ready") return [];
               const definition = assetPortfolioTokenDefinition(token);
               return [
                 Object.freeze({
@@ -438,7 +472,10 @@ export default function SendScreen() {
             nativeAuthorityCoordinator,
             target.id,
           );
-          return;
+          // Continue from the exact network the user chose. Waiting for the
+          // registry notification here creates a race where the route can
+          // briefly present the old network as an unavailable asset.
+          captured = Object.freeze({ ...captured, chain: target });
         }
       }
       if (
@@ -1053,7 +1090,7 @@ export default function SendScreen() {
           <WrenStateView
             actionLabel="Manage networks"
             kind="empty"
-            message="Enable Ethereum or Sepolia, then try again."
+            message="Enable a supported network, then try again."
             onAction={() => navigateOnce("/networks")}
             title="Send unavailable"
           />
@@ -1073,7 +1110,7 @@ export default function SendScreen() {
             <WrenStateView
               actionLabel="Choose another asset"
               kind="empty"
-              message="Sending this asset on its network is not available yet."
+              message="Enable this asset's network or choose another asset."
               onAction={() => setAssetPickerOpen(true)}
               title="Asset unavailable"
             />
@@ -1496,7 +1533,6 @@ function Erc20SendScreen({
     Boolean(resolvedRecipient) &&
     recipientStatus === "resolved" &&
     amount !== undefined &&
-    amount > 0n &&
     knownBalance !== undefined &&
     !amountTooHigh &&
     loading === undefined;
@@ -1566,12 +1602,9 @@ function Erc20SendScreen({
       } else if ("operation" in result) {
         onOpenOperation(result.operation.operationId);
       }
-    } catch {
+    } catch (error) {
       if (request === generation.current && focused && appIsActive.current) {
-        setMessage({
-          tone: "error",
-          text: "Could not complete the token transfer. Check Activity before trying again.",
-        });
+        setMessage(erc20Failure(error));
       }
     } finally {
       protectedReviewActive.current = false;

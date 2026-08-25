@@ -9,13 +9,10 @@ import {
   View,
 } from "react-native";
 
-import { formatAssetAmount } from "../../application/assetPortfolio";
 import type { SecretAccount } from "../../domain/account";
 import type { Erc20AssetDefinition } from "../../domain/asset";
 import type { EvmChainConfig } from "../../domain/chain";
 import type { Contact } from "../../domain/contact";
-import type { Erc20TransferPreflight } from "../../domain/erc20TransferPreflight";
-import { formatBaseUnits } from "../../domain/balance";
 import { compactAddress } from "../../design/addressPresentation";
 import { networkPresentationName } from "../../design/networkPresentation";
 import {
@@ -25,9 +22,8 @@ import {
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
-import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../WrenButton";
-import { WrenFactRow, WrenFormSection, WrenLedgerSection } from "../WrenLedger";
+import { WrenFormSection } from "../WrenLedger";
 import { WrenInput } from "../WrenInput";
 import { WrenNotice } from "../WrenNotice";
 import {
@@ -36,79 +32,6 @@ import {
   type RecipientError,
   type RecipientStatus,
 } from "./SendComposer";
-
-function amountText(
-  value: bigint,
-  currency: Readonly<{ decimals: number; symbol: string }>,
-): string {
-  return `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`;
-}
-
-export const Erc20FinalCheck = forwardRef<
-  Text,
-  Readonly<{
-    accountValuesHidden: boolean;
-    chain: EvmChainConfig;
-    definition: Erc20AssetDefinition;
-    preflight: Erc20TransferPreflight;
-    signer: SecretAccount;
-  }>
->(function Erc20FinalCheck(
-  { accountValuesHidden, chain, definition, preflight },
-  headingRef,
-) {
-  return (
-    <>
-      <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
-        Review token transfer
-      </Text>
-      <WrenLedgerSection title="Transfer">
-        <WrenFactRow
-          label="Token amount"
-          value={
-            accountValuesHidden
-              ? MASKED_BALANCE_VALUE
-              : formatAssetAmount(
-                  preflight.transfer.amount,
-                  definition.decimals,
-                  definition.symbol,
-                )
-          }
-        />
-        <WrenFactRow
-          label="Maximum network fee"
-          value={
-            accountValuesHidden
-              ? MASKED_BALANCE_VALUE
-              : amountText(
-                  preflight.nativeFeeCoverage.maximumFee,
-                  chain.nativeCurrency,
-                )
-          }
-        />
-        <WrenFactRow
-          label="Send to"
-          value={preflight.transfer.recipient}
-          valueRole="technical"
-        />
-        <WrenFactRow
-          detail={chain.nativeCurrency.symbol}
-          label="Network"
-          value={chain.name}
-        />
-        <WrenFactRow
-          detail={
-            preflight.token.source === "reviewed-catalog"
-              ? "Wren reviewed catalog"
-              : "Added by you · metadata unverified"
-          }
-          label="Token"
-          value={`${definition.name} · ${definition.symbol}`}
-        />
-      </WrenLedgerSection>
-    </>
-  );
-});
 
 export const Erc20TransferComposer = forwardRef<
   Text,
@@ -312,7 +235,6 @@ function ComposerSection({
 }
 
 const styles = StyleSheet.create({
-  title: wrenTextStyles.title,
   composerSection: { gap: wrenSpace[2] },
   sectionLabel: {
     ...wrenTextStyles.caption,

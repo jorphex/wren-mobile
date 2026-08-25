@@ -59,11 +59,14 @@ class AndroidEip1559ReplacementGateTest {
     assertFalse(AndroidEip1559ReplacementCancellationPolicy.matches(active, "not-an-operation"))
   }
 
-  @Test fun `attempt copy does not claim a later authorized submission cannot occur`() {
-    assertTrue(AndroidEip1559ReplacementReviewCopy.ATTEMPT_ONLY.contains("Signing alone does not submit"))
-    assertTrue(AndroidEip1559ReplacementReviewCopy.ACKNOWLEDGEMENT.contains("separate same-nonce attempt"))
-    assertTrue(AndroidEip1559ReplacementReviewCopy.consequence(AndroidEip1559ReplacementKind.CANCEL).contains("may confirm first"))
-    assertFalse(AndroidEip1559ReplacementReviewCopy.ATTEMPT_ONLY.contains("will not broadcast"))
+  @Test fun `attempt copy accurately describes the transaction race without duplicate prose`() {
+    val cancellation = AndroidEip1559ReplacementReviewCopy.consequence(AndroidEip1559ReplacementKind.CANCEL)
+    val speedUp = AndroidEip1559ReplacementReviewCopy.consequence(AndroidEip1559ReplacementKind.SPEED_UP)
+    assertTrue(cancellation.contains("cancellation attempt only"))
+    assertTrue(cancellation.contains("may confirm first"))
+    assertTrue(speedUp.contains("can still lose"))
+    assertTrue(AndroidEip1559ReplacementReviewCopy.ACKNOWLEDGEMENT.contains("original transaction may confirm first"))
+    assertFalse(cancellation.contains("will not broadcast"))
   }
 
   @Test fun `presentation facts survive controller owned analysis replacement`() {

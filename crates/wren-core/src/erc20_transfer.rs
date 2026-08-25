@@ -288,7 +288,7 @@ fn decode_transfer_calldata(data: &[u8]) -> Result<([u8; 20], [u8; 32]), Erc20Tr
     let amount: [u8; 32] = data[36..68]
         .try_into()
         .map_err(|_| Erc20TransferError::InvalidCalldata)?;
-    if is_zero_address(&recipient) || is_zero(&amount) {
+    if is_zero_address(&recipient) {
         return Err(Erc20TransferError::InvalidCalldata);
     }
     Ok((recipient, amount))
@@ -429,6 +429,10 @@ mod tests {
         let a = analyze_erc20_transfer(&valid, &admission(token)).unwrap();
         assert_eq!(a.recipient().as_bytes(), &[0x22; 20]);
         assert_eq!(a.amount()[31], 1);
+        let mut zero_data = data.clone();
+        zero_data[67] = 0;
+        let zero = analyze_erc20_transfer(&tx(&zero_data, &[], &token), &admission(token)).unwrap();
+        assert!(zero.amount().iter().all(|byte| *byte == 0));
         for bad in [vec![], vec![0x09, 0x5e, 0xa7, 0xb3], data[..67].to_vec()] {
             assert_eq!(
                 analyze_erc20_transfer(&tx(&bad, &[], &token), &admission(token)).unwrap_err(),

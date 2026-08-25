@@ -138,7 +138,7 @@ final class IOSContractCallFlowTests: XCTestCase {
     XCTAssertNil(IOSContractCallAnalyzer.decode(padding, request: request))
   }
 
-  func testWarningsStayInCoreRiskOrderAndEachRequiresAcknowledgement() throws {
+  func testWarningsStayInCoreRiskOrderAndOneAuthorityAcknowledgementRemainsRequired() throws {
     var value = candidate(chainId: "eip155:11155111")
     var intent = value["intent"] as! [String: Any]
     intent["call"] = ["to": target, "value": "1", "data": "0x"]
@@ -166,10 +166,6 @@ final class IOSContractCallFlowTests: XCTestCase {
       "Configured-RPC evidence is unverified; it does not guarantee execution.",
       "This wallet backup has not been verified.",
     ])
-    XCTAssertFalse(IOSContractCallApprovalRequirements(
-      detailAcknowledged: true, warningAcknowledgements: [true, true, true, true, true, false, true],
-      requiredWarningCount: 7
-    ).satisfied)
     XCTAssertTrue(IOSContractCallApprovalRequirements(
       detailAcknowledged: true, warningAcknowledgements: Array(repeating: true, count: 7),
       requiredWarningCount: 7
@@ -178,7 +174,7 @@ final class IOSContractCallFlowTests: XCTestCase {
       detailAcknowledged: false, warningAcknowledgements: Array(repeating: true, count: 7),
       requiredWarningCount: 7
     ).satisfied)
-    XCTAssertFalse(IOSContractCallApprovalRequirements(
+    XCTAssertTrue(IOSContractCallApprovalRequirements(
       detailAcknowledged: true, warningAcknowledgements: Array(repeating: true, count: 6),
       requiredWarningCount: 7
     ).satisfied)

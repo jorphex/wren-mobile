@@ -271,7 +271,7 @@ async function buildAdmittedErc20TransferPreflightForFeePolicy(
     !input ||
     typeof input !== "object" ||
     typeof input.amountBaseUnits !== "bigint" ||
-    input.amountBaseUnits <= 0n
+    input.amountBaseUnits < 0n
   ) {
     throw new Erc20TransferExecutionError("invalid-request");
   }

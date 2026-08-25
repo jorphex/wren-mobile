@@ -10,7 +10,6 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -77,7 +76,6 @@ internal class AndroidEarnWorkflowSigningFlowController(
   private val settled = AtomicBoolean(false)
   private val captureDetected = AtomicBoolean(false)
   private val handler = Handler(Looper.getMainLooper())
-  private val acknowledgments = mutableListOf<CheckBox>()
   private var fragment: AndroidEarnWorkflowSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
   private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
@@ -121,10 +119,8 @@ internal class AndroidEarnWorkflowSigningFlowController(
       fact(context, "Maximum fee", nativeAmount(maximumNetworkCost), mono = true)
       if (l1Fee.signum() > 0) fact(context, "Includes L1 data fee", nativeAmount(l1Fee), mono = true)
       if (review.warnings.isNotEmpty()) {
-        addView(text(context, "Confirm", 18, true))
-        review.warnings.forEachIndexed { index, warning -> addView(acknowledgment(context, index, warning)) }
+        addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
       }
-      fact(context, "Contract", call.destinationAddress, mono = true)
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Cancel", true, ::rejectByUser))
       approval = button(context, "Continue", false, ::approve).also(::addView)
@@ -142,7 +138,6 @@ internal class AndroidEarnWorkflowSigningFlowController(
   }
 
   private fun approve() {
-    if (acknowledgments.any { !it.isChecked }) return updateApproval(true)
     if (expired()) return settle("expired")
     if (!securityActive() || !admissionIsCurrent()) return settle("interrupted")
     approval?.isEnabled = false
@@ -250,13 +245,13 @@ internal class AndroidEarnWorkflowSigningFlowController(
   private fun clear() {
     expiry?.let(handler::removeCallbacks); expiry = null; delayedClose?.let(handler::removeCallbacks); delayedClose = null
     if (Build.VERSION.SDK_INT >= 34) runCatching { stopCapture?.invoke() }; stopCapture = null
-    runCatching { biometric?.cancelAuthentication() }; biometric = null; approval = null; acknowledgments.clear(); root = null
+    runCatching { biometric?.cancelAuthentication() }; biometric = null; approval = null; root = null
     AndroidContractCallAnalyzer.clear(analysis); request.clear()
   }
   private fun scheduleExpiry() { expiry = Runnable { if (!settled.get()) settle("expired") }.also { handler.postDelayed(it, (request.contractCall.evidenceExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(0)) } }
   private fun expired() = request.contractCall.evidenceExpiresAtMs <= System.currentTimeMillis()
   private fun securityActive() = !captureDetected.get() && !expired() && admissionIsCurrent() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
-  private fun updateApproval(announce: Boolean = false) { val ready = acknowledgments.all { it.isChecked }; approval?.isEnabled = ready; if (announce && !ready) approval?.announceForAccessibility("Acknowledge every warning before continuing") }
+  private fun updateApproval() { approval?.isEnabled = true }
   private fun LinearLayout.fact(
     context: Context,
     label: String,
@@ -266,13 +261,6 @@ internal class AndroidEarnWorkflowSigningFlowController(
   ) {
     addView(AndroidWrenSigningUi.fact(context, label, value, mono, strong))
   }
-  private fun acknowledgment(context: Context, index: Int, warning: String) =
-    AndroidWrenSigningUi.acknowledgment(
-      context,
-      warning,
-      "Acknowledge warning ${index + 1}: $warning",
-      { updateApproval() },
-    ).also(acknowledgments::add)
   private fun text(context: Context, value: String, size: Int, heading: Boolean, mono: Boolean = false) =
     if (heading) AndroidWrenSigningUi.label(context, value, size, heading = true)
     else AndroidWrenSigningUi.value(context, value, mono)

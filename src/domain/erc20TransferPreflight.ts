@@ -167,7 +167,7 @@ function uint256(
   value: unknown,
   code: Erc20TransferPreflightErrorCode,
 ): bigint {
-  if (typeof value !== "bigint" || value <= 0n || value > MAX_UINT256)
+  if (typeof value !== "bigint" || value < 0n || value > MAX_UINT256)
     fail(code);
   return value;
 }
@@ -206,7 +206,6 @@ export function decodeErc20TransferCalldata(
     ERC20_TRANSFER_PREFLIGHT_VALIDATION.CalldataInvalid,
   );
   const amount = BigInt(`0x${data.slice(74)}`);
-  if (amount === 0n) fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.CalldataInvalid);
   return Object.freeze({ recipient, amount });
 }
 

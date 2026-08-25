@@ -41,6 +41,10 @@ test("Send uses one shared route scroll owner and one protected review", async (
   );
   assert.doesNotMatch(route, /label="View Activity"|<SendOutcome/u);
   assert.match(route, /selectActiveChain/u);
+  assert.match(
+    route,
+    /await selectActiveChain[\s\S]*captured = Object\.freeze\(\{ \.\.\.captured, chain: target \}\)/u,
+  );
   assert.match(route, /<SendAssetChooser/u);
   assert.match(route, /onChooseAsset=\{/u);
   assert.doesNotMatch(route, /Home network|as Home/u);
@@ -49,23 +53,26 @@ test("Send uses one shared route scroll owner and one protected review", async (
 test("Send delegates decision-critical evidence to the protected review", async () => {
   const [token, review] = await Promise.all([
     read("src/components/send/Erc20SendPresentation.tsx"),
-    read("src/components/send/SendReview.tsx"),
+    read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidNativeTransferSigningFlow.kt",
+    ),
   ]);
   const route = await read("app/send/index.tsx");
   assert.doesNotMatch(route, /SendFinalCheck|Erc20FinalCheck/u);
   assert.match(route, /label="Review and send"/u);
   assert.match(route, /busyLabel="Opening secure review…"/u);
-  assert.match(review, /WrenLedgerSection title="Transfer"/u);
-  assert.match(review, /title="Fee expired"/u);
-  assert.match(review, /case "zero-value"/u);
-  assert.match(review, /risk !== "zero-value"[\s\S]*risk !== "self-transfer"/u);
+  assert.match(review, /Review transfer/u);
+  assert.match(review, /section\(context, "Amount"/u);
+  assert.match(review, /section\(context, "Maximum fee"/u);
+  assert.match(review, /Show transaction details/u);
+  assert.match(review, /AndroidWrenSigningUi\.notice/u);
+  assert.doesNotMatch(review, /CheckBox|acknowledgmentBoxes/u);
   assert.doesNotMatch(
     review,
     /Draft only|Ready for native review|SendDraftReview|Fee and final check/u,
   );
-  assert.doesNotMatch(review, /Maximum total|Balance after maximum|Nonce/u);
-  assert.match(token, /Review token transfer/u);
-  assert.match(token, /<WrenLedgerSection title="Transfer">/u);
+  assert.doesNotMatch(review, /Balance after maximum/u);
+  assert.match(token, /<WrenFormSection title="Transfer">/u);
   assert.doesNotMatch(token, /Ready for native review|Token balance after/u);
   assert.doesNotMatch(token, /Native balance after maximum|Valid until/u);
   assert.match(
@@ -87,6 +94,9 @@ test("recipient feedback reserves space and zero-value native sends remain valid
   }
   assert.doesNotMatch(composer, /Amount must be greater than zero/u);
   assert.doesNotMatch(composer, /Review before anything is signed or sent/u);
+  const route = await read("app/send/index.tsx");
+  assert.match(route, /amount !== undefined[\s\S]*knownBalance !== undefined/u);
+  assert.doesNotMatch(route, /amount\s*>\s*0n/u);
 });
 
 test("token composer puts recipient and amount before concise sending authority", async () => {

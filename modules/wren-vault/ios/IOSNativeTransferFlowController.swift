@@ -717,15 +717,14 @@ enum IOSNativeTransferReviewPolicy {
       )
     } else { feeEditReview = nil }
     var warnings = [String]()
-    if analysis.value == .zero { warnings.append("This transaction sends no native currency, but it can still spend a network fee.") }
-    if request.signer.addressBytes == request.recipientBytes { warnings.append("You are sending to this same account.") }
+    if analysis.value == .zero { warnings.append("Zero-value transfer: only the network fee is spent.") }
+    if request.signer.addressBytes == request.recipientBytes { warnings.append("This sends currency back to the same account.") }
     if request.chain.testnet { warnings.append("This transfer is on a test network.") }
-    if request.contact != nil { warnings.append("The saved recipient label is local and not verified.") }
     if request.recipientCode == "contract" { warnings.append("The recipient contains contract code.") }
     if request.recipientCode == "eip-7702-delegation" { warnings.append("The recipient uses an EIP-7702 delegation marker.") }
-    if pendingBackup { warnings.append("This wallet backup has not been verified.") }
+    if pendingBackup { warnings.append("Wallet backup not verified.") }
     if feeEditReview != nil {
-      warnings.append("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
+      warnings.append("Custom fees can delay confirmation. Network cost can reach the maximum shown.")
     }
     return IOSNativeTransferReview(
       amount: format(analysis.value, decimals: request.chain.currencyDecimals, symbol: request.chain.currencySymbol),
@@ -1040,7 +1039,6 @@ private final class IOSNativeTransferViewController: UIViewController {
   private let scroll = UIScrollView()
   private let stack = UIStackView()
   private var approveButton: UIButton?
-  private var warningChecks = [UIButton]()
   private var warningAcknowledged = [Bool]()
   private var expiryTimer: Timer?
   private var detailsButton: UIButton?
@@ -1068,55 +1066,32 @@ private final class IOSNativeTransferViewController: UIViewController {
     title = "Review transfer"; addHeading("Review transfer", style: .title1)
     let nativeFrom = nativeAddress(request.signer.addressBytes)
     let nativeTo = nativeAddress(request.recipientBytes)
-    addField("From", nativeFrom, mono: true)
-    addField("To", nativeTo, mono: true)
-    if let contact = request.contact { addNote("Saved label: \(contact.label) — not verified") }
     addField("Amount", review.amount)
+    addField("Send to", nativeTo, mono: true)
+    if let contact = request.contact { addField("Saved contact", contact.label) }
+    addField("Network", request.chain.name)
+    addField("From", nativeFrom, mono: true)
     addField("Maximum fee", review.maximumFee)
     if let additionalL1Fee = review.additionalL1Fee {
       addField("L1 data fee", additionalL1Fee)
     }
-    addField("Maximum total", review.maximumTotal)
-    addField("Balance after", review.balanceAfter)
     if let fee = review.feeEdit {
-      addHeading("Fees edited", style: .headline)
-      addField("Original max base fee per gas", "\(fee.originalMaxBaseFeePerGas) wei", mono: true)
-      addField("New max base fee per gas", "\(fee.newMaxBaseFeePerGas) wei", mono: true)
-      addField("Original max priority fee per gas", "\(fee.originalMaxPriorityFeePerGas) wei", mono: true)
-      addField("New max priority fee per gas", "\(fee.newMaxPriorityFeePerGas) wei", mono: true)
-      addField("Original max fee per gas", "\(fee.originalMaxFeePerGas) wei", mono: true)
-      addField("New max fee per gas", "\(fee.newMaxFeePerGas) wei", mono: true)
-      addField("Original maximum execution fee", fee.originalMaximumNetworkFee, mono: true)
-      addField("New maximum execution fee", fee.newMaximumNetworkFee, mono: true)
-      addField("Original amount + execution fee", fee.originalMaximumTotal, mono: true)
-      addField("New amount + execution fee", fee.newMaximumTotal, mono: true)
+      addField("Fees edited", "\(fee.originalMaximumNetworkFee) → \(fee.newMaximumNetworkFee)", mono: true)
     }
     let detailsButton = makeButton("Transaction details", filled: false)
     detailsButton.contentHorizontalAlignment = .leading
     detailsButton.accessibilityHint = "Shows nonce and fee parameters"
     detailsButton.addTarget(self, action: #selector(showDetails), for: .touchUpInside)
     stack.addArrangedSubview(detailsButton); self.detailsButton = detailsButton
-    let details = makeLabel("Network \(request.chain.name) · \(request.chain.id)\nValue (base units) \(request.value.decimal)\nNonce \(request.nonce.decimal)\nGas limit \(request.gasLimit.decimal)\nMax priority fee \(request.maxPriorityFeePerGas.decimal) wei\nMax fee per gas \(request.maxFeePerGas.decimal) wei", mono: true)
+    let details = makeLabel("Chain \(request.chain.id)\nValue (base units) \(request.value.decimal)\nNonce \(request.nonce.decimal)\nGas limit \(request.gasLimit.decimal)\nMax priority fee \(request.maxPriorityFeePerGas.decimal) wei\nMax fee per gas \(request.maxFeePerGas.decimal) wei\nSimulation block \(request.simulationBlockNumber.decimal) (execution not guaranteed)", mono: true)
     details.backgroundColor = UIColor(red: 7.0 / 255.0, green: 10.0 / 255.0, blue: 8.0 / 255.0, alpha: 1); details.layer.cornerRadius = 0
     details.isAccessibilityElement = true; details.isHidden = true
     stack.addArrangedSubview(details); detailsLabel = details
-    addField(
-      "Network check (not a guarantee)",
-      "RPC simulation reported success for proposed block \(request.simulationBlockNumber.decimal). This is not a guarantee."
-    )
     if !review.warnings.isEmpty {
-      addHeading("Warnings", style: .headline)
-      warningAcknowledged = Array(repeating: false, count: review.warnings.count)
-      for (index, warning) in review.warnings.enumerated() {
-        let button = makeButton("☐ \(warning)", filled: false)
-        button.contentHorizontalAlignment = .leading; button.tag = index
-        button.accessibilityLabel = warning; button.accessibilityValue = "Not checked"
-        button.addTarget(self, action: #selector(toggleWarning(_:)), for: .touchUpInside)
-        warningChecks.append(button); stack.addArrangedSubview(button)
-      }
+      addHeading("Check", style: .headline)
+      warningAcknowledged = Array(repeating: true, count: review.warnings.count)
+      review.warnings.forEach { addNote($0) }
     }
-    let formatter = DateFormatter(); formatter.dateStyle = .medium; formatter.timeStyle = .medium
-    addField("Expires", formatter.string(from: Date(timeIntervalSince1970: TimeInterval(request.evidenceExpiresAtMs) / 1_000)))
     let separator = UIView(); separator.backgroundColor = UIColor(red: 61.0 / 255.0, green: 73.0 / 255.0, blue: 63.0 / 255.0, alpha: 1)
     separator.heightAnchor.constraint(equalToConstant: 1).isActive = true; stack.addArrangedSubview(separator)
     let reject = makeButton("Reject", filled: false); reject.addTarget(self, action: #selector(reject), for: .touchUpInside); stack.addArrangedSubview(reject)
@@ -1129,9 +1104,9 @@ private final class IOSNativeTransferViewController: UIViewController {
   var approvalRequirementsSatisfied: Bool {
     IOSNativeTransferApprovalRequirements(warningAcknowledgements: warningAcknowledged).satisfied
   }
-  func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Acknowledge each warning before signing.") }
-  func setWorking(_ working: Bool) { approveButton?.isEnabled = !working && approvalRequirementsSatisfied; warningChecks.forEach { $0.isEnabled = !working } }
-  func clearRequestUI() { expiryTimer?.invalidate(); expiryTimer = nil; warningAcknowledged.removeAll(); warningChecks.removeAll(); detailsButton = nil; detailsLabel = nil; stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
+  func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Review the transfer before signing.") }
+  func setWorking(_ working: Bool) { approveButton?.isEnabled = !working && approvalRequirementsSatisfied }
+  func clearRequestUI() { expiryTimer?.invalidate(); expiryTimer = nil; warningAcknowledged.removeAll(); detailsButton = nil; detailsLabel = nil; stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
 
   private func addHeading(_ text: String, style: UIFont.TextStyle) { let label = makeLabel(text); let fallback = UIFont.preferredFont(forTextStyle: style); let base = UIFont(name: "Recursive-SansLinearStatic", size: fallback.pointSize) ?? fallback; label.font = UIFontMetrics(forTextStyle: style).scaledFont(for: base); label.accessibilityTraits = .header; stack.addArrangedSubview(label) }
   private func addField(_ heading: String, _ value: String, mono: Bool = false) { addHeading(heading, style: .caption1); stack.addArrangedSubview(makeLabel(value, mono: mono)) }
@@ -1139,10 +1114,8 @@ private final class IOSNativeTransferViewController: UIViewController {
   private func makeLabel(_ text: String, mono: Bool = false) -> UILabel { let label = UILabel(); label.text = text; label.textColor = UIColor(red: 242.0 / 255.0, green: 244.0 / 255.0, blue: 239.0 / 255.0, alpha: 1); label.numberOfLines = 0; label.lineBreakMode = .byCharWrapping; label.adjustsFontForContentSizeCategory = true; let base = mono ? (UIFont(name: "FiraCode-Regular", size: 14) ?? .monospacedSystemFont(ofSize: 14, weight: .regular)) : (UIFont(name: "Recursive-SansLinearStatic", size: 16) ?? .preferredFont(forTextStyle: .body)); label.font = UIFontMetrics(forTextStyle: mono ? .callout : .body).scaledFont(for: base); return label }
   private func makeButton(_ text: String, filled: Bool) -> UIButton { var config = filled ? UIButton.Configuration.filled() : .plain(); config.title = text; config.baseForegroundColor = filled ? UIColor(red: 18.0 / 255.0, green: 21.0 / 255.0, blue: 15.0 / 255.0, alpha: 1) : UIColor(red: 242.0 / 255.0, green: 244.0 / 255.0, blue: 239.0 / 255.0, alpha: 1); config.background.backgroundColor = filled ? UIColor(red: 135.0 / 255.0, green: 168.0 / 255.0, blue: 128.0 / 255.0, alpha: 1) : UIColor(red: 23.0 / 255.0, green: 29.0 / 255.0, blue: 25.0 / 255.0, alpha: 1); config.background.cornerRadius = filled ? 7 : 5; let button = UIButton(configuration: config); button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true; button.titleLabel?.numberOfLines = 0; button.titleLabel?.adjustsFontForContentSizeCategory = true; return button }
   private func nativeAddress(_ bytes: Data) -> String { "0x" + bytes.map { String(format: "%02x", $0) }.joined() }
-  private func updateWarning(_ button: UIButton, text: String, checked: Bool) { var config = button.configuration; config?.title = "\(checked ? "☑︎" : "☐") \(text)"; button.configuration = config; button.accessibilityValue = checked ? "Checked" : "Not checked"; if checked { button.accessibilityTraits.insert(.selected) } else { button.accessibilityTraits.remove(.selected) } }
-  private func updateApproval() { approveButton?.isEnabled = approvalRequirementsSatisfied; approveButton?.accessibilityHint = approvalRequirementsSatisfied ? "Signs the exact transfer shown" : "Acknowledge every warning first" }
+  private func updateApproval() { approveButton?.isEnabled = approvalRequirementsSatisfied; approveButton?.accessibilityHint = "Signs the exact transfer shown" }
   private func scheduleExpiry(_ milliseconds: Int64) { expiryTimer?.invalidate(); let interval = max(0, TimeInterval(milliseconds) / 1_000 - Date().timeIntervalSince1970); let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.flow?.expiredWhileVisible() }; expiryTimer = timer; RunLoop.main.add(timer, forMode: .common) }
-  @objc private func toggleWarning(_ sender: UIButton) { guard warningAcknowledged.indices.contains(sender.tag) else { return }; warningAcknowledged[sender.tag].toggle(); updateWarning(sender, text: sender.accessibilityLabel ?? "Warning", checked: warningAcknowledged[sender.tag]); updateApproval() }
   @objc private func showDetails() { detailsLabel?.isHidden = false; detailsButton?.isHidden = true; UIAccessibility.post(notification: .layoutChanged, argument: detailsLabel) }
   @objc private func reject() { flow?.rejectByUser() }
   @objc private func approve() { flow?.approve() }

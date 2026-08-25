@@ -126,7 +126,7 @@ describe("iOS dormant Earn signing boundary", () => {
     );
     assert.match(contract, /0x420000000000000000000000000000000000000F/);
     assert.match(contract, /additionalFee\.fingerprintFields/);
-    assert.match(contract, /Maximum network cost \(execution \+ L1 data fee\)/);
+    assert.match(contract, /field\("Maximum network fee", networkCost\)/);
     assert.match(
       module,
       /AsyncFunction\("cancelEarnWorkflowSigningFlowAsync"\)/,

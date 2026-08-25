@@ -145,7 +145,7 @@ enum IOSErc20TransferRequestParser {
       let transfer = record(value["transfer"], transferKeys),
       let recipientAddress = transfer["recipient"] as? String, IOSNativeTransferRequestParser.canonicalAddress(recipientAddress),
       let recipient = decodeHex(recipientAddress),
-      let amount = decimal(transfer["amount"], 78), amount > .zero,
+      let amount = decimal(transfer["amount"], 78),
       let transaction = record(value["transaction"], transactionKeys),
       transaction["to"] as? String == tokenAddress, transaction["value"] as? String == "0",
       transaction["chainId"] as? String == String(chain.id.dropFirst("eip155:".count)),
@@ -436,7 +436,7 @@ final class IOSErc20TransferReviewController {
       chain == requestValue.chainId, priority == requestValue.transactionMaxPriorityFeePerGas,
       maximum == requestValue.transactionMaxFeePerGas, gas == requestValue.transactionGasLimit,
       gas > .zero, token == requestValue.tokenContract,
-      recipient == requestValue.recipient, amount == requestValue.amount, amount > .zero,
+      recipient == requestValue.recipient, amount == requestValue.amount,
       (0...255).contains(requestValue.tokenDecimals),
       requestValue.admission[136] == UInt8(requestValue.tokenDecimals), requestValue.preflightReviewFingerprint.count == 32,
       requestValue.admission[137..<169].elementsEqual(requestValue.preflightReviewFingerprint),
@@ -654,13 +654,15 @@ private final class IOSErc20TransferViewController: UIViewController {
   private var warningButtons = [UIButton]()
   private let approve = UIButton(type: .system)
   private let reject = UIButton(type: .system)
+  private var detailsButton: UIButton?
+  private var detailsLabel: UILabel?
   var requirementsSatisfied: Bool { warningButtons.allSatisfy { $0.isSelected } }
 
   init(flow: IOSErc20TransferFlowController) { self.flow = flow; super.init(nibName: nil, bundle: nil) }
   required init?(coder: NSCoder) { nil }
 
   override func viewDidLoad() {
-    super.viewDidLoad(); view.backgroundColor = .systemBackground; title = "Token transfer review"
+    super.viewDidLoad(); view.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 7.0 / 255.0, alpha: 1); title = "Review token transfer"
     let scroll = UIScrollView(); stack.axis = .vertical; stack.spacing = 14
     scroll.translatesAutoresizingMaskIntoConstraints = false; stack.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(scroll); scroll.addSubview(stack)
@@ -672,68 +674,56 @@ private final class IOSErc20TransferViewController: UIViewController {
       stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
       stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
     ])
-    approve.setTitle("Authenticate and sign", for: .normal); approve.addTarget(self, action: #selector(approveTapped), for: .touchUpInside)
-    reject.setTitle("Reject", for: .normal); reject.addTarget(self, action: #selector(rejectTapped), for: .touchUpInside)
+    styleButton(approve, title: "Sign token transfer", primary: true); approve.addTarget(self, action: #selector(approveTapped), for: .touchUpInside)
+    styleButton(reject, title: "Reject", primary: false); reject.addTarget(self, action: #selector(rejectTapped), for: .touchUpInside)
   }
 
   func render(request: IOSErc20TransferReviewRequest, facts: IOSErc20TransferReviewFacts, pendingBackup: Bool) {
     guard stack.arrangedSubviews.isEmpty else { return }
-    add("Network", request.chain.name + (request.chain.testnet ? " · Test network" : ""))
-    add("From", request.signerRecord.address); add("Token contract", hex(request.tokenContract)); add("Send to", hex(request.recipient))
     add("Token amount", IOSNativeTransferReviewPolicy.format(facts.amount, decimals: facts.tokenDecimals, symbol: "token units"))
+    add("Send to", hex(request.recipient))
+    add("Network", request.chain.name)
+    add("From", request.signerRecord.address)
     add("Maximum native fee", IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))
     if let additionalFee = request.additionalFee {
       add("L1 data fee", IOSNativeTransferReviewPolicy.format(additionalFee.l1Fee, decimals: 18, symbol: request.chain.currencySymbol))
     }
     if let proof = request.feeEdit,
-      let originalMaximumNetworkFee = proof.original.gasLimit.exactUInt64.flatMap({ proof.original.maxFeePerGas.multiplied(by: $0) }),
-      let originalMaxBase = proof.original.maxFeePerGas.subtracting(proof.original.maxPriorityFeePerGas)
+      let originalMaximumNetworkFee = proof.original.gasLimit.exactUInt64.flatMap({ proof.original.maxFeePerGas.multiplied(by: $0) })
     {
-      let heading = UILabel(); heading.font = .preferredFont(forTextStyle: .headline); heading.text = "Fees edited"
-      stack.addArrangedSubview(heading)
-      add("Original max base fee per gas", "\(originalMaxBase.decimal) wei")
-      add("New max base fee per gas", "\(proof.maxBaseFeePerGas.decimal) wei")
-      add("Original max priority fee per gas", "\(proof.original.maxPriorityFeePerGas.decimal) wei")
-      add("New max priority fee per gas", "\(proof.edited.maxPriorityFeePerGas.decimal) wei")
-      add("Original max fee per gas", "\(proof.original.maxFeePerGas.decimal) wei")
-      add("New max fee per gas", "\(proof.edited.maxFeePerGas.decimal) wei")
-      add("Original maximum execution fee", IOSNativeTransferReviewPolicy.format(originalMaximumNetworkFee, decimals: 18, symbol: request.chain.currencySymbol))
-      add("New maximum network fee", IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))
-      let acknowledgement = "I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown."
-      let button = UIButton(type: .system); button.contentHorizontalAlignment = .leading
-      button.setTitle("☐ " + acknowledgement, for: .normal); button.setTitle("☑ " + acknowledgement, for: .selected)
-      button.addTarget(self, action: #selector(toggleWarning(_:)), for: .touchUpInside)
-      warningButtons.append(button); stack.addArrangedSubview(button)
+      add("Fees edited", "\(IOSNativeTransferReviewPolicy.format(originalMaximumNetworkFee, decimals: 18, symbol: request.chain.currencySymbol)) → \(IOSNativeTransferReviewPolicy.format(facts.maximumNativeFee, decimals: 18, symbol: request.chain.currencySymbol))")
     }
-    add("Token balance after", IOSNativeTransferReviewPolicy.format(facts.tokenBalanceAfter, decimals: facts.tokenDecimals, symbol: "token units"))
-    add("Native balance after maximum fee", IOSNativeTransferReviewPolicy.format(facts.nativeBalanceAfter, decimals: 18, symbol: request.chain.currencySymbol))
-    add("Token source", facts.provenance == .custom ? "Added by you · metadata not verified by Wren" : "Wren reviewed catalog")
-    for warning in facts.warnings.sorted(by: { String(describing: $0) < String(describing: $1) }) {
-      let button = UIButton(type: .system); button.contentHorizontalAlignment = .leading
-      button.setTitle("☐ " + warningText(warning), for: .normal); button.setTitle("☑ " + warningText(warning), for: .selected)
-      button.addTarget(self, action: #selector(toggleWarning(_:)), for: .touchUpInside); warningButtons.append(button); stack.addArrangedSubview(button)
+    if facts.provenance == .custom { add("Token source", "Added by you · metadata not verified") }
+    add("Token contract", hex(request.tokenContract))
+    let details = UILabel(); details.numberOfLines = 0; details.textColor = .white
+    details.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+    details.text = "Nonce \(request.transactionNonce.decimal)\nGas limit \(request.transactionGasLimit.decimal)\nMaximum fee per gas \(request.transactionMaxFeePerGas.decimal) wei\nPriority fee per gas \(request.transactionMaxPriorityFeePerGas.decimal) wei"
+    details.isHidden = true; stack.addArrangedSubview(details); detailsLabel = details
+    let detailAction = UIButton(type: .system); styleButton(detailAction, title: "Show technical details", primary: false)
+    detailAction.addTarget(self, action: #selector(showDetails), for: .touchUpInside)
+    stack.addArrangedSubview(detailAction); detailsButton = detailAction
+    if facts.amount == .zero { addNote("Zero-value token transfer: only the network fee is spent.") }
+    for warning in facts.warnings.sorted(by: { String(describing: $0) < String(describing: $1) }) where warning != .unverifiedRecipient {
+      addNote(warningText(warning))
     }
-    if pendingBackup {
-      let button = UIButton(type: .system); button.contentHorizontalAlignment = .leading
-      button.setTitle("☐ This wallet backup has not been verified.", for: .normal)
-      button.setTitle("☑ This wallet backup has not been verified.", for: .selected)
-      button.addTarget(self, action: #selector(toggleWarning(_:)), for: .touchUpInside)
-      warningButtons.append(button); stack.addArrangedSubview(button)
-    }
-    stack.addArrangedSubview(approve); stack.addArrangedSubview(reject)
+    if request.feeEdit != nil { addNote("Custom fees can delay confirmation. Network cost can reach the maximum shown.") }
+    if pendingBackup { addNote("Wallet backup not verified.") }
+    stack.addArrangedSubview(reject); stack.addArrangedSubview(approve)
   }
 
   func setWorking(_ value: Bool) { approve.isEnabled = !value; reject.isEnabled = !value }
-  func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Acknowledge every warning before signing.") }
-  func clearRequestUI() { stack.arrangedSubviews.forEach { $0.removeFromSuperview() }; warningButtons.removeAll() }
-  @objc private func toggleWarning(_ sender: UIButton) { sender.isSelected.toggle() }
+  func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Review the transfer before signing.") }
+  func clearRequestUI() { stack.arrangedSubviews.forEach { $0.removeFromSuperview() }; warningButtons.removeAll(); detailsButton = nil; detailsLabel = nil }
+  @objc private func showDetails() { detailsLabel?.isHidden = false; detailsButton?.isHidden = true; UIAccessibility.post(notification: .layoutChanged, argument: detailsLabel) }
   @objc private func approveTapped() { flow.approve() }
   @objc private func rejectTapped() { flow.rejectByUser() }
   private func add(_ label: String, _ value: String) {
-    let title = UILabel(); title.font = .preferredFont(forTextStyle: .caption1); title.text = label
-    let body = UILabel(); body.font = .preferredFont(forTextStyle: .body); body.numberOfLines = 0; body.text = value
+    let title = UILabel(); title.font = .preferredFont(forTextStyle: .caption1); title.textColor = UIColor(white: 0.66, alpha: 1); title.text = label
+    let body = UILabel(); body.font = .preferredFont(forTextStyle: .body); body.textColor = .white; body.numberOfLines = 0; body.text = value
     stack.addArrangedSubview(title); stack.addArrangedSubview(body)
   }
+  private func addNote(_ text: String) { let label = UILabel(); label.font = .preferredFont(forTextStyle: .callout); label.textColor = UIColor(red: 221.0 / 255.0, green: 180.0 / 255.0, blue: 103.0 / 255.0, alpha: 1); label.numberOfLines = 0; label.text = text; stack.addArrangedSubview(label) }
+  private func styleButton(_ button: UIButton, title: String, primary: Bool) { var configuration = primary ? UIButton.Configuration.filled() : .plain(); configuration.title = title; configuration.baseForegroundColor = primary ? UIColor(red: 17.0 / 255.0, green: 19.0 / 255.0, blue: 15.0 / 255.0, alpha: 1) : .white; configuration.background.backgroundColor = primary ? UIColor(red: 166.0 / 255.0, green: 138.0 / 255.0, blue: 97.0 / 255.0, alpha: 1) : UIColor(red: 23.0 / 255.0, green: 29.0 / 255.0, blue: 25.0 / 255.0, alpha: 1); configuration.background.cornerRadius = primary ? 7 : 5; button.configuration = configuration; button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true }
   private func hex(_ data: Data) -> String { "0x" + data.map { String(format: "%02x", $0) }.joined() }
   private func warningText(_ value: IOSErc20TransferWarning) -> String {
     switch value {

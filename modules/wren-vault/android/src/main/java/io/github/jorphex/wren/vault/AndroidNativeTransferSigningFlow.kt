@@ -10,7 +10,6 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -134,7 +133,6 @@ internal class AndroidNativeTransferSigningFlowController(
   private var approve: Button? = null
   private var detailsContainer: LinearLayout? = null
   private var detailsButton: Button? = null
-  private val acknowledgmentBoxes = mutableListOf<CheckBox>()
 
   fun present() {
     if (expired()) return settle("expired")
@@ -163,26 +161,16 @@ internal class AndroidNativeTransferSigningFlowController(
       section(context, "Amount", review.amount, mono = true, strong = true)
       section(context, "Send to", request.recipientAddress, mono = true)
       request.contact?.let {
-        addView(value(context, "${it.label} · saved locally · not verified"))
+        section(context, "Saved contact", it.label)
       }
-      section(context, "Network", "${request.chain.name} · ${request.chain.id}")
+      section(context, "Network", request.chain.name)
       section(context, "From", request.signer.address, mono = true)
       section(context, "Maximum fee", review.maximumFee, mono = true)
       review.additionalL1Fee?.let {
         section(context, "L1 data fee", it, mono = true)
       }
       review.feeEdit?.let { fee ->
-        addView(label(context, "Fees edited", 18, heading = true))
-        section(context, "Original max base fee per gas", "${fee.originalMaxBaseFeePerGas} wei", mono = true)
-        section(context, "New max base fee per gas", "${fee.newMaxBaseFeePerGas} wei", mono = true)
-        section(context, "Original max priority fee per gas", "${fee.originalMaxPriorityFeePerGas} wei", mono = true)
-        section(context, "New max priority fee per gas", "${fee.newMaxPriorityFeePerGas} wei", mono = true)
-        section(context, "Original max fee per gas", "${fee.originalMaxFeePerGas} wei", mono = true)
-        section(context, "New max fee per gas", "${fee.newMaxFeePerGas} wei", mono = true)
-        section(context, "Original maximum execution fee", fee.originalMaximumNetworkFee, mono = true)
-        section(context, "New maximum execution fee", fee.newMaximumNetworkFee, mono = true)
-        section(context, "Original amount + execution fee", fee.originalMaximumTotal, mono = true)
-        section(context, "New amount + execution fee", fee.newMaximumTotal, mono = true)
+        section(context, "Fees edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true)
       }
 
       val details = vertical(context).apply {
@@ -195,10 +183,7 @@ internal class AndroidNativeTransferSigningFlowController(
       }.also(details::addView)
       addView(details)
       if (review.warnings.isNotEmpty()) {
-        addView(label(context, "Check", 18, heading = true))
-        review.warnings.forEach { warning ->
-          addView(acknowledgment(context, warning))
-        }
+        addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
       }
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
@@ -222,7 +207,6 @@ internal class AndroidNativeTransferSigningFlowController(
   override fun interruptForLifecycle() = settle("interrupted")
 
   private fun approve() {
-    if (!ready()) return updateApproval(announce = true)
     if (expired()) return settle("expired")
     if (!securityActive() || !isSignerAdmitted()) return settle("interrupted")
     approve?.isEnabled = false
@@ -386,6 +370,15 @@ internal class AndroidNativeTransferSigningFlowController(
       mono = true,
       receiver = container,
     )
+    section(context, "Chain ID", request.chain.id, mono = true, receiver = container)
+    review.feeEdit?.let { fee ->
+      section(context, "Original max base fee per gas", "${fee.originalMaxBaseFeePerGas} wei", mono = true, receiver = container)
+      section(context, "New max base fee per gas", "${fee.newMaxBaseFeePerGas} wei", mono = true, receiver = container)
+      section(context, "Original priority fee per gas", "${fee.originalMaxPriorityFeePerGas} wei", mono = true, receiver = container)
+      section(context, "New priority fee per gas", "${fee.newMaxPriorityFeePerGas} wei", mono = true, receiver = container)
+      section(context, "Original maximum total", fee.originalMaximumTotal, mono = true, receiver = container)
+      section(context, "New maximum total", fee.newMaximumTotal, mono = true, receiver = container)
+    }
     section(context, "Amount in base units", initialAnalysis.value.toString(), mono = true, receiver = container)
     section(context, "Unsigned digest", hex(initialAnalysis.digest), mono = true, receiver = container)
     announce(container, "Transaction details shown")
@@ -451,7 +444,6 @@ internal class AndroidNativeTransferSigningFlowController(
     detailsButton = null
     runCatching { detailsContainer?.removeAllViews() }
     detailsContainer = null
-    acknowledgmentBoxes.clear()
     AndroidNativeTransferAnalyzer.clear(initialAnalysis)
     request.clear()
   }
@@ -470,13 +462,7 @@ internal class AndroidNativeTransferSigningFlowController(
       ((fragment?.dialog?.window?.attributes?.flags ?: 0) and
         WindowManager.LayoutParams.FLAG_SECURE) != 0
 
-  private fun ready() = acknowledgmentBoxes.all { it.isChecked }
-
-  private fun updateApproval(announce: Boolean = false) {
-    val enabled = ready()
-    approve?.isEnabled = enabled
-    if (announce && !enabled) approve?.let { announce(it, "Acknowledge every warning before signing") }
-  }
+  private fun updateApproval() { approve?.isEnabled = true }
 
   private fun LinearLayout.section(
     context: Context,
@@ -512,14 +498,6 @@ internal class AndroidNativeTransferSigningFlowController(
     mono: Boolean = false,
     strong: Boolean = false,
   ): TextView = AndroidWrenSigningUi.value(context, content, mono, strong)
-
-  private fun acknowledgment(context: Context, warning: String) =
-    AndroidWrenSigningUi.acknowledgment(
-      context,
-      warning,
-      "Acknowledge: $warning",
-      { updateApproval() },
-    ).also(acknowledgmentBoxes::add)
 
   private fun button(
     context: Context,

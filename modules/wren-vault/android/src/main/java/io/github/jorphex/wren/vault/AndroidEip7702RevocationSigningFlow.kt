@@ -103,24 +103,28 @@ internal class AndroidEip7702RevocationSigningFlowController(
       addView(AndroidWrenSigningUi.label(context, "Review delegation removal", 26, heading = true))
       addView(AndroidWrenSigningUi.value(
         context,
-        "This action clears the account's EIP-7702 delegation. Receipt success alone does not prove clearance.",
+        "This clears the account's current smart-account delegation.",
         strong = true,
       ))
       fact(context, "Account", request.signer.address, technical = true)
       fact(context, "Network", request.chainId)
       fact(context, "Current delegate", request.currentDelegate, technical = true)
       fact(context, "Maximum native fee", request.maximumNativeFee.toString(), technical = true)
-      addView(AndroidWrenSigningUi.label(context, "Technical details", 18, heading = true))
-      fact(context, "Authorization nonce", request.authorizationNonce.toString(), technical = true)
-      fact(context, "Transaction nonce", "${request.nonce} → ${request.expectedFinalNonce}", technical = true)
-      fact(context, "Review expires", java.text.SimpleDateFormat(
-        "yyyy-MM-dd HH:mm:ss 'UTC'",
-        java.util.Locale.ROOT,
-      ).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(request.evidenceExpiresAtMs)))
       if (request.warnings.isNotEmpty()) {
-        addView(AndroidWrenSigningUi.label(context, "Warnings", 18, heading = true))
-        request.warnings.forEach { addView(AndroidWrenSigningUi.value(context, it)) }
+        addView(AndroidWrenSigningUi.notice(context, "Before you continue", request.warnings))
       }
+      val technicalDetails = AndroidWrenSigningUi.vertical(context).apply {
+        visibility = View.GONE
+        fact(context, "Authorization nonce", request.authorizationNonce.toString(), technical = true)
+        fact(context, "Transaction nonce", "${request.nonce} → ${request.expectedFinalNonce}", technical = true)
+      }
+      lateinit var technicalButton: Button
+      technicalButton = AndroidWrenSigningUi.button(context, "Show technical details", secondary = true) {
+        technicalButton.visibility = View.GONE
+        technicalDetails.visibility = View.VISIBLE
+      }
+      addView(technicalButton)
+      addView(technicalDetails)
       addView(AndroidWrenSigningUi.divider(context))
       addView(AndroidWrenSigningUi.button(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = AndroidWrenSigningUi.button(

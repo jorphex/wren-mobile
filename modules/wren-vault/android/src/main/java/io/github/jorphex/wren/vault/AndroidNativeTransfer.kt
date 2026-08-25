@@ -565,20 +565,19 @@ internal object AndroidNativeTransferReviewPolicy {
     ) return null
     val warnings = buildList {
       if (request.feeEdit != null) {
-        add("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
+        add("Custom fees can delay confirmation. Network cost can reach the maximum shown.")
       }
       val zeroValue = analysis.value == BigInteger.ZERO
       val selfTransfer = request.signer.addressBytes.contentEquals(request.recipientBytes)
       when {
-        zeroValue && selfTransfer -> add("Self-transfer: no currency moves; only the network fee is spent.")
-        zeroValue -> add("No currency moves; only the network fee is spent.")
+        zeroValue && selfTransfer -> add("Self-transfer: only the network fee is spent.")
+        zeroValue -> add("Zero-value transfer: only the network fee is spent.")
         selfTransfer -> add("This sends currency back to the same account.")
       }
       if (request.chain.testnet) add("This transfer is on a test network.")
-      if (request.contact != null) add("The saved recipient label is local and not verified.")
       if (request.recipientCode == "contract") add("The recipient contains contract code.")
       if (request.recipientCode == "eip-7702-delegation") add("The recipient uses an EIP-7702 delegation marker.")
-      if (pendingBackup) add("This wallet backup has not been verified.")
+      if (pendingBackup) add("Wallet backup not verified.")
     }
     return AndroidNativeTransferReview(
       formatUnits(analysis.value, request.chain.currencyDecimals, request.chain.currencySymbol),

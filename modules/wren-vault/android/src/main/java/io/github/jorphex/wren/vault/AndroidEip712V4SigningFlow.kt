@@ -26,10 +26,6 @@ import androidx.lifecycle.Lifecycle
 import expo.modules.kotlin.Promise
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -170,34 +166,43 @@ internal class AndroidEip712V4SigningFlowController(
       section(context, "Active network", request.chainId)
       addView(label(context, "Domain", 20))
       tree(context, "domain", initialAnalysis.review.get("domain")!!, 0, forceExpanded = true)
-      addView(label(context, "Structural warnings", 20))
-      riskWarnings(context)
+      if (initialAnalysis.risks != 0) {
+        addView(AndroidWrenSigningUi.notice(context, "Check", riskWarningCopies()))
+      }
       initialAnalysis.permit?.let { permit -> permitReview(context, permit) }
       addView(label(context, "Message", 20)); addView(value(context, "Primary type: ${(initialAnalysis.review.get("primaryType") as AndroidEip712Json.StringValue).value}"))
-      addView(label(context, "Type schema", 18)); tree(context, "types", initialAnalysis.review.get("types")!!, 0)
       tree(context, "message", initialAnalysis.review.get("message")!!, 0)
-      addView(label(context, "Raw data", 20))
-      addView(value(context, "This is the exact UTF-8 JSON supplied for signing, shown as hex so no characters are hidden."))
+      val technicalDetails = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(-1, -2)
+        visibility = View.GONE
+      }
+      technicalDetails.addView(label(context, "Type schema", 20))
+      technicalDetails.tree(context, "types", initialAnalysis.review.get("types")!!, 0)
       val rawContainer = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         layoutParams = LinearLayout.LayoutParams(-1, -2)
       }
       rawDisclosure = rawContainer
-      val rawButton = button(context, "Show raw exact typed data (hex)") { showRaw(context) }
+      val rawButton = button(context, "Show raw data", secondary = true) { showRaw(context) }
       rawDisclosureButton = rawButton
       rawContainer.addView(rawButton)
-      addView(rawContainer)
-      addView(label(context, "Confirm", 20))
-      acknowledgement(context, "I understand Wren cannot verify the requester.")
-      if (initialAnalysis.permit != null) {
-        acknowledgement(context, AndroidEip712AuthorityPolicy.detailAcknowledgement())
-        initialPermitVerdict?.risks?.forEach { risk ->
-          acknowledgement(context, AndroidEip712AuthorityPolicy.riskAcknowledgement(risk))
-        }
+      technicalDetails.addView(rawContainer)
+      lateinit var technicalButton: Button
+      technicalButton = button(context, "Show technical details", secondary = true) {
+        technicalButton.visibility = View.GONE
+        technicalDetails.visibility = View.VISIBLE
+        technicalDetails.announceForAccessibility("Technical details shown")
       }
-      riskAcknowledgements(context)
-      addView(value(context, "Expires ${formatExpiry(request.expiresAt)}"))
-      guidance = value(context, "Expand to review all data").also { addView(it) }
+      addView(technicalButton)
+      addView(technicalDetails)
+      if (initialAnalysis.permit != null || initialAnalysis.risks != 0) {
+        addView(label(context, "Confirm", 20))
+        acknowledgement(context, "I reviewed the authority and warnings above.")
+      }
+      if (initialAnalysis.permit != null || initialAnalysis.risks != 0) {
+        guidance = value(context, "Confirm the authority and risks above.").also { addView(it) }
+      }
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true) { rejectByUser() })
       approve = button(context, AndroidEip712AuthorityPolicy.approvalLabel(initialAnalysis.permit)) { approve() }.also { addView(it) }
@@ -397,36 +402,28 @@ internal class AndroidEip712V4SigningFlowController(
     )
   }
 
-  private fun LinearLayout.riskAcknowledgements(context: Context) {
+  private fun riskWarningCopies(): List<String> = buildList {
     val risk = initialAnalysis.risks
-    if (risk and 0x01 != 0) acknowledgement(context, "I understand the signing domain does not declare a chain ID.")
-    if (risk and 0x02 != 0) acknowledgement(context, "I understand the signing domain chain does not match the active network.")
-    if (risk and 0x04 != 0) acknowledgement(context, "I understand the signing domain does not declare a verifying contract.")
-    if (risk and 0x08 != 0) acknowledgement(context, "I understand the verifying contract is the all-zero address.")
-    if (risk and 0x10 != 0) acknowledgement(context, "I understand hidden or non-printing characters were escaped in this review, and I inspected the raw data.")
-  }
-
-  private fun LinearLayout.riskWarnings(context: Context) {
-    val risk = initialAnalysis.risks
-    if (risk == 0) addView(value(context, "None"))
-    if (risk and 0x01 != 0) addView(value(context, "Chain missing"))
-    if (risk and 0x02 != 0) addView(value(context, "Chain does not match"))
-    if (risk and 0x04 != 0) addView(value(context, "Verifying contract missing"))
-    if (risk and 0x08 != 0) addView(value(context, "Verifying contract is zero"))
-    if (risk and 0x10 != 0) addView(value(context, "Hidden format characters"))
+    if (risk and 0x01 != 0) add("Chain missing")
+    if (risk and 0x02 != 0) add("Chain does not match")
+    if (risk and 0x04 != 0) add("Verifying contract missing")
+    if (risk and 0x08 != 0) add("Verifying contract is zero")
+    if (risk and 0x10 != 0) add("Hidden format characters")
   }
 
   private fun LinearLayout.permitReview(context: Context, permit: AndroidEip712V4Authority) {
-    addView(label(context, "Recognized authorization structure", 20))
-    addView(value(context, "Recognition explains the exact structure. It does not establish token, contract, or spender trust."))
-    addView(value(context, "Signing creates only a signature. Wren does not broadcast or execute this authorization."))
+    addView(label(context, "Authorization", 20))
     AndroidEip712AuthorityPolicy.reviewRows(permit).forEach { (heading, content) ->
       section(context, heading, content, heading != "Effect")
     }
-    addView(label(context, "Authority warnings", 18))
     val warnings = initialPermitVerdict?.risks.orEmpty()
-    if (warnings.isEmpty()) addView(value(context, "None"))
-    warnings.forEach { addView(value(context, AndroidEip712AuthorityPolicy.warning(it))) }
+    if (warnings.isNotEmpty()) {
+      addView(AndroidWrenSigningUi.notice(
+        context,
+        "Authorization risk",
+        warnings.map(AndroidEip712AuthorityPolicy::warning),
+      ))
+    }
   }
 
   private fun LinearLayout.tree(
@@ -621,7 +618,7 @@ internal class AndroidEip712V4SigningFlowController(
       }
     }
   }
-  private fun ready() = rawShown && hiddenBranches.isEmpty() && acknowledgments.all { it.isChecked }
+  private fun ready() = acknowledgments.all { it.isChecked }
   private fun updateApproval(announce: Boolean = false) {
     val active = ready()
     approve?.apply {
@@ -636,9 +633,7 @@ internal class AndroidEip712V4SigningFlowController(
     }
   }
   private fun unmetApprovalGuidance(): String = buildList {
-    if (!rawShown) add("Show the raw exact typed data in hex.")
-    if (hiddenBranches.isNotEmpty()) add("Expand every collapsed data section.")
-    if (acknowledgments.any { !it.isChecked }) add("Confirm every acknowledgment.")
+    if (acknowledgments.any { !it.isChecked }) add("Confirm the warning above.")
   }.joinToString(" ").ifEmpty { "Review requirements are complete." }
   private fun LinearLayout.section(context: Context, heading: String, content: String, mono: Boolean = false) {
     addView(AndroidWrenSigningUi.fact(context, heading, content, mono))
@@ -656,7 +651,6 @@ internal class AndroidEip712V4SigningFlowController(
     AndroidWrenSigningUi.value(context, content, mono)
   private fun button(context: Context, text: String, secondary: Boolean = false, action: () -> Unit): Button =
     AndroidWrenSigningUi.button(context, text, secondary, action = action)
-  private fun formatExpiry(seconds: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(seconds * 1000))
   private fun focusForAccessibility(view: View) {
     view.isFocusable = true
     view.post { view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }

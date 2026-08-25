@@ -40,6 +40,14 @@ class AndroidErc20TransferGateTest {
     assertNull(AndroidErc20TransferRequestParser.parse(request + ("reviewEvidence" to ((request["reviewEvidence"] as Map<*, *>) + ("warnings" to listOf("custom-token", "unverified-recipient")))), now))
     val transfer = request["transfer"] as Map<*, *>
     assertNull(AndroidErc20TransferRequestParser.parse(request + ("transfer" to (transfer + ("amount" to "43"))), now))
+    val recipient = transfer["recipient"] as String
+    val zeroCalldata = "0xa9059cbb${"0".repeat(24)}${recipient.substring(2).lowercase()}${"0".repeat(64)}"
+    val transaction = request["transaction"] as Map<*, *>
+    val zero = request + mapOf(
+      "transfer" to (transfer + ("amount" to "0")),
+      "transaction" to (transaction + ("data" to zeroCalldata)),
+    )
+    assertEquals(BigInteger.ZERO, requireNotNull(AndroidErc20TransferRequestParser.parse(zero, now)).amount)
   }
 
   @Test fun `Base bridge request requires exact L1 data fee evidence`() {

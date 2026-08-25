@@ -52,7 +52,7 @@ class AndroidContractCallBoundaryPolicyTest {
   }
 
   @Test
-  fun `secure flow retains lifecycle capture warning acknowledgements and isolated cleanup`() {
+  fun `secure flow retains lifecycle capture one authority acknowledgement and isolated cleanup`() {
     val flow = source("AndroidContractCallSigningFlow.kt")
     val module = source("WrenVaultModule.kt")
     assertTrue(flow.contains("WindowManager.LayoutParams.FLAG_SECURE"))
@@ -60,8 +60,9 @@ class AndroidContractCallBoundaryPolicyTest {
     assertTrue(flow.contains("captureDetected.set(true)"))
     assertTrue(flow.contains("override fun interruptForLifecycle() = settle(\"interrupted\")"))
     assertTrue(module.contains("signingFlow?.interruptForLifecycle()"))
-    assertTrue(flow.contains("review.warnings.forEach"))
-    assertTrue(flow.contains("acknowledgments.all { it.isChecked }"))
+    assertTrue(flow.contains("I reviewed the contract, value, data, and maximum fee."))
+    assertTrue(flow.contains("acknowledgments.singleOrNull()?.isChecked == true"))
+    assertTrue(flow.contains("AndroidWrenSigningUi.notice(context, \"Check\", review.warnings)"))
     assertTrue(flow.contains("runCatching { stopCapture?.invoke() }"))
     assertTrue(flow.contains("runCatching { biometric?.cancelAuthentication() }"))
     assertTrue(flow.contains("runCatching { fragment?.closeFromController() }"))
@@ -70,13 +71,12 @@ class AndroidContractCallBoundaryPolicyTest {
   }
 
   @Test
-  fun `review separates Rust transaction facts from advisory rpc evidence`() {
+  fun `review keeps exact transaction and advisory rpc proof behind technical disclosure`() {
     val flow = source("AndroidContractCallSigningFlow.kt")
     val policy = source("AndroidContractCall.kt")
-    assertTrue(flow.contains("Rust transaction facts"))
+    assertTrue(flow.contains("Show technical details"))
     assertTrue(flow.contains("Transaction gas limit"))
     assertTrue(flow.contains("App/configured-RPC advisory evidence"))
-    assertTrue(flow.contains("Network balance after maximum (unverified)"))
     assertTrue(flow.contains("Advisory anchored balance"))
     assertTrue(flow.contains("Advisory pending balance"))
     assertTrue(flow.contains("Advisory gas estimate"))
@@ -86,9 +86,9 @@ class AndroidContractCallBoundaryPolicyTest {
     assertTrue(flow.contains("Advisory full target bytecode"))
     assertTrue(flow.contains("recomputed by Wren from advisory inputs"))
     assertTrue(flow.contains("advisory, matched current selection at review"))
-    assertTrue(policy.contains("add(RPC_EVIDENCE_WARNING)"))
-    assertTrue(policy.contains("Wren has not verified this evidence"))
-    assertTrue(policy.contains("does not guarantee current state or execution"))
+    assertFalse(policy.contains("RPC_EVIDENCE_WARNING"))
+    assertFalse(policy.contains("configured-RPC observations remain advisory"))
+    assertTrue(flow.contains("execution is not guaranteed"))
   }
 
   @Test

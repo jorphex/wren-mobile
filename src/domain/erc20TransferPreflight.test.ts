@@ -93,17 +93,23 @@ describe("ERC-20 transfer calldata", () => {
     });
   });
 
-  test("rejects approvals, malformed address words, zero amount, aliases and trailing bytes", () => {
+  test("accepts a zero transfer and rejects approvals, malformed words, aliases and trailing bytes", () => {
     const canonical = encodeErc20TransferCalldata({
       recipient: RECIPIENT,
       amount: 1n,
+    });
+    const zero = encodeErc20TransferCalldata({
+      recipient: RECIPIENT,
+      amount: 0n,
+    });
+    assert.deepEqual(decodeErc20TransferCalldata(zero), {
+      recipient: RECIPIENT,
+      amount: 0n,
     });
     for (const value of [
       `0x095ea7b3${canonical.slice(10)}`,
       `0xa9059cbb01${canonical.slice(12)}`,
       `${canonical}00`,
-      `${canonical.slice(0, -2)}00`,
-      `0xa9059cbb${"0".repeat(24)}${RECIPIENT.slice(2)}${"0".repeat(64)}`,
       canonical.toUpperCase(),
     ]) {
       assert.throws(() => decodeErc20TransferCalldata(value));

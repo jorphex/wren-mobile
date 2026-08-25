@@ -704,15 +704,14 @@ internal object AndroidContractCallReviewPolicy {
     ) return null
     val warnings = buildList {
       if (request.feeEdit != null) {
-        add("I understand these user-selected fees replace Wren's automatic pricing for this signature only. If submitted, low fees may delay or prevent confirmation; network cost can reach the new maximum shown.")
+        add("Custom fees can delay confirmation. Network cost can reach the maximum shown.")
       }
       add("This is an opaque contract call. Wren cannot explain what the contract will do.")
-      add(RPC_EVIDENCE_WARNING)
       if (analysis.riskFlags and 2 != 0) add("This call also transfers native currency.")
       if (analysis.riskFlags and 4 != 0) add("This call has empty calldata.")
       if (analysis.riskFlags and 8 != 0) add("This call is on a test network.")
       if (analysis.riskFlags and 16 != 0) add("The target uses an EIP-7702 delegation marker.")
-      if (pendingBackup) add("This wallet backup has not been verified.")
+      if (pendingBackup) add("Wallet backup not verified.")
     }
     return AndroidContractCallReview(
       AndroidNativeTransferReviewPolicy.formatUnits(analysis.value, 18, request.chain.currencySymbol),
@@ -737,9 +736,6 @@ internal object AndroidContractCallReviewPolicy {
       warnings,
     )
   }
-  const val RPC_EVIDENCE_WARNING =
-    "Balances, code, gas and fee inputs, and simulation come from the app's configured RPC. " +
-      "Wren has not verified this evidence, and it does not guarantee current state or execution."
   private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
 }
 

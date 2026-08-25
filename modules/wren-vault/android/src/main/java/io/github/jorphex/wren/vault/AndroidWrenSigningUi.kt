@@ -409,6 +409,28 @@ internal object AndroidWrenSigningUi {
     ).apply { bottomMargin = context.dp(8) }
   }
 
+  /** Visible, non-interactive review context. Authentication remains the commit action. */
+  fun notice(
+    context: Context,
+    title: String,
+    lines: List<String>,
+  ): View = vertical(context).apply {
+    require(lines.isNotEmpty())
+    background = panelBackground(context, insetPanel = true)
+    setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(4))
+    addView(label(context, title, 13, heading = true).apply {
+      ViewCompat.setAccessibilityHeading(this, false)
+    })
+    addView(value(context, lines.joinToString("\n") { "• $it" }))
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply {
+      topMargin = context.dp(6)
+      bottomMargin = context.dp(8)
+    }
+  }
+
   fun divider(context: Context): View = View(context).apply {
     setBackgroundColor(border)
     layoutParams = LinearLayout.LayoutParams(

@@ -6,8 +6,11 @@ const sendRoute = await readFile(
   new URL("../app/send/index.tsx", import.meta.url),
   "utf8",
 );
-const sendReview = await readFile(
-  new URL("../src/components/send/SendReview.tsx", import.meta.url),
+const nativeReview = await readFile(
+  new URL(
+    "../modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidNativeTransferSigningFlow.kt",
+    import.meta.url,
+  ),
   "utf8",
 );
 const homeRoute = await readFile(
@@ -27,11 +30,14 @@ const executionRuntime = await readFile(
 );
 
 test("keeps transfer execution production-wired and native-gated", () => {
-  const productSend = `${sendRoute}\n${sendReview}`;
+  const productSend = sendRoute;
   assert.match(sendRoute, /NativeSendReviewRequest/);
   assert.match(sendRoute, /executeAndSubmitNativeTransfer/);
   assert.match(sendRoute, /vault\.status\.canSignNativeTransfer/);
-  assert.match(productSend, /Protected signing is unavailable on this device/);
+  assert.match(nativeReview, /Review transfer/);
+  assert.match(nativeReview, /Show transaction details/);
+  assert.match(nativeReview, /AndroidWrenSigningUi\.notice/);
+  assert.doesNotMatch(nativeReview, /CheckBox|acknowledgmentBoxes/);
   assert.match(sendRoute, /label="Review and send"/);
   assert.match(
     sendRoute,

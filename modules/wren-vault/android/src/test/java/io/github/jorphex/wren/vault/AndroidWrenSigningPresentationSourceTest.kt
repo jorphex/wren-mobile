@@ -97,17 +97,17 @@ class AndroidWrenSigningPresentationSourceTest {
     assertOrdered(
       source("AndroidContractCallSigningFlow.kt"),
       "Native value",
-      "Network check from the app (unverified)",
+      "Show technical details",
       "Full calldata",
     )
     assertOrdered(source("AndroidErc20TransferSigningFlow.kt"), "Token amount", "Token contract")
-    assertOrdered(source("AndroidEip712V4SigningFlow.kt"), "Primary type:", "Raw data")
+    assertOrdered(source("AndroidEip712V4SigningFlow.kt"), "Primary type:", "Show raw data")
     assertOrdered(
       source("AndroidEip7702RevocationSigningFlow.kt"),
-      "This action clears the account's EIP-7702 delegation",
-      "Technical details",
+      "This clears the account's current smart-account delegation",
+      "Show technical details",
     )
-    assertOrdered(source("AndroidEarnWorkflowSigningFlow.kt"), "\"Amount\"", "\"Contract\"")
+    assertOrdered(source("AndroidEarnWorkflowSigningFlow.kt"), "\"Amount\"", "AndroidWrenSigningUi.notice")
   }
 
   @Test
@@ -191,7 +191,7 @@ class AndroidWrenSigningPresentationSourceTest {
       "confirmable\"] != false",
       "atomic\"] != false",
     )
-    assertOrdered(review, "Amount", "To", "Raw value", "Calldata ·")
+    assertOrdered(review, "Amount", "To", "Data", "raw value", "full calldata")
     assertTrue(review.contains("AndroidWrenSigningUi.fact"))
     assertFalse(review.contains("Color.rgb("))
     assertFalse(review.contains("Color.WHITE"))
