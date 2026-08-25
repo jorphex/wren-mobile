@@ -75,8 +75,11 @@ test("Activity detail presents lifecycle, exact evidence, and in-place recovery"
   assert.match(route, /reconcileProductionUncertainTransaction/u);
   assert.match(route, /retryProductionUncertainTransaction/u);
   assert.match(route, /The exact transaction was found on the network\./u);
-  assert.match(route, /Wren will resend the exact signed bytes/u);
-  assert.match(route, /Duplicate transaction risk/u);
+  assert.match(route, /Resends the exact signed bytes without signing again/u);
+  assert.match(
+    route,
+    /Use this only after the status check found no network evidence/u,
+  );
 });
 
 test("Activity detail copies only exact public values with bounded, fenced feedback", () => {

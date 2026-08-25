@@ -552,13 +552,9 @@ function EnabledDeriveAccountScreen() {
               valueRole="technical"
             />
           </WrenLedgerSection>
-          <WrenNotice
-            message="This does not move funds from an existing account."
-            title="A new public address will be created"
-          />
           {failure ? (
             <WrenNotice
-              message="Nothing was changed."
+              message="Try again."
               tone="danger"
               title="Account could not be added"
             />

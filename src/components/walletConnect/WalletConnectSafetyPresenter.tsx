@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import {
@@ -5,6 +6,7 @@ import {
   type WalletConnectState,
 } from "../../application/useWalletConnect";
 import { wrenSpace } from "../../design/wren";
+import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
@@ -44,7 +46,7 @@ export function WalletConnectSafetyPresenter({
         cancelLabel={failedSafeReview ? "Close" : "Decline"}
         confirmDisabled={safe === undefined || failedSafeReview}
         confirmLabel="Allow"
-        consequence="This change is saved only after you allow this exact review."
+        consequence="Nothing changes until you allow this request."
         onCancel={() => {
           if (safe) void onRejectSafeReview(safe.reviewId);
         }}
@@ -67,7 +69,7 @@ export function WalletConnectSafetyPresenter({
       <WrenReviewOverlay
         cancelLabel="Decline"
         confirmLabel="Acknowledge warning"
-        consequence="Wren will recheck this exact warning before it continues."
+        consequence="Wren checks the request again before continuing."
         kind="destructive"
         onCancel={() => {
           if (warning) onRejectGuardrailWarning(warning.reviewId);
@@ -94,6 +96,7 @@ function SafeMethodFacts({
   presentation: NonNullable<WalletConnectState["safeMethodReview"]>;
 }>) {
   const { review } = presentation;
+  const [technicalVisible, setTechnicalVisible] = useState(false);
   return (
     <View style={styles.content}>
       {message ? (
@@ -103,20 +106,7 @@ function SafeMethodFacts({
           tone="warning"
         />
       ) : null}
-      <WrenNotice
-        message={
-          "chainName" in review.request
-            ? "Wren checks each suggested network URL before saving. It saves only the listed explorer URL."
-            : safeDescription(review.kind)
-        }
-        title={
-          "chainName" in review.request
-            ? "Check network details"
-            : "Connected-app request"
-        }
-        tone="warning"
-      />
-      <WrenLedgerSection title="Review authority">
+      <WrenLedgerSection title="Authority">
         <WrenFactRow
           label="Connected app"
           value={presentation.requester.label}
@@ -126,9 +116,8 @@ function SafeMethodFacts({
           value={presentation.requester.url ?? "Not provided"}
           valueRole="technical"
         />
-        <WrenFactRow label="Account" value="Selected account" />
         <WrenFactRow
-          label="Full address"
+          label="Account"
           value={presentation.account.address}
           valueRole="technical"
         />
@@ -138,12 +127,11 @@ function SafeMethodFacts({
           valueRole="technical"
         />
       </WrenLedgerSection>
-      <WrenLedgerSection title="Request details">
+      <WrenLedgerSection title="Request">
         {"requiredMethods" in review.request ? (
           <>
-            <WrenFactRow label="Scope" value="This account only" />
             <WrenFactRow
-              label="Requested methods"
+              label="Methods"
               value={review.request.requiredMethods.join(", ") || "None"}
               valueRole="technical"
             />
@@ -157,39 +145,8 @@ function SafeMethodFacts({
               valueRole="technical"
             />
             <WrenFactRow
-              label="Network status"
-              value={
-                review.chainDisposition === "already-configured"
-                  ? "Already configured"
-                  : "Endpoint verification required"
-              }
-            />
-            <WrenFactRow
-              label="Native currency"
-              value={review.request.nativeCurrency.name}
-            />
-            <WrenFactRow
-              label="Currency symbol"
-              value={review.request.nativeCurrency.symbol}
-              valueRole="technical"
-            />
-            <WrenFactRow
-              label="Currency decimals"
-              value={String(review.request.nativeCurrency.decimals)}
-              valueRole="technical"
-            />
-            {review.request.rpcUrls.map((url, index) => (
-              <WrenFactRow
-                key={url}
-                label={`RPC URL ${index + 1}`}
-                value={url}
-                valueRole="technical"
-              />
-            ))}
-            <WrenFactRow
-              label="Explorer saved"
-              value={review.request.blockExplorerUrls[0] ?? "Not set"}
-              valueRole="technical"
+              label="Currency"
+              value={`${review.request.nativeCurrency.name} (${review.request.nativeCurrency.symbol})`}
             />
           </>
         ) : (
@@ -207,13 +164,52 @@ function SafeMethodFacts({
           </>
         )}
       </WrenLedgerSection>
-      <WrenLedgerSection title="Review proof">
-        <WrenFactRow
-          label="Fingerprint"
-          value={review.fingerprint}
-          valueRole="technical"
-        />
-      </WrenLedgerSection>
+      <WrenButton
+        label={
+          technicalVisible ? "Hide technical details" : "Show technical details"
+        }
+        onPress={() => setTechnicalVisible((visible) => !visible)}
+        variant="secondary"
+      />
+      {technicalVisible ? (
+        <WrenLedgerSection title="Technical details">
+          {"chainName" in review.request ? (
+            <>
+              <WrenFactRow
+                label="Status"
+                value={
+                  review.chainDisposition === "already-configured"
+                    ? "Already configured"
+                    : "Endpoint verification required"
+                }
+              />
+              <WrenFactRow
+                label="Decimals"
+                value={String(review.request.nativeCurrency.decimals)}
+                valueRole="technical"
+              />
+              {review.request.rpcUrls.map((url, index) => (
+                <WrenFactRow
+                  key={url}
+                  label={`RPC URL ${index + 1}`}
+                  value={url}
+                  valueRole="technical"
+                />
+              ))}
+              <WrenFactRow
+                label="Explorer"
+                value={review.request.blockExplorerUrls[0] ?? "Not set"}
+                valueRole="technical"
+              />
+            </>
+          ) : null}
+          <WrenFactRow
+            label="Fingerprint"
+            value={review.fingerprint}
+            valueRole="technical"
+          />
+        </WrenLedgerSection>
+      ) : null}
     </View>
   );
 }
@@ -225,12 +221,7 @@ function GuardrailWarningFacts({
   const unverifiable = new Set(intent.unverifiable);
   return (
     <View style={styles.content}>
-      <WrenNotice
-        message="This request exceeds the session policy or cannot be checked."
-        title="Policy warning"
-        tone="warning"
-      />
-      <WrenLedgerSection title="Reason for warning">
+      <WrenLedgerSection title="Why Wren stopped">
         <WrenFactRow label="Connected app" value={warning.requester.label} />
         <WrenFactRow
           label="Origin"
@@ -247,7 +238,6 @@ function GuardrailWarningFacts({
           value={warning.chainId}
           valueRole="technical"
         />
-        <WrenFactRow label="Phase" value={warningPhaseLabel(warning.phase)} />
         <WrenFactRow
           label="Findings"
           value={warning.review.violations.map(violationLabel).join(", ")}
@@ -278,13 +268,6 @@ function GuardrailWarningFacts({
           unverifiable={unverifiable.has("spenders")}
         />
       </WrenLedgerSection>
-      <WrenLedgerSection title="Review proof">
-        <WrenFactRow
-          label="Fingerprint"
-          value={warning.fingerprint}
-          valueRole="technical"
-        />
-      </WrenLedgerSection>
     </View>
   );
 }
@@ -295,22 +278,6 @@ function safeTitle(kind: "permission" | "add-chain" | "watch-asset") {
     : kind === "add-chain"
       ? "Review network addition"
       : "Review token addition";
-}
-function safeDescription(kind: "permission" | "add-chain" | "watch-asset") {
-  return kind === "permission"
-    ? "Allow only the methods this app requested for this session."
-    : kind === "add-chain"
-      ? "Wren verifies a new network endpoint before saving it."
-      : "Wren reads token metadata from your configured network.";
-}
-function warningPhaseLabel(
-  phase: NonNullable<WalletConnectState["guardrailWarning"]>["phase"],
-) {
-  return phase === "request-time"
-    ? "Before review"
-    : phase === "queued-change"
-      ? "After queued changes"
-      : "Before native signing";
 }
 function violationLabel(
   violation: NonNullable<

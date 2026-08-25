@@ -40,8 +40,7 @@ test("the global safety presenter requires exact review evidence for every decis
     presenter,
     /cancelLabel=\{failedSafeReview \? "Close" : "Decline"\}/u,
   );
-  assert.match(presenter, /label="Full address"/u);
-  assert.match(presenter, /value="This account only"/u);
+  assert.match(presenter, /label="Account"/u);
   assert.match(presenter, /label="Connected app"/u);
   assert.match(presenter, /label="Session network"/u);
 });
@@ -51,15 +50,15 @@ test("the safety sheets use shared review primitives and show every bounded auth
   assert.match(presenter, /WrenLedgerSection/u);
   assert.match(presenter, /WrenFactRow/u);
   assert.match(presenter, /WrenNotice/u);
-  assert.match(presenter, /warningPhaseLabel/u);
   assert.match(presenter, /violationLabel/u);
   assert.match(presenter, /Request details/u);
   assert.match(presenter, /Endpoint verification required/u);
   assert.match(presenter, /AuthorityAddressFacts/u);
   assert.match(presenter, /TokenAmountFacts/u);
   assert.match(presenter, /review\.request\.rpcUrls\.map/u);
-  assert.match(presenter, /label="Explorer saved"/u);
-  assert.match(presenter, /Currency decimals/u);
+  assert.match(presenter, /label="Explorer"/u);
+  assert.match(presenter, /label="Decimals"/u);
+  assert.match(presenter, /Show technical details/u);
   assert.doesNotMatch(presenter, /MAX_VISIBLE_AUTHORITY_FACTS/u);
   assert.doesNotMatch(presenter, /shortFingerprint/u);
   assert.match(presenter, /valueRole="technical"/u);

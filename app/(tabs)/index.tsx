@@ -711,10 +711,12 @@ export default function HomeScreen() {
     });
     return () => cancelAnimationFrame(transition);
   }, [activeSheet, proposal, router, sheet]);
+  const walletConnectSigningAccountPresent =
+    activeAccount !== undefined && activeAccount.type !== "watch";
   const canPair =
     !walletConnect.busy &&
     walletConnect.state.status === "ready" &&
-    Boolean(activeAccount) &&
+    walletConnectSigningAccountPresent &&
     pairingUri.trim().length > 0;
   const canSend =
     activeAccount?.type !== "watch" &&
@@ -1575,7 +1577,7 @@ export default function HomeScreen() {
             />
 
             <HomeQuickActions
-              canConnect={Boolean(activeAccount)}
+              canConnect={walletConnectSigningAccountPresent}
               canSend={canSend}
               connectLauncherRef={connectSheetLauncher}
               onConnect={() =>
@@ -1975,7 +1977,7 @@ export default function HomeScreen() {
         ) : null}
       </WrenReviewOverlay>
       <HomeWalletConnectPresenter
-        activeAccountPresent={walletConnectAuthority.account !== undefined}
+        activeAccountPresent={activeAccount !== undefined}
         activeSurface={
           activeSheet === "connections" || activeSheet === "walletconnect"
             ? activeSheet
@@ -2003,6 +2005,7 @@ export default function HomeScreen() {
         pairingMode={pairingModeFromLifecycle}
         pairingUri={pairingUri}
         routeFocused={routeFocused}
+        signingAccountPresent={walletConnectSigningAccountPresent}
         proposalAuthority={walletConnectAuthority}
       />
       <WrenReviewOverlay

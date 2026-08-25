@@ -163,7 +163,8 @@ test("Earn route delegates qualification-only mutation to its bounded action sur
   assert.match(workflowActions, /WorkflowAvailability/u);
   assert.match(workflowActions, /Checking action availability/u);
   assert.match(workflowActions, /Secure Earn review is unavailable/u);
-  assert.match(workflowActions, /Action availability could not be checked/u);
+  assert.match(workflowActions, /Could not check secure Earn actions/u);
+  assert.match(workflowActions, /label: "Try again"/u);
   assert.match(workflowActions, /executeQualificationEarnWorkflowStep/u);
   assert.match(detail, /metadata=\{catalog\.metadata\}/u);
   assert.match(workflowActions, /\.\.\.\(metadata \? \{ metadata \} : \{\}\)/u);

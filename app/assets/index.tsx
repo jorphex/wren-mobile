@@ -50,9 +50,7 @@ import {
   type AssetBalanceQuote,
 } from "../../src/components/assets/AssetBalanceRow";
 import { AssetSectionLabel } from "../../src/components/assets/AssetFacts";
-import {
-  NetworkScopeChooser,
-} from "../../src/components/assets/NetworkScopeChooser";
+import { NetworkScopeChooser } from "../../src/components/assets/NetworkScopeChooser";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
@@ -154,7 +152,7 @@ export default function AssetsScreen() {
   );
   const cachedEvidenceKind = assetPortfolioCachedEvidenceKind(
     assets.phase === "ready" ? assets.cached : false,
-    (prices.phase === "ready" || prices.phase === "loading")
+    prices.phase === "ready" || prices.phase === "loading"
       ? prices.cached
       : false,
   );
@@ -170,32 +168,26 @@ export default function AssetsScreen() {
   const pricesByAssetId = useMemo(
     () =>
       new Map(
-        priceSnapshot?.chains
-          .flatMap((chain) => [
-            ...(chain.nativeEntry
-              ? ([[chain.nativeEntry.assetId, chain.nativeEntry]] as const)
-              : []),
-            ...chain.assets.flatMap((asset) =>
-              asset.phase === "observed"
-                ? ([[asset.assetId, asset.entry]] as const)
-                : [],
-            ),
-          ]) ?? [],
+        priceSnapshot?.chains.flatMap((chain) => [
+          ...(chain.nativeEntry
+            ? ([[chain.nativeEntry.assetId, chain.nativeEntry]] as const)
+            : []),
+          ...chain.assets.flatMap((asset) =>
+            asset.phase === "observed"
+              ? ([[asset.assetId, asset.entry]] as const)
+              : [],
+          ),
+        ]) ?? [],
       ),
     [priceSnapshot],
   );
   const requestedPriceAssetIds = useMemo(
-    () =>
-      new Set(
-        prices.phase === "loading" ? prices.requestedAssetIds : [],
-      ),
+    () => new Set(prices.phase === "loading" ? prices.requestedAssetIds : []),
     [prices],
   );
   const requestedAllPriceAssetIds = useMemo(
     () =>
-      new Set(
-        allPrices.phase === "loading" ? allPrices.requestedAssetIds : [],
-      ),
+      new Set(allPrices.phase === "loading" ? allPrices.requestedAssetIds : []),
     [allPrices],
   );
   const allPricesByChain = useMemo(() => {
@@ -213,18 +205,16 @@ export default function AssetsScreen() {
     for (const chain of chains) {
       result.set(
         chain.chainId,
-        new Map(
-          [
-            ...(chain.nativeEntry
-              ? ([[chain.nativeEntry.assetId, chain.nativeEntry]] as const)
-              : []),
-            ...chain.assets.flatMap((asset) =>
-              asset.phase === "observed"
-                ? ([[asset.assetId, asset.entry]] as const)
-                : [],
-            ),
-          ],
-        ),
+        new Map([
+          ...(chain.nativeEntry
+            ? ([[chain.nativeEntry.assetId, chain.nativeEntry]] as const)
+            : []),
+          ...chain.assets.flatMap((asset) =>
+            asset.phase === "observed"
+              ? ([[asset.assetId, asset.entry]] as const)
+              : [],
+          ),
+        ]),
       );
     }
     return result;
@@ -333,7 +323,9 @@ export default function AssetsScreen() {
   const onViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken<AssetInventoryRow>[] }) => {
       const assetIds = viewableItems
-        .flatMap((item) => (item.isViewable && item.item ? [item.item.key] : []))
+        .flatMap((item) =>
+          item.isViewable && item.item ? [item.item.key] : [],
+        )
         .slice(0, 32);
       const requestGeneration = ++visibleAssetGeneration.current;
       if (visibleAssetTimer.current) clearTimeout(visibleAssetTimer.current);
@@ -596,9 +588,34 @@ export default function AssetsScreen() {
             ({ balance }) => balance.phase !== "ready",
           ));
   const inventoryLoaded =
+    scope === "all" ? Boolean(allPortfolio) : assets.phase === "ready";
+  const inventoryStatus =
     scope === "all"
-      ? Boolean(allPortfolio)
-      : assets.phase === "ready";
+      ? allAssets.phase === "error"
+        ? "Couldn’t refresh every balance. Last known values remain visible."
+        : (allAssets.phase === "ready" && allAssets.stale) ||
+            (allPrices.phase === "ready" && allPrices.stale)
+          ? "Some values are last known."
+          : balancesUnavailable
+            ? "Some balances are unavailable."
+            : allAssets.phase === "loading"
+              ? "Refreshing balances…"
+              : undefined
+      : refreshFailureKind !== "none"
+        ? "Refresh failed. Last known values remain visible."
+        : cachedEvidenceKind !== "none"
+          ? "Showing last known values."
+          : balancesUnavailable
+            ? "Some balances are unavailable."
+            : assets.phase === "ready" && assets.refreshing
+              ? "Refreshing balances…"
+              : undefined;
+  const inventoryStatusIsWarning =
+    balancesUnavailable ||
+    refreshFailureKind !== "none" ||
+    allAssets.phase === "error" ||
+    (allAssets.phase === "ready" && allAssets.stale) ||
+    (allPrices.phase === "ready" && allPrices.stale);
   const addToken = useCallback(
     () => void navigateOnce("/assets/add"),
     [navigateOnce],
@@ -635,34 +652,34 @@ export default function AssetsScreen() {
                 : "Opens Receive on this network"
               : "Opens token details"
           }
-        amount={item.amount}
-        chainId={item.chainId}
-        {...(item.contractAddress
-          ? { contractAddress: item.contractAddress }
-          : {})}
-        name={item.name}
-        native={item.native}
-        network={item.network}
-        showNetwork={scope === "all"}
-        onPress={
-          item.contractAddress
-            ? () =>
-                navigateOnce({
-                  pathname: "/assets/[contractAddress]",
-                  params: {
-                    contractAddress: item.contractAddress as string,
-                    chainId: item.chainId,
-                  },
-                })
-            : () =>
-                nativeCanSend
-                  ? sendNative(item.chainId)
-                  : receiveNative(item.chainId)
-        }
-        quote={item.quote}
-        symbol={item.symbol}
-        masked={privacy.accountValuesHidden}
-        unverified={item.unverified}
+          amount={item.amount}
+          chainId={item.chainId}
+          {...(item.contractAddress
+            ? { contractAddress: item.contractAddress }
+            : {})}
+          name={item.name}
+          native={item.native}
+          network={item.network}
+          showNetwork={scope === "all"}
+          onPress={
+            item.contractAddress
+              ? () =>
+                  navigateOnce({
+                    pathname: "/assets/[contractAddress]",
+                    params: {
+                      contractAddress: item.contractAddress as string,
+                      chainId: item.chainId,
+                    },
+                  })
+              : () =>
+                  nativeCanSend
+                    ? sendNative(item.chainId)
+                    : receiveNative(item.chainId)
+          }
+          quote={item.quote}
+          symbol={item.symbol}
+          masked={privacy.accountValuesHidden}
+          unverified={item.unverified}
         />
       );
     },
@@ -770,231 +787,194 @@ export default function AssetsScreen() {
             keyExtractor={(item) => item.key}
             ListEmptyComponent={listEmptyComponent}
             ListFooterComponent={
-          inventoryLoaded && visibleAccount ? (
-            <View style={styles.footerGroup}>
-              {scope === "network" &&
-              query.trim().length === 0 &&
-              assets.phase === "ready" &&
-              assets.portfolio.tokens.length === 0 ? (
-                <Text style={styles.emptyNote}>
-                  No tokens yet. Tokens appear here after Wren checks this
-                  network.
-                </Text>
-              ) : null}
-              {balancesUnavailable ? (
-                <Text style={styles.balanceUnavailable}>
-                  Some balances are unavailable.
-                </Text>
-              ) : null}
-              {scope === "network" && cachedEvidenceKind !== "none" ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.cachedNote}
-                >
-                  {cachedEvidenceKind === "balances"
-                    ? `Showing last known balances.${refreshFailureKind === "balances" || refreshFailureKind === "both" ? " Refresh failed." : ""}`
-                    : cachedEvidenceKind === "prices"
-                      ? `Showing last known prices.${refreshFailureKind === "prices" || refreshFailureKind === "both" ? " Refresh failed." : ""}`
-                      : `Showing last known data.${refreshFailureKind !== "none" ? " Refresh failed." : ""}`}
-                </Text>
-              ) : null}
-              {scope === "network" &&
-              assets.phase === "ready" &&
-              assets.refreshing &&
-              cachedEvidenceKind === "none" ? (
-                <Text accessibilityLiveRegion="polite" style={styles.cachedNote}>
-                  Refreshing balances…
-                </Text>
-              ) : null}
-              {scope === "all" && allAssets.phase === "loading" ? (
-                <Text accessibilityLiveRegion="polite" style={styles.cachedNote}>
-                  Refreshing balances…
-                </Text>
-              ) : null}
-              {scope === "all" && allAssets.phase === "error" ? (
-                <Text accessibilityRole="alert" style={styles.balanceUnavailable}>
-                  Couldn’t refresh. Balances may be out of date.
-                </Text>
-              ) : null}
-              {scope === "all" &&
-              allAssets.phase === "ready" &&
-              allAssets.stale ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.cachedNote}
-                >
-                  Some balances are last known. Refresh did not cover them.
-                </Text>
-              ) : null}
-              {scope === "all" &&
-              allPrices.phase === "ready" &&
-              allPrices.stale ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.cachedNote}
-                >
-                  Showing last known prices. Refresh failed.
-                </Text>
-              ) : null}
-              <Text style={styles.footnote}>
-                {scope === "all"
-                  ? "Enabled-network balances · prices by DefiLlama."
-                  : "Network balances · prices by DefiLlama."}
-              </Text>
-            </View>
-          ) : null
+              inventoryLoaded && visibleAccount ? (
+                <View style={styles.footerGroup}>
+                  {scope === "network" &&
+                  query.trim().length === 0 &&
+                  assets.phase === "ready" &&
+                  assets.portfolio.tokens.length === 0 ? (
+                    <Text style={styles.emptyNote}>
+                      No tokens yet. Tokens appear here after Wren checks this
+                      network.
+                    </Text>
+                  ) : null}
+                  {inventoryStatus ? (
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      {...(inventoryStatusIsWarning
+                        ? { accessibilityRole: "alert" as const }
+                        : {})}
+                      style={
+                        inventoryStatusIsWarning
+                          ? styles.balanceUnavailable
+                          : styles.cachedNote
+                      }
+                    >
+                      {inventoryStatus}
+                    </Text>
+                  ) : null}
+                  <Text style={styles.footnote}>
+                    {scope === "all"
+                      ? "Enabled-network balances · prices by DefiLlama."
+                      : "Network balances · prices by DefiLlama."}
+                  </Text>
+                </View>
+              ) : null
             }
             ListHeaderComponent={
-          <View style={styles.listHeader}>
-            <View
-              style={[
-                styles.selectorRow,
-                stacked && styles.selectorRowStacked,
-              ]}
-            >
-              <Pressable
-                ref={accountLauncher}
-                accessibilityHint="Opens Wallet account management"
-                accessibilityLabel={
-                  visibleAccount
-                    ? `Primary account ${visibleAccount.address}`
-                    : "Manage accounts in Wallet"
-                }
-                accessibilityRole="button"
-                onPress={openAccounts}
-                style={({ pressed }) => [
-                  styles.selector,
-                  stacked && styles.selectorStacked,
-                  pressed && styles.selectorPressed,
-                ]}
-              >
-                <View style={styles.selectorIcon}>
-                  <WrenIcon color={wrenColors.gold} name="account" size={18} />
+              <View style={styles.listHeader}>
+                <View
+                  style={[
+                    styles.selectorRow,
+                    stacked && styles.selectorRowStacked,
+                  ]}
+                >
+                  <Pressable
+                    ref={accountLauncher}
+                    accessibilityHint="Opens Wallet account management"
+                    accessibilityLabel={
+                      visibleAccount
+                        ? `Primary account ${visibleAccount.address}`
+                        : "Manage accounts in Wallet"
+                    }
+                    accessibilityRole="button"
+                    onPress={openAccounts}
+                    style={({ pressed }) => [
+                      styles.selector,
+                      stacked && styles.selectorStacked,
+                      pressed && styles.selectorPressed,
+                    ]}
+                  >
+                    <View style={styles.selectorIcon}>
+                      <WrenIcon
+                        color={wrenColors.gold}
+                        name="account"
+                        size={18}
+                      />
+                    </View>
+                    <View style={styles.selectorCopy}>
+                      <Text style={styles.selectorLabel}>Primary account</Text>
+                      <Text numberOfLines={1} style={styles.selectorValueMono}>
+                        {visibleAccount
+                          ? compactAddress(visibleAccount.address)
+                          : "Choose account"}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    ref={networkLauncher}
+                    accessibilityHint="Choose one enabled network or show all"
+                    accessibilityLabel={
+                      scope === "all"
+                        ? "Network scope, All networks"
+                        : `Network scope, ${networkName}`
+                    }
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      busy: chainRegistry.phase === "loading",
+                    }}
+                    onPress={() =>
+                      networkSelectorFlight.run(() => {
+                        setNetworkSelectorOpen(true);
+                      })
+                    }
+                    style={({ pressed }) => [
+                      styles.selector,
+                      stacked && styles.selectorStacked,
+                      pressed && styles.selectorPressed,
+                    ]}
+                  >
+                    <View style={styles.selectorIcon}>
+                      <WrenIcon
+                        color={wrenColors.gold}
+                        name="network"
+                        size={18}
+                      />
+                    </View>
+                    <View style={styles.selectorCopy}>
+                      <Text style={styles.selectorLabel}>Network scope</Text>
+                      <Text numberOfLines={1} style={styles.selectorValue}>
+                        {scope === "all" ? "All networks" : networkName}
+                      </Text>
+                    </View>
+                    <WrenIcon
+                      color={wrenColors.textMuted}
+                      name="chevron-down"
+                      size={14}
+                    />
+                  </Pressable>
                 </View>
-                <View style={styles.selectorCopy}>
-                  <Text style={styles.selectorLabel}>Primary account</Text>
-                  <Text numberOfLines={1} style={styles.selectorValueMono}>
-                    {visibleAccount
-                      ? compactAddress(visibleAccount.address)
-                      : "Choose account"}
+                <View style={styles.searchRow}>
+                  <View style={styles.searchInput}>
+                    <WrenInput
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      label="Search assets"
+                      maxLength={ASSET_INVENTORY_SEARCH_MAX_LENGTH}
+                      onChangeText={setQuery}
+                      placeholder="Name or symbol"
+                      returnKeyType="search"
+                      value={query}
+                    />
+                  </View>
+                  {query.length > 0 ? (
+                    <Pressable
+                      accessibilityLabel="Clear asset search"
+                      accessibilityRole="button"
+                      onPress={() => setQuery("")}
+                      style={({ pressed }) => [
+                        styles.clearAction,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.clearActionText}>Clear</Text>
+                    </Pressable>
+                  ) : (
+                    <View
+                      accessibilityElementsHidden
+                      style={styles.clearAction}
+                    />
+                  )}
+                </View>
+                {inventoryLoaded && query.trim().length > 0 ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={styles.resultStatus}
+                  >
+                    {resultStatus}
                   </Text>
+                ) : null}
+                <View style={styles.sectionHeader}>
+                  <AssetSectionLabel>Balances</AssetSectionLabel>
+                  <View style={styles.sectionActions}>
+                    <Pressable
+                      accessibilityLabel="Manage custom tokens"
+                      accessibilityRole="button"
+                      onPress={manageTokens}
+                      style={({ pressed }) => [
+                        styles.sectionAction,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.sectionActionText}>Manage</Text>
+                    </Pressable>
+                  </View>
                 </View>
-              </Pressable>
-              <Pressable
-                ref={networkLauncher}
-                accessibilityHint="Choose one enabled network or show all"
-                accessibilityLabel={
-                  scope === "all"
-                    ? "Network scope, All networks"
-                    : `Network scope, ${networkName}`
-                }
-                accessibilityRole="button"
-                accessibilityState={{
-                  busy: chainRegistry.phase === "loading",
-                }}
-                onPress={() =>
-                  networkSelectorFlight.run(() => {
-                    setNetworkSelectorOpen(true);
-                  })
-                }
-                style={({ pressed }) => [
-                  styles.selector,
-                  stacked && styles.selectorStacked,
-                  pressed && styles.selectorPressed,
-                ]}
-              >
-                <View style={styles.selectorIcon}>
-                  <WrenIcon color={wrenColors.gold} name="network" size={18} />
-                </View>
-                <View style={styles.selectorCopy}>
-                  <Text style={styles.selectorLabel}>Network scope</Text>
-                  <Text numberOfLines={1} style={styles.selectorValue}>
-                    {scope === "all" ? "All networks" : networkName}
-                  </Text>
-                </View>
-                <WrenIcon
-                  color={wrenColors.textMuted}
-                  name="chevron-down"
-                  size={14}
-                />
-              </Pressable>
-            </View>
-            <View style={styles.searchRow}>
-              <View style={styles.searchInput}>
-                <WrenInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  label="Search assets"
-                  maxLength={ASSET_INVENTORY_SEARCH_MAX_LENGTH}
-                  onChangeText={setQuery}
-                  placeholder="Name or symbol"
-                  returnKeyType="search"
-                  value={query}
-                />
               </View>
-              {query.length > 0 ? (
-                <Pressable
-                  accessibilityLabel="Clear asset search"
-                  accessibilityRole="button"
-                  onPress={() => setQuery("")}
-                  style={({ pressed }) => [
-                    styles.clearAction,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.clearActionText}>Clear</Text>
-                </Pressable>
-              ) : (
-                <View accessibilityElementsHidden style={styles.clearAction} />
-              )}
-            </View>
-            {inventoryLoaded && query.trim().length > 0 ? (
-              <Text accessibilityLiveRegion="polite" style={styles.resultStatus}>
-                {resultStatus}
-              </Text>
-            ) : null}
-            <View style={styles.sectionHeader}>
-              <AssetSectionLabel>Balances</AssetSectionLabel>
-              <View style={styles.sectionActions}>
-                <Pressable
-                  accessibilityLabel="Refresh balances"
-                  accessibilityRole="button"
-                  onPress={refresh}
-                  style={({ pressed }) => [
-                    styles.sectionAction,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.sectionActionText}>Refresh</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityLabel="Manage custom tokens"
-                  accessibilityRole="button"
-                  onPress={manageTokens}
-                  style={({ pressed }) => [
-                    styles.sectionAction,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.sectionActionText}>Manage</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
             }
             refreshControl={
-          <RefreshControl
-            colors={[wrenColors.gold]}
-            onRefresh={refresh}
-            progressBackgroundColor={wrenColors.panelStrong}
-            refreshing={
-              scope === "all"
-                ? allAssets.phase === "loading"
-                : assets.phase === "loading" ||
-                  (assets.phase === "ready" && assets.refreshing)
-            }
-            tintColor={wrenColors.gold}
-          />
+              <RefreshControl
+                colors={[wrenColors.gold]}
+                onRefresh={refresh}
+                progressBackgroundColor={wrenColors.panelStrong}
+                refreshing={
+                  scope === "all"
+                    ? allAssets.phase === "loading"
+                    : assets.phase === "loading" ||
+                      (assets.phase === "ready" && assets.refreshing)
+                }
+                tintColor={wrenColors.gold}
+              />
             }
             renderItem={renderAsset}
             onViewableItemsChanged={onViewableItemsChanged}

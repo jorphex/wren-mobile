@@ -1,7 +1,7 @@
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, StyleSheet, Text } from "react-native";
+import { AppState } from "react-native";
 
 import {
   AccountSelectionSettlementPendingError,
@@ -27,7 +27,6 @@ import { WrenFormSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
-import { wrenColors, wrenTextStyles } from "../../src/design/wren";
 import type { Account } from "../../src/domain/account";
 import {
   canonicalizeAccountLabel,
@@ -335,13 +334,7 @@ export default function AddWatchAccountScreen() {
       subtitle="Track a wallet address without signing."
       title="Watch account"
     >
-      {vault.phase === "starting" ? (
-        <WrenNotice
-          message="Checking for unfinished wallet setup…"
-          tone="pending"
-          title="Checking secure storage"
-        />
-      ) : vault.phase === "error" ? (
+      {vault.phase === "error" ? (
         <WrenNotice
           message="Try the secure storage check again before adding a watch account."
           tone="warning"
@@ -425,14 +418,6 @@ export default function AddWatchAccountScreen() {
           }
         />
       ) : null}
-      <Text style={styles.note}>This account cannot sign transactions.</Text>
     </WrenScreen>
   );
 }
-
-const styles = StyleSheet.create({
-  note: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-  },
-});

@@ -338,13 +338,6 @@ function DetailContent({
                   : "Metadata unavailable · raw amount in Technical details")
               }
             />
-            {tokenPresentation?.unverified ? (
-              <WrenNotice
-                message="Token symbol and decimals were added locally and are not verified by Wren."
-                title="Local token metadata"
-                tone="warning"
-              />
-            ) : null}
           </>
         ) : null}
         {local.transactionHash ? (
@@ -376,10 +369,6 @@ function DetailContent({
                     ? "Cleared at receipt block"
                     : "Code remains at receipt block"
                 }
-              />
-              <WrenNotice
-                message="Receipt outcome and account-code clearance are checked separately at the same canonical block on the configured network."
-                title="Two independent checks"
               />
             </>
           ) : (
@@ -532,13 +521,6 @@ function DetailContent({
         </DetailSection>
       ) : null}
 
-      {copyFeedback ? (
-        <WrenNotice
-          message={copyFeedbackMessage(copyFeedback)}
-          title="Copied"
-          tone="success"
-        />
-      ) : null}
       {copyFailure ? (
         <WrenNotice
           message={copyFailure}
@@ -738,12 +720,6 @@ function copyControlCopy(
     copied: "Transaction hash copied",
     hint: "Copies the exact transaction hash",
   });
-}
-
-function copyFeedbackMessage(
-  label: "From" | "To" | "Transaction hash",
-): string {
-  return `${copyControlCopy(label).copied}.`;
 }
 
 const styles = StyleSheet.create({

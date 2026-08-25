@@ -139,9 +139,9 @@ export function ContactEditor(props: ContactEditorProps) {
       />
       <WrenCheckbox
         checked={checkedOutsideWren}
-        description="I compared it with another source."
+        description="Compared character-for-character outside Wren."
         disabled={props.busy}
-        label="Full address compared"
+        label="I checked the full address"
         onCheckedChange={(checked) => {
           setCheckedOutsideWren(checked);
           props.onChange?.();

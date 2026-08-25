@@ -4,7 +4,6 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenMark } from "../../src/components/WrenMark";
-import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
@@ -26,6 +25,8 @@ export default function OnboardingWelcomeScreen() {
             onPress={() => navigateOnce("/onboarding/start")}
           />
           <WrenButton
+            busy={vault.phase === "starting"}
+            busyLabel="Checking device…"
             disabled={vault.phase !== "ready"}
             label={recoverable ? "Continue setup" : "Watch an address"}
             onPress={() =>
@@ -46,48 +47,19 @@ export default function OnboardingWelcomeScreen() {
               Your wallet, on your device.
             </Text>
             <Text style={styles.body}>
-              Create, import, or watch an account with clear review before
-              anything is signed.
+              Create, import, or watch an account. You control its recovery.
             </Text>
           </View>
         </View>
       }
       title="Welcome"
-    >
-      <View style={styles.boundaryFrame}>
-        <WrenNotice
-          message="Wren cannot recover a lost recovery phrase or private key."
-          title="Self-custody"
-          tone="warning"
-        />
-      </View>
-      {vault.phase === "starting" ? (
-        <WrenNotice
-          message="Watch setup will be available when this check finishes."
-          tone="pending"
-          title="Checking secure storage"
-        />
-      ) : vault.phase === "error" ? (
-        <WrenNotice
-          message="Set up Wren to retry the secure-storage check."
-          tone="warning"
-          title="Watch account unavailable"
-        />
-      ) : recoverable ? (
-        <WrenNotice
-          message="Continue the wallet already saved on this device."
-          tone="warning"
-          title="Wallet setup needs attention"
-        />
-      ) : null}
-    </WrenScreen>
+    ></WrenScreen>
   );
 }
 
 const styles = StyleSheet.create({
   actions: { gap: wrenSpace[2] },
   body: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
-  boundaryFrame: { marginTop: "auto" },
   content: { flexGrow: 1 },
   compactContent: { gap: wrenSpace[3] },
   heading: wrenTextStyles.display,

@@ -20,7 +20,6 @@ import { useEip7702Clearance } from "../../src/application/useEip7702Clearance";
 import { ActivityDetailScreen } from "../../src/components/activity/ActivityDetailScreen";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useSingleAction } from "../../src/components/useSingleAction";
-import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 
 type CopyLabel = "From" | "To" | "Transaction hash";
@@ -344,20 +343,14 @@ export default function ActivityDetailRoute() {
       />
       <WrenReviewOverlay
         confirmLabel="Retry same transaction"
-        consequence="Wren will resend the exact signed bytes. It will not sign again."
+        consequence="Resends the exact signed bytes without signing again. Use this only after the status check found no network evidence."
         kind="destructive"
         onCancel={() => setRetryReviewVisible(false)}
         onConfirm={confirmRetry}
         restoreFocusRef={retryLauncherRef}
         title="Retry this transaction?"
         visible={retryReviewVisible}
-      >
-        <WrenNotice
-          message="Retry only after the exact hash was checked and no network evidence was found."
-          title="Duplicate transaction risk"
-          tone="warning"
-        />
-      </WrenReviewOverlay>
+      />
     </>
   );
 }

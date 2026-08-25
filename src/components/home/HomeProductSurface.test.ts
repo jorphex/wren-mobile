@@ -20,6 +20,23 @@ test("Home delegates its visual hierarchy to shared native wallet components", (
     "src/components/home/HomeWalletConnectPresenter.tsx",
   );
   assert.match(walletConnect, /label="Connect another"/u);
+  assert.match(
+    home,
+    /const walletConnectSigningAccountPresent =\s*activeAccount !== undefined && activeAccount\.type !== "watch"/u,
+  );
+  assert.match(
+    home,
+    /<HomeQuickActions[\s\S]*canConnect=\{walletConnectSigningAccountPresent\}/u,
+  );
+  assert.match(
+    walletConnect,
+    /message="Select a signing account to connect an app\."/u,
+  );
+  assert.match(walletConnect, /title="Signing account required"/u);
+  assert.match(
+    walletConnect,
+    /disabled=\{controller\.busy \|\| !signingAccountPresent\}[\s\S]*label="Connect another"/u,
+  );
   assert.match(home, /<HomeAssetSection/u);
   assert.match(assets, /<WrenListSection/u);
   assert.match(assets, /<AssetBalanceRow/u);
@@ -45,7 +62,10 @@ test("connected-app and local-token decisions use Wren review overlays", () => {
   );
   assert.match(walletConnect, /label="Account"/u);
   assert.match(walletConnect, /label="Full address"/u);
-  assert.match(walletConnect, /value="This account only"/u);
+  assert.doesNotMatch(
+    walletConnect,
+    /label="Scope"|value="This account only"/u,
+  );
   assert.match(
     home,
     /<WrenReviewOverlay[\s\S]*Switch to \$\{chainSwitchRequest\.chainName\}/u,
@@ -210,15 +230,15 @@ test("Home All networks uses enabled portfolio evidence without losing active sc
     /hasUnavailable \|\| hasUnpriced \? undefined : totalUsdMicros/u,
   );
   assert.match(allAssets, /showNetwork/u);
-  assert.match(
-    allAssets,
-    /Some balances are last known\. Refresh did not cover them\./u,
-  );
+  assert.match(allAssets, /Some values are last known\./u);
   assert.match(home, /enabledAssetPortfolios\.stale/u);
-  assert.match(allAssets, /Showing last known prices\. Refresh failed\./u);
+  assert.match(allAssets, /Some values are last known\./u);
   assert.match(home, /enabledAssetPortfolioPrices\.stale === true/u);
   const selectedAssets = source("src/components/home/HomeAssetSection.tsx");
-  assert.match(selectedAssets, /Showing last known data\. Refresh failed\./u);
+  assert.match(
+    selectedAssets,
+    /Refresh failed\. Last known values remain visible\./u,
+  );
   assert.match(home, /assetPortfolio\.refreshFailed === true/u);
   assert.match(home, /useState<HomeAssetScope>\("all"\)/u);
   assert.match(home, /readWalletNetworkScopePreference\(AsyncStorage\)/u);

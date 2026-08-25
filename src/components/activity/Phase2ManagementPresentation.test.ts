@@ -18,19 +18,19 @@ test("consequential management choices use lifecycle-safe Wren review surfaces",
   }
 
   const activity = readFileSync(consequentialRoutes[0], "utf8");
-  assert.match(activity, /does not remove on-chain history/u);
-  assert.match(activity, /Removes eligible completed Activity/u);
+  assert.match(activity, /on-chain history stay unchanged/u);
+  assert.match(activity, /Deletes eligible completed local records/u);
   const activityDetail = readFileSync("app/activity/[operationId].tsx", "utf8");
-  assert.match(activityDetail, /It will not sign again/u);
+  assert.match(activityDetail, /without signing again/u);
   assert.match(activityDetail, /retryProductionUncertainTransaction/u);
 
   const contacts = readFileSync(consequentialRoutes[1], "utf8");
-  assert.match(contacts, /Plain-text export/u);
+  assert.match(contacts, /as plain text/u);
   assert.match(contacts, /Wren does not verify addresses/u);
 
   const endpoints = readFileSync(consequentialRoutes[4], "utf8");
   assert.match(endpoints, /The last verified configuration stays active/u);
-  assert.match(endpoints, /Endpoints can see your IP address/u);
+  assert.match(endpoints, /RPC providers can see your IP address/u);
   assert.match(endpoints, /actionShelf=\{/u);
   assert.match(endpoints, /savedHealth\?\.endpointHealth\.find/u);
   assert.match(endpoints, /"Wrong network"/u);
@@ -59,7 +59,7 @@ test("review overlays restore focus to an exact launcher or stable editor target
   assert.match(contacts, /restoreFocusRef=\{importLauncherRef\}/u);
   assert.match(contact, /restoreFocusRef=\{deleteLauncherRef\}/u);
   assert.match(account, /restoreFocusRef=\{removalLauncherRef\}/u);
-  assert.match(account, /restoreFocusRef=\{reviewLauncherRef\}/u);
+  assert.doesNotMatch(account, /reviewLauncherRef/u);
   assert.match(networks, /deleteLauncherRefs\.current\.get\(chain\.id\)/u);
   assert.match(networks, /restoreFocusRef=\{deleteLauncherRef\}/u);
   assert.match(networks, /dismissRestoreFocusRef: addNetworkRef/u);

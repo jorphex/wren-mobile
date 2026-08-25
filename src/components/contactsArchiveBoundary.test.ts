@@ -78,6 +78,9 @@ test("contact detail exposes an explicit exact-address copy action", async () =>
   );
   assert.match(source, /Clipboard\.setStringAsync\(contact\.address\)/u);
   assert.match(source, /label="Copy full address"/u);
-  assert.match(source, /Full address copied\./u);
+  assert.match(
+    source,
+    /AccessibilityInfo\.announceForAccessibility\("Full address copied"\)/u,
+  );
   assert.match(source, /Full address could not be copied\./u);
 });

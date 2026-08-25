@@ -98,29 +98,31 @@ export function HomeAssetSection({
   requestedPriceAssetIds: ReadonlySet<string>;
   tokenPrices: ReadonlyMap<string, NativeAssetPricePresentation>;
 }>) {
+  const status = nativeBalanceUnavailable
+    ? "Native balance unavailable."
+    : cached
+      ? refreshFailed
+        ? "Refresh failed. Last known values remain visible."
+        : "Showing last known values."
+      : hasUnpriced
+        ? "Some assets have no current price."
+        : undefined;
   return (
     <WrenListSection
       footer={
-        cached || nativeBalanceUnavailable || hasUnpriced ? (
-          <>
-            {cached ? (
-              <Text accessibilityLiveRegion="polite" style={styles.cached}>
-                {refreshFailed
-                  ? "Showing last known data. Refresh failed."
-                  : "Showing last known data."}
-              </Text>
-            ) : null}
-            {nativeBalanceUnavailable ? (
-              <Text style={styles.warning}>
-                The native balance is unavailable.
-              </Text>
-            ) : null}
-            {hasUnpriced ? (
-              <Text style={styles.note}>
-                Some assets do not have a current price.
-              </Text>
-            ) : null}
-          </>
+        status ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={
+              nativeBalanceUnavailable || refreshFailed
+                ? styles.warning
+                : hasUnpriced
+                  ? styles.note
+                  : styles.cached
+            }
+          >
+            {status}
+          </Text>
         ) : undefined
       }
       title="Assets"

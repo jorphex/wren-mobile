@@ -67,7 +67,7 @@ test("Settings uses the shared ledger and identifies the plaintext data boundary
   assert.match(settings, /<WrenListSection title="App">/u);
   assert.match(settings, /Not a wallet backup\./u);
   assert.doesNotMatch(settings, /\bAlert\b/u);
-  assert.equal((settings.match(/showChevron/gu) ?? []).length, 7);
+  assert.equal((settings.match(/showChevron/gu) ?? []).length, 6);
 });
 
 test("the unreachable generic recovery demo route stays removed", () => {

@@ -4,7 +4,6 @@ import test from "node:test";
 
 import {
   compactContactOutsideWrenStatus,
-  contactOutsideWrenStatus,
   outsideWrenCheckDate,
 } from "./contactProvenancePresentation";
 
@@ -21,8 +20,8 @@ test("contact provenance is a 48dp user-attestation control, not verification", 
   assert.match(editor, /<WrenCheckbox/u);
   assert.match(checkbox, /accessibilityRole="checkbox"/u);
   assert.match(checkbox, /minHeight: wrenTargets\.action/u);
-  assert.match(editor, /Full address compared/u);
-  assert.match(editor, /I compared it with another source\./u);
+  assert.match(editor, /I checked the full address/u);
+  assert.match(editor, /Compared character-for-character outside Wren\./u);
   assert.doesNotMatch(editor, /Optional note for you/u);
   assert.doesNotMatch(editor, /initialCheckedOutsideWrenAt/u);
   assert.doesNotMatch(editor, /trusted|safe/iu);
@@ -30,24 +29,13 @@ test("contact provenance is a 48dp user-attestation control, not verification", 
 
 test("contact provenance formatting cannot crash on invalid date evidence", () => {
   assert.equal(
-    contactOutsideWrenStatus(undefined),
-    "Saved on this device — no outside check recorded",
-  );
-  assert.equal(
     outsideWrenCheckDate(Number.MAX_SAFE_INTEGER),
     "Date unavailable",
   );
-  assert.equal(
-    contactOutsideWrenStatus(Number.MAX_SAFE_INTEGER),
-    "You marked this address as checked outside Wren · Date unavailable",
-  );
-  assert.equal(
-    compactContactOutsideWrenStatus(undefined),
-    "Saved · no outside check recorded",
-  );
+  assert.equal(compactContactOutsideWrenStatus(undefined), undefined);
   assert.equal(
     compactContactOutsideWrenStatus(Number.MAX_SAFE_INTEGER),
-    "Checked outside Wren · Date unavailable",
+    "Address checked · Date unavailable",
   );
 });
 
@@ -100,8 +88,11 @@ test("contact editing leads with the address and has an explicit comparison purp
     editor,
     /onSubmitEditing=\{\(\) => labelRef\.current\?\.focus\(\)\}/u,
   );
-  assert.match(editor, /label="Full address compared"/u);
-  assert.match(editor, /description="I compared it with another source\."/u);
+  assert.match(editor, /label="I checked the full address"/u);
+  assert.match(
+    editor,
+    /description="Compared character-for-character outside Wren\."/u,
+  );
 });
 
 test("contact lists stay compact at large text without losing address provenance", () => {

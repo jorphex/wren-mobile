@@ -425,7 +425,8 @@ export function EarnWorkflowActions({
     return (
       <EarnSection flow label="Actions">
         <EarnNotice
-          text="Action availability could not be checked. Reopen this vault to try again."
+          action={{ label: "Try again", onPress: () => void load() }}
+          text="Could not check secure Earn actions."
           tone="error"
         />
       </EarnSection>
@@ -480,7 +481,7 @@ export function EarnWorkflowActions({
             label: "Open Activity",
             onPress: () => navigateOnce("/activity"),
           }}
-          text="More than one locked-exit receipt is pending. Check Activity before continuing."
+          text="Choose the matching locked exit in Activity."
           tone="warning"
         />
       ) : null}

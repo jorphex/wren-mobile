@@ -11,7 +11,6 @@ import { createIncomingActivityRefresh } from "../../src/application/incomingAct
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
 import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
-import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
@@ -163,8 +162,8 @@ export default function ActivityRoute() {
         setNotice({
           message:
             result.skipped === 0
-              ? `Cleared ${result.cleared} eligible recent or settled supplemental local Activity ${result.cleared === 1 ? "record" : "records"}. Older transaction records not shown remain.`
-              : `Cleared ${result.cleared} eligible recent or settled supplemental local Activity ${result.cleared === 1 ? "record" : "records"}; kept ${result.skipped} protected or changed ${result.skipped === 1 ? "record" : "records"}. Older transaction records not shown remain.`,
+              ? `Cleared ${result.cleared} local ${result.cleared === 1 ? "record" : "records"}.`
+              : `Cleared ${result.cleared}; kept ${result.skipped} protected or changed ${result.skipped === 1 ? "record" : "records"}.`,
           tone: "notice",
         });
       } catch {
@@ -206,7 +205,7 @@ export default function ActivityRoute() {
       />
       <WrenReviewOverlay
         confirmLabel="Clear local records"
-        consequence="Removes eligible completed Activity records, connected-app request history, incoming-token activity, and saved recent recipients from this device. Older transaction records not shown stay. It does not remove on-chain history."
+        consequence="Deletes eligible completed local records and recent recipients. Pending work and on-chain history stay unchanged."
         kind="destructive"
         onCancel={() => setClearCandidates(undefined)}
         onConfirm={confirmClear}
@@ -215,12 +214,7 @@ export default function ActivityRoute() {
         restoreFocusRef={clearLauncherRef}
         title="Clear eligible recent records?"
         visible={clearCandidates !== undefined}
-      >
-        <WrenNotice
-          message="Pending submissions, Earn workflows, protected records, and incoming-token discovery cursors stay available."
-          title="Protected records stay available"
-        />
-      </WrenReviewOverlay>
+      />
     </>
   );
 }

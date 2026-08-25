@@ -3,7 +3,13 @@ import Constants from "expo-constants";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
 import { nativeVault } from "../../src/adapters/nativeVault/vault";
 import { readTransactionNotificationPreference } from "../../src/adapters/sqlite/transactionNotificationPreference";
@@ -33,7 +39,7 @@ export default function DiagnosticsScreen() {
   const router = useRouter();
   const [facts, setFacts] = useState<DiagnosticsFacts>();
   const [error, setError] = useState(false);
-  const [copyState, setCopyState] = useState<"copied" | "failed">();
+  const [copyFailed, setCopyFailed] = useState(false);
   const generation = useRef(0);
   const load = useCallback(async () => {
     const current = ++generation.current;
@@ -70,7 +76,7 @@ export default function DiagnosticsScreen() {
         }),
       });
       setError(false);
-      setCopyState(undefined);
+      setCopyFailed(false);
     } catch {
       if (current === generation.current) setError(true);
     }
@@ -87,9 +93,10 @@ export default function DiagnosticsScreen() {
     if (!facts) return;
     try {
       await Clipboard.setStringAsync(facts.bundle);
-      setCopyState("copied");
+      setCopyFailed(false);
+      AccessibilityInfo.announceForAccessibility("Diagnostics copied");
     } catch {
-      setCopyState("failed");
+      setCopyFailed(true);
     }
   }, [facts]);
   return (
@@ -117,21 +124,12 @@ export default function DiagnosticsScreen() {
         />
       ) : facts ? (
         <View style={styles.content}>
-          <WrenNotice
-            message="Review this bundle before sharing. It excludes addresses, keys, recovery phrases, transaction history, RPC URLs, and remote errors."
-            title="Private wallet data is excluded"
-            tone="warning"
-          />
           <WrenButton label="Copy diagnostics" onPress={() => void copy()} />
-          {copyState ? (
+          {copyFailed ? (
             <WrenNotice
-              message={
-                copyState === "copied"
-                  ? "Diagnostics copied."
-                  : "Couldn’t copy diagnostics."
-              }
-              title={copyState === "copied" ? "Copied" : "Could not copy"}
-              tone={copyState === "copied" ? "success" : "danger"}
+              message="Couldn’t copy diagnostics."
+              title="Could not copy"
+              tone="danger"
             />
           ) : null}
           <Text accessibilityRole="header" style={styles.label}>

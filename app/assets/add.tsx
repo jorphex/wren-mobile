@@ -103,15 +103,18 @@ export default function AddAssetScreen() {
   const reviewHeading = useRef<React.ElementRef<typeof Text>>(null);
   const allowRemoval = useRef(false);
 
-  const closeNetworkPicker = useCallback((restoreFocus = true) => {
-    setNetworkPickerOpen(false);
-    networkPickerFlight.release();
-    if (!restoreFocus) return;
-    setTimeout(() => {
-      const node = findNodeHandle(networkLauncher.current);
-      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
-    }, 0);
-  }, [networkPickerFlight]);
+  const closeNetworkPicker = useCallback(
+    (restoreFocus = true) => {
+      setNetworkPickerOpen(false);
+      networkPickerFlight.release();
+      if (!restoreFocus) return;
+      setTimeout(() => {
+        const node = findNodeHandle(networkLauncher.current);
+        if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
+      }, 0);
+    },
+    [networkPickerFlight],
+  );
 
   const cancelReview = useCallback(() => {
     generation.current += 1;
@@ -137,7 +140,9 @@ export default function AddAssetScreen() {
       const registry = await readChainRegistry(database);
       if (!focused.current || requestGeneration !== generation.current) return;
       setChain(registry.selected);
-      setEnabledChains(registry.chains.filter((candidate) => candidate.enabled));
+      setEnabledChains(
+        registry.chains.filter((candidate) => candidate.enabled),
+      );
       setChainStatus("ready");
       setMessage(undefined);
     } catch {
@@ -328,201 +333,182 @@ export default function AddAssetScreen() {
           networkPickerOpen ? "no-hide-descendants" : "auto"
         }
       >
-      {stage === "address" ? (
-        <View style={styles.flow}>
-          <Text style={styles.body}>
-            Paste a contract address. Wren will read what the network reports.
-          </Text>
-          <View
-            accessibilityLiveRegion="polite"
-            accessibilityState={{ busy: chainStatus === "loading" }}
-            style={styles.section}
-          >
-            <AssetSectionLabel>Network</AssetSectionLabel>
-            {chainStatus === "loading" ? (
-              <Text style={styles.contextMuted}>Loading network…</Text>
-            ) : chainStatus === "error" ? (
-              <View style={styles.inlineError}>
-                <Text accessibilityRole="alert" style={styles.error}>
-                  Current network could not be loaded.
-                </Text>
-                <WrenButton
-                  label="Try again"
-                  onPress={() => void loadChain()}
-                  variant="secondary"
-                />
-              </View>
-            ) : (
-              <Pressable
-                ref={networkLauncher}
-                accessibilityHint="Choose an enabled network before checking a token"
-                accessibilityLabel={`Network: ${chain?.name ?? "not selected"}`}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: enabledChains.length <= 1 }}
-                disabled={enabledChains.length <= 1}
-                onPress={() =>
-                  networkPickerFlight.run(() => setNetworkPickerOpen(true))
-                }
-                style={({ pressed }) => [styles.networkPicker, pressed && styles.pressed]}
-              >
-                <Text style={styles.network}>{chain?.name}</Text>
-                {enabledChains.length > 1 ? (
-                  <Text style={styles.networkPickerHint}>Change</Text>
-                ) : null}
-              </Pressable>
-            )}
-          </View>
-          <View style={styles.networkEscape}>
-            <Text style={styles.contextMuted}>
-              Enable more networks in Networks.
+        {stage === "address" ? (
+          <View style={styles.flow}>
+            <Text style={styles.body}>
+              Paste a contract address. Wren will read what the network reports.
             </Text>
+            <View
+              accessibilityLiveRegion="polite"
+              accessibilityState={{ busy: chainStatus === "loading" }}
+              style={styles.section}
+            >
+              <AssetSectionLabel>Network</AssetSectionLabel>
+              {chainStatus === "loading" ? (
+                <Text style={styles.contextMuted}>Loading network…</Text>
+              ) : chainStatus === "error" ? (
+                <View style={styles.inlineError}>
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    Current network could not be loaded.
+                  </Text>
+                  <WrenButton
+                    label="Try again"
+                    onPress={() => void loadChain()}
+                    variant="secondary"
+                  />
+                </View>
+              ) : (
+                <Pressable
+                  ref={networkLauncher}
+                  accessibilityHint="Choose an enabled network before checking a token"
+                  accessibilityLabel={`Network: ${chain?.name ?? "not selected"}`}
+                  accessibilityRole="button"
+                  onPress={() =>
+                    networkPickerFlight.run(() => setNetworkPickerOpen(true))
+                  }
+                  style={({ pressed }) => [
+                    styles.networkPicker,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.network}>{chain?.name}</Text>
+                  <Text style={styles.networkPickerHint}>Change</Text>
+                </Pressable>
+              )}
+            </View>
+            <View style={styles.section}>
+              <WrenInput
+                ref={addressInput}
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect={false}
+                editable={!loading && chainStatus === "ready"}
+                {...(message ? { error: message } : {})}
+                label="Token contract address"
+                maxLength={42}
+                onChangeText={(value) => {
+                  setAddress(value);
+                  setMessage(undefined);
+                }}
+                onSubmitEditing={() => {
+                  addressInput.current?.blur();
+                  void checkContract();
+                }}
+                placeholder="0x…"
+                valueRole="technical"
+                returnKeyType="done"
+                spellCheck={false}
+                value={address}
+              />
+            </View>
             <WrenButton
-              label="Networks"
-              onPress={() => void navigateOnce("/networks")}
-              variant="secondary"
+              busy={loading === "checking"}
+              busyLabel="Checking…"
+              disabled={
+                chainStatus !== "ready" || Boolean(loading) || !address.trim()
+              }
+              label="Check contract"
+              onPress={() => void checkContract()}
             />
+            <WrenSheet
+              onClose={() => closeNetworkPicker()}
+              onShown={networkPickerFlight.release}
+              title="Choose network"
+              visible={networkPickerOpen}
+            >
+              <WrenSelectionGroup style={styles.networkSheetContent}>
+                {enabledChains.map((candidate) => (
+                  <WrenSelectionOption
+                    key={candidate.id}
+                    label={candidate.name}
+                    onPress={() => {
+                      cancelReview();
+                      setChain(candidate);
+                      closeNetworkPicker();
+                      setMessage(undefined);
+                    }}
+                    selected={candidate.id === chain?.id}
+                  />
+                ))}
+              </WrenSelectionGroup>
+              <WrenButton
+                label="Manage networks"
+                onPress={() => {
+                  closeNetworkPicker(false);
+                  void navigateOnce("/networks");
+                }}
+                variant="secondary"
+              />
+            </WrenSheet>
           </View>
-          <View style={styles.section}>
-            <WrenInput
-              ref={addressInput}
-              autoCapitalize="none"
-              autoComplete="off"
-              autoCorrect={false}
-              editable={!loading && chainStatus === "ready"}
-              {...(message ? { error: message } : {})}
-              label="Token contract address"
-              maxLength={42}
-              onChangeText={(value) => {
-                setAddress(value);
-                setMessage(undefined);
-              }}
-              onSubmitEditing={() => {
-                addressInput.current?.blur();
-                void checkContract();
-              }}
-              placeholder="0x…"
-              valueRole="technical"
-              returnKeyType="done"
-              spellCheck={false}
-              value={address}
-            />
-          </View>
-          <WrenButton
-            busy={loading === "checking"}
-            busyLabel="Checking…"
-            disabled={
-              chainStatus !== "ready" || Boolean(loading) || !address.trim()
-            }
-            label="Check contract"
-            onPress={() => void checkContract()}
-          />
-          <WrenSheet
-            onClose={() => closeNetworkPicker()}
-            onShown={networkPickerFlight.release}
-            title="Choose network"
-            visible={networkPickerOpen}
-          >
-            <WrenSelectionGroup style={styles.networkSheetContent}>
-              {enabledChains.map((candidate) => (
-                <WrenSelectionOption
-                  key={candidate.id}
-                  label={candidate.name}
-                  onPress={() => {
-                    cancelReview();
-                    setChain(candidate);
-                    closeNetworkPicker();
-                    setMessage(undefined);
-                  }}
-                  selected={candidate.id === chain?.id}
-                />
-              ))}
-            </WrenSelectionGroup>
-          </WrenSheet>
-        </View>
-      ) : evidence ? (
-        <View style={styles.flow}>
-          <View style={styles.tokenHero}>
-            <AssetMark
-              chainId={evidence.definition.chainId}
-              contractAddress={evidence.definition.contractAddress}
-              symbol={evidence.definition.symbol}
-            />
-            <View style={styles.tokenHeroCopy}>
-              <Text style={styles.tokenNetwork}>
-                {chain?.name ?? evidence.definition.chainId}
+        ) : evidence ? (
+          <View style={styles.flow}>
+            <View style={styles.tokenHero}>
+              <AssetMark
+                chainId={evidence.definition.chainId}
+                contractAddress={evidence.definition.contractAddress}
+                symbol={evidence.definition.symbol}
+              />
+              <View style={styles.tokenHeroCopy}>
+                <Text style={styles.tokenNetwork}>
+                  {chain?.name ?? evidence.definition.chainId}
+                </Text>
+                <Text
+                  ref={reviewHeading}
+                  accessibilityRole="header"
+                  style={styles.tokenName}
+                >
+                  {evidence.definition.name}
+                </Text>
+                <Text style={styles.tokenSymbol}>
+                  {evidence.definition.symbol}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.section}>
+              <AssetSectionLabel>Token details</AssetSectionLabel>
+              <WrenFilmFrame seed={2}>
+                <WrenSunkenWell style={styles.facts}>
+                  <AssetFact
+                    label="Decimals"
+                    value={String(evidence.definition.decimals)}
+                  />
+                  <AssetFact
+                    label="Contract"
+                    mono
+                    value={evidence.definition.contractAddress}
+                  />
+                </WrenSunkenWell>
+              </WrenFilmFrame>
+            </View>
+            <View style={styles.warning}>
+              <WrenEvidenceText trust="configured-rpc">
+                Contract-reported · not verified by Wren
+              </WrenEvidenceText>
+            </View>
+            {message ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {message}
               </Text>
-              <Text
-                ref={reviewHeading}
-                accessibilityRole="header"
-                style={styles.tokenName}
-              >
-                {evidence.definition.name}
-              </Text>
-              <Text style={styles.tokenSymbol}>
-                {evidence.definition.symbol}
-              </Text>
+            ) : null}
+            <View style={styles.actions}>
+              <WrenButton
+                accessibilityHint="Adds only this reviewed local token definition"
+                busy={loading === "adding"}
+                busyLabel="Adding…"
+                disabled={Boolean(loading)}
+                label={`Add ${evidence.definition.symbol}`}
+                onPress={() => void admit()}
+              />
+              <WrenButton
+                disabled={Boolean(loading)}
+                label="Check another address"
+                onPress={returnToAddress}
+                variant="secondary"
+              />
             </View>
           </View>
-          <View style={styles.section}>
-            <AssetSectionLabel>Token details</AssetSectionLabel>
-            <WrenFilmFrame seed={2}>
-              <WrenSunkenWell style={styles.facts}>
-                <AssetFact
-                  label="Decimals"
-                  value={String(evidence.definition.decimals)}
-                />
-                <AssetFact
-                  label="Contract"
-                  mono
-                  value={evidence.definition.contractAddress}
-                />
-              </WrenSunkenWell>
-            </WrenFilmFrame>
-          </View>
-          <View style={styles.section}>
-            <AssetSectionLabel>Observation</AssetSectionLabel>
-            <WrenFilmFrame seed={4}>
-              <WrenSunkenWell style={styles.facts}>
-                <AssetFact
-                  label="Block"
-                  value={String(evidence.anchor.number)}
-                  mono
-                />
-              </WrenSunkenWell>
-            </WrenFilmFrame>
-          </View>
-          <View style={styles.warning}>
-            <WrenEvidenceText trust="configured-rpc">
-              Contract-reported token
-            </WrenEvidenceText>
-            <Text style={styles.warningBody}>
-              Name and symbol came from this contract through your RPC. They are
-              not verified by Wren.
-            </Text>
-          </View>
-          {message ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {message}
-            </Text>
-          ) : null}
-          <View style={styles.actions}>
-            <WrenButton
-              accessibilityHint="Adds only this reviewed local token definition"
-              busy={loading === "adding"}
-              busyLabel="Adding…"
-              disabled={Boolean(loading)}
-              label={`Add ${evidence.definition.symbol}`}
-              onPress={() => void admit()}
-            />
-            <WrenButton
-              disabled={Boolean(loading)}
-              label="Check another address"
-              onPress={returnToAddress}
-              variant="secondary"
-            />
-          </View>
-        </View>
-      ) : null}
+        ) : null}
       </View>
     </WrenScreen>
   );
@@ -548,7 +534,6 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   networkPickerHint: { ...wrenTextStyles.small, color: wrenColors.gold },
-  networkEscape: { gap: wrenSpace[2] },
   contextMuted: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   inlineError: { gap: wrenSpace[3] },
   tokenHero: {
@@ -574,16 +559,11 @@ const styles = StyleSheet.create({
     backgroundColor: wrenColors.warningSoft,
     padding: wrenSpace[4],
   },
-  warningBody: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    marginTop: wrenSpace[2],
-  },
   error: {
     ...wrenTextStyles.small,
     color: wrenColors.danger,
     marginTop: wrenSpace[4],
   },
-  networkSheetContent: { gap: wrenSpace[2], padding: wrenSpace[5] },
+  networkSheetContent: { gap: wrenSpace[2] },
   pressed: { opacity: 0.62 },
 });

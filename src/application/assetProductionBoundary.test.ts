@@ -47,11 +47,8 @@ describe("Assets production boundary", () => {
     assert.match(index, /\.slice\(0, 32\)/u);
     assert.match(index, /Refreshing balances…/u);
     assert.match(index, /Refresh failed\./u);
-    assert.match(
-      index,
-      /Some balances are last known\. Refresh did not cover them\./u,
-    );
-    assert.match(index, /Refresh balances/u);
+    assert.match(index, /Some values are last known\./u);
+    assert.match(index, /RefreshControl/u);
     assert.match(home, /requestedAssetIds,/u);
     assert.match(
       home,
@@ -321,22 +318,22 @@ describe("Assets production boundary", () => {
     for (const route of [index, manage]) {
       assert.match(route, /<WrenInput/u);
       assert.match(route, /ASSET_INVENTORY_SEARCH_MAX_LENGTH/u);
-      assert.match(route, /accessibilityLiveRegion="polite"/u);
       assert.match(route, /styles\.clearAction/u);
       assert.match(route, /minHeight: 48/u);
       assert.match(route, /minWidth: 48/u);
       assert.match(route, /\{query\.length > 0 \? \(/u);
       assert.match(
         route,
-        /<View accessibilityElementsHidden style=\{styles\.clearAction\} \/>/u,
+        /<View[\s\S]*?accessibilityElementsHidden[\s\S]*?style=\{styles\.clearAction\}[\s\S]*?\/>/u,
       );
     }
+    assert.match(index, /accessibilityLiveRegion="polite"/u);
     assert.match(index, /placeholder="Name or symbol"/u);
     assert.match(index, /assetInventoryResultStatus/u);
     assert.match(index, /\{resultStatus\}/u);
     assert.match(index, /inventoryLoaded && query\.trim\(\)\.length > 0/u);
     assert.match(manage, /placeholder="Name, symbol, network, or contract"/u);
-    assert.match(manage, /query,[\s\S]*"token"/u);
+    assert.match(manage, /filterAssetInventorySections\([\s\S]*query/u);
     assert.match(manage, /withExclusiveTransactionAsync/u);
     assert.match(manage, /AppState\.addEventListener/u);
     assert.match(presentation, /sections\.flatMap/u);
@@ -375,7 +372,7 @@ describe("Assets production boundary", () => {
     assert.match(add, /Token contract address/);
     assert.match(add, /autoCapitalize="none"/);
     assert.match(add, /maxLength=\{42\}/);
-    assert.match(add, /Contract-reported token/);
+    assert.match(add, /Contract-reported · not verified by Wren/);
     assert.match(add, /useSingleNavigation/u);
     assert.match(add, /navigateOnce\("\/networks"\)/u);
   });
@@ -386,10 +383,10 @@ describe("Assets production boundary", () => {
     const manage = source("../../app/assets/manage.tsx");
     const review = add.slice(add.indexOf("<View style={styles.tokenHero}"));
     const detailFacts = detail.slice(
-      detail.indexOf("<AssetSectionLabel>Token details</AssetSectionLabel>"),
+      detail.indexOf("<AssetSectionLabel>Token</AssetSectionLabel>"),
       detail.indexOf(
         "<WrenButton",
-        detail.indexOf("<AssetSectionLabel>Token details</AssetSectionLabel>"),
+        detail.indexOf("<AssetSectionLabel>Token</AssetSectionLabel>"),
       ),
     );
 
@@ -402,11 +399,15 @@ describe("Assets production boundary", () => {
     assert.doesNotMatch(detailFacts, /label="Network"/u);
     assert.match(
       detail,
-      /label=\{copyFeedback \? "Contract copied" : "Copy contract"\}/u,
+      /label=\{copyFeedback \? "Copied" : "Copy contract"\}/u,
     );
     assert.match(
       detail,
-      /accessibilityLiveRegion="polite" style=\{styles\.visuallyHidden\}/u,
+      /label=\{technicalVisible \? "Hide details" : "More details"\}/u,
+    );
+    assert.match(
+      detail,
+      /accessibilityLiveRegion="polite"[\s\S]*?style=\{styles\.visuallyHidden\}/u,
     );
     assert.match(manage, /unverified=\{item\.record !== undefined\}/u);
   });

@@ -62,6 +62,7 @@ export function HomeWalletConnectPresenter({
   pairingMode,
   pairingUri,
   routeFocused,
+  signingAccountPresent,
 }: Readonly<{
   activeAccountPresent: boolean;
   activeSurface: HomeWalletConnectSurface;
@@ -106,6 +107,7 @@ export function HomeWalletConnectPresenter({
   pairingMode: HomeWalletConnectPairingMode;
   pairingUri: string;
   routeFocused: boolean;
+  signingAccountPresent: boolean;
 }>) {
   const proposal = controller.state.proposals[0];
   const proposalPresentation = proposal
@@ -209,7 +211,7 @@ export function HomeWalletConnectPresenter({
         cancelLabel="Decline"
         confirmDisabled={!canApprove}
         confirmLabel="Connect"
-        consequence="This grants only the listed session permissions. Wren will still review every signature and transaction."
+        consequence="Shares this account with the listed networks and methods. Every signature and transaction is still reviewed."
         onCancel={onRejectProposal}
         onConfirm={() => {
           if (canApprove && proposal && proposalAuthority.account) {
@@ -231,12 +233,7 @@ export function HomeWalletConnectPresenter({
                 {proposalPresentation.url}
               </Text>
             ) : null}
-            {proposalPresentation?.description ? (
-              <Text style={styles.body}>
-                {proposalPresentation.description}
-              </Text>
-            ) : null}
-            <WrenLedgerSection title="Requested access">
+            <WrenLedgerSection title="Access">
               <WrenFactRow
                 label="Account"
                 value={
@@ -248,31 +245,14 @@ export function HomeWalletConnectPresenter({
                 value={proposalAuthority.account?.address ?? "Not available"}
                 valueRole="technical"
               />
-              <WrenFactRow label="Scope" value="This account only" />
               <WrenFactRow
                 label="Networks"
-                value={presentChains(proposal.requestedChains)}
+                value={presentChains(proposal.grantable?.chains ?? [])}
               />
               <WrenFactRow
                 label="Methods"
-                value={presentWalletConnectMethods(proposal.requestedMethods)}
-                valueRole="technical"
-              />
-              <WrenFactRow
-                label="Wren will grant"
                 value={presentWalletConnectMethods(grantedMethods)}
                 valueRole="technical"
-              />
-              <WrenFactRow
-                emphasis={
-                  proposal.verification === "VALID" ? "positive" : "warning"
-                }
-                label="Domain check"
-                value={
-                  proposal.verification === "VALID"
-                    ? "Domain checked"
-                    : "Could not verify"
-                }
               />
               <WrenFactRow
                 label="Expires"
@@ -319,6 +299,7 @@ export function HomeWalletConnectPresenter({
             }}
             onDisconnectAll={onDisconnectAll}
             onDisconnectSession={onDisconnectSession}
+            signingAccountPresent={signingAccountPresent}
           />
         ) : activeSurface === "walletconnect" ? (
           <PairingContent
@@ -333,6 +314,7 @@ export function HomeWalletConnectPresenter({
             onSetPairingUri={onSetPairingUri}
             pairingMode={pairingMode}
             pairingUri={pairingUri}
+            signingAccountPresent={signingAccountPresent}
           />
         ) : null}
       </WrenSheet>
@@ -348,6 +330,7 @@ function ConnectedSessions({
   onConnect,
   onDisconnectAll,
   onDisconnectSession,
+  signingAccountPresent,
 }: Readonly<{
   configuredChains: readonly EvmChainConfig[];
   controller: Controller;
@@ -361,6 +344,7 @@ function ConnectedSessions({
     origin: string,
     launcher: HomeWalletConnectLauncherRef,
   ) => void;
+  signingAccountPresent: boolean;
 }>) {
   const disconnectAllLauncher = useRef<ComponentRef<typeof Pressable>>(null);
   if (controller.state.status === "starting") {
@@ -405,14 +389,23 @@ function ConnectedSessions({
         <WrenNotice message={disconnectStatus} title="Connection updated" />
       ) : null}
       {controller.state.sessions === 0 ? (
-        <WrenStateView
-          compact
-          actionLabel="Connect an app"
-          kind="empty"
-          message="Scan a WalletConnect QR code or paste its URI."
-          onAction={onConnect}
-          title="No connected apps"
-        />
+        signingAccountPresent ? (
+          <WrenStateView
+            compact
+            actionLabel="Connect an app"
+            kind="empty"
+            message="Scan a WalletConnect QR code or paste its URI."
+            onAction={onConnect}
+            title="No connected apps"
+          />
+        ) : (
+          <WrenStateView
+            compact
+            kind="empty"
+            message="Select a signing account to connect an app."
+            title="Signing account required"
+          />
+        )
       ) : (
         <>
           {controller.state.sessionViews.map((session) => (
@@ -433,7 +426,7 @@ function ConnectedSessions({
           ))}
           <WrenActionShelf>
             <WrenButton
-              disabled={controller.busy}
+              disabled={controller.busy || !signingAccountPresent}
               label="Connect another"
               onPress={onConnect}
               variant="secondary"
@@ -470,6 +463,7 @@ function PairingContent({
   onSetPairingUri,
   pairingMode,
   pairingUri,
+  signingAccountPresent,
 }: Readonly<{
   activeAccountPresent: boolean;
   canPair: boolean;
@@ -482,6 +476,7 @@ function PairingContent({
   onSetPairingUri: (uri: string) => void;
   pairingMode: HomeWalletConnectPairingMode;
   pairingUri: string;
+  signingAccountPresent: boolean;
 }>) {
   const largeText = useWrenLargeTextLayout();
   if (controller.state.status === "starting") {
@@ -523,6 +518,16 @@ function PairingContent({
         kind="empty"
         message="Add an account before connecting."
         title="No account"
+      />
+    );
+  }
+  if (!signingAccountPresent) {
+    return (
+      <WrenStateView
+        compact
+        kind="empty"
+        message="Select a signing account to connect an app."
+        title="Signing account required"
       />
     );
   }
@@ -686,6 +691,5 @@ const styles = StyleSheet.create({
   pairingRecoveryActionsLargeText: { flexDirection: "column" },
   pairingRecoveryAction: { flex: 1 },
   origin: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
-  body: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

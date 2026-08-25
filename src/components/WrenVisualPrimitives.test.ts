@@ -145,10 +145,10 @@ test("assigned routes consume shared selection and header action primitives", as
   ]) {
     assert.match(route, /WrenSelectionOption/u);
   }
-  assert.match(activity, /WrenHeaderAction/u);
   assert.match(assets, /WrenHeaderAction/u);
   assert.match(manageAssets, /WrenHeaderAction/u);
-  assert.match(earnIndex, /WrenHeaderAction/u);
-  assert.match(earnDetail, /WrenHeaderAction/u);
+  assert.doesNotMatch(activity, /WrenHeaderAction/u);
+  assert.doesNotMatch(earnIndex, /WrenHeaderAction/u);
+  assert.doesNotMatch(earnDetail, /WrenHeaderAction/u);
   assert.doesNotMatch(addToken, /, selected/u);
 });

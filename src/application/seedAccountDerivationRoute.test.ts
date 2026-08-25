@@ -80,7 +80,10 @@ test("derived-account route keeps the bounded picker and reviewed copy", () => {
     route,
     /AccessibilityInfo\.announceForAccessibility\("Account added"\)/u,
   );
-  assert.match(accountDetail, /Account added/u);
+  assert.match(
+    accountDetail,
+    /AccessibilityInfo\.announceForAccessibility\("Account added"\)/u,
+  );
   assert.match(route, /Account could not be added/u);
   assert.match(route, /Nothing was changed\./u);
   assert.match(route, /usedAccountNumbers/u);

@@ -23,7 +23,6 @@ import {
 } from "../../src/adapters/sqlite/contacts";
 import { ContactEditor } from "../../src/components/ContactEditor";
 import { WrenButton } from "../../src/components/WrenButton";
-import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -242,7 +241,7 @@ export default function ContactDetailScreen() {
           currentContactId.current === operationContactId
         ) {
           setError(undefined);
-          setStatus("Full address copied.");
+          setStatus(undefined);
           AccessibilityInfo.announceForAccessibility("Full address copied");
         }
       } catch {
@@ -330,19 +329,14 @@ export default function ContactDetailScreen() {
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Delete contact"
-        consequence="This permanently removes only the saved name, address, and note from this device. It does not remove a wallet, an account, or funds."
+        consequence="Deletes this contact from this device. Wallets, funds, and Activity stay unchanged."
         kind="destructive"
         onCancel={() => setDeleteVisible(false)}
         onConfirm={confirmRemove}
         restoreFocusRef={deleteLauncherRef}
         title={`Delete ${contact?.label ?? "contact"}?`}
         visible={deleteVisible && contact !== undefined}
-      >
-        <WrenNotice
-          message="Transactions that already used this address remain in Activity, but the local contact label will no longer be available."
-          title="Local record only"
-        />
-      </WrenReviewOverlay>
+      />
     </>
   );
 }

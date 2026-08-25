@@ -458,7 +458,7 @@ export default function NetworkEndpointEditorScreen() {
               />
             )}
             <WrenNotice
-              message="RPC URLs are public configuration stored on this device. Do not put secret API keys in them. Endpoints can see your IP address and account balance requests."
+              message="RPC providers can see your IP address and wallet requests. Never include secret API keys."
               title="RPC endpoint privacy"
               tone="warning"
             />
@@ -481,12 +481,7 @@ export default function NetworkEndpointEditorScreen() {
         restoreFocusRef={editorFocusRef}
         title="Discard RPC changes?"
         visible={discardVisible}
-      >
-        <WrenNotice
-          message="No saved network configuration has changed yet."
-          title="Unsaved edits only"
-        />
-      </WrenReviewOverlay>
+      />
     </>
   );
 }

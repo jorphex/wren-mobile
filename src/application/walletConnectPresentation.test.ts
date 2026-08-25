@@ -57,7 +57,7 @@ test("Home sanitizes proposal identity and scopes consent to later reviews", () 
   assert.doesNotMatch(home, /Connection request from \$\{proposal\.name\}/u);
   assert.match(
     homeWalletConnectPresenter,
-    /Wren will still review every signature and transaction\./u,
+    /Every signature and transaction is still reviewed\./u,
   );
 });
 

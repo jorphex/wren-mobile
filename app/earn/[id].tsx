@@ -26,7 +26,6 @@ import {
 import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { useEarnPosition } from "../../src/components/earn/useEarnPosition";
 import { EarnWorkflowActions } from "../../src/components/earn/EarnWorkflowActions";
-import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import {
   WrenSelectionGroup,
@@ -134,21 +133,6 @@ export default function EarnVaultDetailScreen() {
   return (
     <WrenScreen
       backLabel="Earn"
-      headerAction={
-        <WrenHeaderAction
-          accessibilityLabel="Refresh Earn vault and position"
-          busy={
-            catalog.phase === "loading" ||
-            catalog.metadataPhase === "loading" ||
-            position.phase === "loading"
-          }
-          icon="refresh"
-          onPress={() => {
-            catalog.refresh();
-            position.refresh();
-          }}
-        />
-      }
       onBack={leaveDetail}
       refreshControl={
         <RefreshControl

@@ -132,16 +132,7 @@ export default function SettingsScreen() {
         restoreFocusRef={recentRecipientsLauncherRef}
         title="Delete recent recipients?"
         visible={recentRecipientDeletionReviewVisible}
-      >
-        <WrenListSection title="Stored data">
-          <WrenListRow
-            showChevron={false}
-            subtitle="Successful local send recipients only"
-            title="Recent recipients"
-            trailing={<Text style={styles.value}>Delete</Text>}
-          />
-        </WrenListSection>
-      </WrenReviewOverlay>
+      />
       <WrenListSection title="App">
         <WrenListRow
           accessibilityHint="Opens notification settings"

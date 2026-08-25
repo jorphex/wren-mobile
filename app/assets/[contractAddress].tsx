@@ -44,7 +44,6 @@ import {
 } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
-import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import {
   WrenFilmFrame,
@@ -112,14 +111,13 @@ export default function AssetDetailScreen() {
   const [review, setReview] = useState<"remove">();
   const [hideSaving, setHideSaving] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(false);
+  const [technicalVisible, setTechnicalVisible] = useState(false);
   const generation = useRef(0);
   const copyGeneration = useRef(0);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(
-    null,
-  );
+  const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
   const focused = useRef(false);
   const allowRemoval = useRef(false);
 
@@ -294,7 +292,8 @@ export default function AssetDetailScreen() {
     portfolio.phase === "ready" && definition
       ? portfolio.portfolio.tokens.find(
           (candidate) =>
-            assetPortfolioTokenDefinition(candidate).assetId === definition.assetId,
+            assetPortfolioTokenDefinition(candidate).assetId ===
+            definition.assetId,
         )?.balance
       : undefined;
   const selectedNetworkMatches =
@@ -352,12 +351,10 @@ export default function AssetDetailScreen() {
     const hidden = privacy.hiddenAssetIds.has(privacyScope.assetId);
     hideAlert.run(() => {
       setHideSaving(true);
-      void privacy
-        .setAssetHidden(privacyScope, !hidden)
-        .finally(() => {
-          if (focused.current) setHideSaving(false);
-          hideAlert.release();
-        });
+      void privacy.setAssetHidden(privacyScope, !hidden).finally(() => {
+        if (focused.current) setHideSaving(false);
+        hideAlert.release();
+      });
     });
   }, [hideAlert, hideSaving, privacy, privacyScope, review]);
   const cancelReview = useCallback(() => {
@@ -412,194 +409,181 @@ export default function AssetDetailScreen() {
         }
         title={definition?.symbol ?? "Token"}
       >
-      {loading ? (
-        <WrenStateView
-          kind="loading"
-          message="Reading token details on this device."
-          title="Loading token…"
-        />
-      ) : !detail || !definition ? (
-        <WrenStateView
-          actionLabel={loadRetryable ? "Try again" : "Back to assets"}
-          kind="error"
-          message={message ?? "Token unavailable."}
-          onAction={() => {
-            if (loadRetryable) void load();
-            else router.replace("/assets");
-          }}
-          title="Token unavailable"
-        />
-      ) : (
-        <View style={styles.flow}>
-          <View style={styles.hero}>
-            <AssetMark
-              chainId={definition.chainId}
-              contractAddress={definition.contractAddress}
-              symbol={definition.symbol}
-            />
-            <View style={styles.heroCopy}>
-              <Text style={styles.network}>{detail.networkName}</Text>
-              <Text style={styles.name}>{definition.name}</Text>
-              <Text style={styles.symbol}>{definition.symbol}</Text>
+        {loading ? (
+          <WrenStateView
+            kind="loading"
+            message="Reading token details on this device."
+            title="Loading token…"
+          />
+        ) : !detail || !definition ? (
+          <WrenStateView
+            actionLabel={loadRetryable ? "Try again" : "Back to assets"}
+            kind="error"
+            message={message ?? "Token unavailable."}
+            onAction={() => {
+              if (loadRetryable) void load();
+              else router.replace("/assets");
+            }}
+            title="Token unavailable"
+          />
+        ) : (
+          <View style={styles.flow}>
+            <View style={styles.hero}>
+              <AssetMark
+                chainId={definition.chainId}
+                contractAddress={definition.contractAddress}
+                symbol={definition.symbol}
+              />
+              <View style={styles.heroCopy}>
+                <Text style={styles.network}>{detail.networkName}</Text>
+                <Text style={styles.name}>{definition.name}</Text>
+                <Text style={styles.symbol}>{definition.symbol}</Text>
+              </View>
             </View>
-          </View>
-          <View
-            accessibilityLiveRegion="polite"
-            accessibilityState={{ busy: portfolio.phase === "loading" }}
-            style={styles.balanceGroup}
-          >
-            <Text style={styles.balance}>
-              {privacy.accountValuesHidden
-                ? MASKED_BALANCE_VALUE
-                : selectedBalance?.phase === "ready"
-                ? formatAssetAmount(
-                    selectedBalance.snapshot.baseUnits,
-                    definition.decimals,
-                    definition.symbol,
-                  )
-                : portfolio.phase === "loading"
-                  ? "Reading balance…"
-                  : portfolio.phase === "ready" && !selectedNetworkMatches
-                    ? `Switch to ${detail.networkName} to load`
-                    : "Balance unavailable"}
-            </Text>
-            {selectedBalance?.phase === "ready" ? (
-              <Text style={styles.anchor}>
-                Block {String(selectedBalance.snapshot.anchor.number)}
+            <View
+              accessibilityLiveRegion="polite"
+              accessibilityState={{ busy: portfolio.phase === "loading" }}
+              style={styles.balanceGroup}
+            >
+              <Text style={styles.balance}>
+                {privacy.accountValuesHidden
+                  ? MASKED_BALANCE_VALUE
+                  : selectedBalance?.phase === "ready"
+                    ? formatAssetAmount(
+                        selectedBalance.snapshot.baseUnits,
+                        definition.decimals,
+                        definition.symbol,
+                      )
+                    : portfolio.phase === "loading"
+                      ? "Reading balance…"
+                      : portfolio.phase === "ready" && !selectedNetworkMatches
+                        ? `Switch to ${detail.networkName} to load`
+                        : "Balance unavailable"}
+              </Text>
+              {portfolio.phase === "error" ? (
+                <View style={styles.inlineError}>
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {portfolio.message}
+                  </Text>
+                  <WrenButton
+                    label="Try again"
+                    onPress={portfolio.refresh}
+                    variant="secondary"
+                  />
+                </View>
+              ) : null}
+            </View>
+
+            <View style={styles.section}>
+              <AssetSectionLabel>Token</AssetSectionLabel>
+              <WrenFilmFrame seed={2}>
+                <WrenSunkenWell style={styles.facts}>
+                  <AssetFact
+                    label="Contract"
+                    mono
+                    value={definition.contractAddress}
+                  />
+                  <AssetFact
+                    label="Source"
+                    value={
+                      detail.kind === "custom"
+                        ? "Contract-reported · unverified"
+                        : "Wren reviewed catalog"
+                    }
+                  />
+                </WrenSunkenWell>
+              </WrenFilmFrame>
+            </View>
+            <WrenActionShelf>
+              <WrenButton
+                label={copyFeedback ? "Copied" : "Copy contract"}
+                onPress={() => void copyContract()}
+                variant="secondary"
+              />
+              <WrenButton
+                label={technicalVisible ? "Hide details" : "More details"}
+                onPress={() => setTechnicalVisible((visible) => !visible)}
+                variant="secondary"
+              />
+            </WrenActionShelf>
+            {copyFeedback ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={styles.visuallyHidden}
+              >
+                Contract address copied.
               </Text>
             ) : null}
-            {portfolio.phase === "error" ? (
-              <View style={styles.inlineError}>
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {portfolio.message}
-                </Text>
+
+            {technicalVisible ? (
+              <View style={styles.section}>
+                <AssetSectionLabel>Technical details</AssetSectionLabel>
+                <WrenFilmFrame seed={4}>
+                  <WrenSunkenWell style={styles.facts}>
+                    <AssetFact
+                      label="Decimals"
+                      value={String(definition.decimals)}
+                    />
+                    {detail.kind === "custom" ? (
+                      <AssetFact
+                        label="Observed block"
+                        mono
+                        value={String(detail.record.observation.anchor.number)}
+                      />
+                    ) : (
+                      <AssetFact
+                        label="Catalog revision"
+                        value={String(detail.catalog.catalogRevision)}
+                      />
+                    )}
+                  </WrenSunkenWell>
+                </WrenFilmFrame>
+              </View>
+            ) : null}
+            {!selectedNetworkMatches && portfolio.phase === "ready" ? (
+              <Text style={styles.note}>
+                {detail.networkEnabled
+                  ? `Switch to ${detail.networkName} to read this balance.`
+                  : `Enable ${detail.networkName} to read this balance.`}
+              </Text>
+            ) : null}
+            {message ? (
+              <Text accessibilityRole="alert" style={styles.errorInline}>
+                {message}
+              </Text>
+            ) : null}
+            {privacy.error ? (
+              <Text accessibilityRole="alert" style={styles.errorInline}>
+                {privacy.error}
+              </Text>
+            ) : null}
+            {privacyScope ? (
+              <WrenButton
+                busy={privacy.saving}
+                busyLabel="Saving…"
+                label={
+                  privacy.hiddenAssetIds.has(privacyScope.assetId)
+                    ? "Show token"
+                    : "Hide token"
+                }
+                onPress={changeTokenVisibility}
+                variant="secondary"
+              />
+            ) : null}
+            {detail.kind === "custom" ? (
+              <View style={styles.removeAction}>
                 <WrenButton
-                  label="Try again"
-                  onPress={portfolio.refresh}
-                  variant="secondary"
+                  busy={removing}
+                  busyLabel="Removing…"
+                  label="Remove local token"
+                  onPress={remove}
+                  ref={removalLauncherRef}
+                  variant="danger"
                 />
               </View>
             ) : null}
           </View>
-
-          <View style={styles.section}>
-            <AssetSectionLabel>Token details</AssetSectionLabel>
-            <WrenFilmFrame seed={2}>
-              <WrenSunkenWell style={styles.facts}>
-                <AssetFact
-                  label="Contract"
-                  mono
-                  value={definition.contractAddress}
-                />
-                <AssetFact
-                  label="Decimals"
-                  value={String(definition.decimals)}
-                />
-              </WrenSunkenWell>
-            </WrenFilmFrame>
-          </View>
-          <WrenButton
-            label={copyFeedback ? "Contract copied" : "Copy contract"}
-            onPress={() => void copyContract()}
-            variant="secondary"
-          />
-          {copyFeedback ? (
-            <Text accessibilityLiveRegion="polite" style={styles.visuallyHidden}>
-              Contract address copied.
-            </Text>
-          ) : null}
-
-          {detail.kind === "custom" ? (
-            <View style={styles.section}>
-              <AssetSectionLabel>Added to Wren</AssetSectionLabel>
-              <WrenFilmFrame seed={4}>
-                <WrenSunkenWell style={styles.facts}>
-                <AssetFact
-                  label="Observed block"
-                  mono
-                  value={String(detail.record.observation.anchor.number)}
-                />
-                <AssetFact
-                  label="Added"
-                  value={new Date(
-                    detail.record.userAcceptedAtMs,
-                  ).toLocaleString()}
-                />
-                </WrenSunkenWell>
-              </WrenFilmFrame>
-            </View>
-          ) : (
-            <View style={styles.section}>
-              <AssetSectionLabel>Discovery</AssetSectionLabel>
-              <WrenFilmFrame seed={5}>
-                <WrenSunkenWell style={styles.facts}>
-                <AssetFact label="Source" value="Wren reviewed catalog" />
-                <AssetFact
-                  label="Catalog revision"
-                  value={String(detail.catalog.catalogRevision)}
-                />
-                </WrenSunkenWell>
-              </WrenFilmFrame>
-            </View>
-          )}
-          <View style={styles.sourceNote}>
-            <WrenEvidenceText
-              trust={detail.kind === "custom" ? "configured-rpc" : "reviewed"}
-            >
-              {detail.kind === "custom"
-                ? "Contract-reported through your configured RPC"
-                : "Reviewed discovery candidate"}
-            </WrenEvidenceText>
-            <Text style={styles.note}>
-              {detail.kind === "custom"
-                ? "Name and symbol were read from this contract through your RPC. They are not verified by Wren."
-                : "Wren only shows this bundled candidate after your configured RPC reports a nonzero balance for the selected account."}
-            </Text>
-          </View>
-          {!selectedNetworkMatches && portfolio.phase === "ready" ? (
-            <Text style={styles.note}>
-              {detail.networkEnabled
-                ? `Switch to ${detail.networkName} to read this balance.`
-                : `Enable ${detail.networkName} to read this balance.`}
-            </Text>
-          ) : null}
-          {message ? (
-            <Text accessibilityRole="alert" style={styles.errorInline}>
-              {message}
-            </Text>
-          ) : null}
-          {privacy.error ? (
-            <Text accessibilityRole="alert" style={styles.errorInline}>
-              {privacy.error}
-            </Text>
-          ) : null}
-          {privacyScope ? (
-            <WrenButton
-              busy={privacy.saving}
-              busyLabel="Saving…"
-              label={
-                privacy.hiddenAssetIds.has(privacyScope.assetId)
-                  ? "Show token"
-                  : "Hide token"
-              }
-              onPress={changeTokenVisibility}
-              variant="secondary"
-            />
-          ) : null}
-          {detail.kind === "custom" ? (
-            <View style={styles.removeAction}>
-              <WrenButton
-                busy={removing}
-                busyLabel="Removing…"
-                label="Remove local token"
-                onPress={remove}
-                ref={removalLauncherRef}
-                variant="danger"
-              />
-            </View>
-          ) : null}
-        </View>
-      )}
+        )}
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Remove token"
@@ -618,7 +602,7 @@ export default function AssetDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  flow: { gap: wrenSpace[6] },
+  flow: { gap: wrenSpace[4] },
   hero: {
     alignItems: "center",
     flexDirection: "row",
@@ -641,21 +625,20 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   balanceGroup: { gap: 2 },
-  inlineError: { alignItems: "flex-start", gap: wrenSpace[2], marginTop: wrenSpace[2] },
+  inlineError: {
+    alignItems: "flex-start",
+    gap: wrenSpace[2],
+    marginTop: wrenSpace[2],
+  },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
   balance: {
     ...wrenTextStyles.heading,
     fontFamily: wrenTextStyles.mono.fontFamily,
   },
-  anchor: {
-    ...wrenTextStyles.mono,
-    color: wrenColors.textMuted,
-  },
-  section: { gap: wrenSpace[3] },
+  section: { gap: wrenSpace[2] },
   facts: {
     paddingHorizontal: wrenSpace[3],
   },
-  sourceNote: { gap: wrenSpace[2] },
   visuallyHidden: {
     height: 1,
     opacity: 0,

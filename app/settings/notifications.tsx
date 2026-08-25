@@ -137,8 +137,7 @@ export default function NotificationSettingsScreen() {
           <WrenListSection
             footer={
               <Text style={styles.supportingCopy}>
-                Background checks are best effort and may run for up to 30 days.
-                Alerts contain no wallet details, sound, or badge.
+                Best-effort local checks. Alerts hide wallet details.
               </Text>
             }
             title="Local alerts"

@@ -346,16 +346,10 @@ export default function VaultSettingsScreen() {
             </WrenListSection>
           ) : null}
           <WrenFormSection title="Delete vault">
-            {vaultLifecycle.phase === "starting" ? (
-              <WrenNotice
-                message="Deletion stays disabled until this check finishes."
-                tone="pending"
-                title="Checking secure storage"
-              />
-            ) : vaultLifecycle.phase === "error" ? (
+            {vaultLifecycle.phase === "error" ? (
               <View style={styles.retry}>
                 <WrenNotice
-                  message="Deletion remains disabled."
+                  message="Try the secure-storage check again."
                   tone="warning"
                   title="Could not check secure storage"
                 />
@@ -367,9 +361,9 @@ export default function VaultSettingsScreen() {
               </View>
             ) : !nativeAvailable ? (
               <WrenNotice
-                message="This build or device has not passed the required checks."
+                message="Secure deletion is unavailable on this device."
                 tone="warning"
-                title="Vault deletion is not available right now"
+                title="Cannot delete vault"
               />
             ) : null}
             <WrenButton

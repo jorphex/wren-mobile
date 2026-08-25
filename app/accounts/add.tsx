@@ -429,16 +429,10 @@ export default function AddAccountScreen() {
             </View>
           ) : null}
           <View style={styles.localStatus}>
-            {vault.phase === "starting" ? (
-              <WrenNotice
-                message="Checking device security."
-                tone="pending"
-                title="Checking wallet support"
-              />
-            ) : vault.phase === "error" ? (
+            {vault.phase === "error" ? (
               <View style={styles.retry}>
                 <WrenNotice
-                  message="Watch address remains available."
+                  message="Try again before adding an account."
                   tone="warning"
                   title="Could not check secure storage"
                 />

@@ -12,7 +12,7 @@ test("settings data only transports the bounded public settings export", async (
   assert.match(source, /previewWrenMobileSettingsExportRestore/u);
   assert.match(source, /applyWrenMobileSettingsExportRestore/u);
   assert.match(source, /file\?\.delete\(\)/u);
-  assert.match(source, /not a wallet backup/u);
+  assert.match(source, /Wallets and secrets are not included/u);
   assert.match(source, /WrenReviewOverlay/u);
   assert.match(source, /type SettingsDataStatus/u);
   assert.match(source, /tone: "uncertain"/u);

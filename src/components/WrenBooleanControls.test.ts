@@ -43,16 +43,15 @@ test("settings use true switches and give a blocked notification permission a sy
   assert.match(settings, /accessibilityLiveRegion: "polite" as const/u);
   assert.match(notifications, /<WrenSwitch/u);
   assert.match(notifications, /label="Open system settings"/u);
-  assert.match(notifications, /Background checks are best effort/u);
-  assert.match(notifications, /Alerts contain no wallet details, sound, or/u);
-  assert.match(notifications, /may run for up to 30 days/u);
+  assert.match(notifications, /Best-effort local checks/u);
+  assert.match(notifications, /Alerts hide wallet details/u);
   assert.doesNotMatch(notifications, /Privacy-preserving status only/u);
   assert.doesNotMatch(notifications, /Bounded local evidence/u);
   assert.match(
     notifications,
     /permissionIssue === "blocked" \|\| permissionIssue === "declined"/u,
   );
-  assert.match(about, /Use test funds only/u);
+  assert.match(about, /Qualification · test funds only/u);
   assert.match(about, /accessibilityRole="link"/u);
   assert.match(about, /https:\/\/github\.com\/jorphex\/wren-mobile/u);
   assert.match(rootLayout, /<QualificationStatusMarker \/>/u);

@@ -28,7 +28,6 @@ import {
   wrenTargets,
   wrenTextStyles,
 } from "../../design/wren";
-import { WrenHeaderAction } from "../WrenHeaderAction";
 import { WrenButton } from "../WrenButton";
 import { WrenInput } from "../WrenInput";
 import { WrenNotice } from "../WrenNotice";
@@ -75,22 +74,12 @@ export function ActivityScreen({
       filterActivityEntries(snapshot.entries, NO_ARCHIVED_ACTIVITY, filters),
     [filters, snapshot.entries],
   );
-  const loading = snapshot.phase === "loading" || refreshing;
   const hasNotice = snapshot.phase === "stale" || snapshot.truncated;
   const canControl = snapshot.phase === "ready" || snapshot.phase === "stale";
 
   return (
     <WrenScreen
       contentStyle={styles.screenContent}
-      headerAction={
-        <WrenHeaderAction
-          accessibilityLabel="Refresh activity"
-          busy={loading}
-          disabled={loading}
-          icon="refresh"
-          onPress={onRefresh}
-        />
-      }
       {...(onBack ? { onBack } : {})}
       presentation={onBack ? "route" : "tab"}
       scroll={false}
@@ -175,7 +164,7 @@ export function ActivityScreen({
             <>
               {onClear && snapshot.entries.some(canClearActivityEntry) ? (
                 <WrenButton
-                  accessibilityHint="Removes eligible recent records, all settled connected-app and incoming-token presentation records, and saved recent recipients. Older transaction records not shown stay on this device."
+                  accessibilityHint="Opens a review before clearing eligible local records"
                   accessibilityLabel="Clear recent Activity records"
                   label="Clear recent records"
                   onPress={() =>

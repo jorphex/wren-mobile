@@ -193,5 +193,5 @@ const styles = StyleSheet.create({
     right: 6,
     width: 122,
   },
-  birdLargeText: { opacity: 0.18 },
+  birdLargeText: { display: "none" },
 });

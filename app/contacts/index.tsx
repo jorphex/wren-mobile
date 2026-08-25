@@ -5,7 +5,7 @@ import { useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState, type ComponentRef } from "react";
-import { FlatList, StyleSheet, Text, View } from "react-native";
+import { FlatList, StyleSheet, View } from "react-native";
 
 import {
   listContacts,
@@ -38,7 +38,6 @@ import {
   useWrenLargeTextLayout,
   wrenColors,
   wrenSpace,
-  wrenTextStyles,
 } from "../../src/design/wren";
 import { compactAddress } from "../../src/design/addressPresentation";
 import type { Contact } from "../../src/domain/contact";
@@ -372,15 +371,6 @@ export default function ContactsScreen() {
                   returnKeyType="search"
                   value={query}
                 />
-                {query.trim().length > 0 ? (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    style={styles.resultStatus}
-                  >
-                    {visibleContacts.length}{" "}
-                    {visibleContacts.length === 1 ? "contact" : "contacts"}
-                  </Text>
-                ) : null}
                 <View
                   style={[
                     styles.archiveActions,
@@ -430,7 +420,7 @@ export default function ContactsScreen() {
                     >
                       <WrenListRow
                         accessibilityHint="View or edit this saved contact"
-                        accessibilityLabel={`${contact.label}, full address ${contact.address}, ${contactProvenance(contact)}, not verified by Wren`}
+                        accessibilityLabel={`${contact.label}, full address ${contact.address}${contactProvenance(contact) ? `, ${contactProvenance(contact)}` : ""}, not verified by Wren`}
                         leading={
                           <WrenIcon
                             color={wrenColors.textSecondary}
@@ -447,7 +437,9 @@ export default function ContactsScreen() {
                         showChevron
                         subtitle={[
                           compactAddress(contact.address),
-                          contactProvenance(contact),
+                          ...(contactProvenance(contact)
+                            ? [contactProvenance(contact)!]
+                            : []),
                           ...(largeText &&
                           contact.note &&
                           Array.from(contact.note).length <= 48
@@ -467,7 +459,7 @@ export default function ContactsScreen() {
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Continue to share"
-        consequence="The export includes addresses, names, notes, and source details as plain text. It has no wallet secrets."
+        consequence="Shares names, addresses, notes, and source details as plain text. Wallet secrets are not included."
         onCancel={() => {
           if (exportGeneration !== undefined) {
             finishArchive(exportGeneration);
@@ -477,18 +469,12 @@ export default function ContactsScreen() {
         restoreFocusRef={exportLauncherRef}
         title="Export plaintext contacts?"
         visible={exportGeneration !== undefined}
-      >
-        <WrenNotice
-          message="Review the destination before sharing. Wren deletes its temporary cache copy after the share flow finishes."
-          title="Plain-text export"
-          tone="warning"
-        />
-      </WrenReviewOverlay>
+      />
       <WrenReviewOverlay
         confirmLabel="Import contacts"
         consequence={
           pendingImport
-            ? `${contactImportSummary(pendingImport.preview)} Names are local labels. Wren does not verify addresses.`
+            ? `${contactImportSummary(pendingImport.preview)} Matching contacts stay unchanged. Wren does not verify addresses.`
             : "Review the import before continuing."
         }
         onCancel={() => {
@@ -498,13 +484,7 @@ export default function ContactsScreen() {
         restoreFocusRef={importLauncherRef}
         title="Import Wren contacts?"
         visible={pendingImport !== undefined}
-      >
-        <WrenNotice
-          message="Existing matching contacts are not overwritten. Check imported addresses outside Wren before sending."
-          title="Labels do not verify addresses"
-          tone="warning"
-        />
-      </WrenReviewOverlay>
+      />
     </>
   );
 }
@@ -514,7 +494,6 @@ const styles = StyleSheet.create({
   content: { gap: 0 },
   search: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
   contactSpaced: { marginTop: wrenSpace[1] },
-  resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   emptyContacts: { gap: wrenSpace[3] },
   emptyArchive: { gap: wrenSpace[3] },
   emptyActions: { flexDirection: "row", gap: wrenSpace[3] },
@@ -523,6 +502,6 @@ const styles = StyleSheet.create({
   archiveButton: { flex: 1 },
 });
 
-function contactProvenance(contact: Contact): string {
+function contactProvenance(contact: Contact): string | undefined {
   return compactContactOutsideWrenStatus(contact.checkedOutsideWrenAt);
 }

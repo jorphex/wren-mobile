@@ -22,6 +22,7 @@ import {
 import { validateCustomChainForm } from "../../src/application/customChainForm";
 import { RpcAdapterError } from "../../src/adapters/rpc/router";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenCheckbox } from "../../src/components/WrenCheckbox";
 import { WrenInput } from "../../src/components/WrenInput";
@@ -155,6 +156,16 @@ export default function AddNetworkScreen() {
 
   return (
     <WrenScreen
+      actionShelf={
+        <WrenActionShelf>
+          <WrenButton
+            busy={verifying}
+            busyLabel="Verifying…"
+            label="Verify and add network"
+            onPress={() => void verifyAndSave()}
+          />
+        </WrenActionShelf>
+      }
       backLabel="Networks"
       onBack={leaveAddNetwork}
       subtitle="Wren checks the endpoint’s chain ID before saving."
@@ -302,8 +313,8 @@ export default function AddNetworkScreen() {
         </WrenFormSection>
 
         <WrenNotice
-          message="Wren checks the network ID but cannot verify the endpoint. The endpoint can see your IP address and requests."
-          title="Endpoint identity and privacy"
+          message="Wren checks only the chain ID. The provider can see your IP address and requests."
+          title="RPC privacy"
           tone="warning"
         />
 
@@ -325,12 +336,6 @@ export default function AddNetworkScreen() {
             tone="danger"
           />
         ) : null}
-        <WrenButton
-          busy={verifying}
-          busyLabel="Verifying…"
-          label="Verify and add network"
-          onPress={() => void verifyAndSave()}
-        />
       </View>
     </WrenScreen>
   );

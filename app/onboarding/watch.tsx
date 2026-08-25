@@ -1,7 +1,7 @@
 import { useNavigation, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import {
   admitOnboardingWatchAccount,
@@ -23,7 +23,7 @@ import { WrenInput } from "../../src/components/WrenInput";
 import { WrenFormSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { wrenSpace } from "../../src/design/wren";
 import {
   canonicalizeAccountLabel,
   MAX_ACCOUNT_LABEL_LENGTH,
@@ -227,13 +227,7 @@ export default function OnboardingWatchScreen() {
       subtitle="Track an EVM address without signing."
       title="Watch account"
     >
-      {vault.phase === "starting" ? (
-        <WrenNotice
-          message="Checking for unfinished wallet setup…"
-          tone="pending"
-          title="Checking secure storage"
-        />
-      ) : vault.phase === "error" ? (
+      {vault.phase === "error" ? (
         <View style={styles.status}>
           <WrenNotice
             message="Wren must check secure storage before adding a watch account."
@@ -311,12 +305,10 @@ export default function OnboardingWatchScreen() {
           title="Watch account was not added"
         />
       ) : null}
-      <Text style={styles.note}>This account cannot sign transactions.</Text>
     </WrenScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  note: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   status: { gap: wrenSpace[2] },
 });

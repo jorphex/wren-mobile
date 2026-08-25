@@ -71,8 +71,7 @@ export default function NetworksScreen() {
   const [loadError, setLoadError] = useState<string>();
   const [loadingVisible, setLoadingVisible] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [feedback, setFeedback] =
-    useState<Readonly<{ tone: "error" | "status"; text: string }>>();
+  const [feedback, setFeedback] = useState<string>();
   const [deleteCandidate, setDeleteCandidate] = useState<EvmChainConfig>();
   const [deleteSucceeded, setDeleteSucceeded] = useState(false);
   const mutationInFlight = useRef(false);
@@ -153,7 +152,6 @@ export default function NetworksScreen() {
     id: string,
     action: "toggle" | "delete",
     operation: () => Promise<void>,
-    successMessage?: string,
   ): Promise<boolean> => {
     if (mutationInFlight.current) return false;
     mutationInFlight.current = true;
@@ -162,15 +160,12 @@ export default function NetworksScreen() {
     try {
       await operation();
       const reloaded = await refresh();
-      if (reloaded && successMessage)
-        setFeedback({ tone: "status", text: successMessage });
       return Boolean(reloaded);
     } catch {
       await refresh();
-      setFeedback({
-        tone: "error",
-        text: "Could not finish that network change. Check the current state before trying again.",
-      });
+      setFeedback(
+        "Could not save that change. Check the switch and try again.",
+      );
       return false;
     } finally {
       mutationInFlight.current = false;
@@ -191,10 +186,7 @@ export default function NetworksScreen() {
 
   const remove = (chain: EvmChainConfig) => {
     if (snapshot?.selected.id === chain.id) {
-      setFeedback({
-        tone: "error",
-        text: "Choose another wallet network before deleting this one.",
-      });
+      setFeedback("Choose another active network before deleting this one.");
       return;
     }
     setDeleteSucceeded(false);
@@ -204,11 +196,8 @@ export default function NetworksScreen() {
   const confirmRemove = async () => {
     if (!deleteCandidate || mutationInFlight.current) return;
     const chain = deleteCandidate;
-    const deleted = await runMutation(
-      chain.id,
-      "delete",
-      () => deleteCustomChain(database, nativeAuthorityCoordinator, chain.id),
-      `${displayNameFor(chain)} was deleted.`,
+    const deleted = await runMutation(chain.id, "delete", () =>
+      deleteCustomChain(database, nativeAuthorityCoordinator, chain.id),
     );
     if (deleted) {
       setDeleteSucceeded(true);
@@ -356,19 +345,15 @@ export default function NetworksScreen() {
         )}
         {snapshot && feedback ? (
           <WrenNotice
-            message={feedback.text}
-            title={
-              feedback.tone === "error"
-                ? "Network did not change"
-                : "Network updated"
-            }
-            tone={feedback.tone === "error" ? "danger" : "success"}
+            message={feedback}
+            title="Network did not change"
+            tone="danger"
           />
         ) : null}
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Delete network"
-        consequence="This permanently removes the custom network, its configured RPC endpoints, and locally added token definitions for this chain from this device. Apps using the network will disconnect."
+        consequence="Deletes this local network, its RPC endpoints, and its local token definitions. Connected apps disconnect; on-chain assets and history stay unchanged."
         kind="destructive"
         {...(deleteSucceeded ? { dismissRestoreFocusRef: addNetworkRef } : {})}
         onCancel={() => setDeleteCandidate(undefined)}
@@ -378,12 +363,7 @@ export default function NetworksScreen() {
         restoreFocusRef={deleteLauncherRef}
         title={`Delete ${deleteCandidate ? displayNameFor(deleteCandidate) : "network"}?`}
         visible={deleteCandidate !== undefined}
-      >
-        <WrenNotice
-          message="Your on-chain accounts, assets, and transactions are not changed. You can add the network and token definitions again later."
-          title="On-chain assets are not affected"
-        />
-      </WrenReviewOverlay>
+      />
     </>
   );
 }

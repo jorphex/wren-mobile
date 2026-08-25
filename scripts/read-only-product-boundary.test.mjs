@@ -193,9 +193,8 @@ test("account removal and pending vault recovery remain distinct", async () => {
     vault,
     /label=\{pending \? "Retry deletion" : "Review deletion"\}/u,
   );
-  assert.match(vault, /not available right now/u);
-  assert.match(vault, /build or device/u);
-  assert.match(vault, /Could not check secure storage/u);
+  assert.match(vault, /Secure deletion is unavailable on this device/u);
+  assert.match(vault, /Try the secure-storage check again/u);
   assert.match(vault, /onPress=\{vaultLifecycle\.refresh\}/u);
 });
 
@@ -227,7 +226,7 @@ test("Activity recovery uses durable exact-byte submission authority", async () 
   assert.match(detail, /reconcileProductionUncertainTransaction/u);
   assert.match(detail, /retryProductionUncertainTransaction/u);
   assert.match(detail, /Retry this transaction\?/u);
-  assert.match(detail, /It will not sign again/u);
+  assert.match(detail, /without signing again/u);
   assert.match(detail, /onSubmitSigned=\{/u);
   assert.match(detail, /onCheckStatus=\{/u);
   assert.match(detail, /onRequestRetry=\{/u);
@@ -285,8 +284,7 @@ test("Home keeps WalletConnect pairing, review, and session management distinct"
     /Connection request from \$\{proposalPresentation\?\.label \?\? "Unknown app"\}/u,
   );
   assert.match(wallet, /Switching accounts disconnects/u);
-  assert.match(presenter, /Domain check/u);
-  assert.match(presenter, /Domain checked/u);
+  assert.match(presenter, /label="Origin"/u);
   assert.match(presenter, /Not granted/u);
   assert.match(presenter, /presentWalletConnectMethods/u);
   assert.match(presenter, /networkPresentationName/u);
@@ -378,7 +376,7 @@ test("shared route motion stays native and respects Reduce Motion", async () => 
   assert.match(sendRoute, /<WrenScreen/u);
   assert.match(sendComposer, /<WrenSheet/u);
   assert.doesNotMatch(sendComposer, /<Modal/u);
-  assert.match(sheet, /animationType=\{reduceMotion \? "none" : "fade"\}/u);
+  assert.match(sheet, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
   assert.match(sheet, /useWrenReducedMotion/u);
 });
 

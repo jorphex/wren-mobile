@@ -8,7 +8,6 @@ import {
   EarnVaultRow,
 } from "../../src/components/earn/EarnPrimitives";
 import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
-import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import {
   WrenSelectionGroup,
@@ -44,15 +43,6 @@ export default function EarnOverviewScreen() {
 
   return (
     <WrenScreen
-      headerAction={
-        <WrenHeaderAction
-          accessibilityLabel="Refresh Earn vaults"
-          busy={refreshing}
-          disabled={refreshing}
-          icon="refresh"
-          onPress={catalog.refresh}
-        />
-      }
       hero={<EarnHero />}
       onBack={leaveEarn}
       refreshControl={
@@ -73,15 +63,15 @@ export default function EarnOverviewScreen() {
         <WrenStateView
           actionLabel="Try again"
           kind="error"
-          message={catalog.message ?? "Earn catalog could not be loaded."}
+          message={catalog.message ?? "Could not load Earn."}
           onAction={catalog.refresh}
           title="Earn is unavailable"
         />
       ) : catalog.phase === "loading" || !catalog.view ? (
         <WrenStateView
           kind="loading"
-          message="Reading the fixed Yearn catalog."
-          title="Loading vaults"
+          message="Loading vaults."
+          title="Loading Earn…"
         />
       ) : (
         <View style={styles.content}>
@@ -106,7 +96,7 @@ export default function EarnOverviewScreen() {
               ))}
             </WrenSelectionGroup>
           </WrenSunkenWell>
-          <EarnSection label="Selected vaults" list>
+          <EarnSection label="Vaults" list>
             {catalog.view.items
               .filter(
                 (item) =>

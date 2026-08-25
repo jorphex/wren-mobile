@@ -51,51 +51,35 @@ export function HomeAllAssetSection({
   onOpenToken: (contractAddress: string, chainId: string) => void;
   pricesStale: boolean;
 }>) {
+  const status = error
+    ? error
+    : hasUnavailable
+      ? "Some balances are unavailable."
+      : cached || balancesStale || pricesStale
+        ? "Some values are last known."
+        : loading
+          ? "Refreshing balances…"
+          : hasUnpriced
+            ? "Some assets have no current price."
+            : undefined;
+  const warning = Boolean(error || hasUnavailable);
   return (
     <WrenListSection
       footer={
-        cached ||
-        balancesStale ||
-        loading ||
-        error ||
-        pricesStale ||
-        hasUnavailable ||
-        hasUnpriced ? (
-          <>
-            {cached ? (
-              <Text accessibilityLiveRegion="polite" style={styles.cached}>
-                Showing last known balances while Wren refreshes.
-              </Text>
-            ) : null}
-            {balancesStale && !cached ? (
-              <Text accessibilityLiveRegion="polite" style={styles.cached}>
-                Some balances are last known. Refresh did not cover them.
-              </Text>
-            ) : null}
-            {loading && !cached ? (
-              <Text accessibilityLiveRegion="polite" style={styles.cached}>
-                Loading balances for enabled networks…
-              </Text>
-            ) : null}
-            {error ? (
-              <Text accessibilityRole="alert" style={styles.warning}>
-                {error}
-              </Text>
-            ) : null}
-            {pricesStale ? (
-              <Text accessibilityLiveRegion="polite" style={styles.cached}>
-                Showing last known prices. Refresh failed.
-              </Text>
-            ) : null}
-            {hasUnavailable ? (
-              <Text style={styles.warning}>Some balances are unavailable.</Text>
-            ) : null}
-            {hasUnpriced ? (
-              <Text style={styles.note}>
-                Some assets have no current price.
-              </Text>
-            ) : null}
-          </>
+        status ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            {...(warning ? { accessibilityRole: "alert" as const } : {})}
+            style={
+              warning
+                ? styles.warning
+                : hasUnpriced
+                  ? styles.note
+                  : styles.cached
+            }
+          >
+            {status}
+          </Text>
         ) : undefined
       }
       title="Assets"

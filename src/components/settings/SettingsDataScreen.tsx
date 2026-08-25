@@ -279,16 +279,12 @@ export function SettingsDataScreen({
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/settings")
       }
-      subtitle="Move selected local settings. Not wallet backup."
+      subtitle="Export or restore selected local preferences."
       title="Data"
     >
       <WrenLedgerSection
         footer={
-          <View style={styles.sectionFlow}>
-            <Text style={styles.note}>
-              Accounts, keys, contacts, custom networks, RPC URLs, and connected
-              apps stay in Wren.
-            </Text>
+          <View>
             <WrenButton
               disabled={busy}
               label="Export settings"
@@ -300,15 +296,14 @@ export function SettingsDataScreen({
         title="Export"
       >
         <WrenFactRow
-          detail="This is not a wallet backup."
+          detail="Wallets and secrets are not included."
           label="Includes"
-          value="Local privacy, notification, and built-in network settings"
+          value="Privacy, notifications, and built-in networks"
         />
       </WrenLedgerSection>
       <WrenLedgerSection flow title="Restore">
         <Text style={styles.note}>
-          Choose an export, review it, then restore. Existing custom networks,
-          RPC endpoints, contacts, accounts, keys, and connected apps stay.
+          Wallets, contacts, custom networks, and connections stay unchanged.
         </Text>
         <Text style={styles.modeLabel}>Built-in networks</Text>
         <WrenSunkenWell style={styles.restoreWell}>
@@ -366,29 +361,13 @@ export function SettingsDataScreen({
       ) : null}
       <WrenReviewOverlay
         confirmLabel="Continue to share"
-        consequence="The app or service you choose controls its copy."
+        consequence="Shares preferences and built-in network settings as plain text. Wallets and secrets are not included."
         onCancel={() => setExportReviewVisible(false)}
         onConfirm={exportSettings}
         restoreFocusRef={exportLauncherRef}
         title="Export plaintext settings?"
         visible={exportReviewVisible}
-      >
-        <WrenLedgerSection title="This file includes">
-          <WrenFactRow
-            label="Preferences"
-            value="Balance privacy, privacy cover, and notifications"
-          />
-          <WrenFactRow
-            label="Networks"
-            value="Enabled built-ins and selected built-in network"
-          />
-        </WrenLedgerSection>
-        <WrenNotice
-          message="It has no accounts, keys, recovery phrases, contacts, custom networks, RPC URLs, or connected apps."
-          title="Not a wallet backup"
-          tone="warning"
-        />
-      </WrenReviewOverlay>
+      />
     </WrenScreen>
   );
 }
@@ -483,7 +462,6 @@ const styles = StyleSheet.create({
   restoreModeLargeText: { flexDirection: "column" },
   restoreChoice: { flex: 1 },
   restoreWell: { padding: wrenSpace[1] },
-  sectionFlow: { gap: wrenSpace[3] },
   note: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   modeLabel: { ...wrenTextStyles.caption, color: wrenColors.textSecondary },
 });

@@ -7,7 +7,6 @@ import {
   WrenFactRow,
   WrenLedgerSection,
 } from "../../src/components/WrenLedger";
-import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import {
@@ -39,27 +38,21 @@ export default function AboutWrenScreen() {
             value={Constants.expoConfig?.version ?? "Unavailable"}
           />
           <WrenFactRow label="License" value="GPL-3.0" />
+          {WrenVaultModule.qualificationBuild === true ? (
+            <WrenFactRow
+              label="Channel"
+              value="Qualification · test funds only"
+            />
+          ) : null}
         </WrenLedgerSection>
-        {WrenVaultModule.qualificationBuild === true ? (
-          <WrenNotice
-            message="This build is for qualification. Use test funds only; they can be lost and have no value."
-            title="Qualification build"
-            tone="warning"
+        <WrenLedgerSection title="Custody">
+          <WrenFactRow label="Wallet data" value="Stored on this device" />
+          <WrenFactRow
+            label="Recovery"
+            value="Your recovery phrase or private key"
           />
-        ) : null}
-        <WrenNotice
-          message="Wren stores wallet data on this device. It has no Wren account or cloud wallet backend."
-          title="Local wallet data"
-        />
-        <WrenNotice
-          message="Wren cannot recover a recovery phrase, private key, or funds. Never share them with anyone. No online support or security-report address is configured in this build."
-          title="Security and support"
-          tone="warning"
-        />
-        <Text style={styles.label}>
-          Third-party services and open-source licenses are governed by their
-          own terms and licenses.
-        </Text>
+          <WrenFactRow label="Cloud account" value="None" />
+        </WrenLedgerSection>
         <Pressable
           accessibilityHint="Opens the Wren source repository in your browser"
           accessibilityRole="link"
@@ -75,7 +68,6 @@ export default function AboutWrenScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[5] },
-  label: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   link: { justifyContent: "center", minHeight: wrenTargets.action },
   linkPressed: { opacity: 0.68 },
   linkText: { ...wrenTextStyles.body, color: wrenColors.gold },

@@ -100,15 +100,9 @@ test("account detail renders only first-hop configured-RPC EIP-7702 awareness", 
     /if \(!active\.current\) \{\s+cancelSecureExecution\(\);/u,
   );
   assert.match(detail, /cancelProductionTransactionExecution/u);
-  assert.match(detail, /WrenReviewOverlay/u);
-  assert.match(detail, /confirmLabel="Enter native review"/u);
-  assert.match(detail, /This app overlay grants no signing authority/u);
-  assert.match(
-    detail,
-    /if \(!active\.current\) \{\s+cancelSecureExecution\(\);\s+setReviewVisible\(false\)/u,
-  );
-  assert.match(detail, /title="Removal submitted"/u);
-  assert.match(detail, /title="Submission needs attention"/u);
+  assert.doesNotMatch(detail, /confirmLabel="Enter native review"/u);
+  assert.match(detail, /label="Remove delegation"/u);
+  assert.match(detail, /pathname: "\/activity\/\[operationId\]"/u);
   assert.match(detail, /title="Delegation not removed"/u);
   assert.doesNotMatch(detail, /Alert\.alert/u);
   assert.match(detail, /vault\.status\.canRevokeEip7702 !== true/u);

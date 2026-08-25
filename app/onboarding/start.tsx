@@ -322,13 +322,7 @@ export default function OnboardingStartScreen() {
             </View>
           ) : null}
           <View style={styles.localStatus}>
-            {vault.phase === "starting" ? (
-              <WrenNotice
-                message="Checking secure storage…"
-                tone="pending"
-                title="Checking local wallet support"
-              />
-            ) : vault.phase === "error" ? (
+            {vault.phase === "error" ? (
               <View style={styles.retry}>
                 <WrenNotice
                   message="Try the secure storage check again before choosing how to continue."
@@ -378,9 +372,7 @@ export default function OnboardingStartScreen() {
               working={activeFlow === "import-seed"}
             />
             <AccountSetupOption
-              disabled={
-                busy || existingAdmission !== "none" || vault.phase !== "ready"
-              }
+              disabled={busy || existingAdmission !== "none"}
               icon="eye"
               onPress={() => navigateOnce("/onboarding/watch")}
               subtitle="Track balances and activity without signing."
@@ -453,16 +445,12 @@ export default function OnboardingStartScreen() {
               disabled={
                 busy ||
                 existingAdmission !== "none" ||
-                vault.phase !== "ready" ||
                 Boolean(recoverableVaultId)
               }
               label="Continue without an account"
               onPress={() => void finishWithoutAccount()}
               variant="secondary"
             />
-            <Text style={styles.withoutAccountNote}>
-              You can add an account later from Control.
-            </Text>
           </View>
         </>
       )}
@@ -515,9 +503,4 @@ const styles = StyleSheet.create({
   unavailable: { ...wrenTextStyles.small, color: wrenColors.warning },
   pending: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   withoutAccount: { gap: wrenSpace[2] },
-  withoutAccountNote: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    textAlign: "center",
-  },
 });

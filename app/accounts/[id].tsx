@@ -166,6 +166,12 @@ export default function AccountDetailScreen() {
   const privateKeyVaultId =
     detail?.account.type === "private-key" ? detail.account.vaultId : undefined;
 
+  useEffect(() => {
+    if (accountAdded) {
+      AccessibilityInfo.announceForAccessibility("Account added");
+    }
+  }, [accountAdded]);
+
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
     const identityChanged = loadedAccountId.current !== accountId;
@@ -462,9 +468,6 @@ export default function AccountDetailScreen() {
         />
       ) : (
         <View style={styles.content}>
-          {accountAdded ? (
-            <WrenNotice tone="success" title="Account added" />
-          ) : null}
           {error ? (
             <WrenNotice
               message={error}
@@ -816,13 +819,9 @@ function Eip7702RevocationAction({
   const navigateOnce = useSingleNavigation();
   const vault = useVaultLifecycle(database);
   const [busy, setBusy] = useState(false);
-  const [reviewVisible, setReviewVisible] = useState(false);
-  const [outcome, setOutcome] = useState<
-    "submitted" | "needs-attention" | "failed"
-  >();
+  const [failed, setFailed] = useState(false);
   const active = useRef(false);
   const execution = useRef<AbortController | undefined>(undefined);
-  const reviewLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
   const cancelSecureExecution = useCallback(() => {
     const activeExecution = execution.current;
     execution.current = undefined;
@@ -841,7 +840,6 @@ function Eip7702RevocationAction({
         active.current = state === "active";
         if (!active.current) {
           cancelSecureExecution();
-          setReviewVisible(false);
           setBusy(false);
           onBusyChange(false);
         }
@@ -852,7 +850,6 @@ function Eip7702RevocationAction({
         subscription.remove();
         onBusyChange(false);
         setBusy(false);
-        setReviewVisible(false);
       };
     }, [cancelSecureExecution, onBusyChange]),
   );
@@ -873,7 +870,7 @@ function Eip7702RevocationAction({
     const controller = new AbortController();
     execution.current = controller;
     setBusy(true);
-    setOutcome(undefined);
+    setFailed(false);
     onBusyChange(true);
     try {
       const result = await executeAndSubmitEip7702Revocation(
@@ -888,7 +885,6 @@ function Eip7702RevocationAction({
       );
       if (!active.current || controller.signal.aborted) return;
       if (result.outcome === "submitted") {
-        setOutcome("submitted");
         navigateOnce({
           pathname: "/activity/[operationId]",
           params: { operationId: result.operation.operationId },
@@ -897,19 +893,18 @@ function Eip7702RevocationAction({
         result.outcome === "uncertain" ||
         result.outcome === "signed-not-submitted"
       ) {
-        setOutcome("needs-attention");
         navigateOnce({
           pathname: "/activity/[operationId]",
           params: { operationId: result.operation.operationId },
         });
       } else if (result.outcome === "rejected") {
-        setOutcome(undefined);
+        setFailed(false);
       } else {
-        setOutcome("failed");
+        setFailed(true);
       }
     } catch {
       if (active.current && !controller.signal.aborted) {
-        setOutcome("failed");
+        setFailed(true);
       }
     } finally {
       if (execution.current === controller) execution.current = undefined;
@@ -923,57 +918,20 @@ function Eip7702RevocationAction({
   return (
     <View style={styles.revocationAction}>
       <WrenButton
-        accessibilityHint="Opens a consequence review before the protected native signing review"
+        accessibilityHint="Opens the protected native review"
         busy={busy}
         busyLabel="Preparing secure review…"
         label="Remove delegation"
-        onPress={() => {
-          setOutcome(undefined);
-          setReviewVisible(true);
-        }}
-        ref={reviewLauncherRef}
+        onPress={() => void run()}
         variant="danger"
       />
-      {outcome === "submitted" ? (
+      {failed ? (
         <WrenNotice
-          message="Opening its transaction details. Clearance still requires the receipt and empty-code checks."
-          tone="pending"
-          title="Removal submitted"
-        />
-      ) : outcome === "needs-attention" ? (
-        <WrenNotice
-          message="Review Activity before retrying. Wren will not create another signature automatically."
-          tone="uncertain"
-          title="Submission needs attention"
-        />
-      ) : outcome === "failed" ? (
-        <WrenNotice
-          message="The secure removal did not finish. Nothing new was signed automatically."
+          message="The secure removal did not finish."
           tone="danger"
           title="Delegation not removed"
         />
       ) : null}
-      <WrenReviewOverlay
-        confirmLabel="Enter native review"
-        consequence="Review two linked signatures. Network fees apply."
-        kind="destructive"
-        onCancel={() => setReviewVisible(false)}
-        onConfirm={() => {
-          setReviewVisible(false);
-          // This app overlay grants no signing authority. The existing native
-          // reviewer still owns the exact transaction decision and signatures.
-          void run();
-        }}
-        restoreFocusRef={reviewLauncherRef}
-        title="Remove this delegation?"
-        visible={reviewVisible && !busy}
-      >
-        <WrenNotice
-          message="A receipt alone does not confirm the delegation is cleared."
-          tone="warning"
-          title="Confirmation requires another check"
-        />
-      </WrenReviewOverlay>
     </View>
   );
 }
