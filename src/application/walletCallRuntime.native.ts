@@ -40,7 +40,7 @@ import {
   executeAndSubmitNativeTransfer,
   submitProductionSignedTransaction,
 } from "./transactionExecutionRuntime.native";
-import { selectHomeChain } from "./chainRegistry";
+import { selectActiveChain } from "./chainRegistry";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
 import {
   recoverWalletCallOperations,
@@ -567,7 +567,7 @@ export function createProductionWalletConnectChainHandler(
       ) {
         return "rejected";
       }
-      await selectHomeChain(
+      await selectActiveChain(
         database,
         nativeAuthorityCoordinator,
         chainId,

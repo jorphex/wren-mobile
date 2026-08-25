@@ -1,17 +1,19 @@
-export type NetworkScope = "home" | "all";
+import type { Eip155ChainId } from "../../domain/chain";
+
+export type NetworkScope = "all" | Eip155ChainId;
 
 export const networkScopeChooserCopy =
-  "Changes only what you see. Sending stays on the Home network. Connected apps keep approved network access.";
+  "Choose one enabled network or combine balances across all of them.";
 
-export function networkScopeChooserPresentation(homeNetworkName: string) {
+export function networkScopeChooserPresentation(networkName: string) {
   return Object.freeze({
     all: Object.freeze({
       accessibilityHint: "Shows balances from every enabled network",
       label: "All networks",
     }),
-    home: Object.freeze({
-      accessibilityHint: `Shows balances only on ${homeNetworkName}`,
-      label: homeNetworkName,
+    network: Object.freeze({
+      accessibilityHint: `Shows balances only on ${networkName}`,
+      label: networkName,
     }),
   });
 }

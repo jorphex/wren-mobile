@@ -148,6 +148,9 @@ describe("SQLite EVM chain repository", () => {
     assert.equal((await readSelectedEvmChainConfig(adapter)).id, "eip155:1");
     await assert.rejects(() => setSelectedEvmChain(adapter, "eip155:8453"));
     await assert.rejects(() => setEvmChainEnabled(adapter, "eip155:1", false));
+    await setEvmChainEnabled(adapter, "eip155:8453", true);
+    await setEvmChainEnabled(adapter, "eip155:1", false);
+    assert.equal((await readSelectedEvmChainConfig(adapter)).id, "eip155:8453");
     assert.equal(
       database
         .prepare("SELECT enabled FROM chains WHERE id = 'eip155:31337'")

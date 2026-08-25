@@ -236,10 +236,11 @@ Name-to-address evidence is re-resolved to the same address and configuration be
 preflight, and execution. Contacts remain immutable-address local labels rather than name-service
 authority.
 
-The chain registry distinguishes the selected **Home network** from the enabled WalletConnect
-capability set. Home selection drives wallet-owned reads such as balances; it does not silently
-grant a dapp another chain. Enabling an additional chain preserves compatible sessions. Disabling a
-chain publishes the committed configuration immediately and durably revokes only sessions whose
+The chain registry distinguishes the active chain from the enabled WalletConnect capability set.
+Wallet opens on a route-local All-networks view and can select any enabled chain; the last view is a
+public presentation preference. Enabling an additional chain preserves compatible sessions. Disabling a
+chain immediately selects an enabled fallback when needed, publishes the committed configuration,
+and durably revokes only sessions whose
 same-namespace chain/account/method grant is no longer satisfiable.
 
 RPC configuration is public but privacy-sensitive. The adapter accepts one to five canonical HTTPS
@@ -251,7 +252,7 @@ The Networks UI projects only coarse, exact-configuration router outcomes for fi
 does not probe merely to paint a status, identify an endpoint before a verified response, or expose
 endpoint URLs, latency, or remote error detail.
 
-Native and token balances are bound to a canonical block observation for the selected Home network.
+Native and token balances are bound to a canonical block observation for the active network.
 Schema v12 retains bounded public presentation observations keyed by exact account ID/address,
 chain, asset, decimals, and ordered RPC configuration fingerprint. A matching value may remain
 visible across backgrounding or process restart as explicitly last-known evidence while a fresh
@@ -432,10 +433,11 @@ is no remote push service, background execution guarantee, address or amount in 
 content, foreground alert, sound, badge, or signing/broadcast authority. Revoked OS permission
 prevents the background observer from starting.
 
-The production Assets route reads the durable selected account for either the Home network or a
-route-local All-networks view over enabled chains; All never changes Home. Wallet may show a
-fiat-only total over available priced balances and explicitly states that native units vary by
-network; it never combines unlike native quantities. Native balance and each accepted custom ERC-20 use block-hash-anchored evidence; a failed
+The production Assets route reads the durable selected account for either the active network or a
+route-local All-networks view over enabled chains; All does not change the active chain. Wallet may
+show a fiat-only total over available priced balances and explicitly states that native units vary
+by network; it never combines unlike native quantities. Native balance and each accepted custom
+ERC-20 use block-hash-anchored evidence; a failed
 token read stays unavailable rather than becoming zero or poisoning peers. ERC-20 identity is the canonical
 chain plus contract, metadata is always local and unverified, and `balanceOf` is executed against an
 EIP-1898 block-hash selector in one pinned session. The same session rereads the numbered block and
@@ -494,13 +496,12 @@ Networks, and Send screens share Wren screen, list, state, input, button, and ev
 
 The React Send route exists only when the durable selected account is a validated live secret
 signer; Wallet disables Send for a watch account and a direct route without that authority returns
-home. Its linear New transfer → Review transfer → Fee and final check flow retains only public data. Full
-addresses precede explicitly unverified contact labels, the Home network is fixed, zero/overspend
-and unavailable balances block review, and every network attempt uses a fresh exact-configuration
-router. The priced screen labels maximum fee/cost and marks expired evidence stale. Background or
-focus loss cancels work, clears all derived review/evidence snapshots, and reloads public authority
-before continuing. A disabled final action becomes available only while live native status still
-permits signing. Execution rebuilds preflight, enters native review, persists exact signed bytes,
+home. The composer can choose a supported enabled native asset or a nonzero discovered ERC-20; an
+exact asset deep link switches the active chain before loading its authority. Full addresses precede
+explicitly unverified contact labels, zero/overspend and unavailable balances block review, and every
+network attempt uses a fresh exact-configuration router. Background or focus loss cancels work,
+clears derived evidence, and reloads public authority before continuing. Execution rebuilds
+preflight, enters the protected native review, persists exact signed bytes,
 and makes at most one submission attempt. Rejection, expiry, interruption, submitted, uncertain,
 and signed-not-submitted outcomes remain distinct; recovery continues from Activity without a new
 review or signature.

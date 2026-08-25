@@ -75,7 +75,8 @@ export function createDeferredChainRegistryNotification(): Readonly<{
   });
 }
 
-export async function selectHomeChain(
+/** Selects the active chain used by chain-specific wallet operations. */
+export async function selectActiveChain(
   database: SQLiteDatabase,
   nativeAuthority: NativeAuthorityCoordinator,
   id: Eip155ChainId,

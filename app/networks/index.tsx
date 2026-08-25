@@ -19,7 +19,6 @@ import {
   deleteCustomChain,
   peekChainRegistryPresentationSnapshot,
   readChainRegistry,
-  selectHomeChain,
   setChainEnabled,
   subscribeToChainRegistry,
   type ChainRegistrySnapshot,
@@ -42,8 +41,6 @@ import { NetworkMark } from "../../src/components/networks/NetworkMark";
 import {
   useWrenLargeTextLayout,
   wrenColors,
-  wrenFonts,
-  wrenSelectedSurface,
   wrenSpace,
   wrenTextStyles,
 } from "../../src/design/wren";
@@ -71,9 +68,7 @@ export default function NetworksScreen() {
     peekChainRegistryPresentationSnapshot,
   );
   const [busy, setBusy] =
-    useState<
-      Readonly<{ id: string; action: "toggle" | "delete" | "select" }>
-    >();
+    useState<Readonly<{ id: string; action: "toggle" | "delete" }>>();
   const [loadError, setLoadError] = useState<string>();
   const [loadingVisible, setLoadingVisible] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -81,14 +76,9 @@ export default function NetworksScreen() {
     useState<Readonly<{ tone: "error" | "status"; text: string }>>();
   const [deleteCandidate, setDeleteCandidate] = useState<EvmChainConfig>();
   const [deleteSucceeded, setDeleteSucceeded] = useState(false);
-  const [disableCandidate, setDisableCandidate] = useState<EvmChainConfig>();
   const mutationInFlight = useRef(false);
   const deleteLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
   const addNetworkRef = useRef<ComponentRef<typeof WrenButton>>(null);
-  const disableLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
-  const disableLauncherRefs = useRef(
-    new Map<string, ComponentRef<typeof Pressable>>(),
-  );
   const deleteLauncherRefs = useRef(
     new Map<string, ComponentRef<typeof Pressable>>(),
   );
@@ -162,7 +152,7 @@ export default function NetworksScreen() {
 
   const runMutation = async (
     id: string,
-    action: "toggle" | "delete" | "select",
+    action: "toggle" | "delete",
     operation: () => Promise<void>,
     successMessage?: string,
   ): Promise<boolean> => {
@@ -197,32 +187,6 @@ export default function NetworksScreen() {
         chain.id,
         !chain.enabled,
       ),
-    );
-  };
-
-  const toggle = (chain: EvmChainConfig) => {
-    if (chain.enabled) {
-      disableLauncherRef.current =
-        disableLauncherRefs.current.get(chain.id) ?? null;
-      setDisableCandidate(chain);
-      return;
-    }
-    commitToggle(chain);
-  };
-
-  const confirmDisable = () => {
-    if (!disableCandidate || mutationInFlight.current) return;
-    const chain = disableCandidate;
-    setDisableCandidate(undefined);
-    commitToggle(chain);
-  };
-
-  const selectHome = (chain: EvmChainConfig) => {
-    void runMutation(
-      chain.id,
-      "select",
-      () => selectHomeChain(database, nativeAuthorityCoordinator, chain.id),
-      `${displayNameFor(chain)} is now the Home network.`,
     );
   };
 
@@ -266,14 +230,10 @@ export default function NetworksScreen() {
     const chainBusy = busy?.id === chain.id;
     const mutationBusy = busy !== undefined;
     const name = displayNameFor(chain);
-    const canSelectHome = !selected && chain.enabled;
     const canDelete = chain.source === "custom" && !selected;
-    const hasSecondaryActions = canSelectHome || canDelete;
+    const hasSecondaryActions = canDelete;
     return (
-      <View
-        key={chain.id}
-        style={[styles.chain, selected && styles.chainSelected]}
-      >
+      <View key={chain.id} style={styles.chain}>
         <View
           style={[styles.chainPrimary, largeText && styles.chainPrimaryLarge]}
         >
@@ -287,25 +247,18 @@ export default function NetworksScreen() {
                 params: { chainId: chain.id },
               })
             }
-            selected={selected}
           />
           <WrenSwitch
             accessibilityHint={
-              selected
-                ? "Set another Home network before disabling this one"
-                : chain.enabled
-                  ? "Reviews the app disconnection before disabling"
-                  : "Makes this network available in Wren"
+              chain.enabled
+                ? "Makes this network unavailable and disconnects apps using it"
+                : "Makes this network available in Wren"
             }
             checked={chain.enabled}
             compact
-            controlRef={(node) => {
-              if (node) disableLauncherRefs.current.set(chain.id, node);
-              else disableLauncherRefs.current.delete(chain.id);
-            }}
-            disabled={mutationBusy || selected}
+            disabled={mutationBusy}
             label={`${chain.enabled ? "Disable" : "Enable"} ${name}${chainBusy && busy?.action === "toggle" ? ", saving" : ""}`}
-            onCheckedChange={() => toggle(chain)}
+            onCheckedChange={() => commitToggle(chain)}
           />
         </View>
         {hasSecondaryActions ? (
@@ -315,18 +268,6 @@ export default function NetworksScreen() {
               largeText && styles.secondaryActionsLarge,
             ]}
           >
-            {canSelectHome ? (
-              <WrenButton
-                accessibilityLabel={`Set ${name} as Home network${chainBusy && busy?.action === "select" ? ", saving" : ""}`}
-                busy={chainBusy && busy?.action === "select"}
-                busyLabel="Setting Home…"
-                disabled={mutationBusy}
-                label="Set as Home"
-                onPress={() => selectHome(chain)}
-                style={styles.secondaryAction}
-                variant="secondary"
-              />
-            ) : null}
             {canDelete ? (
               <WrenButton
                 busy={chainBusy && busy?.action === "delete"}
@@ -427,21 +368,6 @@ export default function NetworksScreen() {
         ) : null}
       </WrenScreen>
       <WrenReviewOverlay
-        confirmLabel="Disable network"
-        consequence="Apps using this network will disconnect. Re-enabling the network later does not reconnect them."
-        kind="destructive"
-        onCancel={() => setDisableCandidate(undefined)}
-        onConfirm={confirmDisable}
-        restoreFocusRef={disableLauncherRef}
-        title={`Disable ${disableCandidate ? displayNameFor(disableCandidate) : "network"}?`}
-        visible={disableCandidate !== undefined}
-      >
-        <WrenNotice
-          message="Your accounts and on-chain assets are not changed. Set another Home network first if this is your current Home network."
-          title="Local access only"
-        />
-      </WrenReviewOverlay>
-      <WrenReviewOverlay
         confirmLabel="Delete network"
         consequence="This permanently removes the custom network, its configured RPC endpoints, and locally added token definitions for this chain from this device. Apps using the network will disconnect."
         kind="destructive"
@@ -468,29 +394,25 @@ function NetworkIdentityButton({
   disabled,
   name,
   onPress,
-  selected,
 }: Readonly<{
   chain: EvmChainConfig;
   disabled: boolean;
   name: string;
   onPress: () => void;
-  selected: boolean;
 }>) {
   return (
     <Pressable
       accessibilityHint="Edit RPC endpoints"
-      accessibilityLabel={`${name}${selected ? ", Home network" : ""}, Chain ID ${chain.id.slice("eip155:".length)}`}
+      accessibilityLabel={`${name}, Chain ID ${chain.id.slice("eip155:".length)}`}
       accessibilityRole="button"
-      accessibilityState={{ disabled, selected }}
+      accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [styles.chainIdentity, pressed && styles.pressed]}
     >
       <NetworkMark chainId={chain.id} size={28} testnet={chain.testnet} />
       <View style={styles.identity}>
-        <Text style={[styles.name, selected && styles.nameSelected]}>
-          {name}
-        </Text>
+        <Text style={styles.name}>{name}</Text>
         <Text style={styles.id}>
           Chain ID {chain.id.slice("eip155:".length)}
           {chain.source === "custom" ? " · Custom" : ""}
@@ -512,7 +434,6 @@ const styles = StyleSheet.create({
     minWidth: 0,
     paddingHorizontal: wrenSpace[2],
   },
-  chainSelected: { ...wrenSelectedSurface },
   chainPrimary: {
     alignItems: "center",
     flexDirection: "row",
@@ -535,7 +456,6 @@ const styles = StyleSheet.create({
     gap: wrenSpace[1],
   },
   name: wrenTextStyles.body,
-  nameSelected: { fontFamily: wrenFonts.uiMedium },
   id: { ...wrenTextStyles.mono, color: wrenColors.textMuted },
   secondaryActions: {
     flexDirection: "row",

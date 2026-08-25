@@ -100,14 +100,15 @@ test("Network mutations and endpoint verification are synchronously fenced", () 
   assert.match(editNetwork, /probe\.current\?\.abort\(\)/u);
 });
 
-test("Networks retain grouped marks and expose only bounded Home and delete actions", () => {
+test("Networks retain grouped marks with immediate toggles and bounded delete actions", () => {
   assert.match(networks, /filter\(\(chain\) => !chain\.testnet\)/u);
   assert.match(networks, /filter\(\(chain\) => chain\.testnet\)/u);
   assert.match(networks, /left\.enabled !== right\.enabled/u);
   assert.match(networks, /BigInt\(left\.id\.slice/u);
   assert.match(networks, /Chain ID \{chain\.id\.slice/u);
-  assert.match(networks, /Set as Home/u);
-  assert.match(networks, /Setting Home…/u);
+  assert.doesNotMatch(networks, /Set as Home|Setting Home|Home network/u);
+  assert.match(networks, /onCheckedChange=\{\(\) => commitToggle\(chain\)\}/u);
+  assert.doesNotMatch(networks, /confirmLabel="Disable network"/u);
   assert.match(networks, /disabled=\{mutationBusy\}/u);
   assert.match(networks, /variant="secondary"/u);
   assert.match(networks, /style=\{styles\.secondaryAction\}/u);

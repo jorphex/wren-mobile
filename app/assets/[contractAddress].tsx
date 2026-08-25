@@ -385,45 +385,45 @@ export default function AssetDetailScreen() {
   return (
     <>
       <WrenScreen
-      actionShelf={
-        detail?.canSend &&
-        selectedNetworkMatches &&
-        isSendSupportedChain(detail.definition.chainId) ? (
-          <WrenActionShelf>
-            <WrenButton
-              label={`Send ${detail.definition.symbol}`}
-              onPress={() =>
-                navigateOnce({
-                  pathname: "/send",
-                  params: {
-                    asset: "erc20",
-                    chainId: detail.definition.chainId,
-                    contractAddress: detail.definition.contractAddress,
-                  },
-                })
-              }
+        actionShelf={
+          detail?.canSend &&
+          detail.networkEnabled &&
+          isSendSupportedChain(detail.definition.chainId) ? (
+            <WrenActionShelf>
+              <WrenButton
+                label={`Send ${detail.definition.symbol}`}
+                onPress={() =>
+                  navigateOnce({
+                    pathname: "/send",
+                    params: {
+                      asset: "erc20",
+                      chainId: detail.definition.chainId,
+                      contractAddress: detail.definition.contractAddress,
+                    },
+                  })
+                }
+              />
+            </WrenActionShelf>
+          ) : undefined
+        }
+        backDisabled={removing}
+        onBack={goBack}
+        refreshControl={
+          detail ? (
+            <RefreshControl
+              colors={[wrenColors.gold]}
+              onRefresh={() => {
+                void load();
+                portfolio.refresh();
+              }}
+              progressBackgroundColor={wrenColors.panelStrong}
+              refreshing={loading || portfolio.phase === "loading"}
+              tintColor={wrenColors.gold}
             />
-          </WrenActionShelf>
-        ) : undefined
-      }
-      backDisabled={removing}
-      onBack={goBack}
-      refreshControl={
-        detail ? (
-          <RefreshControl
-            colors={[wrenColors.gold]}
-            onRefresh={() => {
-              void load();
-              portfolio.refresh();
-            }}
-            progressBackgroundColor={wrenColors.panelStrong}
-            refreshing={loading || portfolio.phase === "loading"}
-            tintColor={wrenColors.gold}
-          />
-        ) : undefined
-      }
-      title={definition?.symbol ?? "Token"}
-    >
+          ) : undefined
+        }
+        title={definition?.symbol ?? "Token"}
+      >
       {loading ? (
         <WrenStateView
           kind="loading"
@@ -472,7 +472,7 @@ export default function AssetDetailScreen() {
                 : portfolio.phase === "loading"
                   ? "Reading balance…"
                   : portfolio.phase === "ready" && !selectedNetworkMatches
-                    ? "Not on Home network"
+                    ? `Switch to ${detail.networkName} to load`
                     : "Balance unavailable"}
             </Text>
             {selectedBalance?.phase === "ready" ? (
@@ -571,8 +571,8 @@ export default function AssetDetailScreen() {
           {!selectedNetworkMatches && portfolio.phase === "ready" ? (
             <Text style={styles.note}>
               {detail.networkEnabled
-                ? `Select ${detail.networkName} as the Home network to read this balance.`
-                : `Enable ${detail.networkName}, then select it as Home to read this balance.`}
+                ? `Switch to ${detail.networkName} to read this balance.`
+                : `Enable ${detail.networkName} to read this balance.`}
             </Text>
           ) : null}
           {message ? (

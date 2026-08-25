@@ -27,11 +27,11 @@ describe("Assets production boundary", () => {
     assert.doesNotMatch(index, /Block \$\{/u);
     assert.match(row, /AssetMark/);
     assert.match(row, /contract-reported token labels, not verified/);
-    assert.match(index, /Opens Send on the Home network/u);
+    assert.match(index, /Opens Send with this asset/u);
     assert.match(index, /Opens Receive on this network/u);
     assert.match(
       index,
-      /item\.native &&\s*visibleAccount\?\.type !== "watch" &&\s*item\.chainId === homeChainId/u,
+      /item\.native &&\s*visibleAccount\?\.type !== "watch" &&\s*isSendSupportedChain\(item\.chainId\)/u,
     );
     assert.doesNotMatch(row, /showChevron|chevron-right/);
     assert.doesNotMatch(row, /borderBottomWidth/u);
@@ -158,7 +158,7 @@ describe("Assets production boundary", () => {
     );
     assert.match(
       detail,
-      /detail\?\.canSend &&[\s\S]*selectedNetworkMatches &&[\s\S]*isSendSupportedChain/u,
+      /detail\?\.canSend &&[\s\S]*detail\.networkEnabled &&[\s\S]*isSendSupportedChain/u,
     );
     assert.match(index, /isSendSupportedChain\(item\.chainId\)/u);
     assert.match(
@@ -196,36 +196,32 @@ describe("Assets production boundary", () => {
     );
   });
 
-  test("keeps Home authority singular while All remains a local read scope", () => {
+  test("keeps one active network while All remains a local read scope", () => {
     const index = source("../../app/assets/index.tsx");
     const networks = source("../../app/networks/index.tsx");
 
     assert.match(index, /useChainRegistry\(database\)/u);
-    assert.match(index, /useAssetPortfolio\(database, scope === "home"\)/u);
+    assert.match(index, /useAssetPortfolio\(database, scope === "network"\)/u);
     assert.match(
       index,
       /useEnabledAssetPortfolios\(database, scope === "all"\)/u,
     );
-    assert.doesNotMatch(index, /selectHomeChain|readChainRegistry/u);
-    assert.match(networks, /selectHomeChain\(database/u);
-    assert.match(networks, /Set as Home/u);
+    assert.match(index, /selectActiveChain/u);
+    assert.doesNotMatch(networks, /Set as Home|Home network|selectHomeChain/u);
+    assert.match(networks, /const hasSecondaryActions = canDelete/u);
     assert.match(
       networks,
-      /const canSelectHome = !selected && chain\.enabled/u,
+      /onCheckedChange=\{\(\) => commitToggle\(chain\)\}/u,
     );
-    assert.match(
-      networks,
-      /const hasSecondaryActions = canSelectHome \|\| canDelete/u,
-    );
-    assert.match(networks, /Home network/u);
     assert.match(
       index,
       /const chooseAllNetworks[\s\S]*router\.setParams\(\{ scope: "all" \}\)[\s\S]*setNetworkSelectorOpen\(false\)/u,
     );
-    assert.doesNotMatch(
-      index,
-      /const chooseAllNetworks[\s\S]{0,500}selectHomeChain/u,
+    const chooseAll = index.slice(
+      index.indexOf("const chooseAllNetworks"),
+      index.indexOf("const chooseNetworkScope"),
     );
+    assert.doesNotMatch(chooseAll, /selectActiveChain/u);
   });
 
   test("masks values until privacy evidence matches the exact account and scope", () => {
@@ -246,19 +242,19 @@ describe("Assets production boundary", () => {
       privacy,
       /hiddenAssetIds: currentEvidence\?\.hiddenAssetIds \?\?/u,
     );
-    assert.match(chooser, /Connected apps keep approved network access\./u);
+    assert.match(chooser, /Choose one enabled network/u);
   });
 
   test("keeps route scope synchronized without duplicate quote refreshes", () => {
     const index = source("../../app/assets/index.tsx");
     const selection = index.slice(
-      index.indexOf("const chooseHomeScope"),
+      index.indexOf("const chooseNetworkScope"),
       index.indexOf("const goBack"),
     );
 
     assert.match(
       index,
-      /const scope: AssetScope =\s*scopeParameter === "all" \? "all" : "home"/u,
+      /const scope: AssetScope =\s*scopeParameter === "all" \? "all" : "network"/u,
     );
     assert.doesNotMatch(index, /setScope\(/u);
     assert.doesNotMatch(index, /const refresh(?:All)?Prices/u);
@@ -361,7 +357,7 @@ describe("Assets production boundary", () => {
     assert.ok(scopeModalPosition > selectorPosition);
     assert.match(index, /<NetworkScopeChooser/u);
     assert.match(chooser, /selected=\{scope === "all"\}/u);
-    assert.match(chooser, /selected=\{scope === "home"\}/u);
+    assert.match(chooser, /selected=\{scope === chain\.id\}/u);
     assert.doesNotMatch(index, /Set as Home/u);
     assert.match(index, /title=\{error \? "Networks unavailable"/u);
   });

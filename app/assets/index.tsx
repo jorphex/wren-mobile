@@ -34,6 +34,7 @@ import {
 } from "../../src/application/assetInventoryPresentation";
 import { createAssetPricePresentation } from "../../src/application/assetPricePresentation";
 import {
+  selectActiveChain,
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
 import {
@@ -51,8 +52,8 @@ import {
 import { AssetSectionLabel } from "../../src/components/assets/AssetFacts";
 import {
   NetworkScopeChooser,
-  type NetworkScope,
 } from "../../src/components/assets/NetworkScopeChooser";
+import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
@@ -87,7 +88,7 @@ import { isSendSupportedChain } from "../../src/domain/sendRouteAsset";
 
 const emptyBalancesImage =
   require("../../assets/ui/wren-empty-balances-v2.png") as number;
-type AssetScope = NetworkScope;
+type AssetScope = "all" | "network";
 const ASSET_VIEWABILITY_DEBOUNCE_MS = 160;
 const ASSET_VIEWABILITY_MINIMUM_VIEW_TIME_MS = 120;
 const assetViewabilityConfig = Object.freeze({
@@ -127,7 +128,7 @@ export default function AssetsScreen() {
   }>();
   const { fontScale, width } = useWindowDimensions();
   const stacked = fontScale >= wrenTextScale.large || width < 360;
-  const scope: AssetScope = scopeParameter === "all" ? "all" : "home";
+  const scope: AssetScope = scopeParameter === "all" ? "all" : "network";
   const [networkSelectorOpen, setNetworkSelectorOpen] = useState(false);
   const [query, setQuery] = useState("");
   const accountLauncher = useRef<ElementRef<typeof Pressable>>(null);
@@ -137,7 +138,7 @@ export default function AssetsScreen() {
   const visibleAssetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const visibleAssetGeneration = useRef(0);
   const chainRegistry = useChainRegistry(database);
-  const assets = useAssetPortfolio(database, scope === "home");
+  const assets = useAssetPortfolio(database, scope === "network");
   const allAssets = useEnabledAssetPortfolios(database, scope === "all");
   const allPortfolio =
     "portfolio" in allAssets ? allAssets.portfolio : undefined;
@@ -149,7 +150,7 @@ export default function AssetsScreen() {
   const prices = useAssetPortfolioPrices(
     database,
     portfolio?.account ? portfolio : undefined,
-    scope === "home",
+    scope === "network",
   );
   const cachedEvidenceKind = assetPortfolioCachedEvidenceKind(
     assets.phase === "ready" ? assets.cached : false,
@@ -290,11 +291,28 @@ export default function AssetsScreen() {
     setNetworkSelectorOpen(false);
   }, [networkSelectorFlight, router]);
 
-  const chooseHomeScope = useCallback(() => {
-    router.setParams({ scope: "" });
-    networkSelectorFlight.release();
-    setNetworkSelectorOpen(false);
-  }, [networkSelectorFlight, router]);
+  const chooseNetworkScope = useCallback(
+    async (chainId: ChainRegistrySnapshot["selected"]["id"]) => {
+      try {
+        if (
+          chainRegistry.phase === "ready" &&
+          chainRegistry.snapshot.selected.id !== chainId
+        ) {
+          await selectActiveChain(
+            database,
+            nativeAuthorityCoordinator,
+            chainId,
+          );
+        }
+        router.setParams({ scope: "" });
+        networkSelectorFlight.release();
+        setNetworkSelectorOpen(false);
+      } catch {
+        // The registry hook presents the authoritative unchanged state.
+      }
+    },
+    [chainRegistry, database, networkSelectorFlight, router],
+  );
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace("/");
@@ -602,23 +620,18 @@ export default function AssetsScreen() {
       void navigateOnce({ pathname: "/receive", params: { chainId } }),
     [navigateOnce],
   );
-  const homeChainId =
-    chainRegistry.phase === "ready"
-      ? chainRegistry.snapshot.selected.id
-      : undefined;
   const renderAsset = useCallback(
     ({ item }: Readonly<{ item: AssetInventoryRow }>) => {
-      const nativeIsHome =
+      const nativeCanSend =
         item.native &&
         visibleAccount?.type !== "watch" &&
-        item.chainId === homeChainId &&
         isSendSupportedChain(item.chainId);
       return (
         <AssetBalanceRow
           accessibilityHint={
             item.native
-              ? nativeIsHome
-                ? "Opens Send on the Home network"
+              ? nativeCanSend
+                ? "Opens Send with this asset"
                 : "Opens Receive on this network"
               : "Opens token details"
           }
@@ -642,7 +655,7 @@ export default function AssetsScreen() {
                   },
                 })
             : () =>
-                nativeIsHome
+                nativeCanSend
                   ? sendNative(item.chainId)
                   : receiveNative(item.chainId)
         }
@@ -654,7 +667,6 @@ export default function AssetsScreen() {
       );
     },
     [
-      homeChainId,
       navigateOnce,
       privacy.accountValuesHidden,
       receiveNative,
@@ -669,7 +681,7 @@ export default function AssetsScreen() {
       allAssets.phase === "loading" && !allPortfolio ? (
         <WrenStateView
           kind="loading"
-          message="Loading balances for enabled networks. Home balances are unchanged."
+          message="Loading balances for enabled networks."
           title="Reading all networks…"
         />
       ) : allAssets.phase === "error" && !allPortfolio ? (
@@ -761,7 +773,7 @@ export default function AssetsScreen() {
             ListFooterComponent={
           inventoryLoaded && visibleAccount ? (
             <View style={styles.footerGroup}>
-              {scope === "home" &&
+              {scope === "network" &&
               query.trim().length === 0 &&
               assets.phase === "ready" &&
               assets.portfolio.tokens.length === 0 ? (
@@ -775,7 +787,7 @@ export default function AssetsScreen() {
                   Some balances are unavailable.
                 </Text>
               ) : null}
-              {scope === "home" && cachedEvidenceKind !== "none" ? (
+              {scope === "network" && cachedEvidenceKind !== "none" ? (
                 <Text
                   accessibilityLiveRegion="polite"
                   style={styles.cachedNote}
@@ -787,7 +799,7 @@ export default function AssetsScreen() {
                       : `Showing last known data.${refreshFailureKind !== "none" ? " Refresh failed." : ""}`}
                 </Text>
               ) : null}
-              {scope === "home" &&
+              {scope === "network" &&
               assets.phase === "ready" &&
               assets.refreshing &&
               cachedEvidenceKind === "none" ? (
@@ -871,11 +883,11 @@ export default function AssetsScreen() {
               </Pressable>
               <Pressable
                 ref={networkLauncher}
-                accessibilityHint="Choose Home or show all enabled networks"
+                accessibilityHint="Choose one enabled network or show all"
                 accessibilityLabel={
                   scope === "all"
                     ? "Network scope, All networks"
-                    : `Network scope, ${networkName}, Home`
+                    : `Network scope, ${networkName}`
                 }
                 accessibilityRole="button"
                 accessibilityState={{
@@ -998,7 +1010,7 @@ export default function AssetsScreen() {
           chainRegistry.phase === "error" ? chainRegistry.message : undefined
         }
         onChooseAll={chooseAllNetworks}
-        onChooseHome={chooseHomeScope}
+        onChooseChain={(chain) => void chooseNetworkScope(chain.id)}
         onClose={closeNetworkSelector}
         onShown={networkSelectorFlight.release}
         onManage={() => {
@@ -1070,7 +1082,7 @@ function AssetRowSeparator() {
 function NetworkScopeModal({
   error,
   onChooseAll,
-  onChooseHome,
+  onChooseChain,
   onClose,
   onManage,
   onRetry,
@@ -1082,7 +1094,7 @@ function NetworkScopeModal({
 }: Readonly<{
   error: string | undefined;
   onChooseAll: () => void;
-  onChooseHome: () => void;
+  onChooseChain: (chain: ChainRegistrySnapshot["chains"][number]) => void;
   onClose: () => void;
   onManage: () => void;
   onRetry: () => void;
@@ -1092,10 +1104,6 @@ function NetworkScopeModal({
   snapshot: ChainRegistrySnapshot | undefined;
   visible: boolean;
 }>) {
-  const homeName = snapshot
-    ? networkPresentationName(snapshot.selected.id, snapshot.selected.name)
-    : "Home network";
-
   return (
     <WrenSheet
       onClose={onClose}
@@ -1106,10 +1114,10 @@ function NetworkScopeModal({
     >
       {snapshot ? (
         <NetworkScopeChooser
-          homeNetworkName={homeName}
+          chains={snapshot.chains}
           onChooseAll={onChooseAll}
-          onChooseHome={onChooseHome}
-          scope={scope}
+          onChooseChain={onChooseChain}
+          scope={scope === "all" ? "all" : snapshot.selected.id}
         />
       ) : (
         <WrenStateView

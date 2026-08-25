@@ -33,6 +33,7 @@ export function HomeAllAssetSection({
   items,
   loading,
   onOpenAll,
+  onOpenNative,
   onOpenToken,
   pricesStale,
 }: Readonly<{
@@ -46,6 +47,7 @@ export function HomeAllAssetSection({
   items: readonly HomeAllAssetPreviewItem[];
   loading: boolean;
   onOpenAll: () => void;
+  onOpenNative: (chainId: string) => void;
   onOpenToken: (contractAddress: string, chainId: string) => void;
   pricesStale: boolean;
 }>) {
@@ -113,7 +115,7 @@ export function HomeAllAssetSection({
           onPress={
             item.contractAddress
               ? () => onOpenToken(item.contractAddress as string, item.chainId)
-              : onOpenAll
+              : () => onOpenNative(item.chainId)
           }
           quote={item.quote}
           showNetwork

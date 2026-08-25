@@ -11,7 +11,7 @@ import {
   deleteCustomChain,
   notifyChainRegistryChanged,
   readChainRegistry,
-  selectHomeChain,
+  selectActiveChain,
   setChainEnabled,
   subscribeToChainRegistry,
   verifyAndSaveCustomChain,
@@ -194,7 +194,7 @@ describe("application chain registry", () => {
 
     try {
       await assert.rejects(() =>
-        selectHomeChain(adapter, authority, "eip155:31337"),
+        selectActiveChain(adapter, authority, "eip155:31337"),
       );
       assert.deepEqual(notifications, []);
 
@@ -250,7 +250,7 @@ describe("application chain registry", () => {
         undefined,
         walletConnectCommitOrigin,
       );
-      await selectHomeChain(adapter, authority, chain.id);
+      await selectActiveChain(adapter, authority, chain.id);
       await setChainEnabled(adapter, authority, chain.id, false);
       await deleteCustomChain(adapter, authority, chain.id);
       assert.deepEqual(notifications, [
@@ -270,7 +270,7 @@ describe("application chain registry", () => {
       );
 
       unsubscribe();
-      await selectHomeChain(adapter, authority, "eip155:1");
+      await selectActiveChain(adapter, authority, "eip155:1");
       assert.equal(notifications.length, 4);
     } finally {
       globalThis.fetch = originalFetch;

@@ -11,7 +11,7 @@ test("Home delegates its visual hierarchy to shared native wallet components", (
   assert.match(home, /<HomeAccountHeader/u);
   assert.match(home, /<HomeBalanceSummary/u);
   assert.match(home, /<HomeQuickActions/u);
-  assert.match(home, /isSendSupportedChain\(chainSnapshot\.selected\.id\)/u);
+  assert.match(home, /chain\.enabled && isSendSupportedChain\(chain\.id\)/u);
   assert.match(home, /selectedBackupVaultId \?\? pendingBackupVaultIds\[0\]/u);
   assert.match(home, /Back up another wallet/u);
   assert.match(home, /Another wallet’s recovery phrase backup/u);
@@ -102,10 +102,7 @@ test("Home account and network choices use the shared compact radio control", ()
     source("src/components/home/HomeAllAssetSection.tsx"),
     /assetCountLabel/u,
   );
-  assert.match(
-    scopePresentation,
-    /Connected apps keep approved network access\./u,
-  );
+  assert.match(scopePresentation, /Choose one enabled network/u);
 });
 
 test("Home authority and asset rows retain readable technical captions", () => {
@@ -149,7 +146,7 @@ test("Home keeps the total stable and names all-network native units honestly to
   const balance = source("src/components/home/HomeBalanceSummary.tsx");
   assert.match(
     home,
-    /allNetworkNativeEquivalent=\{homeAssetScope === "all"\}/u,
+    /allNetworkNativeEquivalent=\{walletAssetScope === "all"\}/u,
   );
   assert.doesNotMatch(balance, /adjustsFontSizeToFit/u);
   assert.doesNotMatch(balance, /minimumFontScale/u);
@@ -173,7 +170,7 @@ test("Home pull to refresh settles after the active scope finishes", () => {
   const home = source("app/(tabs)/index.tsx");
   assert.match(
     home,
-    /homeAssetScope === "all"\s*\? enabledAssetPortfolios\.phase === "loading"/u,
+    /walletAssetScope === "all"\s*\? enabledAssetPortfolios\.phase === "loading"/u,
   );
   assert.match(
     home,
@@ -182,19 +179,32 @@ test("Home pull to refresh settles after the active scope finishes", () => {
   assert.match(home, /setWalletRefreshing\(false\)/u);
 });
 
-test("Home All networks uses enabled portfolio evidence without changing Home", () => {
+test("Home All networks uses enabled portfolio evidence without losing active scope", () => {
   const home = source("app/(tabs)/index.tsx");
   const allAssets = source("src/components/home/HomeAllAssetSection.tsx");
   assert.match(home, /type HomeAssetScope = NetworkScope/u);
   assert.match(
     home,
-    /useEnabledAssetPortfolios\(\s*database,\s*homeAssetScope === "all"/u,
+    /useEnabledAssetPortfolios\(\s*database,\s*walletAssetScope === "all"/u,
   );
   assert.match(home, /useEnabledAssetPortfolioPrices\(/u);
-  assert.match(home, /setHomeAssetScope\("all"\)/u);
-  assert.match(home, /setHomeAssetScope\("home"\)/u);
+  assert.match(home, /setWalletAssetScope\("all"\)/u);
+  assert.match(home, /selectActiveChain/u);
   assert.doesNotMatch(home, /selectHomeChain/u);
-  assert.match(home, /homeAssetScope === "all"\s*\? "All networks"/u);
+  assert.match(home, /walletAssetScope === "all"\s*\? "All networks"/u);
+  assert.match(
+    home,
+    /chain\.id === walletAssetScope && chain\.enabled[\s\S]*setWalletAssetScope\("all"\)/u,
+  );
+  assert.doesNotMatch(
+    home,
+    /walletAssetScope !== next\.selected\.id[\s\S]*setWalletAssetScope\(next\.selected\.id\)/u,
+  );
+  assert.match(
+    home,
+    /routeFocused[\s\S]*chainSnapshot\.selected\.id === walletAssetScope[\s\S]*selectActiveChain\([\s\S]*walletAssetScope/u,
+  );
+  assert.match(home, /restoringWalletScope\.current/u);
   assert.match(
     home,
     /hasUnavailable \|\| hasUnpriced \? undefined : totalUsdMicros/u,
@@ -211,8 +221,11 @@ test("Home All networks uses enabled portfolio evidence without changing Home", 
   assert.match(selectedAssets, /Showing last known data\. Refresh failed\./u);
   assert.match(home, /assetPortfolio\.refreshFailed === true/u);
   assert.match(home, /useState<HomeAssetScope>\("all"\)/u);
-  assert.match(home, /readHomeNetworkScopePreference\(AsyncStorage\)/u);
-  assert.match(home, /writeHomeNetworkScopePreference\(AsyncStorage, scope\)/u);
+  assert.match(home, /readWalletNetworkScopePreference\(AsyncStorage\)/u);
+  assert.match(
+    home,
+    /writeWalletNetworkScopePreference\(AsyncStorage, scope\)/u,
+  );
   assert.match(home, /const allNativeTotalText/u);
   assert.match(home, /balanceDisplayUnit === "fiat"/u);
   const accountHeader = source("src/components/home/HomeAccountHeader.tsx");
@@ -291,6 +304,6 @@ test("Receive preserves exact account and requested-network authority", () => {
   assert.doesNotMatch(receive, /Only receive assets supported on/u);
   assert.match(
     home,
-    /homeAssetScope === "home" && chainSnapshot[\s\S]*params: \{ chainId: chainSnapshot\.selected\.id \}/u,
+    /walletAssetScope !== "all" && chainSnapshot[\s\S]*params: \{ chainId: chainSnapshot\.selected\.id \}/u,
   );
 });

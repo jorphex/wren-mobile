@@ -134,8 +134,8 @@ capabilities and vault management follow; irreversible removal stays last.
 ## Wallet and Receive
 
 Wallet opens on **All networks** for a new installation, then restores the last
-All/Home scope as a public presentation preference. The selected Home chain is
-still owned separately by the durable chain registry. The inline asset preview
+All/single-network scope as a public presentation preference. Choosing a single
+network also makes it the active chain for chain-specific operations. The inline asset preview
 shows at most six complete rows; when more exist, one final **More assets / View
 all** row closes the frame and opens the complete Assets route.
 

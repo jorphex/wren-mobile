@@ -82,7 +82,7 @@ test("custom and list selections strengthen the checked label without side accen
   ]);
   assert.match(listRow, /selected && styles\.titleSelected/u);
   assert.match(home, /checked && styles\.selectionRowTitleSelected/u);
-  assert.match(networks, /selected && styles\.nameSelected/u);
+  assert.doesNotMatch(networks, /chainSelected|nameSelected|selectedRail/u);
   assert.match(earn, /selected && styles\.variantChoiceTitleSelected/u);
 });
 

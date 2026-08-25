@@ -312,15 +312,21 @@ export async function setEvmChainEnabled(
       }
       const selected = selectedRows[0];
       if (selected.selected_chain_id === id) {
-        if (id === "eip155:1") {
-          throw new Error("Mainnet must remain enabled while selected");
-        }
-        await readEvmChainConfigById(transaction, "eip155:1");
-        await transaction.runAsync(
-          "UPDATE chains SET enabled = 1 WHERE id = 'eip155:1'",
+        const fallback = await transaction.getFirstAsync<{
+          readonly id: string;
+        }>(
+          `SELECT id FROM chains
+           WHERE enabled = 1 AND id <> $id
+           ORDER BY CASE WHEN id = 'eip155:1' THEN 0 ELSE 1 END, rowid ASC
+           LIMIT 1`,
+          { $id: id },
         );
+        if (!fallback)
+          throw new Error("At least one chain must remain enabled");
+        await readEvmChainConfigById(transaction, fallback.id as Eip155ChainId);
         const selectedResult = await transaction.runAsync(
-          "UPDATE wallet_settings SET selected_chain_id = 'eip155:1' WHERE singleton = 1",
+          "UPDATE wallet_settings SET selected_chain_id = $fallbackId WHERE singleton = 1",
+          { $fallbackId: fallback.id },
         );
         if (selectedResult.changes !== 1) {
           throw new Error("Selected chain setting is missing or corrupt");

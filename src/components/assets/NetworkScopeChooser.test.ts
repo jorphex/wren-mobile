@@ -17,14 +17,14 @@ test("network scope choices keep the same concise labels and radio semantics", (
 
   assert.equal(
     networkScopeChooserCopy,
-    "Changes only what you see. Sending stays on the Home network. Connected apps keep approved network access.",
+    "Choose one enabled network or combine balances across all of them.",
   );
   assert.deepEqual(presentation, {
     all: {
       accessibilityHint: "Shows balances from every enabled network",
       label: "All networks",
     },
-    home: {
+    network: {
       accessibilityHint: "Shows balances only on Ethereum",
       label: "Ethereum",
     },
@@ -38,8 +38,9 @@ test("Home and Assets use the shared flat scope chooser while retaining their ow
 
   assert.match(chooser, /<WrenSelectionGroup\b/u);
   assert.match(chooser, /compact/u);
-  assert.match(chooser, /accessibilityHint=\{presentation\.all\.accessibilityHint\}/u);
-  assert.match(chooser, /accessibilityHint=\{presentation\.home\.accessibilityHint\}/u);
+  assert.match(chooser, /Shows balances from every enabled network/u);
+  assert.match(chooser, /accessibilityHint=\{presentation\.network\.accessibilityHint\}/u);
+  assert.match(chooser, /enabledChains\.map/u);
   assert.doesNotMatch(chooser, /checkmark|shield|WrenIcon/u);
   assert.doesNotMatch(chooser, /borderRadius|backgroundColor/u);
 
@@ -49,10 +50,10 @@ test("Home and Assets use the shared flat scope chooser while retaining their ow
   }
   assert.match(
     home,
-    /onChooseAll=\{\(\) => \{[\s\S]*?setHomeAssetScope\("all"\);[\s\S]*?closeSheet\(\);/u,
+    /onChooseAll=\{\(\) => \{[\s\S]*?setWalletAssetScope\("all"\);[\s\S]*?closeSheet\(\);/u,
   );
   assert.match(
     assets,
-    /onChooseAll=\{onChooseAll\}[\s\S]*?onChooseHome=\{onChooseHome\}/u,
+    /onChooseAll=\{onChooseAll\}[\s\S]*?onChooseChain=\{onChooseChain\}/u,
   );
 });

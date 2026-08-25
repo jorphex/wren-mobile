@@ -707,7 +707,7 @@ function Eip7702AwarenessFacts({
         </Text>
         <Text style={styles.note}>
           {state.phase === "loading"
-            ? "Checking the selected Home network…"
+            ? "Checking the active network…"
             : "Delegation check unavailable. No delegation status is shown."}
         </Text>
       </AwarenessSurface>

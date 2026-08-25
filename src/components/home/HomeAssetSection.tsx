@@ -73,6 +73,7 @@ export function HomeAssetSection({
   nativeSymbol,
   networkName,
   onOpenAll,
+  onOpenNative,
   onOpenToken,
   refreshFailed,
   requestedPriceAssetIds,
@@ -91,6 +92,7 @@ export function HomeAssetSection({
   nativeSymbol: string;
   networkName: string;
   onOpenAll: () => void;
+  onOpenNative: () => void;
   onOpenToken: (contractAddress: string, chainId: string) => void;
   refreshFailed: boolean;
   requestedPriceAssetIds: ReadonlySet<string>;
@@ -134,7 +136,7 @@ export function HomeAssetSection({
               name={nativeName}
               native
               network={networkName}
-              onPress={onOpenAll}
+              onPress={onOpenNative}
               quote={homeAssetQuote(
                 nativePrice,
                 requestedPriceAssetIds.has(item.assetId),
