@@ -4,7 +4,7 @@ import { useWrenReducedMotion, wrenColors } from "../design/wren";
 /** Consistent pushed-route motion and canvas for every nested product stack. */
 export function WrenRouteStack() {
   const reduceMotion = useWrenReducedMotion();
-  const routeAnimation = reduceMotion ? "none" : "fade";
+  const routeAnimation = reduceMotion ? "none" : "slide_from_right";
   return (
     <Stack
       screenOptions={{

@@ -1,9 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 
-import {
-  WrenSelectionGroup,
-  WrenSelectionOption,
-} from "../WrenSelection";
+import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
 import { WrenSunkenWell } from "../WrenSurface";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 import {

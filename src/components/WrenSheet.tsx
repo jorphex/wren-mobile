@@ -115,7 +115,7 @@ export function WrenSheet({
 
   return (
     <Modal
-      animationType={reduceMotion ? "none" : "fade"}
+      animationType={reduceMotion ? "none" : "slide"}
       onRequestClose={() => {
         if (!dismissDisabled) onClose();
       }}

@@ -14,7 +14,10 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { AssetMark, assetChainColorFor } from "./AssetMark";
-import { MASKED_BALANCE_VALUE, maskBalanceValue } from "./useBalancePrivacyPresentation";
+import {
+  MASKED_BALANCE_VALUE,
+  maskBalanceValue,
+} from "./useBalancePrivacyPresentation";
 import { WrenIconWell } from "../WrenSurface";
 
 const ASSET_MARK_WIDTH = 42;

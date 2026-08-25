@@ -26,10 +26,10 @@ export function useWrenFocusEffect(effect: FocusEffect): void {
             () => {
               if (active) cleanup = effect();
             },
-            { timeout: wrenMotion.slow },
+            { timeout: wrenMotion.standard },
           );
         },
-        reduceMotion ? 0 : wrenMotion.standard,
+        reduceMotion ? 0 : wrenMotion.fast,
       );
 
       return () => {

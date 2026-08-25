@@ -39,7 +39,10 @@ test("Home and Assets use the shared flat scope chooser while retaining their ow
   assert.match(chooser, /<WrenSelectionGroup\b/u);
   assert.match(chooser, /compact/u);
   assert.match(chooser, /Shows balances from every enabled network/u);
-  assert.match(chooser, /accessibilityHint=\{presentation\.network\.accessibilityHint\}/u);
+  assert.match(
+    chooser,
+    /accessibilityHint=\{presentation\.network\.accessibilityHint\}/u,
+  );
   assert.match(chooser, /enabledChains\.map/u);
   assert.doesNotMatch(chooser, /checkmark|shield|WrenIcon/u);
   assert.doesNotMatch(chooser, /borderRadius|backgroundColor/u);

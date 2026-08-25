@@ -23,10 +23,7 @@ type BalancePrivacyEvidence = Readonly<{
   hiddenAssetIds: ReadonlySet<string>;
 }>;
 
-export function maskBalanceValue(
-  value: string,
-  hidden: boolean,
-): string {
+export function maskBalanceValue(value: string, hidden: boolean): string {
   return hidden ? MASKED_BALANCE_VALUE : value;
 }
 
@@ -77,9 +74,9 @@ export function useBalancePrivacyPresentation(
           scopeSignature,
           preference: nextPreference,
           hiddenAssetIds: new Set(
-          hidden
-            .filter((scope) => requestedAssets.has(scope.assetId))
-            .map((scope) => scope.assetId),
+            hidden
+              .filter((scope) => requestedAssets.has(scope.assetId))
+              .map((scope) => scope.assetId),
           ),
         }),
       );
