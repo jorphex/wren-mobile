@@ -133,8 +133,12 @@ Fee editing prepares a user-selected, bounded fee proof from fresh transaction e
 reanalyzes one signed parent and a same-nonce type-2 speed-up or self-cancel candidate set before
 native signing. Both retain immutable lineage/outbox evidence and reject changed signer, chain,
 nonce, calldata relationship, or fee floor. They are admitted-only qualification seams: no product
-route or generic native coordinator activates them without the separately implemented native parser,
-review, and product decision.
+route or generic native coordinator reaches them directly. The qualification product runtime may
+compose them only after both the static qualification identity and exact live native capability agree.
+Send exposes native/ERC-20 fee control; WalletConnect admits only a complete max/priority fee pair;
+Activity exposes pending Ethereum/Sepolia Speed Up and cancellation attempts with explicit
+uncertainty recovery. Base replacement remains false because the replacement lineage does not yet
+bind its additional L1 data fee.
 
 Sweep is a fixed, at-most-four-call recipient consolidation plan. Each native/ERC-20 transfer is
 freshly preflighted, reviewed, signed, persisted, and submitted in order; it is explicitly
@@ -652,22 +656,22 @@ retried; SQLite/native restart tests prove that interruption cannot restore sign
 
 ## Persistence
 
-| Data                                                  | Store                       | Rule                                                       |
-| ----------------------------------------------------- | --------------------------- | ---------------------------------------------------------- |
-| Accounts, chains, contacts, activity, operation state | SQLite                      | Public state only; validate on read and migration          |
-| WalletConnect protocol/session state                  | WalletKit storage adapter   | No wallet seeds, private keys, or vault credentials        |
-| Encrypted vault and device-bound wrapping material    | Native protected storage    | Non-exportable wrapping key where supported                |
-| Seed-backup verification marker                       | Native protected storage    | Public ID-bound marker; native write path only             |
-| Plaintext seed/private key                            | Native transient memory     | Never persisted; clear after use or lock                   |
-| RPC and simulation evidence                           | Bounded public persistence  | Presentation evidence only; never signing authority        |
-| Balance privacy and ERC-20 hide preferences           | SQLite                      | Presentation only; exact bounded public scopes             |
-| Signed transaction outbox                             | SQLite                      | Profile-bound public bytes; persist before submit          |
-| Submitted outbound-target memory                      | SQLite                      | Domain-separated address hashes only; risk context         |
-| Activity archives, local recents, cover preference    | SQLite                      | Public presentation state; strict bounded schemas          |
-| Earn receipt handoffs                                 | SQLite                      | Parent receipt correlation only; fresh child quote         |
-| Settings-only export                                  | SQLite/domain serialization | Plaintext allowlist; never wallet, vault, or secret backup |
-| Guardrail, safe-permission, Sweep, replacement state  | SQLite                      | Bounded Phase-1 state; no product activation               |
-| Request and incoming-token Activity observations      | SQLite                      | Bounded lossy public history; never complete history       |
+| Data                                                  | Store                       | Rule                                                                                  |
+| ----------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------- |
+| Accounts, chains, contacts, activity, operation state | SQLite                      | Public state only; validate on read and migration                                     |
+| WalletConnect protocol/session state                  | WalletKit storage adapter   | No wallet seeds, private keys, or vault credentials                                   |
+| Encrypted vault and device-bound wrapping material    | Native protected storage    | Non-exportable wrapping key where supported                                           |
+| Seed-backup verification marker                       | Native protected storage    | Public ID-bound marker; native write path only                                        |
+| Plaintext seed/private key                            | Native transient memory     | Never persisted; clear after use or lock                                              |
+| RPC and simulation evidence                           | Bounded public persistence  | Presentation evidence only; never signing authority                                   |
+| Balance privacy and ERC-20 hide preferences           | SQLite                      | Presentation only; exact bounded public scopes                                        |
+| Signed transaction outbox                             | SQLite                      | Profile-bound public bytes; persist before submit                                     |
+| Submitted outbound-target memory                      | SQLite                      | Domain-separated address hashes only; risk context                                    |
+| Activity archives, local recents, cover preference    | SQLite                      | Public presentation state; strict bounded schemas                                     |
+| Earn receipt handoffs                                 | SQLite                      | Parent receipt correlation only; fresh child quote                                    |
+| Settings-only export                                  | SQLite/domain serialization | Plaintext allowlist; never wallet, vault, or secret backup                            |
+| Guardrail, safe-permission, Sweep, replacement state  | SQLite                      | Bounded public state; only exact qualification capabilities activate product controls |
+| Request and incoming-token Activity observations      | SQLite                      | Bounded lossy public history; never complete history                                  |
 
 SQLite schema v6 introduced a public admitted-vault registry linked to seed/private-key account
 metadata. Admission is one exclusive transaction after native commit; reads revalidate address,
@@ -746,7 +750,9 @@ enter this picker. Disabling or explicitly clearing local Activity removes the p
 Schema v26 adds bounded public Phase-1 persistence for session guardrails, WalletConnect safe-method
 permissions, sequential Sweep operations/calls, and EIP-1559 replacement lineages/attempts. Session
 topics are transformed to one-way local scopes; no raw topic, secret, or broad RPC authority is
-stored. Schema v27 rebuilds Earn workflow persistence to retain the current fixed-catalog workflow,
+stored. Replacement startup recovery interrupts unfinished review, requires explicit resolution for
+signed-but-unsubmitted bytes, and marks an in-flight submission uncertain; it never automatically
+resends. Schema v27 rebuilds Earn workflow persistence to retain the current fixed-catalog workflow,
 including receipt-bound locked-exit continuation, cancellation, and terminal recovery state.
 
 Schema v28 adds one public-only pending account-activation intent. Watch, native-secret, and derived

@@ -78,13 +78,16 @@ native cost. Qualification WalletConnect `eth_sendTransaction` uses the same bou
 multi-call Base bundles remain unadvertised. Activity additionally retains privacy-minimal settled WalletConnect request outcomes and
 bounded recent incoming ERC-20 observations from configured RPCs; it explicitly does not claim
 complete account history. Distribution JavaScript and platform launchers remain independently
-false-gated. Fee editing, replacement, and Sweep remain hidden product controls until their exact
-pre-terminal persistence and continuation evidence can be presented truthfully.
+false-gated. The Android qualification build exposes exact EIP-1559 fee control for Send and bounded
+WalletConnect fee pairs, plus Ethereum/Sepolia pending Speed Up and same-nonce cancellation attempts
+through Activity. Each path re-preflights, uses a dedicated native review, and retains restart-safe
+lineage; ordinary builds and iOS remain false-gated. Base replacement stays unavailable until its
+lineage binds the OP Stack L1 fee. Sweep retains its separate qualification boundary.
 
 The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node and npm are
 exact-pinned; application versions are lockfile-resolved within Expo-compatible ranges. A local
 Swift/Kotlin vault module is linked. Distribution variants report every secret and signing
-capability false; the isolated Android qualification variant reports an exact schema-v3 capability
+capability false; the isolated Android qualification variant reports an exact schema-v8 capability
 set for the flows it is built to exercise.
 
 ## Local development
