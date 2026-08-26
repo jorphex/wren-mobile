@@ -30,6 +30,16 @@ Expo SplashScreen is prevented from auto-hiding at module load and remains visib
 the strict public-database product state have settled. A five-second watchdog changes only the
 presentation: it may reveal a stable system-font waiting surface, but it never cancels or races
 SQLite initialization. Provider initialization failures close their SQLite handle before retry.
+The configured native splash and launcher/adaptive/themed icons use the canonical Wren mark rather
+than a React-rendered substitute.
+
+Once product state identifies a returning wallet, an opaque app-entry cover locks native authority
+and requires strong biometric or system device-credential authentication before revealing React
+content. The same boundary runs after genuine background withdrawal; first-run onboarding remains
+available without a meaningless lock. Native-owned secret and signing presenters hold a bounded
+process-local presentation lease because their OS authentication can temporarily change Android
+AppState. Their native capture, lifecycle, and authority controls remain exclusive until terminal
+settlement instead of racing a second app-level authentication prompt.
 
 Schema v13 stores a singleton public `product_state` row. A newly created database starts in
 onboarding; every intact pre-v13 database migrates as returning, including a wallet whose last

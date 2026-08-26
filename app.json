@@ -27,7 +27,6 @@
       "adaptiveIcon": {
         "backgroundColor": "#070907",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
@@ -38,6 +37,12 @@
       "expo-sqlite",
       "expo-font",
       "expo-notifications",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Use Face ID to unlock Wren."
+        }
+      ],
       [
         "expo-splash-screen",
         {
