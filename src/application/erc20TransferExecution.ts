@@ -76,7 +76,7 @@ export interface Erc20TransferExecutionOptions {
   readonly beforeNativeSigning?: () => Promise<void>;
 }
 
-interface Erc20TransferFeeEditPreflightOptions {
+interface Erc20TransferPreflightOptions {
   readonly nowMs?: () => number;
   readonly signal?: AbortSignal;
 }
@@ -264,7 +264,7 @@ async function buildAdmittedErc20TransferPreflightForFeePolicy(
   rpc: RpcPort,
   input: Erc20TransferExecutionInput,
   feeEditCandidate?: unknown,
-  options: Erc20TransferFeeEditPreflightOptions = {},
+  options: Erc20TransferPreflightOptions = {},
 ): Promise<Erc20TransferPreflight> {
   assertExecutionActive(options.signal);
   if (
@@ -362,8 +362,15 @@ export function buildAdmittedErc20TransferPreflight(
   database: SQLiteDatabase,
   rpc: RpcPort,
   input: Erc20TransferExecutionInput,
+  options: Erc20TransferPreflightOptions = {},
 ): Promise<Erc20TransferPreflight> {
-  return buildAdmittedErc20TransferPreflightForFeePolicy(database, rpc, input);
+  return buildAdmittedErc20TransferPreflightForFeePolicy(
+    database,
+    rpc,
+    input,
+    undefined,
+    options,
+  );
 }
 
 /** Fresh ERC-20 evidence for one already-reviewed, immutable user fee pair. */
@@ -372,7 +379,7 @@ export function buildAdmittedErc20TransferFeeEditPreflight(
   rpc: RpcPort,
   input: Erc20TransferExecutionInput,
   feeEditCandidate: unknown,
-  options: Erc20TransferFeeEditPreflightOptions = {},
+  options: Erc20TransferPreflightOptions = {},
 ): Promise<Erc20TransferPreflight> {
   return buildAdmittedErc20TransferPreflightForFeePolicy(
     database,
@@ -714,6 +721,7 @@ export async function executeAdmittedErc20Transfer(
       database,
       rpc,
       input,
+      { nowMs: clock, signal: lifecycle.signal },
     );
     assertExecutionActive(lifecycle.signal);
     const createdAt = now(clock);

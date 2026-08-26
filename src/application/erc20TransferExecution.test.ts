@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Transaction, Wallet } from "ethers";
 
 import type { SQLiteDatabase } from "expo-sqlite";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
@@ -30,6 +31,7 @@ import {
   ERC20_TRANSFER_EXECUTION_ENABLED,
   Erc20TransferExecutionError,
   buildAdmittedErc20TransferPreflight,
+  executeAdmittedErc20Transfer,
   executeAdmittedErc20TransferFeeEdit,
   executeProductionErc20Transfer,
 } from "./erc20TransferExecution";
@@ -38,6 +40,9 @@ const SENDER = "0x000000000000000000000000000000000000dEaD";
 const RECIPIENT = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
 const ANCHOR_HASH = `0x${"a".repeat(64)}`;
 const SIMULATION_HASH = `0x${"b".repeat(64)}`;
+const BASE_SIGNER = new Wallet(
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+);
 
 function sqliteAdapter(sqlite: DatabaseSync): SQLiteDatabase {
   const adapter = {
@@ -402,6 +407,123 @@ test("an admitted Base ERC-20 transfer carries exact L1 fee evidence into native
     request.reviewEvidence.additionalFee?.unsignedTransaction,
     request.transaction.unsignedSerialized,
   );
+  sqlite.close();
+});
+
+test("an automatic Base ERC-20 transfer reaches exact signing and the durable signed outbox", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(sqlite);
+  await migratePublicDatabase(database);
+  const signer = createSecretAccount({
+    type: "private-key",
+    address: BASE_SIGNER.address,
+    vaultId: "2".repeat(32),
+    derivationPath: null,
+  });
+  await admitSecretAccount(database, signer);
+  sqlite.exec(
+    "UPDATE chains SET enabled = 1 WHERE id = 'eip155:8453'; UPDATE wallet_settings SET selected_chain_id = 'eip155:8453' WHERE singleton = 1;",
+  );
+  const chain = (await readEvmChainRegistry(database)).selected;
+  const token = reviewedTokenCatalogForChain("eip155:8453")[0];
+  assert.ok(token);
+  let reviewedAdditionalFee: bigint | undefined;
+  const operationId = `txop:${"ac".repeat(16)}` as const;
+  const result = await executeAdmittedErc20Transfer(
+    database,
+    new Rpc({ id: chain.id, endpoints: chain.rpcEndpoints }, [
+      new Session(baseContractReplies()),
+      new Session(tokenReplies()),
+    ]),
+    {
+      erc20Transfer: async (request) => {
+        reviewedAdditionalFee = request.reviewEvidence.additionalFee?.l1Fee;
+        const transaction = request.transaction;
+        const rawTransaction = await BASE_SIGNER.signTransaction({
+          type: 2,
+          chainId: BigInt(transaction.chainId),
+          nonce: Number(transaction.nonce),
+          to: transaction.to,
+          value: 0n,
+          gasLimit: BigInt(transaction.gasLimit),
+          maxFeePerGas: BigInt(transaction.maxFeePerGas),
+          maxPriorityFeePerGas: BigInt(transaction.maxPriorityFeePerGas),
+          data: transaction.data,
+          accessList: [],
+        });
+        const signed = Transaction.from(rawTransaction);
+        return Object.freeze({
+          outcome: "signed" as const,
+          phase: "signed-erc20-transfer-evidence" as const,
+          profile: request.profile,
+          broadcastable: false as const,
+          operationId: request.operationId,
+          identity: request.operationId,
+          rawTransaction,
+          transactionHash: signed.hash,
+          preflightReviewFingerprint: request.preflightReviewFingerprint,
+          recoveredSigner: BASE_SIGNER.address,
+          evidenceExpiresAtMs: request.evidenceExpiresAtMs,
+        });
+      },
+    },
+    {
+      signerId: signer.id,
+      contractAddress: token.definition.contractAddress,
+      recipient: RECIPIENT,
+      amountBaseUnits: 1n,
+    },
+    {
+      randomBytes: async () => new Uint8Array(16).fill(0xac),
+      nowMs: () => 1_700_000_000_000,
+    },
+  );
+
+  assert.equal(result.outcome, "signed");
+  assert.equal(result.operationId, operationId);
+  assert.equal(reviewedAdditionalFee, 123n);
+  const persisted = await readTransactionOperation(database, operationId);
+  assert.equal(persisted?.state, "signed");
+  assert.equal(persisted?.profile, "erc20-transfer-type2-v1");
+  assert.equal(persisted?.chainId, "eip155:8453");
+  assert.equal(persisted?.hash, result.transactionHash);
+  sqlite.close();
+});
+
+test("an automatic ERC-20 preflight honors caller cancellation before RPC", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(sqlite);
+  await migratePublicDatabase(database);
+  const controller = new AbortController();
+  controller.abort();
+  let rpcReads = 0;
+  const rpc = new Proxy(
+    {},
+    {
+      get() {
+        rpcReads += 1;
+        throw new Error("RPC accessed");
+      },
+    },
+  );
+
+  await assert.rejects(
+    buildAdmittedErc20TransferPreflight(
+      database,
+      rpc as never,
+      {
+        signerId: `local:${"1".repeat(32)}:${SENDER.toLowerCase()}`,
+        contractAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        recipient: RECIPIENT,
+        amountBaseUnits: 1n,
+      },
+      { signal: controller.signal },
+    ),
+    (error: unknown) =>
+      error instanceof Erc20TransferExecutionError &&
+      error.code === "unavailable",
+  );
+  assert.equal(rpcReads, 0);
   sqlite.close();
 });
 
