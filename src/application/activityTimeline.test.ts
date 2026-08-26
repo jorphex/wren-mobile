@@ -23,6 +23,8 @@ import {
   MAX_ACTIVITY_TIMELINE_ENTRIES,
   PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT,
   readActivityTimeline,
+  scopeActivityTimelineToAccount,
+  type ActivityTimelineEntry,
   type ActivityTimelineReadDependencies,
   type ActivityTimelineSnapshot,
 } from "./activityTimeline";
@@ -35,6 +37,55 @@ const target = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
 const erc20Recipient = "0x1111111111111111111111111111111111111111";
 const configFingerprint = `0x${"11".repeat(32)}` as const;
 const preflightFingerprint = `0x${"22".repeat(32)}` as const;
+
+test("Activity timeline scope includes only the selected account", () => {
+  const selected = wallet.address;
+  const other = target;
+  const entries = Object.freeze([
+    {
+      kind: "walletconnect-request",
+      operationId: `wcevt:${"01".repeat(16)}`,
+      chainId: "eip155:1",
+      accountAddress: selected,
+      methodClass: "personal-sign",
+      status: "approved",
+      createdAt: 1,
+      updatedAt: 1,
+      freshness: "local",
+    },
+    {
+      kind: "incoming-erc20",
+      operationId: `inc20:${"02".repeat(16)}`,
+      chainId: "eip155:1",
+      accountAddress: other,
+      contractAddress: selected,
+      amountBaseUnits: 1n,
+      transactionHash: `0x${"03".repeat(32)}`,
+      blockNumber: 1n,
+      blockHash: `0x${"04".repeat(32)}`,
+      createdAt: 2,
+      updatedAt: 2,
+      status: "confirmed",
+      freshness: "local",
+    },
+  ]) as readonly ActivityTimelineEntry[];
+  const scoped = scopeActivityTimelineToAccount(
+    {
+      phase: "ready",
+      entries,
+      refreshedAtMs: 3,
+      truncated: false,
+    },
+    selected.toLowerCase(),
+  );
+
+  assert.deepEqual(
+    scoped.entries.map((entry) => entry.operationId),
+    [entries[0]?.operationId],
+  );
+  assert.equal(scoped.phase, "ready");
+  assert.equal(scoped.refreshedAtMs, 3);
+});
 
 function operation(
   index: number,
@@ -720,19 +771,48 @@ describe("production activity timeline", () => {
     observer.stop();
   });
 
-  test("keeps the focused Activity hook open through private blur withdrawal", () => {
+  test("keeps Activity visible across tab blur but withdraws it on app background", () => {
     const hookSource = readFileSync(
       new URL("./useActivityTimeline.ts", import.meta.url),
       "utf8",
     );
     assert.match(
       hookSource,
-      /subscription\.remove\(\);\s+observer\.stop\(\);[\s\S]*focused = false;[\s\S]*setRefreshing\(false\);/u,
+      /focusedRef\.current = false;\s+observerRef\.current\?\.pause\(\);\s+setRefreshing\(false\);/u,
     );
     assert.match(
       hookSource,
-      /publish\(next\) \{\s+if \(focused\) setSnapshot\(next\);/u,
+      /if \(state !== "active"\) \{\s+observerRef\.current\?\.stop\(\);/u,
     );
+    assert.match(
+      hookSource,
+      /else if \(focusedRef\.current\) \{\s+observerRef\.current\?\.start\(\);/u,
+    );
+  });
+
+  test("pause retains a visible snapshot and resumes without publishing loading", async () => {
+    const published: ActivityTimelineSnapshot[] = [];
+    const observer = createActivityTimelineObserver({
+      database,
+      intervalMs: 60_000,
+      publish: (snapshot) => published.push(snapshot),
+      dependencies: dependencies([]),
+    });
+
+    observer.start();
+    await observer.refresh();
+    assert.equal(published.at(-1)?.phase, "ready");
+
+    observer.pause();
+    assert.equal(published.at(-1)?.phase, "ready");
+    const publicationsBeforeResume = published.length;
+
+    observer.start();
+    assert.equal(published.length, publicationsBeforeResume);
+    await observer.refresh();
+    assert.equal(published.at(-1)?.phase, "ready");
+    observer.stop();
+    assert.equal(published.at(-1), PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT);
   });
 
   test("foreground restart begins a fresh cycle after cancellation settles", async () => {

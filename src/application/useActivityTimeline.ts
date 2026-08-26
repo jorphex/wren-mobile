@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import {
@@ -12,58 +12,78 @@ import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 
 /**
  * Owns Activity observation only while its route is focused and foregrounded.
- * Losing either condition cancels reads and withdraws public activity from UI.
+ * Tab blur pauses polling but keeps the last foreground publication in memory;
+ * app backgrounding still withdraws it and clears retained live evidence.
  */
 export function useActivityTimeline(database: SQLiteDatabase) {
   const [snapshot, setSnapshot] = useState<ActivityTimelineSnapshot>(
     PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT,
   );
   const [refreshing, setRefreshing] = useState(false);
-  const observerRef = useRef<ActivityTimelineObserver | undefined>(undefined);
+  const mountedRef = useRef(true);
+  const focusedRef = useRef(false);
+  const observerRef = useRef<ActivityTimelineObserver | null>(null);
+
+  useEffect(() => {
+    let subscribed = true;
+    mountedRef.current = true;
+    const observer = createActivityTimelineObserver({
+      database,
+      publish(next) {
+        if (subscribed) setSnapshot(next);
+      },
+    });
+    observerRef.current = observer;
+    if (focusedRef.current && AppState.currentState === "active") {
+      observer.start();
+    }
+    return () => {
+      subscribed = false;
+      mountedRef.current = false;
+      observer.stop();
+      observerRef.current = null;
+    };
+  }, [database]);
 
   useWrenFocusEffect(
     useCallback(() => {
-      let focused = true;
-      const observer = createActivityTimelineObserver({
-        database,
-        publish(next) {
-          if (focused) setSnapshot(next);
-        },
-      });
-      observerRef.current = observer;
-
-      const reconcileVisibility = (state: string | null) => {
-        if (!focused || state !== "active") observer.stop();
-        else observer.start();
-      };
-      const subscription = AppState.addEventListener(
-        "change",
-        reconcileVisibility,
-      );
-      // Subscribe before sampling so a background transition cannot fall
-      // between the initial sample and listener registration.
-      reconcileVisibility(AppState.currentState);
+      focusedRef.current = true;
+      if (AppState.currentState === "active") observerRef.current?.start();
 
       return () => {
-        subscription.remove();
-        observer.stop();
-        // Let the synchronous private withdrawal reach state before closing
-        // this route's publication fence.
-        focused = false;
+        focusedRef.current = false;
+        observerRef.current?.pause();
         setRefreshing(false);
-        if (observerRef.current === observer) observerRef.current = undefined;
       };
-    }, [database]),
+    }, []),
   );
 
+  useEffect(() => {
+    const reconcileVisibility = (state: string | null) => {
+      if (state !== "active") {
+        observerRef.current?.stop();
+        setRefreshing(false);
+      } else if (focusedRef.current) {
+        observerRef.current?.start();
+      }
+    };
+    const subscription = AppState.addEventListener(
+      "change",
+      reconcileVisibility,
+    );
+    reconcileVisibility(AppState.currentState);
+    return () => subscription.remove();
+  }, []);
+
   const refresh = useCallback(async () => {
+    if (!focusedRef.current || AppState.currentState !== "active") return;
     const observer = observerRef.current;
     if (!observer) return;
     setRefreshing(true);
     try {
       await observer.refresh();
     } finally {
-      if (observerRef.current === observer) setRefreshing(false);
+      if (mountedRef.current) setRefreshing(false);
     }
   }, []);
   return { ...snapshot, refresh, refreshing };

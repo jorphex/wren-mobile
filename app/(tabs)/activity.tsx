@@ -4,7 +4,13 @@ import { AppState } from "react-native";
 
 import { clearCompletedActivityHistory } from "../../src/adapters/sqlite/activityArchive";
 import { canClearActivityEntry } from "../../src/application/activityListControls";
-import type { ActivityTimelineEntry } from "../../src/application/activityTimeline";
+import {
+  LOADING_ACTIVITY_TIMELINE_SNAPSHOT,
+  PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT,
+  scopeActivityTimelineToAccount,
+  type ActivityTimelineEntry,
+} from "../../src/application/activityTimeline";
+import { useAccountRegistry } from "../../src/application/useAccountRegistry";
 import { useActivityTimeline } from "../../src/application/useActivityTimeline";
 import { refreshConfiguredIncomingErc20Activity } from "../../src/application/incomingErc20Activity";
 import { createIncomingActivityRefresh } from "../../src/application/incomingActivityRefresh";
@@ -21,6 +27,22 @@ export default function ActivityRoute() {
   const navigateOnce = useSingleNavigation();
   const clearAction = useSingleAction();
   const timeline = useActivityTimeline(database);
+  const accountRegistry = useAccountRegistry(database);
+  const selectedAccountTimeline = useMemo(() => {
+    if (accountRegistry.phase === "loading") {
+      return LOADING_ACTIVITY_TIMELINE_SNAPSHOT;
+    }
+    if (
+      accountRegistry.phase !== "ready" ||
+      !accountRegistry.snapshot.selected
+    ) {
+      return PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT;
+    }
+    return scopeActivityTimelineToAccount(
+      timeline,
+      accountRegistry.snapshot.selected.address,
+    );
+  }, [accountRegistry, timeline]);
   const privacy = useBalancePrivacyPresentation(
     database,
     NO_BALANCE_PRIVACY_SCOPES,
@@ -200,7 +222,7 @@ export default function ActivityRoute() {
         onRefresh={() => void refresh()}
         {...(notice ? { notice } : {})}
         refreshing={refreshIndicatorVisible}
-        snapshot={timeline}
+        snapshot={selectedAccountTimeline}
         valuesHidden={privacy.accountValuesHidden}
       />
       <WrenReviewOverlay

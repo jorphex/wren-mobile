@@ -214,6 +214,32 @@ export const LOADING_ACTIVITY_TIMELINE_SNAPSHOT: ActivityTimelineSnapshot =
     truncated: false,
   });
 
+/**
+ * Projects one timeline onto the currently selected Wallet account. Activity
+ * is an account surface: switching accounts must never leave another
+ * account's local transaction, WalletConnect, or incoming-token history on
+ * screen, even briefly while public evidence refreshes.
+ */
+export function scopeActivityTimelineToAccount(
+  snapshot: ActivityTimelineSnapshot,
+  accountAddress: string,
+): ActivityTimelineSnapshot {
+  const selectedAddress = accountAddress.toLowerCase();
+  return Object.freeze({
+    ...snapshot,
+    entries: Object.freeze(
+      snapshot.entries.filter(
+        (entry) =>
+          (entry.kind === "walletconnect-request" ||
+          entry.kind === "incoming-erc20"
+            ? entry.accountAddress
+            : entry.from
+          ).toLowerCase() === selectedAddress,
+      ),
+    ),
+  });
+}
+
 const DEFAULT_DEPENDENCIES: ActivityTimelineReadDependencies = Object.freeze({
   listOperations: listTransactionOperations,
   refreshActivity: refreshPublicTransactionActivity,
@@ -822,7 +848,10 @@ export async function readActivityTimeline(
 
 export interface ActivityTimelineObserver {
   start(): void;
+  /** Stops polling without withdrawing the last foreground publication. */
+  pause(): void;
   refresh(): Promise<void>;
+  /** Withdraws public state and clears every retained live view. */
   stop(): void;
 }
 
@@ -863,6 +892,7 @@ export function createActivityTimelineObserver(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> | undefined;
   let previous = new Map<string, PublicTransactionActivity>();
+  let hasVisibleSnapshot = false;
   const reportedFreshConfirmations = new Set<string>();
 
   const clearTimer = () => {
@@ -895,6 +925,7 @@ export function createActivityTimelineObserver(
           !nextController.signal.aborted
         ) {
           previous = new Map(result.liveViews);
+          hasVisibleSnapshot = true;
           options.publish(result.snapshot);
           if (options.onFreshConfirmedLocalSend) {
             const confirmedAt = result.snapshot.refreshedAtMs;
@@ -935,6 +966,7 @@ export function createActivityTimelineObserver(
           generation === expectedGeneration &&
           !(error instanceof ActivityTimelineInterruptedError)
         ) {
+          hasVisibleSnapshot = true;
           options.publish(
             Object.freeze({
               phase: "error",
@@ -960,21 +992,28 @@ export function createActivityTimelineObserver(
       if (active) return;
       active = true;
       generation += 1;
-      options.publish(LOADING_ACTIVITY_TIMELINE_SNAPSHOT);
+      if (!hasVisibleSnapshot) {
+        options.publish(LOADING_ACTIVITY_TIMELINE_SNAPSHOT);
+      }
       void refresh();
+    },
+    pause() {
+      if (!active && !running) return;
+      active = false;
+      generation += 1;
+      clearTimer();
+      controller?.abort();
+      controller = undefined;
     },
     refresh,
     stop() {
-      if (!active && !running) {
-        options.publish(PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT);
-        return;
-      }
       active = false;
       generation += 1;
       clearTimer();
       controller?.abort();
       controller = undefined;
       previous.clear();
+      hasVisibleSnapshot = false;
       reportedFreshConfirmations.clear();
       options.publish(PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT);
     },
