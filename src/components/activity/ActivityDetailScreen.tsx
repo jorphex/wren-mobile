@@ -12,6 +12,7 @@ import type {
   ActivityDetailSnapshot,
 } from "../../application/activityDetail";
 import type { Eip7702ClearanceViewState } from "../../application/useEip7702Clearance";
+import type { TransactionReplacementProductView } from "../../application/transactionReplacementProductRuntime.native";
 import { formatBaseUnits } from "../../domain/balance";
 import { findReviewedTokenCatalogEntry } from "../../domain/reviewedTokenCatalog";
 import { compactAddress } from "../../design/addressPresentation";
@@ -40,10 +41,19 @@ export function ActivityDetailScreen({
   onCheckStatus,
   onCopy,
   onRefresh,
+  onCancelReplacement,
+  onCheckReplacement,
+  onDiscardReplacement,
   onRequestRetry,
+  onRequestReplacementRetry,
+  onSpeedUp,
   onSubmitSigned,
   recoveryAction,
   recoveryNotice,
+  replacementAction,
+  replacementNotice,
+  replacementRetryReady = false,
+  replacementView,
   retryReady = false,
   snapshot,
   tokenPresentation,
@@ -57,12 +67,22 @@ export function ActivityDetailScreen({
   onCheckStatus: () => void;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   onRefresh: () => void;
+  onCancelReplacement: () => void;
+  onCheckReplacement: () => void;
+  onDiscardReplacement: () => void;
   onRequestRetry: (launcher: unknown) => void;
+  onRequestReplacementRetry: () => void;
+  onSpeedUp: () => void;
   onSubmitSigned: () => void;
   recoveryAction?: "check" | "retry" | "submit" | undefined;
   recoveryNotice?:
     | Readonly<{ message: string; tone: "danger" | "success" | "warning" }>
     | undefined;
+  replacementAction?:
+    "speed-up" | "cancel" | "check" | "retry" | "discard" | undefined;
+  replacementNotice?: string | undefined;
+  replacementRetryReady?: boolean;
+  replacementView?: TransactionReplacementProductView | undefined;
   retryReady?: boolean;
   snapshot: ActivityDetailSnapshot;
   tokenPresentation?: Readonly<{
@@ -81,15 +101,30 @@ export function ActivityDetailScreen({
     <WrenScreen
       actionShelf={
         readyDetail ? (
-          <TransactionRecoveryShelf
-            action={recoveryAction}
-            kind={readyDetail.local.kind}
-            onCheckStatus={onCheckStatus}
-            onRequestRetry={onRequestRetry}
-            onSubmitSigned={onSubmitSigned}
-            retryReady={retryReady}
-            status={readyDetail.status}
-          />
+          replacementView &&
+          (replacementView.eligible || replacementView.activeAttempt) ? (
+            <TransactionReplacementShelf
+              action={replacementAction}
+              detailStatus={readyDetail.status}
+              onCancel={onCancelReplacement}
+              onCheck={onCheckReplacement}
+              onDiscard={onDiscardReplacement}
+              onRequestRetry={onRequestReplacementRetry}
+              onSpeedUp={onSpeedUp}
+              retryReady={replacementRetryReady}
+              view={replacementView}
+            />
+          ) : (
+            <TransactionRecoveryShelf
+              action={recoveryAction}
+              kind={readyDetail.local.kind}
+              onCheckStatus={onCheckStatus}
+              onRequestRetry={onRequestRetry}
+              onSubmitSigned={onSubmitSigned}
+              retryReady={retryReady}
+              status={readyDetail.status}
+            />
+          )
         ) : undefined
       }
       hero={<DetailTitle titleRef={titleRef} />}
@@ -109,6 +144,8 @@ export function ActivityDetailScreen({
             eip7702Clearance={eip7702Clearance}
             onCopy={onCopy}
             recoveryNotice={recoveryNotice}
+            replacementNotice={replacementNotice}
+            replacementView={replacementView}
             refreshedAtMs={snapshot.refreshedAtMs}
             {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
             valuesHidden={valuesHidden}
@@ -118,6 +155,91 @@ export function ActivityDetailScreen({
         )
       ) : null}
     </WrenScreen>
+  );
+}
+
+function TransactionReplacementShelf({
+  action,
+  detailStatus,
+  onCancel,
+  onCheck,
+  onDiscard,
+  onRequestRetry,
+  onSpeedUp,
+  retryReady,
+  view,
+}: Readonly<{
+  action?: "speed-up" | "cancel" | "check" | "retry" | "discard" | undefined;
+  detailStatus: ActivityDetail["status"];
+  onCancel: () => void;
+  onCheck: () => void;
+  onDiscard: () => void;
+  onRequestRetry: () => void;
+  onSpeedUp: () => void;
+  retryReady: boolean;
+  view: TransactionReplacementProductView;
+}>) {
+  const attempt = view.activeAttempt;
+  if (attempt?.state === "signed-resolution-required") {
+    return (
+      <WrenActionShelf>
+        <WrenButton
+          busy={action === "discard"}
+          busyLabel="Discarding…"
+          disabled={action !== undefined}
+          label="Discard unsubmitted replacement"
+          onPress={onDiscard}
+          variant="secondary"
+        />
+      </WrenActionShelf>
+    );
+  }
+  if (
+    view.authorityAvailable &&
+    (attempt?.state === "submission-uncertain" ||
+      attempt?.state === "submitted")
+  ) {
+    return (
+      <WrenActionShelf>
+        <WrenButton
+          busy={action === "check"}
+          busyLabel="Checking…"
+          disabled={action !== undefined}
+          label="Check replacement"
+          onPress={onCheck}
+        />
+        {attempt.state === "submission-uncertain" && retryReady ? (
+          <WrenButton
+            busy={action === "retry"}
+            busyLabel="Retrying…"
+            disabled={action !== undefined}
+            label="Retry exact replacement"
+            onPress={onRequestRetry}
+            variant="danger"
+          />
+        ) : null}
+      </WrenActionShelf>
+    );
+  }
+  if (!view.eligible || detailStatus !== "submitted") return null;
+  return (
+    <WrenActionShelf>
+      <WrenButton
+        busy={action === "speed-up"}
+        busyLabel="Preparing…"
+        disabled={action !== undefined}
+        label="Speed up"
+        onPress={onSpeedUp}
+      />
+      <WrenButton
+        busy={action === "cancel"}
+        busyLabel="Preparing…"
+        disabled={action !== undefined}
+        label="Try to cancel"
+        onPress={onCancel}
+        variant="danger"
+      />
+    </WrenActionShelf>
   );
 }
 
@@ -243,6 +365,8 @@ function DetailContent({
   eip7702Clearance,
   onCopy,
   recoveryNotice,
+  replacementNotice,
+  replacementView,
   refreshedAtMs,
   tokenPresentation,
   valuesHidden,
@@ -255,6 +379,8 @@ function DetailContent({
   recoveryNotice?:
     | Readonly<{ message: string; tone: "danger" | "success" | "warning" }>
     | undefined;
+  replacementNotice?: string | undefined;
+  replacementView?: TransactionReplacementProductView | undefined;
   refreshedAtMs: number | null;
   tokenPresentation?: Readonly<{
     decimals: number;
@@ -290,6 +416,7 @@ function DetailContent({
       <TransactionLifecycle
         chainName={detail.chain.name}
         confirmations={detail.receipt?.confirmations ?? null}
+        replacement={replacementView?.attempts.at(-1)}
         status={detail.status}
       />
 
@@ -305,6 +432,18 @@ function DetailContent({
           }
           tone={recoveryNotice.tone}
         />
+      ) : null}
+
+      {replacementNotice ? (
+        <WrenNotice
+          message={replacementNotice}
+          title="Replacement"
+          tone="info"
+        />
+      ) : null}
+
+      {replacementView?.lineage ? (
+        <ReplacementLineage view={replacementView} />
       ) : null}
 
       <DetailSection title="Transaction">
@@ -530,6 +669,39 @@ function DetailContent({
       ) : null}
     </View>
   );
+}
+
+function ReplacementLineage({
+  view,
+}: Readonly<{ view: TransactionReplacementProductView }>) {
+  const latest = view.attempts.at(-1);
+  if (!latest) return null;
+  return (
+    <DetailSection title="Replacement">
+      <Fact
+        label="Attempt"
+        value={latest.replacementKind === "cancel" ? "Cancel" : "Speed up"}
+      />
+      <Fact label="Status" value={replacementStateLabel(latest.state)} />
+      {latest.hash ? (
+        <Fact label="Replacement hash" mono value={latest.hash} />
+      ) : null}
+    </DetailSection>
+  );
+}
+
+function replacementStateLabel(
+  state: TransactionReplacementProductView["attempts"][number]["state"],
+): string {
+  if (state === "reviewing") return "Reviewing";
+  if (state === "interrupted") return "Not signed";
+  if (state === "signed") return "Signed locally";
+  if (state === "signed-resolution-required") return "Signed, not submitted";
+  if (state === "submitting") return "Submitting";
+  if (state === "submission-uncertain") return "Submission uncertain";
+  if (state === "submitted") return "Submitted";
+  if (state === "confirmed") return "Replacement confirmed";
+  return "Original confirmed first";
 }
 
 function DetailSection({

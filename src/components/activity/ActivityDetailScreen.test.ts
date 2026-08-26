@@ -99,3 +99,22 @@ test("Activity detail copies only exact public values with bounded, fenced feedb
   assert.match(route, /if \(!appActive\.current\) clearCopyFeedback\(\);/u);
   assert.match(route, /focused\.current &&\s+appActive\.current/u);
 });
+
+test("Activity detail owns one honest replacement lineage and explicit recovery", () => {
+  assert.match(screen, /<TransactionReplacementShelf/u);
+  assert.match(screen, /label="Speed up"/u);
+  assert.match(screen, /label="Try to cancel"/u);
+  assert.match(screen, /label="Check replacement"/u);
+  assert.match(screen, /label="Discard unsubmitted replacement"/u);
+  assert.match(screen, /<DetailSection title="Replacement">/u);
+  assert.match(screen, /Original confirmed first/u);
+  assert.match(route, /executeTransactionReplacement/u);
+  assert.match(route, /reconcileTransactionReplacementProduct/u);
+  assert.match(route, /retryUncertainTransactionReplacementProduct/u);
+  assert.match(route, /The original may still confirm first/u);
+  assert.match(route, /Nothing was resent/u);
+  assert.doesNotMatch(
+    route,
+    /cancelled successfully|guaranteed cancellation/iu,
+  );
+});

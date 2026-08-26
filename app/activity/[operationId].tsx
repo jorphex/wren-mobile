@@ -17,6 +17,14 @@ import {
 } from "../../src/application/transactionExecutionRuntime.native";
 import { listCustomErc20Definitions } from "../../src/adapters/sqlite/customErc20Definitions";
 import { useEip7702Clearance } from "../../src/application/useEip7702Clearance";
+import {
+  discardRecoveredTransactionReplacementProduct,
+  executeTransactionReplacement,
+  readTransactionReplacementProductView,
+  reconcileTransactionReplacementProduct,
+  retryUncertainTransactionReplacementProduct,
+  type TransactionReplacementProductView,
+} from "../../src/application/transactionReplacementProductRuntime.native";
 import { ActivityDetailScreen } from "../../src/components/activity/ActivityDetailScreen";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -36,6 +44,8 @@ export default function ActivityDetailRoute() {
   const focused = useRef(false);
   const appActive = useRef(AppState.currentState === "active");
   const recoveryController = useRef<AbortController | undefined>(undefined);
+  const replacementController = useRef<AbortController | undefined>(undefined);
+  const replacementGeneration = useRef(0);
   const copyGeneration = useRef(0);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
@@ -51,6 +61,15 @@ export default function ActivityDetailRoute() {
   >();
   const [retryReady, setRetryReady] = useState(false);
   const [retryReviewVisible, setRetryReviewVisible] = useState(false);
+  const [replacementView, setReplacementView] =
+    useState<TransactionReplacementProductView>();
+  const [replacementAction, setReplacementAction] = useState<
+    "speed-up" | "cancel" | "check" | "retry" | "discard"
+  >();
+  const [replacementNotice, setReplacementNotice] = useState<string>();
+  const [replacementRetryReady, setReplacementRetryReady] = useState(false);
+  const [replacementRetryReviewVisible, setReplacementRetryReviewVisible] =
+    useState(false);
   const [loadedTokenPresentation, setLoadedTokenPresentation] = useState<
     | Readonly<{
         identity: string;
@@ -88,6 +107,38 @@ export default function ActivityDetailRoute() {
     loadedTokenPresentation.identity === tokenIdentity
       ? loadedTokenPresentation.value
       : undefined;
+
+  const refreshReplacement = useCallback(async () => {
+    if (!operationId || !focused.current || !appActive.current) return;
+    const generation = ++replacementGeneration.current;
+    try {
+      const next = await readTransactionReplacementProductView(
+        database,
+        operationId,
+      );
+      if (
+        generation === replacementGeneration.current &&
+        focused.current &&
+        appActive.current
+      ) {
+        setReplacementView(next);
+      }
+    } catch {
+      if (
+        generation === replacementGeneration.current &&
+        focused.current &&
+        appActive.current
+      ) {
+        setReplacementView(undefined);
+      }
+    }
+  }, [database, operationId]);
+
+  useEffect(() => {
+    if (detail.phase !== "ready" && detail.phase !== "stale") return;
+    const task = setTimeout(() => void refreshReplacement(), 0);
+    return () => clearTimeout(task);
+  }, [detail.phase, detail.refreshedAtMs, refreshReplacement]);
 
   useEffect(() => {
     const generation = ++tokenPresentationGeneration.current;
@@ -145,10 +196,18 @@ export default function ActivityDetailRoute() {
         focused.current = false;
         recoveryController.current?.abort();
         recoveryController.current = undefined;
+        replacementController.current?.abort();
+        replacementController.current = undefined;
+        replacementGeneration.current += 1;
         cancelAnimationFrame(frame);
         clearCopyFeedback();
         setRecoveryAction(undefined);
         setRetryReviewVisible(false);
+        setReplacementView(undefined);
+        setReplacementAction(undefined);
+        setReplacementNotice(undefined);
+        setReplacementRetryReady(false);
+        setReplacementRetryReviewVisible(false);
       };
     }, [clearCopyFeedback]),
   );
@@ -162,8 +221,16 @@ export default function ActivityDetailRoute() {
       if (!appActive.current) {
         recoveryController.current?.abort();
         recoveryController.current = undefined;
+        replacementController.current?.abort();
+        replacementController.current = undefined;
+        replacementGeneration.current += 1;
         setRecoveryAction(undefined);
         setRetryReviewVisible(false);
+        setReplacementView(undefined);
+        setReplacementAction(undefined);
+        setReplacementNotice(undefined);
+        setReplacementRetryReady(false);
+        setReplacementRetryReviewVisible(false);
         tokenPresentationGeneration.current += 1;
         setLoadedTokenPresentation(undefined);
       }
@@ -321,6 +388,125 @@ export default function ActivityDetailRoute() {
     void runRecovery("retry");
   }, [recoveryAction, retryReady, runRecovery]);
 
+  const runReplacement = useCallback(
+    async (kind: "speed-up" | "cancel") => {
+      if (
+        !operationId ||
+        replacementController.current ||
+        !focused.current ||
+        !appActive.current
+      ) {
+        return;
+      }
+      const controller = new AbortController();
+      replacementController.current = controller;
+      setReplacementAction(kind);
+      setReplacementNotice(undefined);
+      setReplacementRetryReady(false);
+      try {
+        const result = await executeTransactionReplacement(database, {
+          originalOperationId: operationId,
+          replacementKind: kind,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || !focused.current || !appActive.current)
+          return;
+        setReplacementNotice(replacementOutcomeCopy(result.outcome, kind));
+        await Promise.all([detail.refresh(), refreshReplacement()]);
+      } catch {
+        if (
+          !controller.signal.aborted &&
+          focused.current &&
+          appActive.current
+        ) {
+          setReplacementNotice(
+            "Replacement could not be prepared. Nothing new was sent.",
+          );
+          await refreshReplacement();
+        }
+      } finally {
+        if (replacementController.current === controller) {
+          replacementController.current = undefined;
+          if (focused.current && appActive.current)
+            setReplacementAction(undefined);
+        }
+      }
+    },
+    [database, detail, operationId, refreshReplacement],
+  );
+
+  const runReplacementRecovery = useCallback(
+    async (action: "check" | "retry" | "discard") => {
+      const attempt = replacementView?.activeAttempt;
+      if (
+        !attempt ||
+        replacementController.current ||
+        !focused.current ||
+        !appActive.current
+      ) {
+        return;
+      }
+      const controller = new AbortController();
+      replacementController.current = controller;
+      setReplacementAction(action);
+      setReplacementNotice(undefined);
+      try {
+        let notice: string;
+        let mayRetry = false;
+        if (action === "discard") {
+          await discardRecoveredTransactionReplacementProduct(
+            database,
+            attempt.attemptId,
+          );
+          notice = "The unsubmitted replacement was discarded.";
+        } else if (action === "retry") {
+          const result = await retryUncertainTransactionReplacementProduct(
+            database,
+            attempt.attemptId,
+            controller.signal,
+          );
+          notice =
+            result.outcome === "submitted"
+              ? "The exact replacement was submitted."
+              : "Submission is still uncertain. Check again before another action.";
+        } else {
+          const result = await reconcileTransactionReplacementProduct(
+            database,
+            attempt.attemptId,
+            controller.signal,
+          );
+          mayRetry =
+            attempt.state === "submission-uncertain" &&
+            result.outcome === "pending";
+          notice = replacementRecoveryCopy(result.outcome);
+        }
+        if (controller.signal.aborted || !focused.current || !appActive.current)
+          return;
+        setReplacementRetryReady(mayRetry);
+        setReplacementNotice(notice);
+        await Promise.all([detail.refresh(), refreshReplacement()]);
+      } catch {
+        if (
+          !controller.signal.aborted &&
+          focused.current &&
+          appActive.current
+        ) {
+          setReplacementNotice(
+            "Replacement status could not be updated. Nothing was resent.",
+          );
+          await refreshReplacement();
+        }
+      } finally {
+        if (replacementController.current === controller) {
+          replacementController.current = undefined;
+          if (focused.current && appActive.current)
+            setReplacementAction(undefined);
+        }
+      }
+    },
+    [database, detail, refreshReplacement, replacementView?.activeAttempt],
+  );
+
   return (
     <>
       <ActivityDetailScreen
@@ -335,6 +521,15 @@ export default function ActivityDetailRoute() {
         onSubmitSigned={() => void runRecovery("submit")}
         recoveryAction={recoveryAction}
         recoveryNotice={recoveryNotice}
+        replacementAction={replacementAction}
+        replacementNotice={replacementNotice}
+        replacementRetryReady={replacementRetryReady}
+        replacementView={replacementView}
+        onCancelReplacement={() => void runReplacement("cancel")}
+        onCheckReplacement={() => void runReplacementRecovery("check")}
+        onDiscardReplacement={() => void runReplacementRecovery("discard")}
+        onRequestReplacementRetry={() => setReplacementRetryReviewVisible(true)}
+        onSpeedUp={() => void runReplacement("speed-up")}
         retryReady={retryReady}
         snapshot={detail}
         {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
@@ -351,8 +546,61 @@ export default function ActivityDetailRoute() {
         title="Retry this transaction?"
         visible={retryReviewVisible}
       />
+      <WrenReviewOverlay
+        confirmLabel="Retry exact replacement"
+        consequence="Resends the same signed replacement bytes. The original transaction may still confirm first."
+        kind="destructive"
+        onCancel={() => setReplacementRetryReviewVisible(false)}
+        onConfirm={() => {
+          setReplacementRetryReviewVisible(false);
+          void runReplacementRecovery("retry");
+        }}
+        title="Retry this replacement?"
+        visible={replacementRetryReviewVisible}
+      />
     </>
   );
+}
+
+function replacementOutcomeCopy(
+  outcome:
+    | "submitted"
+    | "uncertain"
+    | "rejected"
+    | "expired"
+    | "interrupted"
+    | "unavailable",
+  kind: "speed-up" | "cancel",
+): string {
+  if (outcome === "submitted") {
+    return kind === "cancel"
+      ? "Cancellation attempt submitted. The original may still confirm first."
+      : "Speed-up submitted. Either transaction may confirm first.";
+  }
+  if (outcome === "uncertain")
+    return "Submission is uncertain. Check status before retrying.";
+  if (outcome === "rejected" || outcome === "interrupted")
+    return "Replacement was not signed or sent.";
+  if (outcome === "expired")
+    return "Network fees changed. Start again with current fees.";
+  return "This transaction cannot be replaced right now.";
+}
+
+function replacementRecoveryCopy(
+  outcome:
+    | "confirmed-success"
+    | "receipted-reverted"
+    | "original-confirmed"
+    | "pending"
+    | "uncertain",
+): string {
+  if (outcome === "confirmed-success") return "The replacement confirmed.";
+  if (outcome === "receipted-reverted")
+    return "The replacement confirmed but failed.";
+  if (outcome === "original-confirmed")
+    return "The original transaction confirmed first.";
+  if (outcome === "pending") return "Neither transaction has confirmed yet.";
+  return "Status remains uncertain. Nothing was resent.";
 }
 
 function copyFeedbackMessage(label: CopyLabel): string {

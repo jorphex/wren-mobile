@@ -62,10 +62,10 @@ class AndroidEip1559ReplacementGateTest {
   @Test fun `attempt copy accurately describes the transaction race without duplicate prose`() {
     val cancellation = AndroidEip1559ReplacementReviewCopy.consequence(AndroidEip1559ReplacementKind.CANCEL)
     val speedUp = AndroidEip1559ReplacementReviewCopy.consequence(AndroidEip1559ReplacementKind.SPEED_UP)
-    assertTrue(cancellation.contains("cancellation attempt only"))
+    assertTrue(cancellation.contains("Zero-value self-send"))
     assertTrue(cancellation.contains("may confirm first"))
-    assertTrue(speedUp.contains("can still lose"))
-    assertTrue(AndroidEip1559ReplacementReviewCopy.ACKNOWLEDGEMENT.contains("original transaction may confirm first"))
+    assertTrue(speedUp.contains("Same transaction and nonce"))
+    assertTrue(speedUp.contains("may confirm first"))
     assertFalse(cancellation.contains("will not broadcast"))
   }
 

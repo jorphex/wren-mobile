@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { transactionLifecyclePresentation } from "./transactionLifecyclePresentation";
+import type { TransactionReplacementAttempt } from "../../adapters/sqlite/transactionReplacement";
+import {
+  replacementLifecyclePresentation,
+  transactionLifecyclePresentation,
+} from "./transactionLifecyclePresentation";
 
 test("transaction lifecycle maps durable states to one honest four-step path", () => {
   assert.deepEqual(
@@ -59,4 +63,24 @@ test("large text uses a vertical connected timeline instead of colliding labels"
   assert.match(source, /largeText && styles\.stepsLarge/u);
   assert.match(source, /largeText && styles\.lineLarge/u);
   assert.match(source, /largeText && styles\.stepLabelLarge/u);
+});
+
+test("replacement lifecycle names the winning transaction without promising cancellation", () => {
+  const attempt = (state: TransactionReplacementAttempt["state"]) =>
+    ({ replacementKind: "cancel", state }) as TransactionReplacementAttempt;
+  assert.deepEqual(replacementLifecyclePresentation(attempt("confirmed")), {
+    detail: "Cancel attempt won the nonce and received a network receipt.",
+    position: 3,
+    steps: ["Original", "Replacement", "Confirming", "Settled"],
+    title: "Replacement confirmed",
+    tone: "success",
+  });
+  assert.equal(
+    replacementLifecyclePresentation(attempt("original-confirmed")).title,
+    "Original confirmed first",
+  );
+  assert.match(
+    replacementLifecyclePresentation(attempt("submission-uncertain")).detail,
+    /Check both exact hashes/u,
+  );
 });

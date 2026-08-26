@@ -10,7 +10,6 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -108,13 +107,11 @@ internal class AndroidEip1559ReplacementSigningFlowFragment : DialogFragment() {
  * signed result is returned as explicitly non-broadcastable evidence for the separate app policy.
  */
 internal object AndroidEip1559ReplacementReviewCopy {
-  const val ACKNOWLEDGEMENT = "I understand the original transaction may confirm first."
-
   fun consequence(kind: AndroidEip1559ReplacementKind): String = when (kind) {
     AndroidEip1559ReplacementKind.SPEED_UP ->
-      "The replacement preserves the parent destination, value, calldata, and gas limit. Only fees change. If later submitted, this attempt can still lose to the original transaction."
+      "Same transaction and nonce, with a higher fee. The original may confirm first."
     AndroidEip1559ReplacementKind.CANCEL ->
-      "The replacement is an empty zero-value transfer to this signing account. This is a cancellation attempt only; the original transaction may confirm first."
+      "Zero-value self-send using the same nonce. The original may confirm first."
   }
 }
 
@@ -133,7 +130,6 @@ internal class AndroidEip1559ReplacementSigningFlowController(
   private val settled = AtomicBoolean(false)
   private val captureDetected = AtomicBoolean(false)
   private val mainHandler = Handler(Looper.getMainLooper())
-  private val acknowledgments = mutableListOf<CheckBox>()
   private var fragment: AndroidEip1559ReplacementSigningFlowFragment? = null
   private var operation: AndroidVaultOpenAuthorization? = null
   private var timedOperation: AndroidVaultTimedOpenAuthorization? = null
@@ -169,12 +165,12 @@ internal class AndroidEip1559ReplacementSigningFlowController(
   fun createView(context: Context, owner: AndroidEip1559ReplacementSigningFlowFragment): View {
     fragment = owner
     return root(context) {
-      val action = when (initialFacts.kind) {
-        AndroidEip1559ReplacementKind.SPEED_UP -> "speed up"
-        AndroidEip1559ReplacementKind.CANCEL -> "cancel"
+      val title = when (initialFacts.kind) {
+        AndroidEip1559ReplacementKind.SPEED_UP -> "Speed up transaction"
+        AndroidEip1559ReplacementKind.CANCEL -> "Try to cancel"
       }
-      addView(label(context, "Review $action", 28, heading = true))
-      addView(AndroidWrenSigningUi.notice(context, "What this does", listOf(AndroidEip1559ReplacementReviewCopy.consequence(initialFacts.kind))))
+      addView(label(context, title, 28, heading = true))
+      addView(AndroidWrenSigningUi.notice(context, "Effect", listOf(AndroidEip1559ReplacementReviewCopy.consequence(initialFacts.kind))))
       section(context, "Network", "eip155:${request.admission.chainId}")
       section(context, "From", request.signer.address, mono = true)
       section(context, "Parent max fee per gas", initialFacts.parentMaxFee, mono = true)
@@ -190,14 +186,16 @@ internal class AndroidEip1559ReplacementSigningFlowController(
       }.also(technical::addView)
       addView(technical)
 
-      addView(acknowledgment(context, AndroidEip1559ReplacementReviewCopy.ACKNOWLEDGEMENT))
       if (pendingBackup) {
         addView(AndroidWrenSigningUi.notice(context, "Check", listOf("Wallet backup not verified.")))
       }
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
-      approve = button(context, "Sign $action attempt", action = ::approve).also(::addView)
-      updateApproval()
+      val approval = when (initialFacts.kind) {
+        AndroidEip1559ReplacementKind.SPEED_UP -> "Sign speed-up"
+        AndroidEip1559ReplacementKind.CANCEL -> "Sign cancel attempt"
+      }
+      approve = button(context, approval, action = ::approve).also(::addView)
     }
   }
 
@@ -233,7 +231,6 @@ internal class AndroidEip1559ReplacementSigningFlowController(
   }
 
   private fun approve() {
-    if (!ready()) return updateApproval(announce = true)
     if (expired()) return settle("expired")
     if (!securityActive() || !isSignerAdmitted()) return settle("interrupted")
     approve?.isEnabled = false
@@ -363,7 +360,7 @@ internal class AndroidEip1559ReplacementSigningFlowController(
 
   private fun handleAuthenticationError(errorCode: Int) {
     if (isUserAuthenticationCancellation(errorCode)) {
-      updateApproval()
+      approve?.isEnabled = true
       announce(approve ?: return, "Authentication cancelled. This replacement review is unchanged.")
     } else reject(Failure.FAILED)
   }
@@ -449,7 +446,6 @@ internal class AndroidEip1559ReplacementSigningFlowController(
     detailsButton = null
     runCatching { details?.removeAllViews() }
     details = null
-    acknowledgments.clear()
     initialFacts.clear()
     reviewController.clear()
   }
@@ -473,14 +469,6 @@ internal class AndroidEip1559ReplacementSigningFlowController(
     !captureDetected.get() && !expired() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
       ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
 
-  private fun ready() = acknowledgments.all { it.isChecked }
-
-  private fun updateApproval(announce: Boolean = false) {
-    val enabled = ready()
-    approve?.isEnabled = enabled
-    if (announce && !enabled) approve?.let { announce(it, "Acknowledge every warning before signing") }
-  }
-
   private fun LinearLayout.section(
     context: Context, heading: String, content: String, mono: Boolean = false, strong: Boolean = false,
   ) = section(context, heading, content, mono, strong, this)
@@ -498,7 +486,6 @@ internal class AndroidEip1559ReplacementSigningFlowController(
   private fun label(context: Context, content: String, size: Int, heading: Boolean): TextView = AndroidWrenSigningUi.label(context, content, size, heading)
   private fun value(context: Context, content: String, mono: Boolean = false, strong: Boolean = false): TextView = AndroidWrenSigningUi.value(context, content, mono, strong)
   private fun button(context: Context, content: String, secondary: Boolean = false, action: () -> Unit): Button = AndroidWrenSigningUi.button(context, content, secondary, action = action)
-  private fun acknowledgment(context: Context, content: String): CheckBox = AndroidWrenSigningUi.acknowledgment(context, content, content) { updateApproval() }.also(acknowledgments::add)
   private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
   private fun hex(bytes: ByteArray): String = buildString(2 + bytes.size * 2) {
     append("0x"); val alphabet = "0123456789abcdef"; bytes.forEach { byte -> val value = byte.toInt() and 0xff; append(alphabet[value ushr 4]); append(alphabet[value and 0x0f]) }

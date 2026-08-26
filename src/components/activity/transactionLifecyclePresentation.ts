@@ -1,4 +1,5 @@
 import type { ActivityDetail } from "../../application/activityDetail";
+import type { TransactionReplacementAttempt } from "../../adapters/sqlite/transactionReplacement";
 
 const STANDARD_STEPS = [
   "Signed",
@@ -95,4 +96,86 @@ export function transactionLifecyclePresentation(
         tone: "muted",
       });
   }
+}
+
+const REPLACEMENT_STEPS = [
+  "Original",
+  "Replacement",
+  "Confirming",
+  "Settled",
+] as const;
+
+export function replacementLifecyclePresentation(
+  attempt: TransactionReplacementAttempt,
+): TransactionLifecyclePresentation {
+  const action =
+    attempt.replacementKind === "cancel" ? "Cancel attempt" : "Speed-up";
+  if (attempt.state === "confirmed") {
+    return Object.freeze({
+      detail: `${action} won the nonce and received a network receipt.`,
+      position: 3,
+      steps: REPLACEMENT_STEPS,
+      title: "Replacement confirmed",
+      tone: "success",
+    });
+  }
+  if (attempt.state === "original-confirmed") {
+    return Object.freeze({
+      detail: "The original transaction won the nonce and confirmed first.",
+      position: 3,
+      steps: REPLACEMENT_STEPS,
+      title: "Original confirmed first",
+      tone: "success",
+    });
+  }
+  if (attempt.state === "interrupted") {
+    return Object.freeze({
+      detail: `${action} was not signed or sent. The original remains unchanged.`,
+      position: 0,
+      steps: REPLACEMENT_STEPS,
+      title: "Replacement stopped",
+      tone: "muted",
+    });
+  }
+  if (attempt.state === "signed-resolution-required") {
+    return Object.freeze({
+      detail:
+        "Signed replacement bytes were restored after restart but were not submitted.",
+      position: 1,
+      steps: REPLACEMENT_STEPS,
+      title: "Replacement not submitted",
+      tone: "warning",
+    });
+  }
+  if (attempt.state === "submission-uncertain") {
+    return Object.freeze({
+      detail: "Check both exact hashes before retrying anything.",
+      position: 2,
+      steps: REPLACEMENT_STEPS,
+      title: "Replacement submission uncertain",
+      tone: "warning",
+    });
+  }
+  if (attempt.state === "submitted" || attempt.state === "submitting") {
+    return Object.freeze({
+      detail: "The original or replacement may confirm first.",
+      position: 2,
+      steps: REPLACEMENT_STEPS,
+      title: "Replacement confirming",
+      tone: "pending",
+    });
+  }
+  return Object.freeze({
+    detail:
+      attempt.state === "signed"
+        ? "Signed on this device. Not submitted yet."
+        : "The original and replacement are being reviewed together.",
+    position: 1,
+    steps: REPLACEMENT_STEPS,
+    title:
+      attempt.state === "signed"
+        ? "Replacement signed"
+        : "Reviewing replacement",
+    tone: "pending",
+  });
 }

@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 
 import type { ActivityDetail } from "../../application/activityDetail";
+import type { TransactionReplacementAttempt } from "../../adapters/sqlite/transactionReplacement";
 import {
   useWrenLargeTextLayout,
   wrenColors,
@@ -11,24 +12,25 @@ import {
 import { WrenFilmFrame, WrenSunkenWell } from "../WrenSurface";
 import {
   transactionLifecyclePresentation,
+  replacementLifecyclePresentation,
   type TransactionLifecyclePresentation,
 } from "./transactionLifecyclePresentation";
 
 export function TransactionLifecycle({
   chainName,
   confirmations,
+  replacement,
   status,
 }: Readonly<{
   chainName: string;
   confirmations: bigint | null;
+  replacement?: TransactionReplacementAttempt | undefined;
   status: ActivityDetail["status"];
 }>) {
   const largeText = useWrenLargeTextLayout();
-  const presentation = transactionLifecyclePresentation(
-    status,
-    chainName,
-    confirmations,
-  );
+  const presentation = replacement
+    ? replacementLifecyclePresentation(replacement)
+    : transactionLifecyclePresentation(status, chainName, confirmations);
   const tone = toneColor(presentation.tone);
   const accessibilityLabel = `Transaction progress. ${presentation.title}. ${presentation.detail} ${presentation.steps
     .map((step, index) => `${step}: ${stepState(index, presentation.position)}`)

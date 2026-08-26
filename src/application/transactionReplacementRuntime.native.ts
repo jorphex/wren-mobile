@@ -90,6 +90,7 @@ export interface TransactionReplacementRuntimeDependencies {
   ) => ExactRawTransactionSubmissionPort;
   /** Qualification-test seam; production always re-reads the local registry. */
   readonly readCurrentAuthority?: (
+    chainId: string,
     signal?: AbortSignal,
   ) => Promise<Readonly<{ account: SecretAccount; chain: EvmChainConfig }>>;
   /** Qualification-test seam; production reads the durable local attempt set. */
@@ -254,13 +255,14 @@ function sameAccount(left: SecretAccount, right: SecretAccount): boolean {
   );
 }
 
-async function currentSelectedAuthority(
+async function currentReplacementAuthority(
   dependencies: TransactionReplacementRuntimeDependencies,
+  chainId: string,
   signal?: AbortSignal,
 ): Promise<Readonly<{ account: SecretAccount; chain: EvmChainConfig }>> {
   assertNotAborted(signal);
   if (dependencies.readCurrentAuthority) {
-    const selected = await dependencies.readCurrentAuthority(signal);
+    const selected = await dependencies.readCurrentAuthority(chainId, signal);
     assertNotAborted(signal);
     return selected;
   }
@@ -273,11 +275,14 @@ async function currentSelectedAuthority(
     async (transaction) => {
       const accounts = await readAccountRegistryInTransaction(transaction);
       const chains = await readEvmChainRegistryInTransaction(transaction);
-      if (!accounts.selected || accounts.selected.type === "watch")
+      const chain = chains.chains.find(
+        (candidate) => candidate.id === chainId && candidate.enabled,
+      );
+      if (!accounts.selected || accounts.selected.type === "watch" || !chain)
         fail("authority-changed");
       selected = Object.freeze({
         account: accounts.selected,
-        chain: chains.selected,
+        chain,
       });
     },
   );
@@ -482,8 +487,9 @@ function createAuthorityPort(
   return Object.freeze({
     async readReplacementAuthority(input: AuthorityPortInput) {
       assertNotAborted(input.signal);
-      const current = await currentSelectedAuthority(
+      const current = await currentReplacementAuthority(
         dependencies,
+        input.chainId,
         input.signal,
       );
       assertNotAborted(input.signal);
@@ -524,8 +530,9 @@ function createPreflightPort(
   return Object.freeze({
     async observeReplacement(input: PreflightPortInput) {
       assertNotAborted(input.signal);
-      const initial = await currentSelectedAuthority(
+      const initial = await currentReplacementAuthority(
         dependencies,
+        input.lineage.chainId,
         input.signal,
       );
       const lineage = input.lineage;
@@ -673,8 +680,9 @@ function createPreflightPort(
           await session.request("eth_getBlockByNumber", [anchor.number, false]),
         );
         if (reread.hash !== anchor.hash) fail("rpc-invalid");
-        const final = await currentSelectedAuthority(
+        const final = await currentReplacementAuthority(
           dependencies,
+          lineage.chainId,
           input.signal,
         );
         if (
@@ -762,8 +770,9 @@ function createSubmissionPort(
       }));
   return Object.freeze({
     async submitReplacement(input: SubmissionPortInput) {
-      const current = await currentSelectedAuthority(
+      const current = await currentReplacementAuthority(
         dependencies,
+        input.chainId,
         input.signal,
       );
       if (
