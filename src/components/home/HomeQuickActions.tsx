@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
     justifyContent: "center",
-    minHeight: 60,
+    minHeight: 54,
     minWidth: 0,
     paddingHorizontal: wrenSpace[1],
   },

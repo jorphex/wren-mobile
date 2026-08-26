@@ -32,7 +32,6 @@ import {
   WrenSelectionOption,
 } from "../../src/components/WrenSelection";
 import { WrenStateView } from "../../src/components/WrenStateView";
-import { WrenSunkenWell } from "../../src/components/WrenSurface";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { AssetMark } from "../../src/components/assets/AssetMark";
@@ -167,69 +166,67 @@ export default function EarnVaultDetailScreen() {
 
         {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
           <EarnSection flow label="Strategy">
-            <WrenSunkenWell style={styles.variantWell}>
-              <WrenSelectionGroup style={styles.variantChoices}>
-                {variants.map((variant) => {
-                  const selected = selectedVariant === variant.id;
-                  const variantObservation = earnVariantObservation(
-                    item,
-                    variant.id,
-                  );
-                  const description = earnVariantDescription(
-                    vault.kind,
-                    variant.id,
-                  );
-                  return (
-                    <WrenSelectionOption
-                      accessibilityLabel={`${earnVariantTitle(vault.kind, variant.id)}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}. ${description}`}
-                      key={variant.id}
-                      label={earnVariantTitle(vault.kind, variant.id)}
-                      onPress={() => setRequestedVariant(variant.id)}
-                      selected={selected}
-                      style={styles.variantChoice}
-                    >
-                      <View style={styles.variantChoiceCopy}>
-                        <View
-                          style={[
-                            styles.variantChoiceTop,
-                            largeText && styles.variantChoiceTopLargeText,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.variantChoiceTitle,
-                              selected && styles.variantChoiceTitleSelected,
-                            ]}
-                          >
-                            {earnVariantTitle(vault.kind, variant.id)}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.variantChoiceValue,
-                              selected && styles.variantChoiceTextSelected,
-                            ]}
-                          >
-                            {variantObservation
-                              ? formatUntrustedEarnPercent(
-                                  variantObservation.apy.value,
-                                )
-                              : "—"}
-                          </Text>
-                        </View>
+            <WrenSelectionGroup style={styles.variantChoices}>
+              {variants.map((variant) => {
+                const selected = selectedVariant === variant.id;
+                const variantObservation = earnVariantObservation(
+                  item,
+                  variant.id,
+                );
+                const description = earnVariantDescription(
+                  vault.kind,
+                  variant.id,
+                );
+                return (
+                  <WrenSelectionOption
+                    accessibilityLabel={`${earnVariantTitle(vault.kind, variant.id)}, ${formatUntrustedEarnPercent(variantObservation?.apy.value ?? null)}. ${description}`}
+                    key={variant.id}
+                    label={earnVariantTitle(vault.kind, variant.id)}
+                    onPress={() => setRequestedVariant(variant.id)}
+                    selected={selected}
+                    style={styles.variantChoice}
+                  >
+                    <View style={styles.variantChoiceCopy}>
+                      <View
+                        style={[
+                          styles.variantChoiceTop,
+                          largeText && styles.variantChoiceTopLargeText,
+                        ]}
+                      >
                         <Text
                           style={[
-                            styles.variantChoiceDescription,
+                            styles.variantChoiceTitle,
+                            selected && styles.variantChoiceTitleSelected,
+                          ]}
+                        >
+                          {earnVariantTitle(vault.kind, variant.id)}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.variantChoiceValue,
                             selected && styles.variantChoiceTextSelected,
                           ]}
                         >
-                          {description}
+                          {variantObservation
+                            ? formatUntrustedEarnPercent(
+                                variantObservation.apy.value,
+                              )
+                            : "—"}
                         </Text>
                       </View>
-                    </WrenSelectionOption>
-                  );
-                })}
-              </WrenSelectionGroup>
-            </WrenSunkenWell>
+                      <Text
+                        style={[
+                          styles.variantChoiceDescription,
+                          selected && styles.variantChoiceTextSelected,
+                        ]}
+                      >
+                        {description}
+                      </Text>
+                    </View>
+                  </WrenSelectionOption>
+                );
+              })}
+            </WrenSelectionGroup>
           </EarnSection>
         ) : null}
 
@@ -346,7 +343,6 @@ const styles = StyleSheet.create({
   variantChoices: {
     gap: wrenSpace[1],
   },
-  variantWell: { padding: wrenSpace[1] },
   variantChoice: {
     alignSelf: "stretch",
     minHeight: 56,

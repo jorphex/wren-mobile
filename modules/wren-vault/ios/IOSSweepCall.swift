@@ -1174,9 +1174,9 @@ private final class IOSSweepCallViewController: UIViewController {
       ? UIColor(red: 18.0 / 255.0, green: 21.0 / 255.0, blue: 15.0 / 255.0, alpha: 1)
       : UIColor(red: 242.0 / 255.0, green: 244.0 / 255.0, blue: 239.0 / 255.0, alpha: 1)
     config.background.backgroundColor = filled
-      ? UIColor(red: 135.0 / 255.0, green: 168.0 / 255.0, blue: 128.0 / 255.0, alpha: 1)
-      : UIColor(red: 23.0 / 255.0, green: 29.0 / 255.0, blue: 25.0 / 255.0, alpha: 1)
-    config.background.cornerRadius = filled ? 7 : 5
+      ? UIColor(red: 166.0 / 255.0, green: 138.0 / 255.0, blue: 97.0 / 255.0, alpha: 1)
+      : UIColor(red: 17.0 / 255.0, green: 23.0 / 255.0, blue: 19.0 / 255.0, alpha: 1)
+    config.background.cornerRadius = 10
     let button = UIButton(configuration: config)
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
     button.titleLabel?.numberOfLines = 0; button.titleLabel?.adjustsFontForContentSizeCategory = true

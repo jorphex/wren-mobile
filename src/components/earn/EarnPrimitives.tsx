@@ -1,5 +1,6 @@
 import type { PropsWithChildren, ReactNode } from "react";
 import {
+  Image,
   ImageBackground,
   Pressable,
   StyleSheet,
@@ -28,7 +29,6 @@ import {
 import { AssetMark } from "../assets/AssetMark";
 import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection, WrenListSection } from "../WrenLedger";
-import { WrenIcon } from "../WrenIcon";
 import { WrenListRow } from "../WrenListRow";
 import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
 import { WrenIconWell } from "../WrenSurface";
@@ -48,9 +48,9 @@ export function EarnHero() {
     >
       <LinearGradient
         colors={[
-          "rgba(5, 9, 7, 0.99)",
-          "rgba(5, 9, 7, 0.64)",
-          "rgba(5, 9, 7, 0)",
+          "rgba(7, 9, 7, 0.96)",
+          "rgba(7, 9, 7, 0.5)",
+          "rgba(7, 9, 7, 0.12)",
         ]}
         end={{ x: 1, y: 0.5 }}
         locations={[0, 0.47, 1]}
@@ -58,17 +58,22 @@ export function EarnHero() {
         start={{ x: 0, y: 0.5 }}
         style={StyleSheet.absoluteFill}
       />
-      <View style={[styles.heroCopy, largeText && styles.heroCopyLarge]}>
-        <View style={styles.heroProvider}>
-          <Text style={styles.heroEyebrow}>Vaults from</Text>
-          <YearnLogo width={74} />
+      <View style={styles.heroRow}>
+        <View style={styles.heroIdentity}>
+          <Image
+            accessibilityIgnoresInvertColors
+            accessibilityLabel="Wren bird"
+            resizeMode="contain"
+            source={wrenBirdArtwork}
+            style={styles.heroBird}
+          />
+          <Text accessibilityRole="header" style={styles.heroTitle}>
+            Earn
+          </Text>
         </View>
-        <Text accessibilityRole="header" style={styles.heroTitle}>
-          Earn
-        </Text>
-        <Text style={styles.heroSubtitle}>
-          Selected vaults, grouped by network.
-        </Text>
+        <View style={largeText && styles.providerLarge}>
+          <YearnLogo width={58} />
+        </View>
       </View>
     </ImageBackground>
   );
@@ -193,19 +198,13 @@ export function EarnVaultRow({
           <Text style={styles.vaultNetwork}>{networkStatus}</Text>
         ) : null}
       </View>
-      <WrenIcon
-        accessibilityElementsHidden
-        color={wrenColors.textMuted}
-        name="chevron-right"
-        size={18}
-        style={styles.vaultChevron}
-      />
     </Pressable>
   );
 }
 
 const earnGardenArtwork =
   require("../../../assets/ui/earn-garden-header-v1.png") as number;
+const wrenBirdArtwork = require("../../../assets/ui/wren-bird.png") as number;
 
 export function EarnAccountSelector({
   selected,
@@ -304,45 +303,33 @@ export function EarnNotice({
 
 const styles = StyleSheet.create({
   earnHero: {
-    justifyContent: "center",
+    justifyContent: "flex-end",
     marginHorizontal: -wrenSpace[5],
-    minHeight: 132,
+    minHeight: 84,
     overflow: "hidden",
     paddingHorizontal: wrenSpace[5],
-    paddingVertical: wrenSpace[4],
+    paddingBottom: wrenSpace[3],
   },
-  earnHeroImage: { opacity: 0.92 },
-  earnHeroLarge: { minHeight: 164 },
-  heroCopy: { maxWidth: "64%" },
-  heroCopyLarge: { maxWidth: "72%" },
-  heroProvider: {
+  earnHeroImage: { opacity: 0.24 },
+  earnHeroLarge: { minHeight: 104 },
+  heroRow: {
     alignItems: "center",
     flexDirection: "row",
-    flexWrap: "wrap",
+    justifyContent: "space-between",
+  },
+  heroIdentity: {
+    alignItems: "center",
+    flexDirection: "row",
     gap: wrenSpace[2],
   },
-  heroEyebrow: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 12,
-    letterSpacing: 1.2,
-    lineHeight: 15,
-  },
-  yearnLogo: { opacity: 0.9 },
+  heroBird: { height: 28, width: 28 },
+  providerLarge: { alignSelf: "flex-end" },
   heroTitle: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiHeadingSemibold,
-    fontSize: 24,
-    letterSpacing: -0.24,
-    lineHeight: 30,
-    marginTop: wrenSpace[1],
-  },
-  heroSubtitle: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: wrenSpace[1],
+    fontSize: 20,
+    letterSpacing: -0.16,
+    lineHeight: 25,
   },
   sectionSeparated: {
     marginTop: wrenSpace[4],
@@ -366,7 +353,6 @@ const styles = StyleSheet.create({
   },
   vaultRowStacked: { alignItems: "flex-start" },
   vaultBody: { flex: 1, minWidth: 0 },
-  vaultChevron: { alignSelf: "center" },
   vaultTop: {
     alignItems: "flex-start",
     flexDirection: "row",

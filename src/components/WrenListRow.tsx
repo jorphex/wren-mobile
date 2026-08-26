@@ -18,6 +18,8 @@ export type WrenListRowProps = Readonly<{
   title: string;
   subtitle?: string;
   leading?: ReactNode;
+  /** Perch navigation icons stay flat; asset/account marks may use a quiet chip. */
+  leadingTreatment?: "flat" | "well";
   trailing?: ReactNode;
   onPress?: () => void;
   accessibilityLabel?: string;
@@ -33,6 +35,7 @@ export function WrenListRow({
   accessibilityLabel,
   disabled = false,
   leading,
+  leadingTreatment = "well",
   onPress,
   selected = false,
   showChevron = Boolean(onPress),
@@ -46,7 +49,11 @@ export function WrenListRow({
     <>
       {leading ? (
         <View accessibilityElementsHidden style={styles.leading}>
-          <WrenIconWell>{leading}</WrenIconWell>
+          {leadingTreatment === "well" ? (
+            <WrenIconWell>{leading}</WrenIconWell>
+          ) : (
+            leading
+          )}
         </View>
       ) : null}
       <View style={styles.copy}>
@@ -117,7 +124,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 56,
-    paddingHorizontal: wrenSpace[2],
+    paddingHorizontal: 0,
     paddingVertical: 6,
     width: "100%",
   },
@@ -132,7 +139,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     minHeight: wrenTargets.action,
-    width: 42,
+    width: 34,
   },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
   title: wrenTextStyles.body,
@@ -152,7 +159,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   endSlotLargeTextLeading: {
-    paddingLeft: 54,
+    paddingLeft: 46,
   },
   endSlotLargeTextChevronOnly: {
     justifyContent: "flex-end",

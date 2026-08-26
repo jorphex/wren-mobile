@@ -14,7 +14,6 @@ import {
   WrenSelectionOption,
 } from "../../src/components/WrenSelection";
 import { WrenStateView } from "../../src/components/WrenStateView";
-import { WrenSunkenWell } from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
   useWrenLargeTextLayout,
@@ -75,7 +74,7 @@ export default function EarnOverviewScreen() {
         />
       ) : (
         <View style={styles.content}>
-          <WrenSunkenWell style={styles.filters}>
+          <View style={styles.filters}>
             <WrenSelectionGroup style={styles.filterOptions}>
               <WrenSelectionOption
                 compact
@@ -95,7 +94,7 @@ export default function EarnOverviewScreen() {
                 />
               ))}
             </WrenSelectionGroup>
-          </WrenSunkenWell>
+          </View>
           <EarnSection label="Vaults" list>
             {catalog.view.items
               .filter(
@@ -123,7 +122,7 @@ export default function EarnOverviewScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
-  filters: { padding: wrenSpace[1] },
+  filters: { paddingTop: wrenSpace[1] },
   filterOptions: { flexDirection: "row", flexWrap: "wrap" },
   filter: { flexBasis: 76, flexGrow: 1 },
   filterLarge: { flexBasis: "45%" },

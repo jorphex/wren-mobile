@@ -2,6 +2,7 @@ import type { PropsWithChildren, ReactNode } from "react";
 import type { ScrollViewProps, StyleProp, ViewStyle } from "react-native";
 import {
   KeyboardAvoidingView,
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -72,9 +73,18 @@ export function WrenScreen({
             accessibilityRole="header"
             style={[styles.titleBlock, tabRoot && styles.tabTitleBlock]}
           >
-            <Text style={[styles.title, tabRoot && styles.tabTitle]}>
-              {title}
-            </Text>
+            <View style={styles.titleIdentity}>
+              <Image
+                accessibilityIgnoresInvertColors
+                accessibilityElementsHidden
+                resizeMode="contain"
+                source={wrenBirdArtwork}
+                style={styles.titleBird}
+              />
+              <Text style={[styles.title, tabRoot && styles.tabTitle]}>
+                {title}
+              </Text>
+            </View>
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
           </View>
           {tabRoot && headerAction ? (
@@ -206,6 +216,12 @@ const styles = StyleSheet.create({
     minWidth: wrenTargets.action,
   },
   titleBlock: { gap: wrenSpace[2] },
+  titleIdentity: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[2],
+  },
+  titleBird: { height: 26, width: 26 },
   title: wrenTextStyles.title,
   tabTitle: {
     fontSize: wrenType.tabTitle,
@@ -216,9 +232,13 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
   },
   actionShelf: {
-    backgroundColor: "rgba(5, 9, 7, 0.98)",
+    backgroundColor: wrenColors.walletCanvas,
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
     padding: wrenSpace[4],
   },
   pressed: { opacity: 0.68 },
   disabled: { opacity: 0.42 },
 });
+
+const wrenBirdArtwork = require("../../assets/ui/wren-bird.png") as number;

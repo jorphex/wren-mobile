@@ -33,7 +33,6 @@ import { WrenInput } from "../WrenInput";
 import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
-import { WrenFilmFrame, WrenSunkenWell } from "../WrenSurface";
 import { WrenStateView } from "../WrenStateView";
 import { ActivityTimelineRow } from "./ActivityTimelineList";
 import { activityNetworkLabel } from "./activityNetworkPresentation";
@@ -99,22 +98,20 @@ export function ActivityScreen({
           />
         }
         renderItem={({ item: activityEntries }) => (
-          <WrenFilmFrame seed={1}>
-            <WrenSunkenWell>
-              {activityEntries.map((entry, index) => (
-                <View
-                  key={entry.operationId}
-                  style={index > 0 ? styles.timelineRowSpacing : undefined}
-                >
-                  <ActivityTimelineRow
-                    entry={entry}
-                    valuesHidden={valuesHidden}
-                    onOpen={onOpen}
-                  />
-                </View>
-              ))}
-            </WrenSunkenWell>
-          </WrenFilmFrame>
+          <View>
+            {activityEntries.map((entry, index) => (
+              <View
+                key={entry.operationId}
+                style={index > 0 ? styles.timelineRowSpacing : undefined}
+              >
+                <ActivityTimelineRow
+                  entry={entry}
+                  valuesHidden={valuesHidden}
+                  onOpen={onOpen}
+                />
+              </View>
+            ))}
+          </View>
         )}
         ListHeaderComponent={
           <View>
@@ -383,23 +380,21 @@ function FilterRow<T extends string>({
   const { width } = useWindowDimensions();
   const stacked = largeText || width < 360;
   const choices = (
-    <WrenSunkenWell style={styles.filterWell}>
-      <View style={styles.filterOptions}>
-        {options.map(([value, text]) => {
-          const active = value === selected;
-          return (
-            <WrenSelectionOption
-              compact
-              key={value}
-              label={text}
-              onPress={() => onSelect(value)}
-              selected={active}
-              style={[styles.filter, stacked && styles.filterStacked]}
-            />
-          );
-        })}
-      </View>
-    </WrenSunkenWell>
+    <View style={styles.filterOptions}>
+      {options.map(([value, text]) => {
+        const active = value === selected;
+        return (
+          <WrenSelectionOption
+            compact
+            key={value}
+            label={text}
+            onPress={() => onSelect(value)}
+            selected={active}
+            style={[styles.filter, stacked && styles.filterStacked]}
+          />
+        );
+      })}
+    </View>
   );
   return (
     <WrenSelectionGroup
@@ -440,7 +435,10 @@ const styles = StyleSheet.create({
     paddingTop: wrenSpace[4],
   },
   noticeBlock: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
-  timelineRowSpacing: { marginTop: wrenSpace[1] },
+  timelineRowSpacing: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   controls: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
   filterToggle: { alignSelf: "flex-start", minWidth: 148 },
   filterPanel: { gap: wrenSpace[3] },
@@ -463,7 +461,6 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: wrenSpace[1],
   },
-  filterWell: { padding: wrenSpace[1] },
   filter: {
     flexBasis: 88,
     flexGrow: 1,

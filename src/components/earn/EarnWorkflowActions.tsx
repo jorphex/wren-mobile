@@ -26,7 +26,6 @@ import { useSingleNavigation } from "../useSingleNavigation";
 import { WrenButton } from "../WrenButton";
 import { WrenInput } from "../WrenInput";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
-import { WrenSunkenWell } from "../WrenSurface";
 import { EarnNotice, EarnSection } from "./EarnPrimitives";
 
 type AvailableAction =
@@ -453,28 +452,26 @@ export function EarnWorkflowActions({
   const amountSymbol = amountAsset.symbol;
   return (
     <EarnSection label="Actions" flow>
-      <WrenSunkenWell style={styles.choiceWell}>
-        <WrenSelectionGroup style={styles.choices}>
-          {allowed.map((action) => (
-            <WrenSelectionOption
-              compact
-              key={action}
-              label={
-                vault.id === "ethereum-yvusd" &&
-                variantId === "locked" &&
-                action === "withdraw"
-                  ? childExit
-                    ? "Complete exit"
-                    : "Start exit"
-                  : actionLabel(action)
-              }
-              onPress={() => setSelectedAction(action)}
-              selected={currentAction === action}
-              style={[styles.choice, largeText && styles.choiceLargeText]}
-            />
-          ))}
-        </WrenSelectionGroup>
-      </WrenSunkenWell>
+      <WrenSelectionGroup style={styles.choices}>
+        {allowed.map((action) => (
+          <WrenSelectionOption
+            compact
+            key={action}
+            label={
+              vault.id === "ethereum-yvusd" &&
+              variantId === "locked" &&
+              action === "withdraw"
+                ? childExit
+                  ? "Complete exit"
+                  : "Start exit"
+                : actionLabel(action)
+            }
+            onPress={() => setSelectedAction(action)}
+            selected={currentAction === action}
+            style={[styles.choice, largeText && styles.choiceLargeText]}
+          />
+        ))}
+      </WrenSelectionGroup>
       {hasAmbiguousLockedExitHandoffs && currentAction === "withdraw" ? (
         <EarnNotice
           action={{
@@ -572,7 +569,6 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: wrenSpace[2],
   },
-  choiceWell: { padding: wrenSpace[1] },
   choice: {
     flexBasis: "47%",
     flexGrow: 1,

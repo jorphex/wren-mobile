@@ -16,7 +16,7 @@ import {
   wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
-import { WrenFilmFrame, WrenSunkenWell } from "./WrenSurface";
+import { WrenFilmFrame } from "./WrenSurface";
 
 export type WrenLedgerSectionProps = PropsWithChildren<{
   readonly title?: string;
@@ -60,13 +60,16 @@ function flattenRows(children: ReactNode): ReactNode[] {
 
 function GroupedRows({ children }: PropsWithChildren) {
   return flattenRows(children).map((child, index) => (
-    <View key={index} style={[styles.rowSlot, index > 0 && styles.rowSpaced]}>
+    <View
+      key={index}
+      style={[styles.rowSlot, index > 0 && styles.rowSeparated]}
+    >
       {child}
     </View>
   ));
 }
 
-/** Repeated navigation and data rows contained in one framed, sunken group. */
+/** Perch's continuous flat navigation/data collection with quiet hairlines. */
 export function WrenListSection({
   accessory,
   children,
@@ -91,17 +94,15 @@ export function WrenListSection({
           {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
         </View>
       ) : null}
-      <WrenFilmFrame seed={sectionFilmSeed(title)}>
-        <WrenSunkenWell>
-          <GroupedRows>{children}</GroupedRows>
-        </WrenSunkenWell>
-      </WrenFilmFrame>
+      <View style={styles.collection}>
+        <GroupedRows>{children}</GroupedRows>
+      </View>
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );
 }
 
-/** Related inputs contained as one nested desktop-like instrument panel. */
+/** Related inputs in one bounded Perch form card. */
 export function WrenFormSection({
   accessory,
   children,
@@ -118,15 +119,18 @@ export function WrenFormSection({
         </Text>
         {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
       </View>
-      <WrenFilmFrame seed={sectionFilmSeed(title)}>
-        <WrenSunkenWell style={styles.formFlow}>{children}</WrenSunkenWell>
+      <WrenFilmFrame
+        contentStyle={styles.formFlow}
+        seed={sectionFilmSeed(title)}
+      >
+        {children}
       </WrenFilmFrame>
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );
 }
 
-/** A quiet grouped evidence surface with one framed boundary and inset rows. */
+/** Bounded review/evidence facts; unlike ordinary lists, these keep one card. */
 export function WrenLedgerSection({
   accessory,
   children,
@@ -156,9 +160,7 @@ export function WrenLedgerSection({
         <View style={styles.flow}>{children}</View>
       ) : (
         <WrenFilmFrame seed={sectionFilmSeed(title)}>
-          <WrenSunkenWell>
-            <GroupedRows>{children}</GroupedRows>
-          </WrenSunkenWell>
+          <GroupedRows>{children}</GroupedRows>
         </WrenFilmFrame>
       )}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
@@ -225,17 +227,19 @@ const styles = StyleSheet.create({
   },
   headerLargeText: { alignItems: "flex-start", flexDirection: "column" },
   sectionTitle: {
-    ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiSemibold,
-    letterSpacing: 0.2,
+    fontSize: 11,
+    letterSpacing: 1.5,
+    lineHeight: 15,
     textTransform: "uppercase",
   },
   accessory: { flexShrink: 1 },
   flow: { gap: wrenSpace[3] },
   formFlow: { gap: wrenSpace[3], padding: wrenSpace[3] },
+  collection: { minWidth: 0 },
   rowSlot: { minWidth: 0 },
-  rowSpaced: { marginTop: wrenSpace[1] },
+  rowSeparated: { borderTopColor: wrenColors.separator, borderTopWidth: 1 },
   footer: { gap: wrenSpace[2], paddingTop: wrenSpace[2] },
   fact: {
     alignItems: "flex-start",

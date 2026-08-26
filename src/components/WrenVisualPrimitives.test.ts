@@ -5,7 +5,7 @@ import test from "node:test";
 const source = (name: string) =>
   readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
-test("Confluence uses one restrained film, a charcoal canvas, and role-correct tactile controls", async () => {
+test("Perch uses one restrained canvas, quiet cards, and role-correct tactile controls", async () => {
   const [surface, background, button, tokens] = await Promise.all([
     source("WrenSurface.tsx"),
     source("WrenBackground.tsx"),
@@ -13,7 +13,7 @@ test("Confluence uses one restrained film, a charcoal canvas, and role-correct t
     readFile(new URL("../design/wren.ts", import.meta.url), "utf8"),
   ]);
 
-  assert.match(tokens, /walletCanvas: "#080B09"/u);
+  assert.match(tokens, /walletCanvas: "#070907"/u);
   assert.doesNotMatch(tokens, /\n\s*canvas:/u);
   assert.match(tokens, /balance: 29/u);
   assert.match(tokens, /filmFrame: "#111713"/u);
@@ -21,19 +21,16 @@ test("Confluence uses one restrained film, a charcoal canvas, and role-correct t
   assert.match(tokens, /export const wrenTactileBevels/u);
   assert.match(tokens, /export const wrenSelectionInset/u);
   assert.match(tokens, /tactile: 90/u);
-  assert.match(surface, /const filmSnapshots = \[/u);
-  assert.match(surface, /wren-film-moss/u);
-  assert.match(surface, /wren-film-gold/u);
-  assert.match(surface, /wren-film-violet/u);
-  assert.match(surface, /wrenColors\.filmMoss/u);
-  assert.match(surface, /wrenColors\.filmViolet/u);
   assert.match(surface, /wrenColors\.filmFrame/u);
-  assert.match(surface, /<Pattern/u);
-  assert.match(surface, /wren-film-grain/u);
-  assert.match(surface, /\.\.\.wrenBevels\.sunken/u);
+  assert.match(surface, /borderRadius: wrenRadii\.emphasized/u);
+  assert.doesNotMatch(
+    surface,
+    /filmSnapshots|RadialGradient|wrenBevels\.sunken/u,
+  );
   assert.match(background, /backgroundColor: wrenColors\.walletCanvas/u);
-  assert.doesNotMatch(background, /RadialGradient|LinearGradient/u);
-  assert.doesNotMatch(background, /<Image|wren-grain/u);
+  assert.match(background, /LinearGradient/u);
+  assert.match(background, /<Image/u);
+  assert.match(background, /wren-grain\.png/u);
   assert.doesNotMatch(background, /motionSeed|variant/u);
   assert.match(button, /wrenTactileBevels\.primary/u);
   assert.match(button, /wrenTactileBevels\.neutral/u);

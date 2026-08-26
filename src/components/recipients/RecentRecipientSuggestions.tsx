@@ -101,7 +101,7 @@ const styles = StyleSheet.create({
   choice: {
     backgroundColor: wrenColors.inset,
     borderColor: wrenColors.border,
-    borderRadius: wrenRadii.control,
+    borderRadius: wrenRadii.chip,
     borderWidth: 1,
     justifyContent: "center",
     minHeight: wrenTargets.action,

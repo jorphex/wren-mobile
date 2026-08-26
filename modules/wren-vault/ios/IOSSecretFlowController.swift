@@ -893,7 +893,7 @@ final class IOSSecretFlowController: NSObject, UIDocumentPickerDelegate, @unchec
   private func showPrivacyCover() {
     guard privacyCover == nil, let view = navigationController?.view else { return }
     let cover = UIView(frame: view.bounds)
-    cover.backgroundColor = UIColor(red: 9 / 255, green: 12 / 255, blue: 10 / 255, alpha: 1)
+    cover.backgroundColor = UIColor(red: 7 / 255, green: 9 / 255, blue: 7 / 255, alpha: 1)
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     cover.isAccessibilityElement = true
     cover.accessibilityLabel = "Sensitive wallet information hidden"
@@ -1279,7 +1279,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     evidence.backgroundColor = Self.wrenPanel
     evidence.layer.borderWidth = 1
     evidence.layer.borderColor = Self.wrenBorder.cgColor
-    evidence.layer.cornerRadius = 5
+    evidence.layer.cornerRadius = 12
 
     let addressLabel = evidenceHeading("ACCOUNT ADDRESS")
     evidence.addArrangedSubview(addressLabel)
@@ -1385,7 +1385,7 @@ private final class IOSSecretFlowViewController: UIViewController {
       input.accessibilityHint = "Paste or type your recovery phrase. Copying and selecting are unavailable for security."
       input.layer.borderWidth = 1
       input.layer.borderColor = Self.wrenBorder.cgColor
-      input.layer.cornerRadius = 5
+      input.layer.cornerRadius = 7
       input.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
       secretTextView = input
       stack.addArrangedSubview(input)
@@ -1423,7 +1423,7 @@ private final class IOSSecretFlowViewController: UIViewController {
       view.tintColor = Self.wrenGold
       view.layer.borderWidth = 1
       view.layer.borderColor = Self.wrenBorder.cgColor
-      view.layer.cornerRadius = 5
+      view.layer.cornerRadius = 7
     }
     if let field = input as? UITextField {
       field.textColor = Self.wrenTextPrimary
@@ -1677,7 +1677,7 @@ private final class IOSSecretFlowViewController: UIViewController {
       recoveryView.backgroundColor = Self.wrenPanel
       recoveryView.textColor = Self.wrenTextPrimary
       recoveryView.layer.borderColor = Self.wrenBorder.cgColor
-      recoveryView.layer.cornerRadius = 5
+      recoveryView.layer.cornerRadius = 12
       recoveryView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132).isActive = true
       recoveryTextView = recoveryView
       stack.addArrangedSubview(recoveryView)
@@ -1712,7 +1712,7 @@ private final class IOSSecretFlowViewController: UIViewController {
         cell.backgroundColor = Self.wrenPanel
         cell.layer.borderWidth = 1
         cell.layer.borderColor = Self.wrenBorder.cgColor
-        cell.layer.cornerRadius = 5
+        cell.layer.cornerRadius = 12
         let word = String(words[position])
         let label = UILabel()
         let indexText = "\(position + 1).  "
@@ -1890,7 +1890,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     button.addTarget(self, action: action, for: .touchUpInside)
     button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
     button.titleLabel?.adjustsFontForContentSizeCategory = true
-    button.layer.cornerRadius = 5
+    button.layer.cornerRadius = 10
     button.clipsToBounds = true
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     primaryButton = button
@@ -1910,7 +1910,7 @@ private final class IOSSecretFlowViewController: UIViewController {
     button.titleLabel?.adjustsFontForContentSizeCategory = true
     button.layer.borderWidth = 1
     button.layer.borderColor = Self.wrenBorder.cgColor
-    button.layer.cornerRadius = 5
+    button.layer.cornerRadius = 10
     button.clipsToBounds = true
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     stack.addArrangedSubview(button)
@@ -2150,12 +2150,12 @@ private final class IOSSecretFlowViewController: UIViewController {
   private static let accessibilityAnnouncementDelay: TimeInterval = 1
   private static let wrenStateMotionDuration: TimeInterval = 0.12
   private static let concealedPrivateKey = "•••• •••• •••• ••••"
-  private static let wrenCanvas = UIColor(red: 9 / 255, green: 12 / 255, blue: 10 / 255, alpha: 1)
-  private static let wrenInset = UIColor(red: 14 / 255, green: 18 / 255, blue: 16 / 255, alpha: 1)
-  private static let wrenPanel = UIColor(red: 23 / 255, green: 29 / 255, blue: 25 / 255, alpha: 1)
-  private static let wrenBorder = UIColor(red: 52 / 255, green: 59 / 255, blue: 53 / 255, alpha: 1)
+  private static let wrenCanvas = UIColor(red: 7 / 255, green: 9 / 255, blue: 7 / 255, alpha: 1)
+  private static let wrenInset = UIColor(red: 7 / 255, green: 10 / 255, blue: 8 / 255, alpha: 1)
+  private static let wrenPanel = UIColor(red: 17 / 255, green: 23 / 255, blue: 19 / 255, alpha: 1)
+  private static let wrenBorder = UIColor(red: 43 / 255, green: 53 / 255, blue: 45 / 255, alpha: 1)
   private static let wrenTextPrimary = UIColor(red: 242 / 255, green: 244 / 255, blue: 239 / 255, alpha: 1)
-  private static let wrenTextSecondary = UIColor(red: 208 / 255, green: 214 / 255, blue: 206 / 255, alpha: 1)
+  private static let wrenTextSecondary = UIColor(red: 198 / 255, green: 207 / 255, blue: 196 / 255, alpha: 1)
   private static let wrenTextMuted = UIColor(red: 137 / 255, green: 149 / 255, blue: 139 / 255, alpha: 1)
   private static let wrenGold = UIColor(red: 166 / 255, green: 138 / 255, blue: 97 / 255, alpha: 1)
 

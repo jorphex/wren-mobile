@@ -20,7 +20,7 @@ import {
 } from "./useBalancePrivacyPresentation";
 import { WrenIconWell } from "../WrenSurface";
 
-const ASSET_MARK_WIDTH = 42;
+const ASSET_MARK_WIDTH = 34;
 const ASSET_ROW_GAP = wrenSpace[2];
 
 export interface AssetBalanceQuote {
@@ -47,6 +47,7 @@ export function AssetBalanceRow({
   showNetwork = false,
   onPress,
   quote,
+  presentation = "default",
 }: {
   readonly symbol: string;
   readonly name: string;
@@ -64,6 +65,8 @@ export function AssetBalanceRow({
   readonly showNetwork?: boolean;
   readonly onPress?: () => void;
   readonly quote?: AssetBalanceQuote;
+  /** Wallet preview follows Perch's compact amount/value hierarchy. */
+  readonly presentation?: "default" | "wallet";
 }) {
   const { fontScale } = useWindowDimensions();
   const stacked = fontScale >= wrenTextScale.large;
@@ -89,6 +92,7 @@ export function AssetBalanceRow({
   ]
     .filter(Boolean)
     .join(", ");
+  const walletPresentation = presentation === "wallet";
   const content = (
     <View style={styles.rowContent}>
       <View accessibilityElementsHidden style={styles.mark}>
@@ -141,10 +145,15 @@ export function AssetBalanceRow({
                 ) : null}
               </Text>
               {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+              {walletPresentation && quote ? (
+                <Text style={styles.walletPositionValue}>
+                  {maskBalanceValue(quote.positionValue, masked)}
+                </Text>
+              ) : null}
             </View>
           )}
         </View>
-        {quote ? (
+        {quote && !walletPresentation ? (
           <View
             accessibilityElementsHidden
             style={[styles.quoteRow, stacked && styles.quoteRowStacked]}
@@ -214,7 +223,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: ASSET_ROW_GAP,
     minHeight: 56,
-    paddingHorizontal: wrenSpace[2],
+    paddingHorizontal: 0,
     paddingVertical: wrenSpace[1],
   },
   contentColumn: { flex: 1, minWidth: 0 },
@@ -244,8 +253,8 @@ const styles = StyleSheet.create({
   name: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiSemibold,
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: 14,
+    lineHeight: 19,
   },
   network: {
     ...wrenTextStyles.caption,
@@ -288,6 +297,12 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
     marginTop: 2,
+  },
+  walletPositionValue: {
+    ...wrenTextStyles.mono,
+    color: wrenColors.textMuted,
+    marginTop: 1,
+    textAlign: "right",
   },
   quoteRow: {
     alignItems: "center",

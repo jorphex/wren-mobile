@@ -395,31 +395,26 @@ export default function ReceiveScreen() {
           All networks shares the address only. Choose one network to add an
           optional native amount.
         </Text>
-        <WrenSunkenWell style={styles.networkWell}>
-          <WrenSelectionGroup style={styles.networkOptions}>
-            <WrenSelectionOption
-              accessibilityHint="Shares a chain-neutral address request"
-              label="All enabled networks"
-              onPress={() => chooseNetwork("all")}
-              selected={allNetworks}
-            />
-            {enabledChains.map((candidate) => {
-              const label = networkPresentationName(
-                candidate.id,
-                candidate.name,
-              );
-              return (
-                <WrenSelectionOption
-                  accessibilityHint={`Creates a request bound to ${label}`}
-                  key={candidate.id}
-                  label={label}
-                  onPress={() => chooseNetwork(candidate.id)}
-                  selected={candidate.id === chain?.id}
-                />
-              );
-            })}
-          </WrenSelectionGroup>
-        </WrenSunkenWell>
+        <WrenSelectionGroup style={styles.networkOptions}>
+          <WrenSelectionOption
+            accessibilityHint="Shares a chain-neutral address request"
+            label="All enabled networks"
+            onPress={() => chooseNetwork("all")}
+            selected={allNetworks}
+          />
+          {enabledChains.map((candidate) => {
+            const label = networkPresentationName(candidate.id, candidate.name);
+            return (
+              <WrenSelectionOption
+                accessibilityHint={`Creates a request bound to ${label}`}
+                key={candidate.id}
+                label={label}
+                onPress={() => chooseNetwork(candidate.id)}
+                selected={candidate.id === chain?.id}
+              />
+            );
+          })}
+        </WrenSelectionGroup>
       </WrenSheet>
     </>
   );
@@ -476,6 +471,5 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   networkOptions: { gap: wrenSpace[1] },
-  networkWell: { padding: wrenSpace[1] },
   shelfAction: { flex: 1 },
 });

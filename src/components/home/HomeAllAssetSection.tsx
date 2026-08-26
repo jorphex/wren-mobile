@@ -102,6 +102,7 @@ export function HomeAllAssetSection({
               : () => onOpenNative(item.chainId)
           }
           quote={item.quote}
+          presentation="wallet"
           showNetwork
           symbol={item.symbol}
           unverified={item.unverified}

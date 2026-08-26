@@ -18,8 +18,8 @@ import { WrenScreen } from "../WrenScreen";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
 import {
   useWrenLargeTextLayout,
-  wrenBevels,
   wrenColors,
+  wrenRadii,
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
@@ -578,12 +578,16 @@ const styles = StyleSheet.create({
   canonical: {
     ...wrenTextStyles.mono,
     backgroundColor: wrenColors.inset,
+    borderRadius: wrenRadii.input,
     color: wrenColors.textTertiary,
     padding: wrenSpace[3],
   },
   canonicalBlock: {
-    ...wrenBevels.sunken,
     alignSelf: "stretch",
+    backgroundColor: wrenColors.panel,
+    borderColor: wrenColors.filmFrameBorder,
+    borderRadius: wrenRadii.emphasized,
+    borderWidth: 1,
     gap: wrenSpace[2],
     padding: wrenSpace[3],
     width: "100%",

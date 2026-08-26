@@ -31,10 +31,6 @@ import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
-import {
-  WrenFilmFrame,
-  WrenSunkenWell,
-} from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import { NetworkMark } from "../../src/components/networks/NetworkMark";
@@ -304,33 +300,29 @@ export default function NetworksScreen() {
           />
         ) : (
           <View style={styles.registry}>
-            <WrenFilmFrame seed={2}>
-              <WrenSunkenWell>
-                {mainnets.map((chain, index) => (
-                  <View
-                    key={chain.id}
-                    style={index > 0 ? styles.chainSpaced : undefined}
-                  >
-                    {renderChain(chain)}
-                  </View>
-                ))}
-              </WrenSunkenWell>
-            </WrenFilmFrame>
+            <View>
+              {mainnets.map((chain, index) => (
+                <View
+                  key={chain.id}
+                  style={index > 0 ? styles.chainSpaced : undefined}
+                >
+                  {renderChain(chain)}
+                </View>
+              ))}
+            </View>
             {testnets.length > 0 ? (
               <View style={styles.testnetSection}>
                 <Text style={styles.sectionLabel}>Testnets</Text>
-                <WrenFilmFrame seed={4}>
-                  <WrenSunkenWell>
-                    {testnets.map((chain, index) => (
-                      <View
-                        key={chain.id}
-                        style={index > 0 ? styles.chainSpaced : undefined}
-                      >
-                        {renderChain(chain)}
-                      </View>
-                    ))}
-                  </WrenSunkenWell>
-                </WrenFilmFrame>
+                <View>
+                  {testnets.map((chain, index) => (
+                    <View
+                      key={chain.id}
+                      style={index > 0 ? styles.chainSpaced : undefined}
+                    >
+                      {renderChain(chain)}
+                    </View>
+                  ))}
+                </View>
               </View>
             ) : null}
             <WrenButton
@@ -406,12 +398,15 @@ function NetworkIdentityButton({
 
 const styles = StyleSheet.create({
   registry: { gap: wrenSpace[5] },
-  chainSpaced: { marginTop: wrenSpace[1] },
+  chainSpaced: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   testnetSection: { gap: wrenSpace[2] },
   sectionLabel: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
   chain: {
     minWidth: 0,
-    paddingHorizontal: wrenSpace[2],
+    paddingHorizontal: 0,
   },
   chainPrimary: {
     alignItems: "center",

@@ -59,7 +59,7 @@ internal object AndroidWrenSigningUi {
   val DIALOG_THEME: Int = android.R.style.Theme_Material_NoActionBar
   const val EYEBROW = "WREN  ·  SECURE REVIEW"
 
-  val canvas: Int = Color.rgb(5, 9, 7)
+  val canvas: Int = Color.rgb(7, 9, 7)
   val inset: Int = Color.rgb(5, 8, 6)
   val elevated: Int = Color.rgb(14, 18, 16)
   val panel: Int = Color.rgb(17, 23, 19)
@@ -67,7 +67,7 @@ internal object AndroidWrenSigningUi {
   val bevelLight: Int = Color.rgb(57, 69, 60)
   val bevelDeep: Int = Color.rgb(5, 8, 6)
   val textPrimary: Int = Color.rgb(242, 244, 239)
-  val textSecondary: Int = Color.rgb(208, 214, 206)
+  val textSecondary: Int = Color.rgb(198, 207, 196)
   val textMuted: Int = Color.rgb(137, 149, 139)
   val textDisabled: Int = Color.rgb(99, 108, 101)
   val gold: Int = Color.rgb(166, 138, 97)
@@ -110,7 +110,7 @@ internal object AndroidWrenSigningUi {
   ): ScrollView {
     val body = vertical(context).apply {
       gravity = Gravity.TOP
-      setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(20))
+      setPadding(context.dp(20), context.dp(12), context.dp(20), context.dp(20))
       setBackgroundColor(canvas)
       addView(eyebrow(context))
       content()
@@ -129,9 +129,9 @@ internal object AndroidWrenSigningUi {
       setOnApplyWindowInsetsListener { _, insets ->
         val bars = systemBarInsets(insets)
         body.setPadding(
-          context.dp(16) + bars[0],
+          context.dp(20) + bars[0],
           context.dp(12) + bars[1],
-          context.dp(16) + bars[2],
+          context.dp(20) + bars[2],
           context.dp(20) + bars[3],
         )
         insets
@@ -163,11 +163,30 @@ internal object AndroidWrenSigningUi {
       .map(body::getChildAt)
     actions.forEach(body::removeView)
 
-    val footer = vertical(context).apply {
+    val stackActions = actionCount != 2 ||
+      context.resources.configuration.fontScale >= 1.25f ||
+      context.resources.configuration.screenWidthDp < 360
+    val footer = LinearLayout(context).apply {
+      orientation = if (stackActions) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+      )
       setBackgroundColor(canvas)
-      setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(12))
-      actions.forEach { action ->
-        (action.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = context.dp(8)
+      setPadding(context.dp(20), context.dp(10), context.dp(20), context.dp(12))
+      actions.forEachIndexed { index, action ->
+        action.layoutParams = if (stackActions) {
+          LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+          ).apply { bottomMargin = if (index == actions.lastIndex) 0 else context.dp(8) }
+        } else {
+          LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f,
+          ).apply { marginStart = if (index == 0) 0 else context.dp(10) }
+        }
         addView(action)
       }
     }
@@ -186,6 +205,13 @@ internal object AndroidWrenSigningUi {
         ),
       )
       addView(
+        View(context).apply { setBackgroundColor(border) },
+        LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          context.dp(1),
+        ),
+      )
+      addView(
         footer,
         LinearLayout.LayoutParams(
           LinearLayout.LayoutParams.MATCH_PARENT,
@@ -196,9 +222,9 @@ internal object AndroidWrenSigningUi {
     scroll.setOnApplyWindowInsetsListener { _, insets ->
       val bars = systemBarInsets(insets)
       body.setPadding(
-        context.dp(16) + bars[0],
+        context.dp(20) + bars[0],
         context.dp(12) + bars[1],
-        context.dp(16) + bars[2],
+        context.dp(20) + bars[2],
         context.dp(12),
       )
       insets
@@ -206,9 +232,9 @@ internal object AndroidWrenSigningUi {
     layout.setOnApplyWindowInsetsListener { _, insets ->
       val bars = systemBarInsets(insets)
       footer.setPadding(
-        context.dp(16) + bars[0],
+        context.dp(20) + bars[0],
         context.dp(8),
-        context.dp(16) + bars[2],
+        context.dp(20) + bars[2],
         context.dp(12) + bars[3],
       )
       insets
@@ -233,9 +259,9 @@ internal object AndroidWrenSigningUi {
     val role = AndroidWrenSigningPresentationPolicy.labelRole(size, heading)
     text = content
     textSize = when (role) {
-      AndroidWrenSigningTextRole.TITLE -> 24f
-      AndroidWrenSigningTextRole.SECTION -> 17f
-      AndroidWrenSigningTextRole.FACT_LABEL -> 13f
+      AndroidWrenSigningTextRole.TITLE -> 20f
+      AndroidWrenSigningTextRole.SECTION -> 16f
+      AndroidWrenSigningTextRole.FACT_LABEL -> 12f
       else -> size.toFloat()
     }
     setTextColor(
@@ -447,6 +473,7 @@ internal object AndroidWrenSigningUi {
       context,
       if (insetPanel) inset else panel,
       border,
+      radiusDp = 12,
     )
 
   private fun eyebrow(context: Context): TextView = TextView(context).apply {
@@ -473,9 +500,9 @@ internal object AndroidWrenSigningUi {
       else -> tactileShape(context, gold, goldEdge)
     }
     val pressed = when {
-      secondary -> shape(context, elevated, gold)
-      destructive -> shape(context, clayActive)
-      else -> shape(context, goldActive)
+      secondary -> shape(context, elevated, gold, radiusDp = 10)
+      destructive -> shape(context, clayActive, radiusDp = 10)
+      else -> shape(context, goldActive, radiusDp = 10)
     }
     addState(
       intArrayOf(-android.R.attr.state_enabled),
@@ -491,8 +518,8 @@ internal object AndroidWrenSigningUi {
     lightEdge: Int,
   ): LayerDrawable = LayerDrawable(
     arrayOf(
-      shape(context, bevelDeep),
-      shape(context, color, lightEdge),
+      shape(context, bevelDeep, radiusDp = 10),
+      shape(context, color, lightEdge, radiusDp = 10),
     ),
   ).apply {
     setLayerInset(1, 0, 0, context.dp(1), context.dp(2))
@@ -502,9 +529,10 @@ internal object AndroidWrenSigningUi {
     context: Context,
     color: Int,
     stroke: Int? = null,
+    radiusDp: Int = 10,
   ): GradientDrawable = GradientDrawable().apply {
     setColor(color)
-    cornerRadius = context.dp(5).toFloat()
+    cornerRadius = context.dp(radiusDp).toFloat()
     stroke?.let { setStroke(context.dp(1), it) }
   }
 

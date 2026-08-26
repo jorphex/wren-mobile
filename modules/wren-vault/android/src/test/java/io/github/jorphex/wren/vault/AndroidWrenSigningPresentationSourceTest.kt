@@ -67,7 +67,7 @@ class AndroidWrenSigningPresentationSourceTest {
     listOf(
       "Theme_Material_NoActionBar",
       "WREN  ·  SECURE REVIEW",
-      "Color.rgb(5, 9, 7)",
+      "Color.rgb(7, 9, 7)",
       "Color.rgb(14, 18, 16)",
       "Color.rgb(166, 138, 97)",
       "Color.rgb(223, 131, 119)",

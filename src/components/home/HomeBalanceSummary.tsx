@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
-import Svg, { Circle, Path, Rect } from "react-native-svg";
+import Svg, {
+  Circle,
+  Defs,
+  Path,
+  RadialGradient,
+  Rect,
+  Stop,
+} from "react-native-svg";
 
 import {
   wrenColors,
@@ -55,6 +62,7 @@ export function HomeBalanceSummary({
   return (
     <View style={styles.root}>
       <View style={styles.summary}>
+        <HomeBalanceDusk />
         <HomeBalanceHorizon />
         <Text style={styles.label}>Portfolio balance</Text>
         <View style={styles.balanceRow}>
@@ -135,6 +143,43 @@ export function HomeBalanceSummary({
   );
 }
 
+/**
+ * Restrained production counterpart to the approved mock's faint dusk glow.
+ * Bounded and vector so it never becomes a route-sized raster on transitions.
+ */
+function HomeBalanceDusk() {
+  return (
+    <View accessibilityElementsHidden pointerEvents="none" style={styles.dusk}>
+      <Svg
+        height="100%"
+        preserveAspectRatio="none"
+        viewBox="0 0 360 120"
+        width="100%"
+      >
+        <Defs>
+          <RadialGradient
+            cx="50%"
+            cy="-6%"
+            fx="50%"
+            fy="-6%"
+            id="wrenBalanceDusk"
+            r="92%"
+          >
+            <Stop offset="0" stopColor={wrenColors.gold} stopOpacity={0.13} />
+            <Stop
+              offset="0.44"
+              stopColor={wrenColors.ember}
+              stopOpacity={0.055}
+            />
+            <Stop offset="0.74" stopColor={wrenColors.ember} stopOpacity={0} />
+          </RadialGradient>
+        </Defs>
+        <Rect fill="url(#wrenBalanceDusk)" height="100%" width="100%" />
+      </Svg>
+    </View>
+  );
+}
+
 /** Restrained production counterpart to the approved mock's grounded horizon. */
 function HomeBalanceHorizon() {
   return (
@@ -211,6 +256,14 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: -12,
     width: 190,
+  },
+  dusk: {
+    bottom: 0,
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+    zIndex: 0,
   },
   balanceRow: {
     alignItems: "center",

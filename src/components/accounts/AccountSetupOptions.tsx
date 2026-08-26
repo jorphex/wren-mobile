@@ -9,7 +9,6 @@ import {
 } from "../../design/wren";
 import { WrenIcon, type WrenIconName } from "../WrenIcon";
 import { WrenListRow } from "../WrenListRow";
-import { WrenFilmFrame, WrenSunkenWell } from "../WrenSurface";
 
 export function AccountSetupGroup({
   children,
@@ -20,18 +19,13 @@ export function AccountSetupGroup({
       <Text accessibilityRole="header" style={styles.groupTitle}>
         {title}
       </Text>
-      <WrenFilmFrame seed={title.length}>
-        <WrenSunkenWell>
-          {Children.toArray(children).map((child, index) => (
-            <View
-              key={index}
-              style={index > 0 ? styles.optionSpaced : undefined}
-            >
-              {child}
-            </View>
-          ))}
-        </WrenSunkenWell>
-      </WrenFilmFrame>
+      <View>
+        {Children.toArray(children).map((child, index) => (
+          <View key={index} style={index > 0 ? styles.optionSpaced : undefined}>
+            {child}
+          </View>
+        ))}
+      </View>
     </View>
   );
 }
@@ -63,6 +57,7 @@ export function AccountSetupOption({
           <WrenIcon color={wrenColors.gold} name={icon} size={19} />
         </View>
       }
+      leadingTreatment="flat"
       onPress={onPress}
       subtitle={subtitle}
       title={title}
@@ -79,10 +74,15 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiSemibold,
-    letterSpacing: 0.2,
+    fontSize: 11,
+    letterSpacing: 1.5,
+    lineHeight: 15,
     textTransform: "uppercase",
   },
-  optionSpaced: { marginTop: wrenSpace[1] },
+  optionSpaced: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
   icon: {
     alignItems: "center",
     justifyContent: "center",

@@ -107,7 +107,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.match(balanceSummary, /\.\.\.wrenTextStyles\.balance/u);
   assert.doesNotMatch(wallet, /marginTop: -16/u);
   assert.match(quickActions, /rootLargeText: \{ flexWrap: "wrap" \}/u);
-  assert.match(quickActions, /minHeight: 60/u);
+  assert.match(quickActions, /minHeight: 54/u);
   assert.match(quickActions, /name=\{icon\}[\s\S]*?size=\{19\}/u);
   assert.match(
     accountHeader,

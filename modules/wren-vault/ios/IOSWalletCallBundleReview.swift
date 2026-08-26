@@ -463,8 +463,8 @@ private final class IOSWalletCallBundleReviewViewController: UIViewController {
     configuration.baseForegroundColor = filled ? UIColor(red: 17.0 / 255.0, green: 19.0 / 255.0, blue: 15.0 / 255.0, alpha: 1) : .white
     configuration.background.backgroundColor = filled
       ? UIColor(red: 166.0 / 255.0, green: 138.0 / 255.0, blue: 97.0 / 255.0, alpha: 1)
-      : UIColor(red: 23.0 / 255.0, green: 29.0 / 255.0, blue: 25.0 / 255.0, alpha: 1)
-    configuration.background.cornerRadius = filled ? 7 : 5
+      : UIColor(red: 17.0 / 255.0, green: 23.0 / 255.0, blue: 19.0 / 255.0, alpha: 1)
+    configuration.background.cornerRadius = 10
     let view = UIButton(configuration: configuration)
     view.titleLabel?.adjustsFontForContentSizeCategory = true
     view.titleLabel?.numberOfLines = 0

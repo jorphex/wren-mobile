@@ -143,6 +143,7 @@ export function HomeAssetSection({
                 nativePrice,
                 requestedPriceAssetIds.has(item.assetId),
               )}
+              presentation="wallet"
               symbol={nativeSymbol}
             />
           );
@@ -173,6 +174,7 @@ export function HomeAssetSection({
               tokenPrices.get(definition.assetId),
               requestedPriceAssetIds.has(item.assetId),
             )}
+            presentation="wallet"
             symbol={definition.symbol}
           />
         );

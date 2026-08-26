@@ -12,9 +12,9 @@ import type {
 } from "../../application/activityTimeline";
 import { formatBaseUnits } from "../../domain/balance";
 import {
-  wrenBevels,
   wrenColors,
   wrenFonts,
+  wrenRadii,
   wrenSpace,
   wrenTargets,
   wrenTextScale,
@@ -337,7 +337,7 @@ function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
 const styles = StyleSheet.create({
   row: {
     minHeight: 56,
-    paddingHorizontal: wrenSpace[2],
+    paddingHorizontal: 0,
     paddingVertical: wrenSpace[1],
   },
   rowWithDetail: { paddingBottom: wrenSpace[2] },
@@ -406,8 +406,9 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   tile: {
-    ...wrenBevels.sunken,
     alignItems: "center",
+    backgroundColor: wrenColors.elevated,
+    borderRadius: wrenRadii.icon,
     height: 34,
     justifyContent: "center",
     width: 34,

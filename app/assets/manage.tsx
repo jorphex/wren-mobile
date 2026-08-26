@@ -33,10 +33,6 @@ import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
-import {
-  WrenFilmFrame,
-  WrenSunkenWell,
-} from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import type { EvmChainConfig } from "../../src/domain/chain";
@@ -392,70 +388,64 @@ export default function ManageLocalTokensScreen() {
           {privacy.error}
         </Text>
       ) : null}
-      <WrenFilmFrame
-        contentStyle={styles.inventoryFrameContent}
-        seed={23}
-        style={styles.inventoryFrame}
-      >
-        <WrenSunkenWell style={styles.inventoryWell}>
-          <FlatList
-            contentContainerStyle={styles.listContent}
-            data={filteredRows}
-            ItemSeparatorComponent={ManagedTokenSeparator}
-            keyboardShouldPersistTaps="handled"
-            keyExtractor={(item) => item.key}
-            ListEmptyComponent={
-              !state && !message ? (
-                <WrenStateView
-                  kind="loading"
-                  message="Reading validated local token records."
-                  title="Loading tokens…"
-                />
-              ) : message ? (
-                <WrenStateView
-                  actionLabel="Try again"
-                  kind="error"
-                  message={message}
-                  onAction={() => void load()}
-                  title="Tokens unavailable"
-                />
-              ) : addedRows.length + hiddenRows.length === 0 ? (
-                <WrenEmptyState
-                  action={
-                    <WrenButton
-                      label="Add token"
-                      onPress={addToken}
-                      style={styles.emptyAction}
-                    />
-                  }
-                  image={emptyTokensImage}
-                  message="Tokens you add or hide appear here."
-                  title="No tokens to manage"
-                />
-              ) : (
-                <WrenStateView
-                  kind="empty"
-                  message="Try a different name, symbol, network, or contract."
-                  title="No matching tokens"
-                />
-              )
-            }
-            ListFooterComponent={
-              addedRows.length + hiddenRows.length > 0 ? (
-                <View style={styles.footer}>
-                  <Text style={styles.footnote}>
-                    Token labels are reported by their contracts through your
-                    configured RPC.
-                  </Text>
-                </View>
-              ) : null
-            }
-            renderItem={renderRow}
-            showsVerticalScrollIndicator={false}
-            style={styles.list}
-          />
-        </WrenSunkenWell>
-      </WrenFilmFrame>
+      <View style={styles.inventoryFrame}>
+        <FlatList
+          contentContainerStyle={styles.listContent}
+          data={filteredRows}
+          ItemSeparatorComponent={ManagedTokenSeparator}
+          keyboardShouldPersistTaps="handled"
+          keyExtractor={(item) => item.key}
+          ListEmptyComponent={
+            !state && !message ? (
+              <WrenStateView
+                kind="loading"
+                message="Reading validated local token records."
+                title="Loading tokens…"
+              />
+            ) : message ? (
+              <WrenStateView
+                actionLabel="Try again"
+                kind="error"
+                message={message}
+                onAction={() => void load()}
+                title="Tokens unavailable"
+              />
+            ) : addedRows.length + hiddenRows.length === 0 ? (
+              <WrenEmptyState
+                action={
+                  <WrenButton
+                    label="Add token"
+                    onPress={addToken}
+                    style={styles.emptyAction}
+                  />
+                }
+                image={emptyTokensImage}
+                message="Tokens you add or hide appear here."
+                title="No tokens to manage"
+              />
+            ) : (
+              <WrenStateView
+                kind="empty"
+                message="Try a different name, symbol, network, or contract."
+                title="No matching tokens"
+              />
+            )
+          }
+          ListFooterComponent={
+            addedRows.length + hiddenRows.length > 0 ? (
+              <View style={styles.footer}>
+                <Text style={styles.footnote}>
+                  Token labels are reported by their contracts through your
+                  configured RPC.
+                </Text>
+              </View>
+            ) : null
+          }
+          renderItem={renderRow}
+          showsVerticalScrollIndicator={false}
+          style={styles.list}
+        />
+      </View>
     </WrenScreen>
   );
 }
@@ -483,10 +473,8 @@ const styles = StyleSheet.create({
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
   list: { flex: 1 },
   inventoryFrame: { flex: 1 },
-  inventoryFrameContent: { flex: 1 },
-  inventoryWell: { flex: 1 },
   listContent: { flexGrow: 1, paddingBottom: wrenSpace[12] },
-  rowSeparator: { height: wrenSpace[1] },
+  rowSeparator: { backgroundColor: wrenColors.separator, height: 1 },
   footnote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,

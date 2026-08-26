@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-test("account setup uses one quiet grouped shared option language", () => {
+test("account setup uses Perch flat rows with quiet hairline grouping", () => {
   const options = readFileSync(
     "src/components/accounts/AccountSetupOptions.tsx",
     "utf8",
@@ -10,10 +10,10 @@ test("account setup uses one quiet grouped shared option language", () => {
   const add = readFileSync("app/accounts/add.tsx", "utf8");
 
   assert.match(options, /<WrenListRow/u);
-  assert.match(options, /<WrenFilmFrame seed=\{title\.length\}>/u);
-  assert.match(options, /<WrenSunkenWell>/u);
-  assert.match(options, /optionSpaced: \{ marginTop: wrenSpace\[1\] \}/u);
-  assert.doesNotMatch(options, /borderTopWidth/u);
+  assert.match(options, /leadingTreatment="flat"/u);
+  assert.match(options, /borderTopColor: wrenColors\.separator/u);
+  assert.match(options, /borderTopWidth: 1/u);
+  assert.doesNotMatch(options, /WrenFilmFrame|WrenSunkenWell/u);
   assert.match(add, /importKeystoreAccount/u);
   assert.match(add, /vault\.status\.canImportKeystore/u);
   assert.match(add, /Encrypted keystore/u);

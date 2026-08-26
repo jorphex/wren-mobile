@@ -38,15 +38,15 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   assert.match(shelf, /actions\.map\(/u);
   assert.match(shelf, /minHeight: wrenTargets\.action/u);
   assert.match(shelf, /action: \{ flex: 1, minHeight: wrenTargets\.action \}/u);
-  assert.match(ledger, /A quiet grouped evidence surface/u);
+  assert.match(ledger, /Perch's continuous flat navigation\/data collection/u);
   assert.match(ledger, /export function WrenListSection/u);
-  assert.match(ledger, /contained in one framed, sunken group/u);
+  assert.match(ledger, /<View style=\{styles\.collection\}>/u);
   assert.match(ledger, /<WrenFilmFrame/u);
-  assert.match(ledger, /<WrenSunkenWell/u);
+  assert.doesNotMatch(ledger, /<WrenSunkenWell/u);
   assert.match(ledger, /function flattenRows/u);
   assert.match(ledger, /child\.type === Fragment/u);
-  assert.match(ledger, /rowSpaced/u);
-  assert.doesNotMatch(ledger, /borderTopWidth/u);
+  assert.match(ledger, /rowSeparated/u);
+  assert.match(ledger, /borderTopWidth: 1/u);
   assert.match(ledger, /readonly flow\?: boolean/u);
   assert.match(ledger, /readonly footer\?: ReactNode/u);
   assert.match(ledger, /accessibilityRole="header"/u);
@@ -73,7 +73,7 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   );
   assert.match(tokens, /export function useWrenLargeTextLayout\(\): boolean/u);
   assert.match(tokens, /return fontScale >= wrenTextScale\.large/u);
-  assert.match(tokens, /emphasized: 5,/u);
+  assert.match(tokens, /emphasized: 12,/u);
 });
 
 test("status, sheets, and non-native review overlays make state and focus explicit", async () => {

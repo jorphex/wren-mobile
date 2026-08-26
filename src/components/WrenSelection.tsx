@@ -99,7 +99,11 @@ export function WrenSelectionOption({
           >
             <Animated.View
               pointerEvents="none"
-              style={[styles.selectionSurface, { opacity: selectionProgress }]}
+              style={[
+                styles.selectionSurface,
+                compact && styles.selectionSurfaceCompact,
+                { opacity: selectionProgress },
+              ]}
             />
             <View
               style={[styles.copy, children === undefined && styles.labelCopy]}
@@ -149,9 +153,17 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   optionCompact: {
+    backgroundColor: wrenColors.subtle,
+    borderBottomWidth: 0,
+    borderLeftWidth: 0,
+    borderRadius: wrenRadii.chip,
+    borderRightWidth: 0,
+    borderTopWidth: 0,
+    elevation: 0,
     minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[2],
     paddingVertical: wrenSpace[1],
+    shadowOpacity: 0,
   },
   copy: { flex: 1, minWidth: 0 },
   labelCopy: { alignItems: "center" },
@@ -170,6 +182,14 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     ...wrenSelectionInset,
     borderRadius: wrenRadii.control,
+  },
+  selectionSurfaceCompact: {
+    backgroundColor: wrenColors.goldSoft,
+    borderBottomWidth: 0,
+    borderLeftWidth: 0,
+    borderRadius: wrenRadii.chip,
+    borderRightWidth: 0,
+    borderTopWidth: 0,
   },
   pressed: {
     ...wrenPressedBevels.neutral,

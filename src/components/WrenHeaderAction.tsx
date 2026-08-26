@@ -5,11 +5,8 @@ import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 import {
   wrenColors,
   wrenFonts,
-  wrenPressedBevels,
   wrenRadii,
-  wrenShadows,
   wrenSpace,
-  wrenTactileBevels,
   wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
@@ -78,10 +75,7 @@ WrenHeaderAction.displayName = "WrenHeaderAction";
 
 const styles = StyleSheet.create({
   action: {
-    ...wrenShadows.control,
-    ...wrenTactileBevels.neutral,
     alignItems: "center",
-    borderRadius: wrenRadii.control,
     justifyContent: "center",
     minHeight: wrenTargets.action,
     minWidth: wrenTargets.action,
@@ -93,9 +87,8 @@ const styles = StyleSheet.create({
     fontFamily: wrenFonts.uiSemibold,
   },
   pressed: {
-    ...wrenPressedBevels.neutral,
-    backgroundColor: wrenColors.active,
-    elevation: 0,
+    backgroundColor: wrenColors.goldSoft,
+    borderRadius: wrenRadii.control,
   },
   focusRing: {
     borderColor: wrenColors.focus,

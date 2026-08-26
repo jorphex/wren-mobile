@@ -3,34 +3,35 @@ import { AccessibilityInfo, useWindowDimensions } from "react-native";
 import type { TextStyle, ViewStyle } from "react-native";
 
 /**
- * The dark-native Wren palette. It adapts Desktop's separate shell and wallet
- * canvases into one quieter mobile canvas while preserving Wren's material and
- * semantic color relationships.
+ * Perch's dark-native Wren palette. Mobile uses one warm near-black canvas,
+ * one gold action hierarchy, quiet green surfaces, and semantic state colors.
  */
 export const wrenColors = {
-  walletCanvas: "#080B09",
-  subtle: "#0E1210",
+  walletCanvas: "#070907",
+  subtle: "#0D120E",
   elevated: "#141A16",
-  panel: "#171D19",
+  panel: "#111713",
   panelStrong: "#1D251F",
-  card: "#0F1410",
+  card: "#111713",
   hover: "#1A211C",
   active: "#202A23",
   inset: "#070A08",
   overlay: "#0C100E",
-  borderSubtle: "#2B352D",
+  borderSubtle: "#222B24",
   border: "#3D493F",
   borderStrong: "#5A695C",
   textPrimary: "#F2F4EF",
-  textSecondary: "#D0D6CE",
-  textTertiary: "#AEB8AF",
-  textMuted: "#99A49A",
+  textSecondary: "#C6CFC4",
+  textTertiary: "#89958B",
+  textMuted: "#89958B",
   textDisabled: "#6E796F",
   textInverse: "#12150F",
   gold: "#A68A61",
   goldHover: "#B79A70",
   goldActive: "#947953",
-  goldSoft: "#29231B",
+  goldSoft: "rgba(166, 138, 97, 0.15)",
+  /** Warm dusk accent for the balance horizon's faint sunset glow. */
+  ember: "#B25C28",
   moss: "#87A880",
   mossHover: "#98BA90",
   mossActive: "#75956F",
@@ -65,9 +66,7 @@ export const wrenColors = {
   selectionInset: "#30291E",
   selectionInsetBorder: "#6E5B3F",
   filmFrame: "#111713",
-  filmFrameBorder: "#273129",
-  filmMoss: "#7E9B73",
-  filmViolet: "#6F5B7E",
+  filmFrameBorder: "#2B352D",
   primaryBevelDeep: "#513E28",
   primaryBevelLight: "#C8AC81",
   primaryBevelDark: "#816A47",
@@ -100,11 +99,13 @@ export const wrenTextScale = {
 } as const;
 
 export const wrenRadii = {
-  input: 0,
-  sm: 4,
-  control: 4,
-  /** Quiet Ledger's slightly softer outer frame and sheet edge. */
-  emphasized: 5,
+  input: 7,
+  chip: 7,
+  icon: 9,
+  sm: 10,
+  control: 10,
+  /** Perch's bounded review, position, form, and sheet edge. */
+  emphasized: 12,
   pill: 999,
 } as const;
 
@@ -119,7 +120,7 @@ export const wrenType = {
   control: 14,
   small: 13,
   caption: 12,
-  tabTitle: 28,
+  tabTitle: 24,
 } as const;
 
 export const wrenLineHeights = {
@@ -133,7 +134,7 @@ export const wrenLineHeights = {
   small: 18,
   caption: 16,
   mono: 17,
-  tabTitle: 34,
+  tabTitle: 30,
 } as const;
 
 /**
@@ -216,8 +217,8 @@ export const wrenTextStyles = {
 } as const satisfies Record<string, TextStyle>;
 
 /**
- * Native approximations of the desktop's matte control depth. Use sparingly:
- * a wallet ledger should read as a continuous surface, not a stack of cards.
+ * Native approximations of Perch's matte control depth. Only direct actions
+ * are raised; passive content and continuous collections stay flat.
  */
 export const wrenShadows = {
   frame: {
@@ -244,8 +245,8 @@ export const wrenShadows = {
 } as const satisfies Record<string, ViewStyle>;
 
 /**
- * Hard-edged depth shared by ordinary controls and the approved Quiet Ledger
- * direction. The light edge always stays on top/left and the dark edge on
+ * Hard-edged depth shared by Perch's direct controls. The light edge stays on
+ * top/left and the dark edge on
  * bottom/right so a press can move the face without changing its meaning.
  */
 export const wrenBevels = {
@@ -336,10 +337,7 @@ export const wrenSelectionInset = {
 
 /** Whole-surface state for a current row; never replace it with a rail or checkmark. */
 export const wrenSelectedSurface = {
-  backgroundColor: wrenColors.mossSoft,
-  borderColor: wrenColors.mossBorder,
-  borderRadius: wrenRadii.control,
-  borderWidth: 1,
+  backgroundColor: wrenColors.goldSoft,
 } as const satisfies ViewStyle;
 
 export const wrenMotion = {

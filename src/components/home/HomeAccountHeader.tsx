@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import {
   Animated,
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -21,6 +22,8 @@ import {
 } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
 import { useWrenPressFeedback } from "../useWrenPressFeedback";
+
+const wrenBirdArtwork = require("../../../assets/ui/wren-bird.png") as number;
 
 type LauncherRef = RefObject<React.ElementRef<typeof Pressable> | null>;
 
@@ -70,10 +73,11 @@ export function HomeAccountHeader({
           ]}
         >
           <View accessibilityElementsHidden style={styles.accountMark}>
-            <WrenIcon
-              color={wrenColors.gold}
-              name={accountType === "watch" ? "account" : "wallet"}
-              size={18}
+            <Image
+              accessibilityIgnoresInvertColors
+              resizeMode="contain"
+              source={wrenBirdArtwork}
+              style={styles.accountBird}
             />
           </View>
           <View style={styles.identity}>
@@ -178,9 +182,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
     borderRadius: wrenRadii.sm,
-    height: 28,
+    height: 34,
     justifyContent: "center",
-    width: 28,
+    width: 34,
+  },
+  accountBird: {
+    height: 26,
+    width: 26,
   },
   identity: { flex: 1, minWidth: 0 },
   name: {
