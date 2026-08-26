@@ -124,6 +124,23 @@ function publicView(
   });
 }
 
+function submittedPublicView(
+  value: TransactionOperation,
+  currentChain = chain(),
+): PublicTransactionActivity {
+  const activity = createTransactionActivity(source(value));
+  assert.ok(activity);
+  return Object.freeze({
+    activity,
+    operationConfigFingerprint: value.configFingerprint,
+    observedConfigFingerprint: computeRpcConfigFingerprint({
+      chainId: currentChain.id,
+      endpoints: currentChain.rpcEndpoints,
+    }) as `0x${string}`,
+    freshness: "fresh" as const,
+  });
+}
+
 function dependencies(
   value: TransactionOperation | null,
   currentChain = chain(),
@@ -442,23 +459,61 @@ describe("activity detail reader", () => {
     assert.equal(published.at(-1), PRIVATE_ACTIVITY_DETAIL_SNAPSHOT);
   });
 
+  test("foreground restart begins a fresh detail cycle after cancellation settles", async () => {
+    const value = operation();
+    let releaseFirst: (() => void) | undefined;
+    let operationReads = 0;
+    const published: ActivityDetailSnapshot[] = [];
+    const observer = createActivityDetailObserver({
+      database,
+      operationId,
+      publish: (snapshot) => published.push(snapshot),
+      intervalMs: 60_000,
+      dependencies: {
+        ...dependencies(value),
+        readOperation: () => {
+          operationReads += 1;
+          if (operationReads > 1) return Promise.resolve(value);
+          return new Promise((resolve) => {
+            releaseFirst = () => resolve(value);
+          });
+        },
+      },
+    });
+
+    observer.start();
+    const cancelled = observer.refresh();
+    observer.stop();
+    observer.start();
+    releaseFirst?.();
+    await cancelled;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.ok(operationReads > 1);
+    assert.equal(published.at(-1)?.phase, "ready");
+    observer.stop();
+  });
+
   test("polls post-settle without overlap and stops polling on withdrawal", async () => {
     const value = operation();
     const current = chain();
     let refreshCalls = 0;
     let releaseFirst: (() => void) | undefined;
+    const published: ActivityDetailSnapshot[] = [];
     const firstRefresh = new Promise<void>((resolve) => {
       releaseFirst = resolve;
     });
     const observer = createActivityDetailObserver({
       database,
       operationId,
-      publish() {},
+      publish: (snapshot) => published.push(snapshot),
       intervalMs: 1_000,
       dependencies: dependencies(value, current, async () => {
         refreshCalls += 1;
         if (refreshCalls === 1) await firstRefresh;
-        return publicView(value, "fresh", current);
+        return refreshCalls === 1
+          ? submittedPublicView(value, current)
+          : publicView(value, "fresh", current);
       }),
     });
     observer.start();
@@ -469,8 +524,10 @@ describe("activity detail reader", () => {
     assert.equal(refreshCalls, 1);
     releaseFirst?.();
     await one;
+    assert.equal(published.at(-1)?.detail?.status, "submitted");
     await new Promise((resolve) => setTimeout(resolve, 1_050));
     assert.equal(refreshCalls, 2);
+    assert.equal(published.at(-1)?.detail?.status, "confirmed");
     observer.stop();
     const stoppedAt = refreshCalls;
     await new Promise((resolve) => setTimeout(resolve, 1_050));

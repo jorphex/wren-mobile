@@ -24,6 +24,7 @@ import {
   type PublicTransactionActivity,
 } from "./transactionActivity";
 import {
+  ACTIVITY_IN_FLIGHT_REFRESH_INTERVAL_MS,
   ACTIVITY_MONITORING_WINDOW_MS,
   ACTIVITY_REFRESH_INTERVAL_MS,
 } from "./activityTimeline";
@@ -569,6 +570,7 @@ export function createActivityDetailObserver(
   let running: Promise<void> | undefined;
   let previous: PublicTransactionActivity | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let nextIntervalMs = intervalMs;
   const capability = Symbol("activity-detail-observation");
 
   const clearTimer = () => {
@@ -579,7 +581,7 @@ export function createActivityDetailObserver(
   const schedule = (expectedGeneration: number) => {
     clearTimer();
     if (!active || generation !== expectedGeneration) return;
-    timer = setTimeout(() => void refresh(), intervalMs);
+    timer = setTimeout(() => void refresh(), nextIntervalMs);
   };
 
   const refresh = (): Promise<void> => {
@@ -606,6 +608,14 @@ export function createActivityDetailObserver(
           !nextController.signal.aborted
         ) {
           previous = result.retained;
+          const status = result.snapshot.detail?.status;
+          nextIntervalMs =
+            status === "signed" ||
+            status === "uncertain" ||
+            status === "submitted" ||
+            status === "reorged"
+              ? Math.min(intervalMs, ACTIVITY_IN_FLIGHT_REFRESH_INTERVAL_MS)
+              : intervalMs;
           options.publish(result.snapshot);
         }
       })
@@ -628,7 +638,12 @@ export function createActivityDetailObserver(
       .finally(() => {
         if (controller === nextController) controller = undefined;
         if (running === cycle) running = undefined;
-        schedule(expectedGeneration);
+        // A stop/start can occur while the cancelled request is still
+        // settling. `start()` then observes `running` and cannot launch the
+        // new generation itself, so resume it here instead of stranding the
+        // focused detail screen without a poll or timer.
+        if (active && generation !== expectedGeneration) void refresh();
+        else schedule(expectedGeneration);
       });
     running = cycle;
     return cycle;
@@ -650,6 +665,7 @@ export function createActivityDetailObserver(
       controller?.abort();
       controller = undefined;
       previous = undefined;
+      nextIntervalMs = intervalMs;
       options.publish(PRIVATE_ACTIVITY_DETAIL_SNAPSHOT);
     },
   });

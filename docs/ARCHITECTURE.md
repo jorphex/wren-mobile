@@ -389,7 +389,8 @@ current-chain session for exact receipt, block, and pending-hash evidence; it ne
 transaction details, writes SQLite, retries submission, or calls native signing. The first canonical
 receipt becomes `confirmed` or `failed` for immediate feedback; that status is not a chain-finality
 claim. Receipt displacement is retained only in process-local evidence. The Activity-screen observer polls only
-while the tab and application are active, prevents overlapping cycles, bounds each cycle to 24
+while the tab and application are active, uses a four-second cadence while a local transaction is
+in flight and a fifteen-second settled cadence, prevents overlapping cycles, bounds each cycle to 24
 entries with concurrency three, and withdraws retained network evidence when hidden. Interrupted
 reviews are explicit local “not sent” events; nonfinal monitoring stops after 30 days without
 changing the durable outbox. Explicit row actions are a separate command path: a signed row can
@@ -416,12 +417,14 @@ Each retained timeline row may open a strictly read-only local detail route. The
 identity only: the application rereads and revalidates the exact operation, reconstructs bounded
 transaction facts without exposing serialized bytes or calldata, and keeps configured-RPC receipt
 evidence separate from the durable local record. The inspector shows fee caps, nonce, calldata byte
-count and selector, plus profile-bound ERC-20 facts; that timeline detail accepts no pasted input and performs no ABI,
-indexer, trace, log, simulation, explorer, signing, submission, retry, persistence, or sharing work.
-It polls only while focused and foregrounded, withdraws all detail on blur/background, discards
-receipt evidence after operation or chain-configuration drift, and keeps local facts available when
-a historical network is no longer configured. Receipt observations and confirmations are never a
-finality claim. Recovery actions remain exclusively on the Activity timeline.
+count and selector, plus profile-bound ERC-20 facts. This read model accepts no pasted input and
+performs no ABI, indexer, trace, log, simulation, explorer, signing, submission, retry, persistence,
+or sharing work. It polls only while focused and foregrounded, uses the same faster in-flight cadence,
+withdraws all detail on blur/background, discards receipt evidence after operation or
+chain-configuration drift, and keeps local facts available when a historical network is no longer
+configured. Receipt observations and confirmations are never a finality claim. The route composes a
+separate command shelf: exact signed/uncertain submission and replacement recovery actions remain on
+this operation-bound Activity detail rather than a hash-only success screen.
 
 The separate read-only Inspector accepts bounded pasted transactions, calldata, typed data, and
 selected JSON-RPC request shapes. It canonicalizes only locally understood fields, decodes a small

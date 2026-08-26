@@ -99,9 +99,12 @@ export default function ActivityDetailRoute() {
       ? operationId
       : undefined,
   );
-  const tokenIdentity = detail.detail?.local.erc20
-    ? `${detail.detail.local.chainId}/${detail.detail.local.erc20.tokenContract.toLowerCase()}`
-    : undefined;
+  const tokenChainId = detail.detail?.local.chainId;
+  const tokenContract = detail.detail?.local.erc20?.tokenContract;
+  const tokenIdentity =
+    tokenChainId && tokenContract
+      ? `${tokenChainId}/${tokenContract.toLowerCase()}`
+      : undefined;
   const tokenPresentation =
     loadedTokenPresentation &&
     loadedTokenPresentation.identity === tokenIdentity
@@ -142,8 +145,7 @@ export default function ActivityDetailRoute() {
 
   useEffect(() => {
     const generation = ++tokenPresentationGeneration.current;
-    const token = detail.detail?.local.erc20;
-    if (!token || !tokenIdentity) return;
+    if (!tokenChainId || !tokenContract || !tokenIdentity) return;
     void listCustomErc20Definitions(database)
       .then((records) => {
         if (
@@ -155,9 +157,9 @@ export default function ActivityDetailRoute() {
         }
         const record = records.find(
           ({ observation }) =>
-            observation.definition.chainId === detail.detail?.local.chainId &&
+            observation.definition.chainId === tokenChainId &&
             observation.definition.contractAddress.toLowerCase() ===
-              token.tokenContract.toLowerCase(),
+              tokenContract.toLowerCase(),
         );
         if (!record) return;
         setLoadedTokenPresentation({
@@ -173,7 +175,7 @@ export default function ActivityDetailRoute() {
     return () => {
       tokenPresentationGeneration.current += 1;
     };
-  }, [database, detail.detail, tokenIdentity]);
+  }, [database, tokenChainId, tokenContract, tokenIdentity]);
 
   const clearCopyFeedback = useCallback(() => {
     copyGeneration.current += 1;

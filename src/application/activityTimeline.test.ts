@@ -16,7 +16,9 @@ import type { RpcPort } from "../ports/rpc";
 import { encodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
 import type { PublicTransactionActivity } from "./transactionActivity";
 import {
+  ACTIVITY_IN_FLIGHT_REFRESH_INTERVAL_MS,
   ACTIVITY_MONITORING_WINDOW_MS,
+  ACTIVITY_REFRESH_INTERVAL_MS,
   createActivityTimelineObserver,
   MAX_ACTIVITY_REFRESH_CONCURRENCY,
   MAX_ACTIVITY_REFRESH_ENTRIES,
@@ -244,6 +246,11 @@ function dependencies(
 }
 
 describe("production activity timeline", () => {
+  test("polls in-flight transactions faster than settled Activity", () => {
+    assert.ok(
+      ACTIVITY_IN_FLIGHT_REFRESH_INTERVAL_MS < ACTIVITY_REFRESH_INTERVAL_MS,
+    );
+  });
   test("shows interrupted review as local-only and never invents a transaction hash", async () => {
     const interrupted = operation(1, "interrupted");
     const result = await readActivityTimeline(database, {
@@ -746,6 +753,35 @@ describe("production activity timeline", () => {
       published.some(({ entries }) => entries.length > 0),
       false,
     );
+  });
+
+  test("automatically advances an in-flight timeline row to confirmed", async () => {
+    const submitted = operation(73);
+    const statuses: string[] = [];
+    let refreshCalls = 0;
+    const observer = createActivityTimelineObserver({
+      database,
+      intervalMs: 1_000,
+      publish(snapshot) {
+        const status = snapshot.entries[0]?.status;
+        if (status) statuses.push(status);
+      },
+      dependencies: dependencies([submitted], async () => {
+        refreshCalls += 1;
+        return publicView(
+          submitted,
+          refreshCalls === 1 ? "submitted" : "confirmed",
+        );
+      }),
+    });
+
+    observer.start();
+    await observer.refresh();
+    assert.equal(statuses.at(-1), "submitted");
+    await new Promise((resolve) => setTimeout(resolve, 1_050));
+    assert.equal(refreshCalls, 2);
+    assert.equal(statuses.at(-1), "confirmed");
+    observer.stop();
   });
 
   test("publishes fresh confirmed evidence before its best-effort local-recipient hook", async () => {

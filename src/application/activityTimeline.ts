@@ -29,6 +29,7 @@ import {
 
 export const ACTIVITY_MONITORING_WINDOW_MS = 30 * 24 * 60 * 60 * 1_000;
 export const ACTIVITY_REFRESH_INTERVAL_MS = 15_000;
+export const ACTIVITY_IN_FLIGHT_REFRESH_INTERVAL_MS = 4_000;
 export const MAX_ACTIVITY_TIMELINE_ENTRIES = 250;
 export const MAX_ACTIVITY_REFRESH_ENTRIES = 24;
 export const MAX_ACTIVITY_REFRESH_CONCURRENCY = 3;
@@ -893,6 +894,7 @@ export function createActivityTimelineObserver(
   let running: Promise<void> | undefined;
   let previous = new Map<string, PublicTransactionActivity>();
   let hasVisibleSnapshot = false;
+  let nextIntervalMs = intervalMs;
   const reportedFreshConfirmations = new Set<string>();
 
   const clearTimer = () => {
@@ -903,7 +905,7 @@ export function createActivityTimelineObserver(
   const schedule = (expectedGeneration: number) => {
     clearTimer();
     if (!active || generation !== expectedGeneration) return;
-    timer = setTimeout(() => void refresh(), intervalMs);
+    timer = setTimeout(() => void refresh(), nextIntervalMs);
   };
 
   const refresh = (): Promise<void> => {
@@ -926,6 +928,16 @@ export function createActivityTimelineObserver(
         ) {
           previous = new Map(result.liveViews);
           hasVisibleSnapshot = true;
+          nextIntervalMs = result.snapshot.entries.some(
+            (entry) =>
+              "networkSubmission" in entry &&
+              (entry.status === "signed" ||
+                entry.status === "uncertain" ||
+                entry.status === "submitted" ||
+                entry.status === "reorged"),
+          )
+            ? Math.min(intervalMs, ACTIVITY_IN_FLIGHT_REFRESH_INTERVAL_MS)
+            : intervalMs;
           options.publish(result.snapshot);
           if (options.onFreshConfirmedLocalSend) {
             const confirmedAt = result.snapshot.refreshedAtMs;
@@ -1014,6 +1026,7 @@ export function createActivityTimelineObserver(
       controller = undefined;
       previous.clear();
       hasVisibleSnapshot = false;
+      nextIntervalMs = intervalMs;
       reportedFreshConfirmations.clear();
       options.publish(PRIVATE_ACTIVITY_TIMELINE_SNAPSHOT);
     },
