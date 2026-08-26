@@ -31,20 +31,23 @@ test("network scope choices keep the same concise labels and radio semantics", (
   });
 });
 
-test("Home and Assets use the shared flat scope chooser while retaining their own handlers", () => {
+test("Home and Assets use the shared flat scope list while retaining their own handlers", () => {
   const chooser = source("./NetworkScopeChooser.tsx");
   const home = source("../../../app/(tabs)/index.tsx");
   const assets = source("../../../app/assets/index.tsx");
 
-  assert.match(chooser, /<WrenSelectionGroup\b/u);
-  assert.match(chooser, /compact/u);
+  assert.match(chooser, /accessibilityRole="radiogroup"/u);
+  assert.match(chooser, /<WrenListRow\b/u);
+  assert.match(chooser, /accessibilityRole="radio"/u);
+  assert.match(chooser, /<NetworkMark/u);
+  assert.match(chooser, /rowSeparated/u);
   assert.match(chooser, /Shows balances from every enabled network/u);
   assert.match(
     chooser,
     /accessibilityHint=\{presentation\.network\.accessibilityHint\}/u,
   );
   assert.match(chooser, /enabledChains\.map/u);
-  assert.doesNotMatch(chooser, /checkmark|shield|WrenIcon/u);
+  assert.doesNotMatch(chooser, /checkmark|shield|WrenSelectionOption/u);
   assert.doesNotMatch(chooser, /borderRadius|backgroundColor/u);
 
   for (const caller of [home, assets]) {

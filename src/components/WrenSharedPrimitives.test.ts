@@ -97,6 +97,16 @@ test("status, sheets, and non-native review overlays make state and focus explic
   assert.match(state, /type WrenStateAction/u);
   assert.match(state, /actionLabel: string; onAction: \(\) => void/u);
   assert.match(sheet, /restoreFocusRef\?: RefObject<unknown>/u);
+  assert.match(sheet, /animationType="none"/u);
+  assert.match(sheet, /opacity: backdropProgress\.interpolate/u);
+  assert.match(sheet, /translateY: sheetProgress\.interpolate/u);
+  assert.match(sheet, /largeText && styles\.titleLargeText/u);
+  assert.match(
+    sheet,
+    /titleLargeText:[\s\S]*?flexGrow: 0[\s\S]*?width: "100%"/u,
+  );
+  assert.match(sheet, /title:[\s\S]*?flexGrow: 1[\s\S]*?flexShrink: 1/u);
+  assert.doesNotMatch(sheet, /title: \{[\s\S]*?flex: 1,/u);
   assert.match(sheet, /focusAccessibility\(restoreFocusRef\.current\)/u);
   assert.match(sheet, /const previousAnnouncement = useRef\(announcement\)/u);
   assert.match(

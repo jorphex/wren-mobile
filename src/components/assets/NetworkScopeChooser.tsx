@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 
-import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
+import { WrenIcon } from "../WrenIcon";
+import { WrenListRow } from "../WrenListRow";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 import {
   networkScopeChooserCopy,
@@ -9,6 +10,7 @@ import {
 } from "./networkScopePresentation";
 import type { EvmChainConfig } from "../../domain/chain";
 import { networkPresentationName } from "../../design/networkPresentation";
+import { NetworkMark } from "../networks/NetworkMark";
 
 export type { NetworkScope } from "./networkScopePresentation";
 
@@ -28,31 +30,44 @@ export function NetworkScopeChooser({
   return (
     <View style={styles.container}>
       <Text style={styles.copy}>{networkScopeChooserCopy}</Text>
-      <WrenSelectionGroup style={styles.options}>
-        <WrenSelectionOption
+      <View accessibilityRole="radiogroup" style={styles.options}>
+        <WrenListRow
           accessibilityHint="Shows balances from every enabled network"
-          compact
-          label="All networks"
+          accessibilityRole="radio"
+          leading={
+            <WrenIcon color={wrenColors.gold} name="network" size={22} />
+          }
+          leadingTreatment="flat"
           onPress={onChooseAll}
           selected={scope === "all"}
-          style={styles.option}
+          showChevron={false}
+          title="All networks"
         />
         {enabledChains.map((chain) => {
           const name = networkPresentationName(chain.id, chain.name);
           const presentation = networkScopeChooserPresentation(name);
           return (
-            <WrenSelectionOption
-              accessibilityHint={presentation.network.accessibilityHint}
-              compact
-              key={chain.id}
-              label={presentation.network.label}
-              onPress={() => onChooseChain(chain)}
-              selected={scope === chain.id}
-              style={styles.option}
-            />
+            <View key={chain.id} style={styles.rowSeparated}>
+              <WrenListRow
+                accessibilityHint={presentation.network.accessibilityHint}
+                accessibilityRole="radio"
+                leading={
+                  <NetworkMark
+                    chainId={chain.id}
+                    size={22}
+                    testnet={chain.testnet}
+                  />
+                }
+                leadingTreatment="flat"
+                onPress={() => onChooseChain(chain)}
+                selected={scope === chain.id}
+                showChevron={false}
+                title={presentation.network.label}
+              />
+            </View>
           );
         })}
-      </WrenSelectionGroup>
+      </View>
     </View>
   );
 }
@@ -60,6 +75,9 @@ export function NetworkScopeChooser({
 const styles = StyleSheet.create({
   container: { gap: wrenSpace[2] },
   copy: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  options: { flexDirection: "row", flexWrap: "wrap", gap: wrenSpace[1] },
-  option: { flexBasis: 128, flexGrow: 1 },
+  options: { paddingHorizontal: wrenSpace[1] },
+  rowSeparated: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+  },
 });

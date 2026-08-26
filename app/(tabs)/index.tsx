@@ -71,13 +71,13 @@ import { WrenButton } from "../../src/components/WrenButton";
 import type { AssetBalanceQuote } from "../../src/components/assets/AssetBalanceRow";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
+import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
-import { WrenSelectionOption } from "../../src/components/WrenSelection";
 import { assetChainColorFor } from "../../src/components/assets/AssetMark";
 import {
   NetworkScopeChooser,
@@ -1846,7 +1846,7 @@ export default function HomeScreen() {
               />
             ) : (
               <View accessibilityRole="radiogroup">
-                {accounts.map((account) => {
+                {accounts.map((account, index) => {
                   const selected = activeAccount?.id === account.id;
                   const busy = selectingAccountId !== undefined;
                   const label =
@@ -1862,6 +1862,7 @@ export default function HomeScreen() {
                       disabled={busy}
                       key={account.id}
                       onPress={() => void chooseAccount(account.id)}
+                      separated={index > 0}
                       leading={
                         <View style={styles.sheetAccountMark}>
                           <WrenIcon
@@ -2034,6 +2035,7 @@ function HomeRadioRow({
   disabled = false,
   leading,
   onPress,
+  separated,
   subtitle,
   title,
 }: Readonly<{
@@ -2043,40 +2045,25 @@ function HomeRadioRow({
   disabled?: boolean;
   leading: ReactNode;
   onPress: () => void;
+  separated: boolean;
   subtitle: string;
   title: string;
 }>) {
   return (
-    <WrenSelectionOption
+    <WrenListRow
       {...(busy ? { accessibilityHint: "Selection in progress" } : {})}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole="radio"
       disabled={disabled}
-      label={accessibilityLabel}
+      leading={leading}
+      leadingTreatment="flat"
       onPress={onPress}
       selected={checked}
-      style={styles.selectionRow}
-    >
-      <View style={styles.selectionRowContent}>
-        {leading}
-        <View style={styles.selectionRowCopy}>
-          <Text
-            style={[
-              styles.selectionRowTitle,
-              checked && styles.selectionRowTitleSelected,
-            ]}
-          >
-            {title}
-          </Text>
-          <Text
-            style={[
-              styles.selectionRowSubtitle,
-              checked && styles.selectionRowTextSelected,
-            ]}
-          >
-            {subtitle}
-          </Text>
-        </View>
-      </View>
-    </WrenSelectionOption>
+      showChevron={false}
+      style={separated ? styles.selectionRowSeparated : undefined}
+      subtitle={subtitle}
+      title={title}
+    />
   );
 }
 
@@ -2149,40 +2136,18 @@ const styles = StyleSheet.create({
   accountEmpty: { marginTop: wrenSpace[6] },
   emptyArtworkShift: { transform: [{ translateX: 10 }] },
   emptyAction: { minWidth: 136 },
-  selectionRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    minHeight: 62,
-  },
-  selectionRowContent: {
-    alignItems: "center",
-    flexDirection: "row",
-    minWidth: 0,
+  selectionRowSeparated: {
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
   },
   sheetAccountMark: {
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.control,
-    height: 38,
+    borderRadius: wrenRadii.icon,
+    height: 34,
     justifyContent: "center",
-    marginRight: wrenSpace[3],
-    width: 38,
+    width: 34,
   },
-  selectionRowCopy: { flex: 1, minWidth: 0 },
-  selectionRowTitle: {
-    ...wrenTextStyles.body,
-    fontFamily: wrenFonts.uiRegular,
-  },
-  selectionRowTitleSelected: {
-    color: wrenColors.goldHover,
-    fontFamily: wrenFonts.uiMedium,
-  },
-  selectionRowSubtitle: {
-    ...wrenTextStyles.mono,
-    color: wrenColors.textMuted,
-    marginTop: 3,
-  },
-  selectionRowTextSelected: { color: wrenColors.goldHover },
   sheetBody: {
     color: wrenColors.textTertiary,
     fontFamily: wrenFonts.uiRegular,

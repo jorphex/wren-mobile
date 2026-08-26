@@ -78,7 +78,9 @@ test("custom and list selections strengthen the checked label without side accen
     readFile(new URL("../../app/earn/[id].tsx", import.meta.url), "utf8"),
   ]);
   assert.match(listRow, /selected && styles\.titleSelected/u);
-  assert.match(home, /checked && styles\.selectionRowTitleSelected/u);
+  assert.match(home, /accessibilityRole="radio"/u);
+  assert.match(home, /selected=\{checked\}/u);
+  assert.match(home, /selectionRowSeparated/u);
   assert.doesNotMatch(networks, /chainSelected|nameSelected|selectedRail/u);
   assert.match(earn, /selected && styles\.variantChoiceTitleSelected/u);
 });

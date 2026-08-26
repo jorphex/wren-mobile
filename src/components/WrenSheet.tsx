@@ -1,8 +1,9 @@
 import type { PropsWithChildren, RefObject } from "react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import {
   AccessibilityInfo,
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -10,6 +11,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import {
@@ -60,14 +62,44 @@ export function WrenSheet({
 }: WrenSheetProps) {
   const largeText = useWrenLargeTextLayout();
   const reduceMotion = useWrenReducedMotion();
+  const { height } = useWindowDimensions();
   const focusAccessibility = useWrenAccessibilityFocus();
   const titleRef = useRef<Text>(null);
   const previousTitle = useRef(title);
   const previousAnnouncement = useRef(announcement);
   const previousVisible = useRef(visible);
+  const [mounted, setMounted] = useState(visible);
+  const [backdropProgress] = useState(
+    () => new Animated.Value(visible ? 1 : 0),
+  );
+  const [sheetProgress] = useState(() => new Animated.Value(visible ? 1 : 0));
+  const [retainedPresentation, setRetainedPresentation] = useState({
+    announcement,
+    children,
+    contentStyle,
+    scroll,
+    title,
+  });
+  const presented = visible
+    ? { announcement, children, contentStyle, scroll, title }
+    : retainedPresentation;
   const focusTitle = useCallback(() => {
     focusAccessibility(titleRef.current);
   }, [focusAccessibility]);
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    const frame = requestAnimationFrame(() => {
+      setRetainedPresentation({
+        announcement,
+        children,
+        contentStyle,
+        scroll,
+        title,
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [announcement, children, contentStyle, scroll, title, visible]);
 
   useEffect(() => {
     const titleChanged = previousTitle.current !== title;
@@ -100,22 +132,82 @@ export function WrenSheet({
     visible,
   ]);
 
-  const content = scroll ? (
+  useEffect(() => {
+    backdropProgress.stopAnimation();
+    sheetProgress.stopAnimation();
+    if (visible) {
+      if (!mounted) {
+        const mountFrame = requestAnimationFrame(() => setMounted(true));
+        return () => cancelAnimationFrame(mountFrame);
+      }
+      if (reduceMotion) {
+        backdropProgress.setValue(1);
+        sheetProgress.setValue(1);
+        return undefined;
+      }
+      backdropProgress.setValue(0);
+      sheetProgress.setValue(0);
+      const frame = requestAnimationFrame(() => {
+        Animated.parallel([
+          Animated.timing(backdropProgress, {
+            duration: wrenMotion.standard,
+            toValue: 1,
+            useNativeDriver: true,
+          }),
+          Animated.timing(sheetProgress, {
+            duration: wrenMotion.slow,
+            toValue: 1,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    if (!mounted) return undefined;
+    if (reduceMotion) {
+      backdropProgress.setValue(0);
+      sheetProgress.setValue(0);
+      const unmountFrame = requestAnimationFrame(() => setMounted(false));
+      return () => cancelAnimationFrame(unmountFrame);
+    }
+    Animated.parallel([
+      Animated.timing(backdropProgress, {
+        duration: wrenMotion.fast,
+        toValue: 0,
+        useNativeDriver: true,
+      }),
+      Animated.timing(sheetProgress, {
+        duration: wrenMotion.standard,
+        toValue: 0,
+        useNativeDriver: true,
+      }),
+    ]).start(({ finished }) => {
+      if (finished) setMounted(false);
+    });
+    return () => {
+      backdropProgress.stopAnimation();
+      sheetProgress.stopAnimation();
+    };
+  }, [backdropProgress, mounted, reduceMotion, sheetProgress, visible]);
+
+  const content = presented.scroll ? (
     <ScrollView
       automaticallyAdjustKeyboardInsets
-      contentContainerStyle={[styles.content, contentStyle]}
+      contentContainerStyle={[styles.content, presented.contentStyle]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      {children}
+      {presented.children}
     </ScrollView>
   ) : (
-    <View style={[styles.staticContent, contentStyle]}>{children}</View>
+    <View style={[styles.staticContent, presented.contentStyle]}>
+      {presented.children}
+    </View>
   );
 
   return (
     <Modal
-      animationType={reduceMotion ? "none" : "slide"}
+      animationType="none"
       onRequestClose={() => {
         if (!dismissDisabled) onClose();
       }}
@@ -128,37 +220,57 @@ export function WrenSheet({
       }}
       statusBarTranslucent
       transparent
-      visible={visible}
+      visible={mounted}
     >
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={styles.root}
         >
-          <Pressable
+          <AnimatedPressable
             accessible={false}
             accessibilityElementsHidden
-            disabled={dismissDisabled}
+            disabled={dismissDisabled || !visible}
             importantForAccessibility="no"
             onPress={onClose}
-            style={styles.backdrop}
+            style={[
+              styles.backdrop,
+              {
+                opacity: backdropProgress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, 0.78],
+                }),
+              },
+            ]}
           />
-          <SafeAreaView
+          <AnimatedSafeAreaView
             accessibilityViewIsModal
             edges={["bottom"]}
-            importantForAccessibility="yes"
-            style={styles.sheet}
+            importantForAccessibility={visible ? "yes" : "no-hide-descendants"}
+            style={[
+              styles.sheet,
+              {
+                transform: [
+                  {
+                    translateY: sheetProgress.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [Math.min(120, height * 0.18), 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
           >
             <View style={[styles.header, largeText && styles.headerLargeText]}>
               <Text
                 accessibilityRole="header"
                 ref={titleRef}
-                style={styles.title}
+                style={[styles.title, largeText && styles.titleLargeText]}
               >
-                {title}
+                {presented.title}
               </Text>
               <Pressable
-                accessibilityLabel={`Close ${title}`}
+                accessibilityLabel={`Close ${presented.title}`}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: dismissDisabled }}
                 disabled={dismissDisabled}
@@ -175,12 +287,15 @@ export function WrenSheet({
               </Pressable>
             </View>
             {content}
-          </SafeAreaView>
+          </AnimatedSafeAreaView>
         </KeyboardAvoidingView>
       </SafeAreaProvider>
     </Modal>
   );
 }
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const AnimatedSafeAreaView = Animated.createAnimatedComponent(SafeAreaView);
 
 const styles = StyleSheet.create({
   root: {
@@ -191,7 +306,6 @@ const styles = StyleSheet.create({
   backdrop: {
     ...StyleSheet.absoluteFill,
     backgroundColor: wrenColors.overlay,
-    opacity: 0.78,
   },
   sheet: {
     backgroundColor: wrenColors.walletCanvas,
@@ -219,10 +333,16 @@ const styles = StyleSheet.create({
   },
   title: {
     ...wrenTextStyles.body,
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
     fontFamily: wrenFonts.uiSemibold,
     fontSize: wrenType.sheetTitle,
     lineHeight: wrenLineHeights.sheetTitle,
+  },
+  titleLargeText: {
+    flexGrow: 0,
+    flexShrink: 0,
+    width: "100%",
   },
   close: {
     alignItems: "center",

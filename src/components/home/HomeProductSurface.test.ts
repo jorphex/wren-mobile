@@ -83,7 +83,7 @@ test("connected-app and local-token decisions use Wren review overlays", () => {
   assert.doesNotMatch(token, /Alert\.alert|\bAlert\b/u);
 });
 
-test("Home account and network choices use the shared compact radio control", () => {
+test("Home uses flat account and network radio lists plus tactile compact filters", () => {
   const home = source("app/(tabs)/index.tsx");
   const selection = source("src/components/WrenSelection.tsx");
   const scopeChooser = source("src/components/assets/NetworkScopeChooser.tsx");
@@ -91,9 +91,11 @@ test("Home account and network choices use the shared compact radio control", ()
     "src/components/assets/networkScopePresentation.ts",
   );
   assert.match(home, /function HomeRadioRow/u);
-  assert.match(home, /<WrenSelectionOption/u);
+  assert.match(home, /<WrenListRow/u);
+  assert.match(home, /accessibilityRole="radio"/u);
   assert.match(home, /<NetworkScopeChooser/u);
-  assert.match(scopeChooser, /<WrenSelectionOption/u);
+  assert.match(scopeChooser, /<WrenListRow/u);
+  assert.match(scopeChooser, /<NetworkMark/u);
   assert.match(selection, /accessibilityRole="radio"/u);
   assert.doesNotMatch(selection, /selectedRail/u);
   assert.match(selection, /\.\.\.wrenTactileBevels\.neutral/u);

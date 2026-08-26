@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { StyleProp, ViewStyle } from "react-native";
+import type { AccessibilityRole, StyleProp, ViewStyle } from "react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
@@ -24,6 +24,7 @@ export type WrenListRowProps = Readonly<{
   onPress?: () => void;
   accessibilityLabel?: string;
   accessibilityHint?: string;
+  accessibilityRole?: AccessibilityRole;
   disabled?: boolean;
   selected?: boolean;
   showChevron?: boolean;
@@ -33,6 +34,7 @@ export type WrenListRowProps = Readonly<{
 export function WrenListRow({
   accessibilityHint,
   accessibilityLabel,
+  accessibilityRole = "button",
   disabled = false,
   leading,
   leadingTreatment = "well",
@@ -97,8 +99,12 @@ export function WrenListRow({
       accessibilityLabel={
         accessibilityLabel ?? [title, subtitle].filter(Boolean).join(", ")
       }
-      accessibilityRole="button"
-      accessibilityState={{ disabled, selected }}
+      accessibilityRole={accessibilityRole}
+      accessibilityState={
+        accessibilityRole === "radio"
+          ? { checked: selected, disabled }
+          : { disabled, selected }
+      }
       disabled={disabled}
       onPress={onPress}
       style={style}

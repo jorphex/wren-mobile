@@ -376,7 +376,12 @@ test("shared route motion stays native and respects Reduce Motion", async () => 
   assert.match(sendRoute, /<WrenScreen/u);
   assert.match(sendComposer, /<WrenSheet/u);
   assert.doesNotMatch(sendComposer, /<Modal/u);
-  assert.match(sheet, /animationType=\{reduceMotion \? "none" : "slide"\}/u);
+  assert.match(sheet, /animationType="none"/u);
+  assert.match(sheet, /const \[backdropProgress\]/u);
+  assert.match(sheet, /const \[sheetProgress\]/u);
+  assert.match(sheet, /translateY: sheetProgress\.interpolate/u);
+  assert.match(sheet, /opacity: backdropProgress\.interpolate/u);
+  assert.match(sheet, /useNativeDriver: true/u);
   assert.match(sheet, /useWrenReducedMotion/u);
 });
 

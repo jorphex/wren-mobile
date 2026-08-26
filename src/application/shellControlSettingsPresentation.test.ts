@@ -54,8 +54,8 @@ test("Control is a flat mobile ledger with every live management destination", (
       1,
     );
   }
-  assert.match(control, /Read-only request tools\./u);
   assert.match(control, /<Image/u);
+  assert.match(control, /leadingTreatment="flat"/u);
   assert.match(control, /heroTitle: \{\s*\.\.\.wrenTextStyles\.title,/u);
   assert.doesNotMatch(control, /fontSize: 25|backgroundMotionSeed/u);
   assert.doesNotMatch(control, /ControlTiles|ControlTile/u);

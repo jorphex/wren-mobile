@@ -26,7 +26,7 @@ export type WrenSelectionOptionProps = PropsWithChildren<{
   readonly accessibilityHint?: string;
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
-  /** Dense selections for filters and short, reversible choices. */
+  /** Dense tactile selections for filters and short, reversible choices. */
   readonly compact?: boolean;
   readonly style?: StyleProp<ViewStyle>;
   readonly testID?: string;
@@ -153,17 +153,10 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   optionCompact: {
-    backgroundColor: wrenColors.subtle,
-    borderBottomWidth: 0,
-    borderLeftWidth: 0,
     borderRadius: wrenRadii.chip,
-    borderRightWidth: 0,
-    borderTopWidth: 0,
-    elevation: 0,
     minHeight: wrenTargets.action,
     paddingHorizontal: wrenSpace[2],
     paddingVertical: wrenSpace[1],
-    shadowOpacity: 0,
   },
   copy: { flex: 1, minWidth: 0 },
   labelCopy: { alignItems: "center" },
@@ -185,11 +178,7 @@ const styles = StyleSheet.create({
   },
   selectionSurfaceCompact: {
     backgroundColor: wrenColors.goldSoft,
-    borderBottomWidth: 0,
-    borderLeftWidth: 0,
     borderRadius: wrenRadii.chip,
-    borderRightWidth: 0,
-    borderTopWidth: 0,
   },
   pressed: {
     ...wrenPressedBevels.neutral,

@@ -12,13 +12,13 @@ inside a phone shell. Use restrained pixel art for onboarding, empty states,
 and selected education. Keep signing, recovery material, deletion, and other
 high-risk decisions opaque, compact, factual, and art-free.
 
-The approved confluence study in
-`docs/design-mocks/wren-confluence-2026-08-23/` is the production material and
-composition reference. Its material hierarchy is deliberate: flat page structure, one
-lightly sunken frame around a bounded collection or field, small contrast wells
-for marks, and raised geometry only for direct actions. The Wren film texture
-belongs on bounded collection frames as varied crops of one material; it is not
-a page wash or a different color treatment for every card.
+Mock A — **Perch** in
+`../../wendy-playground/mocks/wren-mobile-mocks.html` and its `plate-A.png` render
+is the current production composition reference. Its hierarchy is deliberate:
+one warm near-black canvas, a restrained global grain and top atmosphere,
+continuous flat rows with quiet hairlines, small contrast chips for identity
+marks, bounded cards only for forms/reviews/positions, and raised geometry only
+for controls that can actually be pressed.
 Study balances, daily changes, counts, and activity rows are illustrative, not
 product data authority. Production shows them only when Wren owns truthful,
 bounded evidence without adding a duplicate polling or persistence owner.
@@ -34,10 +34,9 @@ and tactile details, never in euphemisms for risk or authority.
   cannot reflow without losing meaning; it never replaces the vertical owner.
 - Keep route headers compact. A route has one visible title hierarchy and, when
   needed, one short consequence-oriented subtitle.
-- Use flat ledger rows inside one shallow framed collection for repeated
-  information. Keep the frame and row boundaries quiet; never nest large wells
-  or turn every row into a card. Avoid ornamental card stacks and desktop-width
-  forms.
+- Use continuous flat ledger rows for repeated information. One low-alpha
+  hairline may separate adjacent rows; never wrap an ordinary list in a raised
+  or sunken container and never turn each row into a card.
 - Use sheets only for short, reversible choices. They size to content, isolate
   accessibility focus, restore launcher focus, and never contain an
   authority-bearing decision.
@@ -57,14 +56,14 @@ text and Fira Code only for addresses, hashes, paths, URLs, exact quantities,
 and bounded technical data. Functional text stays at or above 12 px.
 Generated identity glyphs inside asset marks may use 10 px as artwork geometry;
 they are never the row's readable label and retain an accessible asset name.
-Controls use the compact 4 dp radius; emphasized frames and sheets use 5 dp.
+Fields and filter chips use a 7 dp radius, identity chips use 9 dp, tactile
+controls use 10 dp, and bounded cards/sheets use 12 dp.
 The privacy-sensitive Wallet balance deliberately uses the quieter 29 px
 `balance` role instead of the 32 px display role.
 
-Mobile deliberately consolidates Desktop's shell and wallet canvases into one
-near-black charcoal-green `#080B09` canvas, never absolute black. Its
-mobile-adjusted `#99A49A` muted text role preserves small-copy readability on
-that canvas. Direct actions use the shared square-edged two-pixel tactile bevel
+Mobile uses Perch's warm near-black `#070907` canvas, never absolute black.
+Secondary text is `#C6CFC4`; tertiary and muted text use `#89958B`. Direct
+actions use the shared square-edged two-pixel tactile bevel
 and invert that bevel while pressed. Page heroes, summaries, notices, account
 identity, and ordinary row navigation remain flat. Decorative inventory counts
 such as “3 assets,” “2 vaults,” or “4 available” are omitted; numbers remain
@@ -75,9 +74,10 @@ warning; clay is failure or danger. Color never carries state alone. Token and
 network marks are selected only by canonical identity. Unknown assets retain a
 deterministic local fallback and a visible unverified label.
 
-Mutually exclusive choices use the shared compact selection row: a dark inset
-surface, complete low-contrast gold outline, and stronger gold label weight
-when selected.
+Compact filters are small tactile controls; selected state adds a complete
+low-contrast gold inset and stronger gold label weight without removing their
+pressable depth. Account and network selectors in sheets are flat radio lists
+with the canonical identity mark and a whole-row selected surface.
 Selection never uses a leading or side accent, check, approval or safety mark,
 pill, or explanatory state label. Compact filters keep a 48 dp semantic target
 while avoiding reserved icon space.
@@ -89,22 +89,24 @@ are deliberately rectilinear rather than pills.
 
 - Route continuity, sheets, presses, selection, resolution, and success may use
   the shared short motion tokens. Never animate indefinitely or delay an action.
+- A sheet's static backdrop fades independently while only the sheet translates.
+  Never slide the dimming layer or its perceived shadow up with the content.
 - Bottom-tab changes are immediate. Pushed routes use one short native fade;
   translating two texture-rich screens across the viewport is deliberately
   avoided. Inactive screens remain live so protected native flows can unwind
   without stale Fabric work. Reduced Motion removes the fade. The native root,
   splash, scene, and React canvas use the same dark wallet color so a transition
   cannot expose a light default surface.
-- Route-sized canvases stay solid and cheap to composite. Fine texture appears
-  only inside bounded film frames, where vector snapshots avoid route-time bitmap
-  uploads. Focus-scoped database and network refreshes begin after presentation
-  settles unless an explicit user refresh requires immediate work.
+- Route-sized canvases stay solid and cheap to composite. One static low-opacity
+  grain tile and shallow top fade provide atmosphere; cards and rows do not own
+  separate animated texture uploads. Focus-scoped database and network refreshes
+  begin after presentation settles unless an explicit user refresh requires
+  immediate work.
 - Selection transitions animate only the inset surface opacity on the native
   driver; color interpolation never competes with input or route work on the JS
   thread.
-- Ordinary uncontained navigation and data lists use spacing and grouping, not
-  repeated rules. Rows inside one bounded sunken collection may use the shared
-  low-alpha hairline to preserve scan rhythm; never add ornamental page-wide
+- Ordinary navigation and data lists may use the shared low-alpha hairline
+  between adjacent rows to preserve scan rhythm. Never add ornamental page-wide
   separators or a rule after the final row.
 - The system Reduce Motion setting disables nonessential movement. Loading
   keeps a static accessible label even when its spinner is suppressed.
@@ -113,7 +115,9 @@ are deliberately rectilinear rather than pills.
   Ordinary rows and passive surfaces never vibrate. Haptics never substitute
   for visible or spoken feedback.
 - Every async action exposes an honest busy, cancelled, failed, or settled state.
-  Background, blur, and unmount withdraw stale presentation work.
+  Background and unmount withdraw private presentation work. A tab may retain a
+  foreground-only in-memory snapshot while polling is paused, then revalidate it
+  without replacing useful content with a loading screen.
 - Registry refresh may suspend connected-app admission while retaining the last
   exact identity snapshot; a transient read is never presented as account
   deletion or used to disconnect compatible sessions.
