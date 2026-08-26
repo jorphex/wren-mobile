@@ -1,5 +1,6 @@
 import * as LocalAuthentication from "expo-local-authentication";
 import { usePreventScreenCapture } from "expo-screen-capture";
+import type { SQLiteDatabase } from "expo-sqlite";
 import type { PropsWithChildren } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -11,7 +12,10 @@ import {
   View,
 } from "react-native";
 
-import { nativeAuthorityCoordinator } from "../../application/nativeSecretAccounts";
+import {
+  nativeAuthorityCoordinator,
+  refreshNativeSecretAccountAuthority,
+} from "../../application/nativeSecretAccounts";
 import { isProtectedNativePresentationActive } from "../../adapters/nativeVault/nativePresentation";
 import { WrenButton } from "../WrenButton";
 import { WrenMark } from "../WrenMark";
@@ -24,8 +28,11 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
  */
 export function AppPrivacyCover({
   children,
+  database,
   required,
-}: PropsWithChildren<Readonly<{ required: boolean }>>) {
+}: PropsWithChildren<
+  Readonly<{ database: SQLiteDatabase; required: boolean }>
+>) {
   const [covered, setCovered] = useState(required);
   const [authenticating, setAuthenticating] = useState(false);
   const [message, setMessage] = useState<string>();
@@ -76,6 +83,15 @@ export function AppPrivacyCover({
         return;
       }
       if (!isCurrent()) return;
+      try {
+        await refreshNativeSecretAccountAuthority(database);
+      } catch {
+        if (isCurrent()) {
+          setMessage("Wallet access could not be restored.");
+        }
+        return;
+      }
+      if (!isCurrent()) return;
       coveredRef.current = false;
       setCovered(false);
       AccessibilityInfo.announceForAccessibility("Wren unlocked");
@@ -87,7 +103,7 @@ export function AppPrivacyCover({
       authenticationInFlight.current = false;
       if (generation === boundaryGeneration.current) setAuthenticating(false);
     }
-  }, []);
+  }, [database]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {

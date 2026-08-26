@@ -56,7 +56,10 @@ test("settings use true switches and give a blocked notification permission a sy
   assert.match(about, /accessibilityRole="link"/u);
   assert.match(about, /https:\/\/github\.com\/jorphex\/wren-mobile/u);
   assert.match(rootLayout, /<QualificationStatusMarker \/>/u);
-  assert.match(rootLayout, /<AppPrivacyCover required=\{returning\}>/u);
+  assert.match(
+    rootLayout,
+    /<AppPrivacyCover database=\{database\} required=\{returning\}>/u,
+  );
   assert.match(rootLayout, /\{ height: insets\.top \}/u);
   assert.match(rootLayout, /position: "absolute"/u);
   assert.match(rootLayout, />\s*TEST FUNDS\s*</u);

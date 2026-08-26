@@ -35,8 +35,10 @@ than a React-rendered substitute.
 
 Once product state identifies a returning wallet, an opaque app-entry cover locks native authority
 and requires strong biometric or system device-credential authentication before revealing React
-content. The same boundary runs after genuine background withdrawal; first-run onboarding remains
-available without a meaningless lock. Native-owned secret and signing presenters hold a bounded
+content. A successful device authentication must republish the exact persisted signer and chain
+snapshot before the cover can clear; authentication alone never restores signing authority. The
+same boundary runs after genuine background withdrawal; first-run onboarding remains available
+without a meaningless lock. Native-owned secret and signing presenters hold a bounded
 process-local presentation lease because their OS authentication can temporarily change Android
 AppState. Their native capture, lifecycle, and authority controls remain exclusive until terminal
 settlement instead of racing a second app-level authentication prompt.

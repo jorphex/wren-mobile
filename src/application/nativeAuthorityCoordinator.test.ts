@@ -242,6 +242,28 @@ describe("native authority coordinator", () => {
     assert.equal(locks, 1);
   });
 
+  test("explicit post-auth reconciliation republishes authority cleared by lifecycle lock", async () => {
+    let admitted: VaultReconciliationSnapshot | undefined = snapshot();
+    const coordinator = new NativeAuthorityCoordinator({
+      async lock() {
+        admitted = undefined;
+      },
+      async reconcile(value) {
+        admitted = value;
+        return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
+      },
+      async getStatus() {
+        return status;
+      },
+    });
+
+    await coordinator.lockForLifecycle();
+    assert.equal(admitted, undefined);
+    await coordinator.reconcileCurrent(async () => snapshot());
+
+    assert.deepEqual(admitted, snapshot());
+  });
+
   test("notifies lifecycle consumers only after the lifecycle lock is withdrawn", async () => {
     const locked = deferred<void>();
     const coordinator = new NativeAuthorityCoordinator({

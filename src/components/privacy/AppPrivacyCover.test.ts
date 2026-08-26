@@ -9,14 +9,20 @@ test("privacy cover locks native authority before its OS-authentication release 
   );
   const lock = source.indexOf("nativeAuthorityCoordinator.lockForLifecycle()");
   const authenticate = source.indexOf("LocalAuthentication.authenticateAsync");
+  const reconcile = source.indexOf(
+    "refreshNativeSecretAccountAuthority(database)",
+    authenticate,
+  );
   const clear = source.indexOf("setCovered(false)", authenticate);
   assert.ok(lock >= 0);
   assert.ok(authenticate > lock);
-  assert.ok(clear > authenticate);
+  assert.ok(reconcile > authenticate);
+  assert.ok(clear > reconcile);
   assert.match(source, /usePreventScreenCapture\("wren-privacy-cover"\)/u);
   assert.match(source, /const generation = boundaryGeneration\.current/u);
   assert.match(source, /generation === boundaryGeneration\.current/u);
   assert.match(source, /if \(!isCurrent\(\)\) return;/u);
+  assert.match(source, /Wallet access could not be restored\./u);
   assert.match(source, /authenticationInFlight\.current/u);
   assert.match(source, /isProtectedNativePresentationActive\(\)/u);
   assert.match(source, /disableDeviceFallback: false/u);
