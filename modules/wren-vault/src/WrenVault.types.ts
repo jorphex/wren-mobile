@@ -578,8 +578,16 @@ export type WrenVaultErc20TransferSigningRequest = Omit<
   readonly signer: WrenVaultBridgeSigner;
   readonly reviewEvidence: Omit<
     DomainErc20TransferSigningRequest["reviewEvidence"],
-    "feeEdit"
-  > & { readonly feeEdit?: WrenVaultEip1559FeeEditPreparation };
+    "additionalFee" | "feeEdit"
+  > & {
+    readonly additionalFee?: Readonly<{
+      readonly kind: "op-stack-l1-fee";
+      readonly l1Fee: string;
+      readonly oracle: "0x420000000000000000000000000000000000000F";
+      readonly unsignedTransaction: `0x02${string}`;
+    }>;
+    readonly feeEdit?: WrenVaultEip1559FeeEditPreparation;
+  };
 };
 export type WrenVaultErc20TransferSigningResult =
   DomainErc20TransferSigningAuthorization;

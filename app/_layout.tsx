@@ -262,7 +262,6 @@ function ProductStack({
   qualificationBuild,
   returning,
 }: Readonly<{ qualificationBuild: boolean; returning: boolean }>) {
-  const database = useSQLiteContext();
   const reduceMotion = useWrenReducedMotion();
   const routeAnimation = reduceMotion ? "none" : "slide_from_right";
   const productStack = (
@@ -295,7 +294,7 @@ function ProductStack({
   );
   return (
     <AssetPortfolioPresentationProvider>
-      <AppPrivacyCover database={database}>
+      <AppPrivacyCover required={returning}>
         {returning ? <TransactionNotificationMonitor /> : null}
         {returning ? <EarnWorkflowRecoveryMonitor /> : null}
         {returning && qualificationBuild ? <SweepRecoveryMonitor /> : null}

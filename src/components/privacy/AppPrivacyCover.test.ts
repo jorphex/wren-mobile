@@ -17,28 +17,18 @@ test("privacy cover locks native authority before its OS-authentication release 
   assert.match(source, /const generation = boundaryGeneration\.current/u);
   assert.match(source, /generation === boundaryGeneration\.current/u);
   assert.match(source, /if \(!isCurrent\(\)\) return;/u);
-  assert.match(source, /LocalAuthentication\.cancelAuthenticate\(\)/u);
+  assert.match(source, /authenticationInFlight\.current/u);
+  assert.match(source, /isProtectedNativePresentationActive\(\)/u);
+  assert.match(source, /disableDeviceFallback: false/u);
+  assert.match(source, /queueMicrotask\(\(\) => \{/u);
+  assert.match(source, /void unlock\(\);/u);
   assert.doesNotMatch(source, /hasHardwareAsync|isEnrolledAsync/u);
   assert.match(
     source,
     /importantForAccessibility=\{covered \? "no-hide-descendants" : "auto"\}/u,
   );
-  assert.match(source, /const preferenceRef = useRef\(true\)/u);
-  assert.match(source, /const \[covered, setCovered\] = useState\(true\)/u);
+  assert.match(source, /const \[covered, setCovered\] = useState\(required\)/u);
+  assert.doesNotMatch(source, /useAppPrivacyCoverPreference/u);
   assert.doesNotMatch(source, /accessibilityRole="alert"/u);
   assert.match(source, /accessibilityRole="header"/u);
-
-  const preferenceSource = await readFile(
-    new URL("./useAppPrivacyCoverPreference.ts", import.meta.url),
-    "utf8",
-  );
-  const enableAuthentication = preferenceSource.indexOf(
-    "LocalAuthentication.authenticateAsync",
-  );
-  const persistPreference = preferenceSource.indexOf(
-    "setAppPrivacyCoverPreference(",
-    enableAuthentication,
-  );
-  assert.ok(enableAuthentication >= 0);
-  assert.ok(persistPreference > enableAuthentication);
 });

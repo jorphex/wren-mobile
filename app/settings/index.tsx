@@ -4,7 +4,6 @@ import { useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text } from "react-native";
 
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
-import { useAppPrivacyCoverPreference } from "../../src/components/privacy/useAppPrivacyCoverPreference";
 import { useRecentRecipientsPreference } from "../../src/components/recipients/useRecentRecipientsPreference";
 import { WrenListSection } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
@@ -21,7 +20,6 @@ export default function SettingsScreen() {
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const privacy = useBalancePrivacyPresentation(database, EMPTY_SCOPES);
-  const privacyCover = useAppPrivacyCoverPreference(database);
   const recentRecipients = useRecentRecipientsPreference(database);
   const [
     recentRecipientDeletionReviewVisible,
@@ -30,8 +28,6 @@ export default function SettingsScreen() {
   const recentRecipientsLauncherRef =
     useRef<ComponentRef<typeof Pressable>>(null);
   const hidden = privacy.accountValuesHidden;
-  const privacyCoverAuthenticationNotChanged =
-    privacyCover.error === "Authenticate to turn on privacy cover.";
   const setRecentRecipients = async (next: boolean) => {
     if (next) {
       await recentRecipients.setEnabled(true);
@@ -65,37 +61,12 @@ export default function SettingsScreen() {
             {privacy.error}
           </Text>
         ) : null}
-        {privacyCover.loaded ? (
-          <WrenSwitch
-            accessibilityHint="Hides Wren when the app becomes inactive and asks for device authentication before revealing it"
-            checked={privacyCover.enabled}
-            disabled={privacyCover.saving}
-            description="Hide app content when inactive and block screenshots while on."
-            label="Privacy cover"
-            onCheckedChange={privacyCover.setEnabled}
-          />
-        ) : (
-          <WrenListRow
-            showChevron={false}
-            subtitle="Checking this device setting."
-            title="Privacy cover"
-            trailing={<Text style={styles.value}>Checking…</Text>}
-          />
-        )}
-        {privacyCover.error ? (
-          <Text
-            {...(privacyCoverAuthenticationNotChanged
-              ? { accessibilityLiveRegion: "polite" as const }
-              : { accessibilityRole: "alert" as const })}
-            style={
-              privacyCoverAuthenticationNotChanged ? styles.note : styles.error
-            }
-          >
-            {privacyCoverAuthenticationNotChanged
-              ? "Privacy cover was not changed."
-              : privacyCover.error}
-          </Text>
-        ) : null}
+        <WrenListRow
+          showChevron={false}
+          subtitle="Required when Wren opens or returns from the background."
+          title="App lock"
+          trailing={<Text style={styles.value}>On</Text>}
+        />
         {recentRecipients.loaded ? (
           <WrenSwitch
             accessibilityHint="Changes this device-only setting."
@@ -169,11 +140,6 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   value: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  note: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textMuted,
-    paddingVertical: wrenSpace[2],
-  },
   error: {
     ...wrenTextStyles.small,
     color: wrenColors.danger,

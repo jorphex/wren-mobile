@@ -39,8 +39,9 @@ test("settings use true switches and give a blocked notification permission a sy
 
   assert.match(settings, /<WrenSwitch/u);
   assert.doesNotMatch(settings, /\? "On" : "Off"/u);
-  assert.match(settings, /Privacy cover was not changed\./u);
-  assert.match(settings, /accessibilityLiveRegion: "polite" as const/u);
+  assert.match(settings, /title="App lock"/u);
+  assert.match(settings, />On<\/Text>/u);
+  assert.doesNotMatch(settings, /useAppPrivacyCoverPreference/u);
   assert.match(notifications, /<WrenSwitch/u);
   assert.match(notifications, /label="Open system settings"/u);
   assert.match(notifications, /Best-effort local checks/u);
@@ -55,6 +56,7 @@ test("settings use true switches and give a blocked notification permission a sy
   assert.match(about, /accessibilityRole="link"/u);
   assert.match(about, /https:\/\/github\.com\/jorphex\/wren-mobile/u);
   assert.match(rootLayout, /<QualificationStatusMarker \/>/u);
+  assert.match(rootLayout, /<AppPrivacyCover required=\{returning\}>/u);
   assert.match(rootLayout, /\{ height: insets\.top \}/u);
   assert.match(rootLayout, /position: "absolute"/u);
   assert.match(rootLayout, />\s*TEST FUNDS\s*</u);

@@ -3,8 +3,6 @@ import type {
   WrenVaultContractCallSigningRequest,
   WrenVaultEarnWorkflowSigningRequest,
   WrenVaultEip7702RevocationSigningRequest,
-  WrenVaultEip1559FeeEditPreparation,
-  WrenVaultErc20TransferSigningRequest,
   WrenVaultNativeTransferSigningRequest,
   WrenVaultSignNextWalletCallRequest,
   WrenVaultWalletCallBundleReviewRequest,
@@ -35,7 +33,6 @@ import {
 } from "../../domain/eip712";
 import type { Eip712V3CompatibilityReview } from "../../domain/eip712V3Compatibility";
 import type { PersonalSignReview } from "../../domain/personalSign";
-import type { Eip1559FeeEditPreparation } from "../../domain/eip1559FeeEdit";
 import {
   assertWalletCallSessionId,
   verifyWalletCallBundleReviewResult,
@@ -85,33 +82,14 @@ import {
   normalizeSweepCallSigningRequest,
 } from "./sweep";
 import { encodeNativeBridgeSigner } from "./bridgeSigner";
+import {
+  encodeErc20TransferRequestForNative,
+  encodeFeeEditForNative,
+} from "./transactionBridge";
+import { withProtectedNativePresentation } from "./nativePresentation";
 
 let activeSweepOperationId: `txop:${string}` | null = null;
 const EIP712_REQUEST_IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
-
-function nativeFeeEdit(
-  value: Eip1559FeeEditPreparation,
-): WrenVaultEip1559FeeEditPreparation {
-  const transaction = (input: Eip1559FeeEditPreparation["original"]) => ({
-    ...input,
-    nonce: input.nonce.toString(),
-    value: input.value.toString(),
-    gasLimit: input.gasLimit.toString(),
-    maxFeePerGas: input.maxFeePerGas.toString(),
-    maxPriorityFeePerGas: input.maxPriorityFeePerGas.toString(),
-  });
-  return {
-    ...value,
-    original: transaction(value.original),
-    edited: transaction(value.edited),
-    fees: {
-      ...value.fees,
-      maxBaseFeePerGas: value.fees.maxBaseFeePerGas.toString(),
-      maxPriorityFeePerGas: value.fees.maxPriorityFeePerGas.toString(),
-      maxFeePerGas: value.fees.maxFeePerGas.toString(),
-    },
-  };
-}
 
 function nativeTransferRequest(
   request: NativeTransferSigningRequest,
@@ -121,7 +99,7 @@ function nativeTransferRequest(
     ...request,
     signer: encodeNativeBridgeSigner(request.signer),
     reviewEvidence: feeEdit
-      ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
+      ? { ...reviewEvidence, feeEdit: encodeFeeEditForNative(feeEdit) }
       : reviewEvidence,
   };
 }
@@ -134,20 +112,7 @@ function nativeContractCallRequest(
     ...request,
     signer: encodeNativeBridgeSigner(request.signer),
     reviewEvidence: feeEdit
-      ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
-      : reviewEvidence,
-  };
-}
-
-function nativeErc20TransferRequest(
-  request: Erc20TransferSigningRequest,
-): WrenVaultErc20TransferSigningRequest {
-  const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
-  return {
-    ...request,
-    signer: encodeNativeBridgeSigner(request.signer),
-    reviewEvidence: feeEdit
-      ? { ...reviewEvidence, feeEdit: nativeFeeEdit(feeEdit) }
+      ? { ...reviewEvidence, feeEdit: encodeFeeEditForNative(feeEdit) }
       : reviewEvidence,
   };
 }
@@ -183,89 +148,111 @@ export const nativeVault: VaultPort &
     }
     return decodeCreatedSecretFlowResult(
       "seed",
-      await WrenVaultModule.presentSecretFlowAsync({
-        kind: "createSeed",
-        wordCount,
-      }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({
+          kind: "createSeed",
+          wordCount,
+        }),
+      ),
     );
   },
   async createPrivateKey() {
     return decodeCreatedSecretFlowResult(
       "private-key",
-      await WrenVaultModule.presentSecretFlowAsync({
-        kind: "createPrivateKey",
-      }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({
+          kind: "createPrivateKey",
+        }),
+      ),
     );
   },
   async importMnemonic() {
     return decodeCreatedSecretFlowResult(
       "seed",
-      await WrenVaultModule.presentSecretFlowAsync({ kind: "importMnemonic" }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({ kind: "importMnemonic" }),
+      ),
     );
   },
   async importPrivateKey() {
     return decodeCreatedSecretFlowResult(
       "private-key",
-      await WrenVaultModule.presentSecretFlowAsync({
-        kind: "importPrivateKey",
-      }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({
+          kind: "importPrivateKey",
+        }),
+      ),
     );
   },
   async importKeystore() {
     return decodeCreatedSecretFlowResult(
       "private-key",
-      await WrenVaultModule.presentSecretFlowAsync({ kind: "importKeystore" }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({ kind: "importKeystore" }),
+      ),
     );
   },
   async recoverInterrupted(vaultId: string) {
     assertVaultId(vaultId);
     return decodeRecoveredSecretFlowResult(
-      await WrenVaultModule.presentSecretFlowAsync({
-        kind: "recoverInterrupted",
-        vaultId,
-      }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({
+          kind: "recoverInterrupted",
+          vaultId,
+        }),
+      ),
     );
   },
   async deriveSeedAccount(request: NativeSeedAccountDerivationRequest) {
     return decodeSeedAccountDerivationResult(
       request,
-      await WrenVaultModule.deriveSeedAccountAsync(request),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.deriveSeedAccountAsync(request),
+      ),
     );
   },
   async revealMnemonic(vaultId: string) {
     assertVaultId(vaultId);
     return decodeRecoverySecretFlowResult(
-      await WrenVaultModule.presentSecretFlowAsync({
-        kind: "revealMnemonic",
-        vaultId,
-      }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({
+          kind: "revealMnemonic",
+          vaultId,
+        }),
+      ),
     );
   },
   async revealPrivateKey(vaultId: string) {
     assertVaultId(vaultId);
     return decodeRecoverySecretFlowResult(
-      await WrenVaultModule.presentSecretFlowAsync({
-        kind: "revealPrivateKey",
-        vaultId,
-      }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({
+          kind: "revealPrivateKey",
+          vaultId,
+        }),
+      ),
     );
   },
   async verifySeedBackup(vaultId: string) {
     assertVaultId(vaultId);
     return decodeRecoverySecretFlowResult(
-      await WrenVaultModule.presentSecretFlowAsync({
-        kind: "verifySeedBackup",
-        vaultId,
-      }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({
+          kind: "verifySeedBackup",
+          vaultId,
+        }),
+      ),
     );
   },
   async authorizeVaultDeletion(vaultId: string) {
     assertVaultId(vaultId);
     return decodeVaultDeletionAuthorizationResult(
-      await WrenVaultModule.presentSecretFlowAsync({
-        kind: "deleteVault",
-        vaultId,
-      }),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSecretFlowAsync({
+          kind: "deleteVault",
+          vaultId,
+        }),
+      ),
     );
   },
   async deleteAuthorizedVault(vaultId: string) {
@@ -282,7 +269,9 @@ export const nativeVault: VaultPort &
     );
     return decodePersonalSignResult(
       request,
-      await WrenVaultModule.presentSigningFlowAsync(request),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSigningFlowAsync(request),
+      ),
     );
   },
   async eip712V4(account: SecretAccount, review: Eip712Review) {
@@ -294,7 +283,9 @@ export const nativeVault: VaultPort &
     return decodeEip712V4SignResult(
       request,
       review.digest,
-      await WrenVaultModule.presentSigningFlowAsync(request),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentSigningFlowAsync(request),
+      ),
     );
   },
   async eip712V3(account: SecretAccount, review: Eip712V3CompatibilityReview) {
@@ -305,7 +296,9 @@ export const nativeVault: VaultPort &
     );
     return decodeEip712V3SignResult(
       request,
-      await WrenVaultModule.presentEip712V3SigningFlowAsync(request),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentEip712V3SigningFlowAsync(request),
+      ),
     );
   },
   async cancelEip712V3(identity: string) {
@@ -322,8 +315,10 @@ export const nativeVault: VaultPort &
   async nativeTransfer(request: NativeTransferSigningRequest) {
     return verifyNativeTransferSigningResult(
       request,
-      await WrenVaultModule.presentNativeTransferSigningFlowAsync(
-        nativeTransferRequest(request),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentNativeTransferSigningFlowAsync(
+          nativeTransferRequest(request),
+        ),
       ),
     );
   },
@@ -336,8 +331,10 @@ export const nativeVault: VaultPort &
   async contractCall(request: ContractCallSigningRequest) {
     return verifyContractCallSigningResult(
       request,
-      await WrenVaultModule.presentContractCallSigningFlowAsync(
-        nativeContractCallRequest(request),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentContractCallSigningFlowAsync(
+          nativeContractCallRequest(request),
+        ),
       ),
     );
   },
@@ -350,8 +347,10 @@ export const nativeVault: VaultPort &
   async erc20Transfer(request: Erc20TransferSigningRequest) {
     return verifyErc20TransferSigningResult(
       request,
-      await WrenVaultModule.presentErc20TransferSigningFlowAsync(
-        nativeErc20TransferRequest(request),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentErc20TransferSigningFlowAsync(
+          encodeErc20TransferRequestForNative(request),
+        ),
       ),
     );
   },
@@ -368,8 +367,8 @@ export const nativeVault: VaultPort &
     };
     return verifyEip7702RevocationSigningResult(
       request,
-      await WrenVaultModule.presentEip7702RevocationSigningFlowAsync(
-        nativeRequest,
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentEip7702RevocationSigningFlowAsync(nativeRequest),
       ),
     );
   },
@@ -381,35 +380,37 @@ export const nativeVault: VaultPort &
     // Keep this a dedicated bridge mapping. Android recomputes every cryptographic and
     // relationship fact from the raw type-2 bytes; this adapter never forwards a generic digest
     // or a caller-selected review commitment.
-    return WrenVaultModule.presentEip1559ReplacementSigningFlowAsync({
-      kind: "eip1559Replacement",
-      phase: "eip1559-replacement-signing-request",
-      profile: "eip1559-replacement-type2-v1",
-      confirmable: false,
-      operationId: input.attemptId,
-      replacementKind: input.replacementKind,
-      signer: encodeNativeBridgeSigner(input.signer),
-      chain: {
-        id: input.chain.id as `eip155:${string}`,
-        name: input.chain.name,
-        testnet: input.chain.testnet,
-      },
-      parent: {
-        signedSerialized: input.originalRawTransaction as `0x02${string}`,
-        hash: input.originalHash as `0x${string}`,
-      },
-      replacement: {
-        unsignedSerialized:
-          input.replacementUnsignedTransaction as `0x02${string}`,
-      },
-      candidates: input.candidateUnsignedTransactions.map((candidate) => ({
-        unsignedSerialized: candidate.unsignedSerialized as `0x02${string}`,
-      })),
-      configFingerprint: input.configFingerprint as `0x${string}`,
-      intentFingerprint: input.intentFingerprint as `0x${string}`,
-      observedAtMs: input.observedAtMs,
-      evidenceExpiresAtMs: input.evidenceExpiresAtMs,
-    });
+    return withProtectedNativePresentation(() =>
+      WrenVaultModule.presentEip1559ReplacementSigningFlowAsync({
+        kind: "eip1559Replacement",
+        phase: "eip1559-replacement-signing-request",
+        profile: "eip1559-replacement-type2-v1",
+        confirmable: false,
+        operationId: input.attemptId,
+        replacementKind: input.replacementKind,
+        signer: encodeNativeBridgeSigner(input.signer),
+        chain: {
+          id: input.chain.id as `eip155:${string}`,
+          name: input.chain.name,
+          testnet: input.chain.testnet,
+        },
+        parent: {
+          signedSerialized: input.originalRawTransaction as `0x02${string}`,
+          hash: input.originalHash as `0x${string}`,
+        },
+        replacement: {
+          unsignedSerialized:
+            input.replacementUnsignedTransaction as `0x02${string}`,
+        },
+        candidates: input.candidateUnsignedTransactions.map((candidate) => ({
+          unsignedSerialized: candidate.unsignedSerialized as `0x02${string}`,
+        })),
+        configFingerprint: input.configFingerprint as `0x${string}`,
+        intentFingerprint: input.intentFingerprint as `0x${string}`,
+        observedAtMs: input.observedAtMs,
+        evidenceExpiresAtMs: input.evidenceExpiresAtMs,
+      }),
+    );
   },
   async cancelReplacement(attemptId: string): Promise<void> {
     if (!/^txra:[0-9a-f]{32}$/.test(attemptId)) {
@@ -444,7 +445,9 @@ export const nativeVault: VaultPort &
     activeSweepOperationId = request.operationId;
     try {
       return assertSweepCallSigningResult(
-        await WrenVaultModule.presentSweepCallSigningFlowAsync(request),
+        await withProtectedNativePresentation(() =>
+          WrenVaultModule.presentSweepCallSigningFlowAsync(request),
+        ),
       );
     } finally {
       if (activeSweepOperationId === request.operationId) {
@@ -483,7 +486,9 @@ export const nativeVault: VaultPort &
       ...request,
       contractCall: nativeContractCallRequest(request.contractCall),
     };
-    const raw = await WrenVaultModule.earnWorkflow(nativeRequest);
+    const raw = await withProtectedNativePresentation(() =>
+      WrenVaultModule.earnWorkflow(nativeRequest),
+    );
     verifyEarnWorkflowNativeResult(request, raw);
     return raw;
   },
@@ -500,7 +505,9 @@ export const nativeVault: VaultPort &
     };
     return verifyWalletCallBundleReviewResult(
       request,
-      await WrenVaultModule.presentWalletCallBundleReviewAsync(nativeRequest),
+      await withProtectedNativePresentation(() =>
+        WrenVaultModule.presentWalletCallBundleReviewAsync(nativeRequest),
+      ),
     );
   },
   async signNextWalletCall(input: SignNextWalletCallRequest) {
@@ -515,7 +522,9 @@ export const nativeVault: VaultPort &
           ? nativeTransferRequest(input.request)
           : nativeContractCallRequest(input.request),
     };
-    const result = await WrenVaultModule.signNextWalletCallAsync(nativeInput);
+    const result = await withProtectedNativePresentation(() =>
+      WrenVaultModule.signNextWalletCallAsync(nativeInput),
+    );
     return input.request.kind === "nativeTransfer"
       ? verifyNativeTransferSigningResult(input.request, result)
       : verifyContractCallSigningResult(input.request, result);

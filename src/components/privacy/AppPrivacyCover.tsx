@@ -1,6 +1,5 @@
 import * as LocalAuthentication from "expo-local-authentication";
 import { usePreventScreenCapture } from "expo-screen-capture";
-import type { SQLiteDatabase } from "expo-sqlite";
 import type { PropsWithChildren } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -13,10 +12,10 @@ import {
 } from "react-native";
 
 import { nativeAuthorityCoordinator } from "../../application/nativeSecretAccounts";
+import { isProtectedNativePresentationActive } from "../../adapters/nativeVault/nativePresentation";
 import { WrenButton } from "../WrenButton";
 import { WrenMark } from "../WrenMark";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
-import { useAppPrivacyCoverPreference } from "./useAppPrivacyCoverPreference";
 
 /**
  * Covers wallet presentation after the app becomes inactive. The native vault
@@ -25,66 +24,39 @@ import { useAppPrivacyCoverPreference } from "./useAppPrivacyCoverPreference";
  */
 export function AppPrivacyCover({
   children,
-  database,
-}: PropsWithChildren<Readonly<{ database: SQLiteDatabase }>>) {
-  const preference = useAppPrivacyCoverPreference(database);
-  const preferenceRef = useRef(true);
-  const initialPreferenceResolved = useRef(false);
-  const [covered, setCovered] = useState(true);
+  required,
+}: PropsWithChildren<Readonly<{ required: boolean }>>) {
+  const [covered, setCovered] = useState(required);
   const [authenticating, setAuthenticating] = useState(false);
   const [message, setMessage] = useState<string>();
   const wasActive = useRef(AppState.currentState === "active");
+  const requiredRef = useRef(required);
+  const coveredRef = useRef(required);
+  const authenticationInFlight = useRef(false);
   const boundaryGeneration = useRef(0);
-  const preferenceGeneration = useRef(0);
   const lockTask = useRef<Promise<void>>(Promise.resolve());
 
-  useEffect(() => {
-    const generation = ++preferenceGeneration.current;
-    preferenceRef.current = preference.loaded ? preference.enabled : true;
-    if (!preference.loaded) return;
-    queueMicrotask(() => {
-      if (generation !== preferenceGeneration.current) return;
-      if (!initialPreferenceResolved.current) {
-        initialPreferenceResolved.current = true;
-        setCovered(preference.enabled);
-      } else if (!preference.enabled) {
-        setCovered(false);
-      }
-    });
-    return () => {
-      preferenceGeneration.current += 1;
-    };
-  }, [preference.enabled, preference.loaded]);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active") {
-        wasActive.current = true;
-        return;
-      }
-      if (!wasActive.current) return;
-      wasActive.current = false;
-      boundaryGeneration.current += 1;
-      setAuthenticating(false);
-      if (Platform.OS === "android") {
-        void LocalAuthentication.cancelAuthenticate().catch(() => {
-          // The lifecycle token below remains authoritative if cancellation races.
-        });
-      }
-      // Show the opaque layer without waiting for asynchronous native work, but
-      // do not permit it to clear until this lock task has settled successfully.
-      if (preferenceRef.current) setCovered(true);
-      lockTask.current = nativeAuthorityCoordinator.lockForLifecycle();
-    });
-    return () => subscription.remove();
+  const lockAndCover = useCallback(() => {
+    boundaryGeneration.current += 1;
+    coveredRef.current = true;
+    setCovered(true);
+    setMessage(undefined);
+    lockTask.current = nativeAuthorityCoordinator.lockForLifecycle();
   }, []);
 
   const unlock = useCallback(async () => {
-    if (authenticating) return;
+    if (
+      authenticationInFlight.current ||
+      !requiredRef.current ||
+      AppState.currentState !== "active"
+    )
+      return;
     const generation = boundaryGeneration.current;
     const isCurrent = () =>
       AppState.currentState === "active" &&
-      generation === boundaryGeneration.current;
+      generation === boundaryGeneration.current &&
+      requiredRef.current;
+    authenticationInFlight.current = true;
     setAuthenticating(true);
     setMessage(undefined);
     try {
@@ -93,25 +65,85 @@ export function AppPrivacyCover({
       const result = await LocalAuthentication.authenticateAsync({
         biometricsSecurityLevel: "strong",
         cancelLabel: "Cancel",
+        disableDeviceFallback: false,
+        promptDescription: "Authenticate to continue.",
         promptMessage: "Unlock Wren",
       });
       if (!result.success) {
         if (isCurrent()) {
-          setMessage("Authentication was cancelled. Wallet stays hidden.");
+          setMessage("Wren stays locked.");
         }
         return;
       }
       if (!isCurrent()) return;
+      coveredRef.current = false;
       setCovered(false);
       AccessibilityInfo.announceForAccessibility("Wren unlocked");
     } catch {
       if (isCurrent()) {
-        setMessage("Device authentication is unavailable. Wren stays hidden.");
+        setMessage("Device authentication is unavailable.");
       }
     } finally {
+      authenticationInFlight.current = false;
       if (generation === boundaryGeneration.current) setAuthenticating(false);
     }
-  }, [authenticating]);
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        wasActive.current = true;
+        if (
+          requiredRef.current &&
+          coveredRef.current &&
+          !authenticationInFlight.current
+        ) {
+          void unlock();
+        }
+        return;
+      }
+      if (!wasActive.current) return;
+      wasActive.current = false;
+      // Android's credential prompt temporarily makes the activity inactive.
+      // It is already covered and locked, so do not cancel or invalidate the
+      // exact authentication attempt that may reveal it on return.
+      if (
+        authenticationInFlight.current ||
+        isProtectedNativePresentationActive()
+      )
+        return;
+      if (requiredRef.current) lockAndCover();
+    });
+    return () => {
+      subscription.remove();
+      boundaryGeneration.current += 1;
+      if (Platform.OS === "android") {
+        void LocalAuthentication.cancelAuthenticate().catch(() => undefined);
+      }
+    };
+  }, [lockAndCover, unlock]);
+
+  useEffect(() => {
+    requiredRef.current = required;
+    const generation = ++boundaryGeneration.current;
+    if (!required) {
+      coveredRef.current = false;
+      queueMicrotask(() => {
+        if (generation !== boundaryGeneration.current) return;
+        setCovered(false);
+        setMessage(undefined);
+      });
+      return;
+    }
+    coveredRef.current = true;
+    lockTask.current = nativeAuthorityCoordinator.lockForLifecycle();
+    queueMicrotask(() => {
+      if (generation !== boundaryGeneration.current) return;
+      setCovered(true);
+      setMessage(undefined);
+      void unlock();
+    });
+  }, [required, unlock]);
 
   return (
     <View style={styles.root}>
@@ -121,9 +153,7 @@ export function AppPrivacyCover({
       >
         {children}
       </View>
-      {covered || preference.enabled || !preference.loaded ? (
-        <PrivacyCoverCaptureGuard />
-      ) : null}
+      {covered ? <PrivacyCoverCaptureGuard /> : null}
       {covered ? (
         <>
           <View
@@ -140,11 +170,9 @@ export function AppPrivacyCover({
               accessibilityRole="header"
               style={styles.title}
             >
-              Wren is hidden
+              Wren locked
             </Text>
-            <Text style={styles.body}>
-              Hidden for privacy. Authenticate to reveal Wren.
-            </Text>
+            <Text style={styles.body}>Authenticate to continue.</Text>
             <WrenButton
               accessibilityHint="Opens device authentication"
               accessibilityLabel="Unlock Wren"
@@ -159,10 +187,6 @@ export function AppPrivacyCover({
                 {message}
               </Text>
             ) : null}
-            <Text style={styles.note}>
-              This cover hides app content. Your vault remains protected by its
-              native controls.
-            </Text>
           </View>
         </>
       ) : null}
@@ -204,13 +228,6 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.small,
     color: wrenColors.warning,
     marginTop: wrenSpace[3],
-    textAlign: "center",
-  },
-  note: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    marginTop: wrenSpace[6],
-    maxWidth: 300,
     textAlign: "center",
   },
 });
