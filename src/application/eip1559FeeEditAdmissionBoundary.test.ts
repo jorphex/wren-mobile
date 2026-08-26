@@ -14,7 +14,7 @@ function sourceFiles(root: string): readonly string[] {
   });
 }
 
-test("fee-edit execution remains outside product routes and runtimes", () => {
+test("fee-edit execution is activated only by the qualification runtime", () => {
   const productionSources = [
     ...sourceFiles("app"),
     ...sourceFiles("src/application"),
@@ -24,7 +24,8 @@ test("fee-edit execution remains outside product routes and runtimes", () => {
       (path) =>
         path !== "src/application/nativeTransferExecution.ts" &&
         path !== "src/application/contractCallExecution.ts" &&
-        path !== "src/application/erc20TransferExecution.ts",
+        path !== "src/application/erc20TransferExecution.ts" &&
+        path !== "src/application/transactionExecutionRuntime.native.ts",
     );
   for (const path of productionSources) {
     assert.doesNotMatch(
@@ -33,6 +34,19 @@ test("fee-edit execution remains outside product routes and runtimes", () => {
       `${path} must not activate an admitted-only fee-edit rail`,
     );
   }
+  const runtime = readFileSync(
+    "src/application/transactionExecutionRuntime.native.ts",
+    "utf8",
+  );
+  assert.match(runtime, ADMITTED_FEE_EDIT_EXECUTION);
+  assert.match(runtime, /status\.qualificationBuild !== true/u);
+  assert.match(runtime, /status\.canEditEip1559Fees !== true/u);
+  const preparation = readFileSync(
+    "src/application/eip1559FeeEditRuntime.native.ts",
+    "utf8",
+  );
+  assert.match(preparation, /WrenVaultModule\.qualificationBuild !== true/u);
+  assert.match(preparation, /status\.canEditEip1559Fees !== true/u);
 });
 
 test("native fee-edit activation requires an explicit parser implementation", () => {

@@ -27,8 +27,15 @@ import { Erc20TransferExecutionError } from "../../src/application/erc20Transfer
 import {
   cancelProductionTransactionExecution,
   executeAndSubmitErc20Transfer,
+  executeAndSubmitErc20TransferFeeEdit,
   executeAndSubmitNativeTransfer,
+  executeAndSubmitNativeTransferFeeEdit,
 } from "../../src/application/transactionExecutionRuntime.native";
+import {
+  discardEip1559FeeEditSource,
+  prepareErc20TransferFeeEditSource,
+  prepareNativeTransferFeeEditSource,
+} from "../../src/application/eip1559FeeEditRuntime.native";
 import {
   assetPortfolioTokenDefinition,
   formatAssetAmount,
@@ -94,6 +101,7 @@ import {
   type RecipientStatus,
 } from "../../src/components/send/SendComposer";
 import { Erc20TransferComposer } from "../../src/components/send/Erc20SendPresentation";
+import { useEip1559FeeControl } from "../../src/components/send/Eip1559FeeControl";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
@@ -292,6 +300,7 @@ export default function SendScreen() {
   const maxAmountDerived = useRef(false);
   const executionAbort = useRef<AbortController | undefined>(undefined);
   const protectedReviewActive = useRef(false);
+  const resetFeeControl = useRef<() => void>(() => undefined);
   const focused = useRef(false);
   const [isFocused, setIsFocused] = useState(false);
   const scanConsumed = useRef(false);
@@ -413,6 +422,7 @@ export default function SendScreen() {
     if (activeExecution) {
       void cancelProductionTransactionExecution().catch(() => undefined);
     }
+    resetFeeControl.current();
     setLoading(undefined);
   }, []);
 
@@ -742,6 +752,46 @@ export default function SendScreen() {
     amountBaseUnits <= nativeBalance.balance.baseUnits;
   const renderedScanGeneration = scanGeneration.current;
 
+  const prepareFeeSource = useCallback(
+    async (signal: AbortSignal) => {
+      if (!publicState || !selectedSigner || !canReview) {
+        throw new Error("fee-unavailable");
+      }
+      if (!(await revalidateEnsForAdmission())) {
+        throw new Error("recipient-changed");
+      }
+      const recipient = recipientInput();
+      if (!recipient || signal.aborted)
+        throw new Error("recipient-unavailable");
+      return prepareNativeTransferFeeEditSource(
+        database,
+        {
+          signerId: selectedSigner.id,
+          recipient,
+          amountDecimal,
+        },
+        { signal },
+      );
+    },
+    [
+      amountDecimal,
+      canReview,
+      database,
+      publicState,
+      recipientInput,
+      revalidateEnsForAdmission,
+      selectedSigner,
+    ],
+  );
+  const feeControl = useEip1559FeeControl(database, prepareFeeSource);
+  const consumeFeeEdit = feeControl.consume;
+  useEffect(() => {
+    resetFeeControl.current = feeControl.reset;
+    return () => {
+      resetFeeControl.current = () => undefined;
+    };
+  }, [feeControl.reset]);
+
   const buildMax = useCallback(async () => {
     if (!publicState || !selectedSigner || recipientStatus !== "resolved")
       return;
@@ -838,6 +888,7 @@ export default function SendScreen() {
     ) {
       return;
     }
+    const customFee = consumeFeeEdit();
     cancelRequests();
     const generation = requestGeneration.current;
     const abort = new AbortController();
@@ -867,16 +918,24 @@ export default function SendScreen() {
         recipient,
         amountDecimal,
       });
-      const result = await executeAndSubmitNativeTransfer(
-        database,
-        reviewRequest,
-        {
-          signal: abort.signal,
-          beforeNativeSigning: async () => {
-            protectedReviewActive.current = true;
-          },
+      const executionOptions = {
+        signal: abort.signal,
+        beforeNativeSigning: async () => {
+          protectedReviewActive.current = true;
         },
-      );
+      };
+      const result = customFee
+        ? await executeAndSubmitNativeTransferFeeEdit(
+            database,
+            reviewRequest,
+            customFee,
+            executionOptions,
+          )
+        : await executeAndSubmitNativeTransfer(
+            database,
+            reviewRequest,
+            executionOptions,
+          );
       if (
         generation !== requestGeneration.current ||
         !focused.current ||
@@ -909,6 +968,12 @@ export default function SendScreen() {
         setMessage(safeFailure(error, true));
       }
     } finally {
+      if (customFee) {
+        void discardEip1559FeeEditSource(
+          database,
+          customFee.source.operationId,
+        ).catch(() => undefined);
+      }
       protectedReviewActive.current = false;
       if (generation === requestGeneration.current) {
         executionAbort.current = undefined;
@@ -921,6 +986,7 @@ export default function SendScreen() {
     cancelRequests,
     database,
     loading,
+    consumeFeeEdit,
     publicState,
     recipientInput,
     revalidateEnsForAdmission,
@@ -1020,6 +1086,18 @@ export default function SendScreen() {
 
   const actionShelf = (
     <WrenActionShelf>
+      {vault.phase === "ready" &&
+      vault.status.qualificationBuild === true &&
+      vault.status.canEditEip1559Fees === true ? (
+        <WrenButton
+          busy={feeControl.busy}
+          busyLabel="Checking fee…"
+          disabled={!canReview || loading !== undefined || feeControl.busy}
+          label={feeControl.custom ? "Fee · Custom" : "Fee · Automatic"}
+          onPress={feeControl.open}
+          variant="secondary"
+        />
+      ) : null}
       <WrenButton
         accessibilityHint="Opens the protected review before anything is signed"
         busy={loading === "execution"}
@@ -1155,6 +1233,7 @@ export default function SendScreen() {
     return (
       <>
         <Erc20SendScreen
+          canEditFees={vault.status.canEditEip1559Fees === true}
           focused={isFocused}
           key={`${routeAsset.chainId}:${routeAsset.contractAddress}`}
           onChooseAsset={() => setAssetPickerOpen(true)}
@@ -1283,6 +1362,13 @@ export default function SendScreen() {
               tone={message.tone === "error" ? "danger" : "info"}
             />
           ) : null}
+          {!message && feeControl.failure ? (
+            <WrenNotice
+              message={feeControl.failure}
+              title="Fee unavailable"
+              tone="danger"
+            />
+          ) : null}
         </View>
       </WrenScreen>
       <SendContactPicker
@@ -1340,11 +1426,13 @@ export default function SendScreen() {
         onClose={() => setAssetPickerOpen(false)}
         visible={assetPickerOpen}
       />
+      {feeControl.sheet}
     </>
   );
 }
 
 function Erc20SendScreen({
+  canEditFees,
   focused,
   onChooseAsset,
   onDone,
@@ -1352,6 +1440,7 @@ function Erc20SendScreen({
   publicState,
   route,
 }: {
+  readonly canEditFees: boolean;
   readonly focused: boolean;
   readonly onChooseAsset: () => void;
   readonly onDone: () => void;
@@ -1391,6 +1480,7 @@ function Erc20SendScreen({
   const ensAdmission = useRef<AbortController | undefined>(undefined);
   const appIsActive = useRef(AppState.currentState === "active");
   const protectedReviewActive = useRef(false);
+  const resetTokenFeeControl = useRef<() => void>(() => undefined);
   const scanConsumed = useRef(false);
   const heading = useRef<Text>(null);
 
@@ -1429,6 +1519,7 @@ function Erc20SendScreen({
     }
     ensAdmission.current?.abort();
     ensAdmission.current = undefined;
+    resetTokenFeeControl.current();
     setLoading(undefined);
   }, []);
 
@@ -1559,8 +1650,46 @@ function Erc20SendScreen({
     }
   }, [database, ensObservation, recipientSource]);
 
+  const prepareTokenFeeSource = useCallback(
+    async (signal: AbortSignal) => {
+      if (!canReview || !resolvedRecipient || amount === undefined) {
+        throw new Error("fee-unavailable");
+      }
+      if (!(await revalidateEns())) throw new Error("recipient-changed");
+      if (signal.aborted) throw new Error("cancelled");
+      return prepareErc20TransferFeeEditSource(
+        database,
+        {
+          signerId: publicState.signer.id,
+          contractAddress: route.contractAddress,
+          recipient: resolvedRecipient.address,
+          amountBaseUnits: amount,
+        },
+        { signal },
+      );
+    },
+    [
+      amount,
+      canReview,
+      database,
+      publicState.signer.id,
+      resolvedRecipient,
+      revalidateEns,
+      route.contractAddress,
+    ],
+  );
+  const feeControl = useEip1559FeeControl(database, prepareTokenFeeSource);
+  const consumeTokenFeeEdit = feeControl.consume;
+  useEffect(() => {
+    resetTokenFeeControl.current = feeControl.reset;
+    return () => {
+      resetTokenFeeControl.current = () => undefined;
+    };
+  }, [feeControl.reset]);
+
   const executeTransfer = useCallback(async () => {
     if (!canReview || !resolvedRecipient || amount === undefined) return;
+    const customFee = consumeTokenFeeEdit();
     cancel();
     const request = generation.current;
     const abort = new AbortController();
@@ -1573,21 +1702,30 @@ function Erc20SendScreen({
       }
       if (request !== generation.current || !focused || !appIsActive.current)
         return;
-      const result = await executeAndSubmitErc20Transfer(
-        database,
-        {
-          signerId: publicState.signer.id,
-          contractAddress: route.contractAddress,
-          recipient: resolvedRecipient.address,
-          amountBaseUnits: amount,
+      const transferInput = {
+        signerId: publicState.signer.id,
+        contractAddress: route.contractAddress,
+        recipient: resolvedRecipient.address,
+        amountBaseUnits: amount,
+      };
+      const executionOptions = {
+        signal: abort.signal,
+        beforeNativeSigning: async () => {
+          protectedReviewActive.current = true;
         },
-        {
-          signal: abort.signal,
-          beforeNativeSigning: async () => {
-            protectedReviewActive.current = true;
-          },
-        },
-      );
+      };
+      const result = customFee
+        ? await executeAndSubmitErc20TransferFeeEdit(
+            database,
+            transferInput,
+            customFee,
+            executionOptions,
+          )
+        : await executeAndSubmitErc20Transfer(
+            database,
+            transferInput,
+            executionOptions,
+          );
       if (request !== generation.current || !focused || !appIsActive.current)
         return;
       if (result.outcome === "rejected") {
@@ -1607,6 +1745,12 @@ function Erc20SendScreen({
         setMessage(erc20Failure(error));
       }
     } finally {
+      if (customFee) {
+        void discardEip1559FeeEditSource(
+          database,
+          customFee.source.operationId,
+        ).catch(() => undefined);
+      }
       protectedReviewActive.current = false;
       if (request === generation.current) {
         execution.current = undefined;
@@ -1618,6 +1762,7 @@ function Erc20SendScreen({
     canReview,
     cancel,
     database,
+    consumeTokenFeeEdit,
     focused,
     onOpenOperation,
     publicState.signer.id,
@@ -1744,6 +1889,16 @@ function Erc20SendScreen({
         actionShelf={
           definition ? (
             <WrenActionShelf>
+              {canEditFees ? (
+                <WrenButton
+                  busy={feeControl.busy}
+                  busyLabel="Checking fee…"
+                  disabled={!canReview || feeControl.busy}
+                  label={feeControl.custom ? "Fee · Custom" : "Fee · Automatic"}
+                  onPress={feeControl.open}
+                  variant="secondary"
+                />
+              ) : null}
               <WrenButton
                 busy={loading === "execution"}
                 busyLabel="Opening secure review…"
@@ -1774,6 +1929,13 @@ function Erc20SendScreen({
               tone={message.tone === "error" ? "danger" : "info"}
             />
           ) : null}
+          {!message && feeControl.failure ? (
+            <WrenNotice
+              message={feeControl.failure}
+              title="Fee unavailable"
+              tone="danger"
+            />
+          ) : null}
         </View>
       </WrenScreen>
       <SendContactPicker
@@ -1790,6 +1952,7 @@ function Erc20SendScreen({
         onShown={contactFlight.release}
         open={contactOpen}
       />
+      {feeControl.sheet}
       <SendAddressScanner
         error={scanError}
         focused={focused}

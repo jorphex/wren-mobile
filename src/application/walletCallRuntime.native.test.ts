@@ -48,3 +48,19 @@ test("ordinary transaction execution admits exact Mainnet, Base, and Sepolia cha
   assert.match(transactionHandler, /chainId === "eip155:8453"/u);
   assert.match(transactionHandler, /chainId === "eip155:11155111"/u);
 });
+
+test("WalletConnect fee pairs use the independent exact-source fee-edit rail", () => {
+  const transactionHandler = source.slice(
+    source.indexOf("createProductionWalletConnectTransactionHandler"),
+  );
+  assert.match(source, /"maxFeePerGas"/u);
+  assert.match(source, /"maxPriorityFeePerGas"/u);
+  assert.match(source, /if \(hasMaximum !== hasPriority\) return/u);
+  assert.match(source, /maxPriorityFeePerGas > maxFeePerGas/u);
+  assert.match(transactionHandler, /status\.canEditEip1559Fees !== true/u);
+  assert.match(transactionHandler, /prepareNativeTransferFeeEditSource/u);
+  assert.match(transactionHandler, /prepareContractCallFeeEditSource/u);
+  assert.match(source, /createCurrentEip1559FeeEditPreparation/u);
+  assert.match(transactionHandler, /executeAndSubmitContractCallFeeEdit/u);
+  assert.match(transactionHandler, /discardEip1559FeeEditSource/u);
+});

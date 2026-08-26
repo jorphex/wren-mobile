@@ -13,16 +13,22 @@ import { Transaction } from "ethers";
 import type { EvmChainConfig } from "../domain/chain";
 import type { ContractCallSigningAuthorization } from "../domain/contractCallExecution";
 import type { Erc20TransferSigningAuthorization } from "../domain/erc20TransferExecution";
+import type { Eip1559FeeEditPreparation } from "../domain/eip1559FeeEdit";
 import type { NativeTransferSigningAuthorization } from "../domain/nativeTransferExecution";
 import type { NativeTransferPreflightRequest } from "./nativeTransferPreflight";
 import {
   executeContractCall,
+  executeAdmittedContractCallFeeEdit,
   type ContractCallExecutionOptions,
 } from "./contractCallExecution";
-import { executeNativeTransfer } from "./nativeTransferExecution";
+import {
+  executeAdmittedNativeTransferFeeEdit,
+  executeNativeTransfer,
+} from "./nativeTransferExecution";
 import {
   ERC20_TRANSFER_EXECUTION_ENABLED,
   Erc20TransferExecutionError,
+  executeAdmittedErc20TransferFeeEdit,
   executeProductionErc20Transfer,
   type Erc20TransferExecutionInput,
 } from "./erc20TransferExecution";
@@ -210,6 +216,56 @@ export async function executeAndSubmitNativeTransfer(
 }
 
 /**
+ * Qualification-only continuation for one exact reviewing source. The fee
+ * preparation grants no signing authority: the admitted execution atomically
+ * retires its source, rebuilds every profile check, opens a fresh native
+ * review, and only then may persist and submit the successor bytes.
+ */
+export async function executeAndSubmitNativeTransferFeeEdit(
+  database: SQLiteDatabase,
+  input: NativeTransferPreflightRequest,
+  feeEdit: Eip1559FeeEditPreparation,
+  options: ProductionTransactionOptions = {},
+): Promise<
+  ProductionTransactionResult<
+    Exclude<NativeTransferSigningAuthorization, { readonly outcome: "signed" }>
+  >
+> {
+  const status = await nativeVault.getStatus();
+  if (
+    status.qualificationBuild !== true ||
+    status.canEditEip1559Fees !== true ||
+    status.canSignNativeTransfer !== true
+  ) {
+    throw new Error("Native fee editing is not enabled in this build");
+  }
+  const rpc = await currentRpc(database);
+  try {
+    const result = await runWithCancellation(rpc, options.signal, () =>
+      executeAdmittedNativeTransferFeeEdit(
+        database,
+        rpc,
+        nativeVault,
+        input,
+        feeEdit,
+        {
+          randomBytes: getRandomBytesAsync,
+          ...(options.nowMs ? { nowMs: options.nowMs } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.beforeNativeSigning && {
+            beforeNativeSigning: options.beforeNativeSigning,
+          }),
+        },
+      ),
+    );
+    if (result.outcome !== "signed") return result;
+    return submitDurableSignedOperation(database, result.operationId, options);
+  } finally {
+    rpc.cancelPending();
+  }
+}
+
+/**
  * Rebuilds exact contract-call evidence, signs natively, persists the profile,
  * and submits the same durable bytes. No retained JavaScript preflight enters
  * native signing authority.
@@ -250,6 +306,53 @@ export async function executeAndSubmitContractCall(
   }
 }
 
+export async function executeAndSubmitContractCallFeeEdit(
+  database: SQLiteDatabase,
+  authorityCandidate: unknown,
+  paramsCandidate: unknown,
+  feeEdit: Eip1559FeeEditPreparation,
+  options: ProductionTransactionOptions = {},
+): Promise<
+  ProductionTransactionResult<
+    Exclude<ContractCallSigningAuthorization, { readonly outcome: "signed" }>
+  >
+> {
+  const status = await nativeVault.getStatus();
+  if (
+    status.qualificationBuild !== true ||
+    status.canEditEip1559Fees !== true ||
+    status.canSignContractCall !== true
+  ) {
+    throw new Error("Contract-call fee editing is not enabled in this build");
+  }
+  const rpc = await currentRpc(database);
+  const executionOptions: ContractCallExecutionOptions = {
+    randomBytes: getRandomBytesAsync,
+    ...(options.nowMs ? { nowMs: options.nowMs } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.beforeNativeSigning && {
+      beforeNativeSigning: options.beforeNativeSigning,
+    }),
+  };
+  try {
+    const result = await runWithCancellation(rpc, options.signal, () =>
+      executeAdmittedContractCallFeeEdit(
+        database,
+        rpc,
+        nativeVault,
+        authorityCandidate,
+        paramsCandidate,
+        feeEdit,
+        executionOptions,
+      ),
+    );
+    if (result.outcome !== "signed") return result;
+    return submitDurableSignedOperation(database, result.operationId, options);
+  } finally {
+    rpc.cancelPending();
+  }
+}
+
 /** ERC-20 has an independently literal-false JS/native admission gate. */
 export async function executeAndSubmitErc20Transfer(
   database: SQLiteDatabase,
@@ -279,6 +382,50 @@ export async function executeAndSubmitErc20Transfer(
           beforeNativeSigning: options.beforeNativeSigning,
         }),
       }),
+    );
+    if (result.outcome !== "signed") return result;
+    return submitDurableSignedOperation(database, result.operationId, options);
+  } finally {
+    rpc.cancelPending();
+  }
+}
+
+export async function executeAndSubmitErc20TransferFeeEdit(
+  database: SQLiteDatabase,
+  input: Erc20TransferExecutionInput,
+  feeEdit: Eip1559FeeEditPreparation,
+  options: ProductionTransactionOptions = {},
+): Promise<
+  ProductionTransactionResult<
+    Exclude<Erc20TransferSigningAuthorization, { readonly outcome: "signed" }>
+  >
+> {
+  const status = await nativeVault.getStatus();
+  if (
+    status.qualificationBuild !== true ||
+    status.canEditEip1559Fees !== true ||
+    status.canTransferErc20 !== true
+  ) {
+    throw new Erc20TransferExecutionError("unavailable");
+  }
+  const rpc = await currentRpc(database);
+  try {
+    const result = await runWithCancellation(rpc, options.signal, () =>
+      executeAdmittedErc20TransferFeeEdit(
+        database,
+        rpc,
+        nativeVault,
+        input,
+        feeEdit,
+        {
+          randomBytes: getRandomBytesAsync,
+          ...(options.nowMs ? { nowMs: options.nowMs } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.beforeNativeSigning && {
+            beforeNativeSigning: options.beforeNativeSigning,
+          }),
+        },
+      ),
     );
     if (result.outcome !== "signed") return result;
     return submitDurableSignedOperation(database, result.operationId, options);

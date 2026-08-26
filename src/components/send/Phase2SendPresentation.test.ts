@@ -118,7 +118,7 @@ test("token composer puts recipient and amount before concise sending authority"
   assert.match(token, /onPress=\{props\.onChooseAsset\}/u);
 });
 
-test("admitted-only fee and Sweep seams remain absent from product routes", async () => {
+test("qualification Send owns fee editing without importing admitted seams", async () => {
   const route = await read("app/send/index.tsx");
   assert.doesNotMatch(
     route,
@@ -127,6 +127,13 @@ test("admitted-only fee and Sweep seams remain absent from product routes", asyn
   assert.doesNotMatch(
     route,
     /executeAdmittedSweepCall|createAdmittedSweepRuntime/u,
+  );
+  assert.match(route, /useEip1559FeeControl/u);
+  assert.match(route, /vault\.status\.qualificationBuild === true/u);
+  assert.match(route, /vault\.status\.canEditEip1559Fees === true/u);
+  assert.match(
+    route,
+    /label=\{feeControl\.custom \? "Fee · Custom" : "Fee · Automatic"\}/u,
   );
 });
 

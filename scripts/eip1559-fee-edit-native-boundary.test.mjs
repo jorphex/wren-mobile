@@ -119,13 +119,28 @@ test("dormant iOS mirrors strict proof, review, source rerun, and scoped cancell
   );
 });
 
-test("fee editing remains unimported by product routes", () => {
+test("fee editing is exposed only by qualification-gated transaction controls", () => {
   for (const path of [
     "app/_layout.tsx",
     "app/(tabs)/_layout.tsx",
     "app/onboarding/_layout.tsx",
-    "app/send/index.tsx",
   ]) {
     assert.doesNotMatch(read(path), /eip1559FeeEdit|canEditEip1559Fees/u);
   }
+  const send = read("app/send/index.tsx");
+  assert.match(send, /useEip1559FeeControl/u);
+  assert.match(send, /vault\.status\.qualificationBuild === true/u);
+  assert.match(send, /vault\.status\.canEditEip1559Fees === true/u);
+  assert.doesNotMatch(
+    send,
+    /executeAdmitted(?:NativeTransfer|ContractCall|Erc20Transfer)FeeEdit/u,
+  );
+  const walletConnect = read("src/application/walletCallRuntime.native.ts");
+  assert.match(walletConnect, /status\.qualificationBuild !== true/u);
+  assert.match(walletConnect, /status\.canEditEip1559Fees !== true/u);
+  assert.match(walletConnect, /prepareContractCallFeeEditSource/u);
+  assert.doesNotMatch(
+    walletConnect,
+    /executeAdmitted(?:NativeTransfer|ContractCall|Erc20Transfer)FeeEdit/u,
+  );
 });

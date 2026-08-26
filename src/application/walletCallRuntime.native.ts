@@ -37,9 +37,18 @@ import {
 import {
   cancelProductionTransactionExecution,
   executeAndSubmitContractCall,
+  executeAndSubmitContractCallFeeEdit,
   executeAndSubmitNativeTransfer,
+  executeAndSubmitNativeTransferFeeEdit,
   submitProductionSignedTransaction,
 } from "./transactionExecutionRuntime.native";
+import {
+  createCurrentEip1559FeeEditPreparation,
+  discardEip1559FeeEditSource,
+  prepareContractCallFeeEditSource,
+  prepareNativeTransferFeeEditSource,
+  type Eip1559FeeEditReviewSource,
+} from "./eip1559FeeEditRuntime.native";
 import { selectActiveChain } from "./chainRegistry";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
 import {
@@ -254,12 +263,24 @@ export function createProductionWalletCallHandler(
 const EIP155 = /^eip155:([1-9][0-9]*)$/;
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
 const DATA = /^0x(?:[0-9a-f]{2})*$/;
-const TRANSACTION_KEYS = new Set(["from", "to", "value", "data", "chainId"]);
+const TRANSACTION_KEYS = new Set([
+  "from",
+  "to",
+  "value",
+  "data",
+  "chainId",
+  "maxFeePerGas",
+  "maxPriorityFeePerGas",
+]);
 
 type WalletConnectTransaction = Readonly<{
   readonly to: string;
   readonly value: bigint;
   readonly data: `0x${string}`;
+  readonly fees?: Readonly<{
+    readonly maxFeePerGas: bigint;
+    readonly maxPriorityFeePerGas: bigint;
+  }>;
 }>;
 
 function exactRecord(value: unknown): Record<string, unknown> | undefined {
@@ -293,8 +314,9 @@ function chainQuantity(chainId: string): `0x${string}` | undefined {
 
 /**
  * Captures exactly the safe subset Wren can faithfully rebuild. Wallet-supplied
- * nonce, gas, fee, type, access-list, and blob semantics are rejected rather
- * than silently replaced by local preflight values.
+ * Nonce, gas, type, access-list, and blob semantics are rejected rather than
+ * silently replaced. An exact EIP-1559 fee pair is admitted only through the
+ * independent fee-edit proof and protected review.
  */
 function parseWalletConnectTransaction(
   candidate: unknown,
@@ -349,7 +371,59 @@ function parseWalletConnectTransaction(
   ) {
     return;
   }
-  return Object.freeze({ to, value, data: rawData as `0x${string}` });
+  const hasMaximum = record.maxFeePerGas !== undefined;
+  const hasPriority = record.maxPriorityFeePerGas !== undefined;
+  if (hasMaximum !== hasPriority) return;
+  let fees:
+    | Readonly<{
+        maxFeePerGas: bigint;
+        maxPriorityFeePerGas: bigint;
+      }>
+    | undefined;
+  if (hasMaximum && hasPriority) {
+    if (
+      typeof record.maxFeePerGas !== "string" ||
+      !QUANTITY.test(record.maxFeePerGas) ||
+      typeof record.maxPriorityFeePerGas !== "string" ||
+      !QUANTITY.test(record.maxPriorityFeePerGas)
+    ) {
+      return;
+    }
+    const maxFeePerGas = BigInt(record.maxFeePerGas);
+    const maxPriorityFeePerGas = BigInt(record.maxPriorityFeePerGas);
+    if (
+      maxFeePerGas === 0n ||
+      maxPriorityFeePerGas > maxFeePerGas ||
+      maxFeePerGas > (1n << 256n) - 1n
+    ) {
+      return;
+    }
+    fees = Object.freeze({ maxFeePerGas, maxPriorityFeePerGas });
+  }
+  return Object.freeze({
+    to,
+    value,
+    data: rawData as `0x${string}`,
+    ...(fees === undefined ? {} : { fees }),
+  });
+}
+
+async function requestedFeeEdit(
+  database: SQLiteDatabase,
+  source: Eip1559FeeEditReviewSource,
+  fees: NonNullable<WalletConnectTransaction["fees"]>,
+) {
+  if (
+    source.fees.maxFeePerGas === fees.maxFeePerGas &&
+    source.fees.maxPriorityFeePerGas === fees.maxPriorityFeePerGas
+  ) {
+    return undefined;
+  }
+  return createCurrentEip1559FeeEditPreparation(
+    database,
+    source.operation.operationId,
+    fees,
+  );
 }
 
 function transactionHash(result: unknown): string | undefined {
@@ -412,6 +486,9 @@ export function createProductionWalletConnectTransactionHandler(
         request.chainId,
       );
       if (!parsed) return Object.freeze({ outcome: "rejected" as const });
+      if (parsed.fees && status.canEditEip1559Fees !== true) {
+        return Object.freeze({ outcome: "unavailable" as const });
+      }
       const registry = await readEvmChainRegistry(database).catch(
         () => undefined,
       );
@@ -425,63 +502,112 @@ export function createProductionWalletConnectTransactionHandler(
       active?.abort();
       const controller = new AbortController();
       active = controller;
+      let feeSource: Eip1559FeeEditReviewSource | undefined;
       try {
-        const result =
-          parsed.data === "0x"
-            ? status.canSignNativeTransfer === true
-              ? await executeAndSubmitNativeTransfer(
+        const executionOptions = {
+          signal: controller.signal,
+          ...(request.recheckImmediatelyBeforeNative && {
+            beforeNativeSigning: request.recheckImmediatelyBeforeNative,
+          }),
+        };
+        const nativeInput = {
+          signerId: request.account.id,
+          recipient: { kind: "address" as const, address: parsed.to },
+          amountDecimal: formatUnits(
+            parsed.value,
+            registry.selected.nativeCurrency.decimals,
+          ),
+        };
+        const authority = {
+          requestIdentity: opaqueRequestIdentity(request.topic, request.id),
+          approvedChainId: request.chainId,
+          approvedAccount: request.account.address,
+          expiresAt: request.expiresAt,
+        };
+        const params = {
+          version: "2.0.0",
+          chainId: chainQuantity(request.chainId),
+          atomicRequired: false,
+          from: request.account.address,
+          calls: [
+            {
+              to: parsed.to,
+              value: `0x${parsed.value.toString(16)}`,
+              data: parsed.data,
+            },
+          ],
+        };
+        let result;
+        if (parsed.data === "0x" && status.canSignNativeTransfer === true) {
+          if (parsed.fees) {
+            feeSource = await prepareNativeTransferFeeEditSource(
+              database,
+              nativeInput,
+              { signal: controller.signal },
+            );
+            const edit = await requestedFeeEdit(
+              database,
+              feeSource,
+              parsed.fees,
+            );
+            result = edit
+              ? await executeAndSubmitNativeTransferFeeEdit(
                   database,
-                  {
-                    signerId: request.account.id,
-                    recipient: { kind: "address", address: parsed.to },
-                    amountDecimal: formatUnits(
-                      parsed.value,
-                      registry.selected.nativeCurrency.decimals,
-                    ),
-                  },
-                  {
-                    signal: controller.signal,
-                    ...(request.recheckImmediatelyBeforeNative && {
-                      beforeNativeSigning:
-                        request.recheckImmediatelyBeforeNative,
-                    }),
-                  },
+                  nativeInput,
+                  edit,
+                  executionOptions,
                 )
-              : undefined
-            : status.canSignContractCall === true
-              ? await executeAndSubmitContractCall(
+              : await executeAndSubmitNativeTransfer(
                   database,
-                  {
-                    requestIdentity: opaqueRequestIdentity(
-                      request.topic,
-                      request.id,
-                    ),
-                    approvedChainId: request.chainId,
-                    approvedAccount: request.account.address,
-                    expiresAt: request.expiresAt,
-                  },
-                  {
-                    version: "2.0.0",
-                    chainId: chainQuantity(request.chainId),
-                    atomicRequired: false,
-                    from: request.account.address,
-                    calls: [
-                      {
-                        to: parsed.to,
-                        value: `0x${parsed.value.toString(16)}`,
-                        data: parsed.data,
-                      },
-                    ],
-                  },
-                  {
-                    signal: controller.signal,
-                    ...(request.recheckImmediatelyBeforeNative && {
-                      beforeNativeSigning:
-                        request.recheckImmediatelyBeforeNative,
-                    }),
-                  },
+                  nativeInput,
+                  executionOptions,
+                );
+          } else {
+            result = await executeAndSubmitNativeTransfer(
+              database,
+              nativeInput,
+              executionOptions,
+            );
+          }
+        } else if (
+          parsed.data !== "0x" &&
+          status.canSignContractCall === true
+        ) {
+          if (parsed.fees) {
+            feeSource = await prepareContractCallFeeEditSource(
+              database,
+              authority,
+              params,
+              { signal: controller.signal },
+            );
+            const edit = await requestedFeeEdit(
+              database,
+              feeSource,
+              parsed.fees,
+            );
+            result = edit
+              ? await executeAndSubmitContractCallFeeEdit(
+                  database,
+                  authority,
+                  params,
+                  edit,
+                  executionOptions,
                 )
-              : undefined;
+              : await executeAndSubmitContractCall(
+                  database,
+                  authority,
+                  params,
+                  executionOptions,
+                );
+          } else {
+            result = await executeAndSubmitContractCall(
+              database,
+              authority,
+              params,
+              executionOptions,
+            );
+          }
+        }
         const hash = transactionHash(result);
         if (hash) {
           return Object.freeze({
@@ -502,6 +628,12 @@ export function createProductionWalletConnectTransactionHandler(
       } catch {
         return Object.freeze({ outcome: "failed" as const });
       } finally {
+        if (feeSource) {
+          await discardEip1559FeeEditSource(
+            database,
+            feeSource.operation.operationId,
+          ).catch(() => undefined);
+        }
         if (active === controller) active = undefined;
       }
     },
