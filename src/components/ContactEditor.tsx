@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type RefObject,
+} from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import {
@@ -20,6 +26,7 @@ import { WrenFormSection } from "./WrenLedger";
 interface ContactEditorProps {
   readonly initialLabel?: string;
   readonly initialAddress?: string;
+  readonly addressValue?: string;
   readonly initialNote?: string | undefined;
   readonly initialCheckedOutsideWren?: boolean;
   readonly addressEditable: boolean;
@@ -31,6 +38,8 @@ interface ContactEditorProps {
   readonly suggestedLabel?: string | undefined;
   readonly onChange?: () => void;
   readonly onAddressChange?: (value: string) => void;
+  readonly onScanAddress?: (() => void) | undefined;
+  readonly scanAddressRef?: RefObject<ComponentRef<typeof WrenButton> | null>;
   readonly onSave: (value: {
     label: string;
     address: string;
@@ -39,9 +48,15 @@ interface ContactEditorProps {
   }) => void;
 }
 
-export function ContactEditor(props: ContactEditorProps) {
+export function ContactEditor({
+  scanAddressRef,
+  ...props
+}: ContactEditorProps) {
   const [label, setLabel] = useState(props.initialLabel ?? "");
-  const [address, setAddress] = useState(props.initialAddress ?? "");
+  const [internalAddress, setInternalAddress] = useState(
+    props.initialAddress ?? "",
+  );
+  const address = props.addressValue ?? internalAddress;
   const [note, setNote] = useState(props.initialNote ?? "");
   const [checkedOutsideWren, setCheckedOutsideWren] = useState(
     props.initialCheckedOutsideWren ?? false,
@@ -75,26 +90,37 @@ export function ContactEditor(props: ContactEditorProps) {
       title={props.addressEditable ? "Contact details" : "Saved contact"}
     >
       {props.addressEditable ? (
-        <WrenInput
-          ref={addressRef}
-          label="Wallet address"
-          editable={!props.busy}
-          value={address}
-          onChangeText={(value) => {
-            setAddress(value);
-            props.onAddressChange?.(value);
-            props.onChange?.();
-          }}
-          maxLength={255}
-          placeholder="0x… or name.eth"
-          returnKeyType="next"
-          autoCapitalize="none"
-          autoCorrect={false}
-          spellCheck={false}
-          valueRole="technical"
-          style={styles.monoInput}
-          onSubmitEditing={() => labelRef.current?.focus()}
-        />
+        <>
+          <WrenInput
+            ref={addressRef}
+            label="Wallet address"
+            editable={!props.busy}
+            value={address}
+            onChangeText={(value) => {
+              if (props.addressValue === undefined) setInternalAddress(value);
+              props.onAddressChange?.(value);
+              props.onChange?.();
+            }}
+            maxLength={255}
+            placeholder="0x… or name.eth"
+            returnKeyType="next"
+            autoCapitalize="none"
+            autoCorrect={false}
+            spellCheck={false}
+            valueRole="technical"
+            style={styles.monoInput}
+            onSubmitEditing={() => labelRef.current?.focus()}
+          />
+          {props.onScanAddress ? (
+            <WrenButton
+              accessibilityHint="Scans a QR code and fills the wallet address"
+              label="Scan address QR"
+              onPress={props.onScanAddress}
+              ref={scanAddressRef}
+              variant="secondary"
+            />
+          ) : null}
+        </>
       ) : (
         <View style={styles.field}>
           <Text style={styles.label}>Wallet address</Text>

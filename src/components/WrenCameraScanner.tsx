@@ -41,6 +41,8 @@ export type WrenCameraScannerProps = Readonly<{
   onBarcodeScanned: (result: BarcodeScanningResult) => void;
   /** Called only for an error from the current, mounted camera generation. */
   onCameraError?: () => void;
+  /** Rearms owner-side scan admission when a withdrawn preview becomes active again. */
+  onLifecycleActive?: () => void;
   /** Lets an async scan owner withdraw in-flight work on blur/background/close. */
   onLifecycleInactive?: () => void;
   /** Unmount the native preview while caller work is in flight or failed. */
@@ -66,6 +68,7 @@ export function WrenCameraScanner({
   onBarcodeScanned,
   onCameraError,
   onCancel,
+  onLifecycleActive,
   onLifecycleInactive,
   paused = false,
   pausedLabel = "Working…",
@@ -94,6 +97,7 @@ export function WrenCameraScanner({
   const wasActive = useRef(active);
   useLayoutEffect(() => {
     if (wasActive.current && !active) onLifecycleInactive?.();
+    if (!wasActive.current && active) onLifecycleActive?.();
     wasActive.current = active;
     // The ref fences native callbacks queued by a preview that has since unmounted.
     if (lifecycle.current.active !== previewActive) {
@@ -103,7 +107,7 @@ export function WrenCameraScanner({
       };
       setPreviewGeneration(lifecycle.current.generation);
     }
-  }, [active, onLifecycleInactive, previewActive]);
+  }, [active, onLifecycleActive, onLifecycleInactive, previewActive]);
 
   const askForPermission = useCallback(() => {
     setPermissionRequestFailed(false);

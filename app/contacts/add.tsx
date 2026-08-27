@@ -1,8 +1,20 @@
-import { useFocusEffect, useNavigation, useRouter } from "expo-router";
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { getRandomBytesAsync } from "expo-crypto";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState } from "react-native";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
+import { AppState, StyleSheet, Text, View } from "react-native";
 
 import {
   insertContact,
@@ -20,7 +32,13 @@ import {
 } from "../../src/application/ensResolution";
 import { classifyManualRecipientInput } from "../../src/application/sendRecipient";
 import { ContactEditor } from "../../src/components/ContactEditor";
+import { WrenButton } from "../../src/components/WrenButton";
+import { WrenCameraScanner } from "../../src/components/WrenCameraScanner";
+import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { addressQrRejectionCopy } from "../../src/components/send/addressScanCopy";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
+import { parseAddressQr } from "../../src/domain/addressQr";
 
 interface ContactDraft {
   readonly label: string;
@@ -33,12 +51,24 @@ export default function AddContactScreen() {
   const database = useSQLiteContext();
   const navigation = useNavigation();
   const router = useRouter();
+  const params = useLocalSearchParams<{ address?: string | string[] }>();
+  const initialAddress = useMemo(() => {
+    if (typeof params.address !== "string") return "";
+    const input = classifyManualRecipientInput(params.address);
+    return input.kind === "address" ? input.address : "";
+  }, [params.address]);
+  const [address, setAddress] = useState(initialAddress);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [ensStatus, setEnsStatus] = useState<string>();
   const [suggestedLabel, setSuggestedLabel] = useState<string>();
   const [ensObservation, setEnsObservation] =
     useState<EnsResolutionObservation>();
+  const [focused, setFocused] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanError, setScanError] = useState<string>();
+  const scanConsumed = useRef(false);
+  const scanLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const allowRemoval = useRef(false);
@@ -55,6 +85,7 @@ export default function AddContactScreen() {
   useFocusEffect(
     useCallback(() => {
       mounted.current = true;
+      setFocused(true);
       const lifecycle = AppState.addEventListener("change", (next) => {
         if (next === "active") return;
         resolver.current?.abort();
@@ -63,6 +94,10 @@ export default function AddContactScreen() {
       });
       return () => {
         mounted.current = false;
+        setFocused(false);
+        scanConsumed.current = true;
+        setScannerOpen(false);
+        setScanError(undefined);
         resolver.current?.abort();
         ensController.withdraw();
         setEnsStatus(undefined);
@@ -72,6 +107,7 @@ export default function AddContactScreen() {
   );
 
   const addressChanged = (value: string) => {
+    setAddress(value);
     resolver.current?.abort();
     ensController.withdraw();
     setEnsStatus(undefined);
@@ -96,6 +132,17 @@ export default function AddContactScreen() {
       },
     });
   };
+  const closeScanner = useCallback(() => {
+    scanConsumed.current = true;
+    setScannerOpen(false);
+    setScanError(undefined);
+  }, []);
+  const openScanner = useCallback(() => {
+    if (busy) return;
+    scanConsumed.current = false;
+    setScanError(undefined);
+    setScannerOpen(true);
+  }, [busy]);
   useEffect(
     () =>
       navigation.addListener("beforeRemove", (event) => {
@@ -225,29 +272,98 @@ export default function AddContactScreen() {
     else router.replace("/contacts");
   };
   return (
-    <WrenScreen
-      backDisabled={busy}
-      backLabel="Contacts"
-      onBack={goBack}
-      subtitle="Saved labels are reusable across EVM networks."
-      title="Add contact"
-    >
-      <ContactEditor
-        actionLabel="Save contact"
-        addressEditable
-        busy={busy}
-        busyLabel="Saving…"
-        error={error}
-        status={ensStatus}
-        suggestedLabel={suggestedLabel}
-        onAddressChange={addressChanged}
-        onChange={() => {
-          resolver.current?.abort();
-          setError(undefined);
-        }}
-        onSave={(value) => void save(value)}
-      />
-    </WrenScreen>
+    <>
+      <WrenScreen
+        backDisabled={busy}
+        backLabel="Contacts"
+        onBack={goBack}
+        subtitle="Saved labels are reusable across EVM networks."
+        title="Add contact"
+      >
+        <ContactEditor
+          actionLabel="Save contact"
+          addressEditable
+          addressValue={address}
+          busy={busy}
+          busyLabel="Saving…"
+          error={error}
+          status={ensStatus}
+          suggestedLabel={suggestedLabel}
+          onAddressChange={addressChanged}
+          onChange={() => {
+            resolver.current?.abort();
+            setError(undefined);
+          }}
+          onSave={(value) => void save(value)}
+          onScanAddress={openScanner}
+          scanAddressRef={scanLauncherRef}
+        />
+      </WrenScreen>
+      <WrenSheet
+        onClose={closeScanner}
+        restoreFocusRef={scanLauncherRef}
+        scroll={false}
+        title="Scan contact address"
+        visible={scannerOpen}
+      >
+        <WrenCameraScanner
+          focused={focused}
+          instruction="Scan a Wren receive QR or EVM address."
+          onBarcodeScanned={(result) => {
+            if (scanConsumed.current || !focused || !scannerOpen) return;
+            scanConsumed.current = true;
+            const parsed = parseAddressQr(result.data, "native-payment");
+            if (parsed.kind === "rejected") {
+              setScanError(addressQrRejectionCopy(parsed.reason));
+              return;
+            }
+            addressChanged(parsed.address);
+            closeScanner();
+          }}
+          onCameraError={() => {
+            scanConsumed.current = true;
+            setScanError("Camera preview could not start.");
+          }}
+          onCancel={closeScanner}
+          onLifecycleActive={() => {
+            if (!scanError) scanConsumed.current = false;
+          }}
+          onLifecycleInactive={() => {
+            scanConsumed.current = true;
+          }}
+          paused={Boolean(scanError)}
+          title="Contact QR"
+          visible={scannerOpen}
+        >
+          {scanError ? (
+            <View style={styles.scanFeedback}>
+              <Text accessibilityRole="alert" style={styles.scanError}>
+                {scanError}
+              </Text>
+              <WrenButton
+                label="Scan again"
+                onPress={() => {
+                  scanConsumed.current = false;
+                  setScanError(undefined);
+                }}
+                variant="secondary"
+              />
+              <WrenButton
+                label="Cancel"
+                onPress={closeScanner}
+                variant="secondary"
+              />
+            </View>
+          ) : (
+            <WrenButton
+              label="Cancel"
+              onPress={closeScanner}
+              variant="secondary"
+            />
+          )}
+        </WrenCameraScanner>
+      </WrenSheet>
+    </>
   );
 }
 
@@ -263,3 +379,8 @@ function contactPreparationCopy(cause: unknown): string {
   }
   return "Couldn’t prepare contact. Try again.";
 }
+
+const styles = StyleSheet.create({
+  scanFeedback: { gap: wrenSpace[3] },
+  scanError: { ...wrenTextStyles.small, color: wrenColors.danger },
+});

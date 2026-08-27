@@ -34,12 +34,15 @@ import { WrenStateView } from "../WrenStateView";
 import { TransactionLifecycle } from "./TransactionLifecycle";
 
 export function ActivityDetailScreen({
+  actionFailure,
   copyFeedback,
   copyFailure,
   eip7702Clearance,
   onBack,
   onCheckStatus,
   onCopy,
+  onOpenCounterpartyContact,
+  onOpenExplorer,
   onRefresh,
   onCancelReplacement,
   onCheckReplacement,
@@ -47,6 +50,7 @@ export function ActivityDetailScreen({
   onRequestRetry,
   onRequestReplacementRetry,
   onSpeedUp,
+  onSaveCounterparty,
   onSubmitSigned,
   recoveryAction,
   recoveryNotice,
@@ -60,12 +64,15 @@ export function ActivityDetailScreen({
   titleRef,
   valuesHidden = true,
 }: Readonly<{
+  actionFailure?: string | undefined;
   copyFeedback?: "From" | "To" | "Transaction hash" | undefined;
   copyFailure?: string | undefined;
   eip7702Clearance: Eip7702ClearanceViewState;
   onBack: () => void;
   onCheckStatus: () => void;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
+  onOpenCounterpartyContact?: (() => void) | undefined;
+  onOpenExplorer?: (() => void) | undefined;
   onRefresh: () => void;
   onCancelReplacement: () => void;
   onCheckReplacement: () => void;
@@ -73,6 +80,7 @@ export function ActivityDetailScreen({
   onRequestRetry: (launcher: unknown) => void;
   onRequestReplacementRetry: () => void;
   onSpeedUp: () => void;
+  onSaveCounterparty?: (() => void) | undefined;
   onSubmitSigned: () => void;
   recoveryAction?: "check" | "retry" | "submit" | undefined;
   recoveryNotice?:
@@ -138,11 +146,15 @@ export function ActivityDetailScreen({
       {snapshot.phase === "ready" || snapshot.phase === "stale" ? (
         snapshot.detail ? (
           <DetailContent
+            actionFailure={actionFailure}
             copyFeedback={copyFeedback}
             copyFailure={copyFailure}
             detail={snapshot.detail}
             eip7702Clearance={eip7702Clearance}
             onCopy={onCopy}
+            onOpenCounterpartyContact={onOpenCounterpartyContact}
+            onOpenExplorer={onOpenExplorer}
+            onSaveCounterparty={onSaveCounterparty}
             recoveryNotice={recoveryNotice}
             replacementNotice={replacementNotice}
             replacementView={replacementView}
@@ -359,11 +371,15 @@ function ErrorState({ onRefresh }: Readonly<{ onRefresh: () => void }>) {
 }
 
 function DetailContent({
+  actionFailure,
   copyFeedback,
   copyFailure,
   detail,
   eip7702Clearance,
   onCopy,
+  onOpenCounterpartyContact,
+  onOpenExplorer,
+  onSaveCounterparty,
   recoveryNotice,
   replacementNotice,
   replacementView,
@@ -371,11 +387,15 @@ function DetailContent({
   tokenPresentation,
   valuesHidden,
 }: Readonly<{
+  actionFailure?: string | undefined;
   copyFeedback?: "From" | "To" | "Transaction hash" | undefined;
   copyFailure?: string | undefined;
   detail: ActivityDetail;
   eip7702Clearance: Eip7702ClearanceViewState;
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
+  onOpenCounterpartyContact?: (() => void) | undefined;
+  onOpenExplorer?: (() => void) | undefined;
+  onSaveCounterparty?: (() => void) | undefined;
   recoveryNotice?:
     | Readonly<{ message: string; tone: "danger" | "success" | "warning" }>
     | undefined;
@@ -410,6 +430,7 @@ function DetailContent({
           valuesHidden,
         )
       : undefined;
+  const counterpartyAction = onOpenCounterpartyContact ?? onSaveCounterparty;
 
   return (
     <View style={styles.flow}>
@@ -487,6 +508,43 @@ function DetailContent({
           />
         ) : null}
       </DetailSection>
+
+      {counterpartyAction || onOpenExplorer ? (
+        <View style={styles.detailActions}>
+          {counterpartyAction ? (
+            <WrenButton
+              accessibilityHint={
+                onOpenCounterpartyContact
+                  ? "Opens the saved contact for this transfer recipient"
+                  : "Prefills this transfer recipient in a new local contact"
+              }
+              label={
+                onOpenCounterpartyContact ? "View contact" : "Save recipient"
+              }
+              onPress={counterpartyAction}
+              style={styles.detailAction}
+              variant="secondary"
+            />
+          ) : null}
+          {onOpenExplorer ? (
+            <WrenButton
+              accessibilityHint="Leaves Wren to open this exact transaction"
+              label="View on explorer"
+              onPress={onOpenExplorer}
+              style={styles.detailAction}
+              variant="secondary"
+            />
+          ) : null}
+        </View>
+      ) : null}
+
+      {actionFailure ? (
+        <WrenNotice
+          message={actionFailure}
+          title="Action unavailable"
+          tone="danger"
+        />
+      ) : null}
 
       {local.kind === "eip7702-revocation" ? (
         <DetailSection title="Delegation clearance">
@@ -896,6 +954,12 @@ function copyControlCopy(
 const styles = StyleSheet.create({
   title: wrenTextStyles.title,
   flow: { gap: wrenSpace[4] },
+  detailActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: wrenSpace[3],
+  },
+  detailAction: { flexBasis: 132, flexGrow: 1 },
   copyValue: {
     alignItems: "center",
     flexDirection: "row",

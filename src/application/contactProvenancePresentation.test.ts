@@ -47,7 +47,7 @@ test("contact save, list, and the Send picker preserve conditional local provena
   assert.match(contactList, /compactContactOutsideWrenStatus/u);
   assert.match(contactList, /not verified by Wren/u);
   assert.match(sendComposer, /not verified by Wren/u);
-  assert.match(sendComposer, /contactProvenance\(item\)/u);
+  assert.match(sendComposer, /contactProvenance\(choice\.contact\)/u);
   assert.doesNotMatch(sendComposer, /contactProvenance\(props\.contact\)/u);
   assert.match(sendComposer, /compactContactOutsideWrenStatus\(/u);
   assert.match(sendComposer, /<ResolvedRecipient/u);
@@ -79,6 +79,24 @@ test("add contact resolves ENS while typing and seeds only an untouched name", (
     addContact.indexOf('addressInput.kind === "invalid"') <
       addContact.indexOf("inFlight.current = true"),
   );
+});
+
+test("add contact accepts validated prefills and QR scans without bypassing its form", () => {
+  assert.match(
+    addContact,
+    /useLocalSearchParams<\{ address\?: string \| string\[\] \}>/u,
+  );
+  assert.match(addContact, /classifyManualRecipientInput\(params\.address\)/u);
+  assert.match(addContact, /<WrenCameraScanner/u);
+  assert.match(addContact, /parseAddressQr\(result\.data, "native-payment"\)/u);
+  assert.match(addContact, /addressChanged\(parsed\.address\)/u);
+  assert.match(
+    addContact,
+    /onLifecycleActive=\{\(\) => \{[\s\S]*scanConsumed\.current = false/u,
+  );
+  assert.match(addContact, /restoreFocusRef=\{scanLauncherRef\}/u);
+  assert.match(addContact, /addressValue=\{address\}/u);
+  assert.match(editor, /label="Scan address QR"/u);
 });
 
 test("contact editing leads with the address and has an explicit comparison purpose", () => {

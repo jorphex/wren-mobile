@@ -36,6 +36,7 @@ function chain(url = "https://rpc.example.test/"): EvmChainConfig {
     id: "eip155:1",
     name: "Ethereum",
     nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+    explorer: "https://etherscan.io",
     rpcEndpoints: [{ id: "primary", url, enabled: true }],
     source: "builtin",
     enabled: true,
@@ -211,6 +212,7 @@ describe("activity detail reader", () => {
     assert.equal(fresh.phase, "ready");
     assert.equal(fresh.detail.receipt?.blockNumber, "0x64");
     assert.equal(fresh.detail.receipt?.confirmations, 1n);
+    assert.equal(fresh.detail.chain.explorer, "https://etherscan.io/");
     assert.equal("rawTransaction" in fresh.detail.local, false);
   });
 

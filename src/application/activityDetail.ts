@@ -53,6 +53,7 @@ export interface ActivityDetail {
     readonly id: `eip155:${string}`;
     readonly name: string;
     readonly nativeCurrency: EvmNativeCurrency | null;
+    readonly explorer: string | null;
     /** Exact local availability; non-enabled values never permit RPC evidence. */
     readonly availability: ActivityDetailChainAvailability;
   }>;
@@ -231,6 +232,7 @@ function detail(
       id: operation.chainId,
       name: chain?.name ?? operation.chainId,
       nativeCurrency: chain?.nativeCurrency ?? null,
+      explorer: chain?.explorer ?? null,
       availability: chainAvailability,
     }),
     status,

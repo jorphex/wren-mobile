@@ -69,8 +69,18 @@ test("Activity detail presents lifecycle, exact evidence, and in-place recovery"
   assert.doesNotMatch(screen, /detail\.chain\.configuration/u);
   assert.doesNotMatch(
     screen,
-    /rawTransaction|unsignedTransaction|signedTransaction|explorer|share|simulate/iu,
+    /rawTransaction|unsignedTransaction|signedTransaction|share|simulate/iu,
   );
+  assert.match(
+    screen,
+    /onOpenCounterpartyContact \? "View contact" : "Save recipient"/u,
+  );
+  assert.match(screen, /label="View on explorer"/u);
+  assert.match(route, /activityCounterpartyContactAction/u);
+  assert.match(route, /activityExplorerTransactionUrl/u);
+  assert.match(route, /Linking\.openURL\(explorerUrl\)/u);
+  assert.match(route, /navigateOnce\(\{[\s\S]*pathname: "\/contacts\/add"/u);
+  assert.match(route, /navigateOnce\(\{[\s\S]*pathname: "\/contacts\/\[id\]"/u);
   assert.match(route, /submitProductionSignedTransaction/u);
   assert.match(route, /reconcileProductionUncertainTransaction/u);
   assert.match(route, /retryProductionUncertainTransaction/u);

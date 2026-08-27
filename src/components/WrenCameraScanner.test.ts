@@ -11,6 +11,10 @@ test("camera shell unmounts inactive previews and fences queued native callbacks
   );
   assert.match(source, /previewActive \? \([\s\S]*?<CameraView/u);
   assert.match(source, /lifecycle\.current\.generation !== previewGeneration/u);
+  assert.match(
+    source,
+    /if \(!wasActive\.current && active\) onLifecycleActive\?\.\(\)/u,
+  );
   assert.match(source, /onLifecycleInactive\?\.\(\)/u);
   assert.match(source, /barcodeTypes: \["qr"\]/u);
   assert.match(source, /facing="back"/u);

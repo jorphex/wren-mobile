@@ -1,4 +1,5 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import * as Linking from "expo-linking";
 import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -10,6 +11,12 @@ import {
 } from "react-native";
 
 import { useActivityDetail } from "../../src/application/useActivityDetail";
+import {
+  activityCounterpartyContactAction,
+  activityExplorerTransactionUrl,
+} from "../../src/application/activityDetailConvenience";
+import { readAccountRegistryInTransaction } from "../../src/adapters/sqlite/accountRegistry";
+import { listContactsInTransaction } from "../../src/adapters/sqlite/contacts";
 import {
   reconcileProductionUncertainTransaction,
   retryProductionUncertainTransaction,
@@ -28,7 +35,10 @@ import {
 import { ActivityDetailScreen } from "../../src/components/activity/ActivityDetailScreen";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useSingleAction } from "../../src/components/useSingleAction";
+import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
+import type { Account } from "../../src/domain/account";
+import type { Contact } from "../../src/domain/contact";
 
 type CopyLabel = "From" | "To" | "Transaction hash";
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
@@ -38,6 +48,8 @@ export default function ActivityDetailRoute() {
   const database = useSQLiteContext();
   const router = useRouter();
   const copyAction = useSingleAction();
+  const externalAction = useSingleAction();
+  const navigateOnce = useSingleNavigation();
   const params = useLocalSearchParams<{ operationId?: string | string[] }>();
   const titleRef = useRef<Text>(null);
   const retryLauncherRef = useRef<unknown>(null);
@@ -46,12 +58,21 @@ export default function ActivityDetailRoute() {
   const recoveryController = useRef<AbortController | undefined>(undefined);
   const replacementController = useRef<AbortController | undefined>(undefined);
   const replacementGeneration = useRef(0);
+  const counterpartyDirectoryGeneration = useRef(0);
   const copyGeneration = useRef(0);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
   const [copyFeedback, setCopyFeedback] = useState<CopyLabel>();
   const [copyFailure, setCopyFailure] = useState<string>();
+  const [actionFailure, setActionFailure] = useState<string>();
+  const [counterpartyDirectory, setCounterpartyDirectory] = useState<
+    | Readonly<{
+        accounts: readonly Account[];
+        contacts: readonly Contact[];
+      }>
+    | undefined
+  >();
   const [recoveryAction, setRecoveryAction] = useState<
     "check" | "retry" | "submit"
   >();
@@ -110,6 +131,20 @@ export default function ActivityDetailRoute() {
     loadedTokenPresentation.identity === tokenIdentity
       ? loadedTokenPresentation.value
       : undefined;
+  const counterpartyContactAction =
+    detail.detail && counterpartyDirectory
+      ? activityCounterpartyContactAction(
+          detail.detail.local,
+          counterpartyDirectory.accounts,
+          counterpartyDirectory.contacts,
+        )
+      : undefined;
+  const explorerUrl = detail.detail
+    ? activityExplorerTransactionUrl(
+        detail.detail.chain.explorer,
+        detail.detail.local.transactionHash,
+      )
+    : undefined;
 
   const refreshReplacement = useCallback(async () => {
     if (!operationId || !focused.current || !appActive.current) return;
@@ -187,15 +222,50 @@ export default function ActivityDetailRoute() {
     setCopyFailure(undefined);
   }, []);
 
+  const loadCounterpartyDirectory = useCallback(async () => {
+    const directoryGeneration = ++counterpartyDirectoryGeneration.current;
+    if (!focused.current || !appActive.current) return;
+    try {
+      let captured:
+        | Readonly<{
+            accounts: readonly Account[];
+            contacts: readonly Contact[];
+          }>
+        | undefined;
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        const registry = await readAccountRegistryInTransaction(transaction);
+        const contacts = await listContactsInTransaction(transaction);
+        captured = Object.freeze({
+          accounts: registry.accounts,
+          contacts,
+        });
+      });
+      if (
+        captured &&
+        focused.current &&
+        appActive.current &&
+        directoryGeneration === counterpartyDirectoryGeneration.current
+      ) {
+        setCounterpartyDirectory(captured);
+      }
+    } catch {
+      // Contact shortcuts are optional; exact transaction detail remains usable.
+    }
+  }, [database]);
+
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      setActionFailure(undefined);
+      setCounterpartyDirectory(undefined);
+      void loadCounterpartyDirectory();
       const frame = requestAnimationFrame(() => {
         const handle = findNodeHandle(titleRef.current);
         if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
       });
       return () => {
         focused.current = false;
+        counterpartyDirectoryGeneration.current += 1;
         recoveryController.current?.abort();
         recoveryController.current = undefined;
         replacementController.current?.abort();
@@ -203,6 +273,7 @@ export default function ActivityDetailRoute() {
         replacementGeneration.current += 1;
         cancelAnimationFrame(frame);
         clearCopyFeedback();
+        setActionFailure(undefined);
         setRecoveryAction(undefined);
         setRetryReviewVisible(false);
         setReplacementView(undefined);
@@ -211,7 +282,7 @@ export default function ActivityDetailRoute() {
         setReplacementRetryReady(false);
         setReplacementRetryReviewVisible(false);
       };
-    }, [clearCopyFeedback]),
+    }, [clearCopyFeedback, loadCounterpartyDirectory]),
   );
 
   useEffect(() => clearCopyFeedback, [clearCopyFeedback]);
@@ -219,7 +290,13 @@ export default function ActivityDetailRoute() {
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       appActive.current = nextState === "active";
+      if (appActive.current && focused.current) {
+        void loadCounterpartyDirectory();
+      } else if (!appActive.current) {
+        counterpartyDirectoryGeneration.current += 1;
+      }
       if (!appActive.current) clearCopyFeedback();
+      if (!appActive.current) setActionFailure(undefined);
       if (!appActive.current) {
         recoveryController.current?.abort();
         recoveryController.current = undefined;
@@ -238,7 +315,7 @@ export default function ActivityDetailRoute() {
       }
     });
     return () => subscription.remove();
-  }, [clearCopyFeedback]);
+  }, [clearCopyFeedback, loadCounterpartyDirectory]);
 
   const copy = useCallback(async (value: string, label: CopyLabel) => {
     if (!focused.current || !appActive.current) return;
@@ -281,6 +358,45 @@ export default function ActivityDetailRoute() {
     },
     [copy, copyAction],
   );
+  const openExplorer = useCallback(() => {
+    if (!explorerUrl || !focused.current || !appActive.current) return;
+    externalAction.run(async () => {
+      setActionFailure(undefined);
+      try {
+        await Linking.openURL(explorerUrl);
+      } catch {
+        if (focused.current && appActive.current) {
+          setActionFailure("The transaction explorer could not be opened.");
+        }
+      }
+    });
+  }, [explorerUrl, externalAction]);
+  const saveCounterparty = useCallback(() => {
+    if (
+      counterpartyContactAction?.kind !== "save" ||
+      !focused.current ||
+      !appActive.current
+    )
+      return;
+    setActionFailure(undefined);
+    navigateOnce({
+      pathname: "/contacts/add",
+      params: { address: counterpartyContactAction.address },
+    });
+  }, [counterpartyContactAction, navigateOnce]);
+  const openCounterpartyContact = useCallback(() => {
+    if (
+      counterpartyContactAction?.kind !== "open" ||
+      !focused.current ||
+      !appActive.current
+    )
+      return;
+    setActionFailure(undefined);
+    navigateOnce({
+      pathname: "/contacts/[id]",
+      params: { id: counterpartyContactAction.contactId },
+    });
+  }, [counterpartyContactAction, navigateOnce]);
   const onBack = useCallback(() => {
     clearCopyFeedback();
     if (router.canGoBack()) router.back();
@@ -512,12 +628,17 @@ export default function ActivityDetailRoute() {
   return (
     <>
       <ActivityDetailScreen
+        {...(actionFailure === undefined ? {} : { actionFailure })}
         eip7702Clearance={clearance}
         {...(copyFeedback === undefined ? {} : { copyFeedback })}
         {...(copyFailure === undefined ? {} : { copyFailure })}
         onBack={onBack}
         onCheckStatus={() => void runRecovery("check")}
         onCopy={onCopy}
+        {...(explorerUrl ? { onOpenExplorer: openExplorer } : {})}
+        {...(counterpartyContactAction?.kind === "open"
+          ? { onOpenCounterpartyContact: openCounterpartyContact }
+          : {})}
         onRefresh={detail.refresh}
         onRequestRetry={requestRetry}
         onSubmitSigned={() => void runRecovery("submit")}
@@ -532,6 +653,9 @@ export default function ActivityDetailRoute() {
         onDiscardReplacement={() => void runReplacementRecovery("discard")}
         onRequestReplacementRetry={() => setReplacementRetryReviewVisible(true)}
         onSpeedUp={() => void runReplacement("speed-up")}
+        {...(counterpartyContactAction?.kind === "save"
+          ? { onSaveCounterparty: saveCounterparty }
+          : {})}
         retryReady={retryReady}
         snapshot={detail}
         {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
