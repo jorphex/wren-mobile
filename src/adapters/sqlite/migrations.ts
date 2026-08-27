@@ -78,7 +78,11 @@ import {
 // copied as one transaction; no quote or signing authority is introduced.
 // v28 adds one public-only account id which records an admitted account whose
 // complete SQLite, native, and WalletConnect activation still needs to settle.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 28;
+// v29 attempted to replace Wren's unchanged built-in Base RPC endpoint after
+// that endpoint stopped serving transaction receipts without a personal
+// token. v30 repairs the comparison for the canonical trailing-slash URL that
+// is actually persisted, including profiles which already advanced to v29.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 30;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -202,6 +206,10 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
 
     await validateChainPersistence(transaction);
+
+    if (currentVersion < 30) {
+      await migrateDefaultBaseRpcEndpoint(transaction);
+    }
 
     const creatingContactSchema = currentVersion <= 4;
     if (creatingContactSchema) {
@@ -472,6 +480,21 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
 
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
+}
+
+async function migrateDefaultBaseRpcEndpoint(database: SQLiteDatabase) {
+  await database.runAsync(
+    `UPDATE rpc_endpoints
+     SET url = $replacement
+     WHERE chain_id = 'eip155:8453'
+       AND endpoint_id = 'rpc-1'
+       AND position = 0
+       AND url = $retired`,
+    {
+      $replacement: "https://mainnet.base.org/",
+      $retired: "https://base-rpc.publicnode.com/",
+    },
+  );
 }
 
 function validateLegacyWatchAccount(row: LegacyAccountRow) {

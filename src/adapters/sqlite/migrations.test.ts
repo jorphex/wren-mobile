@@ -241,6 +241,46 @@ function dropV26PhaseOnePersistenceFixture(database: DatabaseSync): void {
 }
 
 describe("public database migrations", () => {
+  test("repairs the canonical built-in Base receipt endpoint after v29", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    database
+      .prepare(
+        "UPDATE rpc_endpoints SET url = ? WHERE chain_id = 'eip155:8453' AND position = 0",
+      )
+      .run("https://base-rpc.publicnode.com/");
+    database.exec("PRAGMA user_version = 29;");
+
+    await migratePublicDatabase(adapter);
+
+    assert.equal(
+      database
+        .prepare(
+          "SELECT url FROM rpc_endpoints WHERE chain_id = 'eip155:8453' AND position = 0",
+        )
+        .get()?.url,
+      "https://mainnet.base.org/",
+    );
+
+    database
+      .prepare(
+        "UPDATE rpc_endpoints SET url = ? WHERE chain_id = 'eip155:8453' AND position = 0",
+      )
+      .run("https://base.example.com");
+    database.exec("PRAGMA user_version = 29;");
+    await migratePublicDatabase(adapter);
+    assert.equal(
+      database
+        .prepare(
+          "SELECT url FROM rpc_endpoints WHERE chain_id = 'eip155:8453' AND position = 0",
+        )
+        .get()?.url,
+      "https://base.example.com",
+    );
+    database.close();
+  });
+
   test("upgrades v27 with one strict empty public-only activation intent", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);

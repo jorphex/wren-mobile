@@ -329,7 +329,7 @@ export const DEFAULT_EVM_CHAINS: readonly EvmChainConfig[] = Object.freeze([
     "Base",
     ETHER,
     "https://basescan.org",
-    "https://base-rpc.publicnode.com",
+    "https://mainnet.base.org",
   ),
   builtinChain(
     747474,
