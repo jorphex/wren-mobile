@@ -5,6 +5,10 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
 import type { VaultStatus } from "../ports/vault";
+import {
+  isProtectedNativePresentationActive,
+  waitForProtectedNativePresentations,
+} from "../adapters/nativeVault/nativePresentation";
 
 type VaultLifecycleState =
   | { readonly phase: "starting"; readonly status?: never }
@@ -68,18 +72,39 @@ export function useVaultLifecycle(database: SQLiteDatabase) {
 
     const authoritySubscription = nativeAuthorityCoordinator.subscribeStatus(
       () => {
-        if (foreground) load(true);
+        if (foreground && !isProtectedNativePresentationActive()) load(true);
       },
     );
 
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") {
         foreground = true;
+        if (isProtectedNativePresentationActive()) {
+          const resumeGeneration = ++generation;
+          void waitForProtectedNativePresentations().then((shouldRefresh) => {
+            if (
+              shouldRefresh &&
+              mounted &&
+              foreground &&
+              resumeGeneration === generation
+            ) {
+              load(true);
+            }
+          });
+          return;
+        }
         load(true);
         return;
       }
 
       foreground = false;
+      if (isProtectedNativePresentationActive()) {
+        // The native presenter owns lifecycle cancellation and authority while
+        // its dialog or system authentication UI is active. Re-locking here
+        // would interrupt that exact review and clear its admission snapshot.
+        generation += 1;
+        return;
+      }
       const lockGeneration = ++generation;
       setState({ phase: "starting" });
       const lock = nativeAuthorityCoordinator.lockForLifecycle();

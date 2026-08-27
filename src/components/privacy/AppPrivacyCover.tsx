@@ -16,7 +16,10 @@ import {
   nativeAuthorityCoordinator,
   refreshNativeSecretAccountAuthority,
 } from "../../application/nativeSecretAccounts";
-import { isProtectedNativePresentationActive } from "../../adapters/nativeVault/nativePresentation";
+import {
+  isProtectedNativePresentationActive,
+  withProtectedNativePresentation,
+} from "../../adapters/nativeVault/nativePresentation";
 import { WrenButton } from "../WrenButton";
 import { WrenMark } from "../WrenMark";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
@@ -69,13 +72,19 @@ export function AppPrivacyCover({
     try {
       await lockTask.current;
       if (!isCurrent()) return;
-      const result = await LocalAuthentication.authenticateAsync({
-        biometricsSecurityLevel: "strong",
-        cancelLabel: "Cancel",
-        disableDeviceFallback: false,
-        promptDescription: "Authenticate to continue.",
-        promptMessage: "Unlock Wren",
-      });
+      const result = await withProtectedNativePresentation(
+        () =>
+          LocalAuthentication.authenticateAsync({
+            biometricsSecurityLevel: "strong",
+            cancelLabel: "Cancel",
+            disableDeviceFallback: false,
+            promptDescription: "Authenticate to continue.",
+            promptMessage: "Unlock Wren",
+          }),
+        // A cancelled app-entry prompt must leave native authority locked.
+        // Successful authentication performs its own exact reconciliation.
+        { refreshLifecycle: false },
+      );
       if (!result.success) {
         if (isCurrent()) {
           setMessage("Wren stays locked.");
