@@ -137,6 +137,35 @@ test("qualification Send owns fee editing without importing admitted seams", asy
   );
 });
 
+test("token review reports the exact safe native failure stage instead of one generic fallback", async () => {
+  const [route, android, ios] = await Promise.all([
+    read("app/send/index.tsx"),
+    read(
+      "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/WrenVaultModule.kt",
+    ),
+    read("modules/wren-vault/ios/WrenVaultModule.swift"),
+  ]);
+  for (const code of [
+    "E_ERC20_TRANSFER_REQUEST",
+    "E_ERC20_TRANSFER_AUTHORITY",
+    "E_ERC20_TRANSFER_ANALYSIS",
+  ]) {
+    assert.match(route, new RegExp(code, "u"));
+    assert.match(android, new RegExp(code, "u"));
+    assert.match(ios, new RegExp(code, "u"));
+  }
+  assert.match(route, /Finish the open secure action, then try again\./u);
+  assert.match(
+    route,
+    /The selected account or network changed\. Review again\./u,
+  );
+  assert.match(route, /Prepared transfer data changed\. Review again\./u);
+  assert.match(
+    route,
+    /The prepared transfer did not match final checks\. Review again\./u,
+  );
+});
+
 test("recipient scanner remains vertically reachable on short and large-text screens", async () => {
   const composer = await read("src/components/send/SendComposer.tsx");
   const scanner = composer.slice(

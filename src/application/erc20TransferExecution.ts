@@ -81,7 +81,11 @@ interface Erc20TransferPreflightOptions {
   readonly signal?: AbortSignal;
 }
 
-const EXECUTION_TIMEOUT_MS = 30_000;
+// Token preparation performs the ordinary contract rail plus two balance
+// reads and, on Base, an exact L1 data-fee call. Keep the whole-flow fence
+// aligned with the native evidence TTL instead of consuming half of that
+// review window before the protected presenter can open.
+const EXECUTION_TIMEOUT_MS = 60_000;
 
 function balanceCall(account: string): `0x${string}` {
   return `0x70a08231${account.slice(2).toLowerCase().padStart(64, "0")}`;

@@ -1301,17 +1301,27 @@ class WrenVaultModule : Module() {
           else -> {
             val parsed = AndroidErc20TransferRequestParser.parse(request, System.currentTimeMillis())
             val snapshot = vaultSnapshots.current()
-            if (parsed == null || parsed.admittedSigner() != snapshot.selectedSigner ||
+            if (parsed == null) {
+              promise.reject(
+                "E_ERC20_TRANSFER_REQUEST",
+                "The token transfer request could not be read.",
+                null,
+              )
+            } else if (parsed.admittedSigner() != snapshot.selectedSigner ||
               parsed.selectedChainAuthority() != snapshot.selectedChainAuthority
             ) {
-              parsed?.clear()
+              parsed.clear()
               promise.reject(
-                "E_ERC20_TRANSFER_INVALID_REQUEST", "The token transfer request is invalid.", null,
+                "E_ERC20_TRANSFER_AUTHORITY",
+                "The selected account or network changed before review.",
+                null,
               )
             } else if (parsed.feeEdit != null && !AndroidBuildCapabilities.eip1559FeeEditEnabled) {
               parsed.clear()
               promise.reject(
-                "E_ERC20_TRANSFER_INVALID_REQUEST", "User fee editing is unavailable in this build.", null,
+                "E_ERC20_TRANSFER_FEE_POLICY",
+                "User fee editing is unavailable in this build.",
+                null,
               )
             } else {
               val admissionIsCurrent = {
@@ -1323,7 +1333,9 @@ class WrenVaultModule : Module() {
               val facts = reviewController.review(System.currentTimeMillis())
               if (facts == null) {
                 promise.reject(
-                  "E_ERC20_TRANSFER_INVALID_REQUEST", "The token transfer request is invalid.", null,
+                  "E_ERC20_TRANSFER_ANALYSIS",
+                  "The token transfer did not match its final checks.",
+                  null,
                 )
               } else {
                 AndroidErc20TransferSigningFlowController(

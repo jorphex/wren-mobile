@@ -1649,11 +1649,11 @@ public class WrenVaultModule: Module {
         return
       }
       guard var parsed = IOSErc20TransferRequestParser.parse(request) else {
-        promise.reject("E_ERC20_TRANSFER_INVALID_REQUEST", "The token transfer request is invalid.")
+        promise.reject("E_ERC20_TRANSFER_REQUEST", "The token transfer request could not be read.")
         return
       }
       guard let admission = erc20TransferAdmission(for: parsed) else {
-        parsed.clear(); promise.reject("E_ERC20_TRANSFER_UNAVAILABLE", "The selected signing account is unavailable.")
+        parsed.clear(); promise.reject("E_ERC20_TRANSFER_AUTHORITY", "The selected account or network changed before review.")
         return
       }
       let reviewCandidate = parsed
@@ -1662,7 +1662,7 @@ public class WrenVaultModule: Module {
         admissionIsCurrent: { [weak self] in self?.erc20TransferAdmissionIsCurrent(admission, for: reviewCandidate) == true }
       )
       guard let facts = reviewController.review(nowMs: IOSErc20TransferRequestParser.currentTimeMs) else {
-        parsed.clear(); promise.reject("E_ERC20_TRANSFER_INVALID_REQUEST", "The token transfer request is invalid.")
+        parsed.clear(); promise.reject("E_ERC20_TRANSFER_ANALYSIS", "The token transfer did not match its final checks.")
         return
       }
       guard let viewController = appContext?.utilities?.currentViewController() else {

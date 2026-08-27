@@ -417,6 +417,21 @@ mod tests {
             preflight_review_fingerprint: [4; 32],
         }
     }
+    fn hex_bytes(value: &str) -> Vec<u8> {
+        assert!(value.len().is_multiple_of(2));
+        value
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| {
+                let digit = |byte: u8| match byte {
+                    b'0'..=b'9' => byte - b'0',
+                    b'a'..=b'f' => byte - b'a' + 10,
+                    _ => panic!("invalid test hex"),
+                };
+                (digit(pair[0]) << 4) | digit(pair[1])
+            })
+            .collect()
+    }
     #[test]
     fn exact_transfer_only() {
         let token = [0x11; 20];
@@ -443,6 +458,29 @@ mod tests {
             analyze_erc20_transfer(&tx(&data, &[1], &token), &admission(token)).unwrap_err(),
             Erc20TransferError::NonZeroNativeValue
         );
+    }
+
+    #[test]
+    fn production_shaped_base_usdc_transfer_is_admitted() {
+        let unsigned = hex_bytes(
+            "02f869822105193283608f6f82ee6194833589fcd6edb6e08f4c7c32d4f71b54bda0291380b844a9059cbb00000000000000000000000028c6c06298d514db089934071355e5743bf21d600000000000000000000000000000000000000000000000000000000000000001c0",
+        );
+        let mut admitted = admission(
+            hex_bytes("833589fcd6edb6e08f4c7c32d4f71b54bda02913")
+                .try_into()
+                .unwrap(),
+        );
+        admitted.selected_signer = EvmAddress::from_bytes(
+            hex_bytes("28c6c06298d514db089934071355e5743bf21d60")
+                .try_into()
+                .unwrap(),
+        );
+        admitted.chain_id = u64_word(8453);
+        admitted.token_decimals = 6;
+        let analysis = analyze_erc20_transfer(&unsigned, &admitted).unwrap();
+        assert_eq!(analysis.chain_id(), &u64_word(8453));
+        assert_eq!(analysis.amount()[31], 1);
+        assert_eq!(analysis.recipient(), admitted.selected_signer);
     }
 
     #[test]

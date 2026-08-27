@@ -78,6 +78,60 @@ class AndroidErc20TransferGateTest {
     assertNull(AndroidErc20TransferRequestParser.parse(mainnet + ("reviewEvidence" to evidence), now))
   }
 
+  @Test fun `production shaped Base USDC private key request reaches native review`() {
+    val now = 1_700_000_000_000L
+    val signer = "0x28C6c06298d514Db089934071355E5743bf21d60"
+    val vault = "2".repeat(32)
+    val token = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    val data = "0xa9059cbb${"0".repeat(24)}${signer.substring(2).lowercase()}${"1".padStart(64, '0')}"
+    val unsigned = "0x02f869822105193283608f6f82ee6194833589fcd6edb6e08f4c7c32d4f71b54bda0291380b844" +
+      data.substring(2) + "c0"
+    val request = mapOf<String, Any?>(
+      "kind" to "erc20Transfer", "phase" to "erc20-transfer-signing-request",
+      "profile" to "erc20-transfer-type2-v1", "confirmable" to false,
+      "operationId" to "txop:${"ab".repeat(16)}",
+      "signer" to mapOf(
+        "id" to "local:$vault:${signer.lowercase()}", "type" to "private-key",
+        "address" to signer, "vaultId" to vault,
+      ),
+      "chain" to mapOf(
+        "id" to "eip155:8453", "name" to "Base", "testnet" to false,
+        "currency" to mapOf("symbol" to "ETH", "decimals" to 18),
+      ),
+      "token" to mapOf(
+        "contractAddress" to token, "decimals" to 6,
+        "provenanceFingerprint" to "0x93e1a4c7197a011380426cc133f896902578bfd893ff74a11b87466ad1fdbb95",
+      ),
+      "transfer" to mapOf("recipient" to signer, "amount" to "1"),
+      "transaction" to mapOf(
+        "chainId" to "8453", "nonce" to "25", "to" to token, "value" to "0",
+        "data" to data, "gasLimit" to "61025", "maxFeePerGas" to "6328175",
+        "maxPriorityFeePerGas" to "50", "unsignedSerialized" to unsigned,
+      ),
+      "reviewEvidence" to mapOf(
+        "maximumNativeFee" to "386710172559", "tokenBalanceAfter" to "104382273",
+        "nativeBalanceAfter" to "9976264057309038", "provenance" to "reviewed-catalog",
+        "warnings" to listOf("unverified-recipient"),
+        "additionalFee" to mapOf(
+          "kind" to "op-stack-l1-fee", "l1Fee" to "533293184",
+          "oracle" to "0x420000000000000000000000000000000000000F",
+          "unsignedTransaction" to unsigned,
+        ),
+      ),
+      "configFingerprint" to "0xf051faa4226d76bbdd46d504712aed02d2a5b9516f1b8e3fa96a314a5ad2ac32",
+      "preflightReviewFingerprint" to "0xa81a349c17a9ad11d969c1d9fab95bbad6cd9ad3441b26ca73aeb0bd3ce9f598",
+      "evidenceExpiresAtMs" to now + 60_000,
+      "createdAtMs" to now,
+    )
+
+    val parsed = requireNotNull(AndroidErc20TransferRequestParser.parse(request, now))
+    assertEquals("private-key", parsed.signer.accountType)
+    assertNull(parsed.signer.derivationPath)
+    assertEquals(BigInteger.ONE, parsed.amount)
+    assertEquals(BigInteger.valueOf(533_293_184), parsed.additionalFee?.l1Fee)
+    assertEquals(BigInteger.valueOf(386_710_172_559), parsed.maximumNativeFee)
+  }
+
   private fun putWord(out: ByteArray, offset: Int, value: BigInteger) {
     val raw = value.toByteArray(); raw.copyInto(out, offset + 32 - raw.size)
   }

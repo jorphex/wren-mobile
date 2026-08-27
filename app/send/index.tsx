@@ -22,6 +22,7 @@ import {
 } from "../../src/application/chainRegistry";
 import type { NativeSendReviewRequest } from "../../src/application/nativeSendReview";
 import { NativeTransferPreflightAuthorityError } from "../../src/application/nativeTransferPreflight";
+import { ContractCallPreflightAuthorityError } from "../../src/application/contractCallPreflight";
 import { buildNativeMax } from "../../src/application/nativeMax";
 import { Erc20TransferExecutionError } from "../../src/application/erc20TransferExecution";
 import {
@@ -67,6 +68,11 @@ import {
   NATIVE_TRANSFER_PREFLIGHT_VALIDATION,
   NativeTransferPreflightError,
 } from "../../src/domain/nativeTransferPreflight";
+import {
+  CONTRACT_CALL_PREFLIGHT_VALIDATION,
+  ContractCallPreflightError,
+} from "../../src/domain/contractCallPreflight";
+import { Erc20TransferSigningError } from "../../src/domain/erc20TransferExecution";
 import type { NativeMaxQuote } from "../../src/domain/nativeMaxQuote";
 import {
   isSendSupportedChain,
@@ -249,12 +255,167 @@ function erc20Failure(error: unknown): SendMessage {
         tone: "error",
       };
     }
+    return {
+      text: "Transfer details are invalid. Check them and try again.",
+      title: "Transfer invalid",
+      tone: "error",
+    };
+  }
+  if (error instanceof ContractCallPreflightAuthorityError) {
+    if (
+      error.code === "signer-unavailable" ||
+      error.code === "network-changed" ||
+      error.code === "anchor-changed" ||
+      error.code === "expired"
+    ) {
+      return {
+        text: "The account, network, or fee changed. Review again.",
+        title: "Transfer changed",
+        tone: "error",
+      };
+    }
+    if (error.code === "unsupported-fee-semantics") {
+      return {
+        text: "This network is not available for token sends.",
+        title: "Network unsupported",
+        tone: "error",
+      };
+    }
+    if (error.code === "rpc-failed") {
+      return {
+        text: "Could not check current network data. Try again.",
+        title: "Network unavailable",
+        tone: "error",
+      };
+    }
+    if (error.code === "cancelled") {
+      return {
+        text: "Network checks stopped. Try again.",
+        title: "Review stopped",
+        tone: "error",
+      };
+    }
+    if (error.code === "target-not-contract") {
+      return {
+        text: "The selected token contract is unavailable.",
+        title: "Token unavailable",
+        tone: "error",
+      };
+    }
+    return {
+      text: "Transfer checks could not use the current details.",
+      title: "Review unavailable",
+      tone: "error",
+    };
+  }
+  if (error instanceof ContractCallPreflightError) {
+    if (error.code === CONTRACT_CALL_PREFLIGHT_VALIDATION.InsufficientBalance) {
+      return {
+        text: "This account needs enough native currency for the network fee.",
+        title: "Network fee required",
+        tone: "error",
+      };
+    }
+    return {
+      text: "Current network checks did not match. Review again.",
+      title: "Final checks changed",
+      tone: "error",
+    };
+  }
+  if (error instanceof Erc20TransferSigningError) {
+    return {
+      text:
+        error.code === "expired"
+          ? "Fee data expired. Review again."
+          : "Secure review rejected the prepared transfer. Review again.",
+      title: error.code === "expired" ? "Review expired" : "Review mismatch",
+      tone: "error",
+    };
+  }
+  const nativeCode = nativeErc20FailureCode(error);
+  if (nativeCode === "E_ERC20_TRANSFER_BUSY") {
+    return {
+      text: "Finish the open secure action, then try again.",
+      title: "Wallet busy",
+      tone: "error",
+    };
+  }
+  if (nativeCode === "E_ERC20_TRANSFER_AUTHORITY") {
+    return {
+      text: "The selected account or network changed. Review again.",
+      title: "Transfer changed",
+      tone: "error",
+    };
+  }
+  if (nativeCode === "E_ERC20_TRANSFER_REQUEST") {
+    return {
+      text: "Prepared transfer data changed. Review again.",
+      title: "Review data changed",
+      tone: "error",
+    };
+  }
+  if (nativeCode === "E_ERC20_TRANSFER_ANALYSIS") {
+    return {
+      text: "The prepared transfer did not match final checks. Review again.",
+      title: "Final checks changed",
+      tone: "error",
+    };
+  }
+  if (nativeCode === "E_ERC20_TRANSFER_FEE_POLICY") {
+    return {
+      text: "Reset the fee to Automatic and review again.",
+      title: "Custom fee unavailable",
+      tone: "error",
+    };
+  }
+  if (nativeCode === "E_ERC20_TRANSFER_DEVICE_LOCK") {
+    return {
+      text: "Set a device screen lock before signing.",
+      title: "Device lock required",
+      tone: "error",
+    };
+  }
+  if (
+    nativeCode === "E_ERC20_TRANSFER_AUTHENTICATION" ||
+    nativeCode === "E_ERC20_TRANSFER_FAILED"
+  ) {
+    return {
+      text: "Authentication did not complete. Nothing was signed.",
+      title: "Authentication failed",
+      tone: "error",
+    };
+  }
+  if (nativeCode === "E_ERC20_TRANSFER_UNAVAILABLE") {
+    return {
+      text: "Secure token review is unavailable right now.",
+      title: "Send unavailable",
+      tone: "error",
+    };
+  }
+  if (nativeCode === "E_ERC20_TRANSFER_STORAGE") {
+    return {
+      text: "Secure wallet storage is unavailable right now.",
+      title: "Wallet unavailable",
+      tone: "error",
+    };
   }
   return {
     text: "Could not prepare this transfer. Try again.",
     title: "Review unavailable",
     tone: "error",
   };
+}
+
+function nativeErc20FailureCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  try {
+    const code = (error as Readonly<{ code?: unknown }>).code;
+    return typeof code === "string" && code.startsWith("E_ERC20_TRANSFER_")
+      ? code
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export default function SendScreen() {
