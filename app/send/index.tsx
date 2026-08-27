@@ -1,10 +1,17 @@
 import * as Clipboard from "expo-clipboard";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import {
+  Stack,
+  useFocusEffect,
+  useLocalSearchParams,
+  useRouter,
+} from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   AppState,
+  BackHandler,
   StyleSheet,
   Text,
   View,
@@ -105,6 +112,7 @@ import {
 import { addressQrRejectionCopy } from "../../src/components/send/addressScanCopy";
 import {
   NativeTransferComposer,
+  SendFeeControl,
   SendAddressScanner,
   SendContactPicker,
   type ManualRecipientProvenance,
@@ -557,11 +565,9 @@ export default function SendScreen() {
     Extract<AddressQrChainMatch, { kind: "chain-mismatch" }> | undefined
   >(undefined);
   const [scanError, setScanError] = useState<string>();
-  const [scannedFormat, setScannedFormat] =
-    useState<ParsedAddressQr["format"]>();
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [maxQuote, setMaxQuote] = useState<NativeMaxQuote>();
-  const [loading, setLoading] = useState<"max" | "execution">();
+  const [loading, setLoading] = useState<"max" | "review" | "broadcasting">();
   const [message, setMessage] = useState<SendMessage>();
   const loadGeneration = useRef(0);
   const requestGeneration = useRef(0);
@@ -570,6 +576,7 @@ export default function SendScreen() {
   const maxAmountDerived = useRef(false);
   const executionAbort = useRef<AbortController | undefined>(undefined);
   const protectedReviewActive = useRef(false);
+  const signedSubmissionActive = useRef(false);
   const resetFeeControl = useRef<() => void>(() => undefined);
   const focused = useRef(false);
   const [isFocused, setIsFocused] = useState(false);
@@ -681,6 +688,9 @@ export default function SendScreen() {
   );
 
   const cancelRequests = useCallback(() => {
+    // Once bytes are signed and durable, the outbox owns submission. A
+    // background transition must not silently interrupt that handoff.
+    if (signedSubmissionActive.current) return;
     requestGeneration.current += 1;
     activeRouter.current?.cancelPending();
     activeRouter.current = undefined;
@@ -831,7 +841,8 @@ export default function SendScreen() {
         // The native signer owns that protected interval and independently
         // rejects a result if foreground authority is lost. Cancelling here
         // would cancel the signer simply because the user authenticated.
-        if (protectedReviewActive.current) return;
+        if (protectedReviewActive.current || signedSubmissionActive.current)
+          return;
         if (nextState !== "active") {
           loadGeneration.current += 1;
           invalidateReview();
@@ -911,19 +922,17 @@ export default function SendScreen() {
       setMaxQuote(undefined);
       setMessage(undefined);
       setAssetPickerOpen(false);
-      router.replace(
+      router.setParams(
         choice.kind === "native"
           ? {
-              pathname: "/send",
-              params: { asset: "native", chainId: choice.chainId },
+              asset: "native",
+              chainId: choice.chainId,
+              contractAddress: undefined,
             }
           : {
-              pathname: "/send",
-              params: {
-                asset: "erc20",
-                chainId: choice.chainId,
-                contractAddress: choice.contractAddress,
-              },
+              asset: "erc20",
+              chainId: choice.chainId,
+              contractAddress: choice.contractAddress,
             },
       );
     },
@@ -1163,7 +1172,8 @@ export default function SendScreen() {
     const generation = requestGeneration.current;
     const abort = new AbortController();
     executionAbort.current = abort;
-    setLoading("execution");
+    signedSubmissionActive.current = false;
+    setLoading("review");
     setMessage(undefined);
     try {
       if (!(await revalidateEnsForAdmission())) {
@@ -1193,6 +1203,17 @@ export default function SendScreen() {
         beforeNativeSigning: async () => {
           protectedReviewActive.current = true;
         },
+        afterNativeSigning: async () => {
+          protectedReviewActive.current = false;
+          signedSubmissionActive.current = true;
+          if (
+            generation === requestGeneration.current &&
+            focused.current &&
+            AppState.currentState === "active"
+          ) {
+            setLoading("broadcasting");
+          }
+        },
       };
       const result = customFee
         ? await executeAndSubmitNativeTransferFeeEdit(
@@ -1206,21 +1227,29 @@ export default function SendScreen() {
             reviewRequest,
             executionOptions,
           );
-      if (
-        generation !== requestGeneration.current ||
-        !focused.current ||
-        AppState.currentState !== "active"
-      ) {
+      if (generation !== requestGeneration.current) return;
+      if ("operation" in result) {
+        signedSubmissionActive.current = false;
+        router.replace({
+          pathname: "/activity/[operationId]",
+          params: { operationId: result.operation.operationId },
+        });
         return;
       }
+      if (!focused.current || AppState.currentState !== "active") return;
       if (result.outcome === "rejected") {
-        setMessage(undefined);
+        setMessage({
+          text: "Nothing was signed.",
+          title: "Transfer cancelled",
+          tone: "notice",
+        });
         return;
       }
       if (result.outcome === "expired") {
         setMessage({
-          text: "Fee changed. Review again.",
-          tone: "error",
+          text: "Review again with current network fees.",
+          title: "Network fee updated",
+          tone: "notice",
         });
         return;
       }
@@ -1228,11 +1257,7 @@ export default function SendScreen() {
         setMessage(undefined);
         return;
       }
-      if (!("operation" in result)) throw new Error("invalid transfer result");
-      router.replace({
-        pathname: "/activity/[operationId]",
-        params: { operationId: result.operation.operationId },
-      });
+      throw new Error("invalid transfer result");
     } catch (error) {
       if (generation === requestGeneration.current && focused.current) {
         setMessage(safeFailure(error, true));
@@ -1245,6 +1270,7 @@ export default function SendScreen() {
         ).catch(() => undefined);
       }
       protectedReviewActive.current = false;
+      signedSubmissionActive.current = false;
       if (generation === requestGeneration.current) {
         executionAbort.current = undefined;
         setLoading(undefined);
@@ -1275,7 +1301,6 @@ export default function SendScreen() {
       setRecipientError(undefined);
       setContactId(undefined);
       setManualRecipientProvenance("manual");
-      setScannedFormat(undefined);
       setManualAddress(value);
       if (value.trim().length === 0) {
         setRecipientStatus("empty");
@@ -1305,7 +1330,6 @@ export default function SendScreen() {
     setContactId(contact.id);
     setManualAddress("");
     setManualRecipientProvenance("manual");
-    setScannedFormat(undefined);
     closeContactPicker();
   };
 
@@ -1320,7 +1344,6 @@ export default function SendScreen() {
       setRecipientStatus("resolved");
       setContactId(undefined);
       setManualRecipientProvenance("scanned");
-      setScannedFormat(scanned.format);
       setManualAddress(scanned.address);
       closeScanner();
     },
@@ -1356,29 +1379,17 @@ export default function SendScreen() {
 
   const actionShelf = (
     <WrenActionShelf>
-      {vault.phase === "ready" &&
-      vault.status.qualificationBuild === true &&
-      vault.status.canEditEip1559Fees === true ? (
-        <WrenButton
-          busy={feeControl.busy}
-          busyLabel="Checking fee…"
-          disabled={!canReview || loading !== undefined || feeControl.busy}
-          label={feeControl.custom ? "Fee · Custom" : "Fee · Automatic"}
-          onPress={feeControl.open}
-          variant="secondary"
-        />
-      ) : null}
       <WrenButton
         accessibilityHint="Opens the protected review before anything is signed"
-        busy={loading === "execution"}
-        busyLabel="Opening secure review…"
+        busy={loading === "review"}
+        busyLabel="Preparing review…"
         disabled={
           !canReview ||
           loading !== undefined ||
           vault.phase !== "ready" ||
           !vault.status.canSignNativeTransfer
         }
-        label="Review and send"
+        label="Review"
         onPress={() => void executeTransfer()}
       />
     </WrenActionShelf>
@@ -1533,6 +1544,17 @@ export default function SendScreen() {
     );
   }
 
+  if (loading === "broadcasting") {
+    return (
+      <BroadcastingTransferScreen
+        networkName={networkPresentationName(
+          publicState.chain.id,
+          publicState.chain.name,
+        )}
+      />
+    );
+  }
+
   return (
     <>
       <WrenScreen actionShelf={actionShelf} onBack={leaveSend} title="Send">
@@ -1558,7 +1580,7 @@ export default function SendScreen() {
                   ? "Loading balance…"
                   : "Balance unavailable"
             }
-            canReview={canReview && loading !== "execution"}
+            canReview={canReview && loading === undefined}
             canUseMax={
               Boolean(selectedSigner) &&
               Boolean(resolvedRecipient) &&
@@ -1569,6 +1591,20 @@ export default function SendScreen() {
             chain={publicState.chain}
             contact={selectedContact}
             contactPickerOpen={contactPickerOpen}
+            feeControl={
+              vault.phase === "ready" &&
+              vault.status.qualificationBuild === true &&
+              vault.status.canEditEip1559Fees === true ? (
+                <SendFeeControl
+                  busy={feeControl.busy}
+                  custom={Boolean(feeControl.custom)}
+                  disabled={
+                    !canReview || loading !== undefined || feeControl.busy
+                  }
+                  onPress={feeControl.open}
+                />
+              ) : null
+            }
             scannerOpen={scanOpen}
             manualAddress={manualAddress}
             manualCanonicalAddress={
@@ -1577,9 +1613,6 @@ export default function SendScreen() {
                 : undefined
             }
             manualRecipientProvenance={manualRecipientProvenance}
-            scannedFormat={scannedFormat}
-            maxQuote={maxQuote}
-            maxPrivacyHidden={privacy.accountValuesHidden}
             onAmountChange={(value) => {
               cancelRequests();
               clearMaxAmount();
@@ -1595,7 +1628,6 @@ export default function SendScreen() {
               setRecipientStatus("empty");
               setContactId(undefined);
               setManualRecipientProvenance("manual");
-              setScannedFormat(undefined);
               setManualAddress("");
             }}
             onChooseAsset={() => setAssetPickerOpen(true)}
@@ -1738,7 +1770,7 @@ function Erc20SendScreen({
   const [recipientError, setRecipientError] = useState<RecipientError>();
   const [amountDecimal, setAmountDecimal] = useState("");
   const [message, setMessage] = useState<SendMessage>();
-  const [loading, setLoading] = useState<"execution">();
+  const [loading, setLoading] = useState<"review" | "broadcasting">();
   const [contactOpen, setContactOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [scanError, setScanError] = useState<string>();
@@ -1750,6 +1782,7 @@ function Erc20SendScreen({
   const ensAdmission = useRef<AbortController | undefined>(undefined);
   const appIsActive = useRef(AppState.currentState === "active");
   const protectedReviewActive = useRef(false);
+  const signedSubmissionActive = useRef(false);
   const resetTokenFeeControl = useRef<() => void>(() => undefined);
   const scanConsumed = useRef(false);
   const heading = useRef<Text>(null);
@@ -1778,6 +1811,7 @@ function Erc20SendScreen({
   );
 
   const cancel = useCallback(() => {
+    if (signedSubmissionActive.current) return;
     generation.current += 1;
     const activeExecution = execution.current;
     activeExecution?.abort();
@@ -1807,7 +1841,8 @@ function Erc20SendScreen({
       appIsActive.current = nextState === "active";
       // Android authentication is part of the native review. The native
       // boundary remains authoritative while its system prompt is visible.
-      if (protectedReviewActive.current) return;
+      if (protectedReviewActive.current || signedSubmissionActive.current)
+        return;
       if (appIsActive.current) return;
       // Priced evidence is foreground-bound. A background transition discards
       // it and interrupts any native review owned by this screen.
@@ -1964,7 +1999,8 @@ function Erc20SendScreen({
     const request = generation.current;
     const abort = new AbortController();
     execution.current = abort;
-    setLoading("execution");
+    signedSubmissionActive.current = false;
+    setLoading("review");
     setMessage(undefined);
     try {
       if (!(await revalidateEns())) {
@@ -1983,6 +2019,17 @@ function Erc20SendScreen({
         beforeNativeSigning: async () => {
           protectedReviewActive.current = true;
         },
+        afterNativeSigning: async () => {
+          protectedReviewActive.current = false;
+          signedSubmissionActive.current = true;
+          if (
+            request === generation.current &&
+            focused &&
+            appIsActive.current
+          ) {
+            setLoading("broadcasting");
+          }
+        },
       };
       const result = customFee
         ? await executeAndSubmitErc20TransferFeeEdit(
@@ -1996,19 +2043,27 @@ function Erc20SendScreen({
             transferInput,
             executionOptions,
           );
-      if (request !== generation.current || !focused || !appIsActive.current)
+      if (request !== generation.current) return;
+      if ("operation" in result) {
+        signedSubmissionActive.current = false;
+        onOpenOperation(result.operation.operationId);
         return;
+      }
+      if (!focused || !appIsActive.current) return;
       if (result.outcome === "rejected") {
-        setMessage(undefined);
+        setMessage({
+          text: "Nothing was signed.",
+          title: "Transfer cancelled",
+          tone: "notice",
+        });
       } else if (result.outcome === "expired") {
         setMessage({
-          tone: "error",
-          text: "Fee changed. Review again.",
+          text: "Review again with current network fees.",
+          title: "Network fee updated",
+          tone: "notice",
         });
       } else if (result.outcome === "interrupted") {
         setMessage(undefined);
-      } else if ("operation" in result) {
-        onOpenOperation(result.operation.operationId);
       }
     } catch (error) {
       if (request === generation.current && focused && appIsActive.current) {
@@ -2022,6 +2077,7 @@ function Erc20SendScreen({
         ).catch(() => undefined);
       }
       protectedReviewActive.current = false;
+      signedSubmissionActive.current = false;
       if (request === generation.current) {
         execution.current = undefined;
         setLoading(undefined);
@@ -2077,6 +2133,16 @@ function Erc20SendScreen({
   };
 
   const definition = token?.definition;
+  if (definition && loading === "broadcasting") {
+    return (
+      <BroadcastingTransferScreen
+        networkName={networkPresentationName(
+          publicState.chain.id,
+          publicState.chain.name,
+        )}
+      />
+    );
+  }
   const main = definition ? (
     <Erc20TransferComposer
       accountValuesHidden={privacy.accountValuesHidden}
@@ -2097,6 +2163,16 @@ function Erc20SendScreen({
       }
       chain={publicState.chain}
       definition={definition}
+      feeControl={
+        canEditFees ? (
+          <SendFeeControl
+            busy={feeControl.busy}
+            custom={Boolean(feeControl.custom)}
+            disabled={!canReview || feeControl.busy || loading !== undefined}
+            onPress={feeControl.open}
+          />
+        ) : null
+      }
       onAmountChange={(value) => {
         cancel();
         setAmountDecimal(value);
@@ -2159,21 +2235,11 @@ function Erc20SendScreen({
         actionShelf={
           definition ? (
             <WrenActionShelf>
-              {canEditFees ? (
-                <WrenButton
-                  busy={feeControl.busy}
-                  busyLabel="Checking fee…"
-                  disabled={!canReview || feeControl.busy}
-                  label={feeControl.custom ? "Fee · Custom" : "Fee · Automatic"}
-                  onPress={feeControl.open}
-                  variant="secondary"
-                />
-              ) : null}
               <WrenButton
-                busy={loading === "execution"}
-                busyLabel="Opening secure review…"
+                busy={loading === "review"}
+                busyLabel="Preparing review…"
                 disabled={!canReview}
-                label="Review and send"
+                label="Review"
                 onPress={() => void executeTransfer()}
               />
             </WrenActionShelf>
@@ -2333,9 +2399,66 @@ function SendAssetChooser({
   );
 }
 
+function BroadcastingTransferScreen({
+  networkName,
+}: Readonly<{ networkName: string }>) {
+  const heading = useRef<Text>(null);
+
+  useEffect(() => {
+    const back = BackHandler.addEventListener("hardwareBackPress", () => true);
+    const frame = requestAnimationFrame(() => {
+      const node = findNodeHandle(heading.current);
+      if (node) AccessibilityInfo.setAccessibilityFocus(node);
+    });
+    return () => {
+      back.remove();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  return (
+    <>
+      <Stack.Screen options={{ gestureEnabled: false }} />
+      <WrenScreen
+        hero={
+          <View style={styles.broadcastHeader}>
+            <ActivityIndicator color={wrenColors.gold} size="small" />
+            <Text
+              accessibilityRole="header"
+              ref={heading}
+              style={wrenTextStyles.title}
+            >
+              Sending…
+            </Text>
+          </View>
+        }
+        scroll={false}
+        title="Sending"
+      >
+        <View style={styles.broadcastBody}>
+          <Text style={styles.broadcastMessage}>
+            Waiting for {networkName} to accept the signed transfer.
+          </Text>
+        </View>
+      </WrenScreen>
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
   flow: { gap: wrenSpace[4] },
   centered: { flex: 1, justifyContent: "center", padding: wrenSpace[6] },
+  broadcastHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[3],
+  },
+  broadcastBody: { paddingTop: wrenSpace[2] },
+  broadcastMessage: {
+    ...wrenTextStyles.body,
+    color: wrenColors.textTertiary,
+    maxWidth: 520,
+  },
   assetChoices: { gap: wrenSpace[2] },
   assetChoiceNote: {
     ...wrenTextStyles.small,

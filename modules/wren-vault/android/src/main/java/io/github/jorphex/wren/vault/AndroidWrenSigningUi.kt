@@ -13,6 +13,8 @@ import android.os.Build
 import android.provider.Settings
 import android.text.Layout
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -39,6 +41,7 @@ internal enum class AndroidWrenSigningTextRole {
 /** Pure semantic-role policy, kept independently JVM-testable from Android rendering. */
 internal object AndroidWrenSigningPresentationPolicy {
   const val STATE_MOTION_MILLIS = 120L
+  const val TACTILE_MOTION_MILLIS = 90L
 
   fun labelRole(size: Int, heading: Boolean): AndroidWrenSigningTextRole = when {
     heading && size >= 24 -> AndroidWrenSigningTextRole.TITLE
@@ -381,6 +384,50 @@ internal object AndroidWrenSigningUi {
     }
   }
 
+  /** Flat consequence hierarchy; only the pinned actions are raised. */
+  fun transferHero(
+    context: Context,
+    amount: String,
+    network: String,
+    supportingText: String? = null,
+  ): View = vertical(context).apply {
+    setPadding(0, context.dp(8), 0, context.dp(10))
+    addView(value(context, amount, monospace = true, strong = true).apply {
+      textSize = 26f
+      typeface = uiMediumTypeface
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+      ).apply { bottomMargin = context.dp(2) }
+    })
+    addView(TextView(context).apply {
+      text = network
+      setTextColor(textMuted)
+      textSize = 13f
+      typeface = uiMediumTypeface
+      letterSpacing = 0.04f
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    })
+    supportingText?.let { addView(contextLine(context, it)) }
+  }
+
+  /** Compact normal-context fact, never styled like a warning. */
+  fun contextLine(context: Context, content: String): TextView = TextView(context).apply {
+    text = content
+    setTextColor(textSecondary)
+    textSize = 13f
+    typeface = uiTypeface
+    setLineSpacing(0f, 1.1f)
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply {
+      topMargin = context.dp(6)
+      bottomMargin = context.dp(4)
+    }
+  }
+
   fun button(
     context: Context,
     content: String,
@@ -399,17 +446,98 @@ internal object AndroidWrenSigningUi {
     setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(12))
     backgroundTintList = null
     background = buttonBackground(context, secondary, destructive)
+    stateListAnimator = null
+    elevation = context.dp(2).toFloat()
     setTextColor(
       ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
         intArrayOf(textDisabled, if (secondary) textPrimary else canvas),
       ),
     )
-    setOnClickListener { action() }
+    setOnTouchListener { view, event ->
+      if (!view.isEnabled) return@setOnTouchListener false
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          view.animate().cancel()
+          view.elevation = 0f
+          if (motionEnabled(context)) {
+            view.animate()
+              .translationY(context.dp(2).toFloat())
+              .setDuration(AndroidWrenSigningPresentationPolicy.TACTILE_MOTION_MILLIS)
+              .start()
+          }
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          view.animate().cancel()
+          view.elevation = context.dp(2).toFloat()
+          if (motionEnabled(context)) {
+            view.animate()
+              .translationY(0f)
+              .setDuration(AndroidWrenSigningPresentationPolicy.TACTILE_MOTION_MILLIS)
+              .start()
+          } else {
+            view.translationY = 0f
+          }
+        }
+      }
+      false
+    }
+    setOnClickListener {
+      if (!secondary) {
+        performHapticFeedback(
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.CONFIRM
+          } else {
+            HapticFeedbackConstants.VIRTUAL_KEY
+          },
+        )
+      }
+      action()
+    }
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
     ).apply { bottomMargin = context.dp(8) }
+  }
+
+  /** Flat in-review disclosure; it navigates within evidence and is not a commit action. */
+  fun disclosure(
+    context: Context,
+    content: String,
+    action: () -> Unit,
+  ): Button = Button(context).apply {
+    text = "$content  ›"
+    isAllCaps = false
+    minHeight = context.dp(48)
+    minimumHeight = context.dp(48)
+    minimumWidth = 0
+    typeface = uiMediumTypeface
+    textSize = 14f
+    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+    setPadding(0, context.dp(8), 0, context.dp(8))
+    backgroundTintList = null
+    background = null
+    stateListAnimator = null
+    elevation = 0f
+    setTextColor(
+      ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+        intArrayOf(goldActive, gold),
+      ),
+    )
+    setOnClickListener { action() }
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply { bottomMargin = context.dp(4) }
+  }
+
+  fun setActionEnabled(action: Button?, enabled: Boolean) {
+    action ?: return
+    action.isEnabled = enabled
+    action.alpha = if (enabled) 1f else 0.42f
+    action.elevation = if (enabled) action.context.dp(2).toFloat() else 0f
+    if (!enabled) action.translationY = 0f
   }
 
   fun acknowledgment(
@@ -448,6 +576,28 @@ internal object AndroidWrenSigningUi {
       ViewCompat.setAccessibilityHeading(this, false)
     })
     addView(value(context, lines.joinToString("\n") { "• $it" }))
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply {
+      topMargin = context.dp(6)
+      bottomMargin = context.dp(8)
+    }
+  }
+
+  /** Visible exceptional risk without turning routine context into a bullet wall. */
+  fun riskNotice(
+    context: Context,
+    lines: List<String>,
+  ): View = vertical(context).apply {
+    require(lines.isNotEmpty())
+    background = panelBackground(context, insetPanel = true)
+    setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+    addView(label(context, "Check", 13, heading = true).apply {
+      setTextColor(clay)
+      ViewCompat.setAccessibilityHeading(this, false)
+    })
+    addView(value(context, lines.joinToString("\n")))
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -500,9 +650,9 @@ internal object AndroidWrenSigningUi {
       else -> tactileShape(context, gold, goldEdge)
     }
     val pressed = when {
-      secondary -> shape(context, elevated, gold, radiusDp = 10)
-      destructive -> shape(context, clayActive, radiusDp = 10)
-      else -> shape(context, goldActive, radiusDp = 10)
+      secondary -> pressedTactileShape(context, elevated, bevelLight)
+      destructive -> pressedTactileShape(context, clayActive, clay)
+      else -> pressedTactileShape(context, goldActive, goldEdge)
     }
     addState(
       intArrayOf(-android.R.attr.state_enabled),
@@ -523,6 +673,19 @@ internal object AndroidWrenSigningUi {
     ),
   ).apply {
     setLayerInset(1, 0, 0, context.dp(1), context.dp(2))
+  }
+
+  private fun pressedTactileShape(
+    context: Context,
+    color: Int,
+    lightEdge: Int,
+  ): LayerDrawable = LayerDrawable(
+    arrayOf(
+      shape(context, bevelDeep, radiusDp = 10),
+      shape(context, color, lightEdge, radiusDp = 10),
+    ),
+  ).apply {
+    setLayerInset(1, context.dp(2), context.dp(2), 0, 0)
   }
 
   private fun shape(

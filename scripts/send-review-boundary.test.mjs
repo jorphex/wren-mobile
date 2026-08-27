@@ -36,9 +36,11 @@ test("keeps transfer execution production-wired and native-gated", () => {
   assert.match(sendRoute, /vault\.status\.canSignNativeTransfer/);
   assert.match(nativeReview, /Review transfer/);
   assert.match(nativeReview, /Show transaction details/);
-  assert.match(nativeReview, /AndroidWrenSigningUi\.notice/);
+  assert.match(nativeReview, /AndroidWrenSigningUi\.riskNotice/);
   assert.doesNotMatch(nativeReview, /CheckBox|acknowledgmentBoxes/);
-  assert.match(sendRoute, /label="Review and send"/);
+  assert.match(sendRoute, /label="Review"/);
+  assert.match(sendRoute, /afterNativeSigning/);
+  assert.match(sendRoute, /BroadcastingTransferScreen/);
   assert.match(
     sendRoute,
     /disabled=\{[\s\S]*vault\.phase !== "ready"[\s\S]*!vault\.status\.canSignNativeTransfer/u,

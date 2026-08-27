@@ -1067,35 +1067,33 @@ private final class IOSNativeTransferViewController: UIViewController {
     let nativeFrom = nativeAddress(request.signer.addressBytes)
     let nativeTo = nativeAddress(request.recipientBytes)
     addField("Amount", review.amount)
-    addField("Send to", nativeTo, mono: true)
-    if let contact = request.contact { addField("Saved contact", contact.label) }
     addField("Network", request.chain.name)
+    addField(request.contact.map { "To · \($0.label)" } ?? "To", nativeTo, mono: true)
+    addField(review.feeEdit == nil ? "Network fee (max)" : "Network fee (max) · Custom", review.maximumFee)
+    addField("Total max debit", review.maximumTotal)
+    addField("Balance after", review.balanceAfter)
     addField("From", nativeFrom, mono: true)
-    addField("Maximum fee", review.maximumFee)
-    if let additionalL1Fee = review.additionalL1Fee {
-      addField("L1 data fee", additionalL1Fee)
-    }
-    if let fee = review.feeEdit {
-      addField("Fees edited", "\(fee.originalMaximumNetworkFee) → \(fee.newMaximumNetworkFee)", mono: true)
-    }
     let detailsButton = makeButton("Transaction details", filled: false)
     detailsButton.contentHorizontalAlignment = .leading
     detailsButton.accessibilityHint = "Shows nonce and fee parameters"
     detailsButton.addTarget(self, action: #selector(showDetails), for: .touchUpInside)
     stack.addArrangedSubview(detailsButton); self.detailsButton = detailsButton
-    let details = makeLabel("Chain \(request.chain.id)\nValue (base units) \(request.value.decimal)\nNonce \(request.nonce.decimal)\nGas limit \(request.gasLimit.decimal)\nMax priority fee \(request.maxPriorityFeePerGas.decimal) wei\nMax fee per gas \(request.maxFeePerGas.decimal) wei\nSimulation block \(request.simulationBlockNumber.decimal) (execution not guaranteed)", mono: true)
+    var detailLines = ["Chain \(request.chain.id)", "Value (base units) \(request.value.decimal)", "Nonce \(request.nonce.decimal)", "Gas limit \(request.gasLimit.decimal)", "Max priority fee \(request.maxPriorityFeePerGas.decimal) wei", "Max fee per gas \(request.maxFeePerGas.decimal) wei", "Simulation block \(request.simulationBlockNumber.decimal) (execution not guaranteed)"]
+    if let additionalL1Fee = review.additionalL1Fee { detailLines.append("L1 data fee \(additionalL1Fee)") }
+    if let fee = review.feeEdit { detailLines.append("Fees edited \(fee.originalMaximumNetworkFee) → \(fee.newMaximumNetworkFee)") }
+    let details = makeLabel(detailLines.joined(separator: "\n"), mono: true)
     details.backgroundColor = UIColor(red: 7.0 / 255.0, green: 10.0 / 255.0, blue: 8.0 / 255.0, alpha: 1); details.layer.cornerRadius = 0
     details.isAccessibilityElement = true; details.isHidden = true
     stack.addArrangedSubview(details); detailsLabel = details
-    if !review.warnings.isEmpty {
-      addHeading("Check", style: .headline)
-      warningAcknowledged = Array(repeating: true, count: review.warnings.count)
-      review.warnings.forEach { addNote($0) }
+    let visibleWarnings = review.warnings.filter { $0 != "Wallet backup not verified." }
+    if !visibleWarnings.isEmpty {
+      warningAcknowledged = Array(repeating: true, count: visibleWarnings.count)
+      visibleWarnings.forEach { addNote($0) }
     }
     let separator = UIView(); separator.backgroundColor = UIColor(red: 61.0 / 255.0, green: 73.0 / 255.0, blue: 63.0 / 255.0, alpha: 1)
     separator.heightAnchor.constraint(equalToConstant: 1).isActive = true; stack.addArrangedSubview(separator)
-    let reject = makeButton("Reject", filled: false); reject.addTarget(self, action: #selector(reject), for: .touchUpInside); stack.addArrangedSubview(reject)
-    let approve = makeButton("Sign transfer", filled: true); approve.addTarget(self, action: #selector(approve), for: .touchUpInside)
+    let reject = makeButton("Cancel", filled: false); reject.addTarget(self, action: #selector(reject), for: .touchUpInside); stack.addArrangedSubview(reject)
+    let approve = makeButton("Sign and send", filled: true); approve.addTarget(self, action: #selector(approve), for: .touchUpInside)
     stack.addArrangedSubview(approve); approveButton = approve; updateApproval()
     scheduleExpiry(request.evidenceExpiresAtMs)
     UIAccessibility.post(notification: .screenChanged, argument: stack.arrangedSubviews.first)

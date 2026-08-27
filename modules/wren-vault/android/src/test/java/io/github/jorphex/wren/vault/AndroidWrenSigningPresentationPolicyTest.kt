@@ -43,5 +43,6 @@ class AndroidWrenSigningPresentationPolicyTest {
   @Test
   fun `state motion stays deliberately subtle`() {
     assertEquals(120L, AndroidWrenSigningPresentationPolicy.STATE_MOTION_MILLIS)
+    assertEquals(90L, AndroidWrenSigningPresentationPolicy.TACTILE_MOTION_MILLIS)
   }
 }

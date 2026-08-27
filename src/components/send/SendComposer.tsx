@@ -15,22 +15,18 @@ import {
 
 import { compactContactOutsideWrenStatus } from "../../application/contactProvenancePresentation";
 import { searchContacts } from "../../application/contactSearch";
-import { formatBaseUnits } from "../../domain/balance";
 import type { SecretAccount } from "../../domain/account";
 import type { EvmChainConfig } from "../../domain/chain";
 import type { Contact } from "../../domain/contact";
-import type { NativeMaxQuote } from "../../domain/nativeMaxQuote";
 import { compactAddress } from "../../design/addressPresentation";
 import { networkPresentationName } from "../../design/networkPresentation";
-import type {
-  ParsedAddressQr,
-  AddressQrChainMatch,
-} from "../../domain/addressQr";
+import type { AddressQrChainMatch } from "../../domain/addressQr";
 import {
   useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
   wrenSpace,
+  wrenTargets,
   wrenTextStyles,
 } from "../../design/wren";
 import { AssetMark } from "../assets/AssetMark";
@@ -45,13 +41,6 @@ export type ManualRecipientProvenance = "manual" | "scanned" | "ens";
 export type RecipientStatus =
   "empty" | "typing" | "resolving" | "resolved" | "error";
 export type RecipientError = "invalid" | "ens-no-record" | "ens-unavailable";
-
-function amountText(
-  value: bigint,
-  currency: Readonly<{ decimals: number; symbol: string }>,
-): string {
-  return `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`;
-}
 
 function contactProvenance(contact: Contact): string | undefined {
   return compactContactOutsideWrenStatus(contact.checkedOutsideWrenAt);
@@ -71,12 +60,10 @@ export const NativeTransferComposer = forwardRef<
     readonly chain: EvmChainConfig;
     readonly contact: Contact | undefined;
     readonly contactPickerOpen: boolean;
+    readonly feeControl: React.ReactNode;
     readonly manualAddress: string;
     readonly manualCanonicalAddress: string | undefined;
     readonly manualRecipientProvenance: ManualRecipientProvenance;
-    readonly scannedFormat: ParsedAddressQr["format"] | undefined;
-    readonly maxQuote: NativeMaxQuote | undefined;
-    readonly maxPrivacyHidden: boolean;
     readonly onAmountChange: (value: string) => void;
     readonly onClearRecipient: () => void;
     readonly onChooseAsset: () => void;
@@ -116,11 +103,9 @@ export const NativeTransferComposer = forwardRef<
       copied={props.recipientCopied}
       detail={
         props.manualRecipientProvenance === "ens"
-          ? `ENS ${props.manualAddress.trim()} · Resolved on Ethereum Mainnet`
+          ? `ENS · ${props.manualAddress.trim()}`
           : props.manualRecipientProvenance === "scanned"
-            ? props.scannedFormat === "ethereum-uri"
-              ? "Scanned address-only Ethereum URI"
-              : "Scanned bare address"
+            ? "Scanned"
             : "Manual address"
       }
       onCopy={props.onCopyRecipient}
@@ -197,7 +182,7 @@ export const NativeTransferComposer = forwardRef<
               <ResolvedRecipient
                 address={props.contact.address}
                 copied={props.recipientCopied}
-                detail={`${props.contact.label} · Local label · ${contactProvenance(props.contact)}`}
+                detail={`${props.contact.label} · Saved contact`}
                 onCopy={props.onCopyRecipient}
               />
               <Pressable
@@ -310,20 +295,6 @@ export const NativeTransferComposer = forwardRef<
               />
             )}
           </View>
-          {props.maxPrivacyHidden ? (
-            <Text accessibilityLiveRegion="polite" style={styles.hint}>
-              Show balances to use Max.
-            </Text>
-          ) : props.maxQuote ? (
-            <Text accessibilityLiveRegion="polite" style={styles.hint}>
-              Max reserves up to{" "}
-              {amountText(
-                props.maxQuote.evidence.maximumFee,
-                props.chain.nativeCurrency,
-              )}{" "}
-              for network fees.
-            </Text>
-          ) : null}
           {amountTouched && props.amountInvalid ? (
             <Text accessibilityRole="alert" style={styles.warning}>
               Enter a valid amount for this network.
@@ -362,6 +333,7 @@ export const NativeTransferComposer = forwardRef<
             </Text>
             <Text style={styles.changeAsset}>Change</Text>
           </Pressable>
+          {props.feeControl}
         </Field>
       </WrenFormSection>
     </>
@@ -646,6 +618,39 @@ export function SendAddress({ value }: { readonly value: string }) {
   );
 }
 
+export function SendFeeControl({
+  busy,
+  custom,
+  disabled,
+  onPress,
+}: Readonly<{
+  busy: boolean;
+  custom: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}>) {
+  return (
+    <Pressable
+      accessibilityHint="Opens exact EIP-1559 fee controls"
+      accessibilityLabel={`Network fee, ${custom ? "custom" : "automatic"}`}
+      accessibilityRole="button"
+      accessibilityState={{ busy, disabled }}
+      disabled={disabled || busy}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.feeControl,
+        pressed && styles.feeControlPressed,
+        (disabled || busy) && styles.feeControlDisabled,
+      ]}
+    >
+      <Text style={styles.feeControlLabel}>Network fee</Text>
+      <Text style={styles.feeControlValue}>
+        {busy ? "Checking…" : custom ? "Custom  ›" : "Automatic  ›"}
+      </Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   value: {
     ...wrenTextStyles.body,
@@ -766,6 +771,25 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[1],
   },
   authoritySummaryPressed: { backgroundColor: wrenColors.hover },
+  feeControl: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    minHeight: wrenTargets.action,
+    paddingVertical: wrenSpace[2],
+  },
+  feeControlPressed: { backgroundColor: wrenColors.hover },
+  feeControlDisabled: { opacity: 0.38 },
+  feeControlLabel: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiMedium,
+  },
+  feeControlValue: {
+    ...wrenTextStyles.small,
+    color: wrenColors.gold,
+    fontFamily: wrenFonts.uiSemibold,
+  },
   changeAsset: {
     ...wrenTextStyles.small,
     color: wrenColors.gold,

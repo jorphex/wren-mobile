@@ -58,6 +58,8 @@ export interface ProductionTransactionOptions {
   readonly nowMs?: () => number;
   /** Called after fresh preflight and immediately before native signer invocation. */
   readonly beforeNativeSigning?: () => Promise<void>;
+  /** Called after exact signed bytes are durable and immediately before submission. */
+  readonly afterNativeSigning?: (operationId: string) => void | Promise<void>;
 }
 
 /** Distribution remains incapable of starting a native-transfer execution. */
@@ -117,6 +119,18 @@ async function submitDurableSignedOperation(
       return Object.freeze({ outcome: "signed-not-submitted", operation });
     }
     throw error;
+  }
+}
+
+/** Presentation cannot revise or strand an already-durable signed operation. */
+async function notifyAfterNativeSigning(
+  options: ProductionTransactionOptions,
+  operationId: string,
+): Promise<void> {
+  try {
+    await options.afterNativeSigning?.(operationId);
+  } catch {
+    // The durable outbox and submission path remain authoritative.
   }
 }
 
@@ -209,6 +223,7 @@ export async function executeAndSubmitNativeTransfer(
       }),
     );
     if (result.outcome !== "signed") return result;
+    await notifyAfterNativeSigning(options, result.operationId);
     return submitDurableSignedOperation(database, result.operationId, options);
   } finally {
     rpc.cancelPending();
@@ -259,6 +274,7 @@ export async function executeAndSubmitNativeTransferFeeEdit(
       ),
     );
     if (result.outcome !== "signed") return result;
+    await notifyAfterNativeSigning(options, result.operationId);
     return submitDurableSignedOperation(database, result.operationId, options);
   } finally {
     rpc.cancelPending();
@@ -300,6 +316,7 @@ export async function executeAndSubmitContractCall(
       ),
     );
     if (result.outcome !== "signed") return result;
+    await notifyAfterNativeSigning(options, result.operationId);
     return submitDurableSignedOperation(database, result.operationId, options);
   } finally {
     rpc.cancelPending();
@@ -347,6 +364,7 @@ export async function executeAndSubmitContractCallFeeEdit(
       ),
     );
     if (result.outcome !== "signed") return result;
+    await notifyAfterNativeSigning(options, result.operationId);
     return submitDurableSignedOperation(database, result.operationId, options);
   } finally {
     rpc.cancelPending();
@@ -394,6 +412,7 @@ export async function executeAndSubmitErc20Transfer(
       }),
     );
     if (result.outcome !== "signed") return result;
+    await notifyAfterNativeSigning(options, result.operationId);
     return submitDurableSignedOperation(database, result.operationId, options);
   } finally {
     rpc.cancelPending();
@@ -448,6 +467,7 @@ export async function executeAndSubmitErc20TransferFeeEdit(
       ),
     );
     if (result.outcome !== "signed") return result;
+    await notifyAfterNativeSigning(options, result.operationId);
     return submitDurableSignedOperation(database, result.operationId, options);
   } finally {
     rpc.cancelPending();

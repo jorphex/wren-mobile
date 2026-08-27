@@ -32,7 +32,7 @@ test("Send uses one shared route scroll owner and one protected review", async (
     route,
     /stage === "review"|label="Check fee"|label="Review transfer"/u,
   );
-  assert.match(route, /label="Review and send"/u);
+  assert.match(route, /label="Review"/u);
   assert.match(route, /pathname: "\/activity\/\[operationId\]"/u);
   assert.match(route, /result\.operation\.operationId/u);
   assert.match(
@@ -47,6 +47,11 @@ test("Send uses one shared route scroll owner and one protected review", async (
   );
   assert.match(route, /<SendAssetChooser/u);
   assert.match(route, /onChooseAsset=\{/u);
+  assert.match(route, /router\.setParams/u);
+  assert.doesNotMatch(
+    route,
+    /chooseAsset[\s\S]*router\.replace\([\s\S]*pathname: "\/send"/u,
+  );
   assert.doesNotMatch(route, /Home network|as Home/u);
 });
 
@@ -59,19 +64,21 @@ test("Send delegates decision-critical evidence to the protected review", async 
   ]);
   const route = await read("app/send/index.tsx");
   assert.doesNotMatch(route, /SendFinalCheck|Erc20FinalCheck/u);
-  assert.match(route, /label="Review and send"/u);
-  assert.match(route, /busyLabel="Opening secure review…"/u);
+  assert.match(route, /label="Review"/u);
+  assert.match(route, /busyLabel="Preparing review…"/u);
   assert.match(review, /Review transfer/u);
-  assert.match(review, /section\(context, "Amount"/u);
-  assert.match(review, /section\(context, "Maximum fee"/u);
+  assert.match(review, /AndroidWrenSigningUi\.transferHero/u);
+  assert.match(review, /"Network fee \(max\)"/u);
+  assert.match(review, /"Total max debit"/u);
+  assert.match(review, /"Balance after"/u);
   assert.match(review, /Show transaction details/u);
-  assert.match(review, /AndroidWrenSigningUi\.notice/u);
+  assert.match(review, /AndroidWrenSigningUi\.disclosure/u);
+  assert.match(review, /AndroidWrenSigningUi\.riskNotice/u);
   assert.doesNotMatch(review, /CheckBox|acknowledgmentBoxes/u);
   assert.doesNotMatch(
     review,
     /Draft only|Ready for native review|SendDraftReview|Fee and final check/u,
   );
-  assert.doesNotMatch(review, /Balance after maximum/u);
   assert.match(token, /<WrenFormSection title="Transfer">/u);
   assert.doesNotMatch(token, /Ready for native review|Token balance after/u);
   assert.doesNotMatch(token, /Native balance after maximum|Valid until/u);
@@ -80,6 +87,18 @@ test("Send delegates decision-critical evidence to the protected review", async 
     /<Text accessibilityLiveRegion="polite" style=\{styles\.hint\}>[\s\S]*?Available: \{props\.availableAmount\}/u,
   );
   assert.match(route, /onOpenOperation\(result\.operation\.operationId\)/u);
+  assert.match(route, /afterNativeSigning/u);
+  assert.match(route, /<BroadcastingTransferScreen/u);
+  assert.match(route, /signedSubmissionActive\.current = true/u);
+  assert.match(
+    route,
+    /protectedReviewActive\.current \|\|\s+signedSubmissionActive\.current/u,
+  );
+  assert.match(route, /BackHandler\.addEventListener\("hardwareBackPress"/u);
+  assert.match(route, /gestureEnabled: false/u);
+  assert.match(route, /title: "Transfer cancelled"/u);
+  assert.match(route, /title: "Network fee updated"/u);
+  assert.match(route, /Waiting for \{networkName\} to accept/u);
   assert.doesNotMatch(route, /setOutcome\(|setExecutionOutcome\(/u);
 });
 
@@ -131,10 +150,8 @@ test("qualification Send owns fee editing without importing admitted seams", asy
   assert.match(route, /useEip1559FeeControl/u);
   assert.match(route, /vault\.status\.qualificationBuild === true/u);
   assert.match(route, /vault\.status\.canEditEip1559Fees === true/u);
-  assert.match(
-    route,
-    /label=\{feeControl\.custom \? "Fee · Custom" : "Fee · Automatic"\}/u,
-  );
+  assert.match(route, /<SendFeeControl/u);
+  assert.doesNotMatch(route, /label=\{feeControl\.custom/u);
 });
 
 test("token review reports the exact safe native failure stage instead of one generic fallback", async () => {

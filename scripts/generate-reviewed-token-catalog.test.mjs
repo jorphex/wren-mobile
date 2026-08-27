@@ -32,3 +32,10 @@ test("reviewed-token generator rejects stale generated output byte-for-byte", ()
     rmSync(directory, { force: true, recursive: true });
   }
 });
+
+test("reviewed-token native presentation catalogs match the pinned source", () => {
+  execFileSync(process.execPath, [generator.pathname, "--check"], {
+    cwd: root.pathname,
+    stdio: "pipe",
+  });
+});

@@ -39,7 +39,7 @@ test("contact provenance formatting cannot crash on invalid date evidence", () =
   );
 });
 
-test("contact save, list, and Send preserve conditional local provenance", () => {
+test("contact save, list, and the Send picker preserve conditional local provenance", () => {
   assert.match(addContact, /prepareNewContact/u);
   assert.match(addContact, /insertContact\(database, contact\)/u);
   assert.match(addContact, /actionLabel="Save contact"/u);
@@ -47,11 +47,12 @@ test("contact save, list, and Send preserve conditional local provenance", () =>
   assert.match(contactList, /compactContactOutsideWrenStatus/u);
   assert.match(contactList, /not verified by Wren/u);
   assert.match(sendComposer, /not verified by Wren/u);
-  assert.match(sendComposer, /contactProvenance\(props\.contact\)/u);
   assert.match(sendComposer, /contactProvenance\(item\)/u);
+  assert.doesNotMatch(sendComposer, /contactProvenance\(props\.contact\)/u);
   assert.match(sendComposer, /compactContactOutsideWrenStatus\(/u);
   assert.match(sendComposer, /<ResolvedRecipient/u);
   assert.match(sendComposer, /address=\{props\.contact\.address\}/u);
+  assert.match(sendComposer, /\$\{props\.contact\.label\} · Saved contact/u);
 });
 
 test("add contact resolves ENS while typing and seeds only an untouched name", () => {

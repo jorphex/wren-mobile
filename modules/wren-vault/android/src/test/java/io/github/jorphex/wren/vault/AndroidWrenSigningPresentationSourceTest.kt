@@ -82,10 +82,17 @@ class AndroidWrenSigningPresentationSourceTest {
       "setHorizontallyScrolling(false)",
       "Settings.Global.ANIMATOR_DURATION_SCALE",
       "STATE_MOTION_MILLIS = 120L",
+      "TACTILE_MOTION_MILLIS = 90L",
       "WrenSecureDialogAnimation",
       "StateListDrawable",
       "LayerDrawable",
       "tactileShape",
+      "pressedTactileShape",
+      "translationY(context.dp(2).toFloat())",
+      "HapticFeedbackConstants.CONFIRM",
+      "setActionEnabled",
+      "action.alpha = if (enabled) 1f else 0.42f",
+      "fun disclosure(",
     ).forEach { required -> assertTrue(required, ui.contains(required)) }
     assertTrue(ui.windowed("WrenSecureDialogAnimation".length).count { it == "WrenSecureDialogAnimation" } >= 2)
   }
@@ -93,14 +100,14 @@ class AndroidWrenSigningPresentationSourceTest {
   @Test
   fun `primary human facts precede raw and technical disclosures`() {
     assertOrdered(source("AndroidSigningFlow.kt"), "Unverified requester", "Raw message")
-    assertOrdered(source("AndroidNativeTransferSigningFlow.kt"), "Amount", "Show transaction details")
+    assertOrdered(source("AndroidNativeTransferSigningFlow.kt"), "transferHero", "Show transaction details")
     assertOrdered(
       source("AndroidContractCallSigningFlow.kt"),
       "Native value",
       "Show technical details",
       "Full calldata",
     )
-    assertOrdered(source("AndroidErc20TransferSigningFlow.kt"), "Token amount", "Token contract")
+    assertOrdered(source("AndroidErc20TransferSigningFlow.kt"), "transferHero", "Token contract")
     assertOrdered(source("AndroidEip712V4SigningFlow.kt"), "Primary type:", "Show raw data")
     assertOrdered(
       source("AndroidEip7702RevocationSigningFlow.kt"),
@@ -108,6 +115,34 @@ class AndroidWrenSigningPresentationSourceTest {
       "Show technical details",
     )
     assertOrdered(source("AndroidEarnWorkflowSigningFlow.kt"), "\"Amount\"", "AndroidWrenSigningUi.notice")
+  }
+
+  @Test
+  fun `token review uses native catalog labels and flat technical disclosure`() {
+    val token = source("AndroidErc20TransferSigningFlow.kt")
+    assertContainsAll(
+      token,
+      "AndroidReviewedTokenPresentationCatalog.symbol",
+      "reviewedSymbol ?: \"token units\"",
+      "AndroidWrenSigningUi.disclosure",
+    )
+    assertFalse(token.contains("} tokens\""))
+    assertTrue(source("AndroidNativeTransferSigningFlow.kt").contains("AndroidWrenSigningUi.disclosure"))
+  }
+
+  @Test
+  fun `transfer authentication cancellation preserves the reviewed decision`() {
+    val native = source("AndroidNativeTransferSigningFlow.kt")
+    val token = source("AndroidErc20TransferSigningFlow.kt")
+    for (flow in listOf(native, token)) {
+      assertContainsAll(
+        flow,
+        "BiometricPrompt.ERROR_USER_CANCELED",
+        "BiometricPrompt.ERROR_NEGATIVE_BUTTON",
+        "BiometricPrompt.ERROR_CANCELED",
+        "Authentication cancelled. Review unchanged.",
+      )
+    }
   }
 
   @Test

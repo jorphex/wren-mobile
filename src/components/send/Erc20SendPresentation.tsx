@@ -42,6 +42,7 @@ export const Erc20TransferComposer = forwardRef<
     availableAmount: string;
     chain: EvmChainConfig;
     definition: Erc20AssetDefinition;
+    feeControl: ReactNode;
     onAmountChange: (value: string) => void;
     onChooseAsset: () => void;
     onChooseContact: () => void;
@@ -77,7 +78,7 @@ export const Erc20TransferComposer = forwardRef<
     <View style={styles.resolvedRecipient}>
       <Text numberOfLines={1} style={styles.resolvedLabel}>
         {props.recipientSource === "ens"
-          ? "ENS resolved on Ethereum Mainnet"
+          ? "ENS"
           : props.recipientSource === "scanned"
             ? "Scanned address"
             : "Manual address"}
@@ -214,6 +215,7 @@ export const Erc20TransferComposer = forwardRef<
             </Text>
             <Text style={styles.changeAsset}>Change</Text>
           </Pressable>
+          {props.feeControl}
         </ComposerSection>
       </WrenFormSection>
     </>

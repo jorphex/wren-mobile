@@ -156,28 +156,41 @@ internal class AndroidErc20TransferSigningFlowController(
 
   fun createView(context: Context, owner: AndroidErc20TransferSigningFlowFragment): View {
     fragment = owner
+    val routineContext = warnings.filter(::isRoutineContext)
+      .filterNot { it == "Wallet backup not verified." }
+    val risks = warnings.filterNot(::isRoutineContext)
+      .filterNot { it == "Wallet backup not verified." }
+    val supportingText = listOfNotNull(
+      "Simulation passed",
+      routineContext.firstOrNull(),
+    ).joinToString("  ·  ")
+    val reviewedSymbol = if (facts.provenance == AndroidErc20TokenProvenance.REVIEWED_CATALOG) {
+      AndroidReviewedTokenPresentationCatalog.symbol(
+        request.chain.id,
+        address(facts.tokenContract),
+        facts.tokenDecimals,
+      )
+    } else null
+    val tokenUnit = reviewedSymbol ?: "token units"
     return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(text(context, "Review token transfer", 28, true))
-      addFact(context, "Token amount", units(facts.amount, facts.tokenDecimals), mono = true, strong = true)
-      addFact(context, "Send to", address(facts.recipient), mono = true)
-      addFact(context, "Network", request.chain.name)
-      addFact(context, "From", request.signer.address, mono = true)
-      addFact(context, "Maximum network fee", "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}", mono = true)
-      request.additionalFee?.let {
-        addFact(context, "L1 data fee", "${units(it.l1Fee, 18)} ${request.chain.currencySymbol}", mono = true)
-      }
-      request.feeEdit?.let { proof ->
-        val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
-        addFact(
+      addView(
+        AndroidWrenSigningUi.transferHero(
           context,
-          "Fees edited",
-          "${units(originalNetworkFee, 18)} → ${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}",
-          mono = true,
-        )
-      }
-      if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) {
-        addFact(context, "Token source", "Added by you · metadata is not verified")
-      }
+          "${units(facts.amount, facts.tokenDecimals)} $tokenUnit",
+          request.chain.name,
+          supportingText,
+        ),
+      )
+      addFact(context, "To", address(facts.recipient), mono = true)
+      addFact(
+        context,
+        if (request.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom",
+        "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}",
+        mono = true,
+      )
+      addFact(context, "Token balance after", "${units(facts.tokenBalanceAfter, facts.tokenDecimals)} $tokenUnit", mono = true)
+      addFact(context, "From", request.signer.address, mono = true)
       addFact(context, "Token contract", address(facts.tokenContract), mono = true)
       val technical = AndroidWrenSigningUi.vertical(context).apply {
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
@@ -185,13 +198,29 @@ internal class AndroidErc20TransferSigningFlowController(
       }
       val technicalDetails = AndroidWrenSigningUi.vertical(context).apply {
         visibility = View.GONE
+        if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) {
+          addFact(context, "Token source", "Added by you · metadata is not verified")
+        }
+        addFact(context, "Native balance after", "${units(facts.nativeBalanceAfter, 18)} ${request.chain.currencySymbol}", mono = true)
+        request.additionalFee?.let {
+          addFact(context, "L1 data fee", "${units(it.l1Fee, 18)} ${request.chain.currencySymbol}", mono = true)
+        }
+        request.feeEdit?.let { proof ->
+          val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
+          addFact(
+            context,
+            "Fees edited",
+            "${units(originalNetworkFee, 18)} → ${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}",
+            mono = true,
+          )
+        }
         addFact(context, "Nonce", facts.nonce.toString(), mono = true)
         addFact(context, "Gas limit", facts.gasLimit.toString(), mono = true)
         addFact(context, "Maximum fee per gas", facts.maxFeePerGas.toString(), mono = true)
         addFact(context, "Priority fee per gas", facts.maxPriorityFeePerGas.toString(), mono = true)
       }
       lateinit var technicalButton: Button
-      technicalButton = action(context, "Show technical details", secondary = true) {
+      technicalButton = AndroidWrenSigningUi.disclosure(context, "Show transaction details") {
         technicalButton.visibility = View.GONE
         technicalDetails.visibility = View.VISIBLE
         technicalDetails.announceForAccessibility("Technical details shown")
@@ -199,12 +228,11 @@ internal class AndroidErc20TransferSigningFlowController(
       technical.addView(technicalButton)
       technical.addView(technicalDetails)
       addView(technical)
-      if (warnings.isNotEmpty()) {
-        addView(AndroidWrenSigningUi.notice(context, "Check", warnings))
+      if (risks.isNotEmpty()) {
+        addView(AndroidWrenSigningUi.riskNotice(context, risks))
       }
-      addView(AndroidWrenSigningUi.divider(context))
-      addView(action(context, "Reject", secondary = true, action = ::rejectByUser))
-      approve = action(context, "Sign token transfer", action = ::approve).also(::addView)
+      addView(action(context, "Cancel", secondary = true, action = ::rejectByUser))
+      approve = action(context, "Sign and send", action = ::approve).also(::addView)
       updateApproval()
     }.also { accessibilityRoot = it }
   }
@@ -229,7 +257,7 @@ internal class AndroidErc20TransferSigningFlowController(
     if (review.beginAuthorization(System.currentTimeMillis()) != null || !securityActive() || !admissionIsCurrent()) {
       return settle("interrupted")
     }
-    approve?.isEnabled = false
+    AndroidWrenSigningUi.setActionEnabled(approve, false)
     when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject("E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not authenticate this transfer.")
       is AndroidVaultOpenStart.AuthenticateTimed -> {
@@ -375,7 +403,7 @@ internal class AndroidErc20TransferSigningFlowController(
       errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON || errorCode == BiometricPrompt.ERROR_CANCELED
     ) {
       review.authenticationCancelled(System.currentTimeMillis())
-      approve?.isEnabled = true
+      AndroidWrenSigningUi.setActionEnabled(approve, true)
       announce(approve, "Authentication cancelled. Review unchanged.")
     } else rejectAuthentication()
   }
@@ -391,7 +419,7 @@ internal class AndroidErc20TransferSigningFlowController(
 
   private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder()
       .setTitle("Wren")
-      .setDescription("Authenticate to sign this token transfer")
+      .setDescription("Authenticate to sign and send this token transfer")
       .setAllowedAuthenticators(
         BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
       )
@@ -405,8 +433,7 @@ internal class AndroidErc20TransferSigningFlowController(
   private fun expired(): Boolean = System.currentTimeMillis() >= request.expiresAtMs
 
   private fun updateApproval() {
-    approve?.isEnabled = true
-    approve?.alpha = 1f
+    AndroidWrenSigningUi.setActionEnabled(approve, true)
   }
 
   private fun settleSigned(evidence: AndroidErc20TransferSignedEvidence) {
@@ -507,6 +534,11 @@ internal class AndroidErc20TransferSigningFlowController(
     AndroidErc20TransferWarning.UNVERIFIED_RECIPIENT -> "The recipient is not a verified identity."
     AndroidErc20TransferWarning.CUSTOM_TOKEN -> "You added this token. Its metadata is not verified."
   }
+
+  private fun isRoutineContext(value: String): Boolean =
+    value.startsWith("Zero-value token transfer:") ||
+      value.startsWith("Custom fees can delay confirmation.") ||
+      value == "This transfer uses a test network."
 
   private fun wipeEvidence(value: AndroidErc20TransferSignedEvidence) {
     value.rawTransaction.fill(0)

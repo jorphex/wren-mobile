@@ -156,38 +156,37 @@ internal class AndroidNativeTransferSigningFlowController(
 
   fun createView(context: Context, owner: AndroidNativeTransferSigningFlowFragment): View {
     fragment = owner
+    val routineContext = review.warnings.filter(::isRoutineContext)
+      .filterNot { it == "Wallet backup not verified." }
+    val risks = review.warnings.filterNot(::isRoutineContext)
+      .filterNot { it == "Wallet backup not verified." }
+    val supportingText = listOfNotNull(
+      "Simulation passed",
+      primaryRoutineContext(routineContext),
+    ).joinToString("  ·  ")
     return root(context) {
       addView(label(context, "Review transfer", 28, heading = true))
-      section(context, "Amount", review.amount, mono = true, strong = true)
-      section(context, "Send to", request.recipientAddress, mono = true)
-      request.contact?.let {
-        section(context, "Saved contact", it.label)
-      }
-      section(context, "Network", request.chain.name)
+      addView(AndroidWrenSigningUi.transferHero(context, review.amount, request.chain.name, supportingText))
+      section(context, request.contact?.let { "To · ${it.label}" } ?: "To", request.recipientAddress, mono = true)
+      section(context, if (review.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom", review.maximumFee, mono = true)
+      section(context, "Total max debit", review.maximumTotal, mono = true, strong = true)
+      section(context, "Balance after", review.balanceAfter, mono = true)
       section(context, "From", request.signer.address, mono = true)
-      section(context, "Maximum fee", review.maximumFee, mono = true)
-      review.additionalL1Fee?.let {
-        section(context, "L1 data fee", it, mono = true)
-      }
-      review.feeEdit?.let { fee ->
-        section(context, "Fees edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true)
-      }
 
       val details = vertical(context).apply {
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
         setPadding(dp(10), dp(10), dp(10), 0)
       }
       detailsContainer = details
-      detailsButton = button(context, "Show transaction details", secondary = true) {
+      detailsButton = AndroidWrenSigningUi.disclosure(context, "Show transaction details") {
         revealDetails(context)
       }.also(details::addView)
       addView(details)
-      if (review.warnings.isNotEmpty()) {
-        addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
+      if (risks.isNotEmpty()) {
+        addView(AndroidWrenSigningUi.riskNotice(context, risks))
       }
-      addView(AndroidWrenSigningUi.divider(context))
-      addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
-      approve = button(context, "Sign transfer", action = ::approve).also { addView(it) }
+      addView(button(context, "Cancel", secondary = true, action = ::rejectByUser))
+      approve = button(context, "Sign and send", action = ::approve).also { addView(it) }
       updateApproval()
     }
   }
@@ -209,7 +208,7 @@ internal class AndroidNativeTransferSigningFlowController(
   private fun approve() {
     if (expired()) return settle("expired")
     if (!securityActive() || !isSignerAdmitted()) return settle("interrupted")
-    approve?.isEnabled = false
+    AndroidWrenSigningUi.setActionEnabled(approve, false)
     when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(mapFailure(opened.reason))
       is AndroidVaultOpenStart.AuthenticateTimed -> {
@@ -261,7 +260,7 @@ internal class AndroidNativeTransferSigningFlowController(
           if (settled.get()) return
           coordinator.cancel(ticket)
           timedOperation = null
-          settle("interrupted")
+          handleAuthenticationError(errorCode)
         }
       },
     ).also { it.authenticate(info) }
@@ -287,7 +286,10 @@ internal class AndroidNativeTransferSigningFlowController(
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
           biometric = null
-          if (!settled.get()) settle("interrupted")
+          if (settled.get()) return
+          coordinator.cancel(open)
+          operation = null
+          handleAuthenticationError(errorCode)
         }
       },
     ).also { it.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
@@ -330,7 +332,7 @@ internal class AndroidNativeTransferSigningFlowController(
 
   private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder()
     .setTitle("Wren")
-    .setDescription("Authenticate to sign this transfer")
+    .setDescription("Authenticate to sign and send this transfer")
     .setAllowedAuthenticators(
       BiometricManager.Authenticators.BIOMETRIC_STRONG or
         BiometricManager.Authenticators.DEVICE_CREDENTIAL,
@@ -340,6 +342,13 @@ internal class AndroidNativeTransferSigningFlowController(
   private fun revealDetails(context: Context) {
     val container = detailsContainer ?: return
     detailsButton?.visibility = View.GONE
+    section(context, "Network", request.chain.name, receiver = container)
+    review.additionalL1Fee?.let {
+      section(context, "L1 data fee", it, mono = true, receiver = container)
+    }
+    review.feeEdit?.let { fee ->
+      section(context, "Fees edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true, receiver = container)
+    }
     section(context, "Nonce", initialAnalysis.nonce.toString(), mono = true, receiver = container)
     section(context, "Gas limit", initialAnalysis.gasLimit.toString(), mono = true, receiver = container)
     section(
@@ -462,7 +471,35 @@ internal class AndroidNativeTransferSigningFlowController(
       ((fragment?.dialog?.window?.attributes?.flags ?: 0) and
         WindowManager.LayoutParams.FLAG_SECURE) != 0
 
-  private fun updateApproval() { approve?.isEnabled = true }
+  private fun handleAuthenticationError(errorCode: Int) {
+    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+      errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+      errorCode == BiometricPrompt.ERROR_CANCELED
+    ) {
+      AndroidWrenSigningUi.setActionEnabled(approve, true)
+      approve?.let { announce(it, "Authentication cancelled. Review unchanged.") }
+    } else {
+      settle("interrupted")
+    }
+  }
+
+  private fun isRoutineContext(value: String): Boolean =
+    value.startsWith("Self-transfer:") ||
+      value.startsWith("Zero-value transfer:") ||
+      value == "This sends currency back to the same account." ||
+      value == "This transfer is on a test network." ||
+      value.startsWith("Custom fees can delay confirmation.")
+
+  private fun primaryRoutineContext(values: List<String>): String? =
+    values.firstOrNull { it.startsWith("Self-transfer:") } ?:
+      values.firstOrNull { it.startsWith("Zero-value transfer:") } ?:
+      values.firstOrNull { it == "This sends currency back to the same account." } ?:
+      values.firstOrNull { it == "This transfer is on a test network." } ?:
+      values.firstOrNull()
+
+  private fun updateApproval() {
+    AndroidWrenSigningUi.setActionEnabled(approve, true)
+  }
 
   private fun LinearLayout.section(
     context: Context,
