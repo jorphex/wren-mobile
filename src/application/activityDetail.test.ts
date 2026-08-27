@@ -534,6 +534,40 @@ describe("activity detail reader", () => {
     assert.equal(refreshCalls, stoppedAt);
   });
 
+  test("publishes durable transaction facts before a slow receipt refresh", async () => {
+    const value = operation();
+    const current = chain();
+    let releaseRefresh: (() => void) | undefined;
+    let refreshCalls = 0;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const published: ActivityDetailSnapshot[] = [];
+    const observer = createActivityDetailObserver({
+      database,
+      operationId,
+      publish: (snapshot) => published.push(snapshot),
+      intervalMs: 60_000,
+      dependencies: dependencies(value, current, async () => {
+        refreshCalls += 1;
+        await refreshGate;
+        return publicView(value, "fresh", current);
+      }),
+    });
+
+    observer.start();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(refreshCalls, 1);
+    assert.equal(published.at(-1)?.phase, "ready");
+    assert.equal(published.at(-1)?.detail?.status, "submitted");
+    assert.equal(published.at(-1)?.detail?.freshness, "durable-only");
+
+    releaseRefresh?.();
+    await observer.refresh();
+    assert.equal(published.at(-1)?.detail?.status, "confirmed");
+    observer.stop();
+  });
+
   test("keeps the detail boundary read-only", () => {
     const sourceText = readFileSync(
       new URL("./activityDetail.ts", import.meta.url),

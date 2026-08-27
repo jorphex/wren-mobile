@@ -365,6 +365,26 @@ function localOnlyCycle(
   });
 }
 
+/** Publishes durable local facts before any configured-RPC refresh can delay the route. */
+async function readLocalSnapshot(
+  database: SQLiteDatabase,
+  operationId: string,
+  options: ReadActivityDetailOptions,
+): Promise<ActivityDetailSnapshot> {
+  if (!OPERATION_ID.test(operationId)) return MISSING_ACTIVITY_DETAIL_SNAPSHOT;
+  const deps = dependencies(options.dependencies);
+  assertActive(options.signal);
+  const readAt = now(deps.nowMs);
+  const current = await readCurrentAuthority(
+    database,
+    operationId,
+    deps,
+    options.signal,
+  );
+  if (!current) return MISSING_ACTIVITY_DETAIL_SNAPSHOT;
+  return localOnlyCycle(current, readAt).snapshot;
+}
+
 async function readCycle(
   database: SQLiteDatabase,
   operationId: string,
@@ -571,6 +591,7 @@ export function createActivityDetailObserver(
   let previous: PublicTransactionActivity | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let nextIntervalMs = intervalMs;
+  let localPublished = false;
   const capability = Symbol("activity-detail-observation");
 
   const clearTimer = () => {
@@ -591,16 +612,34 @@ export function createActivityDetailObserver(
     const expectedGeneration = generation;
     const nextController = new AbortController();
     controller = nextController;
-    const cycle = readCycle(
-      options.database,
-      options.operationId,
-      {
-        signal: nextController.signal,
-        ...(options.dependencies ? { dependencies: options.dependencies } : {}),
-      },
-      previous,
-      capability,
-    )
+    const readOptions = {
+      signal: nextController.signal,
+      ...(options.dependencies ? { dependencies: options.dependencies } : {}),
+    };
+    const cycle = (async () => {
+      if (!localPublished) {
+        const local = await readLocalSnapshot(
+          options.database,
+          options.operationId,
+          readOptions,
+        );
+        if (
+          active &&
+          generation === expectedGeneration &&
+          !nextController.signal.aborted
+        ) {
+          localPublished = true;
+          options.publish(local);
+        }
+      }
+      return readCycle(
+        options.database,
+        options.operationId,
+        readOptions,
+        previous,
+        capability,
+      );
+    })()
       .then((result) => {
         if (
           active &&
@@ -665,6 +704,7 @@ export function createActivityDetailObserver(
       controller?.abort();
       controller = undefined;
       previous = undefined;
+      localPublished = false;
       nextIntervalMs = intervalMs;
       options.publish(PRIVATE_ACTIVITY_DETAIL_SNAPSHOT);
     },
