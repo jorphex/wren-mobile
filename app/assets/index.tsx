@@ -825,7 +825,7 @@ export default function AssetsScreen() {
                   accessibilityHint="Opens Wallet account management"
                   accessibilityLabel={
                     visibleAccount
-                      ? `Primary account ${visibleAccount.address}`
+                      ? `Account ${visibleAccount.address}`
                       : "Manage accounts in Wallet"
                   }
                   accessibilityRole="button"
@@ -844,7 +844,7 @@ export default function AssetsScreen() {
                     />
                   </View>
                   <View style={styles.selectorCopy}>
-                    <Text style={styles.selectorLabel}>Primary account</Text>
+                    <Text style={styles.selectorLabel}>Account</Text>
                     <Text numberOfLines={1} style={styles.selectorValueMono}>
                       {visibleAccount
                         ? compactAddress(visibleAccount.address)

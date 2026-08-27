@@ -51,7 +51,7 @@ export default function ControlScreen() {
     },
     {
       title: "Inspector",
-      icon: "activity",
+      icon: "search",
       open: () => navigateOnce("/inspector"),
     },
   ];

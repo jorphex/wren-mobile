@@ -167,8 +167,8 @@ test("account selection, account types, and watch admission stay distinct", asyn
   assert.match(addAccount, /onPress=\{vault\.refresh\}/u);
   assert.match(addWatch, /admitWatchOnlyAccount/u);
   assert.doesNotMatch(addWatch, /saveWatchOnlyAccount/u);
-  assert.match(addWatch, /: "Add Watch account"/u);
-  assert.match(addWatch, /Track a wallet address without signing/u);
+  assert.match(addWatch, /: "Add watch account"/u);
+  assert.match(addWatch, /Track an EVM address without signing/u);
   assert.match(wallet, /navigateOnce\("\/accounts"\)/u);
   assert.match(control, /navigateOnce\("\/accounts"\)/u);
 });
@@ -184,7 +184,7 @@ test("account removal and pending vault recovery remain distinct", async () => {
   assert.match(accounts, /listPendingVaultDeletions/u);
   assert.match(accounts, /Account removal paused/u);
   assert.match(accounts, /These accounts are disabled until removal finishes/u);
-  assert.match(account, /Remove this account from Wren\?/u);
+  assert.match(account, /Remove \$\{detail\?\.label \|\| "this account"\}\?/u);
   assert.match(account, /does not delete the vault/u);
   assert.match(account, /If the account is still listed, try again/u);
   assert.match(vault, /title="Delete vault"/u);

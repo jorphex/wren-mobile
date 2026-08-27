@@ -298,12 +298,18 @@ export default function OnboardingStartScreen() {
         </View>
       ) : null}
       {admissionPending ? (
-        <WrenButton
-          busy={busy}
-          busyLabel="Finishing setup…"
-          label="Finish account setup"
-          onPress={() => void finishAdmittedAccount()}
-        />
+        <View style={styles.retry}>
+          <WrenNotice
+            message="An account is saved. Finish setup to open Wren."
+            title="Setup paused"
+          />
+          <WrenButton
+            busy={busy}
+            busyLabel="Finishing setup…"
+            label="Finish account setup"
+            onPress={() => void finishAdmittedAccount()}
+          />
+        </View>
       ) : (
         <>
           {recoverableVaultId ? (

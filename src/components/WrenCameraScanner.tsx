@@ -14,6 +14,7 @@ import {
 import {
   ActivityIndicator,
   AppState,
+  Linking,
   StyleSheet,
   Text,
   View,
@@ -108,6 +109,9 @@ export function WrenCameraScanner({
     setPermissionRequestFailed(false);
     void requestPermission().catch(() => setPermissionRequestFailed(true));
   }, [requestPermission]);
+  const openSettings = useCallback(() => {
+    void Linking.openSettings().catch(() => undefined);
+  }, []);
 
   const scan = useCallback(
     (result: BarcodeScanningResult) => {
@@ -147,10 +151,18 @@ export function WrenCameraScanner({
     return (
       <ScannerState
         actionLabel={
-          permission.canAskAgain && !failed ? "Allow camera" : undefined
+          permission.canAskAgain && !failed
+            ? "Allow camera"
+            : !permission.canAskAgain
+              ? "Open settings"
+              : undefined
         }
         onAction={
-          permission.canAskAgain && !failed ? askForPermission : undefined
+          permission.canAskAgain && !failed
+            ? askForPermission
+            : !permission.canAskAgain
+              ? openSettings
+              : undefined
         }
         onClose={onCancel}
         title={

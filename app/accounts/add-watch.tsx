@@ -304,8 +304,8 @@ export default function AddWatchAccountScreen() {
               selectionCommitted
                 ? "Finishing secure access…"
                 : pendingActivationId
-                  ? "Selecting Watch account…"
-                  : "Adding Watch account…"
+                  ? "Selecting watch account…"
+                  : "Adding watch account…"
             }
             disabled={
               navigationPending ||
@@ -319,7 +319,7 @@ export default function AddWatchAccountScreen() {
                   ? "Finish secure access"
                   : pendingActivationId
                     ? "Try selecting the account"
-                    : "Add Watch account"
+                    : "Add watch account"
             }
             onPress={() =>
               void (pendingActivationId ? retryActivation() : addWatchAccount())
@@ -331,7 +331,7 @@ export default function AddWatchAccountScreen() {
       backLabel="Add account"
       keyboardShouldPersistTaps="handled"
       onBack={leave}
-      subtitle="Track a wallet address without signing."
+      subtitle="Track an EVM address without signing."
       title="Watch account"
     >
       {vault.phase === "error" ? (
@@ -358,7 +358,7 @@ export default function AddWatchAccountScreen() {
             vault.phase === "ready"
           }
           {...(fieldError === undefined ? {} : { error: fieldError })}
-          label="Wallet address"
+          label="EVM address"
           onChangeText={(value) => {
             resolver.current?.abort();
             setReviewEns(undefined);
@@ -414,7 +414,7 @@ export default function AddWatchAccountScreen() {
               ? "Opening wallet"
               : pendingActivationId
                 ? "Watch account saved"
-                : "Watch account not added"
+                : "Watch account was not added"
           }
         />
       ) : null}

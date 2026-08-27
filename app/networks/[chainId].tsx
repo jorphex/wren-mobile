@@ -181,8 +181,9 @@ export default function NetworkEndpointEditorScreen() {
   useEffect(
     () =>
       navigation.addListener("beforeRemove", (event) => {
-        if (!dirty || saving || allowRemoval.current) return;
+        if (!dirty || allowRemoval.current) return;
         event.preventDefault();
+        if (saving) return;
         if (discardVisible) return;
         pendingRemoval.current = event.data.action;
         setDiscardVisible(true);

@@ -463,7 +463,7 @@ export default function AddAccountScreen() {
               icon="wallet"
               onPress={() => void beginNativeFlow("create-seed")}
               subtitle="Create a new 12-word wallet on this device."
-              title="Recovery phrase"
+              title="Create recovery phrase"
               working={activeFlow === "create-seed"}
             />
             <AccountSetupOption
@@ -475,7 +475,7 @@ export default function AddAccountScreen() {
               icon="key"
               onPress={() => void beginNativeFlow("create-key")}
               subtitle="Create one standalone account on this device."
-              title="Private key"
+              title="Create private key"
               working={activeFlow === "create-key"}
             />
           </AccountSetupGroup>
@@ -490,7 +490,7 @@ export default function AddAccountScreen() {
               icon="receive"
               onPress={() => void beginNativeFlow("import-seed")}
               subtitle="Use an existing recovery phrase."
-              title="Recovery phrase"
+              title="Import recovery phrase"
               working={activeFlow === "import-seed"}
             />
             <AccountSetupOption
@@ -502,7 +502,7 @@ export default function AddAccountScreen() {
               icon="key"
               onPress={() => void beginNativeFlow("import-key")}
               subtitle="Import one private key."
-              title="Private key"
+              title="Import private key"
               working={activeFlow === "import-key"}
             />
             <AccountSetupOption
@@ -518,7 +518,7 @@ export default function AddAccountScreen() {
                   ? "Choose an encrypted wallet JSON file in a secure system screen."
                   : "Encrypted JSON import is unavailable in this build."
               }
-              title="Encrypted keystore"
+              title="Import encrypted keystore"
               working={activeFlow === "import-keystore"}
             />
           </AccountSetupGroup>

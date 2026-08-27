@@ -639,9 +639,21 @@ export default function AccountDetailScreen() {
                 variant="danger"
               />
             ) : (
-              <Text style={styles.note}>
-                This is the vault’s only account. Delete it from Vault settings.
-              </Text>
+              <View style={styles.singleAccountRemoval}>
+                <Text style={styles.note}>
+                  Delete this account with its vault.
+                </Text>
+                <WrenButton
+                  disabled={busy}
+                  label="Open vault settings"
+                  onPress={() =>
+                    navigateOnce(
+                      `/vaults/${seedVaultId ?? privateKeyVaultId ?? ""}`,
+                    )
+                  }
+                  variant="secondary"
+                />
+              </View>
             )}
           </WrenFormSection>
         </View>
@@ -662,11 +674,19 @@ export default function AccountDetailScreen() {
         restoreFocusRef={removalLauncherRef}
         title={
           detail?.account.type === "watch"
-            ? "Remove this Watch account?"
-            : "Remove this account from Wren?"
+            ? `Remove ${detail.label || "Watch account"}?`
+            : `Remove ${detail?.label || "this account"}?`
         }
         visible={removalReviewVisible && detail !== undefined && !busy}
-      />
+      >
+        {detail ? (
+          <WrenFactRow
+            label="Address"
+            value={detail.account.address}
+            valueRole="technical"
+          />
+        ) : null}
+      </WrenReviewOverlay>
     </WrenScreen>
   );
 }
@@ -970,6 +990,7 @@ const styles = StyleSheet.create({
   section: { gap: wrenSpace[3] },
   mono: { ...wrenTextStyles.mono, color: wrenColors.textPrimary },
   note: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
+  singleAccountRemoval: { gap: wrenSpace[2] },
   sectionTitle: { ...wrenTextStyles.small, color: wrenColors.textPrimary },
   awarenessAlert: {
     alignItems: "flex-start",

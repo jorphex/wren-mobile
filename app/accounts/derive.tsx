@@ -26,6 +26,7 @@ import {
 import { readActiveSeedVaultDerivationSnapshot } from "../../src/adapters/sqlite/secretAccounts";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
+import { WrenInput } from "../../src/components/WrenInput";
 import {
   WrenFactRow,
   WrenFormSection,
@@ -128,6 +129,7 @@ function EnabledDeriveAccountScreen() {
     [params.vaultId],
   );
   const [state, setState] = useState<RouteState>({ phase: "loading" });
+  const [accountNumberDraft, setAccountNumberDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState(false);
   const [activationError, setActivationError] = useState(false);
@@ -211,6 +213,7 @@ function EnabledDeriveAccountScreen() {
         AppState.currentState === "active" &&
         request === loadGeneration.current
       ) {
+        setAccountNumberDraft(String(accountNumber));
         setState({
           phase: "ready",
           accountNumber,
@@ -400,7 +403,25 @@ function EnabledDeriveAccountScreen() {
   const chooseAccountNumber = (accountNumber: number) => {
     if (state.phase !== "ready" || busy) return;
     setFailure(false);
+    setAccountNumberDraft(String(accountNumber));
     setState({ ...state, accountNumber });
+  };
+
+  const editAccountNumber = (value: string) => {
+    if (!/^\d{0,3}$/u.test(value)) return;
+    if (value === "") {
+      setAccountNumberDraft("");
+      return;
+    }
+    const candidate = Number(value);
+    if (
+      !Number.isSafeInteger(candidate) ||
+      candidate < MIN_SEED_ACCOUNT_NUMBER ||
+      candidate > MAX_SEED_ACCOUNT_NUMBER
+    ) {
+      return;
+    }
+    chooseAccountNumber(candidate);
   };
 
   const accountNumber =
@@ -507,13 +528,24 @@ function EnabledDeriveAccountScreen() {
                 style={styles.pickerButton}
                 variant="secondary"
               />
-              <Text
+              <WrenInput
                 accessibilityLabel={`Account number ${accountNumber}, from ${MIN_SEED_ACCOUNT_NUMBER} to ${MAX_SEED_ACCOUNT_NUMBER}`}
-                accessibilityLiveRegion="polite"
-                style={styles.accountNumber}
-              >
-                {accountNumber}
-              </Text>
+                editable={!busy}
+                inputMode="numeric"
+                keyboardType="number-pad"
+                label="Account number"
+                labelVisible={false}
+                maxLength={3}
+                onBlur={() => setAccountNumberDraft(String(accountNumber))}
+                onChangeText={editAccountNumber}
+                onSubmitEditing={() =>
+                  setAccountNumberDraft(String(accountNumber))
+                }
+                selectTextOnFocus
+                style={styles.accountNumberInput}
+                value={accountNumberDraft}
+                valueRole="technical"
+              />
               <WrenButton
                 accessibilityLabel="Next account number"
                 disabled={busy || accountNumber >= MAX_SEED_ACCOUNT_NUMBER}
@@ -577,11 +609,6 @@ const styles = StyleSheet.create({
     flexDirection: "column",
   },
   pickerButton: { flex: 1 },
-  accountNumber: {
-    ...wrenTextStyles.mono,
-    color: wrenColors.textPrimary,
-    minWidth: 36,
-    textAlign: "center",
-  },
+  accountNumberInput: { minWidth: 76, textAlign: "center" },
   alreadyAdded: { ...wrenTextStyles.small, color: wrenColors.warning },
 });

@@ -239,7 +239,7 @@ describe("Assets production boundary", () => {
       privacy,
       /hiddenAssetIds: currentEvidence\?\.hiddenAssetIds \?\?/u,
     );
-    assert.match(chooser, /Choose one enabled network/u);
+    assert.match(chooser, /Show one network or combine all enabled networks/u);
   });
 
   test("keeps route scope synchronized without duplicate quote refreshes", () => {

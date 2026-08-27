@@ -157,9 +157,7 @@ export function ReadOnlyInspectorScreen({
         focused.current &&
         foreground.current
       ) {
-        setError(
-          "This input type is not supported. Check the format and try again.",
-        );
+        setError("Check the selected type and input format, then try again.");
       }
     } finally {
       if (current === generation.current) {

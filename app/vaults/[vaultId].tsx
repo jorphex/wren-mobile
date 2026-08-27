@@ -242,7 +242,7 @@ export default function VaultSettingsScreen() {
       : false;
 
   return (
-    <WrenScreen backLabel="Account" onBack={leave} title="Vault settings">
+    <WrenScreen backLabel="Accounts" onBack={leave} title="Vault settings">
       {!resolved ? (
         <WrenStateView
           kind="loading"

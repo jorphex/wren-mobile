@@ -124,7 +124,10 @@ test("Home uses flat account and network radio lists plus tactile compact filter
     source("src/components/home/HomeAllAssetSection.tsx"),
     /assetCountLabel/u,
   );
-  assert.match(scopePresentation, /Choose one enabled network/u);
+  assert.match(
+    scopePresentation,
+    /Show one network or combine all enabled networks/u,
+  );
 });
 
 test("Home authority and asset rows retain readable technical captions", () => {
@@ -175,7 +178,7 @@ test("Home keeps the total stable and names all-network native units honestly to
   assert.match(balance, /styles\.balanceRow/u);
   assert.match(balance, />Portfolio balance</u);
   assert.match(balance, /styles\.unitBadge/u);
-  assert.match(balance, /<HomeBalanceHorizon/u);
+  assert.doesNotMatch(balance, /<HomeBalanceHorizon/u);
   assert.match(balance, /\.\.\.wrenTextStyles\.balance/u);
   assert.doesNotMatch(balance, /numberOfLines/u);
   assert.match(balance, /not a sum of native units/u);

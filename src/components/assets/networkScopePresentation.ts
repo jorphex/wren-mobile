@@ -3,7 +3,7 @@ import type { Eip155ChainId } from "../../domain/chain";
 export type NetworkScope = "all" | Eip155ChainId;
 
 export const networkScopeChooserCopy =
-  "Choose one enabled network or combine balances across all of them.";
+  "Show one network or combine all enabled networks.";
 
 export function networkScopeChooserPresentation(networkName: string) {
   return Object.freeze({

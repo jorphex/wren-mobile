@@ -16,7 +16,7 @@ test("account setup uses Perch flat rows with quiet hairline grouping", () => {
   assert.doesNotMatch(options, /WrenFilmFrame|WrenSunkenWell/u);
   assert.match(add, /importKeystoreAccount/u);
   assert.match(add, /vault\.status\.canImportKeystore/u);
-  assert.match(add, /Encrypted keystore/u);
+  assert.match(add, /Import encrypted keystore/u);
   assert.match(add, /recoverInterruptedSecretAccount/u);
   assert.match(add, /vault\.recoverableVaultIds\[0\]/u);
   assert.match(add, /Continue wallet setup/u);

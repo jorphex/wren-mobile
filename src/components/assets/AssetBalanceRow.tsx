@@ -202,7 +202,9 @@ export function AssetBalanceRow({
     <Pressable
       accessibilityHint={
         accessibilityHint ??
-        (native ? "Opens this asset" : "Opens token details")
+        (native
+          ? "Opens Send or Receive for this network"
+          : "Opens token details")
       }
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"

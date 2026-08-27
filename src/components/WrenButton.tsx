@@ -6,7 +6,14 @@ import {
   type ReactNode,
 } from "react";
 import type { PressableProps, StyleProp, ViewStyle } from "react-native";
-import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Animated,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
 import {
   useWrenReducedMotion,
@@ -125,11 +132,22 @@ export const WrenButton = forwardRef<
             pointerEvents="none"
             style={[styles.focusRing, !focused && styles.hidden]}
           />
-          {icon ? (
-            <View
+          {busy ? (
+            <ActivityIndicator
               accessibilityElementsHidden
-              style={[styles.iconSlot, busy && styles.busyHiddenIcon]}
-            >
+              color={
+                variant === "primary"
+                  ? wrenColors.textInverse
+                  : variant === "danger"
+                    ? wrenColors.danger
+                    : wrenColors.textPrimary
+              }
+              importantForAccessibility="no-hide-descendants"
+              size="small"
+              style={styles.iconSlot}
+            />
+          ) : icon ? (
+            <View accessibilityElementsHidden style={styles.iconSlot}>
               {icon}
             </View>
           ) : null}
@@ -137,7 +155,7 @@ export const WrenButton = forwardRef<
             style={[
               styles.label,
               styles[`${variant}Label`],
-              icon ? styles.labelWithIcon : undefined,
+              busy || icon ? styles.labelWithIcon : undefined,
             ]}
           >
             {busy ? busyLabel : label}
@@ -204,7 +222,6 @@ const styles = StyleSheet.create({
     right: -3,
     top: -3,
   },
-  busyHiddenIcon: { opacity: 0 },
   primaryPressed: {
     ...wrenPressedBevels.primary,
     backgroundColor: wrenColors.goldActive,

@@ -72,10 +72,18 @@ export default function WalletTabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="earn"
+        options={{
+          tabBarAccessibilityLabel: "Earn tab",
+          tabBarIcon: tabIcon("earn"),
+          title: "Earn",
+        }}
+      />
+      <Tabs.Screen
         name="control"
         options={{
           tabBarAccessibilityLabel: "Control tab",
-          tabBarIcon: tabIcon("settings"),
+          tabBarIcon: tabIcon("control"),
           title: "Control",
         }}
       />

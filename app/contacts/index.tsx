@@ -53,7 +53,10 @@ export default function ContactsScreen() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [archiveBusy, setArchiveBusy] = useState(false);
-  const [archiveStatus, setArchiveStatus] = useState<string>();
+  const [archiveStatus, setArchiveStatus] =
+    useState<
+      Readonly<{ message: string; tone: "success" | "danger" | "warning" }>
+    >();
   const [exportGeneration, setExportGeneration] = useState<number>();
   const [pendingImport, setPendingImport] =
     useState<Readonly<{ generation: number; preview: ContactImportPreview }>>();
@@ -167,16 +170,21 @@ export default function ContactsScreen() {
       );
       if (!isCurrent()) return;
       if (preview.wouldExceedCapacity) {
-        setArchiveStatus(contactImportSummary(preview));
+        setArchiveStatus({
+          message: contactImportSummary(preview),
+          tone: "warning",
+        });
         return;
       }
       awaitingConfirmation = true;
       setPendingImport({ generation, preview });
     } catch {
       if (isCurrent()) {
-        setArchiveStatus(
-          "That file is not a valid Wren contact export. Nothing was imported.",
-        );
+        setArchiveStatus({
+          message:
+            "That file is not a valid Wren contact export. Nothing was imported.",
+          tone: "danger",
+        });
       }
     } finally {
       try {
@@ -216,11 +224,17 @@ export default function ContactsScreen() {
           mimeType: "application/json",
         });
         if (generation === archiveGeneration.current) {
-          setArchiveStatus("Contact export is ready in the app you chose.");
+          setArchiveStatus({
+            message: "Contact export is ready in the app you chose.",
+            tone: "success",
+          });
         }
       } catch {
         if (generation === archiveGeneration.current) {
-          setArchiveStatus("Wren could not export contacts on this device.");
+          setArchiveStatus({
+            message: "Wren could not export contacts on this device.",
+            tone: "danger",
+          });
         }
       } finally {
         try {
@@ -267,14 +281,17 @@ export default function ContactsScreen() {
         if (!isCurrent()) return;
         await refresh();
         if (!isCurrent()) return;
-        setArchiveStatus(
-          `${result.inserted.length} contact${result.inserted.length === 1 ? "" : "s"} imported.${result.skippedDuplicateCount > 0 ? ` ${result.skippedDuplicateCount} duplicate${result.skippedDuplicateCount === 1 ? " was" : "s were"} skipped.` : ""}`,
-        );
+        setArchiveStatus({
+          message: `${result.inserted.length} contact${result.inserted.length === 1 ? "" : "s"} imported.${result.skippedDuplicateCount > 0 ? ` ${result.skippedDuplicateCount} duplicate${result.skippedDuplicateCount === 1 ? " was" : "s were"} skipped.` : ""}`,
+          tone: "success",
+        });
       } catch {
         if (isCurrent()) {
-          setArchiveStatus(
-            "Contacts changed or could not be imported. Nothing was added.",
-          );
+          setArchiveStatus({
+            message:
+              "Contacts changed or could not be imported. Nothing was added.",
+            tone: "danger",
+          });
         }
       } finally {
         finishArchive(generation);
@@ -320,7 +337,7 @@ export default function ContactsScreen() {
           <View style={styles.emptyContacts}>
             <WrenEmptyState
               image={require("../../assets/ui/empty-contacts-v5.png") as number}
-              message="Saved names and addresses will appear here."
+              message="Saved addresses appear here."
               title="No contacts yet"
             />
             <View style={styles.emptyArchive}>
@@ -345,15 +362,20 @@ export default function ContactsScreen() {
                 />
               </View>
               {archiveStatus ? (
-                <WrenNotice message={archiveStatus} title="Contact archive" />
+                <WrenNotice
+                  message={archiveStatus.message}
+                  title="Contact archive"
+                  tone={archiveStatus.tone}
+                />
               ) : null}
             </View>
           </View>
         ) : (
           <FlatList
             contentContainerStyle={styles.content}
-            data={visibleContacts.length > 0 ? [visibleContacts] : []}
-            keyExtractor={() => "contacts"}
+            data={visibleContacts}
+            ItemSeparatorComponent={ContactSeparator}
+            keyExtractor={(contact) => contact.id}
             keyboardShouldPersistTaps="handled"
             ListHeaderComponent={
               <View style={styles.search}>
@@ -393,7 +415,11 @@ export default function ContactsScreen() {
                   />
                 </View>
                 {archiveStatus ? (
-                  <WrenNotice message={archiveStatus} title="Contact archive" />
+                  <WrenNotice
+                    message={archiveStatus.message}
+                    title="Contact archive"
+                    tone={archiveStatus.tone}
+                  />
                 ) : null}
               </View>
             }
@@ -406,47 +432,34 @@ export default function ContactsScreen() {
                 title="No matching contacts"
               />
             }
-            renderItem={({ item: contactRows }) => (
-              <View>
-                {contactRows.map((contact, index) => (
-                  <View
-                    key={contact.id}
-                    style={index > 0 ? styles.contactSpaced : undefined}
-                  >
-                    <WrenListRow
-                      accessibilityHint="View or edit this saved contact"
-                      accessibilityLabel={`${contact.label}, full address ${contact.address}${contactProvenance(contact) ? `, ${contactProvenance(contact)}` : ""}, not verified by Wren`}
-                      leading={
-                        <WrenIcon
-                          color={wrenColors.gold}
-                          name="contacts"
-                          size={20}
-                        />
-                      }
-                      leadingTreatment="flat"
-                      onPress={() =>
-                        navigateOnce({
-                          pathname: "/contacts/[id]",
-                          params: { id: contact.id },
-                        })
-                      }
-                      showChevron
-                      subtitle={[
-                        compactAddress(contact.address),
-                        ...(contactProvenance(contact)
-                          ? [contactProvenance(contact)!]
-                          : []),
-                        ...(largeText &&
-                        contact.note &&
-                        Array.from(contact.note).length <= 48
-                          ? [contact.note]
-                          : []),
-                      ].join("\n")}
-                      title={contact.label}
-                    />
-                  </View>
-                ))}
-              </View>
+            renderItem={({ item: contact }) => (
+              <WrenListRow
+                accessibilityHint="View or edit this saved contact"
+                accessibilityLabel={`${contact.label}, full address ${contact.address}${contactProvenance(contact) ? `, ${contactProvenance(contact)}` : ""}, not verified by Wren`}
+                leading={
+                  <WrenIcon color={wrenColors.gold} name="contacts" size={20} />
+                }
+                leadingTreatment="flat"
+                onPress={() =>
+                  navigateOnce({
+                    pathname: "/contacts/[id]",
+                    params: { id: contact.id },
+                  })
+                }
+                showChevron
+                subtitle={[
+                  compactAddress(contact.address),
+                  ...(contactProvenance(contact)
+                    ? [contactProvenance(contact)!]
+                    : []),
+                  ...(largeText &&
+                  contact.note &&
+                  Array.from(contact.note).length <= 48
+                    ? [contact.note]
+                    : []),
+                ].join("\n")}
+                title={contact.label}
+              />
             )}
             showsVerticalScrollIndicator={false}
           />
@@ -482,6 +495,10 @@ export default function ContactsScreen() {
       />
     </>
   );
+}
+
+function ContactSeparator() {
+  return <View style={styles.contactSpaced} />;
 }
 
 const styles = StyleSheet.create({

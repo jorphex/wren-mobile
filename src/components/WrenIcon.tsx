@@ -14,7 +14,9 @@ const iconNames = [
   "chevron-right",
   "chevron-up",
   "check",
+  "close",
   "contacts",
+  "control",
   "copy",
   "earn",
   "eye",
@@ -24,6 +26,7 @@ const iconNames = [
   "link",
   "menu",
   "network",
+  "pause",
   "pending",
   "qr",
   "receive",
@@ -100,11 +103,19 @@ const glyphs: Readonly<
   "chevron-right": line(<Path d="m9 6.5 5.5 5.5L9 17.5" />),
   "chevron-up": line(<Path d="m6.5 15 5.5-5.5 5.5 5.5" />),
   check: line(<Path d="m5.5 12.5 4 4L18.5 7" />),
+  close: line(<Path d="m6.5 6.5 11 11M17.5 6.5l-11 11" />),
   contacts: line(
     <>
       <Circle cx={9} cy={8} r={2.7} />
       <Path d="M3.5 19v-2c0-2.8 2-4.2 5.5-4.2s5.5 1.4 5.5 4.2v2" />
       <Path d="M15 6.2a2.5 2.5 0 0 1 0 4.8M16.5 13.2c2.7.4 4 1.8 4 4.3V19" />
+    </>,
+  ),
+  control: line(
+    <>
+      <Circle cx={12} cy={12} r={8.5} />
+      <Path d="M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4" />
+      <Circle cx={12} cy={12} r={2.5} />
     </>,
   ),
   copy: line(
@@ -151,6 +162,7 @@ const glyphs: Readonly<
     </>,
   ),
   menu: line(<Path d="M5 12h.5M11.75 12h.5M18.5 12h.5" />),
+  pause: line(<Path d="M8.5 6v12M15.5 6v12" />),
   qr: line(
     <>
       <Rect x={3} y={3} width={6} height={6} rx={0.5} />

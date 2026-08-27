@@ -17,7 +17,7 @@ test("network scope choices keep the same concise labels and radio semantics", (
 
   assert.equal(
     networkScopeChooserCopy,
-    "Choose one enabled network or combine balances across all of them.",
+    "Show one network or combine all enabled networks.",
   );
   assert.deepEqual(presentation, {
     all: {

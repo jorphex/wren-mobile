@@ -75,6 +75,13 @@ test("derived-account route keeps the bounded picker and reviewed copy", () => {
   );
   assert.match(route, /accessibilityLabel="Previous account number"/u);
   assert.match(route, /accessibilityLabel="Next account number"/u);
+  assert.match(route, /inputMode="numeric"/u);
+  assert.match(route, /selectTextOnFocus/u);
+  assert.match(route, /editAccountNumber/u);
+  assert.match(
+    route,
+    /setAccountNumberDraft\(String\(accountNumber\)\);\s*setState\(\{\s*phase: "ready"/u,
+  );
   assert.match(route, /accessibilityLiveRegion="polite"/u);
   assert.doesNotMatch(
     route,

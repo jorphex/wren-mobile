@@ -21,21 +21,19 @@ export default function OnboardingWelcomeScreen() {
       actionShelf={
         <View style={styles.actions}>
           <WrenButton
-            label="Set up Wren"
+            label={recoverable ? "Continue setup" : "Set up Wren"}
             onPress={() => navigateOnce("/onboarding/start")}
           />
-          <WrenButton
-            busy={vault.phase === "starting"}
-            busyLabel="Checking device…"
-            disabled={vault.phase !== "ready"}
-            label={recoverable ? "Continue setup" : "Watch an address"}
-            onPress={() =>
-              navigateOnce(
-                recoverable ? "/onboarding/start" : "/onboarding/watch",
-              )
-            }
-            variant="secondary"
-          />
+          {!recoverable ? (
+            <WrenButton
+              busy={vault.phase === "starting"}
+              busyLabel="Checking device…"
+              disabled={vault.phase !== "ready"}
+              label="Watch an address"
+              onPress={() => navigateOnce("/onboarding/watch")}
+              variant="secondary"
+            />
+          ) : null}
         </View>
       }
       contentStyle={[styles.content, compactHeight && styles.compactContent]}

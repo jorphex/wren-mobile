@@ -24,7 +24,7 @@ test("the wallet tab shell owns bottom insets, text scaling, and restrained tab 
   assert.match(tabs, /tabBarHideOnKeyboard: true/u);
   assert.match(tabs, /animation: "none"/u);
   assert.match(tabs, /freezeOnBlur: false/u);
-  for (const label of ["Wallet", "Activity", "Control"]) {
+  for (const label of ["Wallet", "Activity", "Earn", "Control"]) {
     assert.match(
       tabs,
       new RegExp(`tabBarAccessibilityLabel: "${label} tab"`, "u"),

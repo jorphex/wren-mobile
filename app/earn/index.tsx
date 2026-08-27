@@ -22,6 +22,12 @@ import {
 } from "../../src/design/wren";
 
 export default function EarnOverviewScreen() {
+  return <EarnOverview presentation="route" />;
+}
+
+export function EarnOverview({
+  presentation,
+}: Readonly<{ presentation: "route" | "tab" }>) {
   const router = useRouter();
   const largeText = useWrenLargeTextLayout();
   const navigateOnce = useSingleNavigation();
@@ -43,7 +49,8 @@ export default function EarnOverviewScreen() {
   return (
     <WrenScreen
       hero={<EarnHero />}
-      onBack={leaveEarn}
+      {...(presentation === "route" ? { onBack: leaveEarn } : {})}
+      presentation={presentation}
       refreshControl={
         <RefreshControl
           colors={[wrenColors.gold]}
