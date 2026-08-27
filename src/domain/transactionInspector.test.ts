@@ -171,6 +171,16 @@ describe("transaction inspector", () => {
     });
     assert.equal(erc20.nativeValueBaseUnits, 0n);
     assert.equal(erc20.calldataSelector, "0xa9059cbb");
+
+    const zero = inspectTransactionOperation(
+      source(
+        "erc20-transfer-type2-v1",
+        "submitted",
+        `0xa9059cbb${"0".repeat(24)}${recipient}${"0".repeat(64)}`,
+        0n,
+      ),
+    );
+    assert.equal(zero.erc20?.amountBaseUnits, 0n);
   });
 
   test("projects dedicated self-revocation facts without exposing authorization bytes", () => {

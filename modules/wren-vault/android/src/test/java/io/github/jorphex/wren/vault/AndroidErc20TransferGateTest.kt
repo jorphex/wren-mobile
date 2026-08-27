@@ -1,6 +1,7 @@
 package io.github.jorphex.wren.vault
 
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
@@ -8,6 +9,18 @@ import org.junit.Test
 import java.math.BigInteger
 
 class AndroidErc20TransferGateTest {
+  @Test fun capturedAuthoritySurvivesTerminalRequestWipe() {
+    val request = request()
+    val authority = request.captureAuthority()
+    val selectedSigner = request.admittedSigner()
+    val selectedChain = request.selectedChainAuthority()
+
+    request.clear()
+
+    assertTrue(authority.matches(selectedSigner, selectedChain))
+    assertFalse(authority.matches(selectedSigner, request.selectedChainAuthority()))
+  }
+
   @Test fun `erc20 capability rejects before any parsing boundary`() {
     assertEquals(!AndroidBuildCapabilities.qualificationBuild, AndroidErc20TransferLaunchGate.rejectsBeforeParse())
     assertEquals(false, AndroidBuildCapabilities.DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED)

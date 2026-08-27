@@ -283,7 +283,7 @@ internal object AndroidEip1559FeeEditParser {
   private val DECIMAL = Regex("0|[1-9][0-9]*")
   private val HEX_DATA = Regex("0x(?:[0-9a-f]{2})*")
   private val ERC20_TRANSFER_DATA = Regex(
-    "0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}",
+    "0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}[0-9a-f]{64}",
   )
   private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
   private val MAX_SAFE_NONCE = BigInteger.valueOf(9_007_199_254_740_991L)

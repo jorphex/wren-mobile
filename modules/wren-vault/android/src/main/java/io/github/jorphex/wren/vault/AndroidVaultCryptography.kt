@@ -363,7 +363,8 @@ internal object AndroidVaultCryptography {
       VaultDecryptionPreparation.Ready(
         AndroidPreparedDecryption(cipher, aad, ciphertextAndTag),
       )
-    } catch (_: UserNotAuthenticatedException) {
+    } catch (error: UserNotAuthenticatedException) {
+      qualificationDiagnostic("prepare decryption", error)
       VaultDecryptionPreparation.Failed(VaultCryptoFailure.AUTHENTICATION_REQUIRED)
     } catch (_: KeyPermanentlyInvalidatedException) {
       VaultDecryptionPreparation.Failed(VaultCryptoFailure.KEY_INVALIDATED)

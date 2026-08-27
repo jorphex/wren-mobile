@@ -91,6 +91,20 @@ internal data class AndroidErc20TransferReviewRequest(
 internal enum class AndroidErc20TransferWarning { TESTNET, STALE_EVIDENCE, UNVERIFIED_RECIPIENT, CUSTOM_TOKEN }
 internal enum class AndroidErc20TokenProvenance { CUSTOM, REVIEWED_CATALOG }
 
+/** Public authority captured before the review controller securely clears request buffers. */
+internal data class AndroidErc20TransferAuthority(
+  val signer: AndroidAdmittedSigner,
+  val chain: AndroidSelectedChainAuthority,
+) {
+  fun matches(
+    selectedSigner: AndroidAdmittedSigner?,
+    selectedChain: AndroidSelectedChainAuthority?,
+  ): Boolean = signer == selectedSigner && chain == selectedChain
+}
+
+internal fun AndroidErc20TransferReviewRequest.captureAuthority() =
+  AndroidErc20TransferAuthority(admittedSigner(), selectedChainAuthority())
+
 /** Exact public bridge parser. Rust re-analyzes all transaction semantics before review/signing. */
 internal object AndroidErc20TransferRequestParser {
   fun parse(value: Map<String, Any?>, nowMs: Long): AndroidErc20TransferReviewRequest? {

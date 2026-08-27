@@ -32,6 +32,7 @@ import {
   executeAndSubmitNativeTransfer,
   executeAndSubmitNativeTransferFeeEdit,
 } from "../../src/application/transactionExecutionRuntime.native";
+import { NativeTransferSubmissionError } from "../../src/application/nativeTransferSubmission";
 import {
   discardEip1559FeeEditSource,
   prepareErc20TransferFeeEditSource,
@@ -256,6 +257,13 @@ function erc20Failure(error: unknown): SendMessage {
         tone: "error",
       };
     }
+    if (executionCode === "storage-failed") {
+      return {
+        text: "Wren could not safely record this transfer. Nothing was signed or sent.",
+        title: "Wallet storage unavailable",
+        tone: "error",
+      };
+    }
     if (executionCode === "unavailable") {
       return {
         text: "Secure token review is unavailable right now.",
@@ -456,9 +464,37 @@ function erc20Failure(error: unknown): SendMessage {
       tone: "error",
     };
   }
+  const submissionCode =
+    error instanceof NativeTransferSubmissionError
+      ? error.code
+      : namedErrorCode(error, "NativeTransferSubmissionError");
+  if (submissionCode) {
+    if (
+      submissionCode === "submission-uncertain" ||
+      submissionCode === "reconciliation-uncertain"
+    ) {
+      return {
+        text: "The signed transfer may have reached the network. Check Activity before trying again.",
+        title: "Submission uncertain",
+        tone: "error",
+      };
+    }
+    if (submissionCode === "network-changed") {
+      return {
+        text: "The network changed before submission. The signed transfer was not sent.",
+        title: "Network changed",
+        tone: "error",
+      };
+    }
+    return {
+      text: "The signed transfer could not be submitted. Open Activity to recover it safely.",
+      title: "Submission stopped",
+      tone: "error",
+    };
+  }
   return {
-    text: "Local wallet data could not be prepared. Restart Wren and try once.",
-    title: "Wallet data unavailable",
+    text: "Wren stopped before signing because this transfer could not be verified.",
+    title: "Transfer stopped",
     tone: "error",
   };
 }

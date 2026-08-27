@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -251,8 +252,15 @@ internal class AndroidErc20TransferSigningFlowController(
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           biometric = null
           if (settled.get()) return
-          if (!AndroidKeystoreAuthentication.acceptsPrompt(result) || !securityActive() ||
-            !admissionIsCurrent() || timedOperation !== ticket
+          val promptAccepted = AndroidKeystoreAuthentication.acceptsPrompt(result)
+          val secure = securityActive()
+          val admissionCurrent = admissionIsCurrent()
+          val ticketCurrent = timedOperation === ticket
+          qualificationDiagnostic(
+            "timed prompt succeeded: type=${result.authenticationType}, crypto=${result.cryptoObject != null}, " +
+              "accepted=$promptAccepted, secure=$secure, admission=$admissionCurrent, ticket=$ticketCurrent",
+          )
+          if (!promptAccepted || !secure || !admissionCurrent || !ticketCurrent
           ) {
             coordinator.cancel(ticket)
             timedOperation = null
@@ -260,10 +268,19 @@ internal class AndroidErc20TransferSigningFlowController(
           }
           timedOperation = null
           when (val authorized = coordinator.authorizeTimedOpen(ticket)) {
-            is AndroidVaultOpenStart.Ready -> finishAuthorized(authorized.operation)
-            is AndroidVaultOpenStart.Failed -> rejectAuthentication()
+            is AndroidVaultOpenStart.Ready -> {
+              qualificationDiagnostic("timed open authorized")
+              finishAuthorized(authorized.operation)
+            }
+            is AndroidVaultOpenStart.Failed -> {
+              qualificationDiagnostic("timed open failed: ${authorized.reason.javaClass.simpleName}")
+              rejectAuthentication()
+            }
             is AndroidVaultOpenStart.Authorize,
-            is AndroidVaultOpenStart.AuthenticateTimed -> settle("interrupted")
+            is AndroidVaultOpenStart.AuthenticateTimed -> {
+              qualificationDiagnostic("timed open returned another authorization step")
+              settle("interrupted")
+            }
           }
         }
 
@@ -339,9 +356,16 @@ internal class AndroidErc20TransferSigningFlowController(
     ) {
       is AndroidVaultErc20TransferResult.Signed -> settleSigned(signed.evidence)
       AndroidVaultErc20TransferResult.Expired -> settle("expired")
-      is AndroidVaultErc20TransferResult.Failed -> reject(
-        "E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not sign this token transfer.",
-      )
+      is AndroidVaultErc20TransferResult.Failed -> {
+        val detail = when (val reason = signed.reason) {
+          is AndroidVaultCoordinatorFailure.Core -> "Core(${reason.reason.status})"
+          is AndroidVaultCoordinatorFailure.Crypto -> "Crypto(${reason.reason})"
+          is AndroidVaultCoordinatorFailure.Storage -> "Storage(${reason.reason})"
+          else -> reason.javaClass.simpleName
+        }
+        qualificationDiagnostic("authorized signing failed: $detail")
+        reject("E_ERC20_TRANSFER_AUTHENTICATION", "Wren could not sign this token transfer.")
+      }
     }
     operation = null
   }
@@ -360,6 +384,10 @@ internal class AndroidErc20TransferSigningFlowController(
     "E_ERC20_TRANSFER_AUTHENTICATION",
     "Wren could not authenticate this transfer.",
   )
+
+  private fun qualificationDiagnostic(message: String) {
+    if (BuildConfig.WREN_QUALIFICATION_BUILD) Log.w("WrenErc20Auth", message)
+  }
 
   private fun authenticationPrompt() = BiometricPrompt.PromptInfo.Builder()
       .setTitle("Wren")

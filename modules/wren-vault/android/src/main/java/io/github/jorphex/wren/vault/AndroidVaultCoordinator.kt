@@ -2,6 +2,7 @@ package io.github.jorphex.wren.vault
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
@@ -1737,10 +1738,10 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       request.signer.accountType == "seed" && request.signer.derivationPath != null &&
         isCanonicalDerivationPath(request.signer.derivationPath) -> request.signer.derivationPath
       request.signer.accountType == "private-key" && request.signer.derivationPath == null -> ""
-      else -> return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      else -> return erc20Failure("signer profile", AndroidVaultCoordinatorFailure.InvalidOperation)
     }
     if (request.signer.addressBytes.size != EVM_ADDRESS_LENGTH || reviewedFacts.digest.size != EVM_DIGEST_LENGTH) {
-      return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      return erc20Failure("input lengths", AndroidVaultCoordinatorFailure.InvalidOperation)
     }
     if (request.expiresAtMs <= System.currentTimeMillis()) return AndroidVaultErc20TransferResult.Expired
     val expectedSigner = request.signer.addressBytes.copyOf()
@@ -1758,12 +1759,12 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       }
       if (!matchesAddress(derivedAddress!!, request.signer.addressBytes) || operation.cancelled.get() ||
         !finalValidation()
-      ) return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+      ) return erc20Failure("derived signer or authority", AndroidVaultCoordinatorFailure.InvalidOperation)
       if (request.expiresAtMs <= System.currentTimeMillis()) return AndroidVaultErc20TransferResult.Expired
       rerun = reviewController.revalidate(System.currentTimeMillis())
-        ?: return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+        ?: return erc20Failure("post-auth review", AndroidVaultCoordinatorFailure.InvalidOperation)
       if (operation.cancelled.get() || !finalValidation()) {
-        return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.Cancelled)
+        return erc20Failure("pre-sign authority", AndroidVaultCoordinatorFailure.Cancelled)
       }
       digest = ByteBuffer.allocateDirect(EVM_DIGEST_LENGTH).apply { put(rerun!!.digest); flip() }
       val signingCopy = copyPlaintext(plaintext)
@@ -1778,7 +1779,7 @@ internal class AndroidVaultCoordinator(private val context: Context) {
         wipeRejectedPlaintext(signingCopy)
       }
       if (operation.cancelled.get() || !finalValidation()) {
-        return AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.Cancelled)
+        return erc20Failure("post-sign authority", AndroidVaultCoordinatorFailure.Cancelled)
       }
       if (request.expiresAtMs <= System.currentTimeMillis()) return AndroidVaultErc20TransferResult.Expired
       val signatureBytes = ByteArray(signature!!.remaining()).also { signature!!.duplicate().get(it) }
@@ -1790,11 +1791,11 @@ internal class AndroidVaultCoordinator(private val context: Context) {
             terminal.evidence.rawTransaction.fill(0)
             terminal.evidence.transactionHash.fill(0)
             terminal.evidence.recoveredSigner.fill(0)
-            AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+            erc20Failure("final signer or authority", AndroidVaultCoordinatorFailure.InvalidOperation)
           } else AndroidVaultErc20TransferResult.Signed(terminal.evidence)
         }
         AndroidErc20TransferTerminal.Expired -> AndroidVaultErc20TransferResult.Expired
-        else -> AndroidVaultErc20TransferResult.Failed(AndroidVaultCoordinatorFailure.InvalidOperation)
+        else -> erc20Failure("transaction finalization: ${terminal.javaClass.simpleName}", AndroidVaultCoordinatorFailure.InvalidOperation)
       }
     } finally {
       wipeRejectedPlaintext(pathBuffer)
@@ -1804,6 +1805,22 @@ internal class AndroidVaultCoordinator(private val context: Context) {
       rerun?.let(reviewController::clearRevalidation)
       expectedSigner.fill(0)
     }
+  }
+
+  private fun erc20Failure(
+    stage: String,
+    reason: AndroidVaultCoordinatorFailure,
+  ): AndroidVaultErc20TransferResult.Failed {
+    if (BuildConfig.WREN_QUALIFICATION_BUILD) {
+      val detail = when (reason) {
+        is AndroidVaultCoordinatorFailure.Core -> "Core(${reason.reason.status})"
+        is AndroidVaultCoordinatorFailure.Crypto -> "Crypto(${reason.reason})"
+        is AndroidVaultCoordinatorFailure.Storage -> "Storage(${reason.reason})"
+        else -> reason.javaClass.simpleName
+      }
+      Log.w("WrenErc20Auth", "signing failed at $stage: $detail")
+    }
+    return AndroidVaultErc20TransferResult.Failed(reason)
   }
 
   private fun discardErc20TransferExecution(result: AndroidVaultErc20TransferResult) {

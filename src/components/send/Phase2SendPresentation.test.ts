@@ -185,6 +185,13 @@ test("token review reports the exact safe native failure stage instead of one ge
     /namedErrorCode\(error, "Erc20TransferSigningError"\)/u,
   );
   assert.match(tokenFailure, /namedErrorCode\(error, "RpcAdapterError"\)/u);
+  assert.match(
+    tokenFailure,
+    /namedErrorCode\(error, "NativeTransferSubmissionError"\)/u,
+  );
+  assert.match(tokenFailure, /executionCode === "storage-failed"/u);
+  assert.match(tokenFailure, /Nothing was signed or sent/u);
+  assert.doesNotMatch(tokenFailure, /Restart Wren/u);
   assert.doesNotMatch(
     tokenFailure,
     /Could not prepare this transfer\. Try again\./u,

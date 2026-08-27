@@ -154,6 +154,20 @@ describe("EIP-1559 pre-submission fee editing preparation", () => {
     });
   }
 
+  test("keeps a zero-value ERC-20 source editable", () => {
+    const data =
+      `0xa9059cbb${TARGET.slice(2).toLowerCase().padStart(64, "0")}${"0".repeat(64)}` as const;
+    const prepared = prepareEip1559FeeEdit(
+      input("erc20-transfer-type2-v1", {
+        source: source("erc20-transfer-type2-v1", {
+          unsignedTransaction: unsigned("erc20-transfer-type2-v1", { data }),
+        }),
+      }),
+    );
+    assert.equal(prepared.original.data, data);
+    assert.equal(prepared.edited.data, data);
+  });
+
   test("admits zero-value Base native edits and fee-bound Base contract calls", () => {
     const zeroBaseSource = source("native-transfer-type2-v1", {
       chainId: "eip155:8453",

@@ -45,6 +45,7 @@ export class Erc20TransferExecutionError extends Error {
       | "token-unavailable"
       | "authority-changed"
       | "rpc-failed"
+      | "storage-failed"
       | "unavailable",
   ) {
     super(code);
@@ -116,83 +117,89 @@ async function selectedToken(
         readonly token: PersistedErc20TokenIdentity;
       }
     | undefined;
-  await database.withExclusiveTransactionAsync(async (transaction) => {
-    assertExecutionActive(signal);
-    const account = (await readAccountRegistryInTransaction(transaction))
-      .selected;
-    const chains = await readEvmChainRegistryInTransaction(transaction);
-    assertExecutionActive(signal);
-    if (
-      !account ||
-      account.type === "watch" ||
-      account.id !== input.signerId ||
-      (chains.selected.id !== "eip155:1" &&
-        chains.selected.id !== "eip155:11155111" &&
-        chains.selected.id !== "eip155:8453")
-    )
-      throw new Erc20TransferExecutionError("authority-changed");
-    const configFingerprint = computeRpcConfigFingerprint({
-      chainId: chains.selected.id,
-      endpoints: chains.selected.rpcEndpoints,
-    });
-    if (
-      rpc.getChainId() !== chains.selected.id ||
-      rpc.getConfigFingerprint() !== configFingerprint
-    ) {
-      throw new Erc20TransferExecutionError("authority-changed");
-    }
-    // A reviewed identity must supersede an older custom observation of the
-    // same contract. Long-lived profiles can legitimately contain a custom
-    // record from before a token entered the bundled catalog; that historical
-    // RPC fingerprint is presentation history, not authority to shadow the
-    // stronger current catalog identity or block its Send path.
-    const catalog = findReviewedTokenCatalogEntry(
-      chains.selected.id,
-      input.contractAddress,
-    );
-    if (catalog) {
-      result = Object.freeze({
-        signerAddress: account.address,
+  try {
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      assertExecutionActive(signal);
+      const account = (await readAccountRegistryInTransaction(transaction))
+        .selected;
+      const chains = await readEvmChainRegistryInTransaction(transaction);
+      assertExecutionActive(signal);
+      if (
+        !account ||
+        account.type === "watch" ||
+        account.id !== input.signerId ||
+        (chains.selected.id !== "eip155:1" &&
+          chains.selected.id !== "eip155:11155111" &&
+          chains.selected.id !== "eip155:8453")
+      )
+        throw new Erc20TransferExecutionError("authority-changed");
+      const configFingerprint = computeRpcConfigFingerprint({
         chainId: chains.selected.id,
-        token: Object.freeze({
-          source: "reviewed-catalog" as const,
-          chainId: chains.selected.id,
-          contractAddress: catalog.definition.contractAddress,
-          decimals: catalog.definition.decimals,
-          catalogRevision: catalog.catalogRevision,
-          catalogSource: catalog.catalogSource,
-        }),
+        endpoints: chains.selected.rpcEndpoints,
       });
-      return;
-    }
-    const customs = await listCustomErc20DefinitionsInTransaction(transaction);
-    assertExecutionActive(signal);
-    const custom = customs.find(
-      (entry) =>
-        entry.observation.definition.chainId === chains.selected.id &&
-        entry.observation.definition.contractAddress.toLowerCase() ===
-          input.contractAddress.toLowerCase(),
-    );
-    if (custom) {
-      if (custom.observation.configFingerprint !== configFingerprint) {
+      if (
+        rpc.getChainId() !== chains.selected.id ||
+        rpc.getConfigFingerprint() !== configFingerprint
+      ) {
         throw new Erc20TransferExecutionError("authority-changed");
       }
-      result = Object.freeze({
-        signerAddress: account.address,
-        chainId: chains.selected.id,
-        token: Object.freeze({
-          source: "custom" as const,
+      // A reviewed identity must supersede an older custom observation of the
+      // same contract. Long-lived profiles can legitimately contain a custom
+      // record from before a token entered the bundled catalog; that historical
+      // RPC fingerprint is presentation history, not authority to shadow the
+      // stronger current catalog identity or block its Send path.
+      const catalog = findReviewedTokenCatalogEntry(
+        chains.selected.id,
+        input.contractAddress,
+      );
+      if (catalog) {
+        result = Object.freeze({
+          signerAddress: account.address,
           chainId: chains.selected.id,
-          contractAddress: custom.observation.definition.contractAddress,
-          decimals: custom.observation.definition.decimals,
-          evidenceFingerprint: custom.observation.evidenceFingerprint,
-          updatedAtMs: custom.updatedAtMs,
-        }),
-      });
-      return;
-    }
-    throw new Erc20TransferExecutionError("token-unavailable");
-  });
+          token: Object.freeze({
+            source: "reviewed-catalog" as const,
+            chainId: chains.selected.id,
+            contractAddress: catalog.definition.contractAddress,
+            decimals: catalog.definition.decimals,
+            catalogRevision: catalog.catalogRevision,
+            catalogSource: catalog.catalogSource,
+          }),
+        });
+        return;
+      }
+      const customs =
+        await listCustomErc20DefinitionsInTransaction(transaction);
+      assertExecutionActive(signal);
+      const custom = customs.find(
+        (entry) =>
+          entry.observation.definition.chainId === chains.selected.id &&
+          entry.observation.definition.contractAddress.toLowerCase() ===
+            input.contractAddress.toLowerCase(),
+      );
+      if (custom) {
+        if (custom.observation.configFingerprint !== configFingerprint) {
+          throw new Erc20TransferExecutionError("authority-changed");
+        }
+        result = Object.freeze({
+          signerAddress: account.address,
+          chainId: chains.selected.id,
+          token: Object.freeze({
+            source: "custom" as const,
+            chainId: chains.selected.id,
+            contractAddress: custom.observation.definition.contractAddress,
+            decimals: custom.observation.definition.decimals,
+            evidenceFingerprint: custom.observation.evidenceFingerprint,
+            updatedAtMs: custom.updatedAtMs,
+          }),
+        });
+        return;
+      }
+      throw new Erc20TransferExecutionError("token-unavailable");
+    });
+  } catch (error) {
+    if (error instanceof Erc20TransferExecutionError) throw error;
+    throw new Erc20TransferExecutionError("storage-failed");
+  }
   assertExecutionActive(signal);
   if (!result) throw new Erc20TransferExecutionError("authority-changed");
   return result;
@@ -470,7 +477,7 @@ async function currentFeeEdit(
   } catch {
     throw new Erc20TransferExecutionError("invalid-request");
   }
-  const source = await readTransactionOperation(
+  const source = await readStoredOperation(
     database,
     preparation.source.operationId,
   );
@@ -592,6 +599,28 @@ function terminalUpdatedAt(nowMs: () => number, previous: number): number {
   }
 }
 
+async function readStoredOperation(
+  database: SQLiteDatabase,
+  id: string,
+): Promise<Awaited<ReturnType<typeof readTransactionOperation>>> {
+  try {
+    return await readTransactionOperation(database, id);
+  } catch {
+    throw new Erc20TransferExecutionError("storage-failed");
+  }
+}
+
+async function interruptStoredReview(
+  database: SQLiteDatabase,
+  input: Parameters<typeof interruptTransactionReview>[1],
+): Promise<void> {
+  try {
+    await interruptTransactionReview(database, input);
+  } catch {
+    throw new Erc20TransferExecutionError("storage-failed");
+  }
+}
+
 function matchesReview(
   review: TransactionOperation,
   request: Erc20TransferSigningRequest,
@@ -630,7 +659,7 @@ async function executeClaimedErc20Transfer(
     request = createErc20TransferSigningRequest(preflight, id, createdAt);
   } catch (error) {
     if (admittedReview) {
-      await interruptTransactionReview(database, {
+      await interruptStoredReview(database, {
         operationId: id,
         expectedUpdatedAt: admittedReview.updatedAt,
         updatedAt: terminalUpdatedAt(options.nowMs, admittedReview.updatedAt),
@@ -638,22 +667,27 @@ async function executeClaimedErc20Transfer(
     }
     throw error;
   }
-  const reviewing =
-    admittedReview ??
-    (await beginTransactionReview(database, {
-      operationId: id,
-      profile: ERC20_TRANSFER_TRANSACTION_PROFILE,
-      chainId: request.chain.id,
-      configFingerprint: request.configFingerprint,
-      preflightFingerprint: request.preflightReviewFingerprint,
-      signerId: request.signer.id,
-      signerAddress: request.signer.address,
-      unsignedTransaction: request.transaction.unsignedSerialized,
-      createdAt,
-      updatedAt: createdAt,
-    }));
+  let reviewing = admittedReview;
+  if (!reviewing) {
+    try {
+      reviewing = await beginTransactionReview(database, {
+        operationId: id,
+        profile: ERC20_TRANSFER_TRANSACTION_PROFILE,
+        chainId: request.chain.id,
+        configFingerprint: request.configFingerprint,
+        preflightFingerprint: request.preflightReviewFingerprint,
+        signerId: request.signer.id,
+        signerAddress: request.signer.address,
+        unsignedTransaction: request.transaction.unsignedSerialized,
+        createdAt,
+        updatedAt: createdAt,
+      });
+    } catch {
+      throw new Erc20TransferExecutionError("storage-failed");
+    }
+  }
   if (!matchesReview(reviewing, request, createdAt)) {
-    await interruptTransactionReview(database, {
+    await interruptStoredReview(database, {
       operationId: id,
       expectedUpdatedAt: reviewing.updatedAt,
       updatedAt: terminalUpdatedAt(options.nowMs, reviewing.updatedAt),
@@ -683,7 +717,7 @@ async function executeClaimedErc20Transfer(
     );
     assertExecutionActive(options.signal);
   } catch (error) {
-    await interruptTransactionReview(database, {
+    await interruptStoredReview(database, {
       operationId: id,
       expectedUpdatedAt: reviewing.updatedAt,
       updatedAt: terminalUpdatedAt(options.nowMs, reviewing.updatedAt),
@@ -695,20 +729,24 @@ async function executeClaimedErc20Transfer(
 
   const updatedAt = terminalUpdatedAt(options.nowMs, reviewing.updatedAt);
   if (result.outcome !== "signed") {
-    await interruptTransactionReview(database, {
+    await interruptStoredReview(database, {
       operationId: id,
       expectedUpdatedAt: reviewing.updatedAt,
       updatedAt,
     });
     return result;
   }
-  await recordSignedTransaction(database, {
-    operationId: id,
-    expectedUpdatedAt: reviewing.updatedAt,
-    rawTransaction: result.rawTransaction,
-    hash: result.transactionHash,
-    updatedAt,
-  });
+  try {
+    await recordSignedTransaction(database, {
+      operationId: id,
+      expectedUpdatedAt: reviewing.updatedAt,
+      rawTransaction: result.rawTransaction,
+      hash: result.transactionHash,
+      updatedAt,
+    });
+  } catch {
+    throw new Erc20TransferExecutionError("storage-failed");
+  }
   return result;
 }
 
@@ -739,7 +777,7 @@ export async function executeAdmittedErc20Transfer(
     const createdAt = now(clock);
     const id = await operationId(options.randomBytes);
     assertExecutionActive(lifecycle.signal);
-    if (await readTransactionOperation(database, id))
+    if (await readStoredOperation(database, id))
       throw new Erc20TransferExecutionError("authority-changed");
     return await executeClaimedErc20Transfer(
       database,
@@ -798,7 +836,7 @@ export async function executeAdmittedErc20TransferFeeEdit(
     const createdAt = now(clock);
     const id = await operationId(options.randomBytes);
     assertExecutionActive(lifecycle.signal);
-    if (await readTransactionOperation(database, id))
+    if (await readStoredOperation(database, id))
       throw new Erc20TransferExecutionError("authority-changed");
     const request = createErc20TransferSigningRequest(preflight, id, createdAt);
     let reviewing: TransactionOperation;

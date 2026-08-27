@@ -233,6 +233,33 @@ describe("transaction activity domain", () => {
     assert.equal(activity.valueBaseUnits, 0n);
   });
 
+  test("keeps a zero-value ERC-20 transfer visible in Activity", () => {
+    const data =
+      `0xa9059cbb${recipient.slice(2).toLowerCase().padStart(64, "0")}${"0".repeat(64)}` as const;
+    const transaction = Transaction.from({
+      type: 2,
+      chainId: 1,
+      nonce: 8,
+      to: recipient,
+      value: 0n,
+      gasLimit: 50_000n,
+      maxFeePerGas: 2_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+      data,
+      accessList: [],
+    });
+    transaction.signature = signer.signingKey.sign(transaction.unsignedHash);
+    const activity = createTransactionActivity({
+      ...operation(),
+      profile: "erc20-transfer-type2-v1",
+      rawTransaction: transaction.serialized,
+      transactionHash: keccak256(transaction.serialized),
+    });
+    assert.ok(activity);
+    assert.equal(activity.kind, "erc20-transfer");
+    assert.equal(activity.valueBaseUnits, 0n);
+  });
+
   test("projects contract-call activity from the profile-bound local bytes", () => {
     const activity = createTransactionActivity({
       ...operation(),

@@ -300,6 +300,6 @@ enum IOSEip1559FeeEditParser {
   ]
   private static let chains: Set<String> = ["eip155:1", "eip155:11155111", "eip155:8453"]
   private static let erc20TransferPattern =
-    "^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}(?!0{64})[0-9a-f]{64}$"
+    "^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}[0-9a-f]{64}$"
   private static let maximumTTL: Int64 = 60_000
 }

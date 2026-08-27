@@ -363,14 +363,24 @@ export async function executeAndSubmitErc20Transfer(
     Exclude<Erc20TransferSigningAuthorization, { readonly outcome: "signed" }>
   >
 > {
-  const status = await nativeVault.getStatus();
+  let status: Awaited<ReturnType<typeof nativeVault.getStatus>>;
+  try {
+    status = await nativeVault.getStatus();
+  } catch {
+    throw new Erc20TransferExecutionError("unavailable");
+  }
   if (
     ERC20_TRANSFER_EXECUTION_ENABLED !== true &&
     (status.qualificationBuild !== true || status.canTransferErc20 !== true)
   ) {
     throw new Erc20TransferExecutionError("unavailable");
   }
-  const rpc = await currentRpc(database);
+  let rpc: RpcRouter;
+  try {
+    rpc = await currentRpc(database);
+  } catch {
+    throw new Erc20TransferExecutionError("storage-failed");
+  }
   try {
     const result = await runWithCancellation(rpc, options.signal, () =>
       executeProductionErc20Transfer(database, rpc, nativeVault, input, {
@@ -400,7 +410,12 @@ export async function executeAndSubmitErc20TransferFeeEdit(
     Exclude<Erc20TransferSigningAuthorization, { readonly outcome: "signed" }>
   >
 > {
-  const status = await nativeVault.getStatus();
+  let status: Awaited<ReturnType<typeof nativeVault.getStatus>>;
+  try {
+    status = await nativeVault.getStatus();
+  } catch {
+    throw new Erc20TransferExecutionError("unavailable");
+  }
   if (
     status.qualificationBuild !== true ||
     status.canEditEip1559Fees !== true ||
@@ -408,7 +423,12 @@ export async function executeAndSubmitErc20TransferFeeEdit(
   ) {
     throw new Erc20TransferExecutionError("unavailable");
   }
-  const rpc = await currentRpc(database);
+  let rpc: RpcRouter;
+  try {
+    rpc = await currentRpc(database);
+  } catch {
+    throw new Erc20TransferExecutionError("storage-failed");
+  }
   try {
     const result = await runWithCancellation(rpc, options.signal, () =>
       executeAdmittedErc20TransferFeeEdit(

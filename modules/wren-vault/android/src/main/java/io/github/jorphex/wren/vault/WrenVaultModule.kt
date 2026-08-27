@@ -1324,10 +1324,13 @@ class WrenVaultModule : Module() {
                 null,
               )
             } else {
+              // The review controller wipes its request-owned byte arrays when it reaches a
+              // terminal state. Keep the public admission identities separately so the final
+              // post-sign check cannot be invalidated by that secure cleanup.
+              val authority = parsed.captureAuthority()
               val admissionIsCurrent = {
                 vaultSnapshots.current() === snapshot &&
-                  parsed.admittedSigner() == snapshot.selectedSigner &&
-                  parsed.selectedChainAuthority() == snapshot.selectedChainAuthority
+                  authority.matches(snapshot.selectedSigner, snapshot.selectedChainAuthority)
               }
               val reviewController = AndroidErc20TransferReviewController(parsed, admissionIsCurrent)
               val facts = reviewController.review(System.currentTimeMillis())
