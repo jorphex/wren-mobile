@@ -53,6 +53,20 @@ test("recipient scanner restores accessibility focus to its launcher", async () 
   );
 });
 
+test("native Send admits Wren Receive value requests while token Send stays address-only", async () => {
+  const source = await readFile(
+    new URL("../../../app/send/index.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /parseAddressQr\(data, "native-payment"\)/u);
+  assert.match(source, /<SendAddressScanner\s+acceptsNativeAmount/u);
+  assert.match(
+    source,
+    /scanned\.nativeValueBaseUnits[\s\S]*formatBaseUnits\([\s\S]*publicState\.chain\.nativeCurrency\.decimals/u,
+  );
+  assert.match(source, /parseAddressQr\(result\.data\)/u);
+});
+
 test("native sending keeps the editable choices compact without removing recipient evidence", async () => {
   const source = await readFile(sendComposer, "utf8");
   assert.match(source, /function ResolvedRecipient/u);
@@ -75,4 +89,22 @@ test("native sending keeps the editable choices compact without removing recipie
 test("recent recipient choices keep the shared action target", async () => {
   const source = await readFile(recentSuggestions, "utf8");
   assert.match(source, /minHeight: wrenTargets\.action/u);
+});
+
+test("recipient picker includes every live Wren account without changing Send authority", async () => {
+  const [route, composer] = await Promise.all([
+    readFile(sendRoute, "utf8"),
+    readFile(sendComposer, "utf8"),
+  ]);
+  assert.match(route, /accounts: accountRegistry\.accounts/u);
+  assert.match(route, /accountDisplayLabels\(/u);
+  assert.match(route, /accountLabels=\{publicState\.accountLabels\}/u);
+  assert.match(route, /accounts=\{publicState\.accounts\}/u);
+  assert.match(route, /onChooseAccount=\{\(account\) => \{/u);
+  assert.match(route, /setManualRecipient\(account\.address\)/u);
+  assert.match(route, /setRecipient\(account\.address\)/u);
+  assert.match(composer, /title="Choose recipient"/u);
+  assert.match(composer, /label="Search accounts and contacts"/u);
+  assert.match(composer, /"Wren accounts"/u);
+  assert.doesNotMatch(composer, /title="Saved contacts"/u);
 });

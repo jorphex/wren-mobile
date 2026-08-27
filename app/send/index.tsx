@@ -22,7 +22,9 @@ import { RpcAdapterError, RpcRouter } from "../../src/adapters/rpc/router";
 import { readEvmChainRegistryInTransaction } from "../../src/adapters/sqlite/chains";
 import { listContactsInTransaction } from "../../src/adapters/sqlite/contacts";
 import { readAccountRegistryInTransaction } from "../../src/adapters/sqlite/accountRegistry";
+import { listAccountProfiles } from "../../src/adapters/sqlite/accountProfiles";
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
+import { accountDisplayLabels } from "../../src/application/accountLabels";
 import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
 import type { NativeSendReviewRequest } from "../../src/application/nativeSendReview";
 import { NativeTransferPreflightAuthorityError } from "../../src/application/nativeTransferPreflight";
@@ -64,7 +66,7 @@ import { RecentRecipientSuggestions } from "../../src/components/recipients/Rece
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import type { SecretAccount } from "../../src/domain/account";
+import type { Account, SecretAccount } from "../../src/domain/account";
 import { formatBaseUnits } from "../../src/domain/balance";
 import type { Eip155ChainId, EvmChainConfig } from "../../src/domain/chain";
 import type { Contact } from "../../src/domain/contact";
@@ -110,7 +112,7 @@ import {
   NativeTransferComposer,
   SendFeeControl,
   SendAddressScanner,
-  SendContactPicker,
+  SendRecipientPicker,
   type ManualRecipientProvenance,
   type RecipientError,
   type RecipientStatus,
@@ -130,6 +132,8 @@ interface SendMessage {
 
 interface PublicState {
   readonly signer: SecretAccount;
+  readonly accounts: readonly Account[];
+  readonly accountLabels: Readonly<Record<string, string>>;
   readonly chain: EvmChainConfig;
   /** Configured names make scanned chain mismatches understandable without CAIP IDs. */
   readonly chains: readonly EvmChainConfig[];
@@ -723,15 +727,22 @@ export default function SendScreen() {
     try {
       let captured: PublicState | undefined;
       await database.withExclusiveTransactionAsync(async (transaction) => {
-        const [accountRegistry, registry, contacts] = await Promise.all([
-          readAccountRegistryInTransaction(transaction),
-          readEvmChainRegistryInTransaction(transaction),
-          listContactsInTransaction(transaction),
-        ]);
+        const [accountRegistry, accountProfiles, registry, contacts] =
+          await Promise.all([
+            readAccountRegistryInTransaction(transaction),
+            listAccountProfiles(transaction),
+            readEvmChainRegistryInTransaction(transaction),
+            listContactsInTransaction(transaction),
+          ]);
         const selected = accountRegistry.selected;
         if (!selected || selected.type === "watch") return;
         captured = Object.freeze({
           signer: selected,
+          accounts: accountRegistry.accounts,
+          accountLabels: accountDisplayLabels(
+            accountRegistry.accounts,
+            accountProfiles,
+          ),
           chain: registry.selected,
           chains: registry.chains,
           contacts,
@@ -1325,6 +1336,7 @@ export default function SendScreen() {
 
   const acceptScannedAddress = useCallback(
     (scanned: ParsedAddressQr) => {
+      if (!publicState) return;
       cancelRequests();
       clearMaxAmount();
       ensController.withdraw();
@@ -1335,9 +1347,18 @@ export default function SendScreen() {
       setContactId(undefined);
       setManualRecipientProvenance("scanned");
       setManualAddress(scanned.address);
+      if (scanned.nativeValueBaseUnits !== undefined) {
+        maxAmountDerived.current = false;
+        setAmountDecimal(
+          formatBaseUnits(
+            scanned.nativeValueBaseUnits,
+            publicState.chain.nativeCurrency.decimals,
+          ),
+        );
+      }
       closeScanner();
     },
-    [cancelRequests, clearMaxAmount, closeScanner, ensController],
+    [cancelRequests, clearMaxAmount, closeScanner, ensController, publicState],
   );
 
   const processScan = useCallback(
@@ -1352,7 +1373,7 @@ export default function SendScreen() {
       )
         return;
       scanConsumed.current = true;
-      const parsed = parseAddressQr(data);
+      const parsed = parseAddressQr(data, "native-payment");
       if (parsed.kind === "rejected") {
         setScanError(addressQrRejectionCopy(parsed.reason));
         return;
@@ -1682,14 +1703,21 @@ export default function SendScreen() {
           ) : null}
         </View>
       </WrenScreen>
-      <SendContactPicker
+      <SendRecipientPicker
+        accountLabels={publicState.accountLabels}
+        accounts={publicState.accounts}
         contacts={publicState.contacts}
-        onChoose={chooseContact}
+        onChooseAccount={(account) => {
+          setManualRecipient(account.address);
+          closeContactPicker();
+        }}
+        onChooseContact={chooseContact}
         onClose={closeContactPicker}
         onShown={() => contactPickerFlight.release()}
         open={contactPickerOpen}
       />
       <SendAddressScanner
+        acceptsNativeAmount
         error={scanError}
         focused={isFocused}
         mismatch={scannedMismatch}
@@ -2293,9 +2321,15 @@ function Erc20SendScreen({
           ) : null}
         </View>
       </WrenScreen>
-      <SendContactPicker
+      <SendRecipientPicker
+        accountLabels={publicState.accountLabels}
+        accounts={publicState.accounts}
         contacts={publicState.contacts}
-        onChoose={(contact) => {
+        onChooseAccount={(account) => {
+          setRecipient(account.address);
+          closeContacts();
+        }}
+        onChooseContact={(contact) => {
           cancel();
           setContactId(contact.id);
           setRecipientText("");

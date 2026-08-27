@@ -14,8 +14,11 @@ import {
 } from "react-native";
 
 import { compactContactOutsideWrenStatus } from "../../application/contactProvenancePresentation";
-import { searchContacts } from "../../application/contactSearch";
-import type { SecretAccount } from "../../domain/account";
+import {
+  sendRecipientChoices,
+  type SendRecipientChoice,
+} from "../../application/sendRecipientChoices";
+import type { Account, SecretAccount } from "../../domain/account";
 import type { EvmChainConfig } from "../../domain/chain";
 import type { Contact } from "../../domain/contact";
 import { compactAddress } from "../../design/addressPresentation";
@@ -106,7 +109,7 @@ export const NativeTransferComposer = forwardRef<
           ? `ENS · ${props.manualAddress.trim()}`
           : props.manualRecipientProvenance === "scanned"
             ? "Scanned"
-            : "Manual address"
+            : "Recipient address"
       }
       onCopy={props.onCopyRecipient}
     />
@@ -227,8 +230,8 @@ export const NativeTransferComposer = forwardRef<
               <View style={styles.recipientActions}>
                 <WrenButton
                   ref={recipientActionRef}
-                  accessibilityLabel="Choose a saved contact"
-                  label="Contacts"
+                  accessibilityLabel="Choose a Wren account or saved contact"
+                  label="Address book"
                   onPress={props.onOpenContacts}
                   style={styles.secondaryButton}
                   variant="secondary"
@@ -387,23 +390,29 @@ function ResolvedRecipient({
   );
 }
 
-export function SendContactPicker({
+export function SendRecipientPicker({
+  accountLabels,
+  accounts,
   contacts,
-  onChoose,
+  onChooseAccount,
+  onChooseContact,
   onClose,
   onShown,
   open,
 }: {
+  readonly accountLabels: Readonly<Record<string, string>>;
+  readonly accounts: readonly Account[];
   readonly contacts: readonly Contact[];
-  readonly onChoose: (contact: Contact) => void;
+  readonly onChooseAccount: (account: Account) => void;
+  readonly onChooseContact: (contact: Contact) => void;
   readonly onClose: () => void;
   readonly onShown: () => void;
   readonly open: boolean;
 }) {
   const [query, setQuery] = useState("");
-  const visibleContacts = useMemo(
-    () => searchContacts(contacts, query),
-    [contacts, query],
+  const choices = useMemo(
+    () => sendRecipientChoices(accounts, accountLabels, contacts, query),
+    [accountLabels, accounts, contacts, query],
   );
 
   return (
@@ -411,14 +420,14 @@ export function SendContactPicker({
       onClose={onClose}
       onShown={onShown}
       scroll={false}
-      title="Saved contacts"
+      title="Choose recipient"
       visible={open}
     >
       <View style={styles.contactSearch}>
         <WrenInput
           autoCapitalize="none"
           autoCorrect={false}
-          label="Search saved contacts"
+          label="Search accounts and contacts"
           maxLength={120}
           onChangeText={setQuery}
           placeholder="Name, address, or note"
@@ -430,46 +439,85 @@ export function SendContactPicker({
             accessibilityLiveRegion="polite"
             style={styles.contactSearchStatus}
           >
-            {visibleContacts.length}{" "}
-            {visibleContacts.length === 1 ? "contact" : "contacts"}
+            {choices.length} {choices.length === 1 ? "result" : "results"}
           </Text>
         ) : null}
       </View>
       <FlatList
         contentContainerStyle={styles.contactList}
-        data={visibleContacts}
-        keyExtractor={(contact) => contact.id}
+        data={choices}
+        keyExtractor={(choice) =>
+          choice.kind === "account"
+            ? `account:${choice.account.id}`
+            : `contact:${choice.contact.id}`
+        }
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           <Text style={styles.hint}>
-            {contacts.length === 0
-              ? "No saved contacts."
-              : "No saved contacts match that search."}
+            No accounts or contacts match that search.
           </Text>
         }
-        renderItem={({ item }) => (
-          <Pressable
-            accessibilityLabel={`${item.label}, ${item.address}, local label${contactProvenance(item) ? `, ${contactProvenance(item)}` : ""}, not verified by Wren`}
-            accessibilityRole="button"
-            onPress={() => onChoose(item)}
-            style={({ pressed }) => [
-              styles.contactRow,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.contactLabel}>{item.label}</Text>
-            <SendAddress value={item.address} />
-            {contactProvenance(item) ? (
-              <Text style={styles.unverified}>{contactProvenance(item)}</Text>
-            ) : null}
-          </Pressable>
-        )}
+        renderItem={({ index, item }) => {
+          const previous = choices[index - 1];
+          const showSection = !previous || previous.kind !== item.kind;
+          return (
+            <View>
+              {showSection ? (
+                <Text style={styles.recipientSectionLabel}>
+                  {item.kind === "account" ? "Wren accounts" : "Contacts"}
+                </Text>
+              ) : null}
+              <RecipientChoiceRow
+                choice={item}
+                onChooseAccount={onChooseAccount}
+                onChooseContact={onChooseContact}
+              />
+            </View>
+          );
+        }}
       />
     </WrenSheet>
   );
 }
 
+function RecipientChoiceRow({
+  choice,
+  onChooseAccount,
+  onChooseContact,
+}: Readonly<{
+  choice: SendRecipientChoice;
+  onChooseAccount: (account: Account) => void;
+  onChooseContact: (contact: Contact) => void;
+}>) {
+  const label = choice.kind === "account" ? choice.label : choice.contact.label;
+  const address =
+    choice.kind === "account" ? choice.account.address : choice.contact.address;
+  const detail =
+    choice.kind === "account"
+      ? choice.account.type === "watch"
+        ? "Watch-only account"
+        : "Wren account"
+      : (contactProvenance(choice.contact) ??
+        "Saved contact · not verified by Wren");
+  return (
+    <Pressable
+      accessibilityLabel={`${label}, ${address}, ${detail}`}
+      accessibilityRole="button"
+      onPress={() => {
+        if (choice.kind === "account") onChooseAccount(choice.account);
+        else onChooseContact(choice.contact);
+      }}
+      style={({ pressed }) => [styles.contactRow, pressed && styles.pressed]}
+    >
+      <Text style={styles.contactLabel}>{label}</Text>
+      <SendAddress value={address} />
+      <Text style={styles.unverified}>{detail}</Text>
+    </Pressable>
+  );
+}
+
 export function SendAddressScanner({
+  acceptsNativeAmount = false,
   error,
   focused,
   mismatch,
@@ -483,6 +531,7 @@ export function SendAddressScanner({
   scannedNetworkName,
   selectedNetworkName,
 }: {
+  readonly acceptsNativeAmount?: boolean;
   readonly error: string | undefined;
   readonly focused: boolean;
   readonly mismatch:
@@ -508,7 +557,11 @@ export function SendAddressScanner({
     >
       <WrenCameraScanner
         focused={focused}
-        instruction="Scan a bare address or address-only Ethereum URI."
+        instruction={
+          acceptsNativeAmount
+            ? "Scan a Wren receive QR or EVM address."
+            : "Scan a bare address or address-only Ethereum URI."
+        }
         onBarcodeScanned={onScan}
         onCameraError={onCameraError}
         onLifecycleInactive={() => {
@@ -818,6 +871,14 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     marginTop: wrenSpace[1],
+  },
+  recipientSectionLabel: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiSemibold,
+    marginBottom: wrenSpace[1],
+    marginTop: wrenSpace[2],
+    textTransform: "uppercase",
   },
   scanFeedback: { gap: wrenSpace[3], marginTop: wrenSpace[3] },
   contactRow: {

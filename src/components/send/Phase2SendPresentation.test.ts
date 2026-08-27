@@ -138,6 +138,7 @@ test("token composer puts recipient and amount before concise sending authority"
   assert.match(token, /label="Max"/u);
   assert.match(token, /onPress=\{props\.onUseMax\}/u);
   assert.match(token, /amountRowLargeText/u);
+  assert.match(token, /label="Address book"/u);
   const route = await read("app/send/index.tsx");
   assert.match(route, /formatBaseUnits\(knownBalance, definition\.decimals\)/u);
 });

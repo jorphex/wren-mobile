@@ -28,7 +28,7 @@ test("Receive distinguishes chain-neutral addresses from exact chain-bound reque
   assert.match(receive, /Wren did not use a different network/u);
   assert.match(
     receive,
-    /label=\{copied \? "Address copied" : "Copy address"\}/u,
+    /copiedAddress === account\.address[\s\S]*\? "Address copied"[\s\S]*: "Copy address"/u,
   );
   assert.match(receive, /const sharePaymentRequest = \(\) =>/u);
   assert.match(receive, /if \(!paymentUri \|\| amountState\.error\) return;/u);
@@ -51,7 +51,7 @@ test("Receive distinguishes chain-neutral addresses from exact chain-bound reque
     receive,
     /allNetworks \? "Share address" : "Share payment request"/u,
   );
-  assert.match(receive, /Clipboard\.setStringAsync\(account\.address\)/u);
+  assert.match(receive, /Clipboard\.setStringAsync\(address\)/u);
   assert.match(receive, /setCopyError\(/u);
   assert.match(receive, /Select the address below and copy it manually/u);
   assert.match(
@@ -60,6 +60,19 @@ test("Receive distinguishes chain-neutral addresses from exact chain-bound reque
   );
   assert.match(receive, /requesting \$\{amount\.trim\(\)\}/u);
   assert.match(receive, /title="Receive network"/u);
+  assert.match(receive, /title="Receive account"/u);
+  assert.match(receive, /const \[receiveAccountId, setReceiveAccountId\]/u);
+  assert.match(receive, /candidate\.id === receiveAccountId/u);
+  assert.match(receive, /setReceiveAccountId\(accountId\)/u);
+  assert.match(
+    receive,
+    /const chooseAccount[\s\S]*setCopiedAddress\(undefined\)[\s\S]*setReceiveAccountId/u,
+  );
+  assert.match(
+    receive,
+    /Shows this account on Receive without changing Wallet/u,
+  );
+  assert.doesNotMatch(receive, /selectCurrentAccount|setSelectedAccount/u);
   assert.doesNotMatch(receive, /Only receive assets supported on/u);
   assert.doesNotMatch(receive, /paymentUri:/u);
 });

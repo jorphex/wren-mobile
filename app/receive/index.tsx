@@ -4,6 +4,7 @@ import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
+  Pressable,
   Share,
   StyleSheet,
   Text,
@@ -18,7 +19,9 @@ import { useChainRegistry } from "../../src/application/useChainRegistry";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
+import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
+import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenQrCode } from "../../src/components/WrenQrCode";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -40,6 +43,7 @@ import {
   wrenTextStyles,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
+import { compactAddress } from "../../src/design/addressPresentation";
 import {
   createReceiveAddressUri,
   createReceivePaymentUri,
@@ -63,7 +67,7 @@ export default function ReceiveScreen() {
   const chains = useChainRegistry(database);
   const systemAction = useSingleAction();
   const [amount, setAmount] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copiedAddress, setCopiedAddress] = useState<string>();
   const [copyError, setCopyError] = useState<string>();
   const [shareError, setShareError] = useState<string>();
   const requestedChain =
@@ -71,30 +75,48 @@ export default function ReceiveScreen() {
   const [receiveNetwork, setReceiveNetwork] = useState<string>(
     () => requestedChain ?? "all",
   );
+  const [receiveAccountId, setReceiveAccountId] = useState<string>();
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [networkSheetOpen, setNetworkSheetOpen] = useState(false);
+  const accountLauncher = useRef<ComponentRef<typeof Pressable>>(null);
   const networkLauncher = useRef<ComponentRef<typeof WrenHeaderAction>>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  const copyGeneration = useRef(0);
+  const shareGeneration = useRef(0);
 
   useEffect(
     () => () => {
+      copyGeneration.current += 1;
+      shareGeneration.current += 1;
       if (copyTimer.current) clearTimeout(copyTimer.current);
     },
     [],
   );
 
+  const availableAccounts =
+    accounts.phase === "ready" ? accounts.snapshot.accounts : [];
   const account =
     accounts.phase === "ready"
-      ? (accounts.snapshot.selected ?? undefined)
+      ? (availableAccounts.find(
+          (candidate) => candidate.id === receiveAccountId,
+        ) ??
+        accounts.snapshot.selected ??
+        undefined)
       : undefined;
   const labels = useMemo(
     () =>
-      account && accounts.phase === "ready"
+      accounts.phase === "ready"
         ? accountDisplayLabels(accounts.snapshot.accounts, profiles)
         : {},
-    [account, accounts, profiles],
+    [accounts, profiles],
   );
+  const accountLabel = account
+    ? (labels[account.id] ??
+      (account.type === "watch" ? "Watch account" : "Local wallet"))
+    : "Account";
+  const canChooseAccount = availableAccounts.length > 1;
   const malformedRequestedChain =
     requestedChainId !== undefined && typeof requestedChainId !== "string";
   const allNetworks = receiveNetwork === "all";
@@ -157,15 +179,22 @@ export default function ReceiveScreen() {
 
   const copyAddress = () => {
     if (!account) return;
+    const generation = ++copyGeneration.current;
+    const address = account.address;
     systemAction.run(async () => {
       setCopyError(undefined);
       try {
-        await Clipboard.setStringAsync(account.address);
-        setCopied(true);
+        await Clipboard.setStringAsync(address);
+        if (generation !== copyGeneration.current) return;
+        setCopiedAddress(address);
         AccessibilityInfo.announceForAccessibility("Address copied");
         if (copyTimer.current) clearTimeout(copyTimer.current);
-        copyTimer.current = setTimeout(() => setCopied(false), 1_800);
+        copyTimer.current = setTimeout(() => {
+          copyTimer.current = undefined;
+          setCopiedAddress(undefined);
+        }, 1_800);
       } catch {
+        if (generation !== copyGeneration.current) return;
         setCopyError(
           "Wren could not copy the address. Select the address below and copy it manually.",
         );
@@ -178,6 +207,7 @@ export default function ReceiveScreen() {
 
   const sharePaymentRequest = () => {
     if (!paymentUri || amountState.error) return;
+    const generation = ++shareGeneration.current;
     systemAction.run(async () => {
       setShareError(undefined);
       try {
@@ -186,6 +216,7 @@ export default function ReceiveScreen() {
           title: allNetworks ? "Wren address" : "Wren payment request",
         });
       } catch {
+        if (generation !== shareGeneration.current) return;
         setShareError(
           allNetworks
             ? "The address could not be shared. You can still copy it."
@@ -200,9 +231,23 @@ export default function ReceiveScreen() {
     chains.phase === "ready" &&
     (malformedRequestedChain || (!allNetworks && !chain));
   const chooseNetwork = (network: string) => {
+    shareGeneration.current += 1;
     setReceiveNetwork(network);
     setAmount("");
     setNetworkSheetOpen(false);
+  };
+  const chooseAccount = (accountId: string) => {
+    copyGeneration.current += 1;
+    shareGeneration.current += 1;
+    if (copyTimer.current) {
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+    }
+    setCopiedAddress(undefined);
+    setCopyError(undefined);
+    setShareError(undefined);
+    setReceiveAccountId(accountId);
+    setAccountSheetOpen(false);
   };
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -234,7 +279,11 @@ export default function ReceiveScreen() {
               />
               <WrenButton
                 accessibilityHint="Copies the complete account address"
-                label={copied ? "Address copied" : "Copy address"}
+                label={
+                  copiedAddress === account.address
+                    ? "Address copied"
+                    : "Copy address"
+                }
                 onPress={copyAddress}
                 feedback="impact"
                 style={styles.shelfAction}
@@ -299,12 +348,32 @@ export default function ReceiveScreen() {
             <WrenFilmFrame seed={19}>
               <WrenSunkenWell style={styles.requestWell}>
                 <View style={styles.destination}>
-                  <Text style={styles.accountName}>
-                    {labels[account.id] ??
-                      (account.type === "watch"
-                        ? "Watch account"
-                        : "Local wallet")}
-                  </Text>
+                  {canChooseAccount ? (
+                    <Pressable
+                      ref={accountLauncher}
+                      accessibilityHint="Choose which account this Receive screen shows"
+                      accessibilityLabel={`${accountLabel}, ${account.address}`}
+                      accessibilityRole="button"
+                      onPress={() => setAccountSheetOpen(true)}
+                      style={({ pressed }) => [
+                        styles.accountChoice,
+                        pressed && styles.accountChoicePressed,
+                      ]}
+                    >
+                      <Text numberOfLines={1} style={styles.accountName}>
+                        {accountLabel}
+                      </Text>
+                      <WrenIcon
+                        color={wrenColors.textMuted}
+                        name="chevron-down"
+                        size={14}
+                      />
+                    </Pressable>
+                  ) : (
+                    <Text numberOfLines={1} style={styles.accountNameStatic}>
+                      {accountLabel}
+                    </Text>
+                  )}
                 </View>
 
                 {paymentUri ? (
@@ -386,6 +455,40 @@ export default function ReceiveScreen() {
         ) : null}
       </WrenScreen>
       <WrenSheet
+        onClose={() => setAccountSheetOpen(false)}
+        restoreFocusRef={accountLauncher}
+        title="Receive account"
+        visible={accountSheetOpen}
+      >
+        <View accessibilityRole="radiogroup">
+          {availableAccounts.map((candidate) => {
+            const label =
+              labels[candidate.id] ??
+              (candidate.type === "watch" ? "Watch account" : "Local wallet");
+            return (
+              <WrenListRow
+                accessibilityHint="Shows this account on Receive without changing Wallet"
+                accessibilityRole="radio"
+                key={candidate.id}
+                leading={
+                  <WrenIcon
+                    color={wrenColors.gold}
+                    name={candidate.type === "watch" ? "account" : "wallet"}
+                    size={18}
+                  />
+                }
+                leadingTreatment="flat"
+                onPress={() => chooseAccount(candidate.id)}
+                selected={candidate.id === account?.id}
+                showChevron={false}
+                subtitle={compactAddress(candidate.address)}
+                title={label}
+              />
+            );
+          })}
+        </View>
+      </WrenSheet>
+      <WrenSheet
         onClose={() => setNetworkSheetOpen(false)}
         restoreFocusRef={networkLauncher}
         title="Receive network"
@@ -428,10 +531,25 @@ const styles = StyleSheet.create({
     padding: wrenSpace[3],
   },
   destination: { alignItems: "center" },
+  accountChoice: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[2],
+    minHeight: 48,
+    paddingHorizontal: wrenSpace[3],
+  },
+  accountChoicePressed: { opacity: 0.72 },
   accountName: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiMedium,
+  },
+  accountNameStatic: {
+    ...wrenTextStyles.body,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiMedium,
+    minHeight: 48,
+    paddingVertical: wrenSpace[3],
   },
   qr: {
     alignItems: "center",

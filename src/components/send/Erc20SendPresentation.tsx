@@ -83,7 +83,7 @@ export const Erc20TransferComposer = forwardRef<
           ? "ENS"
           : props.recipientSource === "scanned"
             ? "Scanned address"
-            : "Manual address"}
+            : "Recipient address"}
       </Text>
       <SendAddress value={props.resolvedRecipientAddress} />
     </View>
@@ -150,7 +150,8 @@ export const Erc20TransferComposer = forwardRef<
                 </View>
                 <View style={styles.recipientActions}>
                   <WrenButton
-                    label="Contacts"
+                    accessibilityLabel="Choose a Wren account or saved contact"
+                    label="Address book"
                     onPress={props.onChooseContact}
                     style={styles.recipientAction}
                     variant="secondary"
