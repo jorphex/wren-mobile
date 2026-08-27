@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { formatUnits, Transaction } from "ethers";
 import {
   useCallback,
   useEffect,
@@ -44,6 +45,9 @@ export function useEip1559FeeControl(
   const [priority, setPriority] = useState("");
   const [error, setError] = useState<string>();
   const [custom, setCustom] = useState<Eip1559FeeEditPreparation>();
+  const [gasLimit, setGasLimit] = useState<bigint>();
+  const [nativeCurrencySymbol, setNativeCurrencySymbol] = useState<string>();
+  const [hasAdditionalL1Fee, setHasAdditionalL1Fee] = useState(false);
 
   const retire = useCallback(
     (candidate: Eip1559FeeEditReviewSource | undefined) => {
@@ -69,6 +73,9 @@ export function useEip1559FeeControl(
     setPriority("");
     setError(undefined);
     setCustom(undefined);
+    setGasLimit(undefined);
+    setNativeCurrencySymbol(undefined);
+    setHasAdditionalL1Fee(false);
   }, [retire]);
 
   useEffect(() => reset, [reset]);
@@ -92,6 +99,12 @@ export function useEip1559FeeControl(
           return;
         }
         source.current = prepared;
+        const transaction = Transaction.from(
+          prepared.operation.unsignedTransaction,
+        );
+        setGasLimit(transaction.gasLimit);
+        setNativeCurrencySymbol(prepared.nativeCurrencySymbol);
+        setHasAdditionalL1Fee(prepared.hasAdditionalL1Fee);
         setMaximum(weiToGwei(prepared.fees.maxFeePerGas));
         setPriority(weiToGwei(prepared.fees.maxPriorityFeePerGas));
         setVisible(true);
@@ -115,6 +128,9 @@ export function useEip1559FeeControl(
     setMaximum("");
     setPriority("");
     setError(undefined);
+    setGasLimit(undefined);
+    setNativeCurrencySymbol(undefined);
+    setHasAdditionalL1Fee(false);
   }, [retire]);
 
   const consume = useCallback(() => {
@@ -127,6 +143,9 @@ export function useEip1559FeeControl(
     setCustom(undefined);
     setVisible(false);
     setError(undefined);
+    setGasLimit(undefined);
+    setNativeCurrencySymbol(undefined);
+    setHasAdditionalL1Fee(false);
     return prepared;
   }, [custom]);
 
@@ -173,6 +192,14 @@ export function useEip1559FeeControl(
       })
       .finally(() => setBusy(false));
   }, [database, maximum, priority, retire]);
+  const maximumGasCost = (() => {
+    if (gasLimit === undefined) return undefined;
+    try {
+      return formatUnits(gasLimit * gweiToWei(maximum.trim()), 18);
+    } catch {
+      return undefined;
+    }
+  })();
 
   return {
     busy,
@@ -204,6 +231,12 @@ export function useEip1559FeeControl(
             value={maximum}
             valueRole="technical"
           />
+          {maximumGasCost && nativeCurrencySymbol ? (
+            <Text style={styles.maximumCost}>
+              Max gas cost: {maximumGasCost} {nativeCurrencySymbol}
+              {hasAdditionalL1Fee ? " + L1 data fee" : ""}
+            </Text>
+          ) : null}
           <WrenInput
             {...(error ? { error } : {})}
             inputMode="decimal"
@@ -238,5 +271,6 @@ export function useEip1559FeeControl(
 const styles = StyleSheet.create({
   flow: { gap: wrenSpace[4] },
   copy: wrenTextStyles.body,
+  maximumCost: wrenTextStyles.small,
   actions: { gap: wrenSpace[3] },
 });

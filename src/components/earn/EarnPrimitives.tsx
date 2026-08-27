@@ -174,8 +174,18 @@ export function EarnVaultRow({
       <View style={styles.vaultBody}>
         <View style={[styles.vaultTop, stacked && styles.vaultTopStacked]}>
           <View style={styles.vaultIdentity}>
-            <Text style={styles.vaultName}>{item.vault.name}</Text>
-            <Text style={styles.vaultAsset}>
+            <Text
+              ellipsizeMode="tail"
+              numberOfLines={stacked ? 2 : 1}
+              style={styles.vaultName}
+            >
+              {item.vault.name}
+            </Text>
+            <Text
+              ellipsizeMode="tail"
+              numberOfLines={1}
+              style={styles.vaultAsset}
+            >
               {item.vault.asset.symbol} · {item.vault.chainName}
             </Text>
           </View>
@@ -385,7 +395,7 @@ const styles = StyleSheet.create({
   },
   vaultApy: {
     ...wrenTextStyles.sheetTitle,
-    color: wrenColors.textPrimary,
+    color: wrenColors.gold,
     fontFamily: wrenFonts.monoMedium,
   },
   vaultApyLabel: {

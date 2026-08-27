@@ -23,10 +23,7 @@ import { readEvmChainRegistryInTransaction } from "../../src/adapters/sqlite/cha
 import { listContactsInTransaction } from "../../src/adapters/sqlite/contacts";
 import { readAccountRegistryInTransaction } from "../../src/adapters/sqlite/accountRegistry";
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
-import {
-  selectActiveChain,
-  subscribeToChainRegistry,
-} from "../../src/application/chainRegistry";
+import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
 import type { NativeSendReviewRequest } from "../../src/application/nativeSendReview";
 import { NativeTransferPreflightAuthorityError } from "../../src/application/nativeTransferPreflight";
 import { ContractCallPreflightAuthorityError } from "../../src/application/contractCallPreflight";
@@ -53,7 +50,6 @@ import { useAssetPortfolio } from "../../src/application/useAssetPortfolio";
 import { useEnabledAssetPortfolios } from "../../src/application/useEnabledAssetPortfolios";
 import { useNativeBalance } from "../../src/application/useNativeBalance";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
-import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import {
   MASKED_BALANCE_VALUE,
   useBalancePrivacyPresentation,
@@ -757,14 +753,8 @@ export default function SendScreen() {
               )
             : captured.chain;
         if (target && target.id !== captured.chain.id) {
-          await selectActiveChain(
-            database,
-            nativeAuthorityCoordinator,
-            target.id,
-          );
-          // Continue from the exact network the user chose. Waiting for the
-          // registry notification here creates a race where the route can
-          // briefly present the old network as an unavailable asset.
+          // Send uses the exact network carried by the chosen asset without
+          // changing the Wallet screen's saved scope behind the user's back.
           captured = Object.freeze({ ...captured, chain: target });
         }
       }
@@ -1654,6 +1644,25 @@ export default function SendScreen() {
             ref={stageHeading}
             signer={publicState.signer}
           />
+          {vault.phase === "error" ? (
+            <WrenNotice
+              message="Secure signing could not be checked."
+              title="Signing unavailable"
+              tone="warning"
+            >
+              <WrenButton
+                label="Try again"
+                onPress={vault.refresh}
+                variant="secondary"
+              />
+            </WrenNotice>
+          ) : vault.phase === "ready" && !vault.status.canSignNativeTransfer ? (
+            <WrenNotice
+              message="This wallet cannot sign transfers on this device."
+              title="Signing unavailable"
+              tone="warning"
+            />
+          ) : null}
           {message ? (
             <WrenNotice
               message={message.text}
@@ -2148,6 +2157,11 @@ function Erc20SendScreen({
       accountValuesHidden={privacy.accountValuesHidden}
       amountDecimal={amountDecimal}
       amountTooHigh={amountTooHigh}
+      canUseMax={
+        knownBalance !== undefined &&
+        !privacy.accountValuesHidden &&
+        loading === undefined
+      }
       availableAmount={
         privacy.accountValuesHidden
           ? MASKED_BALANCE_VALUE
@@ -2176,6 +2190,11 @@ function Erc20SendScreen({
       onAmountChange={(value) => {
         cancel();
         setAmountDecimal(value);
+      }}
+      onUseMax={() => {
+        if (knownBalance === undefined || privacy.accountValuesHidden) return;
+        cancel();
+        setAmountDecimal(formatBaseUnits(knownBalance, definition.decimals));
       }}
       onChooseAsset={onChooseAsset}
       onChooseContact={() => contactFlight.run(() => setContactOpen(true))}

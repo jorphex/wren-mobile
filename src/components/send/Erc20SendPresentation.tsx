@@ -40,10 +40,12 @@ export const Erc20TransferComposer = forwardRef<
     amountDecimal: string;
     amountTooHigh: boolean;
     availableAmount: string;
+    canUseMax: boolean;
     chain: EvmChainConfig;
     definition: Erc20AssetDefinition;
     feeControl: ReactNode;
     onAmountChange: (value: string) => void;
+    onUseMax: () => void;
     onChooseAsset: () => void;
     onChooseContact: () => void;
     onChooseOtherRecipient: () => void;
@@ -167,18 +169,31 @@ export const Erc20TransferComposer = forwardRef<
         </ComposerSection>
         <ComposerSection title="Amount">
           <View style={styles.formSection}>
-            <WrenInput
-              ref={amountRef}
-              autoCorrect={false}
-              inputMode="decimal"
-              keyboardType="decimal-pad"
-              label={`Amount in ${props.definition.symbol}`}
-              labelVisible={false}
-              onChangeText={props.onAmountChange}
-              placeholder="0"
-              value={props.amountDecimal}
-              valueRole="technical"
-            />
+            <View
+              style={[styles.amountRow, largeText && styles.amountRowLargeText]}
+            >
+              <View style={styles.amountInputGroup}>
+                <WrenInput
+                  ref={amountRef}
+                  autoCorrect={false}
+                  inputMode="decimal"
+                  keyboardType="decimal-pad"
+                  label={`Amount in ${props.definition.symbol}`}
+                  labelVisible={false}
+                  onChangeText={props.onAmountChange}
+                  placeholder="0"
+                  value={props.amountDecimal}
+                  valueRole="technical"
+                />
+              </View>
+              <WrenButton
+                disabled={!props.canUseMax}
+                label="Max"
+                onPress={props.onUseMax}
+                style={styles.maxButton}
+                variant="secondary"
+              />
+            </View>
             <Text accessibilityLiveRegion="polite" style={styles.hint}>
               Available: {props.availableAmount}
             </Text>
@@ -246,6 +261,10 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
   formSection: { gap: wrenSpace[2] },
+  amountRow: { alignItems: "stretch", flexDirection: "row", gap: wrenSpace[2] },
+  amountRowLargeText: { flexDirection: "column" },
+  amountInputGroup: { flex: 1 },
+  maxButton: { minWidth: 72 },
   value: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,

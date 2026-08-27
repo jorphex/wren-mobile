@@ -232,7 +232,6 @@ export default function EarnVaultDetailScreen() {
 
         {observation ? (
           <Text style={styles.marketSummary}>
-            {formatUntrustedEarnPercent(observation.apy.value)} APY ·{" "}
             {formatUntrustedEarnUsd(observation.tvlUsd)} TVL ·{" "}
             {observation.riskLevel === null
               ? "Unrated"
@@ -249,6 +248,24 @@ export default function EarnVaultDetailScreen() {
               })
             }
             selected={catalog.selectedAccount}
+          />
+        ) : null}
+
+        {position.phase === "loading" ? (
+          <EarnNotice busy text="Checking vault balance…" />
+        ) : position.phase === "network-unavailable" ? (
+          <EarnNotice
+            action={{
+              label: "Open networks",
+              onPress: () => navigateOnce("/networks"),
+            }}
+            text={`${vault.chainName} is off.`}
+          />
+        ) : position.phase === "error" ? (
+          <EarnNotice
+            action={{ label: "Try again", onPress: position.refresh }}
+            text="Could not read this vault."
+            tone="error"
           />
         ) : null}
 

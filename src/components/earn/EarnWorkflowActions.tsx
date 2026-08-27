@@ -3,7 +3,7 @@ import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { formatUnits, parseUnits } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 
 import {
   listEarnLockedExitHandoffs,
@@ -12,6 +12,8 @@ import {
 } from "../../adapters/sqlite/earnWorkflowOperations";
 import { nativeVault } from "../../adapters/nativeVault/vault";
 import { executeQualificationEarnWorkflowStep } from "../../application/earnWorkflowRuntime.native";
+import { EarnWorkflowCoordinatorError } from "../../application/earnWorkflowCoordinator";
+import { EarnWorkflowPreflightError } from "../../application/earnWorkflowPreflight";
 import type { Account } from "../../domain/account";
 import type {
   EarnAction,
@@ -20,7 +22,12 @@ import type {
 } from "../../domain/earn";
 import type { EarnVaultPositionSnapshot } from "../../domain/earnPosition";
 import type { EarnCatalogMetadataEvidence } from "../../ports/earnCatalogMetadata";
-import { useWrenLargeTextLayout, wrenSpace } from "../../design/wren";
+import {
+  useWrenLargeTextLayout,
+  wrenColors,
+  wrenSpace,
+  wrenTextStyles,
+} from "../../design/wren";
 import { useSingleAction } from "../useSingleAction";
 import { useSingleNavigation } from "../useSingleNavigation";
 import { WrenButton } from "../WrenButton";
@@ -91,6 +98,54 @@ function workflowId(bytes: Uint8Array): `earnwf:${string}` {
 }
 
 class EarnAmountInputError extends Error {}
+
+function preparationFailureMessage(error: unknown): string {
+  if (error instanceof EarnAmountInputError) return error.message;
+  if (
+    error instanceof EarnWorkflowPreflightError &&
+    error.code === "evidence-mismatch"
+  ) {
+    return "Balance or position changed. Refresh and try again.";
+  }
+  if (error instanceof EarnWorkflowCoordinatorError) {
+    if (error.code === "metadata-unavailable") {
+      return "Vault data is temporarily unavailable. Refresh and try again.";
+    }
+    if (
+      error.code === "authority-changed" ||
+      error.code === "network-changed" ||
+      error.code === "anchor-changed"
+    ) {
+      return "Account or network changed. Review again.";
+    }
+    if (error.code === "rpc-failed") return "Network unavailable. Try again.";
+  }
+  return "Could not prepare this step. Try again.";
+}
+
+function cooldownStatus(
+  snapshot: EarnVaultPositionSnapshot,
+  variantId: EarnVariantId,
+): string | undefined {
+  const cooldown = snapshot.variants.find(
+    ({ id }) => id === variantId,
+  )?.cooldown;
+  if (!cooldown || cooldown.status === "none") return undefined;
+  if (cooldown.status === "expired") {
+    return "Exit window ended. Start a new exit.";
+  }
+  const timestamp =
+    cooldown.status === "cooling-down"
+      ? cooldown.cooldownEnd
+      : cooldown.windowEnd;
+  const milliseconds = Number(timestamp) * 1_000;
+  const date = Number.isSafeInteger(milliseconds)
+    ? new Date(milliseconds).toLocaleString()
+    : "the recorded time";
+  return cooldown.status === "cooling-down"
+    ? `Exit unlocks ${date}.`
+    : `Exit ready until ${date}.`;
+}
 
 function amountBaseUnits(value: string, decimals: number): string {
   if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u.test(value.trim()))
@@ -368,33 +423,23 @@ export function EarnWorkflowActions({
             result.outcome === "submitted" ||
             result.outcome === "uncertain"
           ) {
+            setMessage(undefined);
             navigateOnce({
               pathname: "/activity/[operationId]",
               params: { operationId: result.operation.operationId },
             });
+          } else {
+            setMessage({
+              text: "This step was not signed.",
+              tone: "neutral",
+            });
           }
-          setMessage(
-            result.outcome === "submitted"
-              ? undefined
-              : result.outcome === "uncertain"
-                ? {
-                    text: "Submission is uncertain. Check Activity before retrying.",
-                    tone: "error",
-                  }
-                : {
-                    text: "This step was not signed.",
-                    tone: "neutral",
-                  },
-          );
           onRefresh();
           await load(generation);
         } catch (error) {
           if (!current()) return;
           setMessage({
-            text:
-              error instanceof EarnAmountInputError
-                ? error.message
-                : "Could not prepare this step. Try again.",
+            text: preparationFailureMessage(error),
             tone: "error",
           });
         } finally {
@@ -404,8 +449,6 @@ export function EarnWorkflowActions({
     });
   };
 
-  if (!snapshot) return null;
-
   if (!account || account.type === "watch") {
     return (
       <EarnSection flow label="Actions">
@@ -413,6 +456,7 @@ export function EarnWorkflowActions({
       </EarnSection>
     );
   }
+  if (!snapshot) return null;
   if (availability === "checking") {
     return (
       <EarnSection flow label="Actions">
@@ -450,6 +494,7 @@ export function EarnWorkflowActions({
       : actionLabel(currentAction);
   const amountAsset = amountAssetFor(vault, variantId, currentAction);
   const amountSymbol = amountAsset.symbol;
+  const cooldown = cooldownStatus(snapshot, variantId);
   return (
     <EarnSection label="Actions" flow>
       <WrenSelectionGroup style={styles.choices}>
@@ -472,6 +517,14 @@ export function EarnWorkflowActions({
           />
         ))}
       </WrenSelectionGroup>
+      {cooldown ? <Text style={styles.progress}>{cooldown}</Text> : null}
+      {resumeProfile ? (
+        <Text style={styles.progress}>
+          {resumeProfile === "approval-exact"
+            ? "Next: approve the exact amount."
+            : `Approval confirmed. Next: ${currentActionLabel.toLowerCase()}.`}
+        </Text>
+      ) : null}
       {hasAmbiguousLockedExitHandoffs && currentAction === "withdraw" ? (
         <EarnNotice
           action={{
@@ -577,4 +630,8 @@ const styles = StyleSheet.create({
   amountRow: { gap: wrenSpace[2] },
   amountRowCompact: { alignItems: "flex-end", flexDirection: "row" },
   amountInput: { flex: 1, minWidth: 0 },
+  progress: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textTertiary,
+  },
 });

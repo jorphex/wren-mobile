@@ -21,6 +21,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { compactAddress } from "../../design/addressPresentation";
+import { WrenIcon, type WrenIconName } from "../WrenIcon";
 import { activityTokenAmountLabel } from "./activityAssetPresentation";
 import {
   activityNativeSymbol,
@@ -93,21 +94,20 @@ const STATUS_TONES: Readonly<Record<ActivityTimelineStatus, string>> =
     unavailable: wrenColors.warning,
   });
 
-const STATUS_PIXELS: Readonly<
-  Record<ActivityTimelineStatus, readonly string[]>
-> = Object.freeze({
-  signed: ["01110", "01000", "01110", "01000", "01110"],
-  uncertain: ["01110", "00010", "00100", "00000", "00100"],
-  submitted: ["00100", "00010", "11111", "00010", "00100"],
-  confirmed: ["00000", "00001", "10010", "01100", "00000"],
-  failed: ["10001", "01010", "00100", "01010", "10001"],
-  reorged: ["01110", "10001", "00101", "01001", "01110"],
-  interrupted: ["00000", "00000", "11111", "00000", "00000"],
-  "monitoring-stopped": ["00000", "01010", "01010", "01010", "00000"],
-  approved: ["00000", "00001", "10010", "01100", "00000"],
-  rejected: ["00000", "00000", "11111", "00000", "00000"],
-  unavailable: ["01110", "10001", "00100", "00000", "00100"],
-});
+const STATUS_ICONS: Readonly<Record<ActivityTimelineStatus, WrenIconName>> =
+  Object.freeze({
+    signed: "key",
+    uncertain: "alert",
+    submitted: "send",
+    confirmed: "check",
+    failed: "close",
+    reorged: "refresh",
+    interrupted: "pause",
+    "monitoring-stopped": "eye-off",
+    approved: "check",
+    rejected: "close",
+    unavailable: "info",
+  });
 
 function valueLabel(
   entry: ActivityTimelineEntry,
@@ -277,6 +277,15 @@ export function ActivityTimelineRow({
             <Text style={styles.time}>{timeLabel(entry.updatedAt)}</Text>
           </View>
         </View>
+        {transactionEntry ? (
+          <WrenIcon
+            accessibilityElementsHidden
+            color={wrenColors.textMuted}
+            importantForAccessibility="no-hide-descendants"
+            name="chevron-right"
+            size={16}
+          />
+        ) : null}
       </View>
       {showDetail ? (
         <Text style={[styles.detail, largeText && styles.detailLarge]}>
@@ -324,21 +333,7 @@ function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
       importantForAccessibility="no-hide-descendants"
       style={styles.tile}
     >
-      <View style={styles.pixelGrid}>
-        {STATUS_PIXELS[status].map((row, rowIndex) => (
-          <View key={`${status}-row-${rowIndex}`} style={styles.pixelRow}>
-            {[...row].map((pixel, columnIndex) => (
-              <View
-                key={`${status}-${rowIndex}-${columnIndex}`}
-                style={[
-                  styles.pixel,
-                  pixel === "1" && { backgroundColor: tone },
-                ]}
-              />
-            ))}
-          </View>
-        ))}
-      </View>
+      <WrenIcon color={tone} name={STATUS_ICONS[status]} size={18} />
     </View>
   );
 }
@@ -422,8 +417,5 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     width: 34,
   },
-  pixelGrid: { gap: 1, height: 14, width: 14 },
-  pixelRow: { flexDirection: "row", gap: 1, height: 2 },
-  pixel: { height: 2, width: 2 },
   pressed: { opacity: 0.62 },
 });

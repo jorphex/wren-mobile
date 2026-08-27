@@ -1971,6 +1971,11 @@ export default function HomeScreen() {
             <Text style={styles.sheetBody}>
               {chainSwitchRequest.requester.label} requested this network.
             </Text>
+            {chainSwitchRequest.requester.url ? (
+              <Text selectable style={styles.chainSwitchTechnical}>
+                {chainSwitchRequest.requester.url}
+              </Text>
+            ) : null}
             <Text selectable style={styles.chainSwitchTechnical}>
               {chainSwitchRequest.chainId}
             </Text>

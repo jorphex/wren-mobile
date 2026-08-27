@@ -525,6 +525,7 @@ final class IOSErc20TransferFlowController: NSObject, @unchecked Sendable {
     locked { boundaryActive = true }
     let screen = IOSErc20TransferViewController(flow: self); self.screen = screen
     let navigation = UINavigationController(rootViewController: screen)
+    navigation.setNavigationBarHidden(true, animated: false)
     navigation.modalPresentationStyle = .fullScreen; navigation.isModalInPresentation = true
     self.navigation = navigation; installObservers()
     controller.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
@@ -539,7 +540,6 @@ final class IOSErc20TransferFlowController: NSObject, @unchecked Sendable {
 
   func approve() {
     dispatchPrecondition(condition: .onQueue(.main))
-    guard screen?.requirementsSatisfied == true else { screen?.announceRequirements(); return }
     guard operationBoundaryIsCurrent(request) else { interruptForSecurity(); return }
     screen?.setWorking(true)
     let operationRequest = request; let reviewedFacts = facts
@@ -651,31 +651,33 @@ final class IOSErc20TransferFlowController: NSObject, @unchecked Sendable {
 private final class IOSErc20TransferViewController: UIViewController {
   private unowned let flow: IOSErc20TransferFlowController
   private let stack = UIStackView()
-  private var warningButtons = [UIButton]()
   private let approve = UIButton(type: .system)
   private let reject = UIButton(type: .system)
   private var detailsButton: UIButton?
   private var detailsLabel: UILabel?
-  var requirementsSatisfied: Bool { warningButtons.allSatisfy { $0.isSelected } }
 
   init(flow: IOSErc20TransferFlowController) { self.flow = flow; super.init(nibName: nil, bundle: nil) }
   required init?(coder: NSCoder) { nil }
 
   override func viewDidLoad() {
-    super.viewDidLoad(); view.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 7.0 / 255.0, alpha: 1); title = "Review token transfer"
-    let scroll = UIScrollView(); stack.axis = .vertical; stack.spacing = 14
-    scroll.translatesAutoresizingMaskIntoConstraints = false; stack.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(scroll); scroll.addSubview(stack)
+    super.viewDidLoad(); view.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 7.0 / 255.0, alpha: 1)
+    let scroll = UIScrollView(); stack.axis = .vertical; stack.spacing = 12
+    let actions = UIStackView(); actions.axis = .vertical; actions.spacing = 10
+    scroll.translatesAutoresizingMaskIntoConstraints = false; stack.translatesAutoresizingMaskIntoConstraints = false; actions.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(scroll); scroll.addSubview(stack); view.addSubview(actions)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
-      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -12),
       stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor), stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
       stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
       stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+      actions.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20), actions.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+      actions.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
     ])
     styleButton(approve, title: "Sign and send", primary: true); approve.addTarget(self, action: #selector(approveTapped), for: .touchUpInside)
     styleButton(reject, title: "Cancel", primary: false); reject.addTarget(self, action: #selector(rejectTapped), for: .touchUpInside)
+    actions.addArrangedSubview(reject); actions.addArrangedSubview(approve)
   }
 
   func render(request: IOSErc20TransferReviewRequest, facts: IOSErc20TransferReviewFacts, pendingBackup: Bool) {
@@ -685,6 +687,7 @@ private final class IOSErc20TransferViewController: UIViewController {
       ? IOSReviewedTokenPresentationCatalog.symbol(chainId: request.chain.id, contractAddress: contractAddress, decimals: facts.tokenDecimals)
       : nil
     let tokenUnit = reviewedSymbol ?? "token units"
+    let heading = UILabel(); heading.font = .preferredFont(forTextStyle: .title1); heading.textColor = .white; heading.text = "Review token transfer"; stack.addArrangedSubview(heading)
     add("Token amount", IOSNativeTransferReviewPolicy.format(facts.amount, decimals: facts.tokenDecimals, symbol: tokenUnit))
     add("Network", request.chain.name)
     add("To", hex(request.recipient))
@@ -711,14 +714,12 @@ private final class IOSErc20TransferViewController: UIViewController {
     }
     if request.feeEdit != nil { addNote("Custom fees can delay confirmation. Network cost can reach the maximum shown.") }
     _ = pendingBackup
-    stack.addArrangedSubview(reject); stack.addArrangedSubview(approve)
   }
 
   func setWorking(_ value: Bool) { approve.isEnabled = !value; reject.isEnabled = !value }
-  func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Review the transfer before signing.") }
-  func clearRequestUI() { stack.arrangedSubviews.forEach { $0.removeFromSuperview() }; warningButtons.removeAll(); detailsButton = nil; detailsLabel = nil }
+  func clearRequestUI() { stack.arrangedSubviews.forEach { $0.removeFromSuperview() }; detailsButton = nil; detailsLabel = nil }
   @objc private func showDetails() { detailsLabel?.isHidden = false; detailsButton?.isHidden = true; UIAccessibility.post(notification: .layoutChanged, argument: detailsLabel) }
-  @objc private func approveTapped() { flow.approve() }
+  @objc private func approveTapped() { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); flow.approve() }
   @objc private func rejectTapped() { flow.rejectByUser() }
   private func add(_ label: String, _ value: String) {
     let title = UILabel(); title.font = .preferredFont(forTextStyle: .caption1); title.textColor = UIColor(white: 0.66, alpha: 1); title.text = label
@@ -727,7 +728,7 @@ private final class IOSErc20TransferViewController: UIViewController {
   }
   private func addNote(_ text: String) { let label = UILabel(); label.font = .preferredFont(forTextStyle: .callout); label.textColor = UIColor(red: 221.0 / 255.0, green: 180.0 / 255.0, blue: 103.0 / 255.0, alpha: 1); label.numberOfLines = 0; label.text = text; stack.addArrangedSubview(label) }
   private func styleDisclosure(_ button: UIButton, title: String) { var configuration = UIButton.Configuration.plain(); configuration.title = "\(title)  ›"; configuration.baseForegroundColor = UIColor(red: 166.0 / 255.0, green: 138.0 / 255.0, blue: 97.0 / 255.0, alpha: 1); configuration.contentInsets = .zero; button.contentHorizontalAlignment = .leading; button.configuration = configuration; button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true }
-  private func styleButton(_ button: UIButton, title: String, primary: Bool) { var configuration = primary ? UIButton.Configuration.filled() : .plain(); configuration.title = title; configuration.baseForegroundColor = primary ? UIColor(red: 17.0 / 255.0, green: 19.0 / 255.0, blue: 15.0 / 255.0, alpha: 1) : .white; configuration.background.backgroundColor = primary ? UIColor(red: 166.0 / 255.0, green: 138.0 / 255.0, blue: 97.0 / 255.0, alpha: 1) : UIColor(red: 17.0 / 255.0, green: 23.0 / 255.0, blue: 19.0 / 255.0, alpha: 1); configuration.background.cornerRadius = 10; button.configuration = configuration; button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true }
+  private func styleButton(_ button: UIButton, title: String, primary: Bool) { var configuration = UIButton.Configuration.filled(); configuration.title = title; configuration.baseForegroundColor = primary ? UIColor(red: 17.0 / 255.0, green: 19.0 / 255.0, blue: 15.0 / 255.0, alpha: 1) : .white; configuration.background.backgroundColor = primary ? UIColor(red: 166.0 / 255.0, green: 138.0 / 255.0, blue: 97.0 / 255.0, alpha: 1) : UIColor(red: 17.0 / 255.0, green: 23.0 / 255.0, blue: 19.0 / 255.0, alpha: 1); configuration.background.cornerRadius = 10; button.configuration = configuration; button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true }
   private func hex(_ data: Data) -> String { "0x" + data.map { String(format: "%02x", $0) }.joined() }
   private func warningText(_ value: IOSErc20TransferWarning) -> String {
     switch value {

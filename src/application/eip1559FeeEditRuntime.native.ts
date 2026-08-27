@@ -44,6 +44,8 @@ export class Eip1559FeeEditRuntimeError extends Error {
 
 export interface Eip1559FeeEditReviewSource {
   readonly operation: TransactionOperation;
+  readonly nativeCurrencySymbol: string;
+  readonly hasAdditionalL1Fee: boolean;
   readonly fees: Readonly<{
     readonly maxFeePerGas: bigint;
     readonly maxPriorityFeePerGas: bigint;
@@ -142,6 +144,8 @@ async function persistSource(
     signerId: string;
     signerAddress: string;
     unsignedTransaction: string;
+    nativeCurrencySymbol: string;
+    hasAdditionalL1Fee: boolean;
     createdAt: number;
   }>,
 ): Promise<Eip1559FeeEditReviewSource> {
@@ -149,7 +153,12 @@ async function persistSource(
     ...input,
     updatedAt: input.createdAt,
   });
-  return Object.freeze({ operation, fees: sourceFees(operation) });
+  return Object.freeze({
+    operation,
+    nativeCurrencySymbol: input.nativeCurrencySymbol,
+    hasAdditionalL1Fee: input.hasAdditionalL1Fee,
+    fees: sourceFees(operation),
+  });
 }
 
 /**
@@ -192,6 +201,8 @@ export async function prepareNativeTransferFeeEditSource(
       signerId: request.signer.id,
       signerAddress: request.signer.address,
       unsignedTransaction: request.transaction.unsignedSerialized,
+      nativeCurrencySymbol: request.chain.currency.symbol,
+      hasAdditionalL1Fee: request.reviewEvidence.additionalFee !== undefined,
       createdAt,
     });
   } finally {
@@ -230,6 +241,8 @@ export async function prepareErc20TransferFeeEditSource(
       signerId: request.signer.id,
       signerAddress: request.signer.address,
       unsignedTransaction: request.transaction.unsignedSerialized,
+      nativeCurrencySymbol: request.chain.currency.symbol,
+      hasAdditionalL1Fee: request.reviewEvidence.additionalFee !== undefined,
       createdAt,
     });
   } finally {
@@ -274,6 +287,9 @@ export async function prepareContractCallFeeEditSource(
       signerId: request.signer.id,
       signerAddress: request.signer.address,
       unsignedTransaction: request.transaction.unsignedSerialized,
+      nativeCurrencySymbol: request.chain.currency.symbol,
+      hasAdditionalL1Fee:
+        request.reviewEvidence.additionalFee?.kind === "op-stack-l1-fee",
       createdAt,
     });
   } finally {

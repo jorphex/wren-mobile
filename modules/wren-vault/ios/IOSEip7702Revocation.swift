@@ -264,7 +264,7 @@ final class IOSEip7702RevocationFlowController: NSObject {
   }
   func present(from controller: UIViewController) {
     guard !expired, admissionValidation(request), UIApplication.shared.applicationState == .active, !UIScreen.main.isCaptured else { finish(.interrupted(request.operationId)); return }
-    let screen = IOSEip7702RevocationViewController(flow: self); let navigation = UINavigationController(rootViewController: screen); navigation.modalPresentationStyle = .fullScreen; navigation.isModalInPresentation = true; self.navigation = navigation; installObservers(); controller.present(navigation, animated: true)
+    let screen = IOSEip7702RevocationViewController(flow: self); let navigation = UINavigationController(rootViewController: screen); navigation.setNavigationBarHidden(true, animated: false); navigation.modalPresentationStyle = .fullScreen; navigation.isModalInPresentation = true; self.navigation = navigation; installObservers(); controller.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
   }
   func approve() {
     guard !expired, admissionValidation(request), !settled else { finish(.interrupted(request.operationId)); return }
@@ -281,7 +281,7 @@ final class IOSEip7702RevocationFlowController: NSObject {
     guard !settled else { return }; guard UIApplication.shared.applicationState == .active, !UIScreen.main.isCaptured, admissionValidation(request) else { finish(.interrupted(identity)); return }
     switch result { case .failed: finish(.failed("E_EIP7702_REVOCATION_FAILED")); case .opened(.expired): finish(.expired(identity)); case .opened(.reviewRequired), .opened(.accountMismatch), .opened(.failed): finish(.interrupted(identity)); case .opened(.signed(let raw, let hash, let signer, _)): guard let canonicalSigner = IOSSeedChildDerivationController.checksummedAddress(signer) else { finish(.failed("E_EIP7702_REVOCATION_FAILED")); return }; finish(.signed(identity: identity, raw: hex(raw), hash: hex(hash), signer: canonicalSigner)) }
   }
-  private func finish(_ result: IOSEip7702RevocationTerminal) { guard !settled else { return }; settled = true; observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll(); var copy = request; copy.clearBuffers(); analysis.clearBuffers(); coordinator.lock(); navigation?.dismiss(animated: true) { self.terminal(result) } }
+  private func finish(_ result: IOSEip7702RevocationTerminal) { guard !settled else { return }; settled = true; observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll(); var copy = request; copy.clearBuffers(); analysis.clearBuffers(); coordinator.lock(); navigation?.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { self.terminal(result) } }
   private var expired: Bool { IOSEip7702RevocationRequestParser.currentTimeMs >= request.evidenceExpiresAtMs }
   private func installObservers() { let center = NotificationCenter.default; observers = [center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.interruptForSecurityFromModule() }, center.addObserver(forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main) { [weak self] _ in self?.interruptForSecurityFromModule() }, center.addObserver(forName: UIScreen.capturedDidChangeNotification, object: UIScreen.main, queue: .main) { [weak self] _ in if UIScreen.main.isCaptured { self?.interruptForSecurityFromModule() } }] }
   deinit { observers.forEach(NotificationCenter.default.removeObserver); request.clearBuffers(); analysis.clearBuffers() }
@@ -294,7 +294,35 @@ private final class IOSEip7702RevocationViewController: UIViewController {
   weak var flow: IOSEip7702RevocationFlowController?
   init(flow: IOSEip7702RevocationFlowController) { self.flow = flow; super.init(nibName: nil, bundle: nil) }
   required init?(coder: NSCoder) { nil }
-  override func viewDidLoad() { super.viewDidLoad(); view.backgroundColor = .systemBackground; title = "Clear delegation"; let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 16; stack.translatesAutoresizingMaskIntoConstraints = false; let text = UILabel(); text.numberOfLines = 0; text.text = "Clear the current delegation from\n\(flow?.request.signer.address ?? "this account")\n\nThis prepares a type-4 transaction. Wren will not broadcast it."; let approve = UIButton(type: .system); approve.setTitle("Authenticate and sign", for: .normal); approve.addTarget(self, action: #selector(approveTapped), for: .touchUpInside); let reject = UIButton(type: .system); reject.setTitle("Cancel", for: .normal); reject.addTarget(self, action: #selector(rejectTapped), for: .touchUpInside); stack.addArrangedSubview(text); stack.addArrangedSubview(approve); stack.addArrangedSubview(reject); view.addSubview(stack); NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24), stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24), stack.centerYAnchor.constraint(equalTo: view.centerYAnchor)]) }
-  @objc private func approveTapped() { flow?.approve() }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 7.0 / 255.0, alpha: 1)
+    let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
+    let heading = UILabel(); heading.font = .preferredFont(forTextStyle: .title1); heading.textColor = .white; heading.text = "Clear delegation"
+    let summary = UILabel(); summary.font = .preferredFont(forTextStyle: .body); summary.textColor = UIColor(white: 0.74, alpha: 1); summary.numberOfLines = 0; summary.text = "Remove the current delegated authority from this account."
+    let accountLabel = UILabel(); accountLabel.font = .preferredFont(forTextStyle: .caption1); accountLabel.textColor = UIColor(white: 0.58, alpha: 1); accountLabel.text = "ACCOUNT"
+    let account = UILabel(); account.font = .monospacedSystemFont(ofSize: 14, weight: .regular); account.textColor = .white; account.numberOfLines = 0; account.text = flow?.request.signer.address ?? "Unavailable"
+    let note = UILabel(); note.font = .preferredFont(forTextStyle: .footnote); note.textColor = UIColor(white: 0.58, alpha: 1); note.numberOfLines = 0; note.text = "Signs a type-4 transaction. Wren will not broadcast it."
+    let spacer = UIView(); spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
+    let reject = UIButton(type: .system); style(reject, title: "Cancel", primary: false); reject.addTarget(self, action: #selector(rejectTapped), for: .touchUpInside)
+    let approve = UIButton(type: .system); style(approve, title: "Authenticate and sign", primary: true); approve.addTarget(self, action: #selector(approveTapped), for: .touchUpInside)
+    [heading, summary, accountLabel, account, note, spacer, reject, approve].forEach(stack.addArrangedSubview)
+    view.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+      stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+      stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
+      stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
+      approve.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+      reject.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+    ])
+  }
+  private func style(_ button: UIButton, title: String, primary: Bool) {
+    var configuration = UIButton.Configuration.filled(); configuration.title = title
+    configuration.baseForegroundColor = primary ? UIColor(red: 17.0 / 255.0, green: 19.0 / 255.0, blue: 15.0 / 255.0, alpha: 1) : .white
+    configuration.background.backgroundColor = primary ? UIColor(red: 166.0 / 255.0, green: 138.0 / 255.0, blue: 97.0 / 255.0, alpha: 1) : UIColor(red: 17.0 / 255.0, green: 23.0 / 255.0, blue: 19.0 / 255.0, alpha: 1)
+    configuration.background.cornerRadius = 10; button.configuration = configuration
+  }
+  @objc private func approveTapped() { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); flow?.approve() }
   @objc private func rejectTapped() { flow?.reject() }
 }

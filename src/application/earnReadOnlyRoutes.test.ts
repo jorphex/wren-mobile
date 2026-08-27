@@ -82,8 +82,7 @@ test("Earn uses the shared Wren-native screen, list, and state system", () => {
   );
   assert.match(primitives, /vaultRow/u);
   assert.doesNotMatch(primitives, /borderBottomWidth/u);
-  assert.match(primitives, /vaultApy: \{[^}]*color: wrenColors\.textPrimary/u);
-  assert.doesNotMatch(primitives, /vaultApy: \{[^}]*color: wrenColors\.gold/u);
+  assert.match(primitives, /vaultApy: \{[^}]*color: wrenColors\.gold/u);
   assert.match(overview, /RefreshControl/u);
 });
 

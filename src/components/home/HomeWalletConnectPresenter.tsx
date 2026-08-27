@@ -258,6 +258,18 @@ export function HomeWalletConnectPresenter({
                 label="Expires"
                 value={formatWalletConnectSessionExpiry(proposal.expiresAt)}
               />
+              <WrenFactRow
+                label="Requester check"
+                value={
+                  proposal.flaggedAsScam
+                    ? "Flagged"
+                    : proposal.verification === "INVALID"
+                      ? "Domain mismatch"
+                      : proposal.verification === "VALID"
+                        ? "Domain verified"
+                        : "Not verified"
+                }
+              />
             </WrenLedgerSection>
             {proposalNotice ? (
               <WrenNotice

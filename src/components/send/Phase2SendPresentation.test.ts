@@ -40,10 +40,10 @@ test("Send uses one shared route scroll owner and one protected review", async (
     /router\.replace\(\{\s*pathname: "\/activity\/\[operationId\]"/u,
   );
   assert.doesNotMatch(route, /label="View Activity"|<SendOutcome/u);
-  assert.match(route, /selectActiveChain/u);
+  assert.doesNotMatch(route, /selectActiveChain/u);
   assert.match(
     route,
-    /await selectActiveChain[\s\S]*captured = Object\.freeze\(\{ \.\.\.captured, chain: target \}\)/u,
+    /chosen asset without[\s\S]*captured = Object\.freeze\(\{ \.\.\.captured, chain: target \}\)/u,
   );
   assert.match(route, /<SendAssetChooser/u);
   assert.match(route, /onChooseAsset=\{/u);
@@ -135,10 +135,19 @@ test("token composer puts recipient and amount before concise sending authority"
   assert.match(token, /selection=\{recipientSelection\}/u);
   assert.match(token, /style=\{styles\.authorityAddress\}/u);
   assert.match(token, /onPress=\{props\.onChooseAsset\}/u);
+  assert.match(token, /label="Max"/u);
+  assert.match(token, /onPress=\{props\.onUseMax\}/u);
+  assert.match(token, /amountRowLargeText/u);
+  const route = await read("app/send/index.tsx");
+  assert.match(route, /formatBaseUnits\(knownBalance, definition\.decimals\)/u);
 });
 
 test("qualification Send owns fee editing without importing admitted seams", async () => {
-  const route = await read("app/send/index.tsx");
+  const [route, control, runtime] = await Promise.all([
+    read("app/send/index.tsx"),
+    read("src/components/send/Eip1559FeeControl.tsx"),
+    read("src/application/eip1559FeeEditRuntime.native.ts"),
+  ]);
   assert.doesNotMatch(
     route,
     /executeAdmitted(?:NativeTransfer|ContractCall|Erc20Transfer)FeeEdit/u,
@@ -152,6 +161,30 @@ test("qualification Send owns fee editing without importing admitted seams", asy
   assert.match(route, /vault\.status\.canEditEip1559Fees === true/u);
   assert.match(route, /<SendFeeControl/u);
   assert.doesNotMatch(route, /label=\{feeControl\.custom/u);
+  assert.match(control, /nativeCurrencySymbol/u);
+  assert.match(control, /hasAdditionalL1Fee/u);
+  assert.doesNotMatch(control, /maximumGasCost\} ETH/u);
+  assert.match(runtime, /request\.chain\.currency\.symbol/u);
+  assert.match(runtime, /request\.reviewEvidence\.additionalFee/u);
+});
+
+test("iOS native transfer reviews keep one heading and pinned commit actions", async () => {
+  const [native, token, revocation] = await Promise.all([
+    read("modules/wren-vault/ios/IOSNativeTransferFlowController.swift"),
+    read("modules/wren-vault/ios/IOSErc20Transfer.swift"),
+    read("modules/wren-vault/ios/IOSEip7702Revocation.swift"),
+  ]);
+  assert.match(native, /navigation\.setNavigationBarHidden\(true/u);
+  assert.match(
+    native,
+    /scroll\.bottomAnchor\.constraint\(equalTo: actions\.topAnchor/u,
+  );
+  assert.doesNotMatch(native, /warningAcknowledged = \[Bool\]/u);
+  assert.doesNotMatch(native, /title = "Review transfer"/u);
+  for (const source of [native, token, revocation]) {
+    assert.match(source, /cornerRadius = 10/u);
+    assert.match(source, /UIImpactFeedbackGenerator/u);
+  }
 });
 
 test("token review reports the exact safe native failure stage instead of one generic fallback", async () => {

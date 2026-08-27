@@ -159,7 +159,7 @@ describe("native core boundary", () => {
     assert.match(module, /IOSErc20TransferFlowController/);
     assert.match(flow, /UIApplication\.didEnterBackgroundNotification/);
     assert.match(flow, /UIScreen\.capturedDidChangeNotification/);
-    assert.match(flow, /Review the transfer before signing/);
+    assert.match(flow, /Review token transfer/);
     assert.doesNotMatch(flow, /Acknowledge every warning before signing/);
     assert.match(coordinator, /func erc20TransferSign\(/);
     assert.match(coordinator, /IOSVaultSecretOperations\.signEvmDigestNative/);

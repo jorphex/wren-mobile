@@ -86,8 +86,9 @@ export function ActivityScreen({
     >
       <FlatList
         contentContainerStyle={styles.content}
-        data={entries.length > 0 ? [entries] : []}
-        keyExtractor={() => "activity-timeline"}
+        data={entries}
+        ItemSeparatorComponent={TimelineSeparator}
+        keyExtractor={(entry) => entry.operationId}
         refreshControl={
           <RefreshControl
             colors={[wrenColors.gold]}
@@ -97,21 +98,12 @@ export function ActivityScreen({
             tintColor={wrenColors.gold}
           />
         }
-        renderItem={({ item: activityEntries }) => (
-          <View>
-            {activityEntries.map((entry, index) => (
-              <View
-                key={entry.operationId}
-                style={index > 0 ? styles.timelineRowSpacing : undefined}
-              >
-                <ActivityTimelineRow
-                  entry={entry}
-                  valuesHidden={valuesHidden}
-                  onOpen={onOpen}
-                />
-              </View>
-            ))}
-          </View>
+        renderItem={({ item: entry }) => (
+          <ActivityTimelineRow
+            entry={entry}
+            valuesHidden={valuesHidden}
+            onOpen={onOpen}
+          />
         )}
         ListHeaderComponent={
           <View>
@@ -181,6 +173,7 @@ export function ActivityScreen({
         ListEmptyComponent={
           <EmptyState
             filtered={entries.length === 0 && snapshot.entries.length > 0}
+            onClearFilters={() => setFilters(DEFAULT_ACTIVITY_LIST_FILTERS)}
             phase={snapshot.phase}
             onRefresh={onRefresh}
           />
@@ -191,12 +184,18 @@ export function ActivityScreen({
   );
 }
 
+function TimelineSeparator() {
+  return <View style={styles.timelineRowSpacing} />;
+}
+
 function EmptyState({
   filtered,
+  onClearFilters,
   phase,
   onRefresh,
 }: {
   readonly filtered: boolean;
+  readonly onClearFilters: () => void;
   readonly phase: ActivityTimelineSnapshot["phase"];
   readonly onRefresh: () => void;
 }) {
@@ -233,12 +232,13 @@ function EmptyState({
   }
   if (filtered) {
     return (
-      <View style={styles.empty}>
-        <Text style={styles.emptyTitle}>No matching activity</Text>
-        <Text style={styles.emptyMessage}>
-          Change the local search or filters to see other entries.
-        </Text>
-      </View>
+      <WrenStateView
+        actionLabel="Clear filters"
+        kind="empty"
+        message="No local activity matches these filters."
+        onAction={onClearFilters}
+        title="No matching activity"
+      />
     );
   }
   return (

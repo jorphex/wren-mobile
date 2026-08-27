@@ -862,6 +862,7 @@ final class IOSNativeTransferFlowController: NSObject, @unchecked Sendable {
     withLock { securityBoundaryActive = true }
     let screen = IOSNativeTransferViewController(flow: self); self.screen = screen
     let navigation = UINavigationController(rootViewController: screen)
+    navigation.setNavigationBarHidden(true, animated: false)
     navigation.modalPresentationStyle = .fullScreen; navigation.isModalInPresentation = true
     navigationController = navigation; installInterruptionObservers()
     controller.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
@@ -882,7 +883,6 @@ final class IOSNativeTransferFlowController: NSObject, @unchecked Sendable {
     guard securityBoundaryIsCurrent(), admissionValidation(request) else {
       finish(.interrupted(identity: request.operationId)); return
     }
-    guard screen?.approvalRequirementsSatisfied == true else { screen?.announceRequirements(); return }
     screen?.setWorking(true)
     let operationRequest = request
     let operationAnalysis = analysis
@@ -1039,7 +1039,7 @@ private final class IOSNativeTransferViewController: UIViewController {
   private let scroll = UIScrollView()
   private let stack = UIStackView()
   private var approveButton: UIButton?
-  private var warningAcknowledged = [Bool]()
+  private var rejectButton: UIButton?
   private var expiryTimer: Timer?
   private var detailsButton: UIButton?
   private var detailsLabel: UILabel?
@@ -1049,21 +1049,32 @@ private final class IOSNativeTransferViewController: UIViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad(); view.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 7.0 / 255.0, alpha: 1)
-    scroll.translatesAutoresizingMaskIntoConstraints = false; scroll.alwaysBounceVertical = true; view.addSubview(scroll)
-    stack.axis = .vertical; stack.spacing = 14; stack.translatesAutoresizingMaskIntoConstraints = false
-    stack.isLayoutMarginsRelativeArrangement = true; stack.layoutMargins = UIEdgeInsets(top: 24, left: 20, bottom: 24, right: 20)
-    scroll.addSubview(stack)
+    let actions = UIStackView(); actions.axis = .vertical; actions.spacing = 10
+    scroll.translatesAutoresizingMaskIntoConstraints = false; scroll.alwaysBounceVertical = true
+    stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
+    actions.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(scroll); scroll.addSubview(stack); view.addSubview(actions)
     NSLayoutConstraint.activate([
-      scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+      scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+      scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      scroll.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -12),
       stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor), stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-      stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+      stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
+      stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
       stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+      actions.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+      actions.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+      actions.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
     ])
+    let reject = makeButton("Cancel", filled: false); reject.addTarget(self, action: #selector(reject), for: .touchUpInside)
+    let approve = makeButton("Sign and send", filled: true); approve.addTarget(self, action: #selector(approve), for: .touchUpInside)
+    actions.addArrangedSubview(reject); actions.addArrangedSubview(approve)
+    rejectButton = reject; approveButton = approve
   }
 
   func render(request: IOSNativeTransferRequest, review: IOSNativeTransferReview) {
-    title = "Review transfer"; addHeading("Review transfer", style: .title1)
+    addHeading("Review transfer", style: .title1)
     let nativeFrom = nativeAddress(request.signer.addressBytes)
     let nativeTo = nativeAddress(request.recipientBytes)
     addField("Amount", review.amount)
@@ -1087,24 +1098,15 @@ private final class IOSNativeTransferViewController: UIViewController {
     stack.addArrangedSubview(details); detailsLabel = details
     let visibleWarnings = review.warnings.filter { $0 != "Wallet backup not verified." }
     if !visibleWarnings.isEmpty {
-      warningAcknowledged = Array(repeating: true, count: visibleWarnings.count)
       visibleWarnings.forEach { addNote($0) }
     }
-    let separator = UIView(); separator.backgroundColor = UIColor(red: 61.0 / 255.0, green: 73.0 / 255.0, blue: 63.0 / 255.0, alpha: 1)
-    separator.heightAnchor.constraint(equalToConstant: 1).isActive = true; stack.addArrangedSubview(separator)
-    let reject = makeButton("Cancel", filled: false); reject.addTarget(self, action: #selector(reject), for: .touchUpInside); stack.addArrangedSubview(reject)
-    let approve = makeButton("Sign and send", filled: true); approve.addTarget(self, action: #selector(approve), for: .touchUpInside)
-    stack.addArrangedSubview(approve); approveButton = approve; updateApproval()
+    updateApproval()
     scheduleExpiry(request.evidenceExpiresAtMs)
     UIAccessibility.post(notification: .screenChanged, argument: stack.arrangedSubviews.first)
   }
 
-  var approvalRequirementsSatisfied: Bool {
-    IOSNativeTransferApprovalRequirements(warningAcknowledgements: warningAcknowledged).satisfied
-  }
-  func announceRequirements() { UIAccessibility.post(notification: .announcement, argument: "Review the transfer before signing.") }
-  func setWorking(_ working: Bool) { approveButton?.isEnabled = !working && approvalRequirementsSatisfied }
-  func clearRequestUI() { expiryTimer?.invalidate(); expiryTimer = nil; warningAcknowledged.removeAll(); detailsButton = nil; detailsLabel = nil; stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
+  func setWorking(_ working: Bool) { approveButton?.isEnabled = !working; rejectButton?.isEnabled = !working }
+  func clearRequestUI() { expiryTimer?.invalidate(); expiryTimer = nil; detailsButton = nil; detailsLabel = nil; stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() } }
 
   private func addHeading(_ text: String, style: UIFont.TextStyle) { let label = makeLabel(text); let fallback = UIFont.preferredFont(forTextStyle: style); let base = UIFont(name: "Recursive-SansLinearStatic", size: fallback.pointSize) ?? fallback; label.font = UIFontMetrics(forTextStyle: style).scaledFont(for: base); label.accessibilityTraits = .header; stack.addArrangedSubview(label) }
   private func addField(_ heading: String, _ value: String, mono: Bool = false) { addHeading(heading, style: .caption1); stack.addArrangedSubview(makeLabel(value, mono: mono)) }
@@ -1112,11 +1114,11 @@ private final class IOSNativeTransferViewController: UIViewController {
   private func makeLabel(_ text: String, mono: Bool = false) -> UILabel { let label = UILabel(); label.text = text; label.textColor = UIColor(red: 242.0 / 255.0, green: 244.0 / 255.0, blue: 239.0 / 255.0, alpha: 1); label.numberOfLines = 0; label.lineBreakMode = .byCharWrapping; label.adjustsFontForContentSizeCategory = true; let base = mono ? (UIFont(name: "FiraCode-Regular", size: 14) ?? .monospacedSystemFont(ofSize: 14, weight: .regular)) : (UIFont(name: "Recursive-SansLinearStatic", size: 16) ?? .preferredFont(forTextStyle: .body)); label.font = UIFontMetrics(forTextStyle: mono ? .callout : .body).scaledFont(for: base); return label }
   private func makeButton(_ text: String, filled: Bool) -> UIButton { var config = filled ? UIButton.Configuration.filled() : .plain(); config.title = text; config.baseForegroundColor = filled ? UIColor(red: 17.0 / 255.0, green: 19.0 / 255.0, blue: 15.0 / 255.0, alpha: 1) : UIColor(red: 242.0 / 255.0, green: 244.0 / 255.0, blue: 239.0 / 255.0, alpha: 1); config.background.backgroundColor = filled ? UIColor(red: 166.0 / 255.0, green: 138.0 / 255.0, blue: 97.0 / 255.0, alpha: 1) : UIColor(red: 17.0 / 255.0, green: 23.0 / 255.0, blue: 19.0 / 255.0, alpha: 1); config.background.cornerRadius = 10; let button = UIButton(configuration: config); button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true; button.titleLabel?.numberOfLines = 0; button.titleLabel?.adjustsFontForContentSizeCategory = true; return button }
   private func nativeAddress(_ bytes: Data) -> String { "0x" + bytes.map { String(format: "%02x", $0) }.joined() }
-  private func updateApproval() { approveButton?.isEnabled = approvalRequirementsSatisfied; approveButton?.accessibilityHint = "Signs the exact transfer shown" }
+  private func updateApproval() { approveButton?.isEnabled = true; approveButton?.accessibilityHint = "Signs the exact transfer shown" }
   private func scheduleExpiry(_ milliseconds: Int64) { expiryTimer?.invalidate(); let interval = max(0, TimeInterval(milliseconds) / 1_000 - Date().timeIntervalSince1970); let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.flow?.expiredWhileVisible() }; expiryTimer = timer; RunLoop.main.add(timer, forMode: .common) }
   @objc private func showDetails() { detailsLabel?.isHidden = false; detailsButton?.isHidden = true; UIAccessibility.post(notification: .layoutChanged, argument: detailsLabel) }
   @objc private func reject() { flow?.rejectByUser() }
-  @objc private func approve() { flow?.approve() }
+  @objc private func approve() { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); flow?.approve() }
 }
 
 private extension UnsafeRawBufferPointer { var nativeTransferUInt8BaseAddress: UnsafePointer<UInt8>? { baseAddress?.assumingMemoryBound(to: UInt8.self) } }

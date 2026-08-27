@@ -718,6 +718,10 @@ describe("production activity timeline", () => {
       /const accessibilityLabel = `\$\{identity\}\.[\s\S]*\$\{accessibilityContextLabel\(entry\)\}/u,
     );
     assert.match(rowSource, /accessibilityHint="Opens transaction details"/u);
+    assert.match(
+      rowSource,
+      /transactionEntry \? \([\s\S]*name="chevron-right"/u,
+    );
     assert.doesNotMatch(`${screenSource}\n${rowSource}`, /trust=/u);
   });
 
