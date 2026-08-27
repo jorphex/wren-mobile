@@ -21,6 +21,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { compactAddress } from "../../design/addressPresentation";
+import { activityTokenAmountLabel } from "./activityAssetPresentation";
 import {
   activityNativeSymbol,
   activityNetworkLabel,
@@ -114,11 +115,19 @@ function valueLabel(
 ): string {
   if (valuesHidden) return "Amount hidden";
   if (entry.kind === "incoming-erc20") {
-    return "Token received · raw amount in details";
+    return activityTokenAmountLabel({
+      amountBaseUnits: entry.amountBaseUnits,
+      chainId: entry.chainId,
+      contractAddress: entry.contractAddress,
+    });
   }
   if (entry.kind === "walletconnect-request") return "No transaction amount";
   if (entry.kind === "erc20-transfer") {
-    return "Token sent · raw amount in details";
+    return activityTokenAmountLabel({
+      amountBaseUnits: entry.token.amountBaseUnits,
+      chainId: entry.chainId,
+      contractAddress: entry.token.contractAddress,
+    });
   }
   if (entry.kind === "eip7702-revocation") return "Zero-value self-call";
   if (

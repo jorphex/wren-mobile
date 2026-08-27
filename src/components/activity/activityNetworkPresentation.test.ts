@@ -7,12 +7,14 @@ import {
   activityNetworkLabel,
 } from "./activityNetworkPresentation";
 
-test("Activity uses canonical network labels without changing native-unit facts", () => {
+test("Activity uses canonical built-in network labels and native-unit facts", () => {
   assert.equal(activityNetworkLabel("eip155:1"), "Ethereum");
   assert.equal(activityNetworkLabel("eip155:11155111"), "Ethereum Sepolia");
-  assert.equal(activityNetworkLabel("eip155:8453"), "EIP-155 8453");
+  assert.equal(activityNetworkLabel("eip155:8453"), "Base");
   assert.equal(activityNativeSymbol("eip155:1"), "ETH");
+  assert.equal(activityNativeSymbol("eip155:8453"), "ETH");
   assert.equal(activityNativeSymbol("eip155:11155111"), "sepETH");
+  assert.equal(activityNativeSymbol("eip155:999999"), "native units");
 });
 
 test("Activity timeline rows retain compact spacing without separator clutter", () => {

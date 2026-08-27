@@ -460,25 +460,24 @@ function DetailContent({
           onCopy={onCopy}
           value={recipient}
         />
-        <Fact
-          label="Native value"
-          mono={nativeValue.mono}
-          value={nativeValue.value}
-        />
         {local.erc20 ? (
-          <>
-            <Fact
-              label="Token amount"
-              mono={tokenValue !== undefined}
-              value={
-                tokenValue ??
-                (valuesHidden
-                  ? MASKED_BALANCE_VALUE
-                  : "Metadata unavailable · raw amount in Technical details")
-              }
-            />
-          </>
-        ) : null}
+          <Fact
+            label="Amount"
+            mono
+            value={
+              tokenValue ??
+              (valuesHidden
+                ? MASKED_BALANCE_VALUE
+                : `${local.erc20.amountBaseUnits.toString()} token base units`)
+            }
+          />
+        ) : (
+          <Fact
+            label="Amount"
+            mono={nativeValue.mono}
+            value={nativeValue.value}
+          />
+        )}
         {local.transactionHash ? (
           <CopyFact
             copied={copyFeedback === "Transaction hash"}
