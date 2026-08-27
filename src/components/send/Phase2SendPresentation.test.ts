@@ -145,6 +145,10 @@ test("token review reports the exact safe native failure stage instead of one ge
     ),
     read("modules/wren-vault/ios/WrenVaultModule.swift"),
   ]);
+  const tokenFailure = route.slice(
+    route.indexOf("function erc20Failure"),
+    route.indexOf("export default function SendScreen"),
+  );
   for (const code of [
     "E_ERC20_TRANSFER_REQUEST",
     "E_ERC20_TRANSFER_AUTHORITY",
@@ -161,8 +165,29 @@ test("token review reports the exact safe native failure stage instead of one ge
   );
   assert.match(route, /Prepared transfer data changed\. Review again\./u);
   assert.match(
-    route,
+    tokenFailure,
     /The prepared transfer did not match final checks\. Review again\./u,
+  );
+  assert.match(
+    tokenFailure,
+    /namedErrorCode\(error, "Erc20TransferExecutionError"\)/u,
+  );
+  assert.match(
+    tokenFailure,
+    /namedErrorCode\(error, "ContractCallPreflightAuthorityError"\)/u,
+  );
+  assert.match(
+    tokenFailure,
+    /namedErrorCode\(error, "Erc20TransferPreflightError"\)/u,
+  );
+  assert.match(
+    tokenFailure,
+    /namedErrorCode\(error, "Erc20TransferSigningError"\)/u,
+  );
+  assert.match(tokenFailure, /namedErrorCode\(error, "RpcAdapterError"\)/u);
+  assert.doesNotMatch(
+    tokenFailure,
+    /Could not prepare this transfer\. Try again\./u,
   );
 });
 

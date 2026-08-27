@@ -392,17 +392,18 @@ export async function readAssetPortfolioAuthority(
   const account = accountCandidate
     ? revalidatePublicReadAccount(accountCandidate)
     : null;
+  const catalog = reviewedTokenCatalogForChain(chain.id);
+  const reviewedAssetIds = new Set(
+    catalog.map(({ definition }) => definition.assetId),
+  );
+  // Keep custom-token management history in storage, but present and execute
+  // the stronger bundled identity when a later catalog revision recognizes
+  // the same contract. This also keeps Portfolio and Send provenance aligned.
   const records = Object.freeze(
     allRecords.filter(
-      (record) => record.observation.definition.chainId === chain.id,
-    ),
-  );
-  const customAssetIds = new Set(
-    records.map(({ observation }) => observation.definition.assetId),
-  );
-  const catalog = Object.freeze(
-    reviewedTokenCatalogForChain(chain.id).filter(
-      ({ definition }) => !customAssetIds.has(definition.assetId),
+      (record) =>
+        record.observation.definition.chainId === chain.id &&
+        !reviewedAssetIds.has(record.observation.definition.assetId),
     ),
   );
   const identity = JSON.stringify({

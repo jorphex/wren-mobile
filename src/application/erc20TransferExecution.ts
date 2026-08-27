@@ -141,6 +141,30 @@ async function selectedToken(
     ) {
       throw new Erc20TransferExecutionError("authority-changed");
     }
+    // A reviewed identity must supersede an older custom observation of the
+    // same contract. Long-lived profiles can legitimately contain a custom
+    // record from before a token entered the bundled catalog; that historical
+    // RPC fingerprint is presentation history, not authority to shadow the
+    // stronger current catalog identity or block its Send path.
+    const catalog = findReviewedTokenCatalogEntry(
+      chains.selected.id,
+      input.contractAddress,
+    );
+    if (catalog) {
+      result = Object.freeze({
+        signerAddress: account.address,
+        chainId: chains.selected.id,
+        token: Object.freeze({
+          source: "reviewed-catalog" as const,
+          chainId: chains.selected.id,
+          contractAddress: catalog.definition.contractAddress,
+          decimals: catalog.definition.decimals,
+          catalogRevision: catalog.catalogRevision,
+          catalogSource: catalog.catalogSource,
+        }),
+      });
+      return;
+    }
     const customs = await listCustomErc20DefinitionsInTransaction(transaction);
     assertExecutionActive(signal);
     const custom = customs.find(
@@ -167,23 +191,7 @@ async function selectedToken(
       });
       return;
     }
-    const catalog = findReviewedTokenCatalogEntry(
-      chains.selected.id,
-      input.contractAddress,
-    );
-    if (!catalog) throw new Erc20TransferExecutionError("token-unavailable");
-    result = Object.freeze({
-      signerAddress: account.address,
-      chainId: chains.selected.id,
-      token: Object.freeze({
-        source: "reviewed-catalog" as const,
-        chainId: chains.selected.id,
-        contractAddress: catalog.definition.contractAddress,
-        decimals: catalog.definition.decimals,
-        catalogRevision: catalog.catalogRevision,
-        catalogSource: catalog.catalogSource,
-      }),
-    });
+    throw new Erc20TransferExecutionError("token-unavailable");
   });
   assertExecutionActive(signal);
   if (!result) throw new Erc20TransferExecutionError("authority-changed");

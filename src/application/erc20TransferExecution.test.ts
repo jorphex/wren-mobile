@@ -7,6 +7,7 @@ import { Transaction, Wallet } from "ethers";
 
 import type { SQLiteDatabase } from "expo-sqlite";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { insertAcceptedCustomErc20Definition } from "../adapters/sqlite/customErc20Definitions";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
@@ -15,6 +16,8 @@ import {
   readTransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import { createSecretAccount } from "../domain/account";
+import { createUnverifiedErc20AssetDefinition } from "../domain/asset";
+import { createCustomErc20MetadataObservation } from "../domain/customErc20Metadata";
 import { createErc20TransferSigningRequest } from "../domain/erc20TransferExecution";
 import { prepareEip1559FeeEdit } from "../domain/eip1559FeeEdit";
 import {
@@ -26,6 +29,7 @@ import {
   type RpcPort,
   type RpcReadSession,
 } from "../ports/rpc";
+import { readAssetPortfolioAuthority } from "./assetPortfolio";
 
 import {
   ERC20_TRANSFER_EXECUTION_ENABLED,
@@ -406,6 +410,88 @@ test("an admitted Base ERC-20 transfer carries exact L1 fee evidence into native
   assert.equal(
     request.reviewEvidence.additionalFee?.unsignedTransaction,
     request.transaction.unsignedSerialized,
+  );
+  sqlite.close();
+});
+
+test("a reviewed Base token supersedes a stale legacy custom record in Portfolio and Send", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = sqliteAdapter(sqlite);
+  await migratePublicDatabase(database);
+  const signer = createSecretAccount({
+    type: "private-key",
+    address: SENDER,
+    vaultId: "1".repeat(32),
+    derivationPath: null,
+  });
+  await admitSecretAccount(database, signer);
+  sqlite.exec(
+    "UPDATE chains SET enabled = 1 WHERE id = 'eip155:8453'; UPDATE wallet_settings SET selected_chain_id = 'eip155:8453' WHERE singleton = 1;",
+  );
+  const originalChain = (await readEvmChainRegistry(database)).selected;
+  const token = reviewedTokenCatalogForChain("eip155:8453").find(
+    ({ definition }) => definition.symbol === "USDC",
+  );
+  assert.ok(token);
+  const observedAtMs = 1_700_000_000_000;
+  await insertAcceptedCustomErc20Definition(
+    database,
+    createCustomErc20MetadataObservation({
+      definition: createUnverifiedErc20AssetDefinition({
+        chainId: originalChain.id,
+        contractAddress: token.definition.contractAddress,
+        name: "Legacy USD Coin",
+        symbol: "OLDUSDC",
+        decimals: token.definition.decimals,
+      }),
+      totalSupplyBaseUnits: 1_000_000n,
+      configFingerprint: computeRpcConfigFingerprint({
+        chainId: originalChain.id,
+        endpoints: originalChain.rpcEndpoints,
+      }),
+      anchor: { number: 1n, hash: ANCHOR_HASH as `0x${string}` },
+      observedAtMs,
+    }),
+    observedAtMs,
+  );
+  // Model an upgraded long-lived profile whose current Base endpoint changed
+  // after this token was admitted as custom.
+  sqlite.exec(
+    "UPDATE rpc_endpoints SET url = 'https://base.example.invalid' WHERE chain_id = 'eip155:8453'",
+  );
+  const currentChain = (await readEvmChainRegistry(database)).selected;
+  const portfolio = await readAssetPortfolioAuthority(database);
+  assert.equal(
+    portfolio.records.some(
+      ({ observation }) =>
+        observation.definition.assetId === token.definition.assetId,
+    ),
+    false,
+  );
+  assert.equal(
+    portfolio.catalog.some(
+      ({ definition }) => definition.assetId === token.definition.assetId,
+    ),
+    true,
+  );
+
+  const preflight = await buildAdmittedErc20TransferPreflight(
+    database,
+    new Rpc({ id: currentChain.id, endpoints: currentChain.rpcEndpoints }, [
+      new Session(baseContractReplies()),
+      new Session(tokenReplies()),
+    ]),
+    {
+      signerId: signer.id,
+      contractAddress: token.definition.contractAddress,
+      recipient: RECIPIENT,
+      amountBaseUnits: 1n,
+    },
+  );
+  assert.equal(preflight.token.source, "reviewed-catalog");
+  assert.equal(
+    preflight.token.contractAddress,
+    token.definition.contractAddress.toLowerCase(),
   );
   sqlite.close();
 });

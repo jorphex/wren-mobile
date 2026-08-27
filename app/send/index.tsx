@@ -69,6 +69,10 @@ import {
   NativeTransferPreflightError,
 } from "../../src/domain/nativeTransferPreflight";
 import {
+  ERC20_TRANSFER_PREFLIGHT_VALIDATION,
+  Erc20TransferPreflightError,
+} from "../../src/domain/erc20TransferPreflight";
+import {
   CONTRACT_CALL_PREFLIGHT_VALIDATION,
   ContractCallPreflightError,
 } from "../../src/domain/contractCallPreflight";
@@ -226,29 +230,33 @@ function safeFailure(error: unknown, preflight = false): SendMessage {
 }
 
 function erc20Failure(error: unknown): SendMessage {
-  if (error instanceof Erc20TransferExecutionError) {
-    if (error.code === "authority-changed") {
+  const executionCode =
+    error instanceof Erc20TransferExecutionError
+      ? error.code
+      : namedErrorCode(error, "Erc20TransferExecutionError");
+  if (executionCode) {
+    if (executionCode === "authority-changed") {
       return {
         text: "The account, network, token, recipient, or fee changed. Review again.",
         title: "Transfer changed",
         tone: "error",
       };
     }
-    if (error.code === "token-unavailable") {
+    if (executionCode === "token-unavailable") {
       return {
         text: "This token is no longer available in the wallet.",
         title: "Token unavailable",
         tone: "error",
       };
     }
-    if (error.code === "rpc-failed") {
+    if (executionCode === "rpc-failed") {
       return {
         text: "Could not check current network data. Try again.",
         title: "Network unavailable",
         tone: "error",
       };
     }
-    if (error.code === "unavailable") {
+    if (executionCode === "unavailable") {
       return {
         text: "Secure token review is unavailable right now.",
         title: "Send unavailable",
@@ -261,12 +269,16 @@ function erc20Failure(error: unknown): SendMessage {
       tone: "error",
     };
   }
-  if (error instanceof ContractCallPreflightAuthorityError) {
+  const authorityCode =
+    error instanceof ContractCallPreflightAuthorityError
+      ? error.code
+      : namedErrorCode(error, "ContractCallPreflightAuthorityError");
+  if (authorityCode) {
     if (
-      error.code === "signer-unavailable" ||
-      error.code === "network-changed" ||
-      error.code === "anchor-changed" ||
-      error.code === "expired"
+      authorityCode === "signer-unavailable" ||
+      authorityCode === "network-changed" ||
+      authorityCode === "anchor-changed" ||
+      authorityCode === "expired"
     ) {
       return {
         text: "The account, network, or fee changed. Review again.",
@@ -274,28 +286,28 @@ function erc20Failure(error: unknown): SendMessage {
         tone: "error",
       };
     }
-    if (error.code === "unsupported-fee-semantics") {
+    if (authorityCode === "unsupported-fee-semantics") {
       return {
         text: "This network is not available for token sends.",
         title: "Network unsupported",
         tone: "error",
       };
     }
-    if (error.code === "rpc-failed") {
+    if (authorityCode === "rpc-failed") {
       return {
         text: "Could not check current network data. Try again.",
         title: "Network unavailable",
         tone: "error",
       };
     }
-    if (error.code === "cancelled") {
+    if (authorityCode === "cancelled") {
       return {
         text: "Network checks stopped. Try again.",
         title: "Review stopped",
         tone: "error",
       };
     }
-    if (error.code === "target-not-contract") {
+    if (authorityCode === "target-not-contract") {
       return {
         text: "The selected token contract is unavailable.",
         title: "Token unavailable",
@@ -308,8 +320,12 @@ function erc20Failure(error: unknown): SendMessage {
       tone: "error",
     };
   }
-  if (error instanceof ContractCallPreflightError) {
-    if (error.code === CONTRACT_CALL_PREFLIGHT_VALIDATION.InsufficientBalance) {
+  const railCode =
+    error instanceof ContractCallPreflightError
+      ? error.code
+      : namedErrorCode(error, "ContractCallPreflightError");
+  if (railCode) {
+    if (railCode === CONTRACT_CALL_PREFLIGHT_VALIDATION.InsufficientBalance) {
       return {
         text: "This account needs enough native currency for the network fee.",
         title: "Network fee required",
@@ -322,13 +338,54 @@ function erc20Failure(error: unknown): SendMessage {
       tone: "error",
     };
   }
-  if (error instanceof Erc20TransferSigningError) {
+  const evidenceCode =
+    error instanceof Erc20TransferPreflightError
+      ? error.code
+      : namedErrorCode(error, "Erc20TransferPreflightError");
+  if (evidenceCode) {
+    if (
+      evidenceCode === ERC20_TRANSFER_PREFLIGHT_VALIDATION.TokenBalanceInvalid
+    ) {
+      return {
+        text: "The token balance changed. Review the current balance and try again.",
+        title: "Balance changed",
+        tone: "error",
+      };
+    }
+    return {
+      text: "Fresh network evidence did not match this transfer. Review again.",
+      title: "Final checks changed",
+      tone: "error",
+    };
+  }
+  const signingCode =
+    error instanceof Erc20TransferSigningError
+      ? error.code
+      : namedErrorCode(error, "Erc20TransferSigningError");
+  if (signingCode) {
     return {
       text:
-        error.code === "expired"
+        signingCode === "expired"
           ? "Fee data expired. Review again."
           : "Secure review rejected the prepared transfer. Review again.",
-      title: error.code === "expired" ? "Review expired" : "Review mismatch",
+      title: signingCode === "expired" ? "Review expired" : "Review mismatch",
+      tone: "error",
+    };
+  }
+  const rpcCode =
+    error instanceof RpcAdapterError
+      ? error.code
+      : namedErrorCode(error, "RpcAdapterError");
+  if (rpcCode) {
+    return {
+      text:
+        rpcCode === "wrong-chain"
+          ? "The RPC answered for another network. Check this network in Control."
+          : "Could not reach this network. Try again or check its RPC in Control.",
+      title:
+        rpcCode === "wrong-chain"
+          ? "Wrong network response"
+          : "Network unavailable",
       tone: "error",
     };
   }
@@ -400,10 +457,26 @@ function erc20Failure(error: unknown): SendMessage {
     };
   }
   return {
-    text: "Could not prepare this transfer. Try again.",
-    title: "Review unavailable",
+    text: "Local wallet data could not be prepared. Restart Wren and try once.",
+    title: "Wallet data unavailable",
     tone: "error",
   };
+}
+
+/** Presentation-only recognition; no classified code grants transaction authority. */
+function namedErrorCode(
+  error: unknown,
+  expectedName: string,
+): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  try {
+    const candidate = error as Readonly<{ code?: unknown; name?: unknown }>;
+    return candidate.name === expectedName && typeof candidate.code === "string"
+      ? candidate.code
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function nativeErc20FailureCode(error: unknown): string | undefined {
