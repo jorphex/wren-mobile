@@ -1453,6 +1453,7 @@ describe("SQLite transaction operation outbox", () => {
         replacementLifecycle: "available",
         liveSameNonce: [activeLineage.original],
         market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
+        additionalFee: { kind: "none" },
       });
       const activeAttempt = await beginTransactionReplacementAttempt(adapter, {
         attemptId: `txra:${"e".repeat(32)}`,
@@ -1478,6 +1479,7 @@ describe("SQLite transaction operation outbox", () => {
           replacementLifecycle: "available",
           liveSameNonce: [lineage.original],
           market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
+          additionalFee: { kind: "none" },
         });
         const attempt = await beginTransactionReplacementAttempt(adapter, {
           attemptId: `txra:${"f".repeat(32)}`,

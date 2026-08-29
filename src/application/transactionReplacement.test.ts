@@ -4,7 +4,10 @@ import { describe, test } from "node:test";
 import {
   createEip1559Envelope,
   createEip1559ReplacementIntent,
+  deriveEip1559ReplacementFees,
+  editEip1559EnvelopeFees,
 } from "../domain/eip1559Envelope";
+import { OP_STACK_GAS_PRICE_ORACLE } from "../domain/opStackFee";
 import { keccak256 } from "ethers";
 import type {
   TransactionReplacementAttempt,
@@ -177,6 +180,7 @@ describe("transaction replacement application", () => {
             liveSameNonce: [current.original],
             market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
             availableBalance: 10_000_000n,
+            additionalFee: { kind: "none" },
           };
         },
       },
@@ -214,6 +218,7 @@ describe("transaction replacement application", () => {
             // The parent costs 2,100,001; the required ten-percent bump costs
             // 2,310,001 and must be funded before a review is admitted.
             availableBalance: 2_200_000n,
+            additionalFee: { kind: "none" },
           };
         },
       },
@@ -222,6 +227,90 @@ describe("transaction replacement application", () => {
         replacementKind: "speed-up",
         randomBytes: async () => new Uint8Array(16),
         nowMs: () => 201,
+      },
+    );
+    assert.deepEqual(result, {
+      outcome: "unavailable",
+      reason: "insufficient-funds",
+    });
+  });
+
+  test("includes the exact Base L1 fee in replacement funding", async () => {
+    const current = lineage();
+    const baseOriginal = createEip1559Envelope({
+      chainId: "eip155:8453",
+      nonce: current.original.nonce,
+      to: current.original.to,
+      value: current.original.value,
+      data: current.original.data,
+      gasLimit: current.original.gasLimit,
+      maxFeePerGas: current.original.maxFeePerGas,
+      maxPriorityFeePerGas: current.original.maxPriorityFeePerGas,
+    });
+    const base = Object.freeze({
+      ...current,
+      chainId: "eip155:8453",
+      original: baseOriginal,
+      originalRawTransaction: baseOriginal.unsignedSerialized,
+    });
+    const market = { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n };
+    const replacement = editEip1559EnvelopeFees(
+      baseOriginal,
+      deriveEip1559ReplacementFees(baseOriginal, [baseOriginal], market),
+    );
+    const result = await prepareTransactionReplacement(
+      {
+        ...persistence(),
+        async admitLineage() {
+          return base;
+        },
+        async readActiveAttempt() {
+          return null;
+        },
+        async beginAttempt() {
+          throw new Error("insufficient funding must not persist");
+        },
+      },
+      authority(base),
+      {
+        async observeReplacement() {
+          return {
+            chainId: base.chainId,
+            signer: base.signerAddress,
+            configFingerprint: base.configFingerprint,
+            observedAtMs: 200,
+            expiresAtMs: 30_200,
+            originalReceipt: null,
+            latestNonce: baseOriginal.nonce,
+            replacementLifecycle: "available",
+            liveSameNonce: [baseOriginal],
+            market,
+            availableBalance: replacement.maximumCost + 6n,
+            additionalFee: {
+              kind: "op-stack-l1-fee",
+              oracle: OP_STACK_GAS_PRICE_ORACLE,
+              candidates: [
+                {
+                  unsignedTransaction: baseOriginal.unsignedSerialized,
+                  l1Fee: 1n,
+                },
+              ],
+              replacement: {
+                unsignedTransaction: replacement.unsignedSerialized,
+                l1Fee: 7n,
+              },
+            },
+          };
+        },
+      },
+      {
+        replacementKind: "speed-up",
+        originalOperationId: base.originalOperationId,
+        randomBytes: async () => new Uint8Array(16),
+        nowMs: (() => {
+          const values = [100, 201];
+          return () => values.shift() ?? 201;
+        })(),
       },
     );
     assert.deepEqual(result, {
@@ -414,6 +503,7 @@ describe("transaction replacement application", () => {
             liveSameNonce: [current.original, signed.replacement],
             market: signed.market,
             availableBalance: 10_000_000n,
+            additionalFee: { kind: "none" },
           };
         },
       },
@@ -508,6 +598,7 @@ describe("transaction replacement application", () => {
             liveSameNonce: [base.original],
             market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
             availableBalance: 10_000_000n,
+            additionalFee: { kind: "none" },
           };
         },
       },
@@ -563,6 +654,7 @@ describe("transaction replacement application", () => {
       replacementLifecycle: "available",
       liveSameNonce: [base.original],
       market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
+      additionalFee: { kind: "none" },
     });
     const attempt: TransactionReplacementAttempt = Object.freeze({
       attemptId: "txra:" + "46".repeat(16),
@@ -627,6 +719,7 @@ describe("transaction replacement application", () => {
             liveSameNonce: [base.original, attempt.replacement],
             market: attempt.market,
             availableBalance: 10_000_000n,
+            additionalFee: { kind: "none" },
           };
         },
       },
@@ -677,6 +770,7 @@ describe("transaction replacement application", () => {
         replacementLifecycle: "available",
         liveSameNonce: [base.original, candidate],
         market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
+        additionalFee: { kind: "none" },
       });
       const domainOrder = intent.candidateFingerprints;
       const rawOrder = [base.original, candidate]
@@ -749,6 +843,7 @@ describe("transaction replacement application", () => {
             liveSameNonce: [base.original, vector.candidate],
             market: vector.intent.market,
             availableBalance: 10_000_000n,
+            additionalFee: { kind: "none" },
           };
         },
       },

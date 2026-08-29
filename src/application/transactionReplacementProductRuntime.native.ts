@@ -22,7 +22,7 @@ import type {
 import { createAdmittedTransactionReplacementRuntime } from "./transactionReplacementRuntime.native";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
 
-const ELIGIBLE_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
+const ELIGIBLE_CHAINS = new Set(["eip155:1", "eip155:11155111", "eip155:8453"]);
 const ELIGIBLE_PROFILES = new Set([
   "native-transfer-type2-v1",
   "erc20-transfer-type2-v1",

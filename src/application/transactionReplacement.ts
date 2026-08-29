@@ -142,6 +142,7 @@ export interface TransactionReplacementNativeReviewPort {
     readonly configFingerprint: string;
     readonly observedAtMs: number;
     readonly evidenceExpiresAtMs: number;
+    readonly additionalFee: Eip1559ReplacementIntent["additionalFee"];
     readonly signal?: AbortSignal;
   }): Promise<unknown>;
   /** Idempotently interrupts only the exact in-flight replacement review. */
@@ -313,6 +314,7 @@ interface Observation {
   readonly market: unknown;
   /** Exact configured-RPC balance at the immutable preflight anchor. */
   readonly availableBalance: unknown;
+  readonly additionalFee: unknown;
   readonly cancellationGasLimit?: unknown;
 }
 
@@ -495,6 +497,7 @@ function observation(
           "liveSameNonce",
           "market",
           "availableBalance",
+          "additionalFee",
           "cancellationGasLimit",
         ]
       : [
@@ -509,6 +512,7 @@ function observation(
           "liveSameNonce",
           "market",
           "availableBalance",
+          "additionalFee",
         ];
   const value = exact(candidate, keys);
   if (
@@ -535,6 +539,7 @@ function observation(
     liveSameNonce: value.liveSameNonce,
     market: value.market,
     availableBalance: value.availableBalance,
+    additionalFee: value.additionalFee,
     ...(kind === "cancel" && {
       cancellationGasLimit: value.cancellationGasLimit,
     }),
@@ -785,6 +790,7 @@ async function freshIntent(
       replacementLifecycle: evidence.replacementLifecycle,
       liveSameNonce: intentCandidates,
       market: evidence.market,
+      additionalFee: evidence.additionalFee,
       ...(kind === "cancel" && {
         cancellationGasLimit: evidence.cancellationGasLimit,
       }),
@@ -796,7 +802,14 @@ async function freshIntent(
     ) {
       throw new TransactionReplacementApplicationError("invalid-port-result");
     }
-    if (evidence.availableBalance < intent.envelope.maximumCost) {
+    const additionalCost =
+      intent.additionalFee.kind === "op-stack-l1-fee"
+        ? intent.additionalFee.replacement.l1Fee
+        : 0n;
+    if (
+      evidence.availableBalance <
+      intent.envelope.maximumCost + additionalCost
+    ) {
       return Object.freeze({
         reason: "insufficient-funds" as TransactionReplacementUnavailableReason,
       });
@@ -1039,6 +1052,7 @@ export async function reviewAndSignTransactionReplacement(
           configFingerprint: attempt.configFingerprint,
           observedAtMs: attempt.observedAt,
           evidenceExpiresAtMs: attempt.expiresAt,
+          additionalFee: fresh.intent.additionalFee,
           signal: portSignal,
         }),
       );

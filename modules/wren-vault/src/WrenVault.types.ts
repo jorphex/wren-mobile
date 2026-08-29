@@ -214,6 +214,20 @@ export interface WrenVaultEip1559ReplacementSigningRequest {
   readonly candidates: readonly Readonly<{
     readonly unsignedSerialized: `0x02${string}`;
   }>[];
+  readonly additionalFee:
+    | Readonly<{ readonly kind: "none" }>
+    | Readonly<{
+        readonly kind: "op-stack-l1-fee";
+        readonly oracle: "0x420000000000000000000000000000000000000F";
+        readonly candidates: readonly Readonly<{
+          readonly unsignedTransaction: `0x02${string}`;
+          readonly l1Fee: string;
+        }>[];
+        readonly replacement: Readonly<{
+          readonly unsignedTransaction: `0x02${string}`;
+          readonly l1Fee: string;
+        }>;
+      }>;
   readonly configFingerprint: `0x${string}`;
   readonly intentFingerprint: `0x${string}`;
   readonly observedAtMs: number;

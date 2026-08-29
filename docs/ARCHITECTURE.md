@@ -148,9 +148,13 @@ nonce, calldata relationship, or fee floor. They are admitted-only qualification
 route or generic native coordinator reaches them directly. The qualification product runtime may
 compose them only after both the static qualification identity and exact live native capability agree.
 Send exposes native/ERC-20 fee control; WalletConnect admits only a complete max/priority fee pair;
-Activity exposes pending Ethereum/Sepolia Speed Up and cancellation attempts with explicit
-uncertainty recovery. Base replacement remains false because the replacement lineage does not yet
-bind its additional L1 data fee.
+Activity exposes pending Ethereum, Sepolia, and Base Speed Up and cancellation attempts with
+explicit uncertainty recovery. Each Base observation calls the code-pinned GasPriceOracle for the
+exact fingerprint-ordered parent/candidate set and replacement bytes at one canonical configured-RPC
+anchor. Intent fingerprint v2 durably binds those values to the already persisted exact envelopes;
+funding includes the replacement L1 data fee, and Android native review validates the exact byte set
+before showing both the L1 fee and maximum network fee. Ordinary distribution and iOS capability
+gates remain closed.
 
 Sweep is a fixed, at-most-four-call recipient consolidation plan. Each native/ERC-20 transfer is
 freshly preflighted, reviewed, signed, persisted, and submitted in order; it is explicitly

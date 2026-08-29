@@ -162,6 +162,7 @@ async function setup() {
     replacementLifecycle: "available",
     liveSameNonce: [lineage.original],
     market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
+    additionalFee: { kind: "none" },
   });
   return { raw, database, lineage, intent };
 }

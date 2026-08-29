@@ -22,6 +22,7 @@ import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import expo.modules.kotlin.Promise
+import java.math.BigInteger
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -175,6 +176,17 @@ internal class AndroidEip1559ReplacementSigningFlowController(
       section(context, "From", request.signer.address, mono = true)
       section(context, "Parent max fee per gas", initialFacts.parentMaxFee, mono = true)
       section(context, "Replacement max fee per gas", initialFacts.replacementMaxFee, mono = true, strong = true)
+      request.additionalL1Fee?.let { l1Fee ->
+        val maximumNetworkFee = runCatching {
+          BigInteger(initialFacts.replacementGasLimit)
+            .multiply(BigInteger(initialFacts.replacementMaxFee))
+            .add(l1Fee)
+        }.getOrNull()
+        section(context, "Base L1 data fee", l1Fee.toString(), mono = true)
+        maximumNetworkFee?.let {
+          section(context, "Maximum network fee", it.toString(), mono = true, strong = true)
+        }
+      }
 
       val technical = vertical(context).apply {
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)

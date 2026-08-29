@@ -13,6 +13,7 @@ import {
   snapshotEip1559Envelope,
   snapshotEip1559ReplacementIntent,
 } from "./eip1559Envelope";
+import { OP_STACK_GAS_PRICE_ORACLE } from "./opStackFee";
 
 const SENDER = "0x000000000000000000000000000000000000dEaD";
 const TARGET = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
@@ -49,6 +50,7 @@ function replacementInput(overrides: Record<string, unknown> = {}) {
     replacementLifecycle: "available",
     liveSameNonce: [original, sibling],
     market: { maxBaseFeePerGas: 130n, maxPriorityFeePerGas: 5n },
+    additionalFee: { kind: "none" },
     ...overrides,
   };
 }
@@ -231,6 +233,60 @@ describe("selected EIP-1559 envelope", () => {
       snapshotEip1559ReplacementIntent({
         ...expected,
         candidateFingerprints: [expected.originalFingerprint],
+      }),
+    );
+  });
+
+  test("binds exact Base L1 fees to every candidate and the replacement", () => {
+    const original = envelope({ chainId: "eip155:8453" });
+    const sibling = envelope({
+      chainId: "eip155:8453",
+      maxFeePerGas: 120n,
+      maxPriorityFeePerGas: 20n,
+    });
+    const market = { maxBaseFeePerGas: 130n, maxPriorityFeePerGas: 5n };
+    const replacement = editEip1559EnvelopeFees(
+      original,
+      deriveEip1559ReplacementFees(original, [original, sibling], market),
+    );
+    const candidates = [original, sibling].sort((left, right) =>
+      left.fingerprint.localeCompare(right.fingerprint),
+    );
+    const additionalFee = {
+      kind: "op-stack-l1-fee" as const,
+      oracle: OP_STACK_GAS_PRICE_ORACLE,
+      candidates: candidates.map((candidate, index) => ({
+        unsignedTransaction: candidate.unsignedSerialized,
+        l1Fee: BigInt(index + 3),
+      })),
+      replacement: {
+        unsignedTransaction: replacement.unsignedSerialized,
+        l1Fee: 9n,
+      },
+    };
+    const base = createEip1559ReplacementIntent({
+      ...replacementInput({
+        original,
+        liveSameNonce: [sibling, original],
+        market,
+      }),
+      additionalFee,
+    });
+    assert.equal(base.additionalFee.kind, "op-stack-l1-fee");
+    assert.equal(base.additionalFee.replacement.l1Fee, 9n);
+    assert.deepEqual(snapshotEip1559ReplacementIntent(base), base);
+    const changed = createEip1559ReplacementIntent({
+      ...replacementInput({ original, liveSameNonce: candidates, market }),
+      additionalFee: {
+        ...additionalFee,
+        replacement: { ...additionalFee.replacement, l1Fee: 10n },
+      },
+    });
+    assert.notEqual(base.fingerprint, changed.fingerprint);
+    expectCode("invalid-replacement", () =>
+      createEip1559ReplacementIntent({
+        ...replacementInput({ original, liveSameNonce: candidates, market }),
+        additionalFee: { kind: "none" },
       }),
     );
   });

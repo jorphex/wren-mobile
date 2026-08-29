@@ -405,6 +405,22 @@ export const nativeVault: VaultPort &
         candidates: input.candidateUnsignedTransactions.map((candidate) => ({
           unsignedSerialized: candidate.unsignedSerialized as `0x02${string}`,
         })),
+        additionalFee:
+          input.additionalFee.kind === "none"
+            ? { kind: "none" }
+            : {
+                kind: "op-stack-l1-fee",
+                oracle: input.additionalFee.oracle,
+                candidates: input.additionalFee.candidates.map((candidate) => ({
+                  unsignedTransaction: candidate.unsignedTransaction,
+                  l1Fee: candidate.l1Fee.toString(),
+                })),
+                replacement: {
+                  unsignedTransaction:
+                    input.additionalFee.replacement.unsignedTransaction,
+                  l1Fee: input.additionalFee.replacement.l1Fee.toString(),
+                },
+              },
         configFingerprint: input.configFingerprint as `0x${string}`,
         intentFingerprint: input.intentFingerprint as `0x${string}`,
         observedAtMs: input.observedAtMs,

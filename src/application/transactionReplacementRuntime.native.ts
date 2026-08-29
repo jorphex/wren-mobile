@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { Interface } from "ethers";
 
 import { computeRpcConfigFingerprint, RpcRouter } from "../adapters/rpc/router";
 import { createRawTransactionSubmissionAdapter } from "../adapters/rpc/rawTransactionSubmission";
@@ -14,9 +15,12 @@ import {
 import type { SecretAccount } from "../domain/account";
 import type { EvmChainConfig } from "../domain/chain";
 import {
+  createEip1559Envelope,
   deriveEip1559ReplacementFees,
   editEip1559EnvelopeFees,
+  type Eip1559Envelope,
 } from "../domain/eip1559Envelope";
+import { OP_STACK_GAS_PRICE_ORACLE } from "../domain/opStackFee";
 import { deriveEip1559FeeInput } from "../domain/nativeTransferPreflight";
 import type { ExactRawTransactionSubmissionPort } from "../ports/rawTransactionSubmission";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
@@ -53,6 +57,10 @@ const PREFLIGHT_METHODS = Object.freeze([
   "eth_getBalance",
   "eth_feeHistory",
   "eth_estimateGas",
+  "eth_call",
+]);
+const OP_STACK_ORACLE_INTERFACE = new Interface([
+  "function getL1Fee(bytes _data) view returns (uint256)",
 ]);
 const RECEIPT_METHODS = Object.freeze([
   "eth_getTransactionReceipt",
@@ -170,6 +178,16 @@ type RuntimeAttemptInput = Parameters<
 
 function fail(code: TransactionReplacementRuntimeErrorCode): never {
   throw new TransactionReplacementRuntimeError(code);
+}
+
+function opStackL1FeeResult(value: unknown): bigint {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{64}$/u.test(value))
+    fail("rpc-invalid");
+  try {
+    return BigInt(value);
+  } catch {
+    fail("rpc-invalid");
+  }
 }
 
 function now(clock: () => number): number {
@@ -627,6 +645,7 @@ function createPreflightPort(
           fail("rpc-invalid");
         }
         let cancellationGasLimit: bigint | undefined;
+        let replacementEnvelope: Eip1559Envelope;
         if (input.replacementKind === "cancel") {
           cancellationGasLimit = quantity(
             await session.request("eth_estimateGas", [
@@ -646,10 +665,18 @@ function createPreflightPort(
               anchor.number,
             ]),
           );
+          replacementEnvelope = createEip1559Envelope({
+            chainId: lineage.original.chainId,
+            nonce: lineage.original.nonce,
+            to: initial.account.address,
+            value: 0n,
+            data: "0x",
+            gasLimit: cancellationGasLimit,
+            ...replacementFees,
+          });
         } else {
-          let speedUp;
           try {
-            speedUp = editEip1559EnvelopeFees(
+            replacementEnvelope = editEip1559EnvelopeFees(
               lineage.original,
               replacementFees,
             );
@@ -660,21 +687,76 @@ function createPreflightPort(
             await session.request("eth_estimateGas", [
               {
                 from: initial.account.address,
-                ...(speedUp.to === null ? {} : { to: speedUp.to }),
-                value: asQuantity(speedUp.value),
-                data: speedUp.data,
-                nonce: asQuantity(speedUp.nonce),
-                gas: asQuantity(speedUp.gasLimit),
+                to: replacementEnvelope.to,
+                value: asQuantity(replacementEnvelope.value),
+                data: replacementEnvelope.data,
+                nonce: asQuantity(replacementEnvelope.nonce),
+                gas: asQuantity(replacementEnvelope.gasLimit),
                 type: "0x2",
-                maxFeePerGas: asQuantity(speedUp.maxFeePerGas),
-                maxPriorityFeePerGas: asQuantity(speedUp.maxPriorityFeePerGas),
+                maxFeePerGas: asQuantity(replacementEnvelope.maxFeePerGas),
+                maxPriorityFeePerGas: asQuantity(
+                  replacementEnvelope.maxPriorityFeePerGas,
+                ),
                 accessList: [],
               },
               anchor.number,
             ]),
           );
-          if (estimatedGas === 0n || estimatedGas > speedUp.gasLimit)
+          if (
+            estimatedGas === 0n ||
+            estimatedGas > replacementEnvelope.gasLimit
+          )
             fail("rpc-invalid");
+        }
+        const evidenceCandidates = Object.freeze(
+          [...externalCandidates].sort((left, right) =>
+            left.fingerprint.localeCompare(right.fingerprint),
+          ),
+        );
+        let additionalFee;
+        if (lineage.chainId === "eip155:8453") {
+          const candidateFees = [];
+          for (const candidate of evidenceCandidates) {
+            candidateFees.push(
+              Object.freeze({
+                unsignedTransaction: candidate.unsignedSerialized,
+                l1Fee: opStackL1FeeResult(
+                  await session.request("eth_call", [
+                    {
+                      to: OP_STACK_GAS_PRICE_ORACLE,
+                      data: OP_STACK_ORACLE_INTERFACE.encodeFunctionData(
+                        "getL1Fee",
+                        [candidate.unsignedSerialized],
+                      ),
+                    },
+                    { blockHash: anchor.hash, requireCanonical: true },
+                  ]),
+                ),
+              }),
+            );
+          }
+          additionalFee = Object.freeze({
+            kind: "op-stack-l1-fee" as const,
+            oracle: OP_STACK_GAS_PRICE_ORACLE,
+            candidates: Object.freeze(candidateFees),
+            replacement: Object.freeze({
+              unsignedTransaction: replacementEnvelope.unsignedSerialized,
+              l1Fee: opStackL1FeeResult(
+                await session.request("eth_call", [
+                  {
+                    to: OP_STACK_GAS_PRICE_ORACLE,
+                    data: OP_STACK_ORACLE_INTERFACE.encodeFunctionData(
+                      "getL1Fee",
+                      [replacementEnvelope.unsignedSerialized],
+                    ),
+                  },
+                  { blockHash: anchor.hash, requireCanonical: true },
+                ]),
+              ),
+            }),
+          });
+        } else {
+          additionalFee = Object.freeze({ kind: "none" as const });
         }
         const reread = parseBlock(
           await session.request("eth_getBlockByNumber", [anchor.number, false]),
@@ -718,6 +800,7 @@ function createPreflightPort(
           liveSameNonce: candidates,
           market: Object.freeze({ maxBaseFeePerGas, maxPriorityFeePerGas }),
           availableBalance: balance,
+          additionalFee,
           ...(cancellationGasLimit === undefined
             ? {}
             : { cancellationGasLimit }),

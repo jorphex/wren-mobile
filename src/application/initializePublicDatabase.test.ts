@@ -208,6 +208,7 @@ async function replacementCrashFixture(
     replacementLifecycle: "available",
     liveSameNonce: [lineage.original],
     market: { maxBaseFeePerGas: 90n, maxPriorityFeePerGas: 10n },
+    additionalFee: { kind: "none" },
   });
   let attempt = await beginTransactionReplacementAttempt(database, {
     attemptId: `txra:${index.toString(16).padStart(32, "0")}`,

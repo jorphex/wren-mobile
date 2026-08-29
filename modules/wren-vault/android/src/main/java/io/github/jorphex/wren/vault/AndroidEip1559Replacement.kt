@@ -58,6 +58,7 @@ internal data class AndroidEip1559ReplacementRequest(
   val candidatesFrame: ByteArray,
   val admission: AndroidEip1559ReplacementAdmission,
   val configFingerprintHex: String,
+  val additionalL1Fee: BigInteger?,
   val observedAtMs: Long,
   val expiresAtMs: Long,
 ) {
@@ -110,6 +111,10 @@ internal object AndroidEip1559ReplacementRequestParser {
       val record = record(candidate, CANDIDATE_KEYS) ?: return null
       candidateBytes += hexType2(record["unsignedSerialized"], MAX_UNSIGNED_BYTES) ?: return null
     }
+    val parsedAdditionalFee = additionalFee(
+      value["additionalFee"], chainId, candidateBytes, replacementUnsigned,
+    ) ?: return null
+    val additionalL1Fee = parsedAdditionalFee.takeIf { chainId == BASE_CHAIN_ID }
     val config = (value["configFingerprint"] as? String)?.takeIf(HASH::matches)?.let(::decodeHex) ?: return null
     val intent = (value["intentFingerprint"] as? String)?.takeIf(HASH::matches)?.let(::decodeHex) ?: return null
     val observedAt = safeTime(value["observedAtMs"] as? Number) ?: return null
@@ -125,8 +130,47 @@ internal object AndroidEip1559ReplacementRequestParser {
     return AndroidEip1559ReplacementRequest(
       operationId, kind, signer, signedParent, declaredParentHash, replacementUnsigned, frame,
       AndroidEip1559ReplacementAdmission(signerBytes, chainId, config, intent),
-      value["configFingerprint"] as String, observedAt, expiresAt,
+      value["configFingerprint"] as String, additionalL1Fee, observedAt, expiresAt,
     )
+  }
+
+  private fun additionalFee(
+    value: Any?,
+    chainId: BigInteger,
+    candidates: List<ByteArray>,
+    replacement: ByteArray,
+  ): BigInteger? {
+    if (chainId != BASE_CHAIN_ID) {
+      val none = record(value, setOf("kind")) ?: return null
+      return if (none["kind"] == "none") BigInteger.ZERO else null
+    }
+    val fee = record(value, ADDITIONAL_FEE_KEYS) ?: return null
+    if (fee["kind"] != "op-stack-l1-fee" || fee["oracle"] != BASE_GAS_PRICE_ORACLE) return null
+    val feeCandidates = fee["candidates"] as? List<*> ?: return null
+    if (feeCandidates.size != candidates.size) return null
+    val matched = BooleanArray(candidates.size)
+    feeCandidates.forEach { item ->
+      val record = record(item, ADDITIONAL_FEE_ENTRY_KEYS) ?: return null
+      val unsigned = hexType2(record["unsignedTransaction"], MAX_UNSIGNED_BYTES) ?: return null
+      val index = candidates.indices.singleOrNull { candidateIndex ->
+        !matched[candidateIndex] && unsigned.contentEquals(candidates[candidateIndex])
+      }
+      unsigned.fill(0)
+      if (index == null || decimalUInt256(record["l1Fee"]) == null) return null
+      matched[index] = true
+    }
+    val replacementFee = record(fee["replacement"], ADDITIONAL_FEE_ENTRY_KEYS) ?: return null
+    val replacementBytes = hexType2(replacementFee["unsignedTransaction"], MAX_UNSIGNED_BYTES) ?: return null
+    val matches = replacementBytes.contentEquals(replacement)
+    replacementBytes.fill(0)
+    if (!matches) return null
+    return decimalUInt256(replacementFee["l1Fee"])
+  }
+
+  private fun decimalUInt256(value: Any?): BigInteger? {
+    val text = value as? String ?: return null
+    if (!DECIMAL.matches(text)) return null
+    return runCatching { BigInteger(text) }.getOrNull()?.takeIf { it.signum() >= 0 && it.bitLength() <= 256 }
   }
 
   private fun signer(value: Map<String, Any?>, address: String): AndroidEip1559ReplacementSigner? {
@@ -159,7 +203,7 @@ internal object AndroidEip1559ReplacementRequestParser {
   } catch (_: NumberFormatException) { null }
   private fun safeTime(value: Number?): Long? = value?.toLong()?.takeIf { it >= 0 && it <= MAX_TIME_MS && it.toDouble() == value.toDouble() }
 
-  private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "replacementKind", "signer", "chain", "parent", "replacement", "candidates", "configFingerprint", "intentFingerprint", "observedAtMs", "evidenceExpiresAtMs")
+  private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "replacementKind", "signer", "chain", "parent", "replacement", "candidates", "additionalFee", "configFingerprint", "intentFingerprint", "observedAtMs", "evidenceExpiresAtMs")
   private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
   private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
   private val CHAIN_KEYS = setOf("id", "name", "testnet")
@@ -168,6 +212,8 @@ internal object AndroidEip1559ReplacementRequestParser {
   // Do not carry a display/domain fingerprint over this bridge: the Rust boundary compares
   // Keccak256 of each exact unsigned envelope, orders it strictly, and binds that raw set.
   private val CANDIDATE_KEYS = setOf("unsignedSerialized")
+  private val ADDITIONAL_FEE_KEYS = setOf("kind", "oracle", "candidates", "replacement")
+  private val ADDITIONAL_FEE_ENTRY_KEYS = setOf("unsignedTransaction", "l1Fee")
   private val OPERATION_ID = Regex("txra:[0-9a-f]{32}")
   private val VAULT_ID = Regex("vault:[0-9a-f]{32}")
   private val CANONICAL_PATH = Regex("m/(?:0|[1-9][0-9]*)'?/(?:0|[1-9][0-9]*)'?/(?:0|[1-9][0-9]*)'?/(?:0|[1-9][0-9]*)'?/(?:0|[1-9][0-9]*)'?")
@@ -175,6 +221,9 @@ internal object AndroidEip1559ReplacementRequestParser {
   private val CHAIN = Regex("eip155:[1-9][0-9]{0,77}")
   private val HASH = Regex("0x[0-9a-f]{64}")
   private val TYPE2 = Regex("0x02(?:[0-9a-f]{2})+")
+  private val DECIMAL = Regex("(?:0|[1-9][0-9]*)")
+  private val BASE_CHAIN_ID = BigInteger("8453")
+  private const val BASE_GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000F"
   private const val MAX_UNSIGNED_BYTES = 1_024
   private const val MAX_SIGNED_BYTES = 1_024
   private const val MAX_CANDIDATE_FRAME_BYTES = 32_833

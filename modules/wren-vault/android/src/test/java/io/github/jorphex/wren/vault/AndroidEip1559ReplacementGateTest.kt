@@ -20,7 +20,7 @@ class AndroidEip1559ReplacementGateTest {
       "txra:${"0".repeat(32)}", AndroidEip1559ReplacementKind.CANCEL,
       signer(), byteArrayOf(2), ByteArray(32), byteArrayOf(2), byteArrayOf(1, 0, 1, 2),
       AndroidEip1559ReplacementAdmission(ByteArray(20) { 1 }, BigInteger.ONE, ByteArray(32) { 2 }, ByteArray(32) { 3 }),
-      "0x${"2".repeat(64)}", 1, 2,
+      "0x${"2".repeat(64)}", null, 1, 2,
     )
     val expired = AndroidEip1559ReplacementReviewController(request) { true }
     assertEquals(AndroidEip1559ReplacementTerminal.Expired, expired.finalize(2, ByteArray(65) { 7 }))
@@ -30,7 +30,7 @@ class AndroidEip1559ReplacementGateTest {
         "txra:${"1".repeat(32)}", AndroidEip1559ReplacementKind.CANCEL,
         signer(), byteArrayOf(2), ByteArray(32), byteArrayOf(2), byteArrayOf(1, 0, 1, 2),
         AndroidEip1559ReplacementAdmission(ByteArray(20) { 1 }, BigInteger.ONE, ByteArray(32) { 2 }, ByteArray(32) { 3 }),
-        "0x${"2".repeat(64)}", 1, 3,
+        "0x${"2".repeat(64)}", null, 1, 3,
       ),
     ) { true }
     assertEquals(AndroidEip1559ReplacementTerminal.Interrupted, interrupted.interruptForLifecycle())
@@ -48,6 +48,22 @@ class AndroidEip1559ReplacementGateTest {
     // Candidate ordering/identity is Keccak(raw bytes) in Rust; the bridge must not accept a
     // different application/domain fingerprint beside those bytes.
     assertNull(AndroidEip1559ReplacementRequestParser.parse(withUntrustedFingerprint, 1))
+  }
+
+  @Test fun `Base bridge binds exact candidate and replacement L1 fee evidence`() {
+    val base = validBridgeRequest(mapOf("unsignedSerialized" to PARENT_UNSIGNED)).toMutableMap()
+    base["chain"] = mapOf("id" to "eip155:8453", "name" to "Base", "testnet" to false)
+    base["additionalFee"] = mapOf(
+      "kind" to "op-stack-l1-fee",
+      "oracle" to "0x420000000000000000000000000000000000000F",
+      "candidates" to listOf(mapOf("unsignedTransaction" to PARENT_UNSIGNED, "l1Fee" to "7")),
+      "replacement" to mapOf("unsignedTransaction" to REPLACEMENT_UNSIGNED, "l1Fee" to "9"),
+    )
+    val parsed = AndroidEip1559ReplacementRequestParser.parse(base, 1)
+    assertEquals(BigInteger.valueOf(9), parsed?.additionalL1Fee)
+    val changed = base + ("additionalFee" to ((base["additionalFee"] as Map<*, *>) +
+      ("replacement" to mapOf("unsignedTransaction" to PARENT_UNSIGNED, "l1Fee" to "9"))))
+    assertNull(AndroidEip1559ReplacementRequestParser.parse(changed, 1))
   }
 
   @Test fun `application cancellation is exact operation scoped and idempotent`() {
@@ -107,6 +123,7 @@ class AndroidEip1559ReplacementGateTest {
       "parent" to mapOf("signedSerialized" to PARENT_SIGNED, "hash" to "0x36829c4ba1564880e2a34c3a9a055e38bb30fac0b34e6ee15c79a982f926229c"),
       "replacement" to mapOf("unsignedSerialized" to REPLACEMENT_UNSIGNED),
       "candidates" to listOf(candidate),
+      "additionalFee" to mapOf("kind" to "none"),
       "configFingerprint" to "0x${"1".repeat(64)}",
       "intentFingerprint" to "0x${"2".repeat(64)}",
       "observedAtMs" to 1,

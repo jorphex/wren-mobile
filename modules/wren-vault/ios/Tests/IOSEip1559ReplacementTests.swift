@@ -84,6 +84,7 @@ final class IOSEip1559ReplacementTests: XCTestCase {
       ],
       "replacement": ["unsignedSerialized": replacement],
       "candidates": [["unsignedSerialized": parentUnsigned]],
+      "additionalFee": ["kind": "none"],
       "configFingerprint": "0x" + String(repeating: "1", count: 64),
       "intentFingerprint": "0x" + String(repeating: "2", count: 64),
       "observedAtMs": NSNumber(value: 1), "evidenceExpiresAtMs": NSNumber(value: expiresAt),

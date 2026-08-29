@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
-import { Wallet } from "ethers";
+import { Transaction, Wallet } from "ethers";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import type {
@@ -140,7 +140,12 @@ function configuredRpc(
     params: readonly unknown[],
   ) => unknown | Promise<unknown>,
   calls: string[],
+  configuredChain: EvmChainConfig = chain,
 ): RpcPort {
+  const configuredFingerprint = computeRpcConfigFingerprint({
+    chainId: configuredChain.id,
+    endpoints: configuredChain.rpcEndpoints,
+  });
   const session: RpcReadSession = Object.freeze({
     async request(method: string, params: unknown[] = []) {
       calls.push(method);
@@ -149,8 +154,8 @@ function configuredRpc(
     close() {},
   });
   return Object.freeze({
-    getChainId: () => chain.id,
-    getConfigFingerprint: () => configFingerprint,
+    getChainId: () => configuredChain.id,
+    getConfigFingerprint: () => configuredFingerprint,
     async probe() {
       return [];
     },
@@ -266,6 +271,7 @@ function reviewInput(signal?: AbortSignal) {
     candidateUnsignedTransactions: [
       { unsignedSerialized: original.unsignedSerialized },
     ],
+    additionalFee: { kind: "none" as const },
     intentFingerprint: configFingerprint,
     configFingerprint,
     observedAtMs: 1_700_000_000_000,
@@ -297,8 +303,9 @@ describe("transaction replacement qualification runtime", () => {
     assert.match(product, /WrenVaultModule\.qualificationBuild !== true/u);
     assert.match(product, /status\.qualificationBuild === true/u);
     assert.match(product, /status\.canSignEip1559Replacement === true/u);
-    assert.match(product, /"eip155:1", "eip155:11155111"/u);
-    assert.doesNotMatch(product, /eip155:8453/u);
+    assert.match(product, /"eip155:1"/u);
+    assert.match(product, /"eip155:11155111"/u);
+    assert.match(product, /"eip155:8453"/u);
     const viewStart = product.indexOf(
       "export async function readTransactionReplacementProductView",
     );
@@ -470,6 +477,147 @@ describe("transaction replacement qualification runtime", () => {
       failedEstimate.preflight.observeReplacement({
         replacementKind: "speed-up",
         lineage: lineage(),
+      }),
+      (error) =>
+        error instanceof TransactionReplacementRuntimeError &&
+        error.code === "rpc-invalid",
+    );
+  });
+
+  test("anchors exact Base L1 fees for the original and replacement bytes", async () => {
+    const baseChain = createEvmChain({
+      id: "eip155:8453",
+      name: "Base",
+      nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+      rpcEndpoints: [
+        { id: "base", url: "https://base.example.test", enabled: true },
+      ],
+      source: "custom",
+      enabled: true,
+      testnet: false,
+    });
+    const baseFingerprint = computeRpcConfigFingerprint({
+      chainId: baseChain.id,
+      endpoints: baseChain.rpcEndpoints,
+    });
+    const baseOriginal = createEip1559Envelope({
+      chainId: baseChain.id,
+      nonce: 7n,
+      to: original.to,
+      value: 1n,
+      data: "0x",
+      gasLimit: 21_000n,
+      maxFeePerGas: 100n,
+      maxPriorityFeePerGas: 10n,
+    });
+    const baseLineage: TransactionReplacementLineage = Object.freeze({
+      ...lineage(),
+      chainId: baseChain.id,
+      configFingerprint: baseFingerprint,
+      original: baseOriginal,
+      originalRawTransaction: baseOriginal.unsignedSerialized,
+    });
+    const calls: string[] = [];
+    const rpc = configuredRpc(
+      (method, params) => {
+        if (method === "eth_chainId") return "0x2105";
+        if (method === "eth_call") {
+          const call = params[0] as {
+            readonly to?: unknown;
+            readonly data?: unknown;
+          };
+          const block = params[1] as {
+            readonly blockHash?: unknown;
+            readonly requireCanonical?: unknown;
+          };
+          assert.equal(call.to, "0x420000000000000000000000000000000000000F");
+          assert.match(String(call.data), /^0x49948e0e/u);
+          assert.deepEqual(block, { blockHash, requireCanonical: true });
+          return `0x${"0".repeat(63)}7`;
+        }
+        if (method === "eth_getBlockByNumber")
+          return { number: "0x14", hash: blockHash, baseFeePerGas: "0x64" };
+        if (method === "eth_getTransactionReceipt") return null;
+        if (method === "eth_getTransactionCount") return "0x7";
+        if (method === "eth_getBalance") return "0xffffffffffff";
+        if (method === "eth_feeHistory") return feeHistory();
+        if (method === "eth_estimateGas") return "0x5208";
+        throw new Error(`unexpected RPC method: ${method}`);
+      },
+      calls,
+      baseChain,
+    );
+    const port = runtime({
+      rpc,
+      readAuthority: () =>
+        Object.freeze({ account: signerAccount, chain: baseChain }),
+    });
+    const evidence = (await port.preflight.observeReplacement({
+      replacementKind: "speed-up",
+      lineage: baseLineage,
+    })) as {
+      readonly additionalFee: {
+        readonly kind: string;
+        readonly candidates: readonly { readonly l1Fee: bigint }[];
+        readonly replacement: { readonly l1Fee: bigint };
+      };
+    };
+    assert.equal(evidence.additionalFee.kind, "op-stack-l1-fee");
+    assert.deepEqual(
+      evidence.additionalFee.candidates.map((candidate) => candidate.l1Fee),
+      [7n],
+    );
+    assert.equal(evidence.additionalFee.replacement.l1Fee, 7n);
+    const cancellation = (await port.preflight.observeReplacement({
+      replacementKind: "cancel",
+      lineage: baseLineage,
+    })) as {
+      readonly additionalFee: {
+        readonly kind: string;
+        readonly replacement: {
+          readonly unsignedTransaction: string;
+          readonly l1Fee: bigint;
+        };
+      };
+    };
+    const cancellationTransaction = Transaction.from(
+      cancellation.additionalFee.replacement.unsignedTransaction,
+    );
+    assert.equal(cancellation.additionalFee.kind, "op-stack-l1-fee");
+    assert.equal(cancellation.additionalFee.replacement.l1Fee, 7n);
+    assert.equal(cancellationTransaction.to, signerAccount.address);
+    assert.equal(cancellationTransaction.value, 0n);
+    assert.equal(cancellationTransaction.data, "0x");
+    assert.equal(calls.filter((method) => method === "eth_call").length, 4);
+
+    const malformedFee = runtime({
+      rpc: configuredRpc(
+        (method) => {
+          if (method === "eth_chainId") return "0x2105";
+          if (method === "eth_getBlockByNumber")
+            return {
+              number: "0x14",
+              hash: blockHash,
+              baseFeePerGas: "0x64",
+            };
+          if (method === "eth_getTransactionReceipt") return null;
+          if (method === "eth_getTransactionCount") return "0x7";
+          if (method === "eth_getBalance") return "0xffffffffffff";
+          if (method === "eth_feeHistory") return feeHistory();
+          if (method === "eth_estimateGas") return "0x5208";
+          if (method === "eth_call") return "0x7";
+          throw new Error(`unexpected RPC method: ${method}`);
+        },
+        [],
+        baseChain,
+      ),
+      readAuthority: () =>
+        Object.freeze({ account: signerAccount, chain: baseChain }),
+    });
+    await assert.rejects(
+      malformedFee.preflight.observeReplacement({
+        replacementKind: "speed-up",
+        lineage: baseLineage,
       }),
       (error) =>
         error instanceof TransactionReplacementRuntimeError &&

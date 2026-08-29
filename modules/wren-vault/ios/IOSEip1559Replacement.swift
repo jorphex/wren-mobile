@@ -107,7 +107,7 @@ struct IOSEip1559ReplacementRequest: Sendable {
 /// The JavaScript seam carries no copied transaction object and no caller
 /// fingerprint. Raw candidate Keccak ordering is re-derived by Rust.
 enum IOSEip1559ReplacementRequestParser {
-  private static let rootKeys: Set<String> = ["kind", "phase", "profile", "confirmable", "operationId", "replacementKind", "signer", "chain", "parent", "replacement", "candidates", "configFingerprint", "intentFingerprint", "observedAtMs", "evidenceExpiresAtMs"]
+  private static let rootKeys: Set<String> = ["kind", "phase", "profile", "confirmable", "operationId", "replacementKind", "signer", "chain", "parent", "replacement", "candidates", "additionalFee", "configFingerprint", "intentFingerprint", "observedAtMs", "evidenceExpiresAtMs"]
   private static let signerKeys: Set<String> = ["id", "type", "address", "vaultId", "derivationPath"]
   private static let chainKeys: Set<String> = ["id", "name", "testnet"]
   private static let parentKeys: Set<String> = ["signedSerialized", "hash"]
@@ -133,6 +133,8 @@ enum IOSEip1559ReplacementRequestParser {
       let replacementText = replacementRecord["unsignedSerialized"] as? String,
       let replacement = type2Hex(replacementText, maximum: Int(WREN_MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH)),
       let candidateRecords = value["candidates"] as? [Any], (1...32).contains(candidateRecords.count),
+      let additionalFee = record(value["additionalFee"], keys: ["kind"]),
+      additionalFee["kind"] as? String == "none",
       let configText = value["configFingerprint"] as? String, let config = hash(configText),
       let intentText = value["intentFingerprint"] as? String, let intent = hash(intentText),
       let observed = safeTime(value["observedAtMs"]), let expires = safeTime(value["evidenceExpiresAtMs"]),

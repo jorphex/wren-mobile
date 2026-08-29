@@ -1,6 +1,7 @@
 import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
+import { OP_STACK_GAS_PRICE_ORACLE } from "./opStackFee";
 
 /** The sole general-purpose transaction envelope selected for Phase 1. */
 export const EIP1559_ENVELOPE_PROFILE = "eip1559-envelope-type2-v1" as const;
@@ -113,7 +114,27 @@ export interface Eip1559ReplacementIntentInput {
   readonly market: Eip1559ReplacementFeeMarket;
   /** Fresh configured-RPC estimate for cancellation's self-transfer envelope. */
   readonly cancellationGasLimit?: bigint;
+  /** Exact chain-specific fee evidence for this candidate set and replacement. */
+  readonly additionalFee: Eip1559ReplacementAdditionalFeeEvidenceInput;
 }
+
+export type Eip1559ReplacementAdditionalFeeEvidenceInput =
+  | Readonly<{ readonly kind: "none" }>
+  | Readonly<{
+      readonly kind: "op-stack-l1-fee";
+      readonly oracle: typeof OP_STACK_GAS_PRICE_ORACLE;
+      readonly candidates: readonly Readonly<{
+        readonly unsignedTransaction: `0x02${string}`;
+        readonly l1Fee: bigint;
+      }>[];
+      readonly replacement: Readonly<{
+        readonly unsignedTransaction: `0x02${string}`;
+        readonly l1Fee: bigint;
+      }>;
+    }>;
+
+export type Eip1559ReplacementAdditionalFeeEvidence =
+  Eip1559ReplacementAdditionalFeeEvidenceInput;
 
 export interface Eip1559ReplacementIntent {
   readonly kind: "eip1559-replacement-intent";
@@ -135,6 +156,7 @@ export interface Eip1559ReplacementIntent {
   /** Fresh configured-RPC fee-market evidence used for this independent review. */
   readonly market: Readonly<Eip1559ReplacementFeeMarket>;
   readonly envelope: Eip1559Envelope;
+  readonly additionalFee: Eip1559ReplacementAdditionalFeeEvidence;
   readonly fingerprint: `0x${string}`;
 }
 
@@ -696,7 +718,7 @@ function replacementFingerprint(
   value: Omit<Eip1559ReplacementIntent, "fingerprint">,
 ): `0x${string}` {
   return fingerprint([
-    "wren.eip1559-replacement-intent.v1",
+    "wren.eip1559-replacement-intent.v2",
     value.profile,
     value.replacementKind,
     value.semantics,
@@ -711,7 +733,121 @@ function replacementFingerprint(
     value.market.maxBaseFeePerGas.toString(),
     value.market.maxPriorityFeePerGas.toString(),
     value.envelope.fingerprint,
+    value.additionalFee.kind,
+    ...(value.additionalFee.kind === "none"
+      ? []
+      : [
+          value.additionalFee.oracle,
+          ...value.additionalFee.candidates.flatMap((candidate) => [
+            candidate.unsignedTransaction,
+            candidate.l1Fee.toString(),
+          ]),
+          value.additionalFee.replacement.unsignedTransaction,
+          value.additionalFee.replacement.l1Fee.toString(),
+        ]),
   ]);
+}
+
+function replacementAdditionalFee(
+  candidate: unknown,
+  chainId: Eip155ChainId,
+  candidateFingerprints: readonly `0x${string}`[],
+  replacement: Eip1559Envelope,
+): Eip1559ReplacementAdditionalFeeEvidence {
+  const kind = (() => {
+    try {
+      if (
+        !candidate ||
+        typeof candidate !== "object" ||
+        Array.isArray(candidate)
+      )
+        fail("invalid-replacement");
+      const descriptor = Object.getOwnPropertyDescriptor(candidate, "kind");
+      if (!descriptor?.enumerable || !("value" in descriptor))
+        fail("invalid-replacement");
+      return descriptor.value;
+    } catch {
+      fail("invalid-replacement");
+    }
+  })();
+  if (chainId !== "eip155:8453") {
+    const none = exactRecord(candidate, ["kind"], "invalid-replacement");
+    if (kind !== "none" || none.kind !== "none") fail("invalid-replacement");
+    return Object.freeze({ kind: "none" as const });
+  }
+  const record = exactRecord(
+    candidate,
+    ["kind", "oracle", "candidates", "replacement"],
+    "invalid-replacement",
+  );
+  if (
+    kind !== "op-stack-l1-fee" ||
+    record.oracle !== OP_STACK_GAS_PRICE_ORACLE
+  ) {
+    fail("invalid-replacement");
+  }
+  const values = exactArray(
+    record.candidates,
+    candidateFingerprints.length,
+    candidateFingerprints.length,
+    "invalid-replacement",
+  ).map((entry, index) => {
+    const value = exactRecord(
+      entry,
+      ["unsignedTransaction", "l1Fee"],
+      "invalid-replacement",
+    );
+    let candidateEnvelope: Eip1559Envelope;
+    try {
+      const transaction = Transaction.from(value.unsignedTransaction as string);
+      if (
+        transaction.type !== 2 ||
+        transaction.signature !== null ||
+        transaction.to === null ||
+        transaction.accessList?.length !== 0 ||
+        transaction.maxFeePerGas === null ||
+        transaction.maxPriorityFeePerGas === null ||
+        transaction.unsignedSerialized !== value.unsignedTransaction
+      ) {
+        fail("invalid-replacement");
+      }
+      candidateEnvelope = createEip1559Envelope({
+        chainId,
+        nonce: BigInt(transaction.nonce),
+        to: transaction.to,
+        value: transaction.value,
+        data: transaction.data,
+        gasLimit: transaction.gasLimit,
+        maxFeePerGas: transaction.maxFeePerGas,
+        maxPriorityFeePerGas: transaction.maxPriorityFeePerGas,
+      });
+    } catch {
+      fail("invalid-replacement");
+    }
+    if (candidateEnvelope.fingerprint !== candidateFingerprints[index])
+      fail("invalid-replacement");
+    return Object.freeze({
+      unsignedTransaction: value.unsignedTransaction as `0x02${string}`,
+      l1Fee: uint256(value.l1Fee, "invalid-replacement"),
+    });
+  });
+  const replacementValue = exactRecord(
+    record.replacement,
+    ["unsignedTransaction", "l1Fee"],
+    "invalid-replacement",
+  );
+  if (replacementValue.unsignedTransaction !== replacement.unsignedSerialized)
+    fail("invalid-replacement");
+  return Object.freeze({
+    kind: "op-stack-l1-fee" as const,
+    oracle: OP_STACK_GAS_PRICE_ORACLE,
+    candidates: Object.freeze(values),
+    replacement: Object.freeze({
+      unsignedTransaction:
+        replacementValue.unsignedTransaction as `0x02${string}`,
+      l1Fee: uint256(replacementValue.l1Fee, "invalid-replacement"),
+    }),
+  });
 }
 
 function replacementKind(candidate: unknown): "speed-up" | "cancel" {
@@ -778,6 +914,7 @@ export function createEip1559ReplacementIntent(
           "liveSameNonce",
           "market",
           "cancellationGasLimit",
+          "additionalFee",
         ]
       : [
           "kind",
@@ -792,6 +929,7 @@ export function createEip1559ReplacementIntent(
           "replacementLifecycle",
           "liveSameNonce",
           "market",
+          "additionalFee",
         ],
     "invalid-replacement",
   );
@@ -850,6 +988,12 @@ export function createEip1559ReplacementIntent(
     ...fees,
   });
   assertEip1559ReplacementFeeFloor(envelope, candidates);
+  const additionalFee = replacementAdditionalFee(
+    record.additionalFee,
+    original.chainId,
+    candidates.map((candidate) => candidate.fingerprint),
+    envelope,
+  );
   const withoutFingerprint = {
     kind: "eip1559-replacement-intent" as const,
     profile: EIP1559_ENVELOPE_PROFILE,
@@ -868,6 +1012,7 @@ export function createEip1559ReplacementIntent(
     ),
     market: replacementMarket(record.market),
     envelope,
+    additionalFee,
   };
   return Object.freeze({
     ...withoutFingerprint,
@@ -910,6 +1055,7 @@ export function snapshotEip1559ReplacementIntent(
       "candidateFingerprints",
       "market",
       "envelope",
+      "additionalFee",
       "fingerprint",
     ],
     "invalid-replacement",
@@ -959,6 +1105,12 @@ export function snapshotEip1559ReplacementIntent(
   ) {
     fail("invalid-replacement");
   }
+  const additionalFee = replacementAdditionalFee(
+    record.additionalFee,
+    original.chainId,
+    candidateFingerprints,
+    envelope,
+  );
   if (
     original.fingerprint !== record.originalFingerprint ||
     envelope.chainId !== original.chainId ||
@@ -997,6 +1149,7 @@ export function snapshotEip1559ReplacementIntent(
     candidateFingerprints: Object.freeze(candidateFingerprints),
     market,
     envelope,
+    additionalFee,
   };
   const reconstructed = Object.freeze({
     ...withoutFingerprint,
