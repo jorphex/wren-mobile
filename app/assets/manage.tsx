@@ -33,6 +33,7 @@ import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { WrenFilmFrame } from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import type { EvmChainConfig } from "../../src/domain/chain";
@@ -47,6 +48,7 @@ import {
   wrenRadii,
   wrenSpace,
   wrenTextStyles,
+  useWrenLargeTextLayout,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import { compactAddress } from "../../src/design/addressPresentation";
@@ -83,6 +85,7 @@ export default function ManageLocalTokensScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
+  const largeText = useWrenLargeTextLayout();
   const [state, setState] = useState<LocalTokenManagementState>();
   const [message, setMessage] = useState<string>();
   const [query, setQuery] = useState("");
@@ -285,6 +288,7 @@ export default function ManageLocalTokensScreen() {
       )[0]?.data ?? [],
     [addedRows, hiddenRows, query],
   );
+  const inventoryFillsViewport = filteredRows.length >= (largeText ? 4 : 7);
   const addToken = useCallback(
     () => void navigateOnce("/assets/add"),
     [navigateOnce],
@@ -388,7 +392,12 @@ export default function ManageLocalTokensScreen() {
           {privacy.error}
         </Text>
       ) : null}
-      <View style={styles.inventoryFrame}>
+      <WrenFilmFrame
+        contentStyle={
+          inventoryFillsViewport ? styles.inventoryFrame : undefined
+        }
+        style={inventoryFillsViewport ? styles.inventoryCard : undefined}
+      >
         <FlatList
           contentContainerStyle={styles.listContent}
           data={filteredRows}
@@ -443,9 +452,9 @@ export default function ManageLocalTokensScreen() {
           }
           renderItem={renderRow}
           showsVerticalScrollIndicator={false}
-          style={styles.list}
+          style={inventoryFillsViewport ? styles.list : undefined}
         />
-      </View>
+      </WrenFilmFrame>
     </WrenScreen>
   );
 }
@@ -472,6 +481,7 @@ const styles = StyleSheet.create({
   },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
   list: { flex: 1 },
+  inventoryCard: { flex: 1 },
   inventoryFrame: { flex: 1 },
   listContent: { flexGrow: 1, paddingBottom: wrenSpace[12] },
   rowSeparator: { backgroundColor: wrenColors.separator, height: 1 },

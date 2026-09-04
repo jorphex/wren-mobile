@@ -32,31 +32,37 @@ test("the wallet tab shell owns bottom insets, text scaling, and restrained tab 
   }
 });
 
-test("Control is a flat mobile ledger with every live management destination", () => {
-  assert.match(control, /<WrenListSection title=\{label\}>/u);
+test("Control is a framed mobile ledger with every live management destination", () => {
+  assert.match(control, /<WrenLedgerSection title=\{label\}>/u);
   assert.doesNotMatch(control, /Configuration/u);
   assert.match(
     control,
     /<ControlSection label="Wallet" rows=\{walletRows\} \/>/u,
   );
   assert.match(control, /<ControlSection label="Tools" rows=\{toolRows\} \/>/u);
+  assert.match(
+    control,
+    /<ControlSection label="Support" rows=\{supportRows\} \/>/u,
+  );
   for (const title of [
     "Accounts",
     "Contacts",
     "Connected apps",
+    "Vaults",
     "Networks",
     "Tokens",
     "Inspector",
     "Settings",
+    "About Wren",
   ]) {
     assert.equal(
       (control.match(new RegExp(`title: "${title}"`, "gu")) ?? []).length,
       1,
     );
   }
-  assert.match(control, /<Image/u);
-  assert.match(control, /leadingTreatment="flat"/u);
-  assert.match(control, /heroTitle: \{\s*\.\.\.wrenTextStyles\.title,/u);
+  assert.match(control, /<WrenIcon/u);
+  assert.match(control, /<WrenListRow/u);
+  assert.doesNotMatch(control, /heroTitle|\bImage\b|wrenBirdArtwork/u);
   assert.doesNotMatch(control, /fontSize: 25|backgroundMotionSeed/u);
   assert.doesNotMatch(control, /ControlTiles|ControlTile/u);
   assert.doesNotMatch(control, /headerAction=/u);

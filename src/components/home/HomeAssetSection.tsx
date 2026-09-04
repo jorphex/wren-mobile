@@ -14,7 +14,7 @@ import {
   AssetBalanceRow,
   type AssetBalanceQuote,
 } from "../assets/AssetBalanceRow";
-import { WrenListSection } from "../WrenLedger";
+import { WrenLedgerSection } from "../WrenLedger";
 
 export type HomeWalletAssetInventoryItem =
   | Readonly<{
@@ -108,7 +108,7 @@ export function HomeAssetSection({
         ? "Some assets have no current price."
         : undefined;
   return (
-    <WrenListSection
+    <WrenLedgerSection
       footer={
         status ? (
           <Text
@@ -180,7 +180,7 @@ export function HomeAssetSection({
         );
       })}
       {hasMore ? <HomeAssetContinuation onPress={onOpenAll} /> : null}
-    </WrenListSection>
+    </WrenLedgerSection>
   );
 }
 

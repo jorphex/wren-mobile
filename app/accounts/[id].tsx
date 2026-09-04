@@ -448,11 +448,6 @@ export default function AccountDetailScreen() {
       backDisabled={busy}
       backLabel="Accounts"
       onBack={leave}
-      subtitle={
-        detail
-          ? accountTypeLabel(detail.account)
-          : "Public address and on-device controls."
-      }
       title={
         detail ? detail.label || defaultAccountLabel(detail.account) : "Account"
       }
@@ -480,8 +475,8 @@ export default function AccountDetailScreen() {
               title="Account action stopped"
             />
           ) : null}
-          <WrenFilmFrame seed={1}>
-            <WrenSunkenWell style={styles.identity}>
+          <WrenFormSection title="Identity">
+            <View style={styles.identity}>
               <Text selectable style={styles.identityAddress}>
                 {detail.account.address}
               </Text>
@@ -536,8 +531,8 @@ export default function AccountDetailScreen() {
                   </WrenActionShelf>
                 </View>
               ) : null}
-            </WrenSunkenWell>
-          </WrenFilmFrame>
+            </View>
+          </WrenFormSection>
           {selectionSettlementPending ? (
             <View style={styles.section}>
               <WrenNotice
@@ -566,15 +561,27 @@ export default function AccountDetailScreen() {
               title={selecting ? "Selecting account…" : "Use this account"}
             />
           ) : null}
-          {detail.account.type !== "watch" && detail.account.derivationPath ? (
-            <WrenLedgerSection title="Account details">
+          <WrenLedgerSection title="Capabilities">
+            <WrenFactRow
+              label="Signs with"
+              value={
+                detail.account.type === "watch"
+                  ? "Nothing · watch-only"
+                  : detail.account.type === "seed"
+                    ? "Device key · recovery phrase"
+                    : "Device key · private key"
+              }
+              valueRole="technical"
+            />
+            {detail.account.type !== "watch" &&
+            detail.account.derivationPath ? (
               <WrenFactRow
                 label="Derivation path"
                 value={detail.account.derivationPath}
                 valueRole="technical"
               />
-            </WrenLedgerSection>
-          ) : null}
+            ) : null}
+          </WrenLedgerSection>
           <Eip7702AwarenessFacts
             account={detail.account}
             copied={delegateCopied}
@@ -1065,14 +1072,6 @@ function defaultAccountLabel(account: Account): string {
   return account.type === "watch" ? "Watch account" : "Local wallet";
 }
 
-function accountTypeLabel(account: Account): string {
-  return account.type === "watch"
-    ? "Watch-only account"
-    : account.type === "seed"
-      ? "Recovery phrase account"
-      : "Private-key account";
-}
-
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
   awareness: {
@@ -1083,7 +1082,6 @@ const styles = StyleSheet.create({
   awarenessNeutral: { backgroundColor: "rgba(5, 8, 6, 0.58)" },
   identity: {
     gap: wrenSpace[3],
-    padding: wrenSpace[4],
   },
   identityAddress: {
     ...wrenTextStyles.mono,

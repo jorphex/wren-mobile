@@ -39,6 +39,7 @@ import { WrenCameraScanner } from "../WrenCameraScanner";
 import { WrenInput } from "../WrenInput";
 import { WrenFormSection } from "../WrenLedger";
 import { WrenSheet } from "../WrenSheet";
+import { WrenFilmFrame } from "../WrenSurface";
 
 export type ManualRecipientProvenance = "manual" | "scanned" | "ens";
 export type RecipientStatus =
@@ -443,41 +444,48 @@ export function SendRecipientPicker({
           </Text>
         ) : null}
       </View>
-      <FlatList
-        contentContainerStyle={styles.contactList}
-        data={choices}
-        keyExtractor={(choice) =>
-          choice.kind === "account"
-            ? `account:${choice.account.id}`
-            : `contact:${choice.contact.id}`
-        }
-        keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={
-          <Text style={styles.hint}>
-            No accounts or contacts match that search.
-          </Text>
-        }
-        renderItem={({ index, item }) => {
-          const previous = choices[index - 1];
-          const showSection = !previous || previous.kind !== item.kind;
-          return (
-            <View>
-              {showSection ? (
-                <Text style={styles.recipientSectionLabel}>
-                  {item.kind === "account" ? "Wren accounts" : "Contacts"}
-                </Text>
-              ) : null}
-              <RecipientChoiceRow
-                choice={item}
-                onChooseAccount={onChooseAccount}
-                onChooseContact={onChooseContact}
-              />
-            </View>
-          );
-        }}
-      />
+      <WrenFilmFrame style={styles.recipientCard}>
+        <FlatList
+          contentContainerStyle={styles.contactList}
+          data={choices}
+          ItemSeparatorComponent={RecipientSeparator}
+          keyExtractor={(choice) =>
+            choice.kind === "account"
+              ? `account:${choice.account.id}`
+              : `contact:${choice.contact.id}`
+          }
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <Text style={styles.hint}>
+              No accounts or contacts match that search.
+            </Text>
+          }
+          renderItem={({ index, item }) => {
+            const previous = choices[index - 1];
+            const showSection = !previous || previous.kind !== item.kind;
+            return (
+              <View>
+                {showSection ? (
+                  <Text style={styles.recipientSectionLabel}>
+                    {item.kind === "account" ? "Wren accounts" : "Contacts"}
+                  </Text>
+                ) : null}
+                <RecipientChoiceRow
+                  choice={item}
+                  onChooseAccount={onChooseAccount}
+                  onChooseContact={onChooseContact}
+                />
+              </View>
+            );
+          }}
+        />
+      </WrenFilmFrame>
     </WrenSheet>
   );
+}
+
+function RecipientSeparator() {
+  return <View style={styles.recipientSeparator} />;
 }
 
 function RecipientChoiceRow({
@@ -716,11 +724,13 @@ const styles = StyleSheet.create({
     marginTop: wrenSpace[1],
   },
   field: { gap: wrenSpace[2] },
+  /* Shared section-label recipe, identical to WrenLedger section titles. */
   fieldLabel: {
-    ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiSemibold,
-    letterSpacing: 0.2,
+    fontSize: 12,
+    letterSpacing: 1.4,
+    lineHeight: 16,
     textTransform: "uppercase",
   },
   formSection: { gap: wrenSpace[2] },
@@ -865,8 +875,16 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
     marginTop: wrenSpace[2],
   },
-  contactList: { gap: wrenSpace[1], paddingTop: wrenSpace[3] },
+  contactList: {
+    paddingHorizontal: wrenSpace[3],
+    paddingVertical: wrenSpace[2],
+  },
   contactSearch: { marginTop: wrenSpace[3] },
+  recipientCard: { marginTop: wrenSpace[3] },
+  recipientSeparator: {
+    backgroundColor: wrenColors.separator,
+    height: 1,
+  },
   contactSearchStatus: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,

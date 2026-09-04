@@ -55,6 +55,7 @@ import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAc
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
+import { WrenFilmFrame } from "../../src/components/WrenSurface";
 import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
@@ -768,173 +769,161 @@ export default function AssetsScreen() {
       scroll={false}
       title="Assets"
     >
-      <View style={styles.inventoryFrame}>
-        <FlatList
-          automaticallyAdjustKeyboardInsets
-          contentContainerStyle={styles.listContent}
-          data={filteredRows}
-          ItemSeparatorComponent={AssetRowSeparator}
-          keyboardShouldPersistTaps="handled"
-          keyExtractor={(item) => item.key}
-          ListEmptyComponent={listEmptyComponent}
-          ListFooterComponent={
-            inventoryLoaded && visibleAccount ? (
-              <View style={styles.footerGroup}>
-                {scope === "network" &&
-                query.trim().length === 0 &&
-                assets.phase === "ready" &&
-                assets.portfolio.tokens.length === 0 ? (
-                  <Text style={styles.emptyNote}>
-                    No tokens yet. Tokens appear here after Wren checks this
-                    network.
-                  </Text>
-                ) : null}
-                {inventoryStatus ? (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    {...(inventoryStatusIsWarning
-                      ? { accessibilityRole: "alert" as const }
-                      : {})}
-                    style={
-                      inventoryStatusIsWarning
-                        ? styles.balanceUnavailable
-                        : styles.cachedNote
-                    }
-                  >
-                    {inventoryStatus}
-                  </Text>
-                ) : null}
-                <Text style={styles.footnote}>
-                  {scope === "all"
-                    ? "Enabled-network balances · prices by DefiLlama."
-                    : "Network balances · prices by DefiLlama."}
+      <View style={styles.screenStack}>
+        <View style={styles.listHeader}>
+          <View
+            style={[styles.selectorRow, stacked && styles.selectorRowStacked]}
+          >
+            <Pressable
+              ref={accountLauncher}
+              accessibilityHint="Opens Wallet account management"
+              accessibilityLabel={
+                visibleAccount
+                  ? `Account ${visibleAccount.address}`
+                  : "Manage accounts in Wallet"
+              }
+              accessibilityRole="button"
+              onPress={openAccounts}
+              style={({ pressed }) => [
+                styles.selector,
+                stacked && styles.selectorStacked,
+                pressed && styles.selectorPressed,
+              ]}
+            >
+              <View style={styles.selectorIcon}>
+                <WrenIcon color={wrenColors.gold} name="account" size={18} />
+              </View>
+              <View style={styles.selectorCopy}>
+                <Text style={styles.selectorLabel}>Account</Text>
+                <Text numberOfLines={1} style={styles.selectorValueMono}>
+                  {visibleAccount
+                    ? compactAddress(visibleAccount.address)
+                    : "Choose account"}
                 </Text>
               </View>
-            ) : null
-          }
-          ListHeaderComponent={
-            <View style={styles.listHeader}>
-              <View
-                style={[
-                  styles.selectorRow,
-                  stacked && styles.selectorRowStacked,
+            </Pressable>
+            <Pressable
+              ref={networkLauncher}
+              accessibilityHint="Choose one enabled network or show all"
+              accessibilityLabel={
+                scope === "all"
+                  ? "Network scope, All networks"
+                  : `Network scope, ${networkName}`
+              }
+              accessibilityRole="button"
+              accessibilityState={{
+                busy: chainRegistry.phase === "loading",
+              }}
+              onPress={() =>
+                networkSelectorFlight.run(() => {
+                  setNetworkSelectorOpen(true);
+                })
+              }
+              style={({ pressed }) => [
+                styles.selector,
+                stacked && styles.selectorStacked,
+                pressed && styles.selectorPressed,
+              ]}
+            >
+              <View style={styles.selectorIcon}>
+                <WrenIcon color={wrenColors.gold} name="network" size={18} />
+              </View>
+              <View style={styles.selectorCopy}>
+                <Text style={styles.selectorLabel}>Network scope</Text>
+                <Text numberOfLines={1} style={styles.selectorValue}>
+                  {scope === "all" ? "All networks" : networkName}
+                </Text>
+              </View>
+              <WrenIcon
+                color={wrenColors.textMuted}
+                name="chevron-down"
+                size={14}
+              />
+            </Pressable>
+          </View>
+          <View style={styles.searchRow}>
+            <View style={styles.searchInput}>
+              <WrenInput
+                autoCapitalize="none"
+                autoCorrect={false}
+                label="Search assets"
+                maxLength={ASSET_INVENTORY_SEARCH_MAX_LENGTH}
+                onChangeText={setQuery}
+                placeholder="Name or symbol"
+                returnKeyType="search"
+                value={query}
+              />
+            </View>
+            {query.length > 0 ? (
+              <Pressable
+                accessibilityLabel="Clear asset search"
+                accessibilityRole="button"
+                onPress={() => setQuery("")}
+                style={({ pressed }) => [
+                  styles.clearAction,
+                  pressed && styles.pressed,
                 ]}
               >
-                <Pressable
-                  ref={accountLauncher}
-                  accessibilityHint="Opens Wallet account management"
-                  accessibilityLabel={
-                    visibleAccount
-                      ? `Account ${visibleAccount.address}`
-                      : "Manage accounts in Wallet"
-                  }
-                  accessibilityRole="button"
-                  onPress={openAccounts}
-                  style={({ pressed }) => [
-                    styles.selector,
-                    stacked && styles.selectorStacked,
-                    pressed && styles.selectorPressed,
-                  ]}
-                >
-                  <View style={styles.selectorIcon}>
-                    <WrenIcon
-                      color={wrenColors.gold}
-                      name="account"
-                      size={18}
-                    />
-                  </View>
-                  <View style={styles.selectorCopy}>
-                    <Text style={styles.selectorLabel}>Account</Text>
-                    <Text numberOfLines={1} style={styles.selectorValueMono}>
-                      {visibleAccount
-                        ? compactAddress(visibleAccount.address)
-                        : "Choose account"}
+                <Text style={styles.clearActionText}>Clear</Text>
+              </Pressable>
+            ) : (
+              <View accessibilityElementsHidden style={styles.clearAction} />
+            )}
+          </View>
+          {inventoryLoaded && query.trim().length > 0 ? (
+            <Text accessibilityLiveRegion="polite" style={styles.resultStatus}>
+              {resultStatus}
+            </Text>
+          ) : null}
+        </View>
+        <WrenFilmFrame
+          contentStyle={styles.listCardContent}
+          style={styles.listCard}
+        >
+          <FlatList
+            automaticallyAdjustKeyboardInsets
+            contentContainerStyle={styles.listContent}
+            data={filteredRows}
+            ItemSeparatorComponent={AssetRowSeparator}
+            keyboardShouldPersistTaps="handled"
+            keyExtractor={(item) => item.key}
+            ListEmptyComponent={listEmptyComponent}
+            ListFooterComponent={
+              inventoryLoaded && visibleAccount ? (
+                <View style={styles.footerGroup}>
+                  {scope === "network" &&
+                  query.trim().length === 0 &&
+                  assets.phase === "ready" &&
+                  assets.portfolio.tokens.length === 0 ? (
+                    <Text style={styles.emptyNote}>
+                      No tokens yet. Tokens appear here after Wren checks this
+                      network.
                     </Text>
-                  </View>
-                </Pressable>
-                <Pressable
-                  ref={networkLauncher}
-                  accessibilityHint="Choose one enabled network or show all"
-                  accessibilityLabel={
-                    scope === "all"
-                      ? "Network scope, All networks"
-                      : `Network scope, ${networkName}`
-                  }
-                  accessibilityRole="button"
-                  accessibilityState={{
-                    busy: chainRegistry.phase === "loading",
-                  }}
-                  onPress={() =>
-                    networkSelectorFlight.run(() => {
-                      setNetworkSelectorOpen(true);
-                    })
-                  }
-                  style={({ pressed }) => [
-                    styles.selector,
-                    stacked && styles.selectorStacked,
-                    pressed && styles.selectorPressed,
-                  ]}
-                >
-                  <View style={styles.selectorIcon}>
-                    <WrenIcon
-                      color={wrenColors.gold}
-                      name="network"
-                      size={18}
-                    />
-                  </View>
-                  <View style={styles.selectorCopy}>
-                    <Text style={styles.selectorLabel}>Network scope</Text>
-                    <Text numberOfLines={1} style={styles.selectorValue}>
-                      {scope === "all" ? "All networks" : networkName}
+                  ) : null}
+                  {inventoryStatus ? (
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      {...(inventoryStatusIsWarning
+                        ? { accessibilityRole: "alert" as const }
+                        : {})}
+                      style={
+                        inventoryStatusIsWarning
+                          ? styles.balanceUnavailable
+                          : styles.cachedNote
+                      }
+                    >
+                      {inventoryStatus}
                     </Text>
-                  </View>
-                  <WrenIcon
-                    color={wrenColors.textMuted}
-                    name="chevron-down"
-                    size={14}
-                  />
-                </Pressable>
-              </View>
-              <View style={styles.searchRow}>
-                <View style={styles.searchInput}>
-                  <WrenInput
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    label="Search assets"
-                    maxLength={ASSET_INVENTORY_SEARCH_MAX_LENGTH}
-                    onChangeText={setQuery}
-                    placeholder="Name or symbol"
-                    returnKeyType="search"
-                    value={query}
-                  />
+                  ) : null}
+                  <Text style={styles.footnote}>
+                    {scope === "all"
+                      ? "Enabled-network balances · prices by DefiLlama."
+                      : "Network balances · prices by DefiLlama."}
+                  </Text>
                 </View>
-                {query.length > 0 ? (
-                  <Pressable
-                    accessibilityLabel="Clear asset search"
-                    accessibilityRole="button"
-                    onPress={() => setQuery("")}
-                    style={({ pressed }) => [
-                      styles.clearAction,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.clearActionText}>Clear</Text>
-                  </Pressable>
-                ) : (
-                  <View
-                    accessibilityElementsHidden
-                    style={styles.clearAction}
-                  />
-                )}
-              </View>
-              {inventoryLoaded && query.trim().length > 0 ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.resultStatus}
-                >
-                  {resultStatus}
-                </Text>
-              ) : null}
+              ) : null
+            }
+            ListHeaderComponent={
               <View style={styles.sectionHeader}>
                 <AssetSectionLabel>Balances</AssetSectionLabel>
                 <View style={styles.sectionActions}>
@@ -951,28 +940,28 @@ export default function AssetsScreen() {
                   </Pressable>
                 </View>
               </View>
-            </View>
-          }
-          refreshControl={
-            <RefreshControl
-              colors={[wrenColors.gold]}
-              onRefresh={refresh}
-              progressBackgroundColor={wrenColors.panelStrong}
-              refreshing={
-                scope === "all"
-                  ? allAssets.phase === "loading"
-                  : assets.phase === "loading" ||
-                    (assets.phase === "ready" && assets.refreshing)
-              }
-              tintColor={wrenColors.gold}
-            />
-          }
-          renderItem={renderAsset}
-          onViewableItemsChanged={onViewableItemsChanged}
-          showsVerticalScrollIndicator={false}
-          style={styles.list}
-          viewabilityConfig={assetViewabilityConfig}
-        />
+            }
+            refreshControl={
+              <RefreshControl
+                colors={[wrenColors.gold]}
+                onRefresh={refresh}
+                progressBackgroundColor={wrenColors.panelStrong}
+                refreshing={
+                  scope === "all"
+                    ? allAssets.phase === "loading"
+                    : assets.phase === "loading" ||
+                      (assets.phase === "ready" && assets.refreshing)
+                }
+                tintColor={wrenColors.gold}
+              />
+            }
+            renderItem={renderAsset}
+            onViewableItemsChanged={onViewableItemsChanged}
+            showsVerticalScrollIndicator={false}
+            style={styles.list}
+            viewabilityConfig={assetViewabilityConfig}
+          />
+        </WrenFilmFrame>
       </View>
 
       <NetworkScopeModal
@@ -1116,7 +1105,9 @@ const styles = StyleSheet.create({
     paddingBottom: wrenSpace[12],
   },
   list: { flex: 1 },
-  inventoryFrame: { flex: 1 },
+  screenStack: { flex: 1, gap: wrenSpace[2] },
+  listCard: { flex: 1 },
+  listCardContent: { flex: 1 },
   listHeader: { gap: wrenSpace[3], padding: wrenSpace[2] },
   assetRowSeparator: {
     backgroundColor: wrenColors.separator,
@@ -1196,6 +1187,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     minHeight: 48,
+    paddingHorizontal: wrenSpace[3],
   },
   sectionActions: { flexDirection: "row" },
   sectionAction: {

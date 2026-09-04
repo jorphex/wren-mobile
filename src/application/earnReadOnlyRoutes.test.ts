@@ -58,14 +58,14 @@ test("Earn uses the shared Wren-native screen, list, and state system", () => {
   assert.match(overview, /WrenScreen/u);
   assert.match(overview, /WrenStateView/u);
   assert.doesNotMatch(overview, /WrenEvidenceText/u);
-  assert.match(overview, /hero=\{<EarnHero \/>\}/u);
+  assert.match(overview, /<EarnSection label="Vaults">/u);
+  assert.match(overview, /<EarnAccountSelector/u);
+  assert.doesNotMatch(overview, /<EarnHero/u);
   assert.match(detail, /WrenScreen/u);
   assert.doesNotMatch(detail, /WrenEvidenceText/u);
   assert.match(primitives, /AssetMark/u);
-  assert.match(primitives, /earn-garden-header-v1\.png/u);
-  assert.match(primitives, /YearnLogo/u);
+  assert.doesNotMatch(primitives, /earn-garden-header-v1\.png|EarnHero/u);
   assert.doesNotMatch(primitives, /VAULTS BY YEARN/u);
-  assert.match(primitives, /earnHeroImage/u);
   assert.doesNotMatch(primitives, /borderTopWidth/u);
   assert.match(primitives, /fontFamily: wrenFonts\.uiMedium/u);
   assert.match(primitives, /fontFamily: wrenFonts\.uiRegular/u);
@@ -82,7 +82,9 @@ test("Earn uses the shared Wren-native screen, list, and state system", () => {
   );
   assert.match(primitives, /vaultRow/u);
   assert.doesNotMatch(primitives, /borderBottomWidth/u);
-  assert.match(primitives, /vaultApy: \{[^}]*color: wrenColors\.gold/u);
+  assert.match(primitives, /vaultApy: \{[^}]*color: wrenColors\.textPrimary/u);
+  assert.match(primitives, /\{risk\} risk/u);
+  assert.doesNotMatch(primitives, /\{tvl\} TVL/u);
   assert.match(overview, /RefreshControl/u);
 });
 

@@ -28,6 +28,7 @@ import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { WrenFilmFrame } from "../../src/components/WrenSurface";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import {
@@ -106,6 +107,7 @@ export default function ContactsScreen() {
     else router.replace("/control");
   };
   const visibleContacts = searchContacts(contacts, query);
+  const listFillsViewport = visibleContacts.length >= (largeText ? 4 : 7);
 
   const finishArchive = useCallback((generation: number) => {
     if (generation !== archiveGeneration.current) return;
@@ -371,98 +373,109 @@ export default function ContactsScreen() {
             </View>
           </View>
         ) : (
-          <FlatList
-            contentContainerStyle={styles.content}
-            data={visibleContacts}
-            ItemSeparatorComponent={ContactSeparator}
-            keyExtractor={(contact) => contact.id}
-            keyboardShouldPersistTaps="handled"
-            ListHeaderComponent={
-              <View style={styles.search}>
-                <WrenInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  label="Search contacts"
-                  maxLength={120}
-                  onChangeText={setQuery}
-                  placeholder="Name, address, or note"
-                  returnKeyType="search"
-                  value={query}
+          <View style={styles.contactInventory}>
+            <View style={styles.search}>
+              <WrenInput
+                autoCapitalize="none"
+                autoCorrect={false}
+                label="Search contacts"
+                maxLength={120}
+                onChangeText={setQuery}
+                placeholder="Name, address, or note"
+                returnKeyType="search"
+                value={query}
+              />
+              <View
+                style={[
+                  styles.archiveActions,
+                  largeText && styles.archiveActionsLarge,
+                ]}
+              >
+                <WrenButton
+                  accessibilityLabel="Import Wren contacts"
+                  disabled={archiveBusy}
+                  label="Import"
+                  onPress={() => void importContacts()}
+                  ref={importLauncherRef}
+                  style={styles.archiveButton}
+                  variant="secondary"
                 />
-                <View
-                  style={[
-                    styles.archiveActions,
-                    largeText && styles.archiveActionsLarge,
-                  ]}
-                >
-                  <WrenButton
-                    accessibilityLabel="Import Wren contacts"
-                    disabled={archiveBusy}
-                    label="Import"
-                    onPress={() => void importContacts()}
-                    ref={importLauncherRef}
-                    style={styles.archiveButton}
-                    variant="secondary"
-                  />
-                  <WrenButton
-                    accessibilityLabel="Export Wren contacts"
-                    disabled={archiveBusy}
-                    label="Export"
-                    onPress={() => void exportContacts()}
-                    ref={exportLauncherRef}
-                    style={styles.archiveButton}
-                    variant="secondary"
-                  />
-                </View>
-                {archiveStatus ? (
-                  <WrenNotice
-                    message={archiveStatus.message}
-                    title="Contact archive"
-                    tone={archiveStatus.tone}
-                  />
-                ) : null}
+                <WrenButton
+                  accessibilityLabel="Export Wren contacts"
+                  disabled={archiveBusy}
+                  label="Export"
+                  onPress={() => void exportContacts()}
+                  ref={exportLauncherRef}
+                  style={styles.archiveButton}
+                  variant="secondary"
+                />
               </View>
-            }
-            ListEmptyComponent={
-              <WrenStateView
-                actionLabel="Clear search"
-                kind="empty"
-                message="No local contacts match that search."
-                onAction={() => setQuery("")}
-                title="No matching contacts"
-              />
-            }
-            renderItem={({ item: contact }) => (
-              <WrenListRow
-                accessibilityHint="View or edit this saved contact"
-                accessibilityLabel={`${contact.label}, full address ${contact.address}${contactProvenance(contact) ? `, ${contactProvenance(contact)}` : ""}, not verified by Wren`}
-                leading={
-                  <WrenIcon color={wrenColors.gold} name="contacts" size={20} />
+              {archiveStatus ? (
+                <WrenNotice
+                  message={archiveStatus.message}
+                  title="Contact archive"
+                  tone={archiveStatus.tone}
+                />
+              ) : null}
+            </View>
+            <WrenFilmFrame
+              contentStyle={
+                listFillsViewport ? styles.contactCardContent : undefined
+              }
+              style={listFillsViewport ? styles.contactCard : undefined}
+            >
+              <FlatList
+                contentContainerStyle={styles.content}
+                data={visibleContacts}
+                ItemSeparatorComponent={ContactSeparator}
+                keyExtractor={(contact) => contact.id}
+                keyboardShouldPersistTaps="handled"
+                ListEmptyComponent={
+                  <WrenStateView
+                    actionLabel="Clear search"
+                    kind="empty"
+                    message="No local contacts match that search."
+                    onAction={() => setQuery("")}
+                    title="No matching contacts"
+                  />
                 }
-                leadingTreatment="flat"
-                onPress={() =>
-                  navigateOnce({
-                    pathname: "/contacts/[id]",
-                    params: { id: contact.id },
-                  })
-                }
-                showChevron
-                subtitle={[
-                  compactAddress(contact.address),
-                  ...(contactProvenance(contact)
-                    ? [contactProvenance(contact)!]
-                    : []),
-                  ...(largeText &&
-                  contact.note &&
-                  Array.from(contact.note).length <= 48
-                    ? [contact.note]
-                    : []),
-                ].join("\n")}
-                title={contact.label}
+                renderItem={({ item: contact }) => (
+                  <WrenListRow
+                    accessibilityHint="View or edit this saved contact"
+                    accessibilityLabel={`${contact.label}, full address ${contact.address}${contactProvenance(contact) ? `, ${contactProvenance(contact)}` : ""}, not verified by Wren`}
+                    leading={
+                      <WrenIcon
+                        color={wrenColors.gold}
+                        name="contacts"
+                        size={20}
+                      />
+                    }
+                    leadingTreatment="flat"
+                    onPress={() =>
+                      navigateOnce({
+                        pathname: "/contacts/[id]",
+                        params: { id: contact.id },
+                      })
+                    }
+                    showChevron
+                    subtitle={[
+                      compactAddress(contact.address),
+                      ...(contactProvenance(contact)
+                        ? [contactProvenance(contact)!]
+                        : []),
+                      ...(largeText &&
+                      contact.note &&
+                      Array.from(contact.note).length <= 48
+                        ? [contact.note]
+                        : []),
+                    ].join("\n")}
+                    title={contact.label}
+                  />
+                )}
+                showsVerticalScrollIndicator={false}
               />
-            )}
-            showsVerticalScrollIndicator={false}
-          />
+            </WrenFilmFrame>
+          </View>
         )}
       </WrenScreen>
       <WrenReviewOverlay
@@ -503,6 +516,9 @@ function ContactSeparator() {
 
 const styles = StyleSheet.create({
   screenContent: { flex: 1, gap: 0, paddingBottom: 0 },
+  contactInventory: { flex: 1, gap: wrenSpace[3] },
+  contactCard: { flex: 1 },
+  contactCardContent: { flex: 1 },
   content: { gap: 0 },
   search: { gap: wrenSpace[2], paddingBottom: wrenSpace[4] },
   contactSpaced: {

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { RefreshControl, StyleSheet, View } from "react-native";
 
 import {
-  EarnHero,
+  EarnAccountSelector,
   EarnSection,
   EarnVaultRow,
 } from "../../src/components/earn/EarnPrimitives";
@@ -48,7 +48,6 @@ export function EarnOverview({
 
   return (
     <WrenScreen
-      hero={<EarnHero />}
       {...(presentation === "route" ? { onBack: leaveEarn } : {})}
       presentation={presentation}
       refreshControl={
@@ -81,6 +80,15 @@ export function EarnOverview({
         />
       ) : (
         <View style={styles.content}>
+          <EarnAccountSelector
+            onManage={() =>
+              navigateOnce({
+                pathname: "/",
+                params: { origin: "earn", sheet: "accounts" },
+              })
+            }
+            selected={catalog.selectedAccount}
+          />
           <View style={styles.filters}>
             <WrenSelectionGroup style={styles.filterOptions}>
               <WrenSelectionOption
@@ -102,7 +110,7 @@ export function EarnOverview({
               ))}
             </WrenSelectionGroup>
           </View>
-          <EarnSection label="Vaults" list>
+          <EarnSection label="Vaults">
             {catalog.view.items
               .filter(
                 (item) =>

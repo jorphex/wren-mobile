@@ -1,21 +1,17 @@
 import type { PropsWithChildren, ReactNode } from "react";
 import {
-  Image,
-  ImageBackground,
   Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 
 import type { EarnReadOnlyCatalogItem } from "../../application/earnReadOnlyCatalog";
 import {
   earnVariantObservation,
   formatUntrustedEarnPercent,
   formatUntrustedEarnRisk,
-  formatUntrustedEarnUsd,
 } from "../../application/earnReadOnlyCatalog";
 import type { Account } from "../../domain/account";
 import { compactAddress } from "../../design/addressPresentation";
@@ -31,53 +27,7 @@ import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection, WrenListSection } from "../WrenLedger";
 import { WrenListRow } from "../WrenListRow";
 import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
-import { WrenIconWell } from "../WrenSurface";
-import { YearnLogo } from "./YearnLogo";
-
-/** Flat editorial Earn banner; artwork never implies a press target. */
-export function EarnHero() {
-  const largeText = useWrenLargeTextLayout();
-  return (
-    <ImageBackground
-      accessibilityIgnoresInvertColors
-      accessible={false}
-      imageStyle={styles.earnHeroImage}
-      resizeMode="cover"
-      source={earnGardenArtwork}
-      style={[styles.earnHero, largeText && styles.earnHeroLarge]}
-    >
-      <LinearGradient
-        colors={[
-          "rgba(7, 9, 7, 0.96)",
-          "rgba(7, 9, 7, 0.5)",
-          "rgba(7, 9, 7, 0.12)",
-        ]}
-        end={{ x: 1, y: 0.5 }}
-        locations={[0, 0.47, 1]}
-        pointerEvents="none"
-        start={{ x: 0, y: 0.5 }}
-        style={StyleSheet.absoluteFill}
-      />
-      <View style={styles.heroRow}>
-        <View style={styles.heroIdentity}>
-          <Image
-            accessibilityIgnoresInvertColors
-            accessibilityLabel="Wren bird"
-            resizeMode="contain"
-            source={wrenBirdArtwork}
-            style={styles.heroBird}
-          />
-          <Text accessibilityRole="header" style={styles.heroTitle}>
-            Earn
-          </Text>
-        </View>
-        <View style={largeText && styles.providerLarge}>
-          <YearnLogo width={58} />
-        </View>
-      </View>
-    </ImageBackground>
-  );
-}
+import { WrenFilmFrame, WrenIconWell } from "../WrenSurface";
 
 export function EarnSection({
   children,
@@ -137,7 +87,6 @@ export function EarnVaultRow({
   const apy = observation
     ? formatUntrustedEarnPercent(observation.apy.value)
     : "—";
-  const tvl = observation ? formatUntrustedEarnUsd(observation.tvlUsd) : "—";
   const risk = observation
     ? formatUntrustedEarnRisk(observation.riskLevel)
     : "Unrated";
@@ -148,7 +97,7 @@ export function EarnVaultRow({
         ? "Network off"
         : "Network unavailable";
   const metadataLabel = observation
-    ? `third-party unverified APY ${apy}, TVL ${tvl}, risk ${risk}`
+    ? `third-party unverified APY ${apy}, risk ${risk}`
     : "Yearn market data unavailable";
   return (
     <Pressable
@@ -201,9 +150,7 @@ export function EarnVaultRow({
             </Text>
           </View>
         </View>
-        <Text style={styles.vaultMetrics}>
-          {tvl} TVL · {risk}
-        </Text>
+        <Text style={styles.vaultMetrics}>{risk} risk</Text>
         {networkStatus ? (
           <Text style={styles.vaultNetwork}>{networkStatus}</Text>
         ) : null}
@@ -211,10 +158,6 @@ export function EarnVaultRow({
     </Pressable>
   );
 }
-
-const earnGardenArtwork =
-  require("../../../assets/ui/earn-garden-header-v1.png") as number;
-const wrenBirdArtwork = require("../../../assets/ui/wren-bird.png") as number;
 
 export function EarnAccountSelector({
   selected,
@@ -227,13 +170,17 @@ export function EarnAccountSelector({
     return <EarnNotice text="Add an account to use Earn." />;
   }
   return (
-    <WrenListRow
-      accessibilityHint="Opens the account selector"
-      accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account. Full address ${selected.address}`}
-      onPress={onManage}
-      subtitle={compactAddress(selected.address)}
-      title={selected.type === "watch" ? "Watch-only account" : "Local wallet"}
-    />
+    <WrenFilmFrame seed={407}>
+      <WrenListRow
+        accessibilityHint="Opens the account selector"
+        accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account. Full address ${selected.address}`}
+        onPress={onManage}
+        subtitle={compactAddress(selected.address)}
+        title={
+          selected.type === "watch" ? "Watch-only account" : "Local wallet"
+        }
+      />
+    </WrenFilmFrame>
   );
 }
 
@@ -312,35 +259,6 @@ export function EarnNotice({
 }
 
 const styles = StyleSheet.create({
-  earnHero: {
-    justifyContent: "flex-end",
-    marginHorizontal: -wrenSpace[5],
-    minHeight: 84,
-    overflow: "hidden",
-    paddingHorizontal: wrenSpace[5],
-    paddingBottom: wrenSpace[3],
-  },
-  earnHeroImage: { opacity: 0.24 },
-  earnHeroLarge: { minHeight: 104 },
-  heroRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  heroIdentity: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[2],
-  },
-  heroBird: { height: 28, width: 28 },
-  providerLarge: { alignSelf: "flex-end" },
-  heroTitle: {
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiHeadingSemibold,
-    fontSize: 20,
-    letterSpacing: -0.16,
-    lineHeight: 25,
-  },
   sectionSeparated: {
     marginTop: wrenSpace[4],
   },
@@ -395,7 +313,7 @@ const styles = StyleSheet.create({
   },
   vaultApy: {
     ...wrenTextStyles.sheetTitle,
-    color: wrenColors.gold,
+    color: wrenColors.textPrimary,
     fontFamily: wrenFonts.monoMedium,
   },
   vaultApyLabel: {
