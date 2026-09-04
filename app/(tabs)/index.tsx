@@ -1418,6 +1418,30 @@ export default function HomeScreen() {
   return (
     <>
       <WrenScreen
+        actionShelf={
+          displayAccount && chainStateReady ? (
+            <HomeQuickActions
+              canConnect={walletConnectSigningAccountPresent}
+              canSend={canSend}
+              connectLauncherRef={connectSheetLauncher}
+              onConnect={() =>
+                openSheet("walletconnect", connectSheetLauncher.current)
+              }
+              onEarn={() => navigateOnce("/earn")}
+              onReceive={() =>
+                navigateOnce(
+                  walletAssetScope !== "all" && chainSnapshot
+                    ? {
+                        pathname: "/receive",
+                        params: { chainId: chainSnapshot.selected.id },
+                      }
+                    : "/receive",
+                )
+              }
+              onSend={() => navigateOnce("/send")}
+            />
+          ) : undefined
+        }
         contentStyle={styles.content}
         hero={
           displayAccount ? (
@@ -1524,27 +1548,6 @@ export default function HomeScreen() {
               }
               privacyError={privacy.error}
               privacySaving={privacy.saving}
-            />
-
-            <HomeQuickActions
-              canConnect={walletConnectSigningAccountPresent}
-              canSend={canSend}
-              connectLauncherRef={connectSheetLauncher}
-              onConnect={() =>
-                openSheet("walletconnect", connectSheetLauncher.current)
-              }
-              onEarn={() => navigateOnce("/earn")}
-              onReceive={() =>
-                navigateOnce(
-                  walletAssetScope !== "all" && chainSnapshot
-                    ? {
-                        pathname: "/receive",
-                        params: { chainId: chainSnapshot.selected.id },
-                      }
-                    : "/receive",
-                )
-              }
-              onSend={() => navigateOnce("/send")}
             />
 
             {proposal ? (
@@ -2053,8 +2056,8 @@ function homeAllAssetQuote(
 
 const styles = StyleSheet.create({
   content: {
-    paddingBottom: wrenSpace[8],
-    paddingHorizontal: wrenSpace[5],
+    paddingBottom: wrenSpace[4],
+    paddingHorizontal: wrenSpace[4],
     paddingTop: 0,
   },
   requestBanner: {

@@ -17,7 +17,7 @@ export const wrenColors = {
   active: "#242720",
   inset: "#070A08",
   overlay: "#0C100E",
-  borderSubtle: "#222B24",
+  borderSubtle: "rgba(150, 182, 150, 0.10)",
   border: "#3D493F",
   borderStrong: "#5A695C",
   textPrimary: "#F2EFE8",
@@ -69,7 +69,7 @@ export const wrenColors = {
      over the canvas + top fade + grain, so the atmosphere bleeds through
      instead of sitting on an opaque plate. */
   filmFrame: "rgba(10, 15, 12, 0.38)",
-  filmFrameBorder: "#2B352D",
+  filmFrameBorder: "rgba(150, 182, 150, 0.16)",
   primaryBevelDeep: "#513E28",
   primaryBevelLight: "#C8AC81",
   primaryBevelDark: "#816A47",
@@ -106,9 +106,9 @@ export const wrenRadii = {
   chip: 7,
   icon: 9,
   sm: 10,
-  control: 10,
+  control: 9,
   /** Perch's bounded review, position, form, and sheet edge. */
-  emphasized: 12,
+  emphasized: 10,
   pill: 999,
 } as const;
 
@@ -116,28 +116,28 @@ export const wrenType = {
   display: 32,
   /** Deliberately quieter than display for the privacy-sensitive wallet total. */
   balance: 29,
-  title: 24,
-  heading: 20,
+  title: 19,
+  heading: 18,
   sheetTitle: 18,
-  body: 15,
+  body: 14,
   control: 14,
-  small: 13,
+  small: 12,
   caption: 12,
-  tabTitle: 24,
+  tabTitle: 19,
 } as const;
 
 export const wrenLineHeights = {
   display: 38,
   balance: 34,
-  title: 30,
-  heading: 25,
+  title: 24,
+  heading: 23,
   sheetTitle: 25,
-  body: 21,
+  body: 19,
   control: 19,
-  small: 18,
+  small: 17,
   caption: 16,
   mono: 17,
-  tabTitle: 30,
+  tabTitle: 25,
 } as const;
 
 /**
@@ -225,11 +225,11 @@ export const wrenTextStyles = {
  */
 export const wrenShadows = {
   frame: {
-    elevation: 0,
+    elevation: 2,
     shadowColor: wrenColors.shadow,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.18,
-    shadowRadius: 1,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.5,
+    shadowRadius: 26,
   },
   control: {
     elevation: 2,

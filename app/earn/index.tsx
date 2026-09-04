@@ -80,6 +80,35 @@ export function EarnOverview({
         />
       ) : (
         <View style={styles.content}>
+          <View style={styles.filters}>
+            <WrenSelectionGroup style={styles.filterOptions}>
+              <WrenSelectionOption
+                compact
+                label="All"
+                onPress={() => setChainFilter("all")}
+                selected={chainFilter === "all"}
+                style={[
+                  styles.filter,
+                  styles.filterAll,
+                  largeText && styles.filterLarge,
+                ]}
+              />
+              {uniqueChains(catalog.view.items).map((chain) => (
+                <WrenSelectionOption
+                  compact
+                  key={chain.id}
+                  label={chain.name}
+                  onPress={() => setChainFilter(chain.id)}
+                  selected={chainFilter === chain.id}
+                  style={[
+                    styles.filter,
+                    { minWidth: Math.max(72, chain.name.length * 7 + 28) },
+                    largeText && styles.filterLarge,
+                  ]}
+                />
+              ))}
+            </WrenSelectionGroup>
+          </View>
           <EarnAccountSelector
             onManage={() =>
               navigateOnce({
@@ -89,28 +118,7 @@ export function EarnOverview({
             }
             selected={catalog.selectedAccount}
           />
-          <View style={styles.filters}>
-            <WrenSelectionGroup style={styles.filterOptions}>
-              <WrenSelectionOption
-                compact
-                label="All"
-                onPress={() => setChainFilter("all")}
-                selected={chainFilter === "all"}
-                style={[styles.filter, largeText && styles.filterLarge]}
-              />
-              {uniqueChains(catalog.view.items).map((chain) => (
-                <WrenSelectionOption
-                  compact
-                  key={chain.id}
-                  label={chain.name}
-                  onPress={() => setChainFilter(chain.id)}
-                  selected={chainFilter === chain.id}
-                  style={[styles.filter, largeText && styles.filterLarge]}
-                />
-              ))}
-            </WrenSelectionGroup>
-          </View>
-          <EarnSection label="Vaults">
+          <EarnSection label="Vault catalog">
             {catalog.view.items
               .filter(
                 (item) =>
@@ -136,10 +144,11 @@ export function EarnOverview({
 }
 
 const styles = StyleSheet.create({
-  content: { gap: wrenSpace[4] },
-  filters: { paddingTop: wrenSpace[1] },
-  filterOptions: { flexDirection: "row", flexWrap: "wrap" },
-  filter: { flexBasis: 76, flexGrow: 1 },
+  content: { gap: wrenSpace[3] },
+  filters: { paddingTop: 0 },
+  filterOptions: { flexDirection: "row", flexWrap: "wrap", gap: wrenSpace[2] },
+  filter: { flexGrow: 0 },
+  filterAll: { minWidth: 64 },
   filterLarge: { flexBasis: "45%" },
 });
 

@@ -65,8 +65,19 @@ export function WrenScreen({
   const hasRouteHeader = !tabRoot && (onBack !== undefined || headerAction);
   const content = (
     <View style={[styles.content, tabRoot && styles.tabContent, contentStyle]}>
-      {hero ?? (
-        <View style={tabRoot ? styles.tabTitleRow : undefined}>
+      {hero ? (
+        tabRoot ? (
+          <View style={styles.tabHeader}>{hero}</View>
+        ) : (
+          hero
+        )
+      ) : hasRouteHeader ? null : (
+        <View
+          style={[
+            tabRoot ? styles.tabTitleRow : undefined,
+            tabRoot && styles.tabHeader,
+          ]}
+        >
           <View
             accessible
             accessibilityRole="header"
@@ -82,6 +93,9 @@ export function WrenScreen({
           ) : null}
         </View>
       )}
+      {hasRouteHeader && subtitle ? (
+        <Text style={styles.routeSubtitle}>{subtitle}</Text>
+      ) : null}
       {children}
     </View>
   );
@@ -94,31 +108,32 @@ export function WrenScreen({
       >
         {hasRouteHeader ? (
           <View style={styles.header}>
-            {onBack ? (
-              <Pressable
-                accessibilityLabel={backLabel}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: backDisabled }}
-                disabled={backDisabled}
-                hitSlop={8}
-                onPress={onBack}
-                style={({ pressed }) => [
-                  styles.back,
-                  pressed && styles.pressed,
-                  backDisabled && styles.disabled,
-                ]}
-              >
-                <WrenIcon
-                  color={wrenColors.textSecondary}
-                  name="chevron-left"
-                  size={19}
-                  style={styles.backChevron}
-                />
-                <Text style={styles.backLabel}>{backLabel}</Text>
-              </Pressable>
-            ) : (
-              <View style={styles.headerSide} />
-            )}
+            <View style={styles.headerLead}>
+              {onBack ? (
+                <Pressable
+                  accessibilityLabel={backLabel}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: backDisabled }}
+                  disabled={backDisabled}
+                  hitSlop={8}
+                  onPress={onBack}
+                  style={({ pressed }) => [
+                    styles.back,
+                    pressed && styles.pressed,
+                    backDisabled && styles.disabled,
+                  ]}
+                >
+                  <WrenIcon
+                    color={wrenColors.textSecondary}
+                    name="chevron-left"
+                    size={19}
+                  />
+                </Pressable>
+              ) : null}
+              <Text accessibilityRole="header" style={styles.routeTitle}>
+                {title}
+              </Text>
+            </View>
             <View style={styles.headerAction}>{headerAction}</View>
           </View>
         ) : null}
@@ -158,40 +173,50 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     minHeight: wrenTargets.action,
-    paddingHorizontal: wrenSpace[5],
+    borderBottomColor: wrenColors.separator,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: wrenSpace[4],
   },
-  headerSide: { minHeight: wrenTargets.action, minWidth: 72 },
+  headerLead: {
+    alignItems: "center",
+    flex: 1,
+    flexDirection: "row",
+    gap: wrenSpace[2],
+    minWidth: 0,
+  },
   headerAction: {
     alignItems: "flex-end",
     justifyContent: "center",
     minHeight: wrenTargets.action,
-    minWidth: 72,
+    minWidth: wrenTargets.action,
   },
   back: {
     alignItems: "center",
     flexDirection: "row",
-    gap: wrenSpace[1],
+    justifyContent: "center",
     minHeight: wrenTargets.action,
-    maxWidth: "60%",
+    minWidth: 32,
   },
-  backChevron: { transform: [{ translateX: -wrenSpace[1] }] },
-  backLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    flexShrink: 1,
-    fontFamily: wrenTextStyles.caption.fontFamily,
-  },
+  routeTitle: { ...wrenTextStyles.title, flexShrink: 1 },
   scrollContent: { flexGrow: 1 },
   staticContent: { flex: 1 },
   content: {
-    gap: wrenSpace[4],
-    paddingBottom: wrenSpace[4],
-    paddingHorizontal: wrenSpace[5],
+    gap: wrenSpace[3],
+    paddingBottom: wrenSpace[3],
+    paddingHorizontal: wrenSpace[4],
     paddingTop: wrenSpace[2],
   },
   tabContent: {
-    gap: wrenSpace[4],
-    paddingTop: wrenSpace[2],
+    gap: wrenSpace[3],
+    paddingTop: 0,
+  },
+  tabHeader: {
+    borderBottomColor: wrenColors.separator,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: -wrenSpace[4],
+    paddingBottom: wrenSpace[2],
+    paddingHorizontal: wrenSpace[4],
+    paddingTop: wrenSpace[1],
   },
   tabTitleRow: {
     alignItems: "flex-start",
@@ -215,11 +240,17 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.body,
     color: wrenColors.textTertiary,
   },
+  routeSubtitle: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textTertiary,
+  },
   actionShelf: {
-    backgroundColor: wrenColors.walletCanvas,
+    backgroundColor: "rgba(7, 9, 7, 0.96)",
     borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-    padding: wrenSpace[4],
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingBottom: wrenSpace[3],
+    paddingHorizontal: wrenSpace[4],
+    paddingTop: wrenSpace[2],
   },
   pressed: { opacity: 0.68 },
   disabled: { opacity: 0.42 },

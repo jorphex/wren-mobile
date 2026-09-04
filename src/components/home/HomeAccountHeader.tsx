@@ -1,7 +1,6 @@
 import type { RefObject } from "react";
 import {
   Animated,
-  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -21,9 +20,8 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
+import { WrenMark } from "../WrenMark";
 import { useWrenPressFeedback } from "../useWrenPressFeedback";
-
-const wrenBirdArtwork = require("../../../assets/ui/wren-bird.png") as number;
 
 type LauncherRef = RefObject<React.ElementRef<typeof Pressable> | null>;
 
@@ -73,12 +71,7 @@ export function HomeAccountHeader({
           ]}
         >
           <View accessibilityElementsHidden style={styles.accountMark}>
-            <Image
-              accessibilityIgnoresInvertColors
-              resizeMode="contain"
-              source={wrenBirdArtwork}
-              style={styles.accountBird}
-            />
+            <WrenMark size={22} />
           </View>
           <View style={styles.identity}>
             <Text
@@ -159,7 +152,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[1],
-    minHeight: 48,
+    minHeight: 40,
   },
   rootLargeText: { alignItems: "stretch", flexDirection: "column" },
   accountGroup: {
@@ -174,7 +167,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     gap: wrenSpace[1],
-    minHeight: 48,
+    minHeight: 40,
     minWidth: 0,
     paddingRight: wrenSpace[1],
   },
@@ -182,13 +175,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
     borderRadius: wrenRadii.sm,
-    height: 34,
+    height: 30,
     justifyContent: "center",
-    width: 34,
-  },
-  accountBird: {
-    height: 26,
-    width: 26,
+    width: 30,
   },
   identity: { flex: 1, minWidth: 0 },
   name: {
@@ -219,7 +208,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[1],
     justifyContent: "center",
     maxWidth: 148,
-    minHeight: 48,
+    minHeight: 40,
     paddingHorizontal: wrenSpace[2],
   },
   networkLargeText: { flex: 1, maxWidth: undefined },

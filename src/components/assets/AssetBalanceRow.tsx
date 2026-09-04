@@ -13,12 +13,11 @@ import {
   wrenTextScale,
   wrenTextStyles,
 } from "../../design/wren";
-import { AssetMark, assetChainColorFor } from "./AssetMark";
+import { AssetMark } from "./AssetMark";
 import {
   MASKED_BALANCE_VALUE,
   maskBalanceValue,
 } from "./useBalancePrivacyPresentation";
-import { WrenIconWell } from "../WrenSurface";
 
 const ASSET_MARK_WIDTH = 34;
 const ASSET_ROW_GAP = wrenSpace[2];
@@ -96,14 +95,13 @@ export function AssetBalanceRow({
   const content = (
     <View style={styles.rowContent}>
       <View accessibilityElementsHidden style={styles.mark}>
-        <WrenIconWell>
-          <AssetMark
-            chainId={chainId}
-            {...(contractAddress ? { contractAddress } : {})}
-            native={native}
-            symbol={symbol}
-          />
-        </WrenIconWell>
+        <AssetMark
+          chainId={chainId}
+          {...(contractAddress ? { contractAddress } : {})}
+          native={native}
+          size="card"
+          symbol={symbol}
+        />
       </View>
       <View style={styles.contentColumn}>
         <View
@@ -121,13 +119,7 @@ export function AssetBalanceRow({
             {unverified ? (
               <Text style={styles.unverified}>Unverified token labels</Text>
             ) : null}
-            {showNetwork ? (
-              <Text
-                style={[styles.network, { color: assetChainColorFor(chainId) }]}
-              >
-                {network}
-              </Text>
-            ) : null}
+            {showNetwork ? <Text style={styles.network}>{network}</Text> : null}
           </View>
           {amount === undefined ? null : (
             <View
@@ -225,7 +217,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: ASSET_ROW_GAP,
     minHeight: 56,
-    paddingHorizontal: 0,
+    paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[1],
   },
   contentColumn: { flex: 1, minWidth: 0 },
@@ -254,16 +246,14 @@ const styles = StyleSheet.create({
   identity: { flex: 1, minWidth: 0 },
   name: {
     color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
+    fontFamily: wrenFonts.uiMedium,
     fontSize: 14,
     lineHeight: 19,
   },
   network: {
-    ...wrenTextStyles.caption,
-    fontFamily: wrenFonts.uiMedium,
-    letterSpacing: 0.7,
+    ...wrenTextStyles.mono,
+    color: wrenColors.textMuted,
     marginTop: 1,
-    textTransform: "uppercase",
   },
   unverified: {
     ...wrenTextStyles.caption,

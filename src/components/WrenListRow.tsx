@@ -8,7 +8,6 @@ import {
   wrenFonts,
   wrenSelectedSurface,
   wrenSpace,
-  wrenTargets,
   wrenTextStyles,
 } from "../design/wren";
 import { WrenIcon } from "./WrenIcon";
@@ -68,9 +67,11 @@ export function WrenListRow({
         <View
           style={[
             styles.endSlot,
-            largeText && styles.endSlotLargeText,
-            largeText && Boolean(leading) && styles.endSlotLargeTextLeading,
-            largeText && !trailing && styles.endSlotLargeTextChevronOnly,
+            largeText && Boolean(trailing) && styles.endSlotLargeText,
+            largeText &&
+              Boolean(trailing) &&
+              Boolean(leading) &&
+              styles.endSlotLargeTextLeading,
           ]}
         >
           {trailing ? <View style={styles.trailing}>{trailing}</View> : null}
@@ -129,9 +130,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[3],
-    minHeight: 56,
-    paddingHorizontal: 0,
-    paddingVertical: 6,
+    minHeight: 58,
+    paddingHorizontal: wrenSpace[3],
+    paddingVertical: wrenSpace[2],
     width: "100%",
   },
   rowSelected: { ...wrenSelectedSurface },
@@ -144,13 +145,13 @@ const styles = StyleSheet.create({
   leading: {
     alignItems: "center",
     justifyContent: "center",
-    minHeight: wrenTargets.action,
+    height: 34,
     width: 34,
   },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
-  /* Mock row voice: the primary line is semibold (t1 600) with the muted
-    secondary below it; the desktop account rows carry the same weight. */
-  title: { ...wrenTextStyles.body, fontFamily: wrenFonts.uiSemibold },
+  /* Desktop rows use the medium Recursive master. Reserve semibold for a
+     selected identity so ordinary navigation stays quiet. */
+  title: { ...wrenTextStyles.body, fontFamily: wrenFonts.uiMedium },
   titleSelected: { fontFamily: wrenFonts.uiSemibold },
   subtitle: {
     ...wrenTextStyles.small,
@@ -168,9 +169,6 @@ const styles = StyleSheet.create({
   },
   endSlotLargeTextLeading: {
     paddingLeft: 46,
-  },
-  endSlotLargeTextChevronOnly: {
-    justifyContent: "flex-end",
   },
   trailing: { alignItems: "flex-end", flexShrink: 1 },
   disabled: { opacity: 0.48 },

@@ -60,8 +60,8 @@ text and Fira Code only for addresses, hashes, paths, URLs, exact quantities,
 and bounded technical data. Functional text stays at or above 12 px.
 Generated identity glyphs inside asset marks may use 10 px as artwork geometry;
 they are never the row's readable label and retain an accessible asset name.
-Fields and filter chips use a 7 dp radius, identity chips use 9 dp, tactile
-controls use 10 dp, and bounded cards/sheets use 12 dp.
+Fields and filter chips use a 7 dp radius, identity chips and compact tactile
+selectors use 9 dp, and primary controls plus bounded cards/sheets use 10 dp.
 The privacy-sensitive Wallet balance deliberately uses the quieter 29 px
 `balance` role instead of the 32 px display role.
 

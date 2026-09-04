@@ -25,9 +25,9 @@ import {
 import { AssetMark } from "../assets/AssetMark";
 import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection, WrenListSection } from "../WrenLedger";
+import { WrenIcon } from "../WrenIcon";
 import { WrenListRow } from "../WrenListRow";
 import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
-import { WrenFilmFrame, WrenIconWell } from "../WrenSurface";
 
 export function EarnSection({
   children,
@@ -111,15 +111,13 @@ export function EarnVaultRow({
         pressed && styles.pressed,
       ]}
     >
-      <WrenIconWell>
-        <AssetMark
-          chainId={item.vault.chainId}
-          contractAddress={item.vault.address}
-          showChain={false}
-          size="card"
-          symbol={item.vault.symbol}
-        />
-      </WrenIconWell>
+      <AssetMark
+        chainId={item.vault.chainId}
+        contractAddress={item.vault.address}
+        showChain={false}
+        size="card"
+        symbol={item.vault.symbol}
+      />
       <View style={styles.vaultBody}>
         <View style={[styles.vaultTop, stacked && styles.vaultTopStacked]}>
           <View style={styles.vaultIdentity}>
@@ -135,7 +133,7 @@ export function EarnVaultRow({
               numberOfLines={1}
               style={styles.vaultAsset}
             >
-              {item.vault.asset.symbol} · {item.vault.chainName}
+              {item.vault.asset.symbol} · {item.vault.chainName} · {risk} risk
             </Text>
           </View>
           <View
@@ -150,7 +148,6 @@ export function EarnVaultRow({
             </Text>
           </View>
         </View>
-        <Text style={styles.vaultMetrics}>{risk} risk</Text>
         {networkStatus ? (
           <Text style={styles.vaultNetwork}>{networkStatus}</Text>
         ) : null}
@@ -170,17 +167,20 @@ export function EarnAccountSelector({
     return <EarnNotice text="Add an account to use Earn." />;
   }
   return (
-    <WrenFilmFrame seed={407}>
+    <WrenListSection title="Account">
       <WrenListRow
         accessibilityHint="Opens the account selector"
         accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account. Full address ${selected.address}`}
+        leading={
+          <WrenIcon color={wrenColors.textMuted} name="account" size={18} />
+        }
         onPress={onManage}
         subtitle={compactAddress(selected.address)}
         title={
           selected.type === "watch" ? "Watch-only account" : "Local wallet"
         }
       />
-    </WrenFilmFrame>
+    </WrenListSection>
   );
 }
 
@@ -276,7 +276,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 60,
-    paddingHorizontal: wrenSpace[2],
+    paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[2],
   },
   vaultRowStacked: { alignItems: "flex-start" },
@@ -321,13 +321,6 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiMedium,
     textTransform: "uppercase",
-  },
-  vaultMetrics: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: wrenSpace[1],
   },
   noticeFlow: { gap: wrenSpace[2] },
   pressed: { opacity: 0.64 },

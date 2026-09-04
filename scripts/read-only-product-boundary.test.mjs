@@ -115,8 +115,9 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   );
   assert.match(
     accountHeader,
-    /network: \{[\s\S]*?minHeight: 48[\s\S]*?paddingHorizontal: wrenSpace\[2\]/u,
+    /network: \{[\s\S]*?minHeight: 40[\s\S]*?paddingHorizontal: wrenSpace\[2\]/u,
   );
+  assert.match(accountHeader, /hitSlop=\{6\}/u);
   assert.match(accountHeader, /wrenTactileBevels\.neutral/u);
   assert.doesNotMatch(accountHeader, /LinearGradient/u);
   assert.match(assetRow, /positionValue:[\s\S]*?color: wrenColors\.textMuted/u);
@@ -347,14 +348,11 @@ test("Assets and Earn account management return through bounded Home routes", as
   assert.doesNotMatch(wallet, /router\.replace\(origin\)/u);
 });
 
-test("pushed routes optically align only the back glyph", async () => {
+test("pushed routes keep one compact back target beside the route title", async () => {
   const screen = await source("src/components/WrenScreen.tsx");
 
-  assert.match(screen, /style=\{styles\.backChevron\}/u);
-  assert.match(
-    screen,
-    /backChevron: \{ transform: \[\{ translateX: -wrenSpace\[1\] \}\] \}/u,
-  );
+  assert.match(screen, /name="chevron-left"/u);
+  assert.doesNotMatch(screen, /backChevron/u);
   assert.match(screen, /back:[\s\S]*minHeight: wrenTargets\.action/u);
 });
 
@@ -372,7 +370,8 @@ test("shared route motion stays native and respects Reduce Motion", async () => 
   assert.match(design, /AccessibilityInfo\.isReduceMotionEnabled/u);
   assert.match(design, /reduceMotionChanged/u);
   assert.doesNotMatch(background, /useFocusEffect|Animated\.timing/u);
-  assert.match(assets, /<WrenSheet/u);
+  assert.match(assets, /<WrenSelectionGroup/u);
+  assert.doesNotMatch(assets, /<WrenSheet/u);
   assert.match(sendRoute, /<WrenScreen/u);
   assert.match(sendComposer, /<WrenSheet/u);
   assert.doesNotMatch(sendComposer, /<Modal/u);

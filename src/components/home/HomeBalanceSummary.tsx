@@ -180,7 +180,7 @@ const styles = StyleSheet.create({
     minHeight: 84,
     overflow: "hidden",
     paddingBottom: wrenSpace[2],
-    paddingHorizontal: wrenSpace[1],
+    paddingHorizontal: wrenSpace[3],
     paddingTop: wrenSpace[3],
     position: "relative",
   },

@@ -341,7 +341,7 @@ function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
 const styles = StyleSheet.create({
   row: {
     minHeight: 56,
-    paddingHorizontal: 0,
+    paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[1],
   },
   rowWithDetail: { paddingBottom: wrenSpace[2] },

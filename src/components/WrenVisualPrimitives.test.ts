@@ -104,7 +104,7 @@ test("switch and header actions preserve compact native geometry", async () => {
   assert.match(headerAction, /!focused && styles\.hidden/u);
   assert.match(screen, /alwaysBounceVertical=\{false\}/u);
   assert.match(screen, /overScrollMode="never"/u);
-  assert.match(screen, /paddingBottom: wrenSpace\[4\]/u);
+  assert.match(screen, /paddingBottom: wrenSpace\[3\]/u);
   assert.doesNotMatch(screen, /backgroundMotionSeed|motionSeed|variant=/u);
 });
 
@@ -135,16 +135,14 @@ test("assigned routes consume shared selection and header action primitives", as
     readFile(new URL("../../app/earn/[id].tsx", import.meta.url), "utf8"),
   ]);
 
-  for (const route of [
-    activity,
-    inspector,
-    settingsData,
-    addToken,
-    earnDetail,
-  ]) {
+  for (const route of [inspector, settingsData, addToken, earnDetail]) {
     assert.match(route, /WrenSelectionOption/u);
   }
-  assert.match(assets, /WrenHeaderAction/u);
+  assert.match(activity, /function FilterControl/u);
+  assert.match(activity, /<WrenSheet/u);
+  assert.match(assets, /<WrenSelectionOption/u);
+  assert.match(assets, /accessibilityLabel="Add token"/u);
+  assert.doesNotMatch(assets, /WrenHeaderAction/u);
   assert.match(manageAssets, /WrenHeaderAction/u);
   assert.doesNotMatch(activity, /WrenHeaderAction/u);
   assert.doesNotMatch(earnIndex, /WrenHeaderAction/u);

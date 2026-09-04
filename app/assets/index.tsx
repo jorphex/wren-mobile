@@ -1,8 +1,7 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
-  type ElementRef,
-  type RefObject,
+  type ComponentRef,
   useCallback,
   useEffect,
   useMemo,
@@ -17,7 +16,6 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ViewToken,
 } from "react-native";
@@ -50,33 +48,29 @@ import {
   type AssetBalanceQuote,
 } from "../../src/components/assets/AssetBalanceRow";
 import { AssetSectionLabel } from "../../src/components/assets/AssetFacts";
-import { NetworkScopeChooser } from "../../src/components/assets/NetworkScopeChooser";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenFilmFrame } from "../../src/components/WrenSurface";
-import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import { WrenSheet } from "../../src/components/WrenSheet";
+import {
+  WrenSelectionGroup,
+  WrenSelectionOption,
+} from "../../src/components/WrenSelection";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
   wrenColors,
   wrenFonts,
-  wrenPressedBevels,
   wrenRadii,
-  wrenShadows,
   wrenSpace,
-  wrenTactileBevels,
-  wrenTextScale,
   wrenTextStyles,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
-import { compactAddress } from "../../src/design/addressPresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 import { isSendSupportedChain } from "../../src/domain/sendRouteAsset";
@@ -121,13 +115,9 @@ export default function AssetsScreen() {
   const { scope: scopeParameter } = useLocalSearchParams<{
     scope?: string | string[];
   }>();
-  const { fontScale, width } = useWindowDimensions();
-  const stacked = fontScale >= wrenTextScale.large || width < 360;
   const scope: AssetScope = scopeParameter === "all" ? "all" : "network";
-  const [networkSelectorOpen, setNetworkSelectorOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const accountLauncher = useRef<ElementRef<typeof Pressable>>(null);
-  const networkLauncher = useRef<ElementRef<typeof Pressable>>(null);
+  const accountLauncher = useRef<ComponentRef<typeof Pressable>>(null);
   const accountFocusPending = useRef(false);
   const focusRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const visibleAssetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -267,15 +257,9 @@ export default function AssetsScreen() {
     });
   }, [navigateOnce]);
 
-  const closeNetworkSelector = useCallback(() => {
-    networkSelectorFlight.release();
-    setNetworkSelectorOpen(false);
-  }, [networkSelectorFlight]);
-
   const chooseAllNetworks = useCallback(() => {
     router.setParams({ scope: "all" });
     networkSelectorFlight.release();
-    setNetworkSelectorOpen(false);
   }, [networkSelectorFlight, router]);
 
   const chooseNetworkScope = useCallback(
@@ -293,7 +277,6 @@ export default function AssetsScreen() {
         }
         router.setParams({ scope: "" });
         networkSelectorFlight.release();
-        setNetworkSelectorOpen(false);
       } catch {
         // The registry hook presents the authoritative unchanged state.
       }
@@ -708,7 +691,13 @@ export default function AssetsScreen() {
         />
       ) : !allPortfolio?.account ? (
         <WrenEmptyState
-          action={<WrenButton label="Add account" onPress={openAccounts} />}
+          action={
+            <WrenButton
+              label="Add account"
+              onPress={openAccounts}
+              ref={accountLauncher}
+            />
+          }
           image={emptyBalancesImage}
           message="Add an account from Wallet to read balances."
           title="No account"
@@ -740,6 +729,7 @@ export default function AssetsScreen() {
           <WrenButton
             label="Add account"
             onPress={openAccounts}
+            ref={accountLauncher}
             style={styles.emptyAction}
           />
         }
@@ -754,99 +744,70 @@ export default function AssetsScreen() {
         title="No matching assets"
       />
     );
+  const listFooterComponent =
+    inventoryLoaded && visibleAccount ? (
+      <View>
+        {scope === "network" &&
+        query.trim().length === 0 &&
+        assets.phase === "ready" &&
+        assets.portfolio.tokens.length === 0 ? (
+          <Text style={styles.emptyNote}>No tokens yet.</Text>
+        ) : null}
+        <Pressable
+          accessibilityLabel="Add token"
+          accessibilityRole="button"
+          onPress={addToken}
+          style={({ pressed }) => [
+            styles.addTokenRow,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.addTokenText}>Add token</Text>
+          <WrenIcon
+            color={wrenColors.textMuted}
+            name="chevron-right"
+            size={18}
+          />
+        </Pressable>
+        {inventoryStatus ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            {...(inventoryStatusIsWarning
+              ? { accessibilityRole: "alert" as const }
+              : {})}
+            style={
+              inventoryStatusIsWarning
+                ? styles.balanceUnavailable
+                : styles.cachedNote
+            }
+          >
+            {inventoryStatus}
+          </Text>
+        ) : null}
+        <Text style={styles.footnote}>
+          {scope === "all"
+            ? "Enabled-network balances · prices by DefiLlama."
+            : "Balances are checked against the configured RPC · prices by DefiLlama."}
+        </Text>
+      </View>
+    ) : null;
 
   return (
     <WrenScreen
       contentStyle={styles.screenContent}
-      headerAction={
-        <WrenHeaderAction
-          accessibilityLabel="Add token"
-          label="Add token"
-          onPress={addToken}
-        />
-      }
       onBack={goBack}
       scroll={false}
-      title="Assets"
+      title="Tokens"
     >
       <View style={styles.screenStack}>
         <View style={styles.listHeader}>
-          <View
-            style={[styles.selectorRow, stacked && styles.selectorRowStacked]}
-          >
-            <Pressable
-              ref={accountLauncher}
-              accessibilityHint="Opens Wallet account management"
-              accessibilityLabel={
-                visibleAccount
-                  ? `Account ${visibleAccount.address}`
-                  : "Manage accounts in Wallet"
-              }
-              accessibilityRole="button"
-              onPress={openAccounts}
-              style={({ pressed }) => [
-                styles.selector,
-                stacked && styles.selectorStacked,
-                pressed && styles.selectorPressed,
-              ]}
-            >
-              <View style={styles.selectorIcon}>
-                <WrenIcon color={wrenColors.gold} name="account" size={18} />
-              </View>
-              <View style={styles.selectorCopy}>
-                <Text style={styles.selectorLabel}>Account</Text>
-                <Text numberOfLines={1} style={styles.selectorValueMono}>
-                  {visibleAccount
-                    ? compactAddress(visibleAccount.address)
-                    : "Choose account"}
-                </Text>
-              </View>
-            </Pressable>
-            <Pressable
-              ref={networkLauncher}
-              accessibilityHint="Choose one enabled network or show all"
-              accessibilityLabel={
-                scope === "all"
-                  ? "Network scope, All networks"
-                  : `Network scope, ${networkName}`
-              }
-              accessibilityRole="button"
-              accessibilityState={{
-                busy: chainRegistry.phase === "loading",
-              }}
-              onPress={() =>
-                networkSelectorFlight.run(() => {
-                  setNetworkSelectorOpen(true);
-                })
-              }
-              style={({ pressed }) => [
-                styles.selector,
-                stacked && styles.selectorStacked,
-                pressed && styles.selectorPressed,
-              ]}
-            >
-              <View style={styles.selectorIcon}>
-                <WrenIcon color={wrenColors.gold} name="network" size={18} />
-              </View>
-              <View style={styles.selectorCopy}>
-                <Text style={styles.selectorLabel}>Network scope</Text>
-                <Text numberOfLines={1} style={styles.selectorValue}>
-                  {scope === "all" ? "All networks" : networkName}
-                </Text>
-              </View>
-              <WrenIcon
-                color={wrenColors.textMuted}
-                name="chevron-down"
-                size={14}
-              />
-            </Pressable>
-          </View>
           <View style={styles.searchRow}>
             <View style={styles.searchInput}>
               <WrenInput
                 autoCapitalize="none"
                 autoCorrect={false}
                 label="Search assets"
+                labelVisible={false}
                 maxLength={ASSET_INVENTORY_SEARCH_MAX_LENGTH}
                 onChangeText={setQuery}
                 placeholder="Name or symbol"
@@ -866,10 +827,49 @@ export default function AssetsScreen() {
               >
                 <Text style={styles.clearActionText}>Clear</Text>
               </Pressable>
-            ) : (
-              <View accessibilityElementsHidden style={styles.clearAction} />
-            )}
+            ) : null}
           </View>
+          {chainRegistry.phase === "error" ? (
+            <WrenStateView
+              actionLabel="Try again"
+              kind="error"
+              message={chainRegistry.message}
+              onAction={() => void chainRegistry.refresh()}
+              title="Networks unavailable"
+            />
+          ) : chainSnapshot ? (
+            <WrenSelectionGroup style={styles.networkFilters}>
+              <WrenSelectionOption
+                compact
+                label="All networks"
+                onPress={() => networkSelectorFlight.run(chooseAllNetworks)}
+                selected={scope === "all"}
+                style={[styles.networkFilter, styles.networkFilterAll]}
+              />
+              {chainSnapshot.chains
+                .filter((chain) => chain.enabled)
+                .map((chain) => {
+                  const label = networkPresentationName(chain.id, chain.name);
+                  return (
+                    <WrenSelectionOption
+                      compact
+                      key={chain.id}
+                      label={label}
+                      onPress={() =>
+                        networkSelectorFlight.run(() =>
+                          chooseNetworkScope(chain.id),
+                        )
+                      }
+                      selected={
+                        scope === "network" &&
+                        chainSnapshot.selected.id === chain.id
+                      }
+                      style={styles.networkFilter}
+                    />
+                  );
+                })}
+            </WrenSelectionGroup>
+          ) : null}
           {inventoryLoaded && query.trim().length > 0 ? (
             <Text accessibilityLiveRegion="polite" style={styles.resultStatus}>
               {resultStatus}
@@ -888,48 +888,15 @@ export default function AssetsScreen() {
             keyboardShouldPersistTaps="handled"
             keyExtractor={(item) => item.key}
             ListEmptyComponent={listEmptyComponent}
-            ListFooterComponent={
-              inventoryLoaded && visibleAccount ? (
-                <View style={styles.footerGroup}>
-                  {scope === "network" &&
-                  query.trim().length === 0 &&
-                  assets.phase === "ready" &&
-                  assets.portfolio.tokens.length === 0 ? (
-                    <Text style={styles.emptyNote}>
-                      No tokens yet. Tokens appear here after Wren checks this
-                      network.
-                    </Text>
-                  ) : null}
-                  {inventoryStatus ? (
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      {...(inventoryStatusIsWarning
-                        ? { accessibilityRole: "alert" as const }
-                        : {})}
-                      style={
-                        inventoryStatusIsWarning
-                          ? styles.balanceUnavailable
-                          : styles.cachedNote
-                      }
-                    >
-                      {inventoryStatus}
-                    </Text>
-                  ) : null}
-                  <Text style={styles.footnote}>
-                    {scope === "all"
-                      ? "Enabled-network balances · prices by DefiLlama."
-                      : "Network balances · prices by DefiLlama."}
-                  </Text>
-                </View>
-              ) : null
-            }
+            ListFooterComponent={listFooterComponent}
             ListHeaderComponent={
               <View style={styles.sectionHeader}>
-                <AssetSectionLabel>Balances</AssetSectionLabel>
+                <AssetSectionLabel>Tokens</AssetSectionLabel>
                 <View style={styles.sectionActions}>
                   <Pressable
                     accessibilityLabel="Manage custom tokens"
                     accessibilityRole="button"
+                    hitSlop={4}
                     onPress={manageTokens}
                     style={({ pressed }) => [
                       styles.sectionAction,
@@ -963,26 +930,6 @@ export default function AssetsScreen() {
           />
         </WrenFilmFrame>
       </View>
-
-      <NetworkScopeModal
-        error={
-          chainRegistry.phase === "error" ? chainRegistry.message : undefined
-        }
-        onChooseAll={chooseAllNetworks}
-        onChooseChain={(chain) => void chooseNetworkScope(chain.id)}
-        onClose={closeNetworkSelector}
-        onShown={networkSelectorFlight.release}
-        onManage={() => {
-          networkSelectorFlight.release();
-          setNetworkSelectorOpen(false);
-          navigateOnce("/networks");
-        }}
-        onRetry={() => void chainRegistry.refresh()}
-        restoreFocusRef={networkLauncher}
-        scope={scope}
-        snapshot={chainSnapshot}
-        visible={networkSelectorOpen}
-      />
     </WrenScreen>
   );
 }
@@ -1038,71 +985,13 @@ function AssetRowSeparator() {
   return <View style={styles.assetRowSeparator} />;
 }
 
-function NetworkScopeModal({
-  error,
-  onChooseAll,
-  onChooseChain,
-  onClose,
-  onManage,
-  onRetry,
-  onShown,
-  restoreFocusRef,
-  scope,
-  snapshot,
-  visible,
-}: Readonly<{
-  error: string | undefined;
-  onChooseAll: () => void;
-  onChooseChain: (chain: ChainRegistrySnapshot["chains"][number]) => void;
-  onClose: () => void;
-  onManage: () => void;
-  onRetry: () => void;
-  onShown: () => void;
-  restoreFocusRef: RefObject<ElementRef<typeof Pressable> | null>;
-  scope: AssetScope;
-  snapshot: ChainRegistrySnapshot | undefined;
-  visible: boolean;
-}>) {
-  return (
-    <WrenSheet
-      onClose={onClose}
-      onShown={onShown}
-      restoreFocusRef={restoreFocusRef}
-      title="Network scope"
-      visible={visible}
-    >
-      {snapshot ? (
-        <NetworkScopeChooser
-          chains={snapshot.chains}
-          onChooseAll={onChooseAll}
-          onChooseChain={onChooseChain}
-          scope={scope === "all" ? "all" : snapshot.selected.id}
-        />
-      ) : (
-        <WrenStateView
-          {...(error ? { actionLabel: "Try again", onAction: onRetry } : {})}
-          icon="network"
-          kind={error ? "error" : "loading"}
-          message={error ?? "Loading enabled networks on this device…"}
-          title={error ? "Networks unavailable" : "Loading networks…"}
-        />
-      )}
-      <WrenButton
-        label="Manage networks"
-        onPress={onManage}
-        variant="secondary"
-      />
-    </WrenSheet>
-  );
-}
-
 const styles = StyleSheet.create({
   pressed: { opacity: 0.62 },
   disabled: { opacity: 0.48 },
   screenContent: { flex: 1, paddingBottom: 0 },
   listContent: {
     flexGrow: 1,
-    paddingBottom: wrenSpace[12],
+    paddingBottom: 0,
   },
   list: { flex: 1 },
   screenStack: { flex: 1, gap: wrenSpace[2] },
@@ -1113,52 +1002,13 @@ const styles = StyleSheet.create({
     backgroundColor: wrenColors.separator,
     height: 1,
   },
-  selectorRow: {
-    alignItems: "stretch",
+  networkFilters: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: wrenSpace[2],
   },
-  selectorRowStacked: { flexDirection: "column" },
-  selector: {
-    ...wrenShadows.control,
-    ...wrenTactileBevels.neutral,
-    alignItems: "center",
-    borderRadius: wrenRadii.sm,
-    flex: 1,
-    flexDirection: "row",
-    gap: wrenSpace[2],
-    minHeight: 48,
-    minWidth: 0,
-    paddingHorizontal: wrenSpace[2],
-  },
-  selectorStacked: { flex: 0, width: "100%" },
-  selectorPressed: {
-    ...wrenPressedBevels.neutral,
-    backgroundColor: wrenColors.active,
-    elevation: 0,
-  },
-  selectorIcon: {
-    alignItems: "center",
-    height: 32,
-    justifyContent: "center",
-    width: 32,
-  },
-  selectorCopy: { flex: 1, minWidth: 0 },
-  selectorLabel: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-  },
-  selectorValue: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiSemibold,
-  },
-  selectorValueMono: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 12,
-    lineHeight: 17,
-  },
+  networkFilter: { flexGrow: 0, minWidth: 84 },
+  networkFilterAll: { minWidth: 112 },
   feedback: {
     ...wrenTextStyles.caption,
     color: wrenColors.warning,
@@ -1186,7 +1036,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "space-between",
-    minHeight: 48,
+    minHeight: 40,
     paddingHorizontal: wrenSpace[3],
   },
   sectionActions: { flexDirection: "row" },
@@ -1194,7 +1044,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: wrenRadii.sm,
     justifyContent: "center",
-    minHeight: 48,
+    minHeight: 40,
     paddingHorizontal: wrenSpace[2],
   },
   sectionActionText: {
@@ -1205,20 +1055,39 @@ const styles = StyleSheet.create({
   balanceUnavailable: {
     ...wrenTextStyles.caption,
     color: wrenColors.warning,
+    paddingHorizontal: wrenSpace[3],
   },
   cachedNote: {
     ...wrenTextStyles.caption,
     color: wrenColors.warning,
+    paddingHorizontal: wrenSpace[3],
   },
   emptyNote: {
     ...wrenTextStyles.small,
     color: wrenColors.textMuted,
-    marginTop: wrenSpace[3],
+    paddingHorizontal: wrenSpace[3],
   },
   emptyAction: { minWidth: 136 },
-  footerGroup: { gap: wrenSpace[2], padding: wrenSpace[2] },
+  addTokenRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    minHeight: 52,
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+    paddingHorizontal: wrenSpace[3],
+  },
+  addTokenText: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+  },
   footnote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
+    paddingBottom: wrenSpace[3],
+    paddingHorizontal: wrenSpace[3],
+    paddingTop: wrenSpace[2],
   },
 });

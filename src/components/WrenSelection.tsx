@@ -137,7 +137,7 @@ export function WrenSelectionGroup({
 }
 
 const styles = StyleSheet.create({
-  pressable: { minHeight: wrenTargets.action },
+  pressable: { justifyContent: "center", minHeight: wrenTargets.action },
   group: { gap: wrenSpace[1] },
   option: {
     ...wrenShadows.control,
@@ -154,7 +154,7 @@ const styles = StyleSheet.create({
   },
   optionCompact: {
     borderRadius: wrenRadii.chip,
-    minHeight: wrenTargets.action,
+    minHeight: 40,
     paddingHorizontal: wrenSpace[2],
     paddingVertical: wrenSpace[1],
   },

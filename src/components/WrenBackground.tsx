@@ -50,7 +50,6 @@ export function WrenBackground({
         start={{ x: 0, y: 1 }}
         style={styles.mossAtmosphere}
       />
-      <View style={[styles.content, contentStyle]}>{children}</View>
       <View pointerEvents="none" style={styles.grain}>
         <Image
           accessibilityIgnoresInvertColors
@@ -59,6 +58,7 @@ export function WrenBackground({
           style={StyleSheet.absoluteFill}
         />
       </View>
+      <View style={[styles.content, contentStyle]}>{children}</View>
     </View>
   );
 }

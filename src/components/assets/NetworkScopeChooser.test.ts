@@ -31,7 +31,7 @@ test("network scope choices keep the same concise labels and radio semantics", (
   });
 });
 
-test("Home and Assets use the shared flat scope list while retaining their own handlers", () => {
+test("Home uses the flat scope sheet while Assets uses mock-authoritative tactile filters", () => {
   const chooser = source("./NetworkScopeChooser.tsx");
   const home = source("../../../app/(tabs)/index.tsx");
   const assets = source("../../../app/assets/index.tsx");
@@ -50,16 +50,18 @@ test("Home and Assets use the shared flat scope list while retaining their own h
   assert.doesNotMatch(chooser, /checkmark|shield|WrenSelectionOption/u);
   assert.doesNotMatch(chooser, /borderRadius|backgroundColor/u);
 
-  for (const caller of [home, assets]) {
-    assert.match(caller, /NetworkScopeChooser/u);
-    assert.doesNotMatch(caller, /Changes only what (?:Wallet|Assets) shows\./u);
-  }
+  assert.match(home, /NetworkScopeChooser/u);
+  assert.doesNotMatch(home, /Changes only what Wallet shows\./u);
+  assert.doesNotMatch(assets, /NetworkScopeChooser/u);
+  assert.match(
+    assets,
+    /<WrenSelectionGroup style=\{styles\.networkFilters\}>/u,
+  );
+  assert.match(assets, /networkSelectorFlight\.run/u);
   assert.match(
     home,
     /onChooseAll=\{\(\) => \{[\s\S]*?setWalletAssetScope\("all"\);[\s\S]*?closeSheet\(\);/u,
   );
-  assert.match(
-    assets,
-    /onChooseAll=\{onChooseAll\}[\s\S]*?onChooseChain=\{onChooseChain\}/u,
-  );
+  assert.match(assets, /router\.setParams\(\{ scope: "all" \}\)/u);
+  assert.match(assets, /chooseNetworkScope\(chain\.id\)/u);
 });

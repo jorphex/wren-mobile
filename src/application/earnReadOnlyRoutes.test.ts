@@ -58,7 +58,7 @@ test("Earn uses the shared Wren-native screen, list, and state system", () => {
   assert.match(overview, /WrenScreen/u);
   assert.match(overview, /WrenStateView/u);
   assert.doesNotMatch(overview, /WrenEvidenceText/u);
-  assert.match(overview, /<EarnSection label="Vaults">/u);
+  assert.match(overview, /<EarnSection label="Vault catalog">/u);
   assert.match(overview, /<EarnAccountSelector/u);
   assert.doesNotMatch(overview, /<EarnHero/u);
   assert.match(detail, /WrenScreen/u);
@@ -103,7 +103,8 @@ test("Earn detail keeps unavailable evidence and position internals quiet", () =
   assert.doesNotMatch(detail, /<EarnSection label="Account" list>/u);
   assert.match(detail, /styles\.marketSummary/u);
   assert.doesNotMatch(detail, /label="Yearn data"/u);
-  assert.match(detail, /View on Yearn \(external\)/u);
+  assert.match(detail, /title="View on Yearn"/u);
+  assert.match(detail, /accessibilityHint="Leaves Wren and opens Yearn"/u);
   assert.doesNotMatch(detail, /smart-contract and strategy risk/u);
   assert.match(detail, /useSingleNavigation/u);
   assert.doesNotMatch(detail, /Choose how to earn/u);

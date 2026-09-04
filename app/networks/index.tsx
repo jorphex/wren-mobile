@@ -26,6 +26,7 @@ import {
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenIcon } from "../../src/components/WrenIcon";
+import { WrenListSection } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -300,30 +301,13 @@ export default function NetworksScreen() {
           />
         ) : (
           <View style={styles.registry}>
-            <View>
-              {mainnets.map((chain, index) => (
-                <View
-                  key={chain.id}
-                  style={index > 0 ? styles.chainSpaced : undefined}
-                >
-                  {renderChain(chain)}
-                </View>
-              ))}
-            </View>
+            <WrenListSection title="Mainnets">
+              {mainnets.map(renderChain)}
+            </WrenListSection>
             {testnets.length > 0 ? (
-              <View style={styles.testnetSection}>
-                <Text style={styles.sectionLabel}>Testnets</Text>
-                <View>
-                  {testnets.map((chain, index) => (
-                    <View
-                      key={chain.id}
-                      style={index > 0 ? styles.chainSpaced : undefined}
-                    >
-                      {renderChain(chain)}
-                    </View>
-                  ))}
-                </View>
-              </View>
+              <WrenListSection title="Testnets">
+                {testnets.map(renderChain)}
+              </WrenListSection>
             ) : null}
             <WrenButton
               disabled={busy !== undefined}
@@ -397,13 +381,7 @@ function NetworkIdentityButton({
 }
 
 const styles = StyleSheet.create({
-  registry: { gap: wrenSpace[5] },
-  chainSpaced: {
-    borderTopColor: wrenColors.separator,
-    borderTopWidth: 1,
-  },
-  testnetSection: { gap: wrenSpace[2] },
-  sectionLabel: { ...wrenTextStyles.small, color: wrenColors.textTertiary },
+  registry: { gap: wrenSpace[3] },
   chain: {
     minWidth: 0,
     paddingHorizontal: 0,
@@ -413,6 +391,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[2],
     minHeight: 56,
+    paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[1],
   },
   chainPrimaryLarge: { alignItems: "stretch", flexDirection: "column" },

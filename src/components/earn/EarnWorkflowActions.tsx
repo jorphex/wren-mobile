@@ -449,13 +449,9 @@ export function EarnWorkflowActions({
     });
   };
 
-  if (!account || account.type === "watch") {
-    return (
-      <EarnSection flow label="Actions">
-        <EarnNotice text="Choose a local account to use Earn." />
-      </EarnSection>
-    );
-  }
+  // The Account card already makes watch-only authority clear. An empty
+  // Actions heading and instruction only adds a dead-end section.
+  if (!account || account.type === "watch") return null;
   if (!snapshot) return null;
   if (availability === "checking") {
     return (

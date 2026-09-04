@@ -74,8 +74,8 @@ describe("Assets production boundary", () => {
     assert.match(row, /fontScale >= wrenTextScale\.large/);
     assert.match(row, /styles\.primaryRowStacked/);
     assert.match(row, /styles\.quoteRowStacked/);
-    assert.match(row, /assetChainColorFor\(chainId\)/u);
-    assert.match(row, /textTransform: "uppercase"/u);
+    assert.match(row, /network: \{[\s\S]*?\.\.\.wrenTextStyles\.mono/u);
+    assert.doesNotMatch(row, /assetChainColorFor|textTransform: "uppercase"/u);
     assert.match(row, /styles\.amountSymbol/u);
     assert.match(row, /styles\.rowContent/u);
     assert.match(row, /styles\.contentColumn/u);
@@ -212,7 +212,7 @@ describe("Assets production boundary", () => {
     );
     assert.match(
       index,
-      /const chooseAllNetworks[\s\S]*router\.setParams\(\{ scope: "all" \}\)[\s\S]*setNetworkSelectorOpen\(false\)/u,
+      /const chooseAllNetworks[\s\S]*router\.setParams\(\{ scope: "all" \}\)[\s\S]*networkSelectorFlight\.release\(\)/u,
     );
     const chooseAll = index.slice(
       index.indexOf("const chooseAllNetworks"),
@@ -296,11 +296,11 @@ describe("Assets production boundary", () => {
     assert.doesNotMatch(index, /getItemLayout/u);
     assert.match(
       index,
-      /headerAction=\{[\s\S]*<WrenHeaderAction[\s\S]*label="Add token"[\s\S]*onPress=\{addToken\}/u,
+      /accessibilityLabel="Add token"[\s\S]*onPress=\{addToken\}/u,
     );
     assert.match(
       index,
-      /<AssetSectionLabel>Balances<\/AssetSectionLabel>[\s\S]*onPress=\{manageTokens\}[\s\S]*>Manage</u,
+      /<AssetSectionLabel>Tokens<\/AssetSectionLabel>[\s\S]*onPress=\{manageTokens\}[\s\S]*>Manage</u,
     );
     assert.doesNotMatch(index, /manageAction/u);
 
@@ -322,10 +322,7 @@ describe("Assets production boundary", () => {
       assert.match(route, /minHeight: 48/u);
       assert.match(route, /minWidth: 48/u);
       assert.match(route, /\{query\.length > 0 \? \(/u);
-      assert.match(
-        route,
-        /<View[\s\S]*?accessibilityElementsHidden[\s\S]*?style=\{styles\.clearAction\}[\s\S]*?\/>/u,
-      );
+      assert.match(route, /accessibilityLabel="Clear [^"]+ search"/u);
     }
     assert.match(index, /accessibilityLiveRegion="polite"/u);
     assert.match(index, /placeholder="Name or symbol"/u);
@@ -343,19 +340,23 @@ describe("Assets production boundary", () => {
   test("exposes checked radio state and recovery controls outside portfolio RPC state", () => {
     const index = source("../../app/assets/index.tsx");
     const chooser = source("../components/assets/NetworkScopeChooser.tsx");
-    const selectorPosition = index.indexOf("styles.selectorRow");
-    const scopeModalPosition = index.indexOf(
-      "<NetworkScopeModal",
-      selectorPosition,
+    assert.match(
+      index,
+      /<WrenSelectionGroup style=\{styles\.networkFilters\}>/u,
     );
-
-    assert.ok(selectorPosition >= 0);
-    assert.ok(scopeModalPosition > selectorPosition);
-    assert.match(index, /<NetworkScopeChooser/u);
+    assert.match(index, /selected=\{scope === "all"\}/u);
+    assert.match(
+      index,
+      /scope === "network" &&\s*chainSnapshot\.selected\.id === chain\.id/u,
+    );
     assert.match(chooser, /selected=\{scope === "all"\}/u);
     assert.match(chooser, /selected=\{scope === chain\.id\}/u);
     assert.doesNotMatch(index, /Set as Home/u);
-    assert.match(index, /title=\{error \? "Networks unavailable"/u);
+    assert.match(index, /title="Networks unavailable"/u);
+    assert.match(
+      index,
+      /onAction=\{\(\) => void chainRegistry\.refresh\(\)\}/u,
+    );
   });
 
   test("canonicalizes bounded detail deep links and preserves delete failures", () => {

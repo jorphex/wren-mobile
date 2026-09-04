@@ -104,8 +104,9 @@ test("Home uses flat account and network radio lists plus tactile compact filter
   assert.doesNotMatch(selection, /WrenIcon/u);
   assert.match(
     selection,
-    /optionCompact:\s*\{[\s\S]*minHeight: wrenTargets\.action/u,
+    /pressable: \{ justifyContent: "center", minHeight: wrenTargets\.action \}/u,
   );
+  assert.match(selection, /optionCompact:\s*\{[\s\S]*minHeight: 40/u);
   assert.doesNotMatch(selection, /hitSlop=/u);
   assert.doesNotMatch(home, />Selected</u);
   assert.match(home, /borderRadius: wrenRadii\.control/u);

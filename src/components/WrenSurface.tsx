@@ -85,7 +85,9 @@ const styles = StyleSheet.create({
   iconWell: {
     alignItems: "center",
     backgroundColor: wrenColors.elevated,
+    borderColor: wrenColors.filmFrameBorder,
     borderRadius: wrenRadii.icon,
+    borderWidth: 1,
     height: 34,
     justifyContent: "center",
     width: 34,

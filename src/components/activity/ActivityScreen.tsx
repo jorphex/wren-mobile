@@ -5,7 +5,6 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -25,16 +24,23 @@ import {
   useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
+  wrenPressedBevels,
+  wrenRadii,
+  wrenSelectionInset,
+  wrenShadows,
   wrenSpace,
-  wrenTargets,
+  wrenTactileBevels,
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
+import { WrenIcon } from "../WrenIcon";
 import { WrenInput } from "../WrenInput";
+import { WrenListSection } from "../WrenLedger";
+import { WrenListRow } from "../WrenListRow";
 import { WrenNotice } from "../WrenNotice";
 import { WrenFilmFrame } from "../WrenSurface";
 import { WrenScreen } from "../WrenScreen";
-import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
+import { WrenSheet } from "../WrenSheet";
 import { WrenStateView } from "../WrenStateView";
 import { ActivityTimelineRow } from "./ActivityTimelineList";
 import { activityNetworkLabel } from "./activityNetworkPresentation";
@@ -273,7 +279,10 @@ function ActivityControls({
   filters: ActivityListFilters;
   onChange: (next: ActivityListFilters) => void;
 }>) {
-  const [expanded, setExpanded] = useState(false);
+  const largeText = useWrenLargeTextLayout();
+  const [activeFilter, setActiveFilter] = useState<
+    "kind" | "chainId" | "status" | undefined
+  >();
   const visibleEntries = entries;
   const chains = useMemo(
     () => [...new Set(visibleEntries.map((entry) => entry.chainId))].sort(),
@@ -296,125 +305,154 @@ function ActivityControls({
     if (next !== filters) onChange(next);
   }, [entries, filters, onChange]);
 
-  if (entries.length === 0) return null;
-
-  const filtersActive =
-    filters.query.length > 0 ||
-    filters.status !== "all" ||
-    filters.kind !== "all" ||
-    filters.chainId !== "all";
+  const kindOptions: readonly (readonly [string, string])[] = [
+    ["all", "All"],
+    ...kinds.map((kind) => [kind, kindLabel(kind)] as const),
+  ];
+  const chainOptions: readonly (readonly [string, string])[] = [
+    ["all", "All"],
+    ...chains.map(
+      (chainId) => [chainId, activityNetworkLabel(chainId)] as const,
+    ),
+  ];
+  const statusOptions: readonly (readonly [string, string])[] = [
+    ["all", "All"],
+    ...statusChoices.map((status) => [status, statusLabel(status)] as const),
+  ];
+  const activeOptions =
+    activeFilter === "kind"
+      ? kindOptions
+      : activeFilter === "chainId"
+        ? chainOptions
+        : statusOptions;
+  const activeValue =
+    activeFilter === "kind"
+      ? filters.kind
+      : activeFilter === "chainId"
+        ? filters.chainId
+        : filters.status;
+  const activeTitle =
+    activeFilter === "kind"
+      ? "Activity type"
+      : activeFilter === "chainId"
+        ? "Activity network"
+        : "Activity status";
+  const chooseFilter = (value: string) => {
+    if (activeFilter === "kind") {
+      onChange({ ...filters, kind: value as ActivityListFilters["kind"] });
+    } else if (activeFilter === "chainId") {
+      onChange({
+        ...filters,
+        chainId: value as ActivityListFilters["chainId"],
+      });
+    } else if (activeFilter === "status") {
+      onChange({
+        ...filters,
+        status: value as ActivityListFilters["status"],
+      });
+    }
+    setActiveFilter(undefined);
+  };
 
   return (
-    <View style={styles.controls}>
-      <WrenButton
-        label={
-          expanded
-            ? "Hide filters"
-            : filtersActive
-              ? "Filters active"
-              : "Filter activity"
-        }
-        onPress={() => setExpanded((current) => !current)}
-        style={styles.filterToggle}
-        variant="secondary"
-      />
-      {expanded ? (
-        <View style={styles.filterPanel}>
-          {visibleEntries.length > 1 ? (
-            <WrenInput
-              autoCapitalize="none"
-              autoCorrect={false}
-              label="Search"
-              maxLength={160}
-              onChangeText={(query) => onChange({ ...filters, query })}
-              placeholder="Address or transaction hash"
-              returnKeyType="search"
-              valueRole="technical"
-              value={filters.query}
-            />
-          ) : null}
-          {statusChoices.length > 1 ? (
-            <FilterRow
-              label="Status"
-              onSelect={(status) => onChange({ ...filters, status })}
-              options={[
-                ["all", "All"],
-                ...statusChoices.map(
-                  (status) => [status, statusLabel(status)] as const,
-                ),
-              ]}
-              selected={filters.status}
-            />
-          ) : null}
-          {kinds.length > 1 ? (
-            <FilterRow
-              label="Type"
-              onSelect={(kind) => onChange({ ...filters, kind })}
-              options={[
-                ["all", "All"],
-                ...kinds.map((kind) => [kind, kindLabel(kind)] as const),
-              ]}
-              selected={filters.kind}
-            />
-          ) : null}
-          {chains.length > 1 ? (
-            <FilterRow
-              label="Network"
-              onSelect={(chainId) => onChange({ ...filters, chainId })}
-              options={[
-                ["all", "All"],
-                ...chains.map(
-                  (chainId) =>
-                    [chainId, activityNetworkLabel(chainId)] as const,
-                ),
-              ]}
-              selected={filters.chainId}
-            />
-          ) : null}
+    <>
+      <View style={styles.controls}>
+        <WrenInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          label="Search"
+          labelVisible={false}
+          maxLength={160}
+          onChangeText={(query) => onChange({ ...filters, query })}
+          placeholder="Address or transaction hash"
+          returnKeyType="search"
+          valueRole="technical"
+          value={filters.query}
+        />
+        <View
+          style={[styles.filterBar, largeText && styles.filterBarLargeText]}
+        >
+          <FilterControl
+            active={filters.kind !== "all"}
+            largeText={largeText}
+            label={`Type · ${kindLabel(filters.kind)}`}
+            onPress={() => setActiveFilter("kind")}
+          />
+          <FilterControl
+            active={filters.chainId !== "all"}
+            largeText={largeText}
+            label={`Network · ${
+              filters.chainId === "all"
+                ? "All"
+                : activityNetworkLabel(filters.chainId)
+            }`}
+            onPress={() => setActiveFilter("chainId")}
+          />
+          <FilterControl
+            active={filters.status !== "all"}
+            largeText={largeText}
+            wide={largeText}
+            label={`Status · ${
+              filters.status === "all" ? "All" : statusLabel(filters.status)
+            }`}
+            onPress={() => setActiveFilter("status")}
+          />
         </View>
-      ) : null}
-    </View>
+      </View>
+      <WrenSheet
+        onClose={() => setActiveFilter(undefined)}
+        title={activeTitle}
+        visible={activeFilter !== undefined}
+      >
+        <WrenListSection>
+          {activeOptions.map(([value, label]) => (
+            <WrenListRow
+              accessibilityRole="radio"
+              key={value}
+              onPress={() => chooseFilter(value)}
+              selected={value === activeValue}
+              showChevron={false}
+              title={label}
+            />
+          ))}
+        </WrenListSection>
+      </WrenSheet>
+    </>
   );
 }
 
-function FilterRow<T extends string>({
+function FilterControl({
+  active,
+  largeText = false,
   label,
-  onSelect,
-  options,
-  selected,
+  onPress,
+  wide = false,
 }: Readonly<{
+  active: boolean;
+  largeText?: boolean;
   label: string;
-  onSelect: (value: T) => void;
-  options: readonly (readonly [T, string])[];
-  selected: T;
+  onPress: () => void;
+  wide?: boolean;
 }>) {
-  const largeText = useWrenLargeTextLayout();
-  const { width } = useWindowDimensions();
-  const stacked = largeText || width < 360;
-  const choices = (
-    <View style={styles.filterOptions}>
-      {options.map(([value, text]) => {
-        const active = value === selected;
-        return (
-          <WrenSelectionOption
-            compact
-            key={value}
-            label={text}
-            onPress={() => onSelect(value)}
-            selected={active}
-            style={[styles.filter, stacked && styles.filterStacked]}
-          />
-        );
-      })}
-    </View>
-  );
   return (
-    <WrenSelectionGroup
-      style={[styles.filterLine, stacked && styles.filterLineStacked]}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      hitSlop={4}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.filterControl,
+        largeText && styles.filterControlLargeText,
+        wide && styles.filterControlWide,
+        active && styles.filterControlActive,
+        pressed && styles.filterControlPressed,
+      ]}
     >
-      <Text style={styles.filterLabel}>{label}</Text>
-      {choices}
-    </WrenSelectionGroup>
+      <Text numberOfLines={1} style={styles.filterControlLabel}>
+        {label}
+      </Text>
+      <WrenIcon color={wrenColors.textMuted} name="chevron-down" size={13} />
+    </Pressable>
   );
 }
 
@@ -468,38 +506,46 @@ const styles = StyleSheet.create({
     borderTopColor: wrenColors.separator,
     borderTopWidth: 1,
   },
-  controls: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
-  filterToggle: { alignSelf: "flex-start", minWidth: 148 },
-  filterPanel: { gap: wrenSpace[3] },
+  controls: { gap: wrenSpace[2] },
+  filterBar: {
+    flexDirection: "row",
+    gap: wrenSpace[2],
+  },
+  filterBarLargeText: { flexWrap: "wrap" },
+  filterControl: {
+    ...wrenShadows.control,
+    ...wrenTactileBevels.neutral,
+    alignItems: "center",
+    borderRadius: wrenRadii.chip,
+    flex: 1,
+    flexDirection: "row",
+    gap: wrenSpace[1],
+    justifyContent: "center",
+    minHeight: 40,
+    minWidth: 0,
+    paddingHorizontal: wrenSpace[2],
+  },
+  filterControlLargeText: { flexBasis: "46%" },
+  filterControlWide: { flexBasis: "100%" },
+  filterControlActive: { ...wrenSelectionInset },
+  filterControlPressed: {
+    ...wrenPressedBevels.neutral,
+    backgroundColor: wrenColors.active,
+    elevation: 0,
+  },
+  filterControlLabel: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+    flexShrink: 1,
+  },
   staleStatus: {
     ...wrenTextStyles.small,
     color: wrenColors.warning,
   },
-  filterLine: {
-    alignItems: "stretch",
-    gap: wrenSpace[1],
-  },
-  filterLineStacked: { alignItems: "stretch" },
-  filterLabel: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    paddingBottom: wrenSpace[1],
-  },
-  filterOptions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: wrenSpace[1],
-  },
-  filter: {
-    flexBasis: 88,
-    flexGrow: 1,
-    minHeight: wrenTargets.action,
-    minWidth: 80,
-  },
-  filterStacked: { flexBasis: "100%", minWidth: 0 },
   empty: {
     gap: wrenSpace[1],
     minHeight: 96,
+    paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[6],
   },
   emptyTitle: {

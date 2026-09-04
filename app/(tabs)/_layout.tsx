@@ -42,13 +42,14 @@ export default function WalletTabsLayout() {
         tabBarIconStyle: styles.icon,
         tabBarItemStyle: [styles.item, largeText && styles.itemLarge],
         tabBarLabelStyle: {
-          fontFamily: wrenFonts.uiMedium,
-          fontSize: 12,
-          lineHeight: 16,
+          fontFamily: wrenFonts.monoMedium,
+          fontSize: 10,
+          letterSpacing: 1.2,
+          lineHeight: 14,
         },
         tabBarStyle: {
           backgroundColor: "transparent",
-          borderTopColor: "rgba(61, 73, 63, 0.42)",
+          borderTopWidth: 0,
           height: tabBarHeight,
           paddingBottom: insets.bottom + 4,
           paddingTop: 4,
@@ -60,7 +61,7 @@ export default function WalletTabsLayout() {
         options={{
           tabBarAccessibilityLabel: "Wallet tab",
           tabBarIcon: tabIcon("wallet"),
-          title: "Wallet",
+          title: "WALLET",
         }}
       />
       <Tabs.Screen
@@ -68,7 +69,7 @@ export default function WalletTabsLayout() {
         options={{
           tabBarAccessibilityLabel: "Activity tab",
           tabBarIcon: tabIcon("activity"),
-          title: "Activity",
+          title: "ACTIVITY",
         }}
       />
       <Tabs.Screen
@@ -76,7 +77,7 @@ export default function WalletTabsLayout() {
         options={{
           tabBarAccessibilityLabel: "Earn tab",
           tabBarIcon: tabIcon("earn"),
-          title: "Earn",
+          title: "EARN",
         }}
       />
       <Tabs.Screen
@@ -84,7 +85,7 @@ export default function WalletTabsLayout() {
         options={{
           tabBarAccessibilityLabel: "Control tab",
           tabBarIcon: tabIcon("control"),
-          title: "Control",
+          title: "CONTROL",
         }}
       />
     </Tabs>
@@ -98,11 +99,13 @@ function TabBarBackground() {
 const styles = StyleSheet.create({
   background: {
     backgroundColor: "rgba(7, 9, 7, 0.96)",
+    borderTopColor: "rgba(61, 73, 63, 0.42)",
+    borderTopWidth: StyleSheet.hairlineWidth,
     bottom: 0,
-    left: 0,
+    left: 10,
     overflow: "hidden",
     position: "absolute",
-    right: 0,
+    right: 10,
     top: 0,
   },
   icon: { marginTop: 1 },

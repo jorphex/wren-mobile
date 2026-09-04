@@ -1,14 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useState } from "react";
-import {
-  Linking,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Linking, RefreshControl, StyleSheet, Text, View } from "react-native";
 
 import {
   defaultEarnDisplayVariant,
@@ -27,6 +20,8 @@ import { useEarnCatalog } from "../../src/components/earn/useEarnCatalog";
 import { useEarnPosition } from "../../src/components/earn/useEarnPosition";
 import { EarnWorkflowActions } from "../../src/components/earn/EarnWorkflowActions";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenListRow } from "../../src/components/WrenListRow";
+import { WrenIcon } from "../../src/components/WrenIcon";
 import {
   WrenSelectionGroup,
   WrenSelectionOption,
@@ -149,20 +144,32 @@ export default function EarnVaultDetailScreen() {
       title={vault.name}
     >
       <View style={styles.content}>
-        <View style={styles.hero}>
-          <AssetMark
-            chainId={vault.chainId}
-            contractAddress={vault.address}
-            showChain={false}
-            size="hero"
-            symbol={vault.symbol}
-          />
-          <View style={styles.heroCopy}>
-            <Text style={styles.heroNetwork}>{vault.chainName}</Text>
-            <Text style={styles.heroAsset}>{vault.asset.symbol}</Text>
+        <EarnSection label="Vault">
+          <View style={styles.overview}>
+            <View style={styles.hero}>
+              <AssetMark
+                chainId={vault.chainId}
+                contractAddress={vault.address}
+                showChain={false}
+                size="hero"
+                symbol={vault.symbol}
+              />
+              <View style={styles.heroCopy}>
+                <Text style={styles.heroNetwork}>{vault.chainName}</Text>
+                <Text style={styles.heroAsset}>{vault.asset.symbol}</Text>
+              </View>
+            </View>
+            <Text style={styles.description}>{vault.description}</Text>
+            {observation ? (
+              <Text style={styles.marketSummary}>
+                {formatUntrustedEarnUsd(observation.tvlUsd)} TVL ·{" "}
+                {observation.riskLevel === null
+                  ? "Unrated"
+                  : `${formatUntrustedEarnRisk(observation.riskLevel)} risk`}
+              </Text>
+            ) : null}
           </View>
-        </View>
-        <Text style={styles.description}>{vault.description}</Text>
+        </EarnSection>
 
         {vault.kind === "yvUSD" || vault.kind === "yBOLD" ? (
           <EarnSection flow label="Strategy">
@@ -230,15 +237,6 @@ export default function EarnVaultDetailScreen() {
           </EarnSection>
         ) : null}
 
-        {observation ? (
-          <Text style={styles.marketSummary}>
-            {formatUntrustedEarnUsd(observation.tvlUsd)} TVL ·{" "}
-            {observation.riskLevel === null
-              ? "Unrated"
-              : `${formatUntrustedEarnRisk(observation.riskLevel)} risk`}
-          </Text>
-        ) : null}
-
         {catalog.phase === "ready" ? (
           <EarnAccountSelector
             onManage={() =>
@@ -282,39 +280,33 @@ export default function EarnVaultDetailScreen() {
           vault={vault}
         />
 
-        <EarnSection flow label="Links">
-          <Pressable
-            accessibilityHint="Leaves Wren"
+        <EarnSection label="Links" list>
+          <WrenListRow
+            accessibilityHint="Leaves Wren and opens Yearn"
             accessibilityRole="link"
+            leading={
+              <WrenIcon color={wrenColors.textMuted} name="link" size={18} />
+            }
             onPress={() => openExternal(externalUrls.yearn)}
-            style={({ pressed }) => [
-              styles.externalLink,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.externalLinkText}>
-              View on Yearn (external)
-            </Text>
-          </Pressable>
+            subtitle="External site"
+            title="View on Yearn"
+          />
           {externalUrls.explorer ? (
-            <Pressable
-              accessibilityHint="Leaves Wren"
+            <WrenListRow
+              accessibilityHint="Leaves Wren and opens the network explorer"
               accessibilityRole="link"
+              leading={
+                <WrenIcon color={wrenColors.textMuted} name="link" size={18} />
+              }
               onPress={() => openExternal(externalUrls.explorer!)}
-              style={({ pressed }) => [
-                styles.externalLink,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.externalLinkText}>
-                View vault contract (external)
-              </Text>
-            </Pressable>
-          ) : null}
-          {externalError ? (
-            <EarnNotice text={externalError} tone="error" />
+              subtitle="External site"
+              title="View vault contract"
+            />
           ) : null}
         </EarnSection>
+        {externalError ? (
+          <EarnNotice text={externalError} tone="error" />
+        ) : null}
       </View>
     </WrenScreen>
   );
@@ -337,6 +329,12 @@ function earnVariantDescription(kind: string, id: EarnVariantId): string {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
+  overview: {
+    gap: wrenSpace[3],
+    paddingBottom: wrenSpace[4],
+    paddingHorizontal: wrenSpace[3],
+    paddingTop: wrenSpace[2],
+  },
   hero: {
     alignItems: "center",
     flexDirection: "row",
@@ -392,16 +390,4 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
   },
   variantChoiceTextSelected: { color: wrenColors.goldHover },
-  externalLink: {
-    alignItems: "flex-start",
-    justifyContent: "center",
-    minHeight: 48,
-    paddingVertical: wrenSpace[2],
-  },
-  externalLinkText: {
-    ...wrenTextStyles.small,
-    color: wrenColors.gold,
-    textDecorationLine: "underline",
-  },
-  pressed: { opacity: 0.72 },
 });

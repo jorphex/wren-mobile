@@ -78,7 +78,7 @@ test("shared primitives respect system motion, text scale, and accessible contro
   assert.match(button, /minHeight: wrenTargets\.action/u);
   assert.match(listRow, /accessibilityRole = "button"/u);
   assert.match(listRow, /accessibilityRole=\{accessibilityRole\}/u);
-  assert.match(listRow, /minHeight: wrenTargets\.action/u);
+  assert.match(listRow, /minHeight: 58/u);
   assert.match(input, /accessibilityLabel=\{accessibilityLabel \?\? label\}/u);
   assert.match(
     input,

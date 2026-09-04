@@ -23,6 +23,8 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   );
   assert.doesNotMatch(screen, /twoRowRouteHeader|headerActionLargeText/u);
   assert.match(screen, /header: \{[\s\S]*?flexDirection: "row"/u);
+  assert.match(screen, /hasRouteHeader && subtitle/u);
+  assert.match(screen, /style=\{styles\.routeSubtitle\}/u);
   assert.match(screen, /scroll \? \(/u);
   assert.match(
     screen,
@@ -54,26 +56,19 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   assert.match(ledger, /selectable=\{valueRole === "technical"\}/u);
   assert.match(ledger, /largeText && styles\.valueLargeText/u);
   assert.match(ledger, /valueLargeText: \{ textAlign: "left" \}/u);
-  assert.match(listRow, /minHeight: 56/u);
+  assert.match(listRow, /minHeight: 58/u);
   assert.match(listRow, /rowLargeText:[\s\S]*?minHeight: 64/u);
   assert.match(listRow, /rowLargeText/u);
   assert.match(listRow, /endSlotLargeText/u);
   assert.doesNotMatch(listRow, /trailing: \{[^}]*flex: 1/u);
   assert.match(
     listRow,
-    /largeText && !trailing && styles\.endSlotLargeTextChevronOnly/u,
+    /largeText &&\s*Boolean\(trailing\) &&\s*Boolean\(leading\) &&\s*styles\.endSlotLargeTextLeading/u,
   );
-  assert.match(
-    listRow,
-    /endSlotLargeTextChevronOnly: \{\s*justifyContent: "flex-end"/u,
-  );
-  assert.match(
-    listRow,
-    /largeText && Boolean\(leading\) && styles\.endSlotLargeTextLeading/u,
-  );
+  assert.doesNotMatch(listRow, /endSlotLargeTextChevronOnly/u);
   assert.match(tokens, /export function useWrenLargeTextLayout\(\): boolean/u);
   assert.match(tokens, /return fontScale >= wrenTextScale\.large/u);
-  assert.match(tokens, /emphasized: 12,/u);
+  assert.match(tokens, /emphasized: 10,/u);
   assert.doesNotMatch(screen, /titleBird|wrenBirdArtwork/u);
 });
 
