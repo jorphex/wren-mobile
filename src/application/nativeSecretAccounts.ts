@@ -17,6 +17,7 @@ import {
   type NativeAuthorityTransition,
 } from "./nativeAuthorityCoordinator";
 import { withAccountMutationGate } from "./accountMutationGate";
+import type { VaultBackupOrigin } from "../domain/vaultBackupOrigin";
 
 export type { SecretAccountAdmissionResult } from "./nativeSecretAccountAdmission";
 export { NativeSecretAccountSettlementPendingError } from "./nativeSecretAccountAdmission";
@@ -49,32 +50,44 @@ export async function createSeedAccount(
   database: SQLiteDatabase,
   wordCount: 12 | 24,
 ): Promise<SecretAccountAdmissionResult> {
-  return mutateNativeSecretAccount(database, "create-or-import", (transition) =>
-    transition.mutate(() => nativeVault.createSeed(wordCount)),
+  return mutateNativeSecretAccount(
+    database,
+    "create-or-import",
+    (transition) => transition.mutate(() => nativeVault.createSeed(wordCount)),
+    "created-seed",
   );
 }
 
 export async function createPrivateKeyAccount(
   database: SQLiteDatabase,
 ): Promise<SecretAccountAdmissionResult> {
-  return mutateNativeSecretAccount(database, "create-or-import", (transition) =>
-    transition.mutate(() => nativeVault.createPrivateKey()),
+  return mutateNativeSecretAccount(
+    database,
+    "create-or-import",
+    (transition) => transition.mutate(() => nativeVault.createPrivateKey()),
+    "created-key",
   );
 }
 
 export async function importMnemonicAccount(
   database: SQLiteDatabase,
 ): Promise<SecretAccountAdmissionResult> {
-  return mutateNativeSecretAccount(database, "create-or-import", (transition) =>
-    transition.mutate(() => nativeVault.importMnemonic()),
+  return mutateNativeSecretAccount(
+    database,
+    "create-or-import",
+    (transition) => transition.mutate(() => nativeVault.importMnemonic()),
+    "imported-mnemonic",
   );
 }
 
 export async function importPrivateKeyAccount(
   database: SQLiteDatabase,
 ): Promise<SecretAccountAdmissionResult> {
-  return mutateNativeSecretAccount(database, "create-or-import", (transition) =>
-    transition.mutate(() => nativeVault.importPrivateKey()),
+  return mutateNativeSecretAccount(
+    database,
+    "create-or-import",
+    (transition) => transition.mutate(() => nativeVault.importPrivateKey()),
+    "imported-key",
   );
 }
 
@@ -96,6 +109,7 @@ export async function importKeystoreAccount(
       }
       return transition.mutate(() => nativeVault.importKeystore());
     },
+    "imported-keystore",
   );
 }
 
@@ -175,6 +189,8 @@ export async function mutateNativeSecretAccount(
   flow: (
     transition: NativeAuthorityTransition,
   ) => Promise<NativeSecretFlowResult>,
+  /** Presentation-only provenance for the backup reminder; never required. */
+  origin?: VaultBackupOrigin,
   coordinator: NativeAuthorityCoordinator = nativeAuthorityCoordinator,
 ): Promise<SecretAccountAdmissionResult> {
   return runNativeSecretAccountMutation(
@@ -183,6 +199,7 @@ export async function mutateNativeSecretAccount(
     flow,
     coordinator,
     (reconciliation) => requireNoRecoverableNativeVault(reconciliation),
+    origin,
   );
 }
 

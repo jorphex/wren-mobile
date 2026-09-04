@@ -12,9 +12,10 @@ inside a phone shell. Use restrained pixel art for onboarding, empty states,
 and selected education. Keep signing, recovery material, deletion, and other
 high-risk decisions opaque, compact, factual, and art-free.
 
-Mock A — **Perch** in
-`../../wendy-playground/mocks/wren-mobile-mocks.html` and its `plate-A.png` render
-is the current production composition reference. Its hierarchy is deliberate:
+The desktop-feel refinement in
+`../../wendy-playground/wren-mobile-desktop-refine/mock.html` and its
+`screenshots/all.png` render is the current production composition reference.
+Its hierarchy is deliberate:
 one warm near-black canvas, a restrained global grain and top atmosphere,
 continuous flat rows with quiet hairlines, small contrast chips for identity
 marks, bounded cards only for forms/reviews/positions, and raised geometry only
@@ -61,9 +62,12 @@ controls use 10 dp, and bounded cards/sheets use 12 dp.
 The privacy-sensitive Wallet balance deliberately uses the quieter 29 px
 `balance` role instead of the 32 px display role.
 
-Mobile uses Perch's warm near-black `#070907` canvas, never absolute black.
-Secondary text is `#C6CFC4`; tertiary and muted text use `#89958B`. Direct
-actions use the shared square-edged two-pixel tactile bevel
+Mobile uses the refinement's warm near-black `#070907` canvas, never absolute
+black. Populated views use warm `#F2EFE8` primary, `#D6D2C8` secondary,
+`#97917F` tertiary/muted, and `#6D7568` disabled text. Quiet cards use the
+desktop-derived translucent `rgba(10, 15, 12, 0.38)` material over the shared
+atmosphere; green-alpha hairlines preserve row rhythm. Direct actions use the
+shared square-edged two-pixel tactile bevel
 and invert that bevel while pressed. Page heroes, summaries, notices, account
 identity, and ordinary row navigation remain flat. Decorative inventory counts
 such as “3 assets,” “2 vaults,” or “4 available” are omitted; numbers remain
@@ -134,6 +138,9 @@ one-tap admission.
 
 Account detail leads with identity, full address, and Copy. Rename is secondary;
 capabilities and vault management follow; irreversible removal stays last.
+Created recovery phrases expose their pending backup state only beside the
+Recovery phrase section on Account detail. Imported secrets do not repeat a
+backup prompt, and Wallet never carries a resident backup warning.
 
 ## Wallet and Receive
 

@@ -32,7 +32,10 @@ import {
 import { notifyAccountProfilesChanged } from "../../src/application/accountProfileEvents";
 import { createDeferredAccountRegistryNotification } from "../../src/application/accountRegistryEvents";
 import { canDeriveSeedAccounts } from "../../src/application/nativeSeedAccountDerivation";
-import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
+import {
+  nativeAuthorityCoordinator,
+  verifySeedBackup,
+} from "../../src/application/nativeSecretAccounts";
 import { PendingAccountActivationRequiredError } from "../../src/application/pendingAccountActivation";
 import {
   removeSeedChild,
@@ -40,6 +43,7 @@ import {
 } from "../../src/application/accountRemoval";
 import { createProductionAccountRemovalDependencies } from "../../src/application/accountRemovalRuntime.native";
 import { readManagedVaultAccountSnapshot } from "../../src/adapters/sqlite/secretAccounts";
+import { isVaultBackupReminderVisible } from "../../src/adapters/sqlite/vaultBackupOrigin";
 import {
   readAccountProfile,
   saveAccountLabel,
@@ -79,6 +83,7 @@ import { MAX_ACCOUNT_LABEL_LENGTH } from "../../src/domain/accountProfile";
 import { compactAddress } from "../../src/design/addressPresentation";
 import {
   wrenColors,
+  wrenFonts,
   wrenMotion,
   wrenSpace,
   wrenTargets,
@@ -592,24 +597,17 @@ export default function AccountDetailScreen() {
             </WrenFormSection>
           ) : null}
           {seedVaultId ? (
-            <WrenFormSection title="Recovery phrase">
-              <SeedDerivationAction
-                disabled={busy}
-                onOpen={() =>
-                  navigateOnce({
-                    pathname: "/accounts/derive",
-                    params: { vaultId: seedVaultId },
-                  })
-                }
-              />
-              <WrenButton
-                accessibilityHint="Opens separate vault controls"
-                disabled={busy}
-                label="Vault settings"
-                onPress={() => navigateOnce(`/vaults/${seedVaultId}`)}
-                variant="secondary"
-              />
-            </WrenFormSection>
+            <SeedVaultActions
+              disabled={busy}
+              onOpenDerive={() =>
+                navigateOnce({
+                  pathname: "/accounts/derive",
+                  params: { vaultId: seedVaultId },
+                })
+              }
+              onOpenSettings={() => navigateOnce(`/vaults/${seedVaultId}`)}
+              vaultId={seedVaultId}
+            />
           ) : privateKeyVaultId ? (
             <WrenFormSection title="Private key">
               <WrenButton
@@ -692,27 +690,134 @@ export default function AccountDetailScreen() {
 }
 
 /** A watch-only detail must never start native secret reconciliation. */
-function SeedDerivationAction({
+function SeedVaultActions({
   disabled,
-  onOpen,
-}: Readonly<{ disabled: boolean; onOpen: () => void }>) {
+  onOpenDerive,
+  onOpenSettings,
+  vaultId,
+}: Readonly<{
+  disabled: boolean;
+  onOpenDerive: () => void;
+  onOpenSettings: () => void;
+  vaultId: string;
+}>) {
   const database = useSQLiteContext();
   const vaultLifecycle = useVaultLifecycle(database);
-  if (
-    vaultLifecycle.phase !== "ready" ||
-    !vaultLifecycle.status.canStoreSecrets ||
-    !canDeriveSeedAccounts(vaultLifecycle.status)
-  ) {
-    return null;
-  }
+  const [reminderEligible, setReminderEligible] = useState<boolean>();
+  const [verifiedHere, setVerifiedHere] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verificationFailed, setVerificationFailed] = useState(false);
+  const active = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      active.current = true;
+      setReminderEligible(undefined);
+      setVerifiedHere(false);
+      setVerificationFailed(false);
+      let current = true;
+      void isVaultBackupReminderVisible(database, vaultId)
+        .then((visible) => {
+          if (current) setReminderEligible(visible);
+        })
+        .catch(() => {
+          // Unknown provenance keeps the historical, safer visible state.
+          if (current) setReminderEligible(true);
+        });
+      return () => {
+        current = false;
+        active.current = false;
+      };
+    }, [database, vaultId]),
+  );
+
+  const backupPending =
+    !verifiedHere &&
+    reminderEligible === true &&
+    vaultLifecycle.phase === "ready" &&
+    vaultLifecycle.pendingBackupVaultIds.includes(vaultId);
+  const canDerive =
+    vaultLifecycle.phase === "ready" &&
+    vaultLifecycle.status.canStoreSecrets &&
+    canDeriveSeedAccounts(vaultLifecycle.status);
+
+  const verifyBackup = async () => {
+    if (!backupPending || disabled || verifying) return;
+    setVerifying(true);
+    setVerificationFailed(false);
+    try {
+      const result = await verifySeedBackup(database, vaultId);
+      if (result.outcome === "verified" && active.current) {
+        setVerifiedHere(true);
+        vaultLifecycle.refresh();
+        AccessibilityInfo.announceForAccessibility("Backup verified");
+      }
+    } catch {
+      if (active.current) setVerificationFailed(true);
+    } finally {
+      if (mounted.current) setVerifying(false);
+    }
+  };
+
   return (
-    <WrenButton
-      accessibilityHint="Choose another account number from this recovery phrase"
-      disabled={disabled}
-      label="Add another account"
-      onPress={onOpen}
-      variant="secondary"
-    />
+    <WrenFormSection
+      accessory={
+        backupPending ? (
+          <Pressable
+            accessibilityHint="Opens the protected backup verification"
+            accessibilityLabel="Recovery phrase backup unverified"
+            accessibilityRole="button"
+            accessibilityState={{
+              busy: verifying,
+              disabled: disabled || verifying,
+            }}
+            disabled={disabled || verifying}
+            onPress={() => void verifyBackup()}
+            style={({ pressed }) => [
+              styles.backupStatus,
+              pressed && styles.backupStatusPressed,
+            ]}
+          >
+            <Text style={styles.backupStatusText}>
+              {verifying ? "verifying…" : "unverified"}
+            </Text>
+          </Pressable>
+        ) : undefined
+      }
+      title="Recovery phrase"
+    >
+      {verificationFailed ? (
+        <WrenNotice
+          message="Try verification again."
+          tone="danger"
+          title="Backup not verified"
+        />
+      ) : null}
+      {canDerive ? (
+        <WrenButton
+          accessibilityHint="Choose another account number from this recovery phrase"
+          disabled={disabled || verifying}
+          label="Add another account"
+          onPress={onOpenDerive}
+          variant="secondary"
+        />
+      ) : null}
+      <WrenButton
+        accessibilityHint="Opens separate vault controls"
+        disabled={disabled || verifying}
+        label="Vault settings"
+        onPress={onOpenSettings}
+        variant="secondary"
+      />
+    </WrenFormSection>
   );
 }
 
@@ -991,6 +1096,18 @@ const styles = StyleSheet.create({
   mono: { ...wrenTextStyles.mono, color: wrenColors.textPrimary },
   note: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   singleAccountRemoval: { gap: wrenSpace[2] },
+  backupStatus: {
+    justifyContent: "center",
+    minHeight: wrenTargets.action,
+    paddingHorizontal: wrenSpace[2],
+  },
+  backupStatusPressed: { opacity: 0.72 },
+  backupStatusText: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.warning,
+    fontFamily: wrenFonts.monoMedium,
+    letterSpacing: 1.2,
+  },
   sectionTitle: { ...wrenTextStyles.small, color: wrenColors.textPrimary },
   awarenessAlert: {
     alignItems: "flex-start",

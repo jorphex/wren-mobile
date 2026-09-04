@@ -53,7 +53,6 @@ import {
   PendingAccountActivationRequiredError,
   refreshNativeSecretAccountAuthority,
   recoverInterruptedSecretAccount,
-  verifySeedBackup,
 } from "../../src/application/nativeSecretAccounts";
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
 import { useAccountProfiles } from "../../src/application/useAccountProfiles";
@@ -198,8 +197,6 @@ export default function HomeScreen() {
   const [chainStateReady, setChainStateReady] = useState(false);
   const [chainLoadError, setChainLoadError] = useState(false);
   const chainRefreshGeneration = useRef(0);
-  const [backupError, setBackupError] = useState<string>();
-  const [backupInProgress, setBackupInProgress] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
   const [pendingRecoveryActivation, setPendingRecoveryActivation] = useState<
@@ -728,14 +725,6 @@ export default function HomeScreen() {
     ) &&
     vault.phase === "ready" &&
     vault.status.canSignNativeTransfer === true;
-  const pendingBackupVaultIds =
-    vault.phase === "ready" ? vault.pendingBackupVaultIds : [];
-  const selectedBackupVaultId =
-    activeAccount?.type === "seed" &&
-    pendingBackupVaultIds.includes(activeAccount.vaultId)
-      ? activeAccount.vaultId
-      : undefined;
-  const nextBackupVaultId = selectedBackupVaultId ?? pendingBackupVaultIds[0];
   const recoverableVaultIds =
     vault.phase === "ready" ? vault.recoverableVaultIds : [];
   const visiblePortfolio: AssetPortfolioSnapshot | undefined =
@@ -1312,21 +1301,6 @@ export default function HomeScreen() {
       AccessibilityInfo.announceForAccessibility("Address could not be copied");
     }
   };
-  const backUpNextWallet = async () => {
-    const vaultId = nextBackupVaultId;
-    if (!vaultId || backupInProgress) return;
-
-    setBackupError(undefined);
-    setBackupInProgress(true);
-    try {
-      const result = await verifySeedBackup(database, vaultId);
-      if (result.outcome === "verified") vault.refresh();
-    } catch {
-      setBackupError("Could not verify the backup. Try again.");
-    } finally {
-      setBackupInProgress(false);
-    }
-  };
   const recoverNextWallet = async () => {
     const vaultId = recoverableVaultIds[0];
     if ((!vaultId && !pendingRecoveryActivation) || recoveryInProgress) return;
@@ -1505,30 +1479,6 @@ export default function HomeScreen() {
             }
             onPress={() => void recoverNextWallet()}
             title="Finish wallet setup"
-          />
-        ) : null}
-
-        {pendingBackupVaultIds.length > 0 ? (
-          <HomeVaultNotice
-            actionLabel="Verify backup"
-            busy={backupInProgress}
-            busyLabel="Verifying…"
-            error={backupError}
-            message={
-              pendingBackupVaultIds.length === 1
-                ? selectedBackupVaultId
-                  ? "This recovery phrase backup is not verified. You need it to restore this wallet if this device is lost."
-                  : "Another wallet’s recovery phrase backup is not verified. You need it to restore that wallet if this device is lost."
-                : `${pendingBackupVaultIds.length} recovery phrase backups are not verified. You need them to restore these wallets if this device is lost.`
-            }
-            onPress={() => void backUpNextWallet()}
-            title={
-              pendingBackupVaultIds.length === 1
-                ? selectedBackupVaultId
-                  ? "Back up this wallet"
-                  : "Back up another wallet"
-                : "Back up wallets"
-            }
           />
         ) : null}
 

@@ -12,9 +12,7 @@ test("Home delegates its visual hierarchy to shared native wallet components", (
   assert.match(home, /<HomeBalanceSummary/u);
   assert.match(home, /<HomeQuickActions/u);
   assert.match(home, /chain\.enabled && isSendSupportedChain\(chain\.id\)/u);
-  assert.match(home, /selectedBackupVaultId \?\? pendingBackupVaultIds\[0\]/u);
-  assert.match(home, /Back up another wallet/u);
-  assert.match(home, /Another wallet’s recovery phrase backup/u);
+  assert.doesNotMatch(home, /verifySeedBackup|visibleBackupVaultIds/u);
   assert.match(home, /openSheet\(\s*"walletconnect"/u);
   const walletConnect = source(
     "src/components/home/HomeWalletConnectPresenter.tsx",

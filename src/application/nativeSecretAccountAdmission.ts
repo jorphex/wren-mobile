@@ -5,6 +5,8 @@ import {
   listAdmittedSigners,
   listManagedVaultAccountSnapshots,
 } from "../adapters/sqlite/secretAccounts";
+import { recordVaultBackupOrigin } from "../adapters/sqlite/vaultBackupOrigin";
+import type { VaultBackupOrigin } from "../domain/vaultBackupOrigin";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
@@ -133,6 +135,7 @@ export async function runNativeSecretAccountMutation(
   ) => Promise<NativeSecretFlowResult>,
   coordinator: NativeAuthorityCoordinator,
   assertNoRecoverableVault: (reconciliation: VaultReconciliationResult) => void,
+  origin?: VaultBackupOrigin,
 ): Promise<SecretAccountAdmissionResult> {
   return withAccountMutationGate(async (lease) => {
     let admittedAccount: SecretAccount | undefined;
@@ -156,6 +159,15 @@ export async function runNativeSecretAccountMutation(
       );
       if (admission.outcome === "admitted") {
         admittedAccount = admission.account;
+        if (origin !== undefined) {
+          // Presentation-only provenance: a failed record falls back to the
+          // historical visible reminder instead of failing the account flow.
+          await recordVaultBackupOrigin(
+            database,
+            admittedAccount.vaultId,
+            origin,
+          ).catch(() => {});
+        }
       }
       // A cancellation can preserve (or intentionally discard) a native recovery candidate.
       // Reconcile that terminal state before allowing lifecycle readers back in.
@@ -171,6 +183,21 @@ export async function runNativeSecretAccountMutation(
         await transition.abort();
       } catch {
         // The triggering error remains authoritative; the coordinator has already invalidated.
+      }
+      // A refresh failure after a committed admission still carries the account;
+      // record its provenance there too, so the reminder rule never
+      // misfires on the one path where refresh could not settle.
+      const settledAccount =
+        admittedAccount ??
+        (error instanceof NativeSecretAccountSettlementPendingError
+          ? error.account
+          : undefined);
+      if (settledAccount && origin !== undefined) {
+        await recordVaultBackupOrigin(
+          database,
+          settledAccount.vaultId,
+          origin,
+        ).catch(() => {});
       }
       if (
         admittedAccount &&

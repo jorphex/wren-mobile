@@ -39,6 +39,7 @@ import {
   MAX_RECENT_RECIPIENTS,
 } from "../../domain/recentRecipients";
 import { revalidateAppPrivacyCoverPreference } from "../../domain/appPrivacyCover";
+import { revalidateVaultBackupOrigin } from "../../domain/vaultBackupOrigin";
 import {
   CREATE_SESSION_GUARDRAILS_SCHEMA,
   SESSION_GUARDRAIL_SCHEMA_COLUMNS,
@@ -82,7 +83,11 @@ import {
 // that endpoint stopped serving transaction receipts without a personal
 // token. v30 repairs the comparison for the canonical trailing-slash URL that
 // is actually persisted, including profiles which already advanced to v29.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 30;
+// v31 records how each local vault entered the wallet (created vs imported).
+// Presentation-only provenance: it lets the pending-backup reminder be keyed
+// to origin so imported material, which arrived already backed up, stops
+// nagging. No secret, signing authority, or account state is added.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 31;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -478,6 +483,22 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
     await validateLocalQolPersistence(transaction);
 
+    if (currentVersion < 31) {
+      const existingOriginTables = await transaction.getAllAsync<{
+        readonly name: string;
+      }>(
+        `SELECT name FROM sqlite_master
+         WHERE type = 'table'
+           AND name COLLATE NOCASE = 'vault_backup_origin'`,
+      );
+      if (existingOriginTables.length === 0) {
+        await transaction.execAsync(CREATE_VAULT_BACKUP_ORIGIN_SCHEMA);
+      } else if (existingOriginTables.length !== 1) {
+        throw new Error("Vault backup origin migration state is incomplete");
+      }
+    }
+    await validateVaultBackupOriginPersistence(transaction);
+
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
 }
@@ -663,6 +684,106 @@ const CREATE_BALANCE_PRIVACY_SCHEMA = `
     FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE
   ) STRICT;
 `;
+
+const CREATE_VAULT_BACKUP_ORIGIN_SCHEMA = `
+  CREATE TABLE vault_backup_origin (
+    vault_id TEXT PRIMARY KEY NOT NULL
+      CHECK (length(vault_id) = 32 AND vault_id NOT GLOB '*[^0-9a-f]*'),
+    origin TEXT NOT NULL CHECK (
+      origin IN ('created-seed', 'created-key', 'imported-mnemonic',
+                 'imported-key', 'imported-keystore')
+    ),
+    FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+  ) STRICT;
+`;
+
+async function validateVaultBackupOriginPersistence(
+  database: SQLiteDatabase,
+): Promise<void> {
+  const temporary = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM sqlite_temp_master
+     WHERE name = 'vault_backup_origin' COLLATE NOCASE LIMIT 1`,
+  );
+  if (temporary) {
+    throw new Error(
+      "Temporary vault backup origin persistence is not permitted",
+    );
+  }
+  const columns = await database.getAllAsync<{
+    readonly name: string;
+    readonly type: string;
+    readonly notnull: number;
+    readonly pk: number;
+  }>(
+    `SELECT name, type, "notnull" AS "notnull", pk
+     FROM pragma_table_info('vault_backup_origin') ORDER BY cid ASC`,
+  );
+  const expectedColumns = [
+    ["vault_id", "TEXT", 1, 1],
+    ["origin", "TEXT", 1, 0],
+  ] as const;
+  if (
+    columns.length !== expectedColumns.length ||
+    expectedColumns.some(([name, type, notnull, pk], index) => {
+      const column = columns[index];
+      return (
+        column?.name !== name ||
+        column.type.toUpperCase() !== type ||
+        column.notnull !== notnull ||
+        column.pk !== pk
+      );
+    }) ||
+    (await tableSql(database, "vault_backup_origin")) !==
+      normalizeOwnedTableSql(CREATE_VAULT_BACKUP_ORIGIN_SCHEMA)
+  ) {
+    throw new Error("Vault backup origin schema is missing or corrupt");
+  }
+  const foreignKeys = await database.getAllAsync<{
+    readonly table: string;
+    readonly from: string;
+    readonly to: string;
+    readonly on_delete: string;
+  }>(
+    `SELECT "table" AS "table", "from" AS "from", "to" AS "to", on_delete
+     FROM pragma_foreign_key_list('vault_backup_origin')`,
+  );
+  if (
+    foreignKeys.length !== 1 ||
+    foreignKeys[0]?.table !== "vaults" ||
+    foreignKeys[0].from !== "vault_id" ||
+    foreignKeys[0].to !== "id" ||
+    foreignKeys[0].on_delete !== "CASCADE"
+  ) {
+    throw new Error("Vault backup origin foreign key is missing or corrupt");
+  }
+  const trigger = await database.getFirstAsync<{ readonly name: string }>(
+    `SELECT name FROM (
+       SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger'
+       UNION ALL
+       SELECT name, tbl_name FROM sqlite_temp_master WHERE type = 'trigger'
+     )
+     WHERE tbl_name = 'vault_backup_origin' COLLATE NOCASE LIMIT 1`,
+  );
+  if (trigger) {
+    throw new Error("Vault backup origin triggers are not permitted");
+  }
+  const rows = await database.getAllAsync<{
+    readonly vault_id: string;
+    readonly origin: string;
+  }>(
+    `SELECT vault_id, origin FROM vault_backup_origin
+     ORDER BY vault_id ASC LIMIT 51`,
+  );
+  if (rows.length > 50) {
+    throw new Error("Vault backup origin capacity is corrupt");
+  }
+  for (const row of rows) {
+    revalidateVaultBackupOrigin(row.origin);
+    if (!/^[0-9a-f]{32}$/.test(row.vault_id)) {
+      throw new Error("Vault backup origin row is corrupt");
+    }
+  }
+}
 
 const CREATE_PRE_V23_TRANSACTION_NOTIFICATION_SCHEMA = `
   CREATE TABLE transaction_notification_preferences (

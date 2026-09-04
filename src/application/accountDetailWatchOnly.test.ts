@@ -10,7 +10,7 @@ test("watch-only account detail states its capability and uses the shared add-ac
   assert.match(detail, /label="Add an account you control"/u);
   assert.match(detail, /navigateOnce\("\/accounts\/add"\)/u);
   assert.doesNotMatch(detail, /ensResolution|save.*Ens|explorerUrl|openURL/u);
-  const secretAction = detail.indexOf("function SeedDerivationAction");
+  const secretAction = detail.indexOf("function SeedVaultActions");
   assert.ok(secretAction > 0);
   assert.equal(
     detail.slice(0, secretAction).includes("useVaultLifecycle(database)"),
@@ -18,7 +18,7 @@ test("watch-only account detail states its capability and uses the shared add-ac
   );
   assert.match(
     detail,
-    /detail\?\.account\.type === "seed"[\s\S]*?<SeedDerivationAction/u,
+    /detail\?\.account\.type === "seed"[\s\S]*?<SeedVaultActions/u,
   );
 });
 
@@ -63,6 +63,20 @@ test("account detail copies the full address with an accessible bounded confirma
   assert.equal(detail.includes("}, 1_800);"), true);
   assert.match(detail, /clearTimeout\(copyFeedbackTimer\.current\)/u);
   assert.match(button, /minHeight: wrenTargets\.action/u);
+});
+
+test("created-seed backup state lives on account detail instead of Wallet", () => {
+  assert.match(detail, /isVaultBackupReminderVisible\(database, vaultId\)/u);
+  assert.match(
+    detail,
+    /vaultLifecycle\.pendingBackupVaultIds\.includes\(vaultId\)/u,
+  );
+  assert.match(detail, /Recovery phrase backup unverified/u);
+  assert.match(detail, /verifySeedBackup\(database, vaultId\)/u);
+  assert.match(
+    detail,
+    /AccessibilityInfo\.announceForAccessibility\("Backup verified"\)/u,
+  );
 });
 
 test("account detail renders only first-hop configured-RPC EIP-7702 awareness", () => {
