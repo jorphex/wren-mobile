@@ -229,9 +229,9 @@ const styles = StyleSheet.create({
   sectionTitle: {
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiSemibold,
-    fontSize: 11,
-    letterSpacing: 1.5,
-    lineHeight: 15,
+    fontSize: 12,
+    letterSpacing: 1.4,
+    lineHeight: 16,
     textTransform: "uppercase",
   },
   accessory: { flexShrink: 1 },

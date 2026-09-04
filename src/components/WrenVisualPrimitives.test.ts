@@ -16,8 +16,8 @@ test("Perch uses one restrained canvas, quiet cards, and role-correct tactile co
   assert.match(tokens, /walletCanvas: "#070907"/u);
   assert.doesNotMatch(tokens, /\n\s*canvas:/u);
   assert.match(tokens, /balance: 29/u);
-  assert.match(tokens, /filmFrame: "#111713"/u);
-  assert.match(tokens, /separator: "rgba\(98, 118, 102, 0\.13\)"/u);
+  assert.match(tokens, /filmFrame: "rgba\(10, 15, 12, 0\.38\)"/u);
+  assert.match(tokens, /separator: "rgba\(150, 182, 150, 0\.10\)"/u);
   assert.match(tokens, /export const wrenTactileBevels/u);
   assert.match(tokens, /export const wrenSelectionInset/u);
   assert.match(tokens, /tactile: 90/u);
