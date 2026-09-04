@@ -50,15 +50,25 @@ export default function ContactDetailScreen() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [status, setStatus] = useState<string>();
   const [deleteVisible, setDeleteVisible] = useState(false);
+  const [addressCopied, setAddressCopied] = useState(false);
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const loadGeneration = useRef(0);
   const allowRemoval = useRef(false);
   const currentContactId = useRef(contactId);
   const deleteLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
+  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   useEffect(() => {
     currentContactId.current = contactId;
   }, [contactId]);
+  useEffect(
+    () => () => {
+      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
+    },
+    [],
+  );
   const load = useCallback(
     async (idToLoad: string) => {
       const generation = ++loadGeneration.current;
@@ -86,11 +96,20 @@ export default function ContactDetailScreen() {
   useFocusEffect(
     useCallback(() => {
       mounted.current = true;
+      if (copyFeedbackTimer.current) {
+        clearTimeout(copyFeedbackTimer.current);
+        copyFeedbackTimer.current = undefined;
+      }
+      setAddressCopied(false);
       if (contactId) void load(contactId);
       return () => {
         mounted.current = false;
         loadGeneration.current += 1;
         copyAction.release();
+        if (copyFeedbackTimer.current) {
+          clearTimeout(copyFeedbackTimer.current);
+          copyFeedbackTimer.current = undefined;
+        }
         setDeleteVisible(false);
       };
     }, [contactId, copyAction, load]),
@@ -242,6 +261,14 @@ export default function ContactDetailScreen() {
         ) {
           setError(undefined);
           setStatus(undefined);
+          setAddressCopied(true);
+          if (copyFeedbackTimer.current) {
+            clearTimeout(copyFeedbackTimer.current);
+          }
+          copyFeedbackTimer.current = setTimeout(() => {
+            setAddressCopied(false);
+            copyFeedbackTimer.current = undefined;
+          }, 1_800);
           AccessibilityInfo.announceForAccessibility("Full address copied");
         }
       } catch {
@@ -283,13 +310,14 @@ export default function ContactDetailScreen() {
               onChange={() => {
                 setError(undefined);
                 setStatus(undefined);
+                setAddressCopied(false);
               }}
               onSave={(value) => void save(value)}
             />
             <WrenButton
               accessibilityHint="Copies the complete wallet address"
               disabled={busy}
-              label="Copy full address"
+              label={addressCopied ? "Copied" : "Copy full address"}
               onPress={copyAddress}
               variant="secondary"
             />

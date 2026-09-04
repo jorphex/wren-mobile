@@ -77,10 +77,23 @@ test("contact detail exposes an explicit exact-address copy action", async () =>
     "utf8",
   );
   assert.match(source, /Clipboard\.setStringAsync\(contact\.address\)/u);
-  assert.match(source, /label="Copy full address"/u);
+  assert.match(
+    source,
+    /label=\{addressCopied \? "Copied" : "Copy full address"\}/u,
+  );
   assert.match(
     source,
     /AccessibilityInfo\.announceForAccessibility\("Full address copied"\)/u,
+  );
+  assert.match(
+    source,
+    /mounted\.current = true;[\s\S]*?setAddressCopied\(false\);[\s\S]*?if \(contactId\) void load\(contactId\)/u,
+    "copy feedback must reset whenever the route regains focus",
+  );
+  assert.match(
+    source,
+    /clearTimeout\(copyFeedbackTimer\.current\);\s*copyFeedbackTimer\.current = undefined;/u,
+    "cleared feedback timers must not retain a stale handle",
   );
   assert.match(source, /Full address could not be copied\./u);
 });
