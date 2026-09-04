@@ -214,7 +214,7 @@ const styles = StyleSheet.create({
   },
   glyph: {
     alignItems: "center",
-    backgroundColor: "rgba(20, 26, 22, 0.72)",
+    backgroundColor: wrenColors.filmFrame,
     borderColor: wrenColors.borderSubtle,
     borderRadius: 15,
     borderWidth: 1,

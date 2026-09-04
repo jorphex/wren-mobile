@@ -582,7 +582,7 @@ const styles = StyleSheet.create({
   },
   canonicalBlock: {
     alignSelf: "stretch",
-    backgroundColor: wrenColors.panel,
+    backgroundColor: wrenColors.filmFrame,
     borderColor: wrenColors.filmFrameBorder,
     borderRadius: wrenRadii.emphasized,
     borderWidth: 1,

@@ -66,8 +66,10 @@ class AndroidWrenSigningPresentationSourceTest {
     val ui = source("AndroidWrenSigningUi.kt")
     listOf(
       "Theme_Material_NoActionBar",
-      "WREN  ·  SECURE REVIEW",
       "Color.rgb(7, 9, 7)",
+      "Color.rgb(242, 239, 232)",
+      "Color.rgb(214, 210, 200)",
+      "Color.rgb(151, 145, 127)",
       "Color.rgb(14, 18, 16)",
       "Color.rgb(166, 138, 97)",
       "Color.rgb(223, 131, 119)",
@@ -94,6 +96,7 @@ class AndroidWrenSigningPresentationSourceTest {
       "action.alpha = if (enabled) 1f else 0.42f",
       "fun disclosure(",
     ).forEach { required -> assertTrue(required, ui.contains(required)) }
+    assertFalse(ui.contains("SECURE REVIEW"))
     assertTrue(ui.windowed("WrenSecureDialogAnimation".length).count { it == "WrenSecureDialogAnimation" } >= 2)
   }
 

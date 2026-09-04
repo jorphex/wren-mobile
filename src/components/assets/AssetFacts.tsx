@@ -49,10 +49,14 @@ export function AssetFact({
 }
 
 const styles = StyleSheet.create({
+  /* Mock section-label recipe, same as WrenLedger/WrenFormSection. */
   sectionLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiMedium,
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiSemibold,
+    fontSize: 12,
+    letterSpacing: 1.4,
+    lineHeight: 16,
+    textTransform: "uppercase",
   },
   fact: {
     flexDirection: "row",

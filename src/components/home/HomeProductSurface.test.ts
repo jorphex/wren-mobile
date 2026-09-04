@@ -36,7 +36,7 @@ test("Home delegates its visual hierarchy to shared native wallet components", (
     /disabled=\{controller\.busy \|\| !signingAccountPresent\}[\s\S]*label="Connect another"/u,
   );
   assert.match(home, /<HomeAssetSection/u);
-  assert.match(assets, /<WrenListSection/u);
+  assert.match(assets, /<WrenLedgerSection/u);
   assert.match(assets, /<AssetBalanceRow/u);
   assert.doesNotMatch(home, /function WalletAssetPreviewRow/u);
 });

@@ -38,9 +38,9 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   assert.match(shelf, /actions\.map\(/u);
   assert.match(shelf, /minHeight: wrenTargets\.action/u);
   assert.match(shelf, /action: \{ flex: 1, minHeight: wrenTargets\.action \}/u);
-  assert.match(ledger, /Perch's continuous flat navigation\/data collection/u);
+  assert.match(ledger, /Perch's single-card navigation\/data collection/u);
   assert.match(ledger, /export function WrenListSection/u);
-  assert.match(ledger, /<View style=\{styles\.collection\}>/u);
+  assert.match(ledger, /contentStyle=\{styles\.collection\}/u);
   assert.match(ledger, /<WrenFilmFrame/u);
   assert.doesNotMatch(ledger, /<WrenSunkenWell/u);
   assert.match(ledger, /function flattenRows/u);
@@ -74,6 +74,7 @@ test("shared primitives keep routes flat, target-sized, and safe at large text",
   assert.match(tokens, /export function useWrenLargeTextLayout\(\): boolean/u);
   assert.match(tokens, /return fontScale >= wrenTextScale\.large/u);
   assert.match(tokens, /emphasized: 12,/u);
+  assert.doesNotMatch(screen, /titleBird|wrenBirdArtwork/u);
 });
 
 test("status, sheets, and non-native review overlays make state and focus explicit", async () => {
@@ -140,6 +141,7 @@ test("status, sheets, and non-native review overlays make state and focus explic
   assert.doesNotMatch(review, /announceForAccessibility/u);
   assert.match(review, /<WrenScreen/u);
   assert.doesNotMatch(review, /WrenSheet/u);
+  assert.doesNotMatch(review, /wrenBirdArtwork|<Image/u);
   assert.match(review, /confirmDisabled\?: boolean/u);
   assert.match(review, /disabled=\{confirmDisabled\}/u);
   assert.match(review, /kind === "destructive" \? "danger" : "primary"/u);

@@ -12,8 +12,10 @@ export type WrenBackgroundProps = PropsWithChildren<{
 }>;
 
 /**
- * Perch's warm near-black canvas carries one restrained top fade and a static
- * low-opacity grain. Both layers are presentation-only and never animate.
+ * Perch's warm near-black canvas carries a bounded dusk-garden atmosphere:
+ * warm light above, quiet plum at the top-right, moss at the bottom-left, and
+ * one static grain tile. The gradients never span more of the route than the
+ * glow they represent, keeping transitions cheap and the center legible.
  */
 export function WrenBackground({
   children,
@@ -24,11 +26,29 @@ export function WrenBackground({
   return (
     <View style={[styles.root, style]} testID={testID}>
       <LinearGradient
-        colors={["rgba(19, 26, 21, 0.5)", "rgba(19, 26, 21, 0)"]}
+        colors={[
+          "rgba(201, 181, 148, 0.09)",
+          "rgba(201, 181, 148, 0.025)",
+          "rgba(201, 181, 148, 0)",
+        ]}
         end={{ x: 0.5, y: 1 }}
         pointerEvents="none"
         start={{ x: 0.5, y: 0 }}
-        style={styles.topFade}
+        style={styles.topAtmosphere}
+      />
+      <LinearGradient
+        colors={["rgba(92, 54, 92, 0.1)", "rgba(92, 54, 92, 0)"]}
+        end={{ x: 0, y: 1 }}
+        pointerEvents="none"
+        start={{ x: 1, y: 0 }}
+        style={styles.plumAtmosphere}
+      />
+      <LinearGradient
+        colors={["rgba(46, 88, 68, 0.12)", "rgba(46, 88, 68, 0)"]}
+        end={{ x: 1, y: 0 }}
+        pointerEvents="none"
+        start={{ x: 0, y: 1 }}
+        style={styles.mossAtmosphere}
       />
       <View style={[styles.content, contentStyle]}>{children}</View>
       <View pointerEvents="none" style={styles.grain}>
@@ -52,17 +72,31 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
   },
-  topFade: {
-    height: 150,
+  topAtmosphere: {
+    height: 280,
     left: 0,
     position: "absolute",
     right: 0,
     top: 0,
   },
+  plumAtmosphere: {
+    height: 240,
+    position: "absolute",
+    right: 0,
+    top: 0,
+    width: "68%",
+  },
+  mossAtmosphere: {
+    bottom: 0,
+    height: 260,
+    left: 0,
+    position: "absolute",
+    width: "72%",
+  },
   grain: {
     bottom: 0,
     left: 0,
-    opacity: 0.035,
+    opacity: 0.045,
     position: "absolute",
     right: 0,
     top: 0,

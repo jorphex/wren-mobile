@@ -17,8 +17,9 @@ The desktop-feel refinement in
 `screenshots/all.png` render is the current production composition reference.
 Its hierarchy is deliberate:
 one warm near-black canvas, a restrained global grain and top atmosphere,
-continuous flat rows with quiet hairlines, small contrast chips for identity
-marks, bounded cards only for forms/reviews/positions, and raised geometry only
+continuous flat rows grouped in one translucent card per collection, small
+contrast chips for identity marks, bounded cards for summaries/forms/reviews/positions,
+and raised geometry only
 for controls that can actually be pressed.
 Study balances, daily changes, counts, and activity rows are illustrative, not
 product data authority. Production shows them only when Wren owns truthful,
@@ -34,10 +35,12 @@ and tactile details, never in euphemisms for risk or authority.
   A short horizontal choice strip may scroll on its own axis when its options
   cannot reflow without losing meaning; it never replaces the vertical owner.
 - Keep route headers compact. A route has one visible title hierarchy and, when
-  needed, one short consequence-oriented subtitle.
-- Use continuous flat ledger rows for repeated information. One low-alpha
-  hairline may separate adjacent rows; never wrap an ordinary list in a raised
-  or sunken container and never turn each row into a card.
+  needed, one short consequence-oriented subtitle. Routine route and review
+  titles are text-only; bird artwork is reserved for onboarding, empty states,
+  and selected education.
+- Use one quiet translucent card for each repeated collection. Its rows remain
+  flat and continuous, with one low-alpha hairline between adjacent rows. Never
+  turn each row into a card or give passive collections raised/sunken control depth.
 - Use sheets only for short, reversible choices. They size to content, isolate
   accessibility focus, restore launcher focus, and never contain an
   authority-bearing decision.

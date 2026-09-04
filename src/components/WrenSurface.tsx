@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import { StyleSheet, View } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 
 import { wrenColors, wrenRadii, wrenShadows } from "../design/wren";
 
@@ -22,6 +23,13 @@ export function WrenFilmFrame({
 }: WrenFilmFrameProps) {
   return (
     <View style={[styles.frame, style]} testID={testID}>
+      <LinearGradient
+        colors={["rgba(255, 255, 255, 0.028)", "rgba(255, 255, 255, 0)"]}
+        end={{ x: 0.55, y: 1 }}
+        pointerEvents="none"
+        start={{ x: 0, y: 0 }}
+        style={StyleSheet.absoluteFill}
+      />
       <View style={[styles.frameContent, contentStyle]}>{children}</View>
     </View>
   );

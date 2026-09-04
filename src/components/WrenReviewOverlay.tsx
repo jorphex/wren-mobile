@@ -1,6 +1,6 @@
 import type { PropsWithChildren, RefObject } from "react";
 import { useEffect, useRef } from "react";
-import { AppState, Image, Modal, StyleSheet, Text, View } from "react-native";
+import { AppState, Modal, StyleSheet, Text, View } from "react-native";
 import {
   initialWindowMetrics,
   SafeAreaProvider,
@@ -174,22 +174,13 @@ export function WrenReviewOverlay({
             }
             hero={
               <View style={styles.hero}>
-                <View style={styles.titleRow}>
-                  <Image
-                    accessibilityElementsHidden
-                    accessibilityIgnoresInvertColors
-                    resizeMode="contain"
-                    source={wrenBirdArtwork}
-                    style={styles.bird}
-                  />
-                  <Text
-                    accessibilityRole="header"
-                    ref={titleRef}
-                    style={styles.title}
-                  >
-                    {title}
-                  </Text>
-                </View>
+                <Text
+                  accessibilityRole="header"
+                  ref={titleRef}
+                  style={styles.title}
+                >
+                  {title}
+                </Text>
                 {consequence ? (
                   <Text style={styles.consequence}>{consequence}</Text>
                 ) : null}
@@ -208,11 +199,7 @@ export function WrenReviewOverlay({
 const styles = StyleSheet.create({
   root: { backgroundColor: wrenColors.walletCanvas, flex: 1 },
   hero: { gap: wrenSpace[2] },
-  titleRow: { alignItems: "center", flexDirection: "row", gap: wrenSpace[2] },
-  bird: { height: 26, width: 26 },
   title: wrenTextStyles.sheetTitle,
   consequence: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   content: { gap: wrenSpace[3] },
 });
-
-const wrenBirdArtwork = require("../../assets/ui/wren-bird.png") as number;

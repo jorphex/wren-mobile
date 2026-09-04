@@ -69,7 +69,7 @@ function GroupedRows({ children }: PropsWithChildren) {
   ));
 }
 
-/** Perch's continuous flat navigation/data collection with quiet hairlines. */
+/** Perch's single-card navigation/data collection with quiet row hairlines. */
 export function WrenListSection({
   accessory,
   children,
@@ -94,9 +94,12 @@ export function WrenListSection({
           {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
         </View>
       ) : null}
-      <View style={styles.collection}>
+      <WrenFilmFrame
+        contentStyle={styles.collection}
+        seed={sectionFilmSeed(title)}
+      >
         <GroupedRows>{children}</GroupedRows>
-      </View>
+      </WrenFilmFrame>
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );

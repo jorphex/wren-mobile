@@ -15,6 +15,7 @@ import {
 import { wrenSelectionFeedback } from "../WrenHaptics";
 import { WrenIcon } from "../WrenIcon";
 import { WrenNotice } from "../WrenNotice";
+import { WrenFilmFrame } from "../WrenSurface";
 import { useWrenPressFeedback } from "../useWrenPressFeedback";
 
 export function HomeBalanceSummary({
@@ -54,7 +55,7 @@ export function HomeBalanceSummary({
         : nativeSymbol;
   return (
     <View style={styles.root}>
-      <View style={styles.summary}>
+      <WrenFilmFrame contentStyle={styles.summary}>
         <HomeBalanceDusk />
         <Text style={styles.label}>Portfolio balance</Text>
         <View style={styles.balanceRow}>
@@ -123,7 +124,7 @@ export function HomeBalanceSummary({
             />
           </Pressable>
         </View>
-      </View>
+      </WrenFilmFrame>
       {privacyError ? (
         <WrenNotice
           message={privacyError}

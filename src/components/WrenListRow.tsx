@@ -148,8 +148,10 @@ const styles = StyleSheet.create({
     width: 34,
   },
   copy: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
-  title: wrenTextStyles.body,
-  titleSelected: { fontFamily: wrenFonts.uiMedium },
+  /* Mock row voice: the primary line is semibold (t1 600) with the muted
+    secondary below it; the desktop account rows carry the same weight. */
+  title: { ...wrenTextStyles.body, fontFamily: wrenFonts.uiSemibold },
+  titleSelected: { fontFamily: wrenFonts.uiSemibold },
   subtitle: {
     ...wrenTextStyles.small,
     color: wrenColors.textMuted,

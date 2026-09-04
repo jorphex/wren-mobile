@@ -60,7 +60,6 @@ internal object AndroidWrenSigningPresentationPolicy {
 /** Presentation-only visual grammar shared by native signing and transaction-review surfaces. */
 internal object AndroidWrenSigningUi {
   val DIALOG_THEME: Int = android.R.style.Theme_Material_NoActionBar
-  const val EYEBROW = "WREN  ·  SECURE REVIEW"
 
   val canvas: Int = Color.rgb(7, 9, 7)
   val inset: Int = Color.rgb(5, 8, 6)
@@ -69,10 +68,10 @@ internal object AndroidWrenSigningUi {
   val border: Int = Color.rgb(43, 53, 45)
   val bevelLight: Int = Color.rgb(57, 69, 60)
   val bevelDeep: Int = Color.rgb(5, 8, 6)
-  val textPrimary: Int = Color.rgb(242, 244, 239)
-  val textSecondary: Int = Color.rgb(198, 207, 196)
-  val textMuted: Int = Color.rgb(137, 149, 139)
-  val textDisabled: Int = Color.rgb(99, 108, 101)
+  val textPrimary: Int = Color.rgb(242, 239, 232)
+  val textSecondary: Int = Color.rgb(214, 210, 200)
+  val textMuted: Int = Color.rgb(151, 145, 127)
+  val textDisabled: Int = Color.rgb(109, 117, 104)
   val gold: Int = Color.rgb(166, 138, 97)
   val goldEdge: Int = Color.rgb(200, 172, 129)
   val goldActive: Int = Color.rgb(148, 121, 83)
@@ -115,7 +114,6 @@ internal object AndroidWrenSigningUi {
       gravity = Gravity.TOP
       setPadding(context.dp(20), context.dp(12), context.dp(20), context.dp(20))
       setBackgroundColor(canvas)
-      addView(eyebrow(context))
       content()
     }
     return ScrollView(context).apply {
@@ -139,7 +137,7 @@ internal object AndroidWrenSigningUi {
         )
         insets
       }
-      val title = body.getChildAt(1) as TextView
+      val title = body.getChildAt(0) as TextView
       title.isFocusable = true
       ViewCompat.setAccessibilityPaneTitle(this, title.text)
       if (motionEnabled(context)) {
@@ -625,19 +623,6 @@ internal object AndroidWrenSigningUi {
       border,
       radiusDp = 12,
     )
-
-  private fun eyebrow(context: Context): TextView = TextView(context).apply {
-    text = EYEBROW
-    setTextColor(gold)
-    textSize = 12f
-    typeface = uiMediumTypeface
-    letterSpacing = 0.08f
-    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    layoutParams = LinearLayout.LayoutParams(
-      LinearLayout.LayoutParams.MATCH_PARENT,
-      LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = context.dp(8) }
-  }
 
   private fun buttonBackground(
     context: Context,

@@ -2,7 +2,6 @@ import type { PropsWithChildren, ReactNode } from "react";
 import type { ScrollViewProps, StyleProp, ViewStyle } from "react-native";
 import {
   KeyboardAvoidingView,
-  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -73,18 +72,9 @@ export function WrenScreen({
             accessibilityRole="header"
             style={[styles.titleBlock, tabRoot && styles.tabTitleBlock]}
           >
-            <View style={styles.titleIdentity}>
-              <Image
-                accessibilityIgnoresInvertColors
-                accessibilityElementsHidden
-                resizeMode="contain"
-                source={wrenBirdArtwork}
-                style={styles.titleBird}
-              />
-              <Text style={[styles.title, tabRoot && styles.tabTitle]}>
-                {title}
-              </Text>
-            </View>
+            <Text style={[styles.title, tabRoot && styles.tabTitle]}>
+              {title}
+            </Text>
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
           </View>
           {tabRoot && headerAction ? (
@@ -216,12 +206,6 @@ const styles = StyleSheet.create({
     minWidth: wrenTargets.action,
   },
   titleBlock: { gap: wrenSpace[2] },
-  titleIdentity: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: wrenSpace[2],
-  },
-  titleBird: { height: 26, width: 26 },
   title: wrenTextStyles.title,
   tabTitle: {
     fontSize: wrenType.tabTitle,
@@ -240,5 +224,3 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.68 },
   disabled: { opacity: 0.42 },
 });
-
-const wrenBirdArtwork = require("../../assets/ui/wren-bird.png") as number;
