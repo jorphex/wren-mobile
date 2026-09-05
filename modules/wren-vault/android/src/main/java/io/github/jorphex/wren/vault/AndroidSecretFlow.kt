@@ -868,11 +868,11 @@ internal class AndroidSecretFlowController(
     body: String,
     action: String,
     onAction: () -> Unit,
-  ): android.view.View = root(context) {
+  ): android.view.View = rootWithPinnedActions(context, 2) {
     addView(label(context, title, 26))
     addView(label(context, body, 17))
-    addView(button(context, action, onAction))
     addView(button(context, "Cancel", ::cancelByUser, secondary = true))
+    addView(button(context, action, onAction))
   }
 
   private fun importScreen(
@@ -880,7 +880,7 @@ internal class AndroidSecretFlowController(
     title: String,
     body: String,
     privateKey: Boolean,
-  ): android.view.View = root(context) {
+  ): android.view.View = rootWithPinnedActions(context, 2) {
     addView(label(context, title, 26))
     addView(label(context, body, 17))
     val field = hardenedSecretInput(context, privateKey)
@@ -894,16 +894,16 @@ internal class AndroidSecretFlowController(
       labelFor = field.id
     })
     addView(field)
+    addView(button(context, "Cancel", ::cancelByUser, secondary = true))
     addView(button(context, "Import", {
       if (privateKey) startImportPrivateKey() else startImportMnemonic()
     }))
-    addView(button(context, "Cancel", ::cancelByUser, secondary = true))
   }
 
   private fun backupWarningScreen(
     context: Context,
     createdDuringThisFlow: Boolean = false,
-  ): android.view.View = root(context) {
+  ): android.view.View = rootWithPinnedActions(context, 2) {
     addView(label(context, if (createdDuringThisFlow) "Wallet created — back it up" else "Back up your recovery phrase", 26))
     addView(label(
       context,
@@ -917,7 +917,7 @@ internal class AndroidSecretFlowController(
         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
         intArrayOf(WREN_GOLD, WREN_TEXT_MUTED),
       )
-      typeface = AndroidWrenSigningUi.uiTypeface
+      typeface = AndroidWrenSigningUi.uiTypeface(context)
       textSize = 15f
       minHeight = dp(48)
       setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -933,11 +933,11 @@ internal class AndroidSecretFlowController(
       show.isEnabled = checked
     }
     addView(acknowledgement)
-    addView(show)
     addView(button(context, if (createdDuringThisFlow) "Finish backup later" else "Cancel", ::cancelByUser, secondary = true))
+    addView(show)
   }
 
-  private fun deleteWarningScreen(context: Context): android.view.View = root(context) {
+  private fun deleteWarningScreen(context: Context): android.view.View = rootWithPinnedActions(context, 2) {
     addView(label(context, "Permanently delete vault?", 26))
     addView(label(
       context,
@@ -951,7 +951,7 @@ internal class AndroidSecretFlowController(
         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
         intArrayOf(WREN_DANGER, WREN_TEXT_MUTED),
       )
-      typeface = AndroidWrenSigningUi.uiTypeface
+      typeface = AndroidWrenSigningUi.uiTypeface(context)
       textSize = 15f
       minHeight = dp(48)
       setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -989,7 +989,7 @@ internal class AndroidSecretFlowController(
     this.text = text
     setTextColor(WREN_GOLD)
     textSize = 12f
-    typeface = AndroidWrenSigningUi.uiMediumTypeface
+    typeface = AndroidWrenSigningUi.uiMediumTypeface(context)
     letterSpacing = 0.08f
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1001,7 +1001,7 @@ internal class AndroidSecretFlowController(
     this.text = text
     setTextColor(WREN_TEXT_PRIMARY)
     textSize = 16f
-    typeface = AndroidWrenSigningUi.monoTypeface
+    typeface = AndroidWrenSigningUi.monoTypeface(context)
     setLineSpacing(dp(3).toFloat(), 1f)
     breakStrategy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       LineBreaker.BREAK_STRATEGY_SIMPLE
@@ -1044,7 +1044,7 @@ internal class AndroidSecretFlowController(
     hint = if (privateKey) "Private key" else "Recovery phrase"
     setHintTextColor(WREN_TEXT_MUTED)
     setTextColor(WREN_TEXT_PRIMARY)
-    typeface = AndroidWrenSigningUi.monoTypeface
+    typeface = AndroidWrenSigningUi.monoTypeface(context)
     textSize = 15f
     minHeight = dp(if (singleWord) 52 else 56)
     setPadding(dp(12), dp(if (singleWord) 10 else 14), dp(12), dp(if (singleWord) 10 else 14))
@@ -2698,7 +2698,7 @@ internal class AndroidSecretFlowController(
   ): StateListDrawable = StateListDrawable().apply {
     fun shape(color: Int, stroke: Int? = null) = GradientDrawable().apply {
       setColor(color)
-      cornerRadius = dp(5).toFloat()
+      cornerRadius = dp(9).toFloat()
       if (stroke != null) setStroke(dp(1), stroke)
     }
     fun tactileShape(color: Int, lightEdge: Int): LayerDrawable = LayerDrawable(
@@ -2730,8 +2730,8 @@ internal class AndroidSecretFlowController(
   private fun fieldBackground(): StateListDrawable = StateListDrawable().apply {
     fun shape(stroke: Int) = GradientDrawable().apply {
       setColor(WREN_INSET)
-      cornerRadius = dp(5).toFloat()
-      setStroke(dp(2), stroke)
+      cornerRadius = dp(9).toFloat()
+      setStroke(dp(1), stroke)
     }
     addState(intArrayOf(android.R.attr.state_focused), shape(WREN_GOLD))
     addState(intArrayOf(-android.R.attr.state_enabled), shape(WREN_ELEVATED))
@@ -2740,7 +2740,7 @@ internal class AndroidSecretFlowController(
 
   private fun panelBackground(): GradientDrawable = GradientDrawable().apply {
     setColor(WREN_PANEL)
-    cornerRadius = dp(5).toFloat()
+    cornerRadius = dp(10).toFloat()
     setStroke(dp(1), WREN_BORDER)
   }
 
@@ -2787,7 +2787,7 @@ internal class AndroidSecretFlowController(
           contentDescription = "Word $position, $word"
           setTextColor(WREN_TEXT_PRIMARY)
           textSize = 16f
-          typeface = AndroidWrenSigningUi.uiMediumTypeface
+          typeface = AndroidWrenSigningUi.uiMediumTypeface(context)
           minHeight = dp(48)
           gravity = Gravity.CENTER_VERTICAL
           setPadding(dp(12), dp(10), dp(12), dp(10))

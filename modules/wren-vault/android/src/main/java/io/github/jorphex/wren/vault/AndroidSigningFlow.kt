@@ -859,7 +859,7 @@ internal class AndroidSigningFlowController(
     messageFormatText?.text = if (showingHex) "Raw hex" else "Text"
     messageText?.apply {
       text = if (shown.isEmpty()) "(empty message)" else shown
-      typeface = if (showingHex) AndroidWrenSigningUi.monoTypeface else AndroidWrenSigningUi.uiTypeface
+      typeface = if (showingHex) AndroidWrenSigningUi.monoTypeface(context) else AndroidWrenSigningUi.uiTypeface(context)
     }
     expansionButton?.apply {
       visibility = if (requiresExpansion) View.VISIBLE else View.GONE

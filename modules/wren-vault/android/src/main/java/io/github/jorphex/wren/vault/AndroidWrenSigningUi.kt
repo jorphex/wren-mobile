@@ -26,6 +26,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
 import androidx.core.widget.CompoundButtonCompat
 
@@ -78,11 +79,14 @@ internal object AndroidWrenSigningUi {
   val clay: Int = Color.rgb(223, 131, 119)
   val clayActive: Int = Color.rgb(195, 105, 96)
 
-  // Expo-registered fonts are not Android resources. Programmatic secure views therefore use
-  // deterministic system fallbacks until Wren deliberately bundles matching res/font assets.
-  val uiTypeface: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-  val uiMediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-  val monoTypeface: Typeface = Typeface.create("monospace", Typeface.NORMAL)
+  // The protected Android presenters use the same bundled masters as React Native.
+  // ResourcesCompat caches the immutable typefaces without retaining an Activity.
+  fun uiTypeface(context: Context): Typeface =
+    requireNotNull(ResourcesCompat.getFont(context, R.font.wren_body))
+  fun uiMediumTypeface(context: Context): Typeface =
+    requireNotNull(ResourcesCompat.getFont(context, R.font.wren_medium))
+  fun monoTypeface(context: Context): Typeface =
+    requireNotNull(ResourcesCompat.getFont(context, R.font.wren_mono))
 
   @Suppress("DEPRECATION")
   fun styleDialog(dialog: Dialog) {
@@ -112,13 +116,13 @@ internal object AndroidWrenSigningUi {
   ): ScrollView {
     val body = vertical(context).apply {
       gravity = Gravity.TOP
-      setPadding(context.dp(20), context.dp(12), context.dp(20), context.dp(20))
+      setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(16))
       setBackgroundColor(canvas)
       content()
     }
     return ScrollView(context).apply {
       isFillViewport = true
-      clipToPadding = false
+      clipToPadding = true
       setBackgroundColor(canvas)
       addView(
         body,
@@ -129,11 +133,12 @@ internal object AndroidWrenSigningUi {
       )
       setOnApplyWindowInsetsListener { _, insets ->
         val bars = systemBarInsets(insets)
+        setPadding(bars[0], bars[1], bars[2], bars[3])
         body.setPadding(
-          context.dp(20) + bars[0],
-          context.dp(12) + bars[1],
-          context.dp(20) + bars[2],
-          context.dp(20) + bars[3],
+          context.dp(16),
+          context.dp(12),
+          context.dp(16),
+          context.dp(16),
         )
         insets
       }
@@ -174,7 +179,7 @@ internal object AndroidWrenSigningUi {
         LinearLayout.LayoutParams.WRAP_CONTENT,
       )
       setBackgroundColor(canvas)
-      setPadding(context.dp(20), context.dp(10), context.dp(20), context.dp(12))
+      setPadding(context.dp(16), context.dp(10), context.dp(16), context.dp(12))
       actions.forEachIndexed { index, action ->
         action.layoutParams = if (stackActions) {
           LinearLayout.LayoutParams(
@@ -222,10 +227,11 @@ internal object AndroidWrenSigningUi {
     }
     scroll.setOnApplyWindowInsetsListener { _, insets ->
       val bars = systemBarInsets(insets)
+      scroll.setPadding(bars[0], bars[1], bars[2], 0)
       body.setPadding(
-        context.dp(20) + bars[0],
-        context.dp(12) + bars[1],
-        context.dp(20) + bars[2],
+        context.dp(16),
+        context.dp(12),
+        context.dp(16),
         context.dp(12),
       )
       insets
@@ -233,9 +239,9 @@ internal object AndroidWrenSigningUi {
     layout.setOnApplyWindowInsetsListener { _, insets ->
       val bars = systemBarInsets(insets)
       footer.setPadding(
-        context.dp(20) + bars[0],
+        context.dp(16) + bars[0],
         context.dp(8),
-        context.dp(20) + bars[2],
+        context.dp(16) + bars[2],
         context.dp(12) + bars[3],
       )
       insets
@@ -251,6 +257,25 @@ internal object AndroidWrenSigningUi {
     )
   }
 
+  /** One passive collection, with its label inside the same quiet frame. */
+  fun collection(
+    context: Context,
+    title: String,
+    content: LinearLayout.() -> Unit,
+  ): LinearLayout = vertical(context).apply {
+    background = panelBackground(context, insetPanel = true)
+    setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+    layoutParams = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply { topMargin = context.dp(12) }
+    addView(label(context, title.uppercase(java.util.Locale.ROOT), 18, heading = true).apply {
+      setTextColor(textMuted)
+      letterSpacing = 0.08f
+    })
+    content()
+  }
+
   fun label(
     context: Context,
     content: String,
@@ -260,23 +285,23 @@ internal object AndroidWrenSigningUi {
     val role = AndroidWrenSigningPresentationPolicy.labelRole(size, heading)
     text = content
     textSize = when (role) {
-      AndroidWrenSigningTextRole.TITLE -> 20f
-      AndroidWrenSigningTextRole.SECTION -> 16f
+      AndroidWrenSigningTextRole.TITLE -> 19f
+      AndroidWrenSigningTextRole.SECTION -> 11f
       AndroidWrenSigningTextRole.FACT_LABEL -> 12f
-      else -> size.toFloat()
+      else -> minOf(size.toFloat(), 13f)
     }
     setTextColor(
       when (role) {
-        AndroidWrenSigningTextRole.FACT_LABEL -> gold
+        AndroidWrenSigningTextRole.FACT_LABEL -> textMuted
         AndroidWrenSigningTextRole.BODY -> textSecondary
         else -> textPrimary
       },
     )
     typeface = when (role) {
-      AndroidWrenSigningTextRole.TITLE,
+      AndroidWrenSigningTextRole.TITLE -> uiMediumTypeface(context)
       AndroidWrenSigningTextRole.SECTION,
-      AndroidWrenSigningTextRole.FACT_LABEL -> uiMediumTypeface
-      else -> uiTypeface
+      AndroidWrenSigningTextRole.FACT_LABEL -> monoTypeface(context)
+      else -> uiTypeface(context)
     }
     setLineSpacing(0f, 1.08f)
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -306,16 +331,16 @@ internal object AndroidWrenSigningUi {
     when (AndroidWrenSigningPresentationPolicy.valueRole(monospace, strong)) {
       AndroidWrenSigningTextRole.PRIMARY_FACT -> {
         setTextColor(textPrimary)
-        textSize = 19f
-        typeface = uiMediumTypeface
+        textSize = 18f
+        typeface = uiMediumTypeface(context)
       }
       AndroidWrenSigningTextRole.TECHNICAL -> {
         setTextColor(textSecondary)
-        typeface = monoTypeface
+        typeface = monoTypeface(context)
       }
       else -> {
         setTextColor(textSecondary)
-        typeface = uiTypeface
+        typeface = uiTypeface(context)
       }
     }
     setHorizontallyScrolling(false)
@@ -341,7 +366,7 @@ internal object AndroidWrenSigningUi {
     monospace: Boolean = false,
     strong: Boolean = false,
   ): View {
-    val stacked = context.resources.configuration.fontScale >= 1.35f
+    val stacked = context.resources.configuration.fontScale >= 1.35f || content.length > 22
     val headingView = label(context, heading, 13, heading = true).apply {
       ViewCompat.setAccessibilityHeading(this, false)
       layoutParams = if (stacked) {
@@ -392,7 +417,7 @@ internal object AndroidWrenSigningUi {
     setPadding(0, context.dp(8), 0, context.dp(10))
     addView(value(context, amount, monospace = true, strong = true).apply {
       textSize = 26f
-      typeface = uiMediumTypeface
+      typeface = uiMediumTypeface(context)
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -402,7 +427,7 @@ internal object AndroidWrenSigningUi {
       text = network
       setTextColor(textMuted)
       textSize = 13f
-      typeface = uiMediumTypeface
+      typeface = uiMediumTypeface(context)
       letterSpacing = 0.04f
       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
     })
@@ -414,7 +439,7 @@ internal object AndroidWrenSigningUi {
     text = content
     setTextColor(textSecondary)
     textSize = 13f
-    typeface = uiTypeface
+    typeface = uiTypeface(context)
     setLineSpacing(0f, 1.1f)
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
     layoutParams = LinearLayout.LayoutParams(
@@ -438,7 +463,7 @@ internal object AndroidWrenSigningUi {
     minHeight = context.dp(48)
     minimumHeight = context.dp(48)
     minimumWidth = 0
-    typeface = uiMediumTypeface
+    typeface = uiMediumTypeface(context)
     textSize = 15f
     gravity = Gravity.CENTER
     setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(12))
@@ -509,7 +534,7 @@ internal object AndroidWrenSigningUi {
     minHeight = context.dp(48)
     minimumHeight = context.dp(48)
     minimumWidth = 0
-    typeface = uiMediumTypeface
+    typeface = uiMediumTypeface(context)
     textSize = 14f
     gravity = Gravity.CENTER_VERTICAL or Gravity.START
     setPadding(0, context.dp(8), 0, context.dp(8))
@@ -550,7 +575,7 @@ internal object AndroidWrenSigningUi {
     minHeight = context.dp(48)
     setTextColor(textPrimary)
     textSize = 16f
-    typeface = uiTypeface
+    typeface = uiTypeface(context)
     setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
     background = panelBackground(context)
     CompoundButtonCompat.setButtonTintList(this, ColorStateList.valueOf(gold))
@@ -621,7 +646,7 @@ internal object AndroidWrenSigningUi {
       context,
       if (insetPanel) inset else panel,
       border,
-      radiusDp = 12,
+      radiusDp = 10,
     )
 
   private fun buttonBackground(

@@ -166,12 +166,22 @@ internal class AndroidNativeTransferSigningFlowController(
     ).joinToString("  ·  ")
     return root(context) {
       addView(label(context, "Review transfer", 28, heading = true))
-      addView(AndroidWrenSigningUi.transferHero(context, review.amount, request.chain.name, supportingText))
-      section(context, request.contact?.let { "To · ${it.label}" } ?: "To", request.recipientAddress, mono = true)
-      section(context, if (review.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom", review.maximumFee, mono = true)
-      section(context, "Total max debit", review.maximumTotal, mono = true, strong = true)
-      section(context, "Balance after", review.balanceAfter, mono = true)
-      section(context, "From", request.signer.address, mono = true)
+      addView(AndroidWrenSigningUi.collection(context, "From") {
+        addView(value(context, request.signer.address, mono = true))
+        addView(AndroidWrenSigningUi.contextLine(context, request.chain.name))
+      })
+      addView(AndroidWrenSigningUi.collection(context, "Amount") {
+        addView(AndroidWrenSigningUi.transferHero(context, review.amount, request.chain.name))
+      })
+      addView(AndroidWrenSigningUi.collection(context, request.contact?.let { "To · ${it.label}" } ?: "To") {
+        addView(value(context, request.recipientAddress, mono = true))
+      })
+      addView(AndroidWrenSigningUi.collection(context, "Fee") {
+        section(context, if (review.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom", review.maximumFee, mono = true)
+        section(context, "Total max debit", review.maximumTotal, mono = true, strong = true)
+        section(context, "Balance after", review.balanceAfter, mono = true)
+        addView(AndroidWrenSigningUi.contextLine(context, supportingText))
+      })
 
       val details = vertical(context).apply {
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
