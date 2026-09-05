@@ -27,7 +27,7 @@ describe("onboarding route parameters", () => {
     assert.match(welcome, /actionShelf=/u);
     assert.match(welcome, /useWindowDimensions\(\)/u);
     assert.match(welcome, /const compactHeight = height <= 600/u);
-    assert.match(welcome, /size=\{compactHeight \? 56 : 72\}/u);
+    assert.match(welcome, /<WrenMark accessibilityLabel="Wren" size=\{40\}/u);
     assert.doesNotMatch(start, /setTimeout/u);
     assert.doesNotMatch(start, /router\.(?:push|navigate)/u);
     assert.match(start, /router\.replace\("\/onboarding"\)/u);

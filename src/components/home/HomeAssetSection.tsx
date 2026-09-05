@@ -1,3 +1,4 @@
+import { WrenIcon } from "../WrenIcon";
 import { Pressable, StyleSheet, Text } from "react-native";
 
 import {
@@ -195,8 +196,8 @@ export function HomeAssetContinuation({
       onPress={onPress}
       style={({ pressed }) => [styles.continuation, pressed && styles.pressed]}
     >
-      <Text style={styles.continuationLabel}>More assets</Text>
-      <Text style={styles.continuationAction}>View all ›</Text>
+      <Text style={styles.continuationLabel}>View all</Text>
+      <WrenIcon name="chevron-right" size={16} color={wrenColors.textMuted} />
     </Pressable>
   );
 }

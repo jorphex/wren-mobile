@@ -219,9 +219,7 @@ export default function NetworksScreen() {
     const hasSecondaryActions = canDelete;
     return (
       <View key={chain.id} style={styles.chain}>
-        <View
-          style={[styles.chainPrimary, largeText && styles.chainPrimaryLarge]}
-        >
+        <View style={styles.chainPrimary}>
           <NetworkIdentityButton
             chain={chain}
             disabled={mutationBusy}
@@ -280,12 +278,7 @@ export default function NetworksScreen() {
 
   return (
     <>
-      <WrenScreen
-        backLabel="Control"
-        onBack={leaveNetworks}
-        subtitle="Choose which networks are available in Wren."
-        title="Networks"
-      >
+      <WrenScreen backLabel="Control" onBack={leaveNetworks} title="Networks">
         {!snapshot && (loadError || loadingVisible) ? (
           <WrenStateView
             {...(loadError
@@ -394,8 +387,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[1],
   },
-  chainPrimaryLarge: { alignItems: "stretch", flexDirection: "column" },
   chainIdentity: {
+    minHeight: 48,
     alignItems: "center",
     flex: 1,
     flexDirection: "row",

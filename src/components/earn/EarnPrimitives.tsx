@@ -123,14 +123,14 @@ export function EarnVaultRow({
           <View style={styles.vaultIdentity}>
             <Text
               ellipsizeMode="tail"
-              numberOfLines={stacked ? 2 : 1}
+              numberOfLines={stacked ? undefined : 1}
               style={styles.vaultName}
             >
               {item.vault.name}
             </Text>
             <Text
               ellipsizeMode="tail"
-              numberOfLines={1}
+              numberOfLines={stacked ? undefined : 1}
               style={styles.vaultAsset}
             >
               {item.vault.asset.symbol} · {item.vault.chainName} · {risk} risk
@@ -152,6 +152,7 @@ export function EarnVaultRow({
           <Text style={styles.vaultNetwork}>{networkStatus}</Text>
         ) : null}
       </View>
+      <WrenIcon name="chevron-right" size={16} color={wrenColors.textMuted} />
     </Pressable>
   );
 }
@@ -302,19 +303,20 @@ const styles = StyleSheet.create({
   },
   vaultAsset: {
     color: wrenColors.textTertiary,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 13,
-    lineHeight: 18,
+    fontFamily: wrenFonts.monoRegular,
+    fontSize: 11,
+    lineHeight: 16,
   },
-  vaultObservation: { alignItems: "flex-end", minWidth: 96 },
+  vaultObservation: { alignItems: "flex-end", minWidth: 54 },
   vaultObservationStacked: {
     alignItems: "flex-start",
     minWidth: 0,
   },
   vaultApy: {
-    ...wrenTextStyles.sheetTitle,
+    ...wrenTextStyles.mono,
+    fontSize: 13,
     color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.monoMedium,
+    fontFamily: wrenFonts.monoSemibold,
   },
   vaultApyLabel: {
     ...wrenTextStyles.caption,

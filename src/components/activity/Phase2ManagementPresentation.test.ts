@@ -70,7 +70,7 @@ test("review overlays restore focus to an exact launcher or stable editor target
   assert.match(screen, /borderRadius: wrenRadii\.chip/u);
   assert.match(
     endpoints,
-    /<Text[\s\S]*ref=\{editorFocusRef\}[\s\S]*RPC endpoints/u,
+    /<Text[\s\S]*ref=\{editorFocusRef\}[\s\S]*Wren tries enabled endpoints/u,
   );
   assert.match(endpoints, /restoreFocusRef=\{editorFocusRef\}/u);
 });

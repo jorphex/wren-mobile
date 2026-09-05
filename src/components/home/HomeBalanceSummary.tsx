@@ -5,11 +5,8 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import {
   wrenColors,
   wrenFonts,
-  wrenPressedBevels,
   wrenRadii,
-  wrenShadows,
   wrenSpace,
-  wrenTactileBevels,
   wrenTextStyles,
 } from "../../design/wren";
 import { wrenSelectionFeedback } from "../WrenHaptics";
@@ -57,7 +54,35 @@ export function HomeBalanceSummary({
     <View style={styles.root}>
       <WrenFilmFrame contentStyle={styles.summary}>
         <HomeBalanceDusk />
-        <Text style={styles.label}>Portfolio balance</Text>
+        <View style={styles.labelRow}>
+          <Text style={styles.label}>Portfolio balance</Text>
+          <Pressable
+            accessibilityHint={
+              balancesVisible ? "Hide balance amounts" : "Show balance amounts"
+            }
+            accessibilityLabel={
+              balancesVisible ? "Hide balances" : "Show balances"
+            }
+            accessibilityRole="button"
+            accessibilityState={{
+              busy: privacySaving,
+              disabled: privacySaving,
+            }}
+            disabled={privacySaving}
+            onPress={onTogglePrivacy}
+            style={({ pressed }) => [
+              styles.visibility,
+              pressed && styles.pressed,
+              privacySaving && styles.disabled,
+            ]}
+          >
+            <WrenIcon
+              color={wrenColors.textSecondary}
+              name={balancesVisible ? "eye" : "eye-off"}
+              size={18}
+            />
+          </Pressable>
+        </View>
         <View style={styles.balanceRow}>
           <Pressable
             accessibilityHint={`Switch between US dollars and ${nativeUnitLabel}`}
@@ -96,32 +121,6 @@ export function HomeBalanceSummary({
               ) : null}
               <Text style={styles.unitLabel}>{visibleUnitLabel}</Text>
             </Animated.View>
-          </Pressable>
-          <Pressable
-            accessibilityHint={
-              balancesVisible ? "Hide balance amounts" : "Show balance amounts"
-            }
-            accessibilityLabel={
-              balancesVisible ? "Hide balances" : "Show balances"
-            }
-            accessibilityRole="button"
-            accessibilityState={{
-              busy: privacySaving,
-              disabled: privacySaving,
-            }}
-            disabled={privacySaving}
-            onPress={onTogglePrivacy}
-            style={({ pressed }) => [
-              styles.visibility,
-              pressed && styles.pressed,
-              privacySaving && styles.disabled,
-            ]}
-          >
-            <WrenIcon
-              color={wrenColors.textSecondary}
-              name={balancesVisible ? "eye" : "eye-off"}
-              size={18}
-            />
           </Pressable>
         </View>
       </WrenFilmFrame>
@@ -192,6 +191,13 @@ const styles = StyleSheet.create({
     top: 0,
     zIndex: 0,
   },
+  labelRow: {
+    marginTop: -8,
+    marginBottom: -4,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   balanceRow: {
     alignItems: "center",
     flexDirection: "row",
@@ -201,8 +207,8 @@ const styles = StyleSheet.create({
   label: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiSemibold,
-    letterSpacing: 0.6,
+    fontFamily: wrenFonts.monoSemibold,
+    letterSpacing: 1.4,
     textTransform: "uppercase",
     zIndex: 1,
   },
@@ -231,8 +237,6 @@ const styles = StyleSheet.create({
   },
   errorValue: { ...wrenTextStyles.body, color: wrenColors.danger },
   unitBadge: {
-    ...wrenShadows.control,
-    ...wrenTactileBevels.neutral,
     alignItems: "center",
     borderRadius: wrenRadii.control,
     justifyContent: "center",
@@ -241,14 +245,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: wrenSpace[2],
   },
   unitBadgePressed: {
-    ...wrenPressedBevels.neutral,
     backgroundColor: wrenColors.active,
     elevation: 0,
   },
   unitLabel: {
     ...wrenTextStyles.caption,
-    color: wrenColors.gold,
-    fontFamily: wrenFonts.monoSemibold,
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.monoRegular,
   },
   unitFocusRing: {
     borderColor: wrenColors.focus,

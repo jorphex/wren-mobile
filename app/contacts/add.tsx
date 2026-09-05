@@ -277,7 +277,6 @@ export default function AddContactScreen() {
         backDisabled={busy}
         backLabel="Contacts"
         onBack={goBack}
-        subtitle="Saved labels are reusable across EVM networks."
         title="Add contact"
       >
         <ContactEditor

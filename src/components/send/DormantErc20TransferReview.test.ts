@@ -40,7 +40,7 @@ test("qualification token flow re-resolves ENS and delegates exact preflight to 
   assert.match(flow, /executeAndSubmitErc20Transfer/u);
   assert.doesNotMatch(flow, /buildProductionErc20TransferPreflight/u);
   assert.doesNotMatch(flow, /Erc20FinalCheck/u);
-  assert.match(presentation, /<WrenFormSection title="Transfer">/u);
+  assert.match(presentation, /<WrenFormSection title="From">/u);
   assert.match(flow, /AppState\.addEventListener\("change"/u);
   assert.match(flow, /cancelProductionTransactionExecution/u);
   assert.match(flow, /appIsActive\.current/u);

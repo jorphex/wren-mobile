@@ -67,7 +67,7 @@ test("Wallet, Activity, and Control are real Expo Router tabs", async () => {
   assert.doesNotMatch(wallet, /walletAssetOverflow|Assets · \+/u);
   assert.doesNotMatch(homeAssets, /assetCountLabel|\{count\} assets?/u);
   assert.match(homeAssets, /More assets/u);
-  assert.match(homeAssets, /View all ›/u);
+  assert.match(homeAssets, /View all<\/Text>/u);
   assert.doesNotMatch(homeAssets, /accessory=\{/u);
   assert.match(homeAssets, /if \(!presentation\) \{/u);
   assert.match(wallet, /balance\.snapshot\.baseUnits === 0n\) continue/u);

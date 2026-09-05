@@ -397,7 +397,10 @@ export default function ContactsScreen() {
                   label="Import"
                   onPress={() => void importContacts()}
                   ref={importLauncherRef}
-                  style={styles.archiveButton}
+                  style={[
+                    styles.archiveButton,
+                    largeText && styles.archiveButtonLarge,
+                  ]}
                   variant="secondary"
                 />
                 <WrenButton
@@ -406,7 +409,10 @@ export default function ContactsScreen() {
                   label="Export"
                   onPress={() => void exportContacts()}
                   ref={exportLauncherRef}
-                  style={styles.archiveButton}
+                  style={[
+                    styles.archiveButton,
+                    largeText && styles.archiveButtonLarge,
+                  ]}
                   variant="secondary"
                 />
               </View>
@@ -531,6 +537,7 @@ const styles = StyleSheet.create({
   archiveActions: { flexDirection: "row", gap: wrenSpace[3] },
   archiveActionsLarge: { flexDirection: "column" },
   archiveButton: { flex: 1 },
+  archiveButtonLarge: { flex: 0 },
 });
 
 function contactProvenance(contact: Contact): string | undefined {

@@ -30,6 +30,7 @@ import {
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
+import { WrenFormSection } from "../../src/components/WrenLedger";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import {
@@ -334,10 +335,7 @@ export default function AddAssetScreen() {
         }
       >
         {stage === "address" ? (
-          <View style={styles.flow}>
-            <Text style={styles.body}>
-              Paste a contract address. Wren will read what the network reports.
-            </Text>
+          <WrenFormSection title="Token contract">
             <View
               accessibilityLiveRegion="polite"
               accessibilityState={{ busy: chainStatus === "loading" }}
@@ -440,7 +438,7 @@ export default function AddAssetScreen() {
                 variant="secondary"
               />
             </WrenSheet>
-          </View>
+          </WrenFormSection>
         ) : evidence ? (
           <View style={styles.flow}>
             <View style={styles.tokenHero}>
@@ -466,9 +464,9 @@ export default function AddAssetScreen() {
               </View>
             </View>
             <View style={styles.section}>
-              <AssetSectionLabel>Token details</AssetSectionLabel>
               <WrenFilmFrame seed={2}>
                 <WrenSunkenWell style={styles.facts}>
+                  <AssetSectionLabel>Token details</AssetSectionLabel>
                   <AssetFact
                     label="Decimals"
                     value={String(evidence.definition.decimals)}
@@ -483,7 +481,7 @@ export default function AddAssetScreen() {
             </View>
             <View style={styles.warning}>
               <WrenEvidenceText trust="configured-rpc">
-                Contract-reported · not verified by Wren
+                Contract-reported token metadata
               </WrenEvidenceText>
             </View>
             {message ? (
@@ -522,10 +520,11 @@ const styles = StyleSheet.create({
   },
   section: { gap: wrenSpace[3] },
   facts: {
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
+    paddingTop: wrenSpace[3],
   },
   network: {
-    ...wrenTextStyles.heading,
+    ...wrenTextStyles.body,
   },
   networkPicker: {
     alignItems: "center",

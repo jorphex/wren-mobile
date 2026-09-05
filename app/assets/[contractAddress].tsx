@@ -44,6 +44,8 @@ import {
 } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
+import { WrenListRow } from "../../src/components/WrenListRow";
+import { WrenFormSection } from "../../src/components/WrenLedger";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import {
   WrenFilmFrame,
@@ -428,56 +430,57 @@ export default function AssetDetailScreen() {
           />
         ) : (
           <View style={styles.flow}>
-            <View style={styles.hero}>
-              <AssetMark
-                chainId={definition.chainId}
-                contractAddress={definition.contractAddress}
-                symbol={definition.symbol}
-              />
-              <View style={styles.heroCopy}>
-                <Text style={styles.network}>{detail.networkName}</Text>
-                <Text style={styles.name}>{definition.name}</Text>
-                <Text style={styles.symbol}>{definition.symbol}</Text>
-              </View>
-            </View>
-            <View
-              accessibilityLiveRegion="polite"
-              accessibilityState={{ busy: portfolio.phase === "loading" }}
-              style={styles.balanceGroup}
-            >
-              <Text style={styles.balance}>
-                {privacy.accountValuesHidden
-                  ? MASKED_BALANCE_VALUE
-                  : selectedBalance?.phase === "ready"
-                    ? formatAssetAmount(
-                        selectedBalance.snapshot.baseUnits,
-                        definition.decimals,
-                        definition.symbol,
-                      )
-                    : portfolio.phase === "loading"
-                      ? "Reading balance…"
-                      : portfolio.phase === "ready" && !selectedNetworkMatches
-                        ? `Switch to ${detail.networkName} to load`
-                        : "Balance unavailable"}
-              </Text>
-              {portfolio.phase === "error" ? (
-                <View style={styles.inlineError}>
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {portfolio.message}
-                  </Text>
-                  <WrenButton
-                    label="Try again"
-                    onPress={portfolio.refresh}
-                    variant="secondary"
-                  />
+            <WrenFormSection title="Holding">
+              <View style={styles.hero}>
+                <AssetMark
+                  chainId={definition.chainId}
+                  contractAddress={definition.contractAddress}
+                  symbol={definition.symbol}
+                />
+                <View style={styles.heroCopy}>
+                  <Text style={styles.network}>{detail.networkName}</Text>
+                  <Text style={styles.name}>{definition.name}</Text>
+                  <Text style={styles.symbol}>{definition.symbol}</Text>
                 </View>
-              ) : null}
-            </View>
-
+              </View>
+              <View
+                accessibilityLiveRegion="polite"
+                accessibilityState={{ busy: portfolio.phase === "loading" }}
+                style={styles.balanceGroup}
+              >
+                <Text style={styles.balance}>
+                  {privacy.accountValuesHidden
+                    ? MASKED_BALANCE_VALUE
+                    : selectedBalance?.phase === "ready"
+                      ? formatAssetAmount(
+                          selectedBalance.snapshot.baseUnits,
+                          definition.decimals,
+                          definition.symbol,
+                        )
+                      : portfolio.phase === "loading"
+                        ? "Reading balance…"
+                        : portfolio.phase === "ready" && !selectedNetworkMatches
+                          ? `Switch to ${detail.networkName} to load`
+                          : "Balance unavailable"}
+                </Text>
+                {portfolio.phase === "error" ? (
+                  <View style={styles.inlineError}>
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {portfolio.message}
+                    </Text>
+                    <WrenButton
+                      label="Try again"
+                      onPress={portfolio.refresh}
+                      variant="secondary"
+                    />
+                  </View>
+                ) : null}
+              </View>
+            </WrenFormSection>
             <View style={styles.section}>
-              <AssetSectionLabel>Token</AssetSectionLabel>
               <WrenFilmFrame seed={2}>
                 <WrenSunkenWell style={styles.facts}>
+                  <AssetSectionLabel>Token</AssetSectionLabel>
                   <AssetFact
                     label="Contract"
                     mono
@@ -492,20 +495,16 @@ export default function AssetDetailScreen() {
                     }
                   />
                 </WrenSunkenWell>
+                <WrenListRow
+                  title={copyFeedback ? "Copied" : "Copy contract"}
+                  onPress={() => void copyContract()}
+                />
+                <WrenListRow
+                  title={technicalVisible ? "Hide details" : "More details"}
+                  onPress={() => setTechnicalVisible((visible) => !visible)}
+                />
               </WrenFilmFrame>
             </View>
-            <WrenActionShelf>
-              <WrenButton
-                label={copyFeedback ? "Copied" : "Copy contract"}
-                onPress={() => void copyContract()}
-                variant="secondary"
-              />
-              <WrenButton
-                label={technicalVisible ? "Hide details" : "More details"}
-                onPress={() => setTechnicalVisible((visible) => !visible)}
-                variant="secondary"
-              />
-            </WrenActionShelf>
             {copyFeedback ? (
               <Text
                 accessibilityLiveRegion="polite"
@@ -517,9 +516,9 @@ export default function AssetDetailScreen() {
 
             {technicalVisible ? (
               <View style={styles.section}>
-                <AssetSectionLabel>Technical details</AssetSectionLabel>
                 <WrenFilmFrame seed={4}>
                   <WrenSunkenWell style={styles.facts}>
+                    <AssetSectionLabel>Technical details</AssetSectionLabel>
                     <AssetFact
                       label="Decimals"
                       value={String(definition.decimals)}
@@ -578,7 +577,7 @@ export default function AssetDetailScreen() {
                   label="Remove local token"
                   onPress={remove}
                   ref={removalLauncherRef}
-                  variant="danger"
+                  variant="danger-text"
                 />
               </View>
             ) : null}
@@ -637,7 +636,8 @@ const styles = StyleSheet.create({
   },
   section: { gap: wrenSpace[2] },
   facts: {
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
+    paddingTop: wrenSpace[3],
   },
   visuallyHidden: {
     height: 1,

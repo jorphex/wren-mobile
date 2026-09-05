@@ -64,12 +64,14 @@ import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import {
+  useWrenLargeTextLayout,
   wrenColors,
   wrenFonts,
   wrenRadii,
   wrenSpace,
   wrenTextStyles,
 } from "../../src/design/wren";
+import { compactAddress } from "../../src/design/addressPresentation";
 import { networkPresentationName } from "../../src/design/networkPresentation";
 import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
@@ -108,6 +110,7 @@ interface AssetInventoryQuote {
 }
 
 export default function AssetsScreen() {
+  const largeText = useWrenLargeTextLayout();
   const database = useSQLiteContext();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
@@ -640,7 +643,12 @@ export default function AssetsScreen() {
           name={item.name}
           native={item.native}
           network={item.network}
-          showNetwork={scope === "all"}
+          presentation="wallet"
+          identityDetail={
+            item.contractAddress
+              ? `${scope === "all" ? `${item.network} · ` : ""}${compactAddress(item.contractAddress)}`
+              : `${item.network} · native`
+          }
           onPress={
             item.contractAddress
               ? () =>
@@ -811,6 +819,8 @@ export default function AssetsScreen() {
                 maxLength={ASSET_INVENTORY_SEARCH_MAX_LENGTH}
                 onChangeText={setQuery}
                 placeholder="Name or symbol"
+                valueRole="technical"
+                leadingIcon="search"
                 returnKeyType="search"
                 value={query}
               />
@@ -844,7 +854,11 @@ export default function AssetsScreen() {
                 label="All networks"
                 onPress={() => networkSelectorFlight.run(chooseAllNetworks)}
                 selected={scope === "all"}
-                style={[styles.networkFilter, styles.networkFilterAll]}
+                style={[
+                  styles.networkFilter,
+                  styles.networkFilterAll,
+                  largeText && styles.networkFilterLarge,
+                ]}
               />
               {chainSnapshot.chains
                 .filter((chain) => chain.enabled)
@@ -864,7 +878,10 @@ export default function AssetsScreen() {
                         scope === "network" &&
                         chainSnapshot.selected.id === chain.id
                       }
-                      style={styles.networkFilter}
+                      style={[
+                        styles.networkFilter,
+                        largeText && styles.networkFilterLarge,
+                      ]}
                     />
                   );
                 })}
@@ -990,13 +1007,12 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.48 },
   screenContent: { flex: 1, paddingBottom: 0 },
   listContent: {
-    flexGrow: 1,
     paddingBottom: 0,
   },
-  list: { flex: 1 },
+  list: { flexGrow: 0, flexShrink: 1 },
   screenStack: { flex: 1, gap: wrenSpace[2] },
-  listCard: { flex: 1 },
-  listCardContent: { flex: 1 },
+  listCard: { flexShrink: 1 },
+  listCardContent: { flexShrink: 1 },
   listHeader: { gap: wrenSpace[3], padding: wrenSpace[2] },
   assetRowSeparator: {
     backgroundColor: wrenColors.separator,
@@ -1009,6 +1025,7 @@ const styles = StyleSheet.create({
   },
   networkFilter: { flexGrow: 0, minWidth: 84 },
   networkFilterAll: { minWidth: 112 },
+  networkFilterLarge: { flexBasis: "45%", flexGrow: 1 },
   feedback: {
     ...wrenTextStyles.caption,
     color: wrenColors.warning,

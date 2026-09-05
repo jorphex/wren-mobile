@@ -270,7 +270,7 @@ test("Home caps the preview at six complete rows and exposes one continuation ro
   assert.match(home, /allPortfolioPresentation\.count >/u);
   assert.match(selectedAssets, /HomeAssetContinuation/u);
   assert.match(selectedAssets, /More assets\. View all/u);
-  assert.match(selectedAssets, /View all ›/u);
+  assert.match(selectedAssets, />View all<\/Text>/u);
   assert.match(allAssets, /<HomeAssetContinuation onPress=\{onOpenAll\} \/>/u);
   assert.doesNotMatch(selectedAssets, /accessory=\{/u);
   assert.doesNotMatch(allAssets, /accessory=\{/u);

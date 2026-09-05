@@ -47,10 +47,7 @@ import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
-import {
-  WrenFilmFrame,
-  WrenSunkenWell,
-} from "../../src/components/WrenSurface";
+import { WrenFormSection } from "../../src/components/WrenLedger";
 import {
   wrenColors,
   wrenMotion,
@@ -303,42 +300,33 @@ export default function NetworkEndpointEditorScreen() {
           />
         ) : (
           <View style={styles.content}>
-            <View>
-              <Text
-                accessibilityRole="header"
-                ref={editorFocusRef}
-                style={styles.heading}
-              >
-                RPC endpoints
-              </Text>
-              <Text style={styles.help}>
+            <WrenFormSection title="RPC endpoints">
+              <Text ref={editorFocusRef} style={styles.help}>
                 Wren tries enabled endpoints in this order and falls back when
                 one is unavailable.
               </Text>
-            </View>
-            {endpoints.map((endpoint, index) => {
-              const endpointStatus = !endpoint.enabled
-                ? "disabled"
-                : !dirty
-                  ? savedHealth?.endpointHealth.find(
-                      (candidate) => candidate.id === endpoint.id,
-                    )?.status
-                  : undefined;
-              const endpointHealth =
-                endpointStatus === "active"
-                  ? "Connected"
-                  : endpointStatus === "standby"
-                    ? "Standby"
-                    : endpointStatus === "failed"
-                      ? "Can't connect"
-                      : endpointStatus === "wrong-network"
-                        ? "Wrong network"
-                        : endpointStatus === "disabled"
-                          ? "Off"
-                          : undefined;
-              return (
-                <WrenFilmFrame key={endpoint.id} seed={31 + index * 17}>
-                  <WrenSunkenWell style={styles.endpointCard}>
+              {endpoints.map((endpoint, index) => {
+                const endpointStatus = !endpoint.enabled
+                  ? "disabled"
+                  : !dirty
+                    ? savedHealth?.endpointHealth.find(
+                        (candidate) => candidate.id === endpoint.id,
+                      )?.status
+                    : undefined;
+                const endpointHealth =
+                  endpointStatus === "active"
+                    ? "Connected"
+                    : endpointStatus === "standby"
+                      ? "Standby"
+                      : endpointStatus === "failed"
+                        ? "Can't connect"
+                        : endpointStatus === "wrong-network"
+                          ? "Wrong network"
+                          : endpointStatus === "disabled"
+                            ? "Off"
+                            : undefined;
+                return (
+                  <View key={endpoint.id} style={styles.endpointCard}>
                     <View style={styles.endpointHeading}>
                       <Text style={styles.endpointNumber}>
                         Endpoint {index + 1}
@@ -433,36 +421,35 @@ export default function NetworkEndpointEditorScreen() {
                     {endpointHealth ? (
                       <Text style={styles.health}>{endpointHealth}</Text>
                     ) : null}
-                  </WrenSunkenWell>
-                </WrenFilmFrame>
-              );
-            })}
-            {endpoints.length >= MAX_CHAIN_ENDPOINTS ? (
-              <Text style={styles.endpointLimit}>
-                Maximum of {MAX_CHAIN_ENDPOINTS} network endpoints
+                  </View>
+                );
+              })}
+              {endpoints.length >= MAX_CHAIN_ENDPOINTS ? (
+                <Text style={styles.endpointLimit}>
+                  Maximum of {MAX_CHAIN_ENDPOINTS} network endpoints
+                </Text>
+              ) : (
+                <WrenButton
+                  disabled={saving}
+                  label="Add network endpoint"
+                  onPress={() =>
+                    setEndpoints((current) => [
+                      ...current,
+                      {
+                        id: nextRpcEndpointId(current),
+                        url: "",
+                        enabled: true,
+                      },
+                    ])
+                  }
+                  variant="secondary"
+                />
+              )}
+              <Text style={styles.help}>
+                RPC providers can see your IP address and wallet requests. Never
+                include secret API keys.
               </Text>
-            ) : (
-              <WrenButton
-                disabled={saving}
-                label="Add network endpoint"
-                onPress={() =>
-                  setEndpoints((current) => [
-                    ...current,
-                    {
-                      id: nextRpcEndpointId(current),
-                      url: "",
-                      enabled: true,
-                    },
-                  ])
-                }
-                variant="secondary"
-              />
-            )}
-            <WrenNotice
-              message="RPC providers can see your IP address and wallet requests. Never include secret API keys."
-              title="RPC endpoint privacy"
-              tone="warning"
-            />
+            </WrenFormSection>
             {message ? (
               <WrenNotice
                 message={message}
@@ -532,7 +519,7 @@ const styles = StyleSheet.create({
   },
   endpointCard: {
     gap: wrenSpace[2],
-    padding: wrenSpace[3],
+    paddingVertical: wrenSpace[2],
   },
   endpointHeading: {
     alignItems: "center",

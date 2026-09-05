@@ -1,4 +1,4 @@
-import type { PropsWithChildren, ReactNode } from "react";
+import type { PropsWithChildren, ReactNode, RefObject } from "react";
 import type { ScrollViewProps, StyleProp, ViewStyle } from "react-native";
 import {
   KeyboardAvoidingView,
@@ -24,6 +24,7 @@ import { WrenIcon } from "./WrenIcon";
 
 export type WrenScreenProps = PropsWithChildren<{
   title: string;
+  titleRef?: RefObject<Text | null>;
   subtitle?: string;
   onBack?: () => void;
   backLabel?: string;
@@ -59,6 +60,7 @@ export function WrenScreen({
   subtitle,
   testID,
   title,
+  titleRef,
 }: WrenScreenProps) {
   const tabRoot = presentation === "tab";
   const fixedShelf = actionShelf ?? footer;
@@ -83,7 +85,10 @@ export function WrenScreen({
             accessibilityRole="header"
             style={[styles.titleBlock, tabRoot && styles.tabTitleBlock]}
           >
-            <Text style={[styles.title, tabRoot && styles.tabTitle]}>
+            <Text
+              ref={titleRef}
+              style={[styles.title, tabRoot && styles.tabTitle]}
+            >
               {title}
             </Text>
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
@@ -130,7 +135,11 @@ export function WrenScreen({
                   />
                 </Pressable>
               ) : null}
-              <Text accessibilityRole="header" style={styles.routeTitle}>
+              <Text
+                accessibilityRole="header"
+                ref={titleRef}
+                style={styles.routeTitle}
+              >
                 {title}
               </Text>
             </View>

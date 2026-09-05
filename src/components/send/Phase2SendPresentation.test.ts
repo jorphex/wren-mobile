@@ -79,7 +79,7 @@ test("Send delegates decision-critical evidence to the protected review", async 
     review,
     /Draft only|Ready for native review|SendDraftReview|Fee and final check/u,
   );
-  assert.match(token, /<WrenFormSection title="Transfer">/u);
+  assert.match(token, /<WrenFormSection title="From">/u);
   assert.doesNotMatch(token, /Ready for native review|Token balance after/u);
   assert.doesNotMatch(token, /Native balance after maximum|Valid until/u);
   assert.match(
@@ -118,12 +118,12 @@ test("recipient feedback reserves space and zero-value native sends remain valid
   assert.doesNotMatch(route, /amount\s*>\s*0n/u);
 });
 
-test("token composer puts recipient and amount before concise sending authority", async () => {
+test("token composer groups sending authority, amount, recipient, and fee", async () => {
   const token = await read("src/components/send/Erc20SendPresentation.tsx");
-  const recipient = token.indexOf('<ComposerSection title="Recipient">');
-  const amount = token.indexOf('<ComposerSection title="Amount">');
-  const authority = token.indexOf('<ComposerSection title="Sending with">');
-  assert.ok(recipient >= 0 && recipient < amount && amount < authority);
+  const recipient = token.indexOf('<WrenFormSection title="To">');
+  const amount = token.indexOf('<WrenFormSection title="Amount">');
+  const authority = token.indexOf('<WrenFormSection title="From">');
+  assert.ok(authority >= 0 && authority < amount && amount < recipient);
   assert.doesNotMatch(
     token,
     /Only the qualification build can open the native token review/u,

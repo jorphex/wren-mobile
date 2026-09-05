@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { forwardRef, useState } from "react";
 import type { TextInputProps } from "react-native";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -14,10 +14,13 @@ import {
   wrenType,
 } from "../design/wren";
 
+import { WrenIcon, type WrenIconName } from "./WrenIcon";
+
 export type WrenInputProps = TextInputProps &
   Readonly<{
     label: string;
     labelVisible?: boolean;
+    leadingIcon?: WrenIconName;
     supportingText?: string;
     error?: string;
     /** Human copy uses Recursive; addresses, URLs, quantities, and paths use Fira Code. */
@@ -34,6 +37,7 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
       error,
       label,
       labelVisible = true,
+      leadingIcon,
       placeholderTextColor = wrenColors.textDisabled,
       style,
       supportingText,
@@ -42,6 +46,7 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
     },
     ref,
   ) {
+    const [focused, setFocused] = useState(false);
     const requestedStyle = StyleSheet.flatten(style);
     const requestedMinHeight = requestedStyle?.minHeight;
     const requestedHeight = requestedStyle?.height;
@@ -62,30 +67,52 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
     return (
       <View style={styles.group}>
         {labelVisible ? <Text style={styles.label}>{label}</Text> : null}
-        <TextInput
-          {...props}
-          ref={ref}
-          accessibilityHint={error ?? accessibilityHint ?? supportingText}
-          accessibilityLabel={accessibilityLabel ?? label}
-          accessibilityState={{
-            ...accessibilityState,
-            disabled: accessibilityState?.disabled ?? !editable,
-          }}
-          autoCapitalize={
-            valueRole === "technical" ? "none" : props.autoCapitalize
-          }
-          autoCorrect={valueRole === "technical" ? false : props.autoCorrect}
-          editable={editable}
-          placeholderTextColor={placeholderTextColor}
-          spellCheck={valueRole === "technical" ? false : props.spellCheck}
-          style={[
-            styles.input,
-            valueRole === "technical" && styles.technicalInput,
-            error && styles.inputError,
-            style,
-            inputSizeFloor,
-          ]}
-        />
+        <View style={styles.inputGroup}>
+          {leadingIcon ? (
+            <View pointerEvents="none" style={styles.leadingIcon}>
+              <WrenIcon
+                name={leadingIcon}
+                size={16}
+                color={wrenColors.textMuted}
+              />
+            </View>
+          ) : null}
+          <TextInput
+            {...props}
+            ref={ref}
+            accessibilityHint={error ?? accessibilityHint ?? supportingText}
+            accessibilityLabel={accessibilityLabel ?? label}
+            accessibilityState={{
+              ...accessibilityState,
+              disabled: accessibilityState?.disabled ?? !editable,
+            }}
+            autoCapitalize={
+              valueRole === "technical" ? "none" : props.autoCapitalize
+            }
+            autoCorrect={valueRole === "technical" ? false : props.autoCorrect}
+            editable={editable}
+            onFocus={(event) => {
+              setFocused(true);
+              props.onFocus?.(event);
+            }}
+            onBlur={(event) => {
+              setFocused(false);
+              props.onBlur?.(event);
+            }}
+            placeholderTextColor={placeholderTextColor}
+            spellCheck={valueRole === "technical" ? false : props.spellCheck}
+            style={[
+              styles.input,
+              valueRole === "technical" && styles.technicalInput,
+              leadingIcon && styles.inputWithIcon,
+              focused && styles.inputFocused,
+              !editable && styles.inputDisabled,
+              error && styles.inputError,
+              style,
+              inputSizeFloor,
+            ]}
+          />
+        </View>
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
@@ -99,6 +126,11 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
 );
 
 const styles = StyleSheet.create({
+  inputGroup: { position: "relative" },
+  leadingIcon: { position: "absolute", left: 12, top: 18, zIndex: 1 },
+  inputWithIcon: { paddingLeft: 38 },
+  inputFocused: { borderColor: wrenColors.focus },
+  inputDisabled: { opacity: 0.55 },
   group: { gap: wrenSpace[2] },
   label: {
     ...wrenTextStyles.caption,

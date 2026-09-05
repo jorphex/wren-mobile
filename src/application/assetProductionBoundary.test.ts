@@ -271,7 +271,7 @@ describe("Assets production boundary", () => {
       index,
       /totalUsdMicros: nativeQuote\.totalUsdMicros[\s\S]*totalUsdMicros: tokenQuote\.totalUsdMicros/u,
     );
-    assert.match(index, /showNetwork=\{scope === "all"\}/u);
+    assert.match(index, /identityDetail=\{[\s\S]*scope === "all"/u);
     assert.match(index, /Enabled-network balances · prices by DefiLlama\./u);
     assert.match(index, /Some balances are unavailable\./u);
     assert.doesNotMatch(
@@ -329,7 +329,7 @@ describe("Assets production boundary", () => {
     assert.match(index, /assetInventoryResultStatus/u);
     assert.match(index, /\{resultStatus\}/u);
     assert.match(index, /inventoryLoaded && query\.trim\(\)\.length > 0/u);
-    assert.match(manage, /placeholder="Name, symbol, network, or contract"/u);
+    assert.match(manage, /placeholder="Search tokens"/u);
     assert.match(manage, /filterAssetInventorySections\([\s\S]*query/u);
     assert.match(manage, /withExclusiveTransactionAsync/u);
     assert.match(manage, /AppState\.addEventListener/u);
@@ -373,7 +373,7 @@ describe("Assets production boundary", () => {
     assert.match(add, /Token contract address/);
     assert.match(add, /autoCapitalize="none"/);
     assert.match(add, /maxLength=\{42\}/);
-    assert.match(add, /Contract-reported · not verified by Wren/);
+    assert.match(add, /Contract-reported token metadata/);
     assert.match(add, /useSingleNavigation/u);
     assert.match(add, /navigateOnce\("\/networks"\)/u);
   });
@@ -400,11 +400,11 @@ describe("Assets production boundary", () => {
     assert.doesNotMatch(detailFacts, /label="Network"/u);
     assert.match(
       detail,
-      /label=\{copyFeedback \? "Copied" : "Copy contract"\}/u,
+      /title=\{copyFeedback \? "Copied" : "Copy contract"\}/u,
     );
     assert.match(
       detail,
-      /label=\{technicalVisible \? "Hide details" : "More details"\}/u,
+      /title=\{technicalVisible \? "Hide details" : "More details"\}/u,
     );
     assert.match(
       detail,

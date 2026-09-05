@@ -7,6 +7,8 @@ import { wrenColors } from "../design/wren";
 const iconNames = [
   "account",
   "activity",
+  "clock",
+  "sprout",
   "alert",
   "apps",
   "chevron-down",
@@ -83,6 +85,17 @@ const glyphs: Readonly<
       <Path d="M4 7.5h15.5v11H4a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2h12" />
       <Path d="M15 11h6v4h-6a2 2 0 0 1 0-4Z" />
       <Path d="M16.5 13h.5" />
+    </>,
+  ),
+  clock: line(
+    <>
+      <Circle cx={12} cy={12} r={8.5} />
+      <Path d="M12 6.5V12l3.5 2" />
+    </>,
+  ),
+  sprout: line(
+    <>
+      <Path d="M12 21V11M12 14C5 14 4 8 4 5c6 0 8 3 8 7M12 10c0-5 4-7 8-7 0 5-2 8-8 8" />
     </>,
   ),
   activity: line(<Path d="M3 12h4l2-6 4 12 2-6h6" />),

@@ -222,7 +222,6 @@ export function ReadOnlyInspectorScreen({
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/control")
       }
-      subtitle="Parses on this device. Your network connection may add details."
       title="Inspector"
     >
       <WrenFormSection title="Input">
@@ -262,6 +261,9 @@ export function ReadOnlyInspectorScreen({
           value={input}
           valueRole="technical"
         />
+        <Text style={styles.note}>
+          Parsed locally. Your network connection may add details.
+        </Text>
       </WrenFormSection>
       {mode === "calldata" ? (
         <WrenFormSection title="Context">

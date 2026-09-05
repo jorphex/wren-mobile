@@ -22,6 +22,7 @@ import {
   wrenSpace,
   wrenTextStyles,
 } from "../../design/wren";
+import { AssetMark } from "../assets/AssetMark";
 import { WrenButton } from "../WrenButton";
 import { WrenFormSection } from "../WrenLedger";
 import { WrenInput } from "../WrenInput";
@@ -109,148 +110,144 @@ export const Erc20TransferComposer = forwardRef<
       >
         Send token
       </Text>
-      <WrenFormSection title="Transfer">
-        <ComposerSection title="Recipient">
-          <View style={styles.formSection}>
-            {props.selectedContact ? (
-              <>
-                <Text style={styles.value}>{props.selectedContact.label}</Text>
-                <SendAddress value={props.selectedContact.address} />
-                <WrenButton
-                  label="Choose another recipient"
-                  onPress={props.onChooseOtherRecipient}
-                  variant="secondary"
-                />
-              </>
-            ) : (
-              <>
-                <WrenInput
-                  ref={recipientRef}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  label="Recipient EVM address or ENS name"
-                  labelVisible={false}
-                  onBlur={() => setRecipientSelection({ start: 0, end: 0 })}
-                  onChangeText={props.onRecipientChange}
-                  onFocus={() => setRecipientSelection(undefined)}
-                  onSubmitEditing={() => amountRef.current?.focus()}
-                  placeholder="0x… or name.eth"
-                  returnKeyType="next"
-                  selection={recipientSelection}
-                  value={props.recipientText}
-                  valueRole="technical"
-                />
-                <View
-                  style={[
-                    styles.recipientStatusSlot,
-                    largeText && styles.recipientStatusSlotLargeText,
-                  ]}
-                >
-                  {recipientFeedback}
-                </View>
-                <View style={styles.recipientActions}>
-                  <WrenButton
-                    accessibilityLabel="Choose a Wren account or saved contact"
-                    label="Address book"
-                    onPress={props.onChooseContact}
-                    style={styles.recipientAction}
-                    variant="secondary"
-                  />
-                  <WrenButton
-                    label="Scan"
-                    onPress={props.onScan}
-                    style={styles.recipientAction}
-                    variant="secondary"
-                  />
-                </View>
-                {props.recentRecipientSuggestions}
-              </>
-            )}
-          </View>
-        </ComposerSection>
-        <ComposerSection title="Amount">
-          <View style={styles.formSection}>
-            <View
-              style={[styles.amountRow, largeText && styles.amountRowLargeText]}
-            >
-              <View style={styles.amountInputGroup}>
-                <WrenInput
-                  ref={amountRef}
-                  autoCorrect={false}
-                  inputMode="decimal"
-                  keyboardType="decimal-pad"
-                  label={`Amount in ${props.definition.symbol}`}
-                  labelVisible={false}
-                  onChangeText={props.onAmountChange}
-                  placeholder="0"
-                  value={props.amountDecimal}
-                  valueRole="technical"
-                />
-              </View>
-              <WrenButton
-                disabled={!props.canUseMax}
-                label="Max"
-                onPress={props.onUseMax}
-                style={styles.maxButton}
-                variant="secondary"
-              />
-            </View>
-            <Text accessibilityLiveRegion="polite" style={styles.hint}>
-              Available: {props.availableAmount}
-            </Text>
-            {props.amountTooHigh ? (
-              <WrenNotice
-                message="Enter an amount at or below the known token balance."
-                title="Amount too high"
-                tone="danger"
-              />
-            ) : null}
-          </View>
-        </ComposerSection>
-        <ComposerSection title="Sending with">
-          <Pressable
-            accessibilityHint="Choose another asset or network"
-            accessibilityLabel={`Sending with ${props.definition.symbol} on ${networkName}`}
-            accessibilityRole="button"
-            onPress={props.onChooseAsset}
-            style={({ pressed }) => [
-              styles.authoritySummary,
-              pressed && styles.authoritySummaryPressed,
-            ]}
-          >
+      <WrenFormSection title="From">
+        <Pressable
+          accessibilityHint="Choose another asset or network"
+          accessibilityLabel={`Sending with ${props.definition.symbol} on ${networkName}`}
+          accessibilityRole="button"
+          onPress={props.onChooseAsset}
+          style={({ pressed }) => [
+            styles.authoritySummary,
+            pressed && styles.authoritySummaryPressed,
+          ]}
+        >
+          <View style={styles.assetIdentity}>
+            <AssetMark
+              chainId={props.chain.id}
+              contractAddress={props.definition.contractAddress}
+              symbol={props.definition.symbol}
+            />
             <Text style={styles.authorityPrimary}>
               {props.definition.symbol} · {networkName}
             </Text>
-            <Text style={styles.authorityLabel}>From</Text>
-            <Text
-              accessibilityLabel={`From ${props.signer.address}`}
-              numberOfLines={1}
-              style={styles.authorityAddress}
-            >
-              {compactAddress(props.signer.address)}
-            </Text>
-            <Text style={styles.changeAsset}>Change</Text>
-          </Pressable>
-          {props.feeControl}
-        </ComposerSection>
+          </View>
+          <Text
+            accessibilityLabel={`From ${props.signer.address}`}
+            numberOfLines={1}
+            style={styles.authorityAddress}
+          >
+            {compactAddress(props.signer.address)}
+          </Text>
+          <Text style={styles.changeAsset}>Change</Text>
+        </Pressable>
       </WrenFormSection>
+      <WrenFormSection title="Amount">
+        <View style={styles.formSection}>
+          <View
+            style={[styles.amountRow, largeText && styles.amountRowLargeText]}
+          >
+            <View style={styles.amountInputGroup}>
+              <WrenInput
+                ref={amountRef}
+                autoCorrect={false}
+                inputMode="decimal"
+                keyboardType="decimal-pad"
+                label={`Amount in ${props.definition.symbol}`}
+                labelVisible={false}
+                onChangeText={props.onAmountChange}
+                onSubmitEditing={() =>
+                  props.selectedContact
+                    ? Keyboard.dismiss()
+                    : recipientRef.current?.focus()
+                }
+                returnKeyType={props.selectedContact ? "done" : "next"}
+                placeholder="0"
+                value={props.amountDecimal}
+                valueRole="technical"
+              />
+            </View>
+            <WrenButton
+              disabled={!props.canUseMax}
+              label="Max"
+              onPress={props.onUseMax}
+              style={styles.maxButton}
+              variant="secondary"
+            />
+          </View>
+          <Text accessibilityLiveRegion="polite" style={styles.hint}>
+            Available: {props.availableAmount}
+          </Text>
+          {props.amountTooHigh ? (
+            <WrenNotice
+              message="Enter an amount at or below the known token balance."
+              title="Amount too high"
+              tone="danger"
+            />
+          ) : null}
+        </View>
+      </WrenFormSection>
+      <WrenFormSection title="To">
+        <View style={styles.formSection}>
+          {props.selectedContact ? (
+            <>
+              <Text style={styles.value}>{props.selectedContact.label}</Text>
+              <SendAddress value={props.selectedContact.address} />
+              <WrenButton
+                label="Choose another recipient"
+                onPress={props.onChooseOtherRecipient}
+                variant="secondary"
+              />
+            </>
+          ) : (
+            <>
+              <WrenInput
+                ref={recipientRef}
+                autoCapitalize="none"
+                autoCorrect={false}
+                label="Recipient EVM address or ENS name"
+                labelVisible={false}
+                onBlur={() => setRecipientSelection({ start: 0, end: 0 })}
+                onChangeText={props.onRecipientChange}
+                onFocus={() => setRecipientSelection(undefined)}
+                onSubmitEditing={() => Keyboard.dismiss()}
+                placeholder="0x… or name.eth"
+                returnKeyType="done"
+                selection={recipientSelection}
+                value={props.recipientText}
+                valueRole="technical"
+              />
+              <View
+                style={[
+                  styles.recipientStatusSlot,
+                  largeText && styles.recipientStatusSlotLargeText,
+                ]}
+              >
+                {recipientFeedback}
+              </View>
+              <View style={styles.recipientActions}>
+                <WrenButton
+                  accessibilityLabel="Choose a Wren account or saved contact"
+                  label="Address book"
+                  onPress={props.onChooseContact}
+                  style={styles.recipientAction}
+                  variant="secondary"
+                />
+                <WrenButton
+                  label="Scan"
+                  onPress={props.onScan}
+                  style={styles.recipientAction}
+                  variant="secondary"
+                />
+              </View>
+              {props.recentRecipientSuggestions}
+            </>
+          )}
+        </View>
+      </WrenFormSection>
+      <WrenFormSection title="Fee">{props.feeControl}</WrenFormSection>
     </>
   );
 });
-
-function ComposerSection({
-  children,
-  title,
-}: Readonly<{ children: ReactNode; title: string }>) {
-  return (
-    <View style={styles.composerSection}>
-      <Text accessibilityRole="header" style={styles.sectionLabel}>
-        {title}
-      </Text>
-      {children}
-    </View>
-  );
-}
 
 const styles = StyleSheet.create({
   composerSection: { gap: wrenSpace[2] },
@@ -291,7 +288,13 @@ const styles = StyleSheet.create({
     right: 0,
     top: wrenSpace[2],
   },
+  assetIdentity: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: wrenSpace[3],
+  },
   authorityPrimary: {
+    flexShrink: 1,
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiMedium,

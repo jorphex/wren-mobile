@@ -149,50 +149,29 @@ export function WrenLedgerSection({
   const largeText = useWrenLargeTextLayout();
   return (
     <View style={[styles.section, style]}>
-      {flow && (title || accessory) ? (
-        <View
-          style={[
-            styles.sectionHeader,
-            styles.flowHeader,
-            largeText && styles.headerLargeText,
-          ]}
-        >
-          {title ? (
-            <Text accessibilityRole="header" style={styles.sectionTitle}>
-              {title}
-            </Text>
-          ) : (
-            <View />
-          )}
-          {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
-        </View>
-      ) : null}
-      {flow ? (
-        <View style={styles.flow}>{children}</View>
-      ) : (
-        <WrenFilmFrame seed={sectionFilmSeed(title)}>
-          {title || accessory ? (
-            <View
-              style={[
-                styles.sectionHeader,
-                largeText && styles.headerLargeText,
-              ]}
-            >
-              {title ? (
-                <Text accessibilityRole="header" style={styles.sectionTitle}>
-                  {title}
-                </Text>
-              ) : (
-                <View />
-              )}
-              {accessory ? (
-                <View style={styles.accessory}>{accessory}</View>
-              ) : null}
-            </View>
-          ) : null}
+      <WrenFilmFrame seed={sectionFilmSeed(title)}>
+        {title || accessory ? (
+          <View
+            style={[styles.sectionHeader, largeText && styles.headerLargeText]}
+          >
+            {title ? (
+              <Text accessibilityRole="header" style={styles.sectionTitle}>
+                {title}
+              </Text>
+            ) : (
+              <View />
+            )}
+            {accessory ? (
+              <View style={styles.accessory}>{accessory}</View>
+            ) : null}
+          </View>
+        ) : null}
+        {flow ? (
+          <View style={styles.formFlow}>{children}</View>
+        ) : (
           <GroupedRows>{children}</GroupedRows>
-        </WrenFilmFrame>
-      )}
+        )}
+      </WrenFilmFrame>
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );
@@ -255,14 +234,14 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     minHeight: 32,
     paddingBottom: wrenSpace[1],
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
     paddingTop: wrenSpace[3],
   },
   flowHeader: { paddingHorizontal: 0 },
   headerLargeText: { alignItems: "flex-start", flexDirection: "column" },
   sectionTitle: {
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiSemibold,
+    fontFamily: wrenFonts.monoSemibold,
     fontSize: 12,
     letterSpacing: 1.4,
     lineHeight: 16,
@@ -273,7 +252,7 @@ const styles = StyleSheet.create({
   formFlow: {
     gap: wrenSpace[3],
     paddingBottom: wrenSpace[3],
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
     paddingTop: wrenSpace[2],
   },
   collection: { minWidth: 0 },
@@ -286,7 +265,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[4],
     justifyContent: "space-between",
     minHeight: wrenTargets.action,
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
     paddingVertical: wrenSpace[2],
   },
   factLargeText: { flexDirection: "column", gap: wrenSpace[2] },

@@ -75,7 +75,7 @@ test("native sending keeps the editable choices compact without removing recipie
   assert.doesNotMatch(source, /label="Use Max"/u);
   assert.match(source, /recipientActions: \{ flexDirection: "row"/u);
   assert.doesNotMatch(source, /recipientActionsLargeText/u);
-  assert.match(source, /<Field label="Sending with">/u);
+  assert.match(source, /<WrenFormSection title="From">/u);
   assert.match(source, /compactAddress\(props\.signer\.address\)/u);
   assert.match(source, /compactAddress\(address\)/u);
   assert.match(source, /style=\{styles\.authorityAddress\}/u);

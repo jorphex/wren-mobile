@@ -13,7 +13,9 @@ import {
 
 const tabIcon = (name: WrenIconName) =>
   function TabIcon({ color, size }: { color: ColorValue; size: number }) {
-    return <WrenIcon color={String(color)} name={name} size={size} />;
+    return (
+      <WrenIcon color={String(color)} name={name} size={Math.min(size, 18)} />
+    );
   };
 
 export default function WalletTabsLayout() {
@@ -68,7 +70,7 @@ export default function WalletTabsLayout() {
         name="activity"
         options={{
           tabBarAccessibilityLabel: "Activity tab",
-          tabBarIcon: tabIcon("activity"),
+          tabBarIcon: tabIcon("clock"),
           title: "ACTIVITY",
         }}
       />
@@ -76,7 +78,7 @@ export default function WalletTabsLayout() {
         name="earn"
         options={{
           tabBarAccessibilityLabel: "Earn tab",
-          tabBarIcon: tabIcon("earn"),
+          tabBarIcon: tabIcon("sprout"),
           title: "EARN",
         }}
       />
@@ -84,7 +86,7 @@ export default function WalletTabsLayout() {
         name="control"
         options={{
           tabBarAccessibilityLabel: "Control tab",
-          tabBarIcon: tabIcon("control"),
+          tabBarIcon: tabIcon("settings"),
           title: "CONTROL",
         }}
       />

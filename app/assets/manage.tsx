@@ -364,9 +364,13 @@ export default function ManageLocalTokensScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             label="Search tokens"
+            accessibilityHint="Search by name, symbol, network, or contract"
+            labelVisible={false}
+            leadingIcon="search"
+            valueRole="technical"
             maxLength={ASSET_INVENTORY_SEARCH_MAX_LENGTH}
             onChangeText={setQuery}
-            placeholder="Name, symbol, network, or contract"
+            placeholder="Search tokens"
             returnKeyType="search"
             value={query}
           />
@@ -421,13 +425,6 @@ export default function ManageLocalTokensScreen() {
               />
             ) : addedRows.length + hiddenRows.length === 0 ? (
               <WrenEmptyState
-                action={
-                  <WrenButton
-                    label="Add token"
-                    onPress={addToken}
-                    style={styles.emptyAction}
-                  />
-                }
                 image={emptyTokensImage}
                 message="Tokens you add or hide appear here."
                 title="No tokens to manage"
@@ -483,18 +480,25 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   inventoryCard: { flex: 1 },
   inventoryFrame: { flex: 1 },
-  listContent: { flexGrow: 1, paddingBottom: wrenSpace[12] },
+  listContent: { flexGrow: 1, paddingBottom: wrenSpace[3] },
   rowSeparator: { backgroundColor: wrenColors.separator, height: 1 },
   footnote: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    marginTop: wrenSpace[6],
   },
-  footer: { gap: wrenSpace[2], marginTop: wrenSpace[6] },
+  footer: {
+    gap: wrenSpace[2],
+    paddingHorizontal: 14,
+    paddingTop: wrenSpace[3],
+  },
   sectionLabel: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textSecondary,
-    marginTop: wrenSpace[5],
+    ...wrenTextStyles.caption,
+    fontFamily: wrenFonts.monoSemibold,
+    color: wrenColors.textMuted,
+    letterSpacing: 1.4,
+    textTransform: "uppercase",
+    paddingHorizontal: 14,
+    paddingTop: wrenSpace[3],
   },
   rowGroup: { gap: wrenSpace[2] },
   emptyAction: { minWidth: 128 },

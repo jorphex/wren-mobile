@@ -29,7 +29,7 @@ export const wrenColors = {
   gold: "#A68A61",
   goldHover: "#B79A70",
   goldActive: "#947953",
-  goldSoft: "rgba(166, 138, 97, 0.15)",
+  goldSoft: "rgba(166, 138, 97, 0.075)",
   /** Warm dusk accent for the balance horizon's faint sunset glow. */
   ember: "#B25C28",
   moss: "#87A880",
@@ -102,8 +102,8 @@ export const wrenTextScale = {
 } as const;
 
 export const wrenRadii = {
-  input: 7,
-  chip: 7,
+  input: 9,
+  chip: 9,
   icon: 9,
   sm: 10,
   control: 9,
@@ -290,19 +290,19 @@ export const wrenBevels = {
   },
 } as const satisfies Record<string, ViewStyle>;
 
-/** Two-pixel construction reserved for controls that can actually be pressed. */
+/** Directional edges reserved for controls that can actually be pressed. */
 export const wrenTactileBevels = {
   neutral: {
     ...wrenBevels.neutral,
-    borderWidth: 2,
+    borderWidth: 1,
   },
   primary: {
     ...wrenBevels.primary,
-    borderWidth: 2,
+    borderWidth: 1,
   },
   danger: {
     ...wrenBevels.danger,
-    borderWidth: 2,
+    borderWidth: 1,
   },
 } as const satisfies Record<string, ViewStyle>;
 

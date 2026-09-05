@@ -60,12 +60,14 @@ import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenIcon } from "../../src/components/WrenIcon";
+import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import {
   WrenFactRow,
   WrenFormSection,
   WrenLedgerSection,
+  WrenListSection,
 } from "../../src/components/WrenLedger";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
@@ -73,6 +75,7 @@ import { WrenScreen } from "../../src/components/WrenScreen";
 import {
   WrenFilmFrame,
   WrenSunkenWell,
+  WrenIconWell,
 } from "../../src/components/WrenSurface";
 import { WrenStateView } from "../../src/components/WrenStateView";
 import { useSingleAction } from "../../src/components/useSingleAction";
@@ -475,26 +478,37 @@ export default function AccountDetailScreen() {
               title="Account action stopped"
             />
           ) : null}
-          <WrenFormSection title="Identity">
+          <WrenFormSection
+            title="Identity"
+            accessory={
+              <WrenHeaderAction
+                accessibilityLabel="Rename account"
+                disabled={busy || renaming}
+                label="Rename"
+                onPress={() => setRenaming(true)}
+              />
+            }
+          >
             <View style={styles.identity}>
-              <Text selectable style={styles.identityAddress}>
-                {detail.account.address}
-              </Text>
-              <WrenActionShelf style={styles.identityActions}>
-                <WrenButton
-                  accessibilityHint="Copies the full public address"
+              <View style={styles.addressRow}>
+                <WrenIconWell>
+                  <WrenIcon
+                    name={detail.account.type === "watch" ? "eye" : "account"}
+                    size={18}
+                  />
+                </WrenIconWell>
+                <Text selectable style={styles.identityAddress}>
+                  {detail.account.address}
+                </Text>
+                <WrenHeaderAction
+                  accessibilityLabel={
+                    addressCopied ? "Address copied" : "Copy public address"
+                  }
                   disabled={busy}
-                  label={addressCopied ? "Copied" : "Copy address"}
+                  icon={addressCopied ? "check" : "copy"}
                   onPress={() => void copyAddress()}
-                  variant="secondary"
                 />
-                <WrenButton
-                  disabled={busy || renaming}
-                  label="Rename"
-                  onPress={() => setRenaming(true)}
-                  variant="secondary"
-                />
-              </WrenActionShelf>
+              </View>
               {renaming ? (
                 <View style={styles.rename}>
                   <WrenInput
@@ -590,18 +604,23 @@ export default function AccountDetailScreen() {
             state={awareness}
           />
           {detail.account.type === "watch" ? (
-            <WrenFormSection title="Signing">
-              <Text style={styles.note}>
-                {"Watch-only account. It can't sign or send."}
-              </Text>
-              <WrenButton
-                accessibilityHint="Opens options to add an account you control"
+            <WrenListSection title="Account">
+              <WrenListRow
                 disabled={busy}
-                label="Add an account you control"
+                title="Add an account you control"
+                leading={<WrenIcon name="key" size={18} />}
                 onPress={() => void navigateOnce("/accounts/add")}
-                variant="secondary"
               />
-            </WrenFormSection>
+              <WrenButton
+                accessibilityHint="Stops tracking this public address"
+                busy={busy}
+                busyLabel="Removing account…"
+                label="Remove account"
+                onPress={confirmRemoval}
+                ref={removalLauncherRef}
+                variant="danger-text"
+              />
+            </WrenListSection>
           ) : null}
           {seedVaultId ? (
             <SeedVaultActions
@@ -614,53 +633,30 @@ export default function AccountDetailScreen() {
               }
               onOpenSettings={() => navigateOnce(`/vaults/${seedVaultId}`)}
               vaultId={seedVaultId}
-            />
+            >
+              {(detail.vaultAccountCount ?? 0) > 1 ? (
+                <WrenButton
+                  accessibilityHint="Removes this account but keeps its recovery phrase vault"
+                  busy={busy}
+                  busyLabel="Removing account…"
+                  label="Remove account"
+                  onPress={confirmRemoval}
+                  ref={removalLauncherRef}
+                  variant="danger-text"
+                />
+              ) : null}
+            </SeedVaultActions>
           ) : privateKeyVaultId ? (
-            <WrenFormSection title="Private key">
-              <WrenButton
+            <WrenListSection title="Private key">
+              <WrenListRow
                 accessibilityHint="Opens separate vault controls"
                 disabled={busy}
-                label="Vault settings"
+                title="Manage vault"
+                leading={<WrenIcon name="key" size={18} />}
                 onPress={() => navigateOnce(`/vaults/${privateKeyVaultId}`)}
-                variant="secondary"
               />
-            </WrenFormSection>
+            </WrenListSection>
           ) : null}
-          <WrenFormSection title="Remove from Wren">
-            {detail.account.type === "watch" ||
-            (detail.account.type === "seed" &&
-              (detail.vaultAccountCount ?? 0) > 1) ? (
-              <WrenButton
-                accessibilityHint={
-                  detail.account.type === "watch"
-                    ? "Stops tracking this public address"
-                    : "Removes this account but keeps its recovery phrase vault"
-                }
-                busy={busy}
-                busyLabel="Removing account…"
-                label="Remove account"
-                onPress={confirmRemoval}
-                ref={removalLauncherRef}
-                variant="danger"
-              />
-            ) : (
-              <View style={styles.singleAccountRemoval}>
-                <Text style={styles.note}>
-                  Delete this account with its vault.
-                </Text>
-                <WrenButton
-                  disabled={busy}
-                  label="Open vault settings"
-                  onPress={() =>
-                    navigateOnce(
-                      `/vaults/${seedVaultId ?? privateKeyVaultId ?? ""}`,
-                    )
-                  }
-                  variant="secondary"
-                />
-              </View>
-            )}
-          </WrenFormSection>
         </View>
       )}
       <WrenReviewOverlay
@@ -698,16 +694,19 @@ export default function AccountDetailScreen() {
 
 /** A watch-only detail must never start native secret reconciliation. */
 function SeedVaultActions({
+  children,
   disabled,
   onOpenDerive,
   onOpenSettings,
   vaultId,
-}: Readonly<{
-  disabled: boolean;
-  onOpenDerive: () => void;
-  onOpenSettings: () => void;
-  vaultId: string;
-}>) {
+}: PropsWithChildren<
+  Readonly<{
+    disabled: boolean;
+    onOpenDerive: () => void;
+    onOpenSettings: () => void;
+    vaultId: string;
+  }>
+>) {
   const database = useSQLiteContext();
   const vaultLifecycle = useVaultLifecycle(database);
   const [reminderEligible, setReminderEligible] = useState<boolean>();
@@ -775,7 +774,7 @@ function SeedVaultActions({
   };
 
   return (
-    <WrenFormSection
+    <WrenListSection
       accessory={
         backupPending ? (
           <Pressable
@@ -809,22 +808,23 @@ function SeedVaultActions({
         />
       ) : null}
       {canDerive ? (
-        <WrenButton
+        <WrenListRow
           accessibilityHint="Choose another account number from this recovery phrase"
           disabled={disabled || verifying}
-          label="Add another account"
+          title="Add another account"
           onPress={onOpenDerive}
-          variant="secondary"
         />
       ) : null}
-      <WrenButton
+      <WrenListRow
         accessibilityHint="Opens separate vault controls"
         disabled={disabled || verifying}
-        label="Vault settings"
+        title="Manage vault"
         onPress={onOpenSettings}
-        variant="secondary"
+        leading={<WrenIcon name="key" size={18} />}
+        subtitle="Backup and deletion"
       />
-    </WrenFormSection>
+      {children}
+    </WrenListSection>
   );
 }
 
@@ -1083,17 +1083,18 @@ const styles = StyleSheet.create({
   identity: {
     gap: wrenSpace[3],
   },
+  addressRow: { alignItems: "center", flexDirection: "row", gap: wrenSpace[2] },
   identityAddress: {
+    flex: 1,
     ...wrenTextStyles.mono,
+    fontFamily: wrenFonts.monoMedium,
     color: wrenColors.textPrimary,
   },
-  identityActions: { justifyContent: "flex-start" },
   rename: { gap: wrenSpace[3] },
   renameActions: { justifyContent: "flex-start" },
   section: { gap: wrenSpace[3] },
   mono: { ...wrenTextStyles.mono, color: wrenColors.textPrimary },
   note: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
-  singleAccountRemoval: { gap: wrenSpace[2] },
   backupStatus: {
     justifyContent: "center",
     minHeight: wrenTargets.action,

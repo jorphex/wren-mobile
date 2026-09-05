@@ -68,7 +68,7 @@ test("Earn uses the shared Wren-native screen, list, and state system", () => {
   assert.doesNotMatch(primitives, /VAULTS BY YEARN/u);
   assert.doesNotMatch(primitives, /borderTopWidth/u);
   assert.match(primitives, /fontFamily: wrenFonts\.uiMedium/u);
-  assert.match(primitives, /fontFamily: wrenFonts\.uiRegular/u);
+  assert.match(primitives, /fontFamily: wrenFonts\.monoRegular/u);
   assert.match(primitives, /minHeight: 60/u);
   assert.match(primitives, /paddingVertical: wrenSpace\[2\]/u);
   assert.match(yearnLogo, /viewBox="0 0 929\.7 256\.1"/u);

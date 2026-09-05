@@ -6,8 +6,8 @@ const detail = readFileSync("app/accounts/[id].tsx", "utf8");
 const button = readFileSync("src/components/WrenButton.tsx", "utf8");
 
 test("watch-only account detail states its capability and uses the shared add-account route fence", () => {
-  assert.match(detail, /Watch-only account\. It can't sign or send\./u);
-  assert.match(detail, /label="Add an account you control"/u);
+  assert.match(detail, /Nothing · watch-only/u);
+  assert.match(detail, /title="Add an account you control"/u);
   assert.match(detail, /navigateOnce\("\/accounts\/add"\)/u);
   assert.doesNotMatch(detail, /ensResolution|save.*Ens|explorerUrl|openURL/u);
   const secretAction = detail.indexOf("function SeedVaultActions");
@@ -54,8 +54,11 @@ test("account detail copies the full address with an accessible bounded confirma
     detail,
     /Clipboard\.setStringAsync\(detail\.account\.address\)/u,
   );
-  assert.match(detail, /accessibilityHint="Copies the full public address"/u);
-  assert.match(detail, /addressCopied \? "Copied" : "Copy address"/u);
+  assert.match(detail, /accessibilityLabel=\{\s*addressCopied/u);
+  assert.match(
+    detail,
+    /addressCopied \? "Address copied" : "Copy public address"/u,
+  );
   assert.match(
     detail,
     /AccessibilityInfo\.announceForAccessibility\("Address copied"\)/u,

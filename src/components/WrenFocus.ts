@@ -27,6 +27,14 @@ export function useWrenAccessibilityFocus() {
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
       if (!mounted.current || AppState.currentState !== "active") return;
+      if (
+        target === null ||
+        target === undefined ||
+        (typeof target === "object" &&
+          "isConnected" in target &&
+          target.isConnected === false)
+      )
+        return;
       const node = findNodeHandle(target as never);
       if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
       if (announcement)

@@ -135,9 +135,9 @@ export function ActivityDetailScreen({
           )
         ) : undefined
       }
-      hero={<DetailTitle titleRef={titleRef} />}
       onBack={onBack}
       title="Transaction details"
+      titleRef={titleRef}
     >
       {snapshot.phase === "loading" ? <LoadingState /> : null}
       {snapshot.phase === "private" ? <PrivateState /> : null}
@@ -310,16 +310,6 @@ function TransactionRecoveryShelf({
         />
       ) : null}
     </WrenActionShelf>
-  );
-}
-
-function DetailTitle({
-  titleRef,
-}: Readonly<{ titleRef: RefObject<Text | null> }>) {
-  return (
-    <Text accessibilityRole="header" ref={titleRef} style={styles.title}>
-      Transaction details
-    </Text>
   );
 }
 
@@ -952,7 +942,6 @@ function copyControlCopy(
 }
 
 const styles = StyleSheet.create({
-  title: wrenTextStyles.title,
   flow: { gap: wrenSpace[4] },
   detailActions: {
     flexDirection: "row",

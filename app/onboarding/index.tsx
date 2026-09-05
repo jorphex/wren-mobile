@@ -39,7 +39,7 @@ export default function OnboardingWelcomeScreen() {
       contentStyle={[styles.content, compactHeight && styles.compactContent]}
       hero={
         <View style={[styles.hero, compactHeight && styles.heroCompact]}>
-          <WrenMark accessibilityLabel="Wren" size={compactHeight ? 56 : 72} />
+          <WrenMark accessibilityLabel="Wren" size={40} />
           <View style={styles.intro}>
             <Text accessibilityRole="header" style={styles.heading}>
               Your wallet, on your device.
@@ -60,8 +60,8 @@ const styles = StyleSheet.create({
   body: { ...wrenTextStyles.body, color: wrenColors.textTertiary },
   content: { flexGrow: 1 },
   compactContent: { gap: wrenSpace[3] },
-  heading: wrenTextStyles.display,
-  hero: { gap: wrenSpace[8], paddingTop: wrenSpace[8] },
+  heading: wrenTextStyles.heading,
+  hero: { gap: wrenSpace[4], paddingTop: wrenSpace[4] },
   heroCompact: { gap: wrenSpace[4], paddingTop: wrenSpace[2] },
   intro: { gap: wrenSpace[4] },
 });

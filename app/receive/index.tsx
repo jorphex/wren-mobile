@@ -399,9 +399,6 @@ export default function ReceiveScreen() {
                 <View style={styles.addressBlock}>
                   <Text
                     accessibilityLabel={`Full address ${account.address}`}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.72}
-                    numberOfLines={1}
                     selectable
                     style={styles.address}
                   >

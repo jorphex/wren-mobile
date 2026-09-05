@@ -365,6 +365,7 @@ function ActivityControls({
           maxLength={160}
           onChangeText={(query) => onChange({ ...filters, query })}
           placeholder="Address or transaction hash"
+          leadingIcon="search"
           returnKeyType="search"
           valueRole="technical"
           value={filters.query}
@@ -484,7 +485,7 @@ const styles = StyleSheet.create({
   timelineCardContent: { flex: 1 },
   timelineLabel: {
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiSemibold,
+    fontFamily: wrenFonts.monoSemibold,
     fontSize: 12,
     letterSpacing: 1.4,
     lineHeight: 16,

@@ -25,7 +25,7 @@ import type {
 } from "../../domain/settingsBackup";
 import { WrenActionShelf } from "../WrenActionShelf";
 import { WrenButton } from "../WrenButton";
-import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
+import { WrenFactRow, WrenLedgerSection, WrenFormSection } from "../WrenLedger";
 import { WrenNotice, type WrenNoticeTone } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
 import { WrenScreen } from "../WrenScreen";
@@ -278,7 +278,6 @@ export function SettingsDataScreen({
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/settings")
       }
-      subtitle="Export or restore selected local preferences."
       title="Data"
     >
       <WrenLedgerSection
@@ -300,7 +299,7 @@ export function SettingsDataScreen({
           value="Privacy, notifications, and built-in networks"
         />
       </WrenLedgerSection>
-      <WrenLedgerSection flow title="Restore">
+      <WrenFormSection title="Restore">
         <Text style={styles.note}>
           Wallets, contacts, custom networks, and connections stay unchanged.
         </Text>
@@ -331,7 +330,7 @@ export function SettingsDataScreen({
           onPress={() => void pickRestore()}
           variant="secondary"
         />
-      </WrenLedgerSection>
+      </WrenFormSection>
       {pending ? (
         <RestorePreview
           pending={pending}

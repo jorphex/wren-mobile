@@ -109,14 +109,12 @@ export default function SettingsScreen() {
           accessibilityHint="Opens notification settings"
           onPress={() => void navigateOnce("/settings/notifications")}
           showChevron
-          subtitle="Choose local transaction status updates."
           title="Notifications"
         />
         <WrenListRow
           accessibilityHint="Opens local diagnostics"
           onPress={() => void navigateOnce("/settings/diagnostics")}
           showChevron
-          subtitle="View local configuration facts."
           title="Diagnostics"
         />
         <WrenListRow
@@ -130,7 +128,6 @@ export default function SettingsScreen() {
           accessibilityHint="Opens version and license information"
           onPress={() => void navigateOnce("/settings/about")}
           showChevron
-          subtitle="Version and license information."
           title="About Wren"
         />
       </WrenListSection>

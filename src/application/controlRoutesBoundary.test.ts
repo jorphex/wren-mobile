@@ -21,12 +21,12 @@ const listRow = readFileSync("src/components/WrenListRow.tsx", "utf8");
 const tokens = readFileSync("src/design/wren.ts", "utf8");
 const tabs = readFileSync("app/(tabs)/_layout.tsx", "utf8");
 
-test("Contacts use the approved ledger, empty art, and exact retry states", () => {
+test("Contacts use the compact ledger, empty copy, and exact retry states", () => {
   assert.match(contacts, /WrenEmptyState/u);
   assert.match(contacts, /empty-contacts-v5\.png/u);
   assert.doesNotMatch(contacts, /emptyArtworkShift/u);
   assert.match(emptyState, /imageStyle\?: StyleProp<ImageStyle>/u);
-  assert.match(emptyState, /largeText && styles\.largeTextImage/u);
+  assert.match(emptyState, /largeText && styles\.largeTextCopy/u);
   assert.match(contacts, /showChevron/u);
   assert.match(contacts, /refreshGeneration/u);
   assert.doesNotMatch(contacts, /Contact names are local labels/u);
