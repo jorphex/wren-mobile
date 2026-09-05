@@ -27,7 +27,12 @@ import {
   type ResolvedSendRecipient,
 } from "./sendRecipient";
 
-const REQUEST_KEYS = new Set(["signerId", "recipient", "amountDecimal"]);
+const REQUEST_KEYS = new Set([
+  "signerId",
+  "recipient",
+  "amountDecimal",
+  "expectedChainId",
+]);
 const MAX_REQUEST_SIGNER_ID_LENGTH = 256;
 const PREFLIGHT_LIFETIME_MS = 60_000;
 const SIMPLE_SELF_TRANSFER_GAS = "0x5208";
@@ -54,6 +59,8 @@ const MAX_NATIVE_TRANSFER_GAS_LIMIT = 12_500_000n;
 
 export interface NativeTransferPreflightRequest {
   readonly signerId: string;
+  /** Constrains persisted authority to the network shown by the composer. */
+  readonly expectedChainId?: string;
   /** A contact's exact revision, or a canonical manually-entered address. */
   readonly recipient: ResolvedSendRecipient;
   readonly amountDecimal: string;
@@ -101,7 +108,7 @@ function exactRequest(input: unknown): Record<string, unknown> {
     const keys = Reflect.ownKeys(input);
     if (
       (prototype !== Object.prototype && prototype !== null) ||
-      keys.length !== REQUEST_KEYS.size ||
+      (keys.length !== 3 && keys.length !== REQUEST_KEYS.size) ||
       keys.some((key) => typeof key !== "string" || !REQUEST_KEYS.has(key))
     ) {
       invalidRequest();
@@ -119,7 +126,11 @@ function exactRequest(input: unknown): Record<string, unknown> {
       typeof record.signerId !== "string" ||
       record.signerId.length === 0 ||
       record.signerId.length > MAX_REQUEST_SIGNER_ID_LENGTH ||
-      typeof record.amountDecimal !== "string"
+      typeof record.amountDecimal !== "string" ||
+      !("recipient" in record) ||
+      ("expectedChainId" in record &&
+        (typeof record.expectedChainId !== "string" ||
+          !/^eip155:[1-9][0-9]*$/u.test(record.expectedChainId)))
     ) {
       invalidRequest();
     }
@@ -430,6 +441,8 @@ async function buildNativeTransferPreflightForFeePolicy(
   const initialSigner = await readSigner(database, signerId);
   const initialChain = (await readEvmChainRegistry(database)).selected;
   if (
+    (request.expectedChainId !== undefined &&
+      request.expectedChainId !== initialChain.id) ||
     rpc.getChainId() !== initialChain.id ||
     rpc.getConfigFingerprint() !== configurationFingerprint(initialChain)
   ) {

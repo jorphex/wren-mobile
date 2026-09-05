@@ -255,6 +255,62 @@ async function selectBase(sqlite: DatabaseSync, database: SQLiteDatabase) {
 }
 
 describe("native transfer preflight orchestration", () => {
+  test("rejects a composer network mismatch before opening an RPC session", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    try {
+      const session = new FakeReadSession([]);
+      const rpc = new FakeRpc(session);
+      await assert.rejects(
+        buildNativeTransferPreflight(database as never, rpc, {
+          signerId: signer.id,
+          recipient: resolveSendRecipient(
+            { kind: "contact", contactId: contact.id },
+            [contact],
+          ),
+          amountDecimal: "1",
+          expectedChainId: "eip155:11155111",
+        }),
+        (error: unknown) =>
+          error instanceof NativeTransferPreflightAuthorityError &&
+          error.code === "network-changed",
+      );
+      assert.equal(rpc.openCalls, 0);
+      assert.equal(rpc.ordinaryCalls, 0);
+      assert.equal(
+        (await readEvmChainRegistry(database as never)).selected.id,
+        "eip155:1",
+      );
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("rejects malformed optional network constraints without making RPC requests", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    try {
+      for (const expectedChainId of [undefined, null, "", "eip155:01", 1]) {
+        const rpc = new FakeRpc(new FakeReadSession([]));
+        await assert.rejects(
+          buildNativeTransferPreflight(database as never, rpc, {
+            signerId: signer.id,
+            recipient: resolveSendRecipient(
+              { kind: "contact", contactId: contact.id },
+              [contact],
+            ),
+            amountDecimal: "1",
+            expectedChainId,
+          } as never),
+          (error: unknown) =>
+            error instanceof NativeTransferPreflightAuthorityError &&
+            error.code === "invalid-request",
+        );
+        assert.equal(rpc.openCalls, 0);
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+
   test("binds Base L1 data fee to the exact unsigned transfer and anchored RPC session", async () => {
     const { sqlite, database, signer, contact } = await fixture();
     const base = await selectBase(sqlite, database as never);
@@ -358,7 +414,12 @@ describe("native transfer preflight orchestration", () => {
     const preflight = await buildNativeTransferPreflight(
       database as never,
       rpc,
-      { signerId: signer.id, recipient, amountDecimal: "1" },
+      {
+        signerId: signer.id,
+        recipient,
+        amountDecimal: "1",
+        expectedChainId: "eip155:1",
+      },
       () => 1_000,
     );
 

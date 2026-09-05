@@ -16,7 +16,7 @@ test("Send uses one shared route scroll owner and one protected review", async (
   );
   assert.match(
     route,
-    /const reviewRequest: NativeSendReviewRequest[\s\S]*await executeAndSubmitNativeTransfer/u,
+    /const reviewRequest: NativeTransferPreflightRequest[\s\S]*expectedChainId: publicState.chain.id[\s\S]*await executeAndSubmitNativeTransfer/u,
   );
   assert.doesNotMatch(
     route,

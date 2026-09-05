@@ -31,7 +31,11 @@ const executionRuntime = await readFile(
 
 test("keeps transfer execution production-wired and native-gated", () => {
   const productSend = sendRoute;
-  assert.match(sendRoute, /NativeSendReviewRequest/);
+  assert.match(sendRoute, /NativeTransferPreflightRequest/);
+  assert.match(
+    sendRoute,
+    /prepareNativeTransferFeeEditSource\([\s\S]*expectedChainId: publicState.chain.id/u,
+  );
   assert.match(sendRoute, /executeAndSubmitNativeTransfer/);
   assert.match(sendRoute, /vault\.status\.canSignNativeTransfer/);
   assert.match(nativeReview, /Review transfer/);

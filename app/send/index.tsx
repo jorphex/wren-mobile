@@ -26,8 +26,10 @@ import { listAccountProfiles } from "../../src/adapters/sqlite/accountProfiles";
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
 import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
-import type { NativeSendReviewRequest } from "../../src/application/nativeSendReview";
-import { NativeTransferPreflightAuthorityError } from "../../src/application/nativeTransferPreflight";
+import {
+  NativeTransferPreflightAuthorityError,
+  type NativeTransferPreflightRequest,
+} from "../../src/application/nativeTransferPreflight";
 import { ContractCallPreflightAuthorityError } from "../../src/application/contractCallPreflight";
 import { buildNativeMax } from "../../src/application/nativeMax";
 import { Erc20TransferExecutionError } from "../../src/application/erc20TransferExecution";
@@ -200,7 +202,7 @@ function safeFailure(error: unknown, preflight = false): SendMessage {
     }
     if (error.code === "network-changed") {
       return {
-        text: "The network changed while checking. Review current network data again.",
+        text: "Choose the same network in Wallet and Send, then review again.",
         title: "Network changed",
         tone: "error",
       };
@@ -1047,6 +1049,7 @@ export default function SendScreen() {
         database,
         {
           signerId: selectedSigner.id,
+          expectedChainId: publicState.chain.id,
           recipient,
           amountDecimal,
         },
@@ -1194,8 +1197,9 @@ export default function SendScreen() {
         return;
       const recipient = recipientInput();
       if (!recipient) return;
-      const reviewRequest: NativeSendReviewRequest = Object.freeze({
+      const reviewRequest: NativeTransferPreflightRequest = Object.freeze({
         signerId: selectedSigner.id,
+        expectedChainId: publicState.chain.id,
         recipient,
         amountDecimal,
       });
