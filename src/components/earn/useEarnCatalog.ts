@@ -5,6 +5,7 @@ import { AppState } from "react-native";
 import { createKongEarnCatalogMetadataAdapter } from "../../adapters/yearn/kongCatalog";
 import {
   createEarnReadOnlyCatalogView,
+  freshEarnCatalogMetadata,
   type EarnReadOnlyCatalogView,
 } from "../../application/earnReadOnlyCatalog";
 import { subscribeToChainRegistry } from "../../application/chainRegistry";
@@ -59,6 +60,9 @@ export function useEarnCatalog() {
   const [state, setState] = useState<EarnCatalogState>(INITIAL_STATE);
   const [revision, setRevision] = useState(0);
   const generation = useRef(0);
+  const cachedMetadata = useRef<EarnCatalogMetadataEvidence | undefined>(
+    undefined,
+  );
   const metadataPort = useRef<EarnCatalogMetadataPort | undefined>(undefined);
 
   const stopWork = useCallback(() => {
@@ -78,6 +82,10 @@ export function useEarnCatalog() {
     }
     stopWork();
     const requestGeneration = generation.current;
+    const retainedMetadata = freshEarnCatalogMetadata(
+      cachedMetadata.current,
+      Date.now(),
+    );
     const kong = createKongEarnCatalogMetadataAdapter();
     metadataPort.current = kong;
     setState({
@@ -98,16 +106,21 @@ export function useEarnCatalog() {
           phase: "ready",
           accounts,
           selectedAccount: authority.selectedAccount ?? undefined,
-          metadataPhase: "loading",
-          metadata: undefined,
-          view: createEarnReadOnlyCatalogView(authority.chains),
+          metadataPhase: retainedMetadata ? "ready" : "loading",
+          metadata: retainedMetadata,
+          view: createEarnReadOnlyCatalogView(
+            authority.chains,
+            retainedMetadata,
+          ),
           message: undefined,
         });
         return authority.chains;
       },
     );
 
-    const metadataPromise = kong.fetch().catch(() => undefined);
+    const metadataPromise = retainedMetadata
+      ? Promise.resolve(retainedMetadata)
+      : kong.fetch().catch(() => undefined);
     try {
       const [chains, metadata] = await Promise.all([
         localPromise,
@@ -120,6 +133,7 @@ export function useEarnCatalog() {
       ) {
         return;
       }
+      cachedMetadata.current = metadata;
       setState((current) => ({
         ...current,
         metadataPhase: metadata ? "ready" : "unavailable",
@@ -176,10 +190,13 @@ export function useEarnCatalog() {
     }, [load, revision, stopWork]),
   );
 
-  const refresh = useCallback(() => setRevision((current) => current + 1), []);
+  const refresh = useCallback(() => {
+    cachedMetadata.current = undefined;
+    setRevision((current) => current + 1);
+  }, []);
 
-  return Object.freeze({
+  return {
     ...state,
     refresh,
-  });
+  };
 }

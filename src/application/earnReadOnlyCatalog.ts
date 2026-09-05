@@ -88,6 +88,17 @@ export function earnVaultExternalUrls(
   return Object.freeze({ yearn, explorer });
 }
 
+/** Reuse display-only observations for one minute; never cache account or chain authority. */
+export function freshEarnCatalogMetadata(
+  evidence: EarnCatalogMetadataEvidence | undefined,
+  nowMs: number,
+): EarnCatalogMetadataEvidence | undefined {
+  if (!metadataMatchesLocalCatalog(evidence) || !Number.isSafeInteger(nowMs))
+    return undefined;
+  const age = nowMs - evidence.fetchedAtMs;
+  return age >= 0 && age < 60_000 ? evidence : undefined;
+}
+
 function metadataMatchesLocalCatalog(
   evidence: EarnCatalogMetadataEvidence | undefined,
 ): evidence is EarnCatalogMetadataEvidence {

@@ -6,6 +6,7 @@ import { EARN_CATALOG } from "../domain/earn";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import {
   createEarnReadOnlyCatalogView,
+  freshEarnCatalogMetadata,
   defaultEarnDisplayVariant,
   earnVariantObservation,
   earnVaultExternalUrls,
@@ -200,4 +201,18 @@ test("position and external-link helpers stay local and exact", () => {
     yearn: `https://yearn.fi/vaults/1/${vault.address}`,
     explorer: `https://etherscan.io/address/${vault.address}`,
   });
+});
+
+test("catalog display cache expires and rejects future or changed catalog evidence", () => {
+  const evidence = metadataEvidence();
+  assert.equal(freshEarnCatalogMetadata(evidence, 123), evidence);
+  assert.equal(freshEarnCatalogMetadata(evidence, 60_122), evidence);
+  assert.equal(freshEarnCatalogMetadata(evidence, 60_123), undefined);
+  assert.equal(freshEarnCatalogMetadata(evidence, 122), undefined);
+  assert.equal(freshEarnCatalogMetadata(evidence, NaN), undefined);
+  assert.equal(freshEarnCatalogMetadata(undefined, 123), undefined);
+  assert.equal(
+    freshEarnCatalogMetadata({ ...evidence, products: [] }, 123),
+    undefined,
+  );
 });
