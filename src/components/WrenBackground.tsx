@@ -1,7 +1,8 @@
-import type { PropsWithChildren } from "react";
+import { useId, type PropsWithChildren } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import { Image, StyleSheet, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 
 import { wrenColors } from "../design/wren";
 
@@ -14,8 +15,8 @@ export type WrenBackgroundProps = PropsWithChildren<{
 /**
  * Perch's warm near-black canvas carries a bounded dusk-garden atmosphere:
  * warm light above, quiet plum at the top-right, moss at the bottom-left, and
- * one static grain tile. The gradients never span more of the route than the
- * glow they represent, keeping transitions cheap and the center legible.
+ * one static grain tile. Corner washes fade to transparent at their free
+ * edges so their bounded drawing surfaces never show as rectangles.
  */
 export function WrenBackground({
   children,
@@ -23,6 +24,7 @@ export function WrenBackground({
   style,
   testID,
 }: WrenBackgroundProps) {
+  const gradientId = useId();
   return (
     <View style={[styles.root, style]} testID={testID}>
       <LinearGradient
@@ -36,20 +38,40 @@ export function WrenBackground({
         start={{ x: 0.5, y: 0 }}
         style={styles.topAtmosphere}
       />
-      <LinearGradient
-        colors={["rgba(92, 54, 92, 0.1)", "rgba(92, 54, 92, 0)"]}
-        end={{ x: 0, y: 1 }}
-        pointerEvents="none"
-        start={{ x: 1, y: 0 }}
-        style={styles.plumAtmosphere}
-      />
-      <LinearGradient
-        colors={["rgba(46, 88, 68, 0.12)", "rgba(46, 88, 68, 0)"]}
-        end={{ x: 1, y: 0 }}
-        pointerEvents="none"
-        start={{ x: 0, y: 1 }}
-        style={styles.mossAtmosphere}
-      />
+      <View pointerEvents="none" style={styles.plumAtmosphere}>
+        <Svg width="100%" height="100%" accessible={false}>
+          <Defs>
+            <RadialGradient
+              id={`${gradientId}-plum`}
+              cx="100%"
+              cy="0%"
+              rx="100%"
+              ry="100%"
+            >
+              <Stop offset="0" stopColor="#5c365c" stopOpacity={0.1} />
+              <Stop offset="1" stopColor="#5c365c" stopOpacity={0} />
+            </RadialGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill={`url(#${gradientId}-plum)`} />
+        </Svg>
+      </View>
+      <View pointerEvents="none" style={styles.mossAtmosphere}>
+        <Svg width="100%" height="100%" accessible={false}>
+          <Defs>
+            <RadialGradient
+              id={`${gradientId}-moss`}
+              cx="0%"
+              cy="100%"
+              rx="100%"
+              ry="100%"
+            >
+              <Stop offset="0" stopColor="#2e5844" stopOpacity={0.12} />
+              <Stop offset="1" stopColor="#2e5844" stopOpacity={0} />
+            </RadialGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill={`url(#${gradientId}-moss)`} />
+        </Svg>
+      </View>
       <View pointerEvents="none" style={styles.grain}>
         <Image
           accessibilityIgnoresInvertColors
