@@ -50,6 +50,21 @@ class AndroidEip1559ReplacementGateTest {
     assertNull(AndroidEip1559ReplacementRequestParser.parse(withUntrustedFingerprint, 1))
   }
 
+  @Test fun `replacement binds canonical wallet IDs for both account types`() {
+    val valid = validBridgeRequest(mapOf("unsignedSerialized" to PARENT_UNSIGNED))
+    val originalSigner = valid["signer"] as Map<*, *>
+    val parsed = AndroidEip1559ReplacementRequestParser.parse(valid, 1)
+    assertNotNull(parsed)
+    assertEquals("0".repeat(32), parsed?.signer?.admittedSigner()?.vaultId)
+    val seed = originalSigner + mapOf("type" to "seed", "derivationPath" to "m/44'/60'/0'/0/0")
+    assertNotNull(AndroidEip1559ReplacementRequestParser.parse(valid + ("signer" to seed), 1))
+    val prefixed = "vault:${"0".repeat(32)}"
+    val invalid = originalSigner + mapOf(
+      "vaultId" to prefixed, "id" to "local:$prefixed:${originalSigner["address"]}",
+    )
+    assertNull(AndroidEip1559ReplacementRequestParser.parse(valid + ("signer" to invalid), 1))
+  }
+
   @Test fun `Base bridge binds exact candidate and replacement L1 fee evidence`() {
     val base = validBridgeRequest(mapOf("unsignedSerialized" to PARENT_UNSIGNED)).toMutableMap()
     base["chain"] = mapOf("id" to "eip155:8453", "name" to "Base", "testnet" to false)
@@ -95,12 +110,12 @@ class AndroidEip1559ReplacementGateTest {
   }
 
   private fun signer() = AndroidEip1559ReplacementSigner(
-    "vault:${"0".repeat(32)}", "private-key", "0x${"1".repeat(40)}", null,
+    "0".repeat(32), "private-key", "0x${"1".repeat(40)}", null,
   )
 
   private fun validBridgeRequest(candidate: Map<String, String>): Map<String, Any?> {
     val address = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
-    val vaultId = "vault:${"0".repeat(32)}"
+    val vaultId = "0".repeat(32)
     return mapOf(
       "kind" to "eip1559Replacement",
       "phase" to "eip1559-replacement-signing-request",

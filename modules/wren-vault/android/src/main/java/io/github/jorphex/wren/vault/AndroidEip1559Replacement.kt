@@ -215,7 +215,7 @@ internal object AndroidEip1559ReplacementRequestParser {
   private val ADDITIONAL_FEE_KEYS = setOf("kind", "oracle", "candidates", "replacement")
   private val ADDITIONAL_FEE_ENTRY_KEYS = setOf("unsignedTransaction", "l1Fee")
   private val OPERATION_ID = Regex("txra:[0-9a-f]{32}")
-  private val VAULT_ID = Regex("vault:[0-9a-f]{32}")
+  private val VAULT_ID = Regex("[0-9a-f]{32}")
   private val CANONICAL_PATH = Regex("m/(?:0|[1-9][0-9]*)'?/(?:0|[1-9][0-9]*)'?/(?:0|[1-9][0-9]*)'?/(?:0|[1-9][0-9]*)'?/(?:0|[1-9][0-9]*)'?")
   private val ADDRESS = Regex("0x[0-9a-fA-F]{40}")
   private val CHAIN = Regex("eip155:[1-9][0-9]{0,77}")
