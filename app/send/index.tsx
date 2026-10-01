@@ -132,6 +132,36 @@ interface SendMessage {
   readonly title?: string;
 }
 
+function SendFeedback({
+  message,
+  feeFailure,
+}: {
+  message: SendMessage | undefined;
+  feeFailure: string | undefined;
+}) {
+  if (!message && !feeFailure) return null;
+  return (
+    <View accessibilityLiveRegion="polite">
+      <WrenNotice
+        title={
+          message?.title ??
+          (message?.tone === "error"
+            ? "Transfer changed"
+            : feeFailure
+              ? "Fee unavailable"
+              : "Note")
+        }
+        message={message?.text ?? feeFailure!}
+        tone={
+          message?.tone === "error" || (!message && feeFailure)
+            ? "danger"
+            : "info"
+        }
+      />
+    </View>
+  );
+}
+
 interface PublicState {
   readonly signer: SecretAccount;
   readonly accounts: readonly Account[];
@@ -184,7 +214,30 @@ function ensFailureKind(error: unknown): RecipientError {
     : "ens-unavailable";
 }
 
+function reviewDeadlineFailure(error: unknown): SendMessage | undefined {
+  const code =
+    error instanceof Erc20TransferExecutionError
+      ? error.code
+      : (namedErrorCode(error, "NativeTransferExecutionAuthorityError") ??
+        namedErrorCode(error, "Erc20TransferExecutionError"));
+  if (code === "review-expired")
+    return {
+      title: "Review expired",
+      text: "Check Activity for the latest transfer state before reviewing again.",
+      tone: "notice",
+    };
+  if (code === "preparation-timeout")
+    return {
+      title: "Network checks timed out",
+      text: "Nothing was signed. Try again or check this network's RPC in Control.",
+      tone: "error",
+    };
+  return undefined;
+}
+
 function safeFailure(error: unknown, preflight = false): SendMessage {
+  const deadlineFailure = reviewDeadlineFailure(error);
+  if (deadlineFailure) return deadlineFailure;
   if (error instanceof NativeTransferPreflightAuthorityError) {
     if (error.code === "unsupported-fee-semantics") {
       return {
@@ -241,6 +294,8 @@ function safeFailure(error: unknown, preflight = false): SendMessage {
 }
 
 function erc20Failure(error: unknown): SendMessage {
+  const deadlineFailure = reviewDeadlineFailure(error);
+  if (deadlineFailure) return deadlineFailure;
   const executionCode =
     error instanceof Erc20TransferExecutionError
       ? error.code
@@ -750,27 +805,6 @@ export default function SendScreen() {
           contacts,
         });
       });
-      if (captured) {
-        const requestedChainId =
-          routeAsset.kind !== "invalid" ? routeAsset.chainId : undefined;
-        const target = requestedChainId
-          ? captured.chains.find(
-              (chain) =>
-                chain.id === requestedChainId &&
-                chain.enabled &&
-                isSendSupportedChain(chain.id),
-            )
-          : !isSendSupportedChain(captured.chain.id)
-            ? captured.chains.find(
-                (chain) => chain.enabled && isSendSupportedChain(chain.id),
-              )
-            : captured.chain;
-        if (target && target.id !== captured.chain.id) {
-          // Send uses the exact network carried by the chosen asset without
-          // changing the Wallet screen's saved scope behind the user's back.
-          captured = Object.freeze({ ...captured, chain: target });
-        }
-      }
       if (
         !focused.current ||
         AppState.currentState !== "active" ||
@@ -799,7 +833,7 @@ export default function SendScreen() {
       setPublicState(undefined);
       setPublicError("Transfer details could not be loaded.");
     }
-  }, [database, routeAsset, router]);
+  }, [database, router]);
 
   const closeContactPicker = useCallback(() => {
     contactPickerFlight.release();
@@ -1252,8 +1286,8 @@ export default function SendScreen() {
       }
       if (result.outcome === "expired") {
         setMessage({
-          text: "Review again with current network fees.",
-          title: "Network fee updated",
+          text: "Nothing was signed. Review again to refresh fees.",
+          title: "Review expired",
           tone: "notice",
         });
         return;
@@ -1393,26 +1427,29 @@ export default function SendScreen() {
   );
 
   const actionShelf = (
-    <WrenActionShelf>
-      <WrenButton
-        accessibilityHint="Opens the protected review before anything is signed"
-        busy={loading === "review"}
-        busyLabel="Preparing review…"
-        disabled={
-          !canReview ||
-          loading !== undefined ||
-          vault.phase !== "ready" ||
-          !vault.status.canSignNativeTransfer
-        }
-        label="Review"
-        onPress={() => void executeTransfer()}
-      />
-    </WrenActionShelf>
+    <View style={styles.flow}>
+      <SendFeedback message={message} feeFailure={feeControl.failure} />
+      <WrenActionShelf>
+        <WrenButton
+          accessibilityHint="Opens the protected review before anything is signed"
+          busy={loading === "review"}
+          busyLabel="Preparing review…"
+          disabled={
+            !canReview ||
+            loading !== undefined ||
+            vault.phase !== "ready" ||
+            !vault.status.canSignNativeTransfer
+          }
+          label="Review"
+          onPress={() => void executeTransfer()}
+        />
+      </WrenActionShelf>
+    </View>
   );
 
   if (publicError) {
     return (
-      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
+      <WrenScreen onBack={leaveSend} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             actionLabel="Try again"
@@ -1429,7 +1466,7 @@ export default function SendScreen() {
 
   if (!publicState) {
     return (
-      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
+      <WrenScreen onBack={leaveSend} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             kind="loading"
@@ -1443,7 +1480,7 @@ export default function SendScreen() {
 
   if (routeAsset.kind === "invalid") {
     return (
-      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
+      <WrenScreen onBack={leaveSend} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             actionLabel="Back to assets"
@@ -1459,13 +1496,18 @@ export default function SendScreen() {
 
   if (!isSendSupportedChain(publicState.chain.id)) {
     return (
-      <WrenScreen onBack={leaveSend} scroll={false} title="Send">
+      <WrenScreen onBack={leaveSend} title="Send">
         <View style={styles.centered}>
           <WrenStateView
-            actionLabel="Manage networks"
+            actionLabel="Choose network in Wallet"
             kind="empty"
-            message="Enable a supported network, then try again."
-            onAction={() => navigateOnce("/networks")}
+            message="Select Ethereum, Base, or Sepolia in Wallet to send. Enable the network in Control if needed."
+            onAction={() =>
+              navigateOnce({
+                pathname: "/",
+                params: { sheet: "network", origin: "send" },
+              })
+            }
             title="Send unavailable"
           />
         </View>
@@ -1477,16 +1519,31 @@ export default function SendScreen() {
     routeAsset.chainId !== undefined &&
     routeAsset.chainId !== publicState.chain.id
   ) {
+    const assetNetworkName = networkPresentationName(
+      routeAsset.chainId,
+      publicState.chains.find((chain) => chain.id === routeAsset.chainId)
+        ?.name ?? routeAsset.chainId,
+    );
     return (
       <>
-        <WrenScreen onBack={leaveSend} scroll={false} title="Send">
+        <WrenScreen onBack={leaveSend} title="Send">
           <View style={styles.centered}>
             <WrenStateView
-              actionLabel="Choose another asset"
+              actionLabel="Choose network in Wallet"
               kind="empty"
-              message="Enable this asset's network or choose another asset."
-              onAction={() => setAssetPickerOpen(true)}
-              title="Asset unavailable"
+              message={`This asset uses ${assetNetworkName}. Wallet is using ${networkPresentationName(publicState.chain.id, publicState.chain.name)}.`}
+              onAction={() =>
+                void navigateOnce({
+                  pathname: "/",
+                  params: { sheet: "network", origin: "send" },
+                })
+              }
+              title="Choose the sending network"
+            />
+            <WrenButton
+              label="Choose another asset"
+              variant="secondary"
+              onPress={() => setAssetPickerOpen(true)}
             />
           </View>
         </WrenScreen>
@@ -1513,7 +1570,7 @@ export default function SendScreen() {
       vault.status.canTransferErc20 !== true
     ) {
       return (
-        <WrenScreen onBack={leaveSend} scroll={false} title="Send token">
+        <WrenScreen onBack={leaveSend} title="Send token">
           <View style={styles.centered}>
             <WrenStateView
               actionLabel="Back to assets"
@@ -1686,23 +1743,6 @@ export default function SendScreen() {
               message="This wallet cannot sign transfers on this device."
               title="Signing unavailable"
               tone="warning"
-            />
-          ) : null}
-          {message ? (
-            <WrenNotice
-              message={message.text}
-              title={
-                message.title ??
-                (message.tone === "error" ? "Transfer changed" : "Note")
-              }
-              tone={message.tone === "error" ? "danger" : "info"}
-            />
-          ) : null}
-          {!message && feeControl.failure ? (
-            <WrenNotice
-              message={feeControl.failure}
-              title="Fee unavailable"
-              tone="danger"
             />
           ) : null}
         </View>
@@ -2099,8 +2139,8 @@ function Erc20SendScreen({
         });
       } else if (result.outcome === "expired") {
         setMessage({
-          text: "Review again with current network fees.",
-          title: "Network fee updated",
+          text: "Nothing was signed. Review again to refresh fees.",
+          title: "Review expired",
           tone: "notice",
         });
       } else if (result.outcome === "interrupted") {
@@ -2285,15 +2325,18 @@ function Erc20SendScreen({
       <WrenScreen
         actionShelf={
           definition ? (
-            <WrenActionShelf>
-              <WrenButton
-                busy={loading === "review"}
-                busyLabel="Preparing review…"
-                disabled={!canReview}
-                label="Review"
-                onPress={() => void executeTransfer()}
-              />
-            </WrenActionShelf>
+            <View style={styles.flow}>
+              <SendFeedback message={message} feeFailure={feeControl.failure} />
+              <WrenActionShelf>
+                <WrenButton
+                  busy={loading === "review"}
+                  busyLabel="Preparing review…"
+                  disabled={!canReview}
+                  label="Review"
+                  onPress={() => void executeTransfer()}
+                />
+              </WrenActionShelf>
+            </View>
           ) : undefined
         }
         onBack={onDone}
@@ -2306,23 +2349,6 @@ function Erc20SendScreen({
           style={styles.flow}
         >
           {main}
-          {message ? (
-            <WrenNotice
-              message={message.text}
-              title={
-                message.title ??
-                (message.tone === "error" ? "Check failed" : "Note")
-              }
-              tone={message.tone === "error" ? "danger" : "info"}
-            />
-          ) : null}
-          {!message && feeControl.failure ? (
-            <WrenNotice
-              message={feeControl.failure}
-              title="Fee unavailable"
-              tone="danger"
-            />
-          ) : null}
         </View>
       </WrenScreen>
       <SendRecipientPicker
@@ -2504,7 +2530,7 @@ function BroadcastingTransferScreen({
 
 const styles = StyleSheet.create({
   flow: { gap: wrenSpace[4] },
-  centered: { flex: 1, justifyContent: "center", padding: wrenSpace[6] },
+  centered: { gap: wrenSpace[3], padding: wrenSpace[6] },
   broadcastHeader: {
     alignItems: "center",
     flexDirection: "row",

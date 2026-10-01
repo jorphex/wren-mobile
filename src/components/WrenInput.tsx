@@ -38,7 +38,7 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
       label,
       labelVisible = true,
       leadingIcon,
-      placeholderTextColor = wrenColors.textDisabled,
+      placeholderTextColor = wrenColors.textMuted,
       style,
       supportingText,
       valueRole = "text",

@@ -14,7 +14,6 @@ import {
 import {
   AccessibilityInfo,
   AppState,
-  findNodeHandle,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -28,6 +27,7 @@ import {
 } from "../../src/application/accountRegistry";
 import {
   readWalletNetworkScopePreference,
+  subscribeToWalletNetworkScopePreference,
   writeWalletNetworkScopePreference,
 } from "../../src/adapters/asyncStorage/homeNetworkScopePreference";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
@@ -67,6 +67,7 @@ import type { Eip155ChainId } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 import { isSendSupportedChain } from "../../src/domain/sendRouteAsset";
 import { WrenButton } from "../../src/components/WrenButton";
+import { useWrenAccessibilityFocus } from "../../src/components/WrenFocus";
 import type { AssetBalanceQuote } from "../../src/components/assets/AssetBalanceRow";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
@@ -124,6 +125,7 @@ type HomeSheet =
   | "wallet-call-status"
   | "walletconnect"
   | null;
+type HomeSheetLauncher = RefObject<React.ElementRef<typeof Pressable> | null>;
 type BalanceDisplayUnit = "fiat" | "native";
 type HomeAssetScope = NetworkScope;
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
@@ -189,6 +191,7 @@ export default function HomeScreen() {
   const [pairingMode, setPairingMode] =
     useState<WalletConnectPairingMode>("scanner");
   const [routeFocused, setRouteFocused] = useState(false);
+  const walletFocusedRef = useRef(false);
   const [selectingAccountId, setSelectingAccountId] = useState<string>();
   const [accountSelectionError, setAccountSelectionError] = useState<string>();
   const [pendingAccountSettlementId, setPendingAccountSettlementId] =
@@ -196,6 +199,10 @@ export default function HomeScreen() {
   const [chainSnapshot, setChainSnapshot] = useState<ChainRegistrySnapshot>();
   const [chainStateReady, setChainStateReady] = useState(false);
   const [chainLoadError, setChainLoadError] = useState(false);
+  const [networkSelectionError, setNetworkSelectionError] = useState<string>();
+  const [selectingNetwork, setSelectingNetwork] = useState(false);
+  const networkSelectionInFlight = useRef(false);
+  const networkSelectionNeedsReconcile = useRef(false);
   const chainRefreshGeneration = useRef(0);
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
@@ -224,8 +231,9 @@ export default function HomeScreen() {
   const [currentTimeSeconds, setCurrentTimeSeconds] = useState(() =>
     Math.floor(Date.now() / 1_000),
   );
-  const sheetLauncher = useRef<number | null>(null);
-  const pendingSheetFocusRestore = useRef<number | null>(null);
+  const sheetLauncher = useRef<HomeSheetLauncher | null>(null);
+  const pendingSheetFocusRestore = useRef<HomeSheetLauncher | null>(null);
+  const restoreAccessibilityFocus = useWrenAccessibilityFocus();
   const focusRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const accountSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
@@ -251,9 +259,11 @@ export default function HomeScreen() {
     let active = true;
     void (async () => {
       let scope = await readWalletNetworkScopePreference(AsyncStorage);
+      if (!active || walletAssetScopeTouched.current) return;
       if (scope !== "all") {
         try {
           const registry = await readChainRegistry(database);
+          if (!active || walletAssetScopeTouched.current) return;
           const target = registry.chains.find(
             (chain) => chain.id === scope && chain.enabled,
           );
@@ -280,10 +290,19 @@ export default function HomeScreen() {
     };
   }, [database]);
 
+  useEffect(
+    () =>
+      subscribeToWalletNetworkScopePreference((scope) => {
+        walletAssetScopeTouched.current = true;
+        setWalletAssetScopeState(scope);
+      }),
+    [],
+  );
+
   const setWalletAssetScope = useCallback((scope: HomeAssetScope) => {
     walletAssetScopeTouched.current = true;
     setWalletAssetScopeState(scope);
-    void writeWalletNetworkScopePreference(AsyncStorage, scope);
+    return writeWalletNetworkScopePreference(AsyncStorage, scope);
   }, []);
 
   useEffect(
@@ -294,26 +313,28 @@ export default function HomeScreen() {
     [],
   );
 
-  const restoreSheetFocus = useCallback((launcher: number | null) => {
-    if (launcher === null) return;
-    if (AppState.currentState !== "active") {
-      pendingSheetFocusRestore.current = launcher;
-      return;
-    }
-    if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
-    focusRestoreTimer.current = setTimeout(() => {
-      AccessibilityInfo.setAccessibilityFocus(launcher);
-      focusRestoreTimer.current = null;
-    }, 350);
-  }, []);
+  const restoreSheetFocus = useCallback(
+    (launcher: HomeSheetLauncher | null) => {
+      if (launcher === null || !walletFocusedRef.current) return;
+      if (AppState.currentState !== "active") {
+        pendingSheetFocusRestore.current = launcher;
+        return;
+      }
+      if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
+      focusRestoreTimer.current = setTimeout(() => {
+        if (walletFocusedRef.current && AppState.currentState === "active") {
+          restoreAccessibilityFocus(launcher.current);
+        }
+        focusRestoreTimer.current = null;
+      }, 350);
+    },
+    [restoreAccessibilityFocus],
+  );
 
   const openSheet = useCallback(
-    (
-      nextSheet: Exclude<HomeSheet, null>,
-      launcher?: React.ElementRef<typeof Pressable> | null,
-    ) => {
+    (nextSheet: Exclude<HomeSheet, null>, launcher?: HomeSheetLauncher) => {
       sheetFlight.run(() => {
-        sheetLauncher.current = launcher ? findNodeHandle(launcher) : null;
+        sheetLauncher.current = launcher ?? null;
         if (nextSheet === "walletconnect") setPairingMode("scanner");
         setActiveSheet(nextSheet);
       });
@@ -348,16 +369,22 @@ export default function HomeScreen() {
   const chainSwitchRequest = walletConnect.state.chainSwitch;
   useFocusEffect(
     useCallback(() => {
+      walletFocusedRef.current = true;
       setRouteFocused(true);
       if (
         !walletCallStatus &&
-        (sheet === "accounts" ||
+        (sheet === "network" ||
+          sheet === "accounts" ||
           sheet === "connections" ||
           sheet === "walletconnect")
       ) {
         setActiveSheet(sheet);
       }
       return () => {
+        walletFocusedRef.current = false;
+        if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
+        focusRestoreTimer.current = null;
+        pendingSheetFocusRestore.current = null;
         setRouteFocused(false);
         cancelWalletConnectPairing();
         setPairingUri("");
@@ -389,7 +416,7 @@ export default function HomeScreen() {
       return;
     }
     if (walletCallStatus) {
-      sheetLauncher.current = findNodeHandle(accountSheetLauncher.current);
+      sheetLauncher.current = accountSheetLauncher;
       nextSheet = "wallet-call-status";
     } else if (!walletCallStatus && activeSheet === "wallet-call-status") {
       const launcher = sheetLauncher.current;
@@ -407,7 +434,10 @@ export default function HomeScreen() {
     routeFocused,
     walletCallStatus,
   ]);
-  const assetPortfolio = useAssetPortfolio(database);
+  const assetPortfolio = useAssetPortfolio(
+    database,
+    walletAssetScope !== "all",
+  );
   const enabledAssetPortfolios = useEnabledAssetPortfolios(
     database,
     walletAssetScope === "all",
@@ -727,13 +757,27 @@ export default function HomeScreen() {
     vault.status.canSignNativeTransfer === true;
   const recoverableVaultIds =
     vault.phase === "ready" ? vault.recoverableVaultIds : [];
-  const visiblePortfolio: AssetPortfolioSnapshot | undefined =
-    assetPortfolio.phase === "ready" &&
-    activeAccount &&
-    assetPortfolio.portfolio.account?.id === activeAccount.id &&
-    chainSnapshot?.selected.id === assetPortfolio.portfolio.chain.id
-      ? assetPortfolio.portfolio
+  const selectedEnabledPortfolio =
+    enabledPortfolio?.account?.id === activeAccount?.id
+      ? enabledPortfolio?.chains.find(
+          (item) => item.chain.id === chainSnapshot?.selected.id,
+        )
       : undefined;
+  const visiblePortfolio: AssetPortfolioSnapshot | undefined =
+    walletAssetScope === "all"
+      ? selectedEnabledPortfolio && enabledPortfolio
+        ? {
+            ...selectedEnabledPortfolio,
+            account: enabledPortfolio.account,
+            refreshedAtMs: enabledPortfolio.refreshedAtMs,
+          }
+        : undefined
+      : assetPortfolio.phase === "ready" &&
+          activeAccount &&
+          assetPortfolio.portfolio.account?.id === activeAccount.id &&
+          chainSnapshot?.selected.id === assetPortfolio.portfolio.chain.id
+        ? assetPortfolio.portfolio
+        : undefined;
   const nativeBalanceSnapshot =
     visiblePortfolio?.nativeBalance.phase === "ready"
       ? visiblePortfolio.nativeBalance.snapshot.balance
@@ -771,6 +815,7 @@ export default function HomeScreen() {
   const assetPortfolioPrices = useAssetPortfolioPrices(
     database,
     visiblePortfolio,
+    walletAssetScope !== "all",
   );
   const onWalletRefresh = useCallback(() => {
     pullRefreshSawLoading.current = false;
@@ -798,13 +843,19 @@ export default function HomeScreen() {
       setWalletRefreshing(false);
     }
   }, [activePortfolioLoading, activePriceLoading, walletRefreshing]);
+  const activePortfolioPhase =
+    walletAssetScope === "all"
+      ? enabledAssetPortfolios.phase
+      : assetPortfolio.phase;
   const nativeBalancePhase = !activeAccount
     ? "idle"
-    : assetPortfolio.phase === "loading" || !visiblePortfolio
-      ? "loading"
-      : nativeBalanceSnapshot
-        ? "ready"
-        : "error";
+    : activePortfolioPhase === "error" && !visiblePortfolio
+      ? "error"
+      : activePortfolioPhase === "loading" || !visiblePortfolio
+        ? "loading"
+        : nativeBalanceSnapshot
+          ? "ready"
+          : "error";
   const nativeBalanceText = nativeBalanceSnapshot
     ? formatAssetAmount(
         nativeBalanceSnapshot.baseUnits,
@@ -818,14 +869,24 @@ export default function HomeScreen() {
         ? "—"
         : "—";
   const priceEntries = useMemo(() => {
-    const snapshot =
-      assetPortfolioPrices.phase === "ready" ||
-      assetPortfolioPrices.phase === "loading"
-        ? assetPortfolioPrices.snapshot
-        : undefined;
-    if (!snapshot) return undefined;
+    const chains =
+      walletAssetScope === "all"
+        ? enabledAssetPortfolioPrices.phase === "ready" ||
+          enabledAssetPortfolioPrices.phase === "loading"
+          ? enabledAssetPortfolioPrices.chains
+          : undefined
+        : assetPortfolioPrices.phase === "ready" ||
+            assetPortfolioPrices.phase === "loading"
+          ? assetPortfolioPrices.snapshot?.chains
+          : undefined;
+    if (!chains) return undefined;
     const entries = new Map<string, AssetPortfolioPriceEntry>();
-    for (const chain of snapshot.chains) {
+    for (const chain of chains) {
+      if (
+        walletAssetScope === "all" &&
+        chain.chainId !== chainSnapshot?.selected.id
+      )
+        continue;
       if (chain.nativeEntry) {
         entries.set(chain.nativeEntry.assetId, chain.nativeEntry);
       }
@@ -836,7 +897,12 @@ export default function HomeScreen() {
       }
     }
     return [...entries.values()];
-  }, [assetPortfolioPrices]);
+  }, [
+    assetPortfolioPrices,
+    enabledAssetPortfolioPrices,
+    walletAssetScope,
+    chainSnapshot,
+  ]);
   const enabledPriceEntriesByChain = useMemo(() => {
     const entriesByChain = new Map<
       string,
@@ -1386,6 +1452,7 @@ export default function HomeScreen() {
   };
 
   const closeSheet = () => {
+    if (networkSelectionInFlight.current && activeSheet === "network") return;
     if (walletConnect.busy && activeSheet === "connections") return;
     if (activeSheet === "wallet-call-status") {
       walletConnect.dismissWalletCallStatus();
@@ -1399,6 +1466,12 @@ export default function HomeScreen() {
     setPairingMode("scanner");
     setDisconnectStatus(undefined);
     setActiveSheet(null);
+    if (sheet === "network" && origin === "send") {
+      router.setParams({ chainId: "", origin: "", sheet: "" });
+      if (router.canGoBack()) router.back();
+      else router.replace("/send");
+      return;
+    }
     if (sheet === "accounts" && (origin === "assets" || origin === "earn")) {
       if (router.canGoBack()) router.back();
       else router.replace(origin === "assets" ? "/assets" : "/earn");
@@ -1408,6 +1481,42 @@ export default function HomeScreen() {
     const launcher = sheetLauncher.current;
     sheetLauncher.current = null;
     restoreSheetFocus(launcher);
+  };
+
+  const chooseNetworkScope = async (scope: HomeAssetScope) => {
+    if (networkSelectionInFlight.current || !walletFocusedRef.current) return;
+    networkSelectionInFlight.current = true;
+    setSelectingNetwork(true);
+    setNetworkSelectionError(undefined);
+    try {
+      if (
+        scope !== "all" &&
+        (chainSnapshot?.selected.id !== scope ||
+          networkSelectionNeedsReconcile.current)
+      ) {
+        networkSelectionNeedsReconcile.current = true;
+        await selectActiveChain(database, nativeAuthorityCoordinator, scope);
+        networkSelectionNeedsReconcile.current = false;
+      }
+      const saved = await setWalletAssetScope(scope);
+      if (!saved) {
+        setNetworkSelectionError(
+          "This network view is active for this session, but could not be saved. Choose it again to retry.",
+        );
+        return;
+      }
+      networkSelectionInFlight.current = false;
+      if (walletFocusedRef.current && AppState.currentState === "active") {
+        closeSheet();
+      }
+    } catch {
+      setNetworkSelectionError(
+        "The network could not be selected. Choose it again to retry.",
+      );
+    } finally {
+      networkSelectionInFlight.current = false;
+      setSelectingNetwork(false);
+    }
   };
 
   const resolveChainSwitch = (approved: boolean) => {
@@ -1423,10 +1532,9 @@ export default function HomeScreen() {
             <HomeQuickActions
               canConnect={walletConnectSigningAccountPresent}
               canSend={canSend}
+              watchOnly={displayAccount.type === "watch"}
               connectLauncherRef={connectSheetLauncher}
-              onConnect={() =>
-                openSheet("walletconnect", connectSheetLauncher.current)
-              }
+              onConnect={() => openSheet("walletconnect", connectSheetLauncher)}
               onEarn={() => navigateOnce("/earn")}
               onReceive={() =>
                 navigateOnce(
@@ -1456,12 +1564,8 @@ export default function HomeScreen() {
               networkName={selectedNetworkName}
               networkScope={walletAssetScope}
               onCopyAddress={() => void copyDisplayAddress()}
-              onOpenAccount={() =>
-                openSheet("accounts", accountSheetLauncher.current)
-              }
-              onOpenNetwork={() =>
-                openSheet("network", networkSheetLauncher.current)
-              }
+              onOpenAccount={() => openSheet("accounts", accountSheetLauncher)}
+              onOpenNetwork={() => openSheet("network", networkSheetLauncher)}
             />
           ) : undefined
         }
@@ -1555,9 +1659,7 @@ export default function HomeScreen() {
                 ref={requestSheetLauncher}
                 accessibilityHint="Review this WalletConnect request"
                 accessibilityRole="button"
-                onPress={() =>
-                  openSheet("connections", requestSheetLauncher.current)
-                }
+                onPress={() => openSheet("connections", requestSheetLauncher)}
                 style={({ pressed }) => [
                   styles.requestBanner,
                   pressed && styles.pressed,
@@ -1739,7 +1841,7 @@ export default function HomeScreen() {
               announcement: `${walletCallStatusCopy(walletCallStatus?.status ?? 0).title}. ${walletCallStatusMessage}`,
             }
           : {})}
-        dismissDisabled={selectingAccountId !== undefined}
+        dismissDisabled={selectingAccountId !== undefined || selectingNetwork}
         onClose={closeSheet}
         onShown={() => {
           sheetFlight.release();
@@ -1855,27 +1957,9 @@ export default function HomeScreen() {
             {chainSnapshot ? (
               <NetworkScopeChooser
                 chains={chainSnapshot.chains}
-                onChooseAll={() => {
-                  setWalletAssetScope("all");
-                  closeSheet();
-                }}
-                onChooseChain={(chain) => {
-                  void (async () => {
-                    try {
-                      if (chainSnapshot.selected.id !== chain.id) {
-                        await selectActiveChain(
-                          database,
-                          nativeAuthorityCoordinator,
-                          chain.id,
-                        );
-                      }
-                      setWalletAssetScope(chain.id);
-                      closeSheet();
-                    } catch {
-                      setChainLoadError(true);
-                    }
-                  })();
-                }}
+                disabled={selectingNetwork}
+                onChooseAll={() => void chooseNetworkScope("all")}
+                onChooseChain={(chain) => void chooseNetworkScope(chain.id)}
                 scope={walletAssetScope}
               />
             ) : (
@@ -1893,7 +1977,18 @@ export default function HomeScreen() {
                 }
               />
             )}
+            {selectingNetwork || networkSelectionError ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={
+                  networkSelectionError ? styles.error : wrenTextStyles.small
+                }
+              >
+                {networkSelectionError ?? "Selecting network…"}
+              </Text>
+            ) : null}
             <WrenButton
+              disabled={selectingNetwork}
               label="Manage networks"
               onPress={() => {
                 setActiveSheet(null);

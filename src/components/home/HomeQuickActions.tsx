@@ -20,6 +20,7 @@ type LauncherRef = RefObject<React.ElementRef<typeof Pressable> | null>;
 export function HomeQuickActions({
   canConnect,
   canSend,
+  watchOnly = false,
   connectLauncherRef,
   onConnect,
   onEarn,
@@ -28,6 +29,7 @@ export function HomeQuickActions({
 }: Readonly<{
   canConnect: boolean;
   canSend: boolean;
+  watchOnly?: boolean;
   connectLauncherRef: LauncherRef;
   onConnect: () => void;
   onEarn: () => void;
@@ -36,40 +38,47 @@ export function HomeQuickActions({
 }>) {
   const largeText = useWrenLargeTextLayout();
   return (
-    <View
-      accessibilityLabel="Wallet actions"
-      style={[styles.root, largeText && styles.rootLargeText]}
-    >
-      <HomeQuickAction
-        accessibilityHint="Requires an unlocked local signing wallet"
-        disabled={!canSend}
-        icon="send"
-        label="Send"
-        onPress={onSend}
-        primary
-        wide={largeText}
-      />
-      <HomeQuickAction
-        icon="receive"
-        label="Receive"
-        onPress={onReceive}
-        wide={largeText}
-      />
-      <HomeQuickAction
-        icon="earn"
-        label="Earn"
-        onPress={onEarn}
-        wide={largeText}
-      />
-      <HomeQuickAction
-        accessibilityHint="Connect an app with WalletConnect"
-        disabled={!canConnect}
-        icon="qr"
-        label="Connect"
-        onPress={onConnect}
-        ref={connectLauncherRef}
-        wide={largeText}
-      />
+    <View>
+      <View
+        accessibilityLabel="Wallet actions"
+        style={[styles.root, largeText && styles.rootLargeText]}
+      >
+        <HomeQuickAction
+          accessibilityHint="Requires an unlocked local signing wallet"
+          disabled={!canSend}
+          icon="send"
+          label="Send"
+          onPress={onSend}
+          primary
+          wide={largeText}
+        />
+        <HomeQuickAction
+          icon="receive"
+          label="Receive"
+          onPress={onReceive}
+          wide={largeText}
+        />
+        <HomeQuickAction
+          icon="earn"
+          label="Earn"
+          onPress={onEarn}
+          wide={largeText}
+        />
+        <HomeQuickAction
+          accessibilityHint="Connect an app with WalletConnect"
+          disabled={!canConnect}
+          icon="qr"
+          label="Connect"
+          onPress={onConnect}
+          ref={connectLauncherRef}
+          wide={largeText}
+        />
+      </View>
+      {watchOnly ? (
+        <Text style={styles.watchHint}>
+          Send and Connect require a local signing account.
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -119,11 +128,20 @@ function HomeQuickAction({
       ]}
     >
       <WrenIcon
-        color={primary ? wrenColors.textInverse : wrenColors.textSecondary}
+        color={
+          primary && !disabled
+            ? wrenColors.textInverse
+            : wrenColors.textSecondary
+        }
         name={icon}
         size={19}
       />
-      <Text style={[styles.actionLabel, primary && styles.actionLabelPrimary]}>
+      <Text
+        style={[
+          styles.actionLabel,
+          primary && !disabled && styles.actionLabelPrimary,
+        ]}
+      >
         {label}
       </Text>
     </AnimatedPressable>
@@ -154,7 +172,7 @@ const styles = StyleSheet.create({
   actionLabel: {
     color: wrenColors.textSecondary,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 16,
   },
   actionLabelPrimary: { color: wrenColors.textInverse },
@@ -167,5 +185,17 @@ const styles = StyleSheet.create({
     ...wrenPressedBevels.primary,
     backgroundColor: wrenColors.goldActive,
   },
-  disabled: { opacity: 0.42 },
+  disabled: {
+    ...wrenTactileBevels.neutral,
+    opacity: 0.62,
+    elevation: 0,
+    shadowOpacity: 0,
+  },
+  watchHint: {
+    color: wrenColors.textMuted,
+    fontFamily: wrenFonts.uiRegular,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: wrenSpace[2],
+  },
 });

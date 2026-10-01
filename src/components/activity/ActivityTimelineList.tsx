@@ -61,8 +61,8 @@ const STATUS_COPY: Readonly<
       "Earlier network receipt changed or disappeared. Status is uncertain.",
   },
   interrupted: {
-    label: "Canceled",
-    detail: "No transaction was signed or sent.",
+    label: "Closed",
+    detail: "Review ended without a recorded completion.",
   },
   "monitoring-stopped": {
     label: "Monitoring stopped",
@@ -142,6 +142,7 @@ function valueLabel(
 }
 
 function identityLabel(entry: ActivityTimelineEntry): string {
+  if (entry.status === "interrupted") return "Canceled review";
   if (entry.kind === "walletconnect-request") {
     return entry.methodClass === "personal-sign"
       ? "WalletConnect signature"

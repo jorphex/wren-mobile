@@ -1,6 +1,6 @@
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, Linking } from "react-native";
 
 import { clearCompletedActivityHistory } from "../../src/adapters/sqlite/activityArchive";
 import { canClearActivityEntry } from "../../src/application/activityListControls";
@@ -20,6 +20,9 @@ import { useBalancePrivacyPresentation } from "../../src/components/assets/useBa
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { useChainRegistry } from "../../src/application/useChainRegistry";
+import { activityExplorerAccountUrl } from "../../src/application/activityDetailConvenience";
+import { networkPresentationName } from "../../src/design/networkPresentation";
 const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 
 export default function ActivityRoute() {
@@ -28,6 +31,23 @@ export default function ActivityRoute() {
   const clearAction = useSingleAction();
   const timeline = useActivityTimeline(database);
   const accountRegistry = useAccountRegistry(database);
+  const chains = useChainRegistry(database);
+  const [incomingUnavailable, setIncomingUnavailable] = useState(false);
+  const networkHistory = useMemo(() => {
+    const account =
+      accountRegistry.phase === "ready"
+        ? accountRegistry.snapshot.selected
+        : undefined;
+    if (!account || chains.phase !== "ready") return [];
+    return chains.snapshot.chains.flatMap((chain) => {
+      const url = chain.enabled
+        ? activityExplorerAccountUrl(chain.explorer ?? null, account.address)
+        : undefined;
+      return url
+        ? [{ label: networkPresentationName(chain.id, chain.name), url }]
+        : [];
+    });
+  }, [accountRegistry, chains]);
   const selectedAccountTimeline = useMemo(() => {
     if (accountRegistry.phase === "loading") {
       return LOADING_ACTIVITY_TIMELINE_SNAPSHOT;
@@ -53,9 +73,20 @@ export default function ActivityRoute() {
   const appActiveRef = useRef(AppState.currentState === "active");
   const incoming = useMemo(
     () =>
-      createIncomingActivityRefresh((signal) =>
-        refreshConfiguredIncomingErc20Activity(database, { signal }),
-      ),
+      createIncomingActivityRefresh(async (signal) => {
+        try {
+          const status = await refreshConfiguredIncomingErc20Activity(
+            database,
+            { signal },
+          );
+          if (!signal.aborted)
+            setIncomingUnavailable(
+              status === "partial" || status === "unavailable",
+            );
+        } catch {
+          if (!signal.aborted) setIncomingUnavailable(true);
+        }
+      }),
     [database],
   );
   const refreshIncoming = incoming.refresh;
@@ -212,6 +243,22 @@ export default function ActivityRoute() {
   return (
     <>
       <ActivityScreen
+        networkHistory={networkHistory}
+        incomingUnavailable={incomingUnavailable}
+        onOpenNetworkHistory={(url) => {
+          if (
+            !isInteractive() ||
+            !networkHistory.some((item) => item.url === url)
+          )
+            return;
+          void Linking.openURL(url).catch(() => {
+            if (isInteractive())
+              setNotice({
+                message: "The network explorer could not be opened. Try again.",
+                tone: "error",
+              });
+          });
+        }}
         onClear={clear}
         onOpen={(operationId) =>
           void navigateOnce({

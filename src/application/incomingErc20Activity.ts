@@ -431,8 +431,8 @@ async function scanScope(
   database: SQLiteDatabase,
   scope: Scope,
   signal?: AbortSignal,
-): Promise<void> {
-  if (signal?.aborted) return;
+): Promise<boolean> {
+  if (signal?.aborted) return false;
   const rpc: RpcPort = new RpcRouter({
     chainId: scope.chain.id,
     endpoints: scope.chain.rpcEndpoints,
@@ -465,7 +465,7 @@ async function scanScope(
       (safe.number >= MAX_INCOMING_ERC20_BLOCK_RANGE
         ? safe.number - MAX_INCOMING_ERC20_BLOCK_RANGE + 1n
         : 0n);
-    if (from > safe.number) return;
+    if (from > safe.number) return true;
     const to =
       from + MAX_INCOMING_ERC20_BLOCK_RANGE - 1n > safe.number
         ? safe.number
@@ -501,10 +501,12 @@ async function scanScope(
       signal?.aborted ||
       !(await stillCurrent(database, scope))
     )
-      return;
+      return false;
     await persist(database, scope, logs, to + 1n);
+    return true;
   } catch {
     // A bounded scanner fails closed: no cursor advances and no unverified log persists.
+    return false;
   } finally {
     signal?.removeEventListener("abort", abort);
     try {
@@ -520,10 +522,10 @@ async function scanScope(
 export async function refreshConfiguredIncomingErc20Activity(
   database: SQLiteDatabase,
   options: Readonly<{ signal?: AbortSignal }> = {},
-): Promise<void> {
-  if (options.signal?.aborted) return;
+): Promise<"ready" | "partial" | "unavailable" | "not-tracked" | "cancelled"> {
+  if (options.signal?.aborted) return "cancelled";
   const current = await scopes(database);
-  if (current.length === 0) return;
+  if (current.length === 0) return "not-tracked";
   const preferred = current.filter((scope) => scope.preferred).slice(0, 1);
   const remaining = current.filter((scope) => !scope.preferred);
   const capacity = MAX_INCOMING_ERC20_SCOPES - preferred.length;
@@ -534,10 +536,18 @@ export async function refreshConfiguredIncomingErc20Activity(
   );
   nextScopeOffset =
     remaining.length === 0 ? 0 : (start + rotated.length) % remaining.length;
-  for (const scope of [...preferred, ...rotated]) {
-    if (options.signal?.aborted) return;
-    await scanScope(database, scope, options.signal);
+  let succeeded = 0;
+  const scheduled = [...preferred, ...rotated];
+  for (const scope of scheduled) {
+    if (options.signal?.aborted) return "cancelled";
+    if (await scanScope(database, scope, options.signal)) succeeded += 1;
   }
+  if (options.signal?.aborted) return "cancelled";
+  return succeeded === scheduled.length
+    ? "ready"
+    : succeeded > 0
+      ? "partial"
+      : "unavailable";
 }
 
 export async function listIncomingErc20Activity(

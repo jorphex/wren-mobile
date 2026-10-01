@@ -19,11 +19,13 @@ export function NetworkScopeChooser({
   onChooseAll,
   onChooseChain,
   scope,
+  disabled = false,
 }: Readonly<{
   chains: readonly EvmChainConfig[];
   onChooseAll: () => void;
   onChooseChain: (chain: EvmChainConfig) => void;
   scope: NetworkScope;
+  disabled?: boolean;
 }>) {
   const enabledChains = chains.filter((chain) => chain.enabled);
 
@@ -32,6 +34,7 @@ export function NetworkScopeChooser({
       <Text style={styles.copy}>{networkScopeChooserCopy}</Text>
       <View accessibilityRole="radiogroup" style={styles.options}>
         <WrenListRow
+          disabled={disabled}
           accessibilityHint="Shows balances from every enabled network"
           accessibilityRole="radio"
           leading={
@@ -49,6 +52,7 @@ export function NetworkScopeChooser({
           return (
             <View key={chain.id} style={styles.rowSeparated}>
               <WrenListRow
+                disabled={disabled}
                 accessibilityHint={presentation.network.accessibilityHint}
                 accessibilityRole="radio"
                 leading={

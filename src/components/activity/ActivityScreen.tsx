@@ -33,6 +33,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
+import { WrenHeaderAction } from "../WrenHeaderAction";
 import { WrenIcon } from "../WrenIcon";
 import { WrenInput } from "../WrenInput";
 import { WrenListSection } from "../WrenLedger";
@@ -56,7 +57,13 @@ export function ActivityScreen({
   notice,
   refreshing = false,
   valuesHidden = true,
+  networkHistory = [],
+  onOpenNetworkHistory,
+  incomingUnavailable = false,
 }: {
+  readonly networkHistory?: readonly { label: string; url: string }[];
+  readonly onOpenNetworkHistory?: (url: string) => void;
+  readonly incomingUnavailable?: boolean;
   readonly snapshot: ActivityTimelineSnapshot;
   readonly onBack?: () => void;
   readonly onClear?: (
@@ -73,132 +80,220 @@ export function ActivityScreen({
   readonly valuesHidden?: boolean;
 }) {
   const clearLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const historyLauncherRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [showCanceledReviews, setShowCanceledReviews] = useState(false);
+  const sourceEntries = useMemo(
+    () =>
+      snapshot.entries.filter((entry) =>
+        showCanceledReviews
+          ? entry.status === "interrupted"
+          : entry.status !== "interrupted",
+      ),
+    [snapshot.entries, showCanceledReviews],
+  );
   const largeText = useWrenLargeTextLayout();
   const [filters, setFilters] = useState<ActivityListFilters>(
     DEFAULT_ACTIVITY_LIST_FILTERS,
   );
   const entries = useMemo(
-    () =>
-      filterActivityEntries(snapshot.entries, NO_ARCHIVED_ACTIVITY, filters),
-    [filters, snapshot.entries],
+    () => filterActivityEntries(sourceEntries, NO_ARCHIVED_ACTIVITY, filters),
+    [filters, sourceEntries],
   );
   const hasNotice = snapshot.phase === "stale" || snapshot.truncated;
   const canControl = snapshot.phase === "ready" || snapshot.phase === "stale";
   const timelineFillsViewport = entries.length >= (largeText ? 4 : 7);
 
   return (
-    <WrenScreen
-      contentStyle={styles.screenContent}
-      {...(onBack ? { onBack } : {})}
-      presentation={onBack ? "route" : "tab"}
-      scroll={false}
-      title="Activity"
-    >
-      <View style={styles.screenStack}>
-        <Text accessibilityLiveRegion="polite" style={styles.visuallyHidden}>
-          {refreshing ? "Refreshing Activity…" : ""}
-        </Text>
-        {canControl ? (
-          <ActivityControls
-            entries={snapshot.entries}
-            filters={filters}
-            onChange={setFilters}
-          />
-        ) : null}
-        {hasNotice || notice ? (
-          <View style={styles.noticeBlock}>
-            {notice ? (
-              <WrenNotice
-                message={notice.message}
-                title={
-                  notice.tone === "error"
-                    ? "Activity did not change"
-                    : "Activity updated"
-                }
-                tone={notice.tone === "error" ? "danger" : "success"}
-              />
-            ) : null}
-            {snapshot.phase === "stale" ? (
-              <Text accessibilityRole="alert" style={styles.staleStatus}>
-                Network data may be stale
-              </Text>
-            ) : null}
-            {snapshot.truncated ? (
-              <WrenNotice
-                message={`Showing the ${MAX_ACTIVITY_TIMELINE_ENTRIES} most recent local entries.`}
-                title="Showing the newest local entries only"
-              />
-            ) : null}
-          </View>
-        ) : null}
-        <WrenFilmFrame
-          contentStyle={
-            timelineFillsViewport ? styles.timelineCardContent : undefined
-          }
-          style={timelineFillsViewport ? styles.timelineCard : undefined}
-        >
-          <FlatList
-            contentContainerStyle={[
-              styles.content,
-              entries.length === 0 && styles.emptyTimelineContent,
-            ]}
-            data={entries}
-            ItemSeparatorComponent={TimelineSeparator}
-            keyExtractor={(entry) => entry.operationId}
-            refreshControl={
-              <RefreshControl
-                colors={[wrenColors.gold]}
-                onRefresh={onRefresh}
-                progressBackgroundColor={wrenColors.panel}
-                refreshing={refreshing}
-                tintColor={wrenColors.gold}
-              />
+    <>
+      <WrenScreen
+        contentStyle={styles.screenContent}
+        {...(onBack ? { onBack } : {})}
+        presentation={onBack ? "route" : "tab"}
+        scroll={false}
+        title="Activity"
+      >
+        <View style={styles.screenStack}>
+          <Text accessibilityLiveRegion="polite" style={styles.visuallyHidden}>
+            {refreshing ? "Refreshing Activity…" : ""}
+          </Text>
+          {canControl ? (
+            <ActivityControls
+              entries={sourceEntries}
+              filters={filters}
+              onChange={setFilters}
+            />
+          ) : null}
+          {hasNotice || notice ? (
+            <View style={styles.noticeBlock}>
+              {notice ? (
+                <WrenNotice
+                  message={notice.message}
+                  title={
+                    notice.tone === "error"
+                      ? "Activity did not change"
+                      : "Activity updated"
+                  }
+                  tone={notice.tone === "error" ? "danger" : "success"}
+                />
+              ) : null}
+              {snapshot.phase === "stale" ? (
+                <Text accessibilityRole="alert" style={styles.staleStatus}>
+                  Network data may be stale
+                </Text>
+              ) : null}
+              {snapshot.truncated ? (
+                <WrenNotice
+                  message={`Showing the ${MAX_ACTIVITY_TIMELINE_ENTRIES} most recent local entries.`}
+                  title="Showing the newest local entries only"
+                />
+              ) : null}
+            </View>
+          ) : null}
+          <WrenFilmFrame
+            contentStyle={
+              timelineFillsViewport ? styles.timelineCardContent : undefined
             }
-            renderItem={({ item: entry }) => (
-              <ActivityTimelineRow
-                entry={entry}
-                valuesHidden={valuesHidden}
-                onOpen={onOpen}
-              />
-            )}
-            ListHeaderComponent={
-              <Text style={styles.timelineLabel}>Timeline</Text>
-            }
-            ListFooterComponent={
-              snapshot.entries.length > 0 ? (
-                <>
-                  {onClear && snapshot.entries.some(canClearActivityEntry) ? (
-                    <WrenButton
-                      accessibilityHint="Opens a review before clearing eligible local records"
-                      accessibilityLabel="Clear recent Activity records"
-                      label="Clear recent records"
-                      onPress={() =>
-                        onClear(
-                          snapshot.entries.filter(canClearActivityEntry),
-                          clearLauncherRef.current,
-                        )
-                      }
-                      ref={clearLauncherRef}
-                      style={styles.clear}
-                      variant="danger"
+            style={timelineFillsViewport ? styles.timelineCard : undefined}
+          >
+            <FlatList
+              contentContainerStyle={[
+                styles.content,
+                entries.length === 0 && styles.emptyTimelineContent,
+              ]}
+              data={entries}
+              ItemSeparatorComponent={TimelineSeparator}
+              keyExtractor={(entry) => entry.operationId}
+              refreshControl={
+                <RefreshControl
+                  colors={[wrenColors.gold]}
+                  onRefresh={onRefresh}
+                  progressBackgroundColor={wrenColors.panel}
+                  refreshing={refreshing}
+                  tintColor={wrenColors.gold}
+                />
+              }
+              renderItem={({ item: entry }) => (
+                <ActivityTimelineRow
+                  entry={entry}
+                  valuesHidden={valuesHidden}
+                  onOpen={onOpen}
+                />
+              )}
+              ListHeaderComponent={
+                <View>
+                  <View style={styles.timelineHeading}>
+                    <Text style={styles.timelineLabel}>
+                      {showCanceledReviews
+                        ? "Canceled reviews"
+                        : "Local activity"}
+                    </Text>
+                    {showCanceledReviews ||
+                    snapshot.entries.some(
+                      (entry) => entry.status === "interrupted",
+                    ) ? (
+                      <WrenHeaderAction
+                        accessibilityLabel={
+                          showCanceledReviews
+                            ? "Back to transfers"
+                            : "Canceled reviews"
+                        }
+                        label={showCanceledReviews ? "Back" : "Reviews"}
+                        onPress={() => {
+                          setShowCanceledReviews((value) => !value);
+                          setFilters(DEFAULT_ACTIVITY_LIST_FILTERS);
+                        }}
+                      />
+                    ) : null}
+                    <WrenHeaderAction
+                      ref={historyLauncherRef}
+                      accessibilityLabel="History coverage and network explorers"
+                      icon="info"
+                      onPress={() => setHistoryOpen(true)}
                     />
+                  </View>
+                  {incomingUnavailable && !showCanceledReviews ? (
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      style={[styles.staleStatus, styles.coverageStatus]}
+                    >
+                      Token receipts could not all be refreshed
+                    </Text>
                   ) : null}
-                </>
-              ) : null
-            }
-            ListEmptyComponent={
-              <EmptyState
-                filtered={entries.length === 0 && snapshot.entries.length > 0}
-                onClearFilters={() => setFilters(DEFAULT_ACTIVITY_LIST_FILTERS)}
-                phase={snapshot.phase}
-                onRefresh={onRefresh}
-              />
-            }
-            showsVerticalScrollIndicator={false}
+                </View>
+              }
+              ListFooterComponent={
+                sourceEntries.length > 0 ? (
+                  <>
+                    {onClear && sourceEntries.some(canClearActivityEntry) ? (
+                      <WrenButton
+                        accessibilityHint="Opens a review before clearing eligible local records"
+                        accessibilityLabel="Clear recent Activity records"
+                        label="Clear recent records"
+                        onPress={() =>
+                          onClear(
+                            sourceEntries.filter(canClearActivityEntry),
+                            clearLauncherRef.current,
+                          )
+                        }
+                        ref={clearLauncherRef}
+                        style={styles.clear}
+                        variant="danger"
+                      />
+                    ) : null}
+                  </>
+                ) : null
+              }
+              ListEmptyComponent={
+                <EmptyState
+                  filtered={entries.length === 0 && sourceEntries.length > 0}
+                  onClearFilters={() =>
+                    setFilters(DEFAULT_ACTIVITY_LIST_FILTERS)
+                  }
+                  phase={snapshot.phase}
+                  onRefresh={onRefresh}
+                />
+              }
+              showsVerticalScrollIndicator={false}
+            />
+          </WrenFilmFrame>
+        </View>
+      </WrenScreen>
+      <WrenSheet
+        title="History coverage"
+        visible={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        restoreFocusRef={historyLauncherRef}
+      >
+        <Text style={wrenTextStyles.body}>
+          Wren stores transfers and app requests made on this device, plus
+          recent receipts for tracked tokens. Native deposits and older or
+          untracked token receipts may appear only in the network explorer.
+        </Text>
+        {incomingUnavailable ? (
+          <WrenNotice
+            title="Token receipts unavailable"
+            message="Some networks could not be checked. Local records remain available; use the explorer for current network history."
+            tone="warning"
           />
-        </WrenFilmFrame>
-      </View>
-    </WrenScreen>
+        ) : null}
+        <WrenListSection title="Account network history">
+          {networkHistory.map((item) => (
+            <WrenListRow
+              key={item.url}
+              title={item.label}
+              subtitle="Opens this account in the network explorer"
+              onPress={() => onOpenNetworkHistory?.(item.url)}
+            />
+          ))}
+          {networkHistory.length === 0 ? (
+            <Text style={wrenTextStyles.body}>
+              No configured explorer is available for this account.
+            </Text>
+          ) : null}
+        </WrenListSection>
+      </WrenSheet>
+    </>
   );
 }
 
@@ -364,7 +459,7 @@ function ActivityControls({
           labelVisible={false}
           maxLength={160}
           onChangeText={(query) => onChange({ ...filters, query })}
-          placeholder="Address or transaction hash"
+          placeholder="Search activity"
           leadingIcon="search"
           returnKeyType="search"
           valueRole="technical"
@@ -483,15 +578,24 @@ const styles = StyleSheet.create({
   screenStack: { flex: 1, gap: wrenSpace[3] },
   timelineCard: { flex: 1 },
   timelineCardContent: { flex: 1 },
+  timelineHeading: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[2],
+    paddingHorizontal: wrenSpace[3],
+  },
+  coverageStatus: {
+    paddingHorizontal: wrenSpace[3],
+    paddingBottom: wrenSpace[2],
+  },
   timelineLabel: {
+    flex: 1,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.monoSemibold,
     fontSize: 12,
     letterSpacing: 1.4,
     lineHeight: 16,
     textTransform: "uppercase",
-    paddingHorizontal: wrenSpace[3],
-    paddingBottom: wrenSpace[2],
   },
   content: {
     flexGrow: 1,

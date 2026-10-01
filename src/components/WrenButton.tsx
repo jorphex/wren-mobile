@@ -42,6 +42,8 @@ export type WrenButtonProps = Readonly<{
   accessibilityLabel?: string;
   icon?: ReactNode;
   style?: StyleProp<ViewStyle>;
+  /** Fill a bounded row height when adjacent button labels wrap differently. */
+  fillHeight?: boolean;
   testID?: string;
   /** Opt in only for deliberate tactile actions; ordinary navigation stays quiet. */
   feedback?: "none" | "impact";
@@ -62,6 +64,7 @@ export const WrenButton = forwardRef<
     label,
     onPress,
     style,
+    fillHeight = false,
     testID,
     variant = "primary",
   },
@@ -112,8 +115,13 @@ export const WrenButton = forwardRef<
         <Animated.View
           style={[
             styles.base,
+            fillHeight && styles.fillHeight,
             styles[variant],
-            unavailable && styles.disabled,
+            disabled && !busy && styles.disabled,
+            disabled &&
+              !busy &&
+              variant === "primary" &&
+              styles.disabledPrimary,
             pressed && !unavailable && styles.pressedDepth,
             pressed && !unavailable && styles[`${variant}Pressed`],
             !reduceMotion && {
@@ -156,6 +164,10 @@ export const WrenButton = forwardRef<
               styles.label,
               styles[`${variant}Label`],
               busy || icon ? styles.labelWithIcon : undefined,
+              disabled &&
+                !busy &&
+                variant === "primary" &&
+                styles.disabledPrimaryLabel,
             ]}
           >
             {busy ? busyLabel : label}
@@ -179,6 +191,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: wrenSpace[4],
     paddingVertical: wrenSpace[3],
   },
+  fillHeight: { flexGrow: 1 },
   primary: {
     ...wrenShadows.control,
     ...wrenTactileBevels.primary,
@@ -212,7 +225,16 @@ const styles = StyleSheet.create({
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },
   dangerLabel: { color: wrenColors.danger },
-  disabled: { opacity: 0.38 },
+  disabled: { opacity: 0.62, elevation: 0, shadowOpacity: 0 },
+  disabledPrimary: {
+    opacity: 1,
+    backgroundColor: wrenColors.panel,
+    borderTopColor: wrenColors.borderSubtle,
+    borderLeftColor: wrenColors.borderSubtle,
+    borderRightColor: wrenColors.borderSubtle,
+    borderBottomColor: wrenColors.borderSubtle,
+  },
+  disabledPrimaryLabel: { color: wrenColors.textMuted },
   hidden: { opacity: 0 },
   pressedDepth: { elevation: 0, shadowOpacity: 0.12 },
   focusRing: {

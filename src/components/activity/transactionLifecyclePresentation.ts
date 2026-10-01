@@ -89,10 +89,10 @@ export function transactionLifecyclePresentation(
       });
     case "interrupted":
       return Object.freeze({
-        detail: "Nothing was signed or sent.",
+        detail: "Review ended without a recorded completion.",
         position: -1,
         steps: STANDARD_STEPS,
-        title: "Review canceled",
+        title: "Review closed",
         tone: "muted",
       });
   }

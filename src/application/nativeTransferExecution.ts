@@ -48,6 +48,8 @@ export type NativeTransferExecutionAuthorityErrorCode =
   | "operation-collision"
   | "fee-edit-invalid"
   | "invalid-options"
+  | "preparation-timeout"
+  | "review-expired"
   | "unavailable";
 
 export class NativeTransferExecutionAuthorityError extends Error {
@@ -57,6 +59,12 @@ export class NativeTransferExecutionAuthorityError extends Error {
   }
 }
 
+// React Native's AbortController does not retain abort reasons.
+const executionAbortReasons = new WeakMap<
+  AbortSignal,
+  NativeTransferExecutionAuthorityError
+>();
+
 export interface NativeTransferExecutionOptions {
   /** Must return bytes from a platform cryptographically secure generator. */
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
@@ -64,18 +72,24 @@ export interface NativeTransferExecutionOptions {
   /** A transport-owned live-authority fence immediately before native signing. */
   readonly beforeNativeSigning?: () => Promise<void>;
   readonly signal?: AbortSignal;
+  /** Explicit caller deadline covers the whole operation; default review uses evidence expiry. */
   readonly timeoutMs?: number;
 }
 
 function assertExecutionActive(signal: AbortSignal): void {
   if (signal.aborted) {
-    throw new NativeTransferExecutionAuthorityError("unavailable");
+    throw (
+      executionAbortReasons.get(signal) ??
+      new NativeTransferExecutionAuthorityError("unavailable")
+    );
   }
 }
 
-function executionLifecycle(
-  options: NativeTransferExecutionOptions,
-): Readonly<{ signal: AbortSignal; dispose: () => void }> {
+function executionLifecycle(options: NativeTransferExecutionOptions): Readonly<{
+  signal: AbortSignal;
+  enterReview: (expiresAtMs: number) => void;
+  dispose: () => void;
+}> {
   const timeoutMs = options.timeoutMs ?? EXECUTION_TIMEOUT_MS;
   if (
     !Number.isSafeInteger(timeoutMs) ||
@@ -85,12 +99,44 @@ function executionLifecycle(
     throw new NativeTransferExecutionAuthorityError("invalid-options");
   }
   const deadline = new AbortController();
+  const abort = (reason: NativeTransferExecutionAuthorityError) => {
+    if (deadline.signal.aborted) return;
+    executionAbortReasons.set(deadline.signal, reason);
+    deadline.abort();
+  };
   const relay = () => deadline.abort();
   options.signal?.addEventListener("abort", relay, { once: true });
   if (options.signal?.aborted) deadline.abort();
-  const timer = setTimeout(() => deadline.abort(), timeoutMs);
+  let timer = setTimeout(
+    () =>
+      abort(
+        new NativeTransferExecutionAuthorityError(
+          options.timeoutMs === undefined
+            ? "preparation-timeout"
+            : "unavailable",
+        ),
+      ),
+    timeoutMs,
+  );
   return Object.freeze({
     signal: deadline.signal,
+    enterReview: (expiresAtMs: number) => {
+      assertExecutionActive(deadline.signal);
+      // Explicit caller limits remain whole-operation cancellation fences.
+      if (options.timeoutMs !== undefined) return;
+      const remaining = expiresAtMs - readTime(options.nowMs ?? Date.now);
+      if (!Number.isSafeInteger(remaining) || remaining <= 0) {
+        throw new NativeTransferExecutionAuthorityError("review-expired");
+      }
+      clearTimeout(timer);
+      // Native review expires on its own evidence clock. The extra second
+      // permits its unsigned expiry result to return; stale signatures remain rejected.
+      timer = setTimeout(
+        () =>
+          abort(new NativeTransferExecutionAuthorityError("review-expired")),
+        Math.min(60_000, remaining) + 1_000,
+      );
+    },
     dispose: () => {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", relay);
@@ -121,7 +167,10 @@ async function awaitNativeResult<T>(
     rejectAbort = reject;
   });
   const cancel = () =>
-    rejectAbort?.(new NativeTransferExecutionAuthorityError("unavailable"));
+    rejectAbort?.(
+      executionAbortReasons.get(signal) ??
+        new NativeTransferExecutionAuthorityError("unavailable"),
+    );
   signal.addEventListener("abort", cancel, { once: true });
   void work.catch(() => undefined);
   try {
@@ -410,6 +459,7 @@ export async function executeNativeTransfer(
         undefined,
         undefined,
         lifecycle.signal,
+        lifecycle.enterReview,
       );
     } finally {
       activeOperationIds.delete(operationId);
@@ -504,6 +554,7 @@ export async function executeAdmittedNativeTransferFeeEdit(
       createdAt,
       admittedReview,
       lifecycle.signal,
+      lifecycle.enterReview,
     );
   } finally {
     if (operationId !== null) activeOperationIds.delete(operationId);
@@ -522,6 +573,7 @@ async function executeClaimedNativeTransfer(
   createdAt = readTime(nowMs),
   admittedReview?: TransactionOperation,
   signal?: AbortSignal,
+  enterReview?: (expiresAtMs: number) => void,
 ): Promise<NativeTransferSigningAuthorization> {
   const signingRequest = createNativeTransferSigningRequest(
     preflight,
@@ -574,6 +626,7 @@ async function executeClaimedNativeTransfer(
     if (signal) assertExecutionActive(signal);
     await beforeNativeSigning?.();
     if (signal) assertExecutionActive(signal);
+    enterReview?.(signingRequest.evidenceExpiresAtMs);
     const nativeWork = signingFlow.nativeTransfer(signingRequest);
     untrustedResult = signal
       ? await awaitNativeResult(nativeWork, signal)

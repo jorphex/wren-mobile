@@ -228,12 +228,14 @@ export const Erc20TransferComposer = forwardRef<
                 <WrenButton
                   accessibilityLabel="Choose a Wren account or saved contact"
                   label="Address book"
+                  fillHeight
                   onPress={props.onChooseContact}
                   style={styles.recipientAction}
                   variant="secondary"
                 />
                 <WrenButton
                   label="Scan"
+                  fillHeight
                   onPress={props.onScan}
                   style={styles.recipientAction}
                   variant="secondary"

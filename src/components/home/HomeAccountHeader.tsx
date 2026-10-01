@@ -61,7 +61,7 @@ export function HomeAccountHeader({
         <Pressable
           ref={accountLauncherRef}
           accessibilityHint="Choose the account Wallet uses"
-          accessibilityLabel={`${accountName}, ${accountAddress}`}
+          accessibilityLabel={`${accountName}, ${accountType === "watch" ? "watch-only, " : ""}${accountAddress}`}
           accessibilityRole="button"
           hitSlop={8}
           onPress={onOpenAccount}
@@ -84,6 +84,9 @@ export function HomeAccountHeader({
             <Text numberOfLines={1} style={styles.address}>
               {compactAddress(accountAddress)}
             </Text>
+            {accountType === "watch" ? (
+              <Text style={styles.address}>Watch-only</Text>
+            ) : null}
           </View>
         </Pressable>
         <Pressable

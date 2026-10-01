@@ -46,12 +46,20 @@ export class Erc20TransferExecutionError extends Error {
       | "authority-changed"
       | "rpc-failed"
       | "storage-failed"
+      | "preparation-timeout"
+      | "review-expired"
       | "unavailable",
   ) {
     super(code);
     this.name = "Erc20TransferExecutionError";
   }
 }
+
+// React Native's AbortController does not retain abort reasons.
+const executionAbortReasons = new WeakMap<
+  AbortSignal,
+  Erc20TransferExecutionError
+>();
 
 export interface Erc20TransferExecutionInput {
   readonly signerId: string;
@@ -71,7 +79,7 @@ export interface Erc20TransferExecutionOptions {
   readonly nowMs?: () => number;
   /** Caller cancellation must fence native review and any late completion. */
   readonly signal?: AbortSignal;
-  /** Bounded whole-flow lifetime; it never extends caller cancellation. */
+  /** Explicit caller deadline covers the whole operation; default review uses evidence expiry. */
   readonly timeoutMs?: number;
   /** Rechecks live authority immediately before native signer invocation. */
   readonly beforeNativeSigning?: () => Promise<void>;
@@ -503,16 +511,22 @@ async function operationId(
 
 function assertExecutionActive(signal: AbortSignal | undefined): void {
   try {
-    if (signal?.aborted) throw new Erc20TransferExecutionError("unavailable");
+    if (signal?.aborted)
+      throw (
+        executionAbortReasons.get(signal) ??
+        new Erc20TransferExecutionError("unavailable")
+      );
   } catch (error) {
     if (error instanceof Erc20TransferExecutionError) throw error;
     throw new Erc20TransferExecutionError("invalid-request");
   }
 }
 
-function executionLifecycle(
-  options: Erc20TransferExecutionOptions,
-): Readonly<{ signal: AbortSignal; dispose: () => void }> {
+function executionLifecycle(options: Erc20TransferExecutionOptions): Readonly<{
+  signal: AbortSignal;
+  enterReview: (expiresAtMs: number) => void;
+  dispose: () => void;
+}> {
   const timeoutMs = options.timeoutMs ?? EXECUTION_TIMEOUT_MS;
   if (
     !Number.isSafeInteger(timeoutMs) ||
@@ -523,12 +537,43 @@ function executionLifecycle(
   }
   try {
     const deadline = new AbortController();
+    const abort = (reason: Erc20TransferExecutionError) => {
+      if (deadline.signal.aborted) return;
+      executionAbortReasons.set(deadline.signal, reason);
+      deadline.abort();
+    };
     const relayAbort = () => deadline.abort();
     options.signal?.addEventListener("abort", relayAbort, { once: true });
     if (options.signal?.aborted) deadline.abort();
-    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    let timer = setTimeout(
+      () =>
+        abort(
+          new Erc20TransferExecutionError(
+            options.timeoutMs === undefined
+              ? "preparation-timeout"
+              : "unavailable",
+          ),
+        ),
+      timeoutMs,
+    );
     return Object.freeze({
       signal: deadline.signal,
+      enterReview: (expiresAtMs: number) => {
+        assertExecutionActive(deadline.signal);
+        // Explicit caller limits remain whole-operation cancellation fences.
+        if (options.timeoutMs !== undefined) return;
+        const remaining = expiresAtMs - now(options.nowMs ?? Date.now);
+        if (!Number.isSafeInteger(remaining) || remaining <= 0) {
+          throw new Erc20TransferExecutionError("review-expired");
+        }
+        clearTimeout(timer);
+        // Native review expires on its own evidence clock. The extra second
+        // permits its unsigned expiry result to return; stale signatures remain rejected.
+        timer = setTimeout(
+          () => abort(new Erc20TransferExecutionError("review-expired")),
+          Math.min(60_000, remaining) + 1_000,
+        );
+      },
       dispose: () => {
         clearTimeout(timer);
         options.signal?.removeEventListener("abort", relayAbort);
@@ -562,7 +607,10 @@ async function awaitNativeResult<T>(
     rejectAbort = reject;
   });
   const onAbort = () =>
-    rejectAbort?.(new Erc20TransferExecutionError("unavailable"));
+    rejectAbort?.(
+      executionAbortReasons.get(signal) ??
+        new Erc20TransferExecutionError("unavailable"),
+    );
   signal.addEventListener("abort", onAbort, { once: true });
   // The native promise can settle after cancellation; observing it prevents an
   // ignored rejection while the raced result remains non-authoritative.
@@ -649,6 +697,7 @@ async function executeClaimedErc20Transfer(
   options: Readonly<{
     readonly nowMs: () => number;
     readonly signal: AbortSignal;
+    readonly enterReview: (expiresAtMs: number) => void;
     readonly beforeNativeSigning?: () => Promise<void>;
   }>,
   createdAt = now(options.nowMs),
@@ -705,6 +754,7 @@ async function executeClaimedErc20Transfer(
     assertExecutionActive(options.signal);
     await options.beforeNativeSigning?.();
     assertExecutionActive(options.signal);
+    options.enterReview(request.evidenceExpiresAtMs);
     const nativeResult = await awaitNativeResult(
       native.erc20Transfer(request),
       options.signal,
@@ -787,6 +837,7 @@ export async function executeAdmittedErc20Transfer(
       {
         nowMs: clock,
         signal: lifecycle.signal,
+        enterReview: lifecycle.enterReview,
         ...(options.beforeNativeSigning
           ? { beforeNativeSigning: options.beforeNativeSigning }
           : {}),
@@ -869,6 +920,7 @@ export async function executeAdmittedErc20TransferFeeEdit(
       {
         nowMs: clock,
         signal: lifecycle.signal,
+        enterReview: lifecycle.enterReview,
         ...(options.beforeNativeSigning
           ? { beforeNativeSigning: options.beforeNativeSigning }
           : {}),

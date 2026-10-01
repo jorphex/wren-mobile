@@ -72,3 +72,22 @@ export function activityExplorerTransactionUrl(
     return undefined;
   }
 }
+
+/** Uses an explicitly selected public account and a configured HTTPS explorer. */
+export function activityExplorerAccountUrl(
+  explorer: string | null,
+  address: string,
+): string | undefined {
+  if (!explorer || !/^0x[0-9a-fA-F]{40}$/u.test(address)) return undefined;
+  try {
+    const url = new URL(explorer);
+    if (url.protocol !== "https:" || url.username || url.password)
+      return undefined;
+    url.search = "";
+    url.hash = "";
+    url.pathname = `${url.pathname.replace(/\/+$/u, "")}/address/${address}`;
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}

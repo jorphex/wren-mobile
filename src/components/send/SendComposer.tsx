@@ -238,7 +238,7 @@ export const NativeTransferComposer = forwardRef<
           <Text accessibilityLiveRegion="polite" style={styles.availableText}>
             {props.balanceUnavailable
               ? "Balance unavailable"
-              : `Available: ${props.amountsHidden ? MASKED_BALANCE_VALUE : props.balanceText}`}
+              : `Available: ${props.amountsHidden ? `${MASKED_BALANCE_VALUE} · Max requires visible balances` : props.balanceText}`}
           </Text>
           {props.balanceUnavailable ? (
             <WrenButton
@@ -319,13 +319,21 @@ export const NativeTransferComposer = forwardRef<
                 largeText && styles.recipientStatusSlotLargeText,
               ]}
             >
-              {recipientFeedback}
+              {recipientFeedback ??
+                (!props.canUseMax ? (
+                  <Text style={styles.hintInline}>
+                    {props.amountsHidden
+                      ? "Show balances in Wallet to use Max."
+                      : "Choose a recipient to calculate Max."}
+                  </Text>
+                ) : null)}
             </View>
             <View style={styles.recipientActions}>
               <WrenButton
                 ref={recipientActionRef}
                 accessibilityLabel="Choose a Wren account or saved contact"
                 label="Address book"
+                fillHeight
                 onPress={props.onOpenContacts}
                 style={styles.secondaryButton}
                 variant="secondary"
@@ -334,6 +342,7 @@ export const NativeTransferComposer = forwardRef<
                 ref={scannerActionRef}
                 accessibilityLabel="Scan a recipient address"
                 label="Scan"
+                fillHeight
                 onPress={props.onOpenScanner}
                 style={styles.secondaryButton}
                 variant="secondary"
@@ -831,7 +840,7 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[2],
   },
   feeControlPressed: { backgroundColor: wrenColors.hover },
-  feeControlDisabled: { opacity: 0.38 },
+  feeControlDisabled: { opacity: 0.62 },
   feeControlLabel: {
     ...wrenTextStyles.small,
     color: wrenColors.textMuted,
