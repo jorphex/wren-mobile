@@ -18,6 +18,7 @@ import {
   createWrenMobileSettingsExport,
   previewWrenMobileSettingsExportRestore,
 } from "../../application/settingsBackup";
+import { waitForForeground } from "../../application/waitForForeground";
 import { MAX_WREN_MOBILE_SETTINGS_EXPORT_BYTES } from "../../domain/settingsBackup";
 import type {
   MobileSettingsRestoreMode,
@@ -64,6 +65,7 @@ export function SettingsDataScreen({
   const [status, setStatus] = useState<SettingsDataStatus>();
   const generation = useRef(0);
   const flight = useRef(false);
+  const picker = useRef<AbortController | undefined>(undefined);
   const port = useRef(createSqliteWrenMobileSettingsBackupPort(database));
   const exportLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
 
@@ -73,6 +75,8 @@ export function SettingsDataScreen({
     setBusy(false);
   }, []);
   const invalidate = useCallback(() => {
+    picker.current?.abort();
+    picker.current = undefined;
     generation.current += 1;
     flight.current = false;
     setBusy(false);
@@ -91,7 +95,9 @@ export function SettingsDataScreen({
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (next) => {
-      if (next !== "active") invalidate();
+      // The system picker transports public data; it is not a restore approval.
+      // Keep the handoff alive while normal app locking still runs.
+      if (next !== "active" && !picker.current) invalidate();
     });
     return () => subscription.remove();
   }, [invalidate]);
@@ -100,6 +106,8 @@ export function SettingsDataScreen({
     if (flight.current) return;
     flight.current = true;
     const current = ++generation.current;
+    const handoff = new AbortController();
+    picker.current = handoff;
     let file: File | undefined;
     setBusy(true);
     setStatus(undefined);
@@ -130,6 +138,7 @@ export function SettingsDataScreen({
       ) {
         throw new Error("invalid export size");
       }
+      if (!(await waitForForeground(AppState, handoff.signal))) return;
       const preview = await previewWrenMobileSettingsExportRestore(
         source,
         mode,
@@ -139,6 +148,7 @@ export function SettingsDataScreen({
         return;
       setPending(Object.freeze({ mode, source, preview }));
     } catch {
+      await waitForForeground(AppState, handoff.signal);
       if (
         current === generation.current &&
         AppState.currentState === "active"
@@ -155,6 +165,7 @@ export function SettingsDataScreen({
       } catch {
         // Cache cleanup must not obscure the fail-closed import result.
       }
+      if (picker.current === handoff) picker.current = undefined;
       finish(current);
     }
   }, [finish, mode]);
