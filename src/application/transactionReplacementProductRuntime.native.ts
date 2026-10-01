@@ -21,13 +21,7 @@ import type {
 } from "./transactionReplacement";
 import { createAdmittedTransactionReplacementRuntime } from "./transactionReplacementRuntime.native";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
-
-const ELIGIBLE_CHAINS = new Set(["eip155:1", "eip155:11155111", "eip155:8453"]);
-const ELIGIBLE_PROFILES = new Set([
-  "native-transfer-type2-v1",
-  "erc20-transfer-type2-v1",
-  "single-contract-call-type2-v1",
-]);
+import { isReplacementEnvelopeSupported } from "./transactionReplacementEligibility";
 
 export type TransactionReplacementProductReason =
   | TransactionReplacementUnavailableReason
@@ -64,10 +58,8 @@ function isEligibleOperation(
 ): operation is TransactionOperation & Readonly<{ hash: string }> {
   return (
     operation !== null &&
-    operation.state === "submitted" &&
     operation.hash !== null &&
-    ELIGIBLE_CHAINS.has(operation.chainId) &&
-    ELIGIBLE_PROFILES.has(operation.profile)
+    isReplacementEnvelopeSupported(operation)
   );
 }
 

@@ -303,9 +303,14 @@ describe("transaction replacement qualification runtime", () => {
     assert.match(product, /WrenVaultModule\.qualificationBuild !== true/u);
     assert.match(product, /status\.qualificationBuild === true/u);
     assert.match(product, /status\.canSignEip1559Replacement === true/u);
-    assert.match(product, /"eip155:1"/u);
-    assert.match(product, /"eip155:11155111"/u);
-    assert.match(product, /"eip155:8453"/u);
+    assert.match(product, /isReplacementEnvelopeSupported\(operation\)/u);
+    const eligibility = readFileSync(
+      join(root, "application/transactionReplacementEligibility.ts"),
+      "utf8",
+    );
+    assert.match(eligibility, /"eip155:1"/u);
+    assert.match(eligibility, /"eip155:11155111"/u);
+    assert.match(eligibility, /"eip155:8453"/u);
     const viewStart = product.indexOf(
       "export async function readTransactionReplacementProductView",
     );
