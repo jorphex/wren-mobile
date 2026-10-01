@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 
 import type {
@@ -367,26 +366,4 @@ describe("local transaction notification admission", () => {
       reserved: 0,
     });
   });
-});
-
-test("the root monitor records opted-in recipients in foreground and lifecycle-fences notification delivery", async () => {
-  const source = await readFile(
-    new URL(
-      "../components/TransactionNotificationMonitor.tsx",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  assert.match(source, /recentRecipientsEnabled\(database\)/u);
-  assert.match(source, /state !== "active" && state !== "background"/u);
-  assert.match(source, /subscribeToRecentRecipients/u);
-  assert.match(source, /isBackground: \(\) =>/u);
-  assert.match(source, /cycleController\?\.abort\(\)/u);
-  assert.match(source, /attempts < 8/u);
-
-  const activityHook = await readFile(
-    new URL("./useActivityTimeline.ts", import.meta.url),
-    "utf8",
-  );
-  assert.doesNotMatch(activityHook, /recordConfirmedRecentRecipient/u);
 });

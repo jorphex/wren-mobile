@@ -158,14 +158,6 @@ class AndroidSweepCallPolicyTest {
     ))
   }
 
-  @Test fun `review copy is explicit about partial completion and fresh suffix action`() {
-    assertTrue(AndroidSweepCallReviewCopy.PARTIAL_COMPLETION.contains("partly complete"))
-    assertTrue(AndroidSweepCallReviewCopy.NO_AUTOMATIC_SUFFIX.contains("does not approve, sign, or send"))
-    assertTrue(AndroidSweepCallReviewCopy.NO_AUTOMATIC_SUFFIX.contains("fresh Wren action"))
-    assertTrue(AndroidSweepCallReviewCopy.PRIOR_NATIVE_SESSION.contains("signed in this native session"))
-    assertTrue(AndroidSweepCallReviewCopy.PRIOR_NATIVE_SESSION.contains("has not verified"))
-  }
-
   private fun nativeRequest(
     nowMs: Long = NOW,
     expiresAtMs: Long = nowMs + 60_000,

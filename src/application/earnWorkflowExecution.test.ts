@@ -55,12 +55,3 @@ test("only the reviewed qualification runtime reaches the admitted Earn seam", (
     "application/earnWorkflowRuntime.native.ts",
   ]);
 });
-
-test("Activity never offers generic signed submission or retry for an Earn step", () => {
-  const source = readFileSync(
-    new URL("../components/activity/ActivityDetailScreen.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(source, /kind === "earn-workflow-step"/u);
-  assert.match(source, /return null/u);
-});

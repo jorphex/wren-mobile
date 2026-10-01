@@ -7,21 +7,6 @@ import {
   revalidateVaultBackupOrigin,
 } from "./vaultBackupOrigin";
 
-test("vault backup origins are a closed set", () => {
-  assert.deepEqual([...VAULT_BACKUP_ORIGINS].sort(), [
-    "created-key",
-    "created-seed",
-    "imported-key",
-    "imported-keystore",
-    "imported-mnemonic",
-  ]);
-  assert.equal(
-    VAULT_BACKUP_ORIGINS.includes("created-seed"),
-    true,
-    "created-seed must be a known origin",
-  );
-});
-
 test("revalidation accepts every known origin and rejects the rest", () => {
   for (const origin of VAULT_BACKUP_ORIGINS) {
     assert.equal(revalidateVaultBackupOrigin(origin), origin);

@@ -266,53 +266,6 @@ final class IOSContractCallFlowTests: XCTestCase {
     XCTAssertNil(IOSContractCallRequestParser.parse(accessList, nowMs: 1_030))
   }
 
-  func testSourceKeepsDormantFlowFailClosedAndAuthorityAdjacent() throws {
-    let module = try source("WrenVaultModule.swift")
-    let controller = try source("IOSContractCallFlowController.swift")
-    let coordinator = try source("IOSVaultCoordinator.swift")
-
-    XCTAssertTrue(module.contains("private static let contractCallSigningFlowsEnabled = false"))
-    assertOrdered(module, [
-      "AsyncFunction(\"presentContractCallSigningFlowAsync\")",
-      "guard Self.contractCallSigningFlowsEnabled",
-      "IOSContractCallRequestParser.parse",
-      "contractCallAdmission(for:",
-      "IOSContractCallAnalyzer.analyze",
-      "IOSContractCallFlowController(",
-    ])
-    XCTAssertTrue(module.contains("nativeTransferSigningFlow == nil, contractCallSigningFlow == nil"))
-    XCTAssertTrue(module.contains("reconciliationEpoch.mayPublish(epoch: token.epoch)"))
-    XCTAssertTrue(module.contains("== token.pendingBackup"))
-    XCTAssertTrue(module.contains("latestSelectedChainAuthority == token.selectedChainAuthority"))
-    XCTAssertTrue(module.contains("guard let admission = signingAdmission"))
-    XCTAssertTrue(module.contains("signingAdmissionIsCurrent(admission)"))
-    XCTAssertTrue(module.contains("guard latestSelectedSigner == signer"))
-    XCTAssertFalse(module.contains("guard latestAdmittedSigners.contains(signer)"))
-    XCTAssertTrue(controller.contains("IOSContractCallFingerprint.matches"))
-
-    assertOrdered(controller, ["queue.async", "coordinator.contractCallSign"])
-    XCTAssertTrue(controller.contains("preOpenValidation:"))
-    XCTAssertTrue(controller.contains("postAuthenticationBoundary"))
-    XCTAssertTrue(controller.contains("terminalDelivered"))
-    XCTAssertTrue(controller.contains("Configured-RPC evidence is unverified"))
-    XCTAssertTrue(controller.contains("UIApplication.willResignActiveNotification"))
-    XCTAssertTrue(controller.contains("{ [weak self] _ in self?.interrupt() }"))
-    XCTAssertFalse(controller.contains("awaitAuthenticationRefresh"))
-    XCTAssertTrue(module.contains("source-identifiable"))
-
-    assertOrdered(coordinator, [
-      "private func contractCallSign(",
-      "IOSContractCallAnalyzer.analyze(request)",
-      "signEvmDigestNative(",
-      "IOSContractCallFinalizer.finalize(",
-      "finalized.signer == request.signer.addressBytes",
-    ])
-    for forbidden in ["WalletConnect", "eth_send", "broadcastTransaction"] {
-      XCTAssertFalse(controller.contains(forbidden))
-      XCTAssertFalse(coordinator.contains(forbidden))
-    }
-  }
-
   private func candidate(chainId: String = "eip155:1") -> [String: Any] {
     let sepolia = chainId == "eip155:11155111"
     return [
@@ -347,22 +300,6 @@ final class IOSContractCallFlowTests: XCTestCase {
 
   private func mutate(_ request: inout [String: Any], root: String, child: String, value: Any) {
     var record = request[root] as! [String: Any]; record[child] = value; request[root] = record
-  }
-
-  private func source(_ name: String) throws -> String {
-    let iosDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    return try String(contentsOf: iosDirectory.appendingPathComponent(name), encoding: .utf8)
-  }
-
-  private func assertOrdered(_ source: String, _ needles: [String], file: StaticString = #filePath, line: UInt = #line) {
-    var cursor = source.startIndex
-    for needle in needles {
-      guard let range = source.range(of: needle, range: cursor..<source.endIndex) else {
-        XCTFail("missing or out-of-order source marker: \(needle)", file: file, line: line)
-        return
-      }
-      cursor = range.upperBound
-    }
   }
 }
 

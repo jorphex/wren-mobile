@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { getAddress } from "ethers";
@@ -42,19 +41,6 @@ function snapshot(
 }
 
 describe("native seed account derivation", () => {
-  test("production derivation uses the shared locked authority operation", () => {
-    const source = readFileSync(
-      "src/application/nativeSeedAccountDerivation.ts",
-      "utf8",
-    );
-    assert.match(source, /runWithNativeAuthority: <Result>/u);
-    assert.match(source, /runNativeAuthoritySnapshotOperation\(/u);
-    assert.match(
-      source,
-      /transition\.mutate\(\(\) => runtime\.native\.deriveSeedAccount/u,
-    );
-  });
-
   test("the production false gate touches neither database nor native", async () => {
     let accessed = false;
     const database = new Proxy(

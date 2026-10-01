@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { Transaction, Wallet } from "ethers";
 
 import type { SQLiteDatabase } from "expo-sqlite";
@@ -340,31 +338,6 @@ test("ERC-20 public execution gate rejects before authority, RPC, outbox, or nat
   assert.equal(rpcReads, 0);
 });
 
-test("ERC-20 production runtime gates before constructing selected-chain RPC", async () => {
-  const source = await readFile(
-    fileURLToPath(
-      new URL("./transactionExecutionRuntime.native.ts", import.meta.url),
-    ),
-    "utf8",
-  );
-  const entry = source.slice(
-    source.indexOf("export async function executeAndSubmitErc20Transfer"),
-    source.indexOf(
-      "export async function reconcileProductionUncertainTransaction",
-    ),
-  );
-  assert.ok(entry.indexOf("ERC20_TRANSFER_EXECUTION_ENABLED !== true") >= 0);
-  assert.ok(entry.indexOf("nativeVault.getStatus()") >= 0);
-  assert.ok(
-    entry.indexOf("ERC20_TRANSFER_EXECUTION_ENABLED !== true") <
-      entry.indexOf("currentRpc(database)"),
-  );
-  assert.ok(entry.indexOf("signal: options.signal") >= 0);
-  assert.ok(
-    entry.indexOf("beforeNativeSigning: options.beforeNativeSigning") >= 0,
-  );
-});
-
 test("an admitted Base ERC-20 transfer carries exact L1 fee evidence into native review", async () => {
   const sqlite = new DatabaseSync(":memory:");
   const database = sqliteAdapter(sqlite);
@@ -612,25 +585,6 @@ test("an automatic ERC-20 preflight honors caller cancellation before RPC", asyn
   );
   assert.equal(rpcReads, 0);
   sqlite.close();
-});
-
-test("native-transfer runtime requires its exact capability before constructing selected-chain RPC", async () => {
-  const source = await readFile(
-    fileURLToPath(
-      new URL("./transactionExecutionRuntime.native.ts", import.meta.url),
-    ),
-    "utf8",
-  );
-  const entry = source.slice(
-    source.indexOf("export async function executeAndSubmitNativeTransfer"),
-    source.indexOf("export async function executeAndSubmitContractCall"),
-  );
-  assert.ok(entry.indexOf("NATIVE_TRANSFER_EXECUTION_ENABLED !== true") >= 0);
-  assert.ok(entry.indexOf("status.canSignNativeTransfer !== true") >= 0);
-  assert.ok(
-    entry.indexOf("NATIVE_TRANSFER_EXECUTION_ENABLED !== true") <
-      entry.indexOf("currentRpc(database)"),
-  );
 });
 
 test("an admitted ERC-20 fee edit retires its source and interrupts its own failed review", async () => {

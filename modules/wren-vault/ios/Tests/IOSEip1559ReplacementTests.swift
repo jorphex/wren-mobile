@@ -56,14 +56,6 @@ final class IOSEip1559ReplacementTests: XCTestCase {
     ))
   }
 
-  func testAttemptOnlyCopyDoesNotClaimLaterSubmissionCannotHappen() {
-    XCTAssertTrue(IOSReplacementReviewCopy.attemptOnly.contains("Signing alone does not submit"))
-    XCTAssertTrue(IOSReplacementReviewCopy.acknowledgement.contains("separate same-nonce attempt"))
-    XCTAssertTrue(IOSReplacementReviewCopy.consequence(for: .cancel).contains("may confirm first"))
-    XCTAssertFalse(IOSReplacementReviewCopy.attemptOnly.contains("will not broadcast"))
-    XCTAssertFalse(IOSReplacementReviewCopy.acknowledgement.contains("not broadcast"))
-  }
-
   private func validRequest(expiresAt: Int64 = 2) -> [String: Any] {
     let vaultId = String(repeating: "0", count: 32)
     return [

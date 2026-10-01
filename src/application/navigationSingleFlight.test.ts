@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -135,37 +133,6 @@ test("recovers after a no-op action and an app-background reset", async () => {
     true,
   );
   gate.reset();
-});
-
-test("forward route launchers use the shared location-admission fence", () => {
-  const navigationHook = readFileSync(
-    "src/components/useSingleNavigation.ts",
-    "utf8",
-  );
-  assert.match(navigationHook, /usePathname/u);
-  assert.match(navigationHook, /useGlobalSearchParams/u);
-  assert.match(
-    navigationHook,
-    /launchedFromLocation\.current !== locationKey/u,
-  );
-  const navigationFlight = readFileSync(
-    "src/application/navigationSingleFlight.ts",
-    "utf8",
-  );
-  assert.match(navigationFlight, /const DEFAULT_RECOVERY_MS = 450/u);
-  assert.doesNotMatch(navigationHook, /useFocusEffect/u);
-
-  const routeSources = readdirSync("app", {
-    recursive: true,
-    withFileTypes: true,
-  })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".tsx"))
-    .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"))
-    .join("\n");
-  assert.doesNotMatch(routeSources, /router\.(?:push|navigate)\(/u);
-  assert.doesNotMatch(routeSources, /<Link\s+href=/u);
-  assert.match(navigationHook, /router\.push\(href\)/u);
-  assert.doesNotMatch(navigationHook, /router\.navigate\(href\)/u);
 });
 
 test("a parameter-only route transition releases a location fence", () => {

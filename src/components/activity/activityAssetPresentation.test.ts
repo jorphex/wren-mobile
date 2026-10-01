@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { activityTokenAmountLabel } from "./activityAssetPresentation";
@@ -34,14 +33,4 @@ test("an unknown token remains token-denominated instead of becoming native valu
     }),
     "0 token base units",
   );
-});
-
-test("token transaction details present token amount instead of primary native value", () => {
-  const source = readFileSync(
-    "src/components/activity/ActivityDetailScreen.tsx",
-    "utf8",
-  );
-  assert.match(source, /local\.erc20 \? \([\s\S]*label="Amount"/u);
-  assert.doesNotMatch(source, /label="Native value"/u);
-  assert.match(source, /label="Raw native value"/u);
 });

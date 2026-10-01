@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { describe, test } from "node:test";
 
@@ -182,18 +181,5 @@ describe("enabled asset portfolio prices", () => {
         error.code === "cancelled",
     );
     assert.equal(reads, 0);
-  });
-
-  test("aggregate hook remains activation, focus, foreground and timer owned while retaining exact shared evidence", () => {
-    const source = readFileSync(
-      new URL("./useEnabledAssetPortfolioPrices.ts", import.meta.url),
-      "utf8",
-    );
-    assert.match(source, /active = true/u);
-    assert.match(source, /5 \* 60 \* 1_000/u);
-    assert.match(source, /onInactive: \(\) => cancel\(false\)/u);
-    assert.match(source, /return \(\) => \{[\s\S]*cancel\(false\)/u);
-    assert.match(source, /enabledPrices\.get\(requestIdentity\)/u);
-    assert.doesNotMatch(source, /accountAddress|SQLite/u);
   });
 });

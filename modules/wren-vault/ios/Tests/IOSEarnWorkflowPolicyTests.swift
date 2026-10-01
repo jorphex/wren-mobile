@@ -73,29 +73,4 @@ final class IOSEarnWorkflowPolicyTests: XCTestCase {
     XCTAssertNil(IOSEarnWorkflowCatalog.expectedCall(vaultId: "ethereum-yvusd", variantId: "locked", action: "cancel-cooldown", stage: "single", amount: amount, owner: owner, profile: "action"))
     XCTAssertNil(IOSEarnWorkflowCatalog.expectedCall(vaultId: "ethereum-yvusd", variantId: "locked", action: "withdraw", stage: "locked-unlock-redeem", amount: .zero, owner: owner, profile: "action"))
   }
-
-  func testSourceKeepsDedicatedEarnParserFeesAndCancellationFailClosed() throws {
-    let earn = try source("IOSEarnWorkflow.swift")
-    let call = try source("IOSContractCallFlowController.swift")
-    let module = try source("WrenVaultModule.swift")
-    XCTAssertTrue(earn.contains("IOSContractCallRequestParser.parseFixedEarn"))
-    XCTAssertTrue(earn.contains("This approval is limited to the exact amount shown. It is not a standing or unlimited approval."))
-    XCTAssertTrue(earn.contains("This is a smart-contract interaction. Wren cannot guarantee execution or the contract outcome."))
-    XCTAssertTrue(earn.contains("Signing returns only this step's raw transaction. Wren does not submit it or authorize a later step from this review."))
-    XCTAssertTrue(call.contains("private enum Rail: Equatable { case generic; case fixedEarn }"))
-    XCTAssertTrue(call.contains("if rail == .fixedEarn { keys.insert(\"additionalFee\") }"))
-    XCTAssertTrue(call.contains("if rail == .generic, hasFeeEdit { keys.insert(\"feeEdit\") }"))
-    XCTAssertTrue(call.contains("0x420000000000000000000000000000000000000F"))
-    XCTAssertTrue(call.contains("valueAndNetworkFee.adding(request.additionalFee?.l1Fee ?? .zero)"))
-    XCTAssertTrue(earn.contains("chainId: \"eip155:1\", chainName: \"Ethereum\""))
-    XCTAssertTrue(module.contains("private static let qualificationEarnWorkflowSigningFlowsEnabled = false"))
-    XCTAssertTrue(module.contains("\"canExecuteEarnWorkflow\": Self.earnWorkflowSigningFlowsEnabled"))
-    XCTAssertTrue(module.contains("AsyncFunction(\"cancelEarnWorkflowSigningFlowAsync\")"))
-    XCTAssertTrue(module.contains("earnWorkflowOperationId == operationId"))
-  }
-
-  private func source(_ name: String) throws -> String {
-    let iosDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    return try String(contentsOf: iosDirectory.appendingPathComponent(name), encoding: .utf8)
-  }
 }

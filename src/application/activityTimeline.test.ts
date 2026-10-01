@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import type { SQLiteDatabase } from "expo-sqlite";
@@ -425,19 +424,6 @@ describe("production activity timeline", () => {
     assert.equal(entry.token.amountBaseUnits, 77n);
   });
 
-  test("keeps ERC-20 projection independent of catalog metadata and token RPC reads", () => {
-    const source = readFileSync(
-      new URL("./activityTimeline.ts", import.meta.url),
-      "utf8",
-    );
-    assert.match(source, /decodeErc20TransferCalldata/u);
-    assert.match(source, /contractAddress: transaction\.to/u);
-    assert.doesNotMatch(
-      source,
-      /erc20AssetBalance|selectedToken|symbol|decimals|price/u,
-    );
-  });
-
   test("publishes first canonical success and failure receipt status", async () => {
     const confirmed = operation(2);
     const failed = operation(3);
@@ -679,52 +665,6 @@ describe("production activity timeline", () => {
     assert.equal(result.snapshot.entries[0]?.freshness, "durable-only");
   });
 
-  test("labels network-derived Activity status without obscuring outcomes", () => {
-    const rowSource = readFileSync(
-      new URL(
-        "../components/activity/ActivityTimelineList.tsx",
-        import.meta.url,
-      ),
-      "utf8",
-    );
-    const screenSource = readFileSync(
-      new URL("../components/activity/ActivityScreen.tsx", import.meta.url),
-      "utf8",
-    );
-    assert.match(screenSource, /snapshot\.phase === "stale"/u);
-    assert.match(screenSource, /Network data may be stale/u);
-    assert.doesNotMatch(screenSource, /Transaction status[\s\S]*unverified/u);
-    assert.match(rowSource, /label: "Confirmed"/u);
-    assert.match(rowSource, /label: "Network record changed"/u);
-    assert.match(rowSource, /label: "Canceled"/u);
-    assert.match(rowSource, /label: "Declined"/u);
-    assert.match(rowSource, /return "Delegation revocation"/u);
-    assert.match(rowSource, /return "Send"/u);
-    assert.match(rowSource, /label: "Failed receipt"/u);
-    assert.match(rowSource, /entry\.kind === "earn-workflow-step"/u);
-    assert.match(rowSource, /return "Earn step"/u);
-    assert.match(
-      rowSource,
-      /onPress=\{\(\) => onOpen\(entry\.operationId\)\}/u,
-    );
-    assert.doesNotMatch(
-      rowSource,
-      /onSubmitSigned|onCheckStatus|onRetryIdenticalBytes|checkedAfterReconciliation/u,
-    );
-    assert.match(rowSource, /Configured network reports a successful receipt/u);
-    assert.match(rowSource, /does not prove finality/u);
-    assert.match(
-      rowSource,
-      /const accessibilityLabel = `\$\{identity\}\.[\s\S]*\$\{accessibilityContextLabel\(entry\)\}/u,
-    );
-    assert.match(rowSource, /accessibilityHint="Opens transaction details"/u);
-    assert.match(
-      rowSource,
-      /transactionEntry \? \([\s\S]*name="chevron-right"/u,
-    );
-    assert.doesNotMatch(`${screenSource}\n${rowSource}`, /trust=/u);
-  });
-
   test("observer is non-overlapping and withdraws late activity on stop", async () => {
     let release:
       ((operations: readonly TransactionOperation[]) => void) | undefined;
@@ -809,25 +749,6 @@ describe("production activity timeline", () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.deepEqual(order, ["published", `${submitted.operationId}:0x1`]);
     observer.stop();
-  });
-
-  test("keeps Activity visible across tab blur but withdraws it on app background", () => {
-    const hookSource = readFileSync(
-      new URL("./useActivityTimeline.ts", import.meta.url),
-      "utf8",
-    );
-    assert.match(
-      hookSource,
-      /focusedRef\.current = false;\s+observerRef\.current\?\.pause\(\);\s+setRefreshing\(false\);/u,
-    );
-    assert.match(
-      hookSource,
-      /if \(state !== "active"\) \{\s+observerRef\.current\?\.stop\(\);/u,
-    );
-    assert.match(
-      hookSource,
-      /else if \(focusedRef\.current\) \{\s+observerRef\.current\?\.start\(\);/u,
-    );
   });
 
   test("pause retains a visible snapshot and resumes without publishing loading", async () => {

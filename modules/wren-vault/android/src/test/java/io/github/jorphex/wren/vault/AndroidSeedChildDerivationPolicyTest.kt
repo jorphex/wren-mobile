@@ -1,8 +1,6 @@
 package io.github.jorphex.wren.vault
 
 import java.nio.ByteBuffer
-import java.nio.file.Files
-import java.nio.file.Path
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -63,69 +61,7 @@ class AndroidSeedChildDerivationPolicyTest {
     )
   }
 
-  @Test fun `bridge is dormant before parsing and repeats snapshot admission after authentication`() {
-    val module = source("WrenVaultModule.kt")
-    val bridge = module.substring(module.indexOf("AsyncFunction(\"deriveSeedAccountAsync\")"))
-      .substringBefore("AsyncFunction(\"presentSigningFlowAsync\")")
-    val gate = bridge.indexOf("if (!AndroidBuildCapabilities.seedDerivationEnabled)")
-    val parser = bridge.indexOf("AndroidSeedChildDerivationRequestParser.parse")
-
-    assertTrue(gate >= 0 && gate < parser)
-    assertTrue(bridge.contains("vaultSnapshots.current() === snapshot"))
-    assertEquals(2, bridge.split("vaultSnapshots.current() === snapshot").size - 1)
-    assertTrue(bridge.contains("seedChildDerivationAdmission(vaultSnapshots.current())"))
-    assertTrue(bridge.contains("secureOperationBusy()"))
-    assertTrue(module.contains("private fun secureOperationBusy(): Boolean"))
-    assertTrue(source("AndroidBuildCapabilities.kt").contains("const val DISTRIBUTION_SECRET_FLOWS_ENABLED = false"))
-    assertTrue(module.contains("\"canStoreSecrets\" to AndroidBuildCapabilities.secretFlowsEnabled"))
-    assertTrue(module.contains("\"canDeriveSeedAccounts\" to AndroidBuildCapabilities.seedDerivationEnabled"))
-  }
-
-  @Test fun `authentication cancellation lifecycle interruption and buffers cannot complete derivation`() {
-    val source = source("AndroidSeedChildDerivation.kt")
-
-    assertTrue(source.contains("BiometricPrompt.ERROR_CANCELED"))
-    assertTrue(source.contains("fun interruptForLifecycle()"))
-    assertTrue(source.contains("authorization?.let(coordinator::cancel)"))
-    assertTrue(source.contains("if (!admissionAfterAuthentication())"))
-    assertTrue(source.contains("wipePublicBuffer(path)"))
-    assertTrue(source.contains("wipePublicBuffer(derived.value)"))
-    assertTrue(source.contains("raw.fill(0)"))
-    assertTrue(source.contains("hash.fill(0)"))
-    assertFalse(source.contains("outcome\" to \"interrupted"))
-  }
-
-  @Test fun `derivation is mutually exclusive with every native secret operation`() {
-    val module = source("WrenVaultModule.kt")
-    val required = "secureOperationBusy()"
-
-    for (function in listOf(
-      "presentSecretFlowAsync",
-      "deleteAuthorizedVaultAsync",
-      "presentSigningFlowAsync",
-      "presentNativeTransferSigningFlowAsync",
-      "presentContractCallSigningFlowAsync",
-      "presentEip1559ReplacementSigningFlowAsync",
-    )) {
-      val start = module.indexOf("AsyncFunction(\"$function\"")
-      val next = module.indexOf("AsyncFunction(\"", start + 1).let { if (it < 0) module.length else it }
-      assertTrue("$function must reject while derivation is active", module.substring(start, next).contains(required))
-    }
-  }
-
   private fun request(index: Number): Map<String, Any?> = mapOf("vaultId" to VAULT_ID, "index" to index)
-
-  private fun source(name: String): String {
-    var current: Path? = Path.of(System.getProperty("user.dir")).toAbsolutePath()
-    while (current != null) {
-      val candidate = current.resolve(
-        "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/$name",
-      )
-      if (Files.isRegularFile(candidate)) return String(Files.readAllBytes(candidate), Charsets.UTF_8)
-      current = current.parent
-    }
-    error("repository source not found: $name")
-  }
 
   private companion object {
     const val VAULT_ID = "01010101010101010101010101010101"

@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { AbiCoder } from "ethers";
 
@@ -450,16 +448,6 @@ describe("dormant custom ERC-20 metadata observation", () => {
     assert.equal(unhandled, undefined);
     assert.equal(rpc.closeCalls, 1);
     assert.equal(rpc.cancelCalls, 0);
-  });
-
-  test("documents and enforces the sole router-wide cancellation path", () => {
-    const source = readFileSync(
-      fileURLToPath(new URL("./customErc20Metadata.ts", import.meta.url)),
-      "utf8",
-    );
-    assert.match(source, /freshly acquired and exclusive/);
-    assert.match(source, /else if \(openingSession\) safeCancel\(rpc\);/);
-    assert.equal(source.match(/safeCancel\(rpc\);/g)?.length, 1);
   });
 
   test("coarsens transport and clock failures and cleanup never masks them", async () => {

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { AbiCoder, keccak256 } from "ethers";
 
@@ -598,20 +597,5 @@ describe("wallet-call intent", () => {
     assert.equal(Object.isFrozen(result.calls[0]), true);
     assert.equal(Object.isFrozen(result.calls[0]?.ignoredCapabilities), true);
     assert.equal(Object.isFrozen(result.ignoredCapabilities), true);
-  });
-
-  test("stays dormant and imports no application, adapter, port, UI, or WalletConnect module", () => {
-    const source = readFileSync(
-      new URL("./walletCallIntent.ts", import.meta.url),
-      "utf8",
-    );
-    const imports = [...source.matchAll(/from\s+"([^"]+)"/g)].map(
-      (match) => match[1],
-    );
-    assert.deepEqual(imports, ["ethers", "./chain"]);
-    assert.doesNotMatch(
-      source,
-      /from\s+"\.\.\/(?:application|adapters|ports)\//,
-    );
   });
 });

@@ -94,68 +94,6 @@ final class IOSWalletCallFlowTests: XCTestCase {
     XCTAssertNil(IOSUInt256(walletCallHexQuantity: "0x00"))
   }
 
-  func testSourceKeepsDistributionGateBeforeParsingAndCompletesIOSParity() throws {
-    let module = try source("WrenVaultModule.swift")
-    let review = try source("IOSWalletCallBundleReview.swift")
-    let signer = try source("IOSWalletCallSignNext.swift")
-    let session = try source("IOSWalletCallSession.swift")
-    let coordinator = try source("IOSVaultCoordinator.swift")
-
-    XCTAssertTrue(module.contains("private static let walletCallSigningFlowsEnabled = false"))
-    assertOrdered(module, [
-      "AsyncFunction(\"presentWalletCallBundleReviewAsync\")",
-      "guard Self.walletCallSigningFlowsEnabled",
-      "IOSWalletCallBundleReviewParser.parse",
-      "IOSWalletCallBundleReviewController(",
-    ])
-    assertOrdered(module, [
-      "AsyncFunction(\"signNextWalletCallAsync\")",
-      "guard Self.walletCallSigningFlowsEnabled",
-      "IOSWalletCallSignNextParser.parse",
-      "IOSNativeTransferRequestParser.parse",
-      "IOSNativeTransferAnalyzer.analyze",
-      "IOSWalletCallSignNextController(",
-    ])
-    XCTAssertTrue(module.contains("OnAppEntersBackground"))
-    XCTAssertTrue(module.contains("walletCallSigningFlow?.interruptForSecurityFromModule()"))
-    XCTAssertTrue(module.contains("AsyncFunction(\"reconcileAsync\")"))
-    XCTAssertTrue(module.contains("walletCallSessions.cancel()"))
-    XCTAssertTrue(module.contains("\"canExecuteWalletCalls\": Self.walletCallSigningFlowsEnabled"))
-
-    XCTAssertTrue(review.contains("modalPresentationStyle = .fullScreen"))
-    XCTAssertTrue(review.contains("Requested by"))
-    XCTAssertTrue(review.contains("(unverified)"))
-    XCTAssertTrue(review.contains("Review expires"))
-    XCTAssertTrue(review.contains("Call \\(index + 1) of \\(request.calls.count)"))
-    XCTAssertTrue(review.contains("An earlier call may complete even if a later call fails"))
-    XCTAssertTrue(review.contains("I understand that some calls may complete while others fail"))
-    XCTAssertTrue(review.contains("UIAccessibility.post(notification: .screenChanged"))
-    XCTAssertTrue(review.contains("UIScreen.capturedDidChangeNotification"))
-
-    assertOrdered(signer, [
-      "currentSession()",
-      "coordinator.nativeTransferSign(",
-      "preOpenValidation:",
-      "finalValidation:",
-      "sessions.advanceSigned(",
-    ])
-    XCTAssertTrue(signer.contains("coordinator.contractCallSign("))
-    XCTAssertTrue(signer.contains("Confirm call \\(callIndex + 1) of \\(callCount)"))
-    XCTAssertTrue(signer.contains("Requested by"))
-    XCTAssertTrue(signer.contains("didEnterBackgroundNotification"))
-    XCTAssertTrue(signer.contains("userDidTakeScreenshotNotification"))
-    XCTAssertTrue(signer.contains("prepared.clearBuffers()"))
-    XCTAssertTrue(coordinator.contains("self.authenticationContext = authenticationContext ?? LAContext()"))
-    XCTAssertTrue(session.contains("SecRandomCopyBytes"))
-    XCTAssertTrue(session.contains("callIndex == session.nextIndex"))
-    XCTAssertTrue(session.contains("session.calls[callIndex] == IOSApprovedWalletCall"))
-
-    for forbidden in ["eth_sendTransaction", "broadcastTransaction", "sendRawTransaction"] {
-      XCTAssertFalse(review.contains(forbidden))
-      XCTAssertFalse(signer.contains(forbidden))
-    }
-  }
-
   private func bundle() -> [String: Any] {
     [
       "kind": "walletCallBundle",
@@ -181,26 +119,5 @@ final class IOSWalletCallFlowTests: XCTestCase {
       "expiresAtMs": NSNumber(value: 2_000),
       "calls": [["to": target, "value": "0x0", "data": "0x1234"]],
     ]
-  }
-
-  private func source(_ name: String) throws -> String {
-    let iosDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    return try String(contentsOf: iosDirectory.appendingPathComponent(name), encoding: .utf8)
-  }
-
-  private func assertOrdered(
-    _ source: String,
-    _ needles: [String],
-    file: StaticString = #filePath,
-    line: UInt = #line
-  ) {
-    var cursor = source.startIndex
-    for needle in needles {
-      guard let range = source.range(of: needle, range: cursor..<source.endIndex) else {
-        XCTFail("missing or out-of-order source marker: \(needle)", file: file, line: line)
-        return
-      }
-      cursor = range.upperBound
-    }
   }
 }

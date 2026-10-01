@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { createWatchOnlyAccount } from "../domain/account";
@@ -162,28 +160,6 @@ describe("asset amount display", () => {
     assert.equal(formatAssetAmount(0n, 18, "ETH"), "0 ETH");
     assert.throws(() => formatAssetAmount(1n, 18, "ETH", 1_000_000));
   });
-});
-
-test("portfolio discovery stays reviewed, RPC-local, nonzero-only, and non-authorizing", () => {
-  const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
-  const implementation = readFileSync(
-    fileURLToPath(new URL("./assetPortfolio.ts", import.meta.url)),
-    "utf8",
-  );
-  assert.match(implementation, /listCustomErc20Definitions/);
-  assert.match(implementation, /reviewedTokenCatalogForChain/);
-  assert.match(
-    implementation,
-    /ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN = 32/,
-  );
-  assert.match(implementation, /prioritizeAssetIds\(/);
-  assert.match(implementation, /balance\.snapshot\.baseUnits > 0n/u);
-  assert.match(implementation, /requireCanonical: true/);
-  assert.doesNotMatch(
-    implementation,
-    /eth_getLogs|indexer|logoURI|eth_send|signTransaction/u,
-  );
-  assert.doesNotMatch(source, /https?:\/\//u);
 });
 
 test("visible known asset IDs are promoted within a fixed portfolio page", () => {

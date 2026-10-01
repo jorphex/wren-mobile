@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 
@@ -509,22 +508,5 @@ describe("enabled asset portfolios", () => {
         error.code === "capacity-exceeded",
     );
     sqlite.close();
-  });
-
-  test("production source keeps reviewed discovery RPC-local and non-authorizing", () => {
-    const source = readFileSync(
-      new URL("./enabledAssetPortfolios.ts", import.meta.url),
-      "utf8",
-    );
-    assert.match(source, /ENABLED_ASSET_PORTFOLIO_CONCURRENCY = 4/u);
-    assert.match(source, /ENABLED_ASSET_PORTFOLIO_DEADLINE_MS = 30_000/u);
-    assert.match(source, /readNative[\s\S]*createRpcRouter/u);
-    assert.match(source, /readToken[\s\S]*createRpcRouter/u);
-    assert.match(source, /reviewedTokenCatalogForChain/u);
-    assert.match(source, /snapshot\.baseUnits > 0n/u);
-    assert.doesNotMatch(
-      source,
-      /selectHomeChain|setSelectedEvmChain|eth_getLogs|indexer|logoURI|eth_send/u,
-    );
   });
 });

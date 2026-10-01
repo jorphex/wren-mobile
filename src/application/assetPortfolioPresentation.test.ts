@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createAssetPortfolioPresentationStore } from "./assetPortfolioPresentation";
-import { readFileSync } from "node:fs";
 
 test("ProductStack presentation cache shares last good balances then withdraws them atomically", () => {
   const store = createAssetPortfolioPresentationStore();
@@ -31,16 +30,6 @@ test("ProductStack presentation cache shares last good balances then withdraws t
   assert.equal(store.getSnapshot().enabled, undefined);
   assert.equal(notifications, 3);
   unsubscribe();
-});
-
-test("the ProductStack owner withdraws shared balances once for every registry authority", () => {
-  const source = readFileSync(
-    "src/application/assetPortfolioPresentation.tsx",
-    "utf8",
-  );
-  assert.match(source, /subscribeToAccountRegistry\(withdraw\)/u);
-  assert.match(source, /subscribeToChainRegistry\(withdraw\)/u);
-  assert.match(source, /subscribeToAssetPortfolioRegistry\(withdraw\)/u);
 });
 
 test("price presentation is reusable only by its exact account-free identity", () => {

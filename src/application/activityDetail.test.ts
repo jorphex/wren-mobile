@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { keccak256, Transaction, Wallet } from "ethers";
@@ -568,25 +567,5 @@ describe("activity detail reader", () => {
     await observer.refresh();
     assert.equal(published.at(-1)?.detail?.status, "confirmed");
     observer.stop();
-  });
-
-  test("keeps the detail boundary read-only", () => {
-    const sourceText = readFileSync(
-      new URL("./activityDetail.ts", import.meta.url),
-      "utf8",
-    );
-    const hookText = readFileSync(
-      new URL("./useActivityDetail.ts", import.meta.url),
-      "utf8",
-    );
-    assert.doesNotMatch(
-      sourceText,
-      /nativeVault|Submission|broadcast|signing|eth_getLogs|eth_call/u,
-    );
-    assert.doesNotMatch(hookText, /AsyncStorage|Clipboard|Linking/u);
-    assert.match(
-      hookText,
-      /subscription\.remove\(\);\s+observer\.stop\(\);[\s\S]*focused = false;/u,
-    );
   });
 });

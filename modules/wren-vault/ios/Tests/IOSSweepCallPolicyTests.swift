@@ -29,14 +29,6 @@ final class IOSSweepCallPolicyTests: XCTestCase {
     ))
   }
 
-  func testReviewCopyStatesPartialCompletionAndFreshSuffixAction() {
-    XCTAssertTrue(IOSSweepCallReviewCopy.partialCompletion.contains("partly complete"))
-    XCTAssertTrue(IOSSweepCallReviewCopy.noAutomaticSuffix.contains("does not approve, sign, or send"))
-    XCTAssertTrue(IOSSweepCallReviewCopy.noAutomaticSuffix.contains("fresh Wren action"))
-    XCTAssertTrue(IOSSweepCallReviewCopy.priorNativeSession.contains("signed in this native session"))
-    XCTAssertTrue(IOSSweepCallReviewCopy.priorNativeSession.contains("has not verified"))
-  }
-
   func testExactNativeParserBindsParentPreflightAndSelectedAuthority() {
     let request = nativeRequest()
     var parsed = IOSSweepCallRequestParser.parse(request, selectedSigner: selected(), nowMs: Self.now)

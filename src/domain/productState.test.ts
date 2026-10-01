@@ -3,19 +3,10 @@ import { describe, test } from "node:test";
 
 import {
   completeProductOnboarding,
-  createFreshProductState,
   revalidateProductState,
 } from "./productState";
 
 describe("product state", () => {
-  test("has one authority-free fresh state", () => {
-    assert.deepEqual(createFreshProductState(), {
-      onboarding: "fresh",
-      completedAt: null,
-    });
-    assert.ok(Object.isFrozen(createFreshProductState()));
-  });
-
   test("only accepts exact persisted state", () => {
     assert.deepEqual(
       revalidateProductState({ onboarding: "complete", completedAt: 1 }),

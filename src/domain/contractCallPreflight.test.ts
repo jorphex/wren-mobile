@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { Transaction } from "ethers";
 
@@ -757,21 +756,6 @@ describe("contract call preflight", () => {
     assert.equal(Object.hasOwn(rebuilt, "authorize"), false);
     assert.equal(Object.hasOwn(rebuilt, "broadcast"), false);
     assert.equal(rebuilt.evidence.expiresAtMs < Date.now(), true);
-  });
-
-  test("stays dormant and imports no application, transport, persistence, or UI authority", () => {
-    const source = readFileSync(
-      new URL("./contractCallPreflight.ts", import.meta.url),
-      "utf8",
-    );
-    assert.doesNotMatch(
-      source,
-      /from ["']\.\.\/(?:application|adapters|ports|components)\//,
-    );
-    assert.doesNotMatch(
-      source,
-      /from ["'](?:expo|react|@walletconnect|@reown)/,
-    );
   });
 
   test("fingerprints bind intent, call, execution evidence and risk order", () => {

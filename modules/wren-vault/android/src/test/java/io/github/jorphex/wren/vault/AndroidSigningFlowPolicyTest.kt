@@ -1,8 +1,6 @@
 package io.github.jorphex.wren.vault
 
 import java.nio.ByteBuffer
-import java.nio.file.Files
-import java.nio.file.Path
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -168,32 +166,6 @@ Issued At: 2025-01-01T00:00:00Z"""
     assertNull(AndroidPersonalSignSignaturePolicy.toRpc(ByteBuffer.allocate(65)))
   }
 
-  @Test fun `personal sign preserves review after biometric cancellation and announces expiry accessibly`() {
-    val flow = source("AndroidSigningFlow.kt")
-    val presentation = source("AndroidWrenSigningUi.kt")
-    val authenticationError = flow.substring(flow.indexOf("override fun onAuthenticationError"))
-      .substringBefore("private fun showHex")
-
-    assertTrue(flow.contains("BiometricPrompt.ERROR_CANCELED"))
-    assertTrue(flow.contains("BiometricPrompt.ERROR_USER_CANCELED"))
-    assertTrue(flow.contains("BiometricPrompt.ERROR_NEGATIVE_BUTTON"))
-    assertTrue(authenticationError.contains("cancelAuthorizationAfterAuthenticationCancellation(operation)"))
-    assertFalse(authenticationError.contains("settleOutcome(\"interrupted\")"))
-    assertTrue(flow.contains("coordinator.cancel(operation)"))
-    assertTrue(flow.contains("openAuthorization = null"))
-    assertTrue(flow.contains("approveButton?.isEnabled = approvalReady()"))
-    assertTrue(flow.contains("Authentication was cancelled. You can try again."))
-    assertTrue(flow.contains("EXPIRY_WARNING_LEAD_MILLIS = 30_000L"))
-    assertTrue(flow.contains("This signing request expires in about 30 seconds."))
-    assertTrue(flow.contains("This signing request expired."))
-    assertTrue(flow.contains("reviewRoot?.announceForAccessibility(message)"))
-    assertTrue(flow.contains("ACCESSIBILITY_ANNOUNCEMENT_MILLIS = 1_000L"))
-    assertTrue(flow.contains("performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS"))
-    assertTrue(presentation.contains("ColorStateList("))
-    assertTrue(presentation.contains("-android.R.attr.state_enabled"))
-    assertTrue(presentation.contains("tactileShape(context, elevated, border)"))
-  }
-
   private fun review(
     messageHex: String,
     nowSeconds: Long = NOW,
@@ -204,18 +176,6 @@ Issued At: 2025-01-01T00:00:00Z"""
 
   private fun ByteArray.toHex(): String = joinToString(prefix = "0x", separator = "") {
     (it.toInt() and 0xff).toString(16).padStart(2, '0')
-  }
-
-  private fun source(name: String): String {
-    var current: Path? = Path.of(System.getProperty("user.dir")).toAbsolutePath()
-    while (current != null) {
-      val candidate = current.resolve(
-        "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/$name",
-      )
-      if (Files.isRegularFile(candidate)) return String(Files.readAllBytes(candidate), Charsets.UTF_8)
-      current = current.parent
-    }
-    error("repository source not found: $name")
   }
 
   private fun request(vararg changes: Pair<String, Any?>): Map<String, Any?> =

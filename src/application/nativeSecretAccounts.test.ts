@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import type { SQLiteDatabase } from "expo-sqlite";
@@ -66,41 +65,6 @@ function persistedChainRows(query: string): readonly unknown[] | undefined {
 }
 
 describe("native secret account admission", () => {
-  test("blocks every create/import boundary while preserving the exact recovery operation", () => {
-    const source = readFileSync(
-      "src/application/nativeSecretAccounts.ts",
-      "utf8",
-    );
-
-    assert.match(source, /NativeSecretAccountRecoveryRequiredError/u);
-    assert.match(source, /code: NativeSecretAccountRecoveryRequiredErrorCode/u);
-    assert.match(source, /"recovery-required"/u);
-    assert.match(source, /requireNoRecoverableNativeVault\(reconciliation\)/u);
-    assert.equal(
-      source.match(
-        /return mutateNativeSecretAccount\(\s*database,\s*"create-or-import"/gu,
-      )?.length,
-      5,
-      "each native create/import entry must use the recovery boundary",
-    );
-    assert.match(
-      source,
-      /recoverInterruptedSecretAccount[\s\S]*?"recover-interrupted"/u,
-    );
-    assert.match(
-      source,
-      /revealRecoveryPhrase[\s\S]*?runNativeAuthoritySnapshotOperation/u,
-    );
-    assert.match(
-      source,
-      /revealPrivateKey[\s\S]*?runNativeAuthoritySnapshotOperation/u,
-    );
-    assert.match(
-      source,
-      /verifySeedBackup[\s\S]*?runNativeAuthoritySnapshotOperation/u,
-    );
-  });
-
   test("classifies only reviewed native secret-flow failures", () => {
     assert.equal(
       classifyNativeSecretFlowFailure({

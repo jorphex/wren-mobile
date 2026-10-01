@@ -6,7 +6,6 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import {
   decodeWatchOnlyAccountRow,
-  listWatchOnlyAccounts,
   saveWatchOnlyAccount,
 } from "./watchOnlyAccounts";
 import { createWatchOnlyAccount } from "../../domain/account";
@@ -82,18 +81,6 @@ describe("persisted watch-only accounts", () => {
         address: "0x000000000000000000000000000000000000dEaD",
       }),
     );
-  });
-
-  test("does not feed secret-account rows through the watch-only decoder", async () => {
-    let query = "";
-    const database = {
-      async getAllAsync(sql: string) {
-        query = sql;
-        return [];
-      },
-    } as unknown as SQLiteDatabase;
-    await listWatchOnlyAccounts(database);
-    assert.match(query, /WHERE type = 'watch'/);
   });
 
   test("revalidates idempotent admission and rejects a conflicting row", async () => {

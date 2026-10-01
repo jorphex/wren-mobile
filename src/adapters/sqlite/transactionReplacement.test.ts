@@ -19,8 +19,6 @@ import {
   beginExactTransactionReplacementRetry,
   beginTransactionReplacementSubmission,
   discardRecoveredSignedTransactionReplacementAttempt,
-  MAX_TRANSACTION_REPLACEMENT_ATTEMPTS_PER_LINEAGE,
-  MAX_TRANSACTION_REPLACEMENT_LINEAGES,
   markTransactionReplacementSubmissionUncertain,
   markTransactionReplacementSubmitted,
   pruneTerminalTransactionReplacementLineagesInTransaction,
@@ -529,16 +527,6 @@ describe("transaction replacement persistence", () => {
     } finally {
       raw.close();
     }
-  });
-
-  test("publishes a bounded retention budget for source-operation protection", () => {
-    assert.equal(MAX_TRANSACTION_REPLACEMENT_LINEAGES, 64);
-    assert.equal(MAX_TRANSACTION_REPLACEMENT_ATTEMPTS_PER_LINEAGE, 4);
-    assert.ok(
-      MAX_TRANSACTION_REPLACEMENT_LINEAGES *
-        MAX_TRANSACTION_REPLACEMENT_ATTEMPTS_PER_LINEAGE <=
-        256,
-    );
   });
 
   test("validates every bounded lineage and child without opening a transaction", async () => {

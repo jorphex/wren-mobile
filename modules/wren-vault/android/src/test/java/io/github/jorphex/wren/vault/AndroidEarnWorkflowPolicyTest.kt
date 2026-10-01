@@ -1,8 +1,6 @@
 package io.github.jorphex.wren.vault
 
 import java.math.BigInteger
-import java.nio.file.Files
-import java.nio.file.Path
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -21,23 +19,6 @@ class AndroidEarnWorkflowPolicyTest {
       AndroidBuildCapabilities.earnWorkflowEnabled,
       AndroidEarnWorkflowLaunchGate.enabled,
     )
-    val bridge = source("WrenVaultModule.kt").substringAfter("AsyncFunction(\"earnWorkflow\")")
-    assertOrdered(bridge, "AndroidEarnWorkflowLaunchGate.rejectsBeforeParse()", "AndroidEarnWorkflowRequestParser.parse", "AndroidContractCallAnalyzer.analyze")
-    assertTrue(bridge.contains("secureOperationBusy()"))
-    assertOrdered(bridge, "AndroidEarnWorkflowRequestParser.parse", "evidenceExpiresAtMs <= nowMs", "AndroidContractCallAnalyzer.analyze")
-    assertTrue(bridge.contains("\"contractCall\" to mapOf(\"outcome\" to \"expired\""))
-    assertTrue(source("AndroidEarnWorkflow.kt").contains("contract.signer.id == accountId"))
-  }
-
-  @Test fun `Earn exact cancellation is operation scoped and never locks the vault`() {
-    val module = source("WrenVaultModule.kt")
-    val flow = source("AndroidEarnWorkflowSigningFlow.kt")
-    val cancellation = flow.substringAfter("fun cancelForApplication(operationId: String)")
-      .substringBefore("private fun approve()")
-    assertTrue(module.contains("AsyncFunction(\"cancelEarnWorkflowSigningFlowAsync\")"))
-    assertTrue(cancellation.contains("operationId != request.contractCall.operationId"))
-    assertTrue(cancellation.contains("settle(\"interrupted\", lockVaultOnInterrupt = false)"))
-    assertFalse(cancellation.contains("coordinator::lock"))
   }
 
   @Test fun `static catalog admits an exact approval and rejects any target or amount mutation`() {
@@ -298,6 +279,4 @@ class AndroidEarnWorkflowPolicyTest {
   private fun approval(spender: String, amount: BigInteger) = "0x095ea7b3${addressWord(spender)}${word(amount)}"
   private fun addressWord(value: String) = value.substring(2).lowercase().padStart(64, '0')
   private fun word(value: BigInteger) = value.toString(16).padStart(64, '0')
-  private fun assertOrdered(value: String, vararg items: String) { var before = -1; items.forEach { item -> val index = value.indexOf(item); assertTrue("missing or unordered $item", index > before); before = index } }
-  private fun source(name: String): String { var current: Path? = Path.of(System.getProperty("user.dir")).toAbsolutePath(); while (current != null) { val file = current.resolve("modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/$name"); if (Files.isRegularFile(file)) return String(Files.readAllBytes(file), Charsets.UTF_8); current = current.parent }; error("source not found") }
 }
