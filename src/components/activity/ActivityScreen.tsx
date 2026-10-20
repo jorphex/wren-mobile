@@ -223,25 +223,23 @@ export function ActivityScreen({
                 </View>
               }
               ListFooterComponent={
-                sourceEntries.length > 0 ? (
-                  <>
-                    {onClear && sourceEntries.some(canClearActivityEntry) ? (
-                      <WrenButton
-                        accessibilityHint="Opens a review before clearing eligible local records"
-                        accessibilityLabel="Clear recent Activity records"
-                        label="Clear recent records"
-                        onPress={() =>
-                          onClear(
-                            sourceEntries.filter(canClearActivityEntry),
-                            clearLauncherRef.current,
-                          )
-                        }
-                        ref={clearLauncherRef}
-                        style={styles.clear}
-                        variant="danger"
-                      />
-                    ) : null}
-                  </>
+                onClear && sourceEntries.some(canClearActivityEntry) ? (
+                  <View style={styles.clearFooter}>
+                    <WrenButton
+                      accessibilityHint="Opens a review before clearing eligible local records"
+                      accessibilityLabel="Clear recent Activity records"
+                      label="Clear recent records"
+                      onPress={() =>
+                        onClear(
+                          sourceEntries.filter(canClearActivityEntry),
+                          clearLauncherRef.current,
+                        )
+                      }
+                      ref={clearLauncherRef}
+                      style={styles.clear}
+                      variant="danger-text"
+                    />
+                  </View>
                 ) : null
               }
               ListEmptyComponent={
@@ -599,7 +597,7 @@ const styles = StyleSheet.create({
   },
   content: {
     flexGrow: 1,
-    paddingBottom: wrenSpace[12],
+    paddingBottom: wrenSpace[3],
     paddingTop: wrenSpace[4],
   },
   emptyTimelineContent: {
@@ -663,10 +661,11 @@ const styles = StyleSheet.create({
     maxWidth: 360,
   },
   pressed: { opacity: 0.62 },
-  clear: {
-    alignSelf: "stretch",
-    marginTop: wrenSpace[6],
+  clearFooter: {
+    paddingHorizontal: wrenSpace[3],
+    paddingTop: wrenSpace[2],
   },
+  clear: { alignSelf: "flex-end", maxWidth: "100%" },
   visuallyHidden: {
     height: 1,
     opacity: 0,

@@ -110,7 +110,7 @@ export const Erc20TransferComposer = forwardRef<
       >
         Send token
       </Text>
-      <WrenFormSection title="From">
+      <WrenFormSection title="Asset">
         <Pressable
           accessibilityHint="Choose another asset or network"
           accessibilityLabel={`Sending with ${props.definition.symbol} on ${networkName}`}

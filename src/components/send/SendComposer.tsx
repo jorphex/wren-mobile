@@ -179,7 +179,7 @@ export const NativeTransferComposer = forwardRef<
       >
         New transfer
       </Text>
-      <WrenFormSection title="From">
+      <WrenFormSection title="Asset">
         <Pressable
           accessibilityHint="Choose another asset or network"
           accessibilityLabel={`Sending with ${props.chain.nativeCurrency.symbol} on ${networkName}`}
