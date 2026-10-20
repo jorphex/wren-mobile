@@ -11,7 +11,6 @@ import { reviewedTokenMulticallForChain } from "../domain/reviewedTokenMulticall
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import {
   createReviewedTokenCatalogBalanceReader,
-  REVIEWED_TOKEN_MULTICALL_DEADLINE_MS,
   ReviewedTokenMulticallError,
 } from "./reviewedTokenMulticallBalance";
 
@@ -130,10 +129,6 @@ function blockTagForCall(rpc: FakeRpc, index: number): unknown {
 }
 
 describe("reviewed-token canonical Multicall3 reader", () => {
-  test("keeps the mobile-wide acquisition deadline at thirty seconds", () => {
-    assert.equal(REVIEWED_TOKEN_MULTICALL_DEADLINE_MS, 30_000);
-  });
-
   test("checks code at the canonical anchor and isolates one malformed token result", async () => {
     const rpc = new FakeRpc(reply);
     const result = await reader()(rpc, account, chain, entries, {

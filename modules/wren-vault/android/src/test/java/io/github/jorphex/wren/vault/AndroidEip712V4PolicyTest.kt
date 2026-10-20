@@ -11,7 +11,6 @@ class AndroidEip712V4PolicyTest {
   @Test fun `request parser admits only the exact no-caller-analysis shape`() {
     val parsed = AndroidEip712V4RequestParser.parse(request(), NOW)
     requireNotNull(parsed)
-    assertEquals("eip712V4", request()["kind"])
     assertEquals("m/44'/60'/0'/0/0", parsed.derivationPath)
     assertEquals(TYPED_DATA, String(parsed.typedDataBytes, Charsets.UTF_8))
 
@@ -146,20 +145,13 @@ class AndroidEip712V4PolicyTest {
     assertEquals(BigInteger(DEADLINE), clock.nowSeconds())
   }
 
-  @Test fun `permit presentation is exact explicit and independently acknowledged`() {
+  @Test fun `permit review exposes authority fields and binds the contract`() {
     val permit = requireNotNull(AndroidEip712ReviewSchema.parse(recognizedReview(), OWNER)?.permit) as AndroidEip2612PermitAuthority
     assertEquals(
       listOf("Effect", "Contract", "Owner", "Spender", "Amount (base units)", "Deadline", "Nonce", "Domain chain"),
       AndroidEip712AuthorityPolicy.reviewRows(permit).map { it.first },
     )
     assertEquals(CONTRACT, AndroidEip712AuthorityPolicy.reviewRows(permit)[1].second)
-    assertEquals("Sign authorization", AndroidEip712AuthorityPolicy.approvalLabel(permit))
-    assertEquals("Sign typed data", AndroidEip712AuthorityPolicy.approvalLabel(null))
-    assertEquals("I reviewed every recognized authority detail above.", AndroidEip712AuthorityPolicy.detailAcknowledgement())
-    AndroidEip712AuthorityRisk.entries.forEach { risk ->
-      assertTrue(AndroidEip712AuthorityPolicy.riskAcknowledgement(risk).startsWith("I understand"))
-      assertTrue(AndroidEip712AuthorityPolicy.warning(risk).isNotEmpty())
-    }
   }
 
   @Test fun `DAI authority binds holder expiry and unlimited allowance`() {

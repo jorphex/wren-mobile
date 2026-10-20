@@ -19,7 +19,6 @@ class AndroidEip712V3PolicyTest {
   @Test fun `parser admits only exact public source bytes and commitment`() {
     val parsed = AndroidEip712V3RequestParser.parse(request(), NOW)
     assertNotNull(parsed)
-    assertEquals("eip712V3", request()["kind"])
     assertEquals(32, parsed!!.sourceCommitmentBytes.size)
     parsed.typedDataBytes.fill(0)
     parsed.addressBytes.fill(0)

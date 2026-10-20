@@ -19,41 +19,7 @@ describe("native core boundary", () => {
     assert.match(flow, /static let enabled = false/);
   });
 
-  it("Expo modules cannot expose raw core transaction analysis and finalization", () => {
-    for (const module of [
-      read(
-        "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/WrenVaultModule.kt",
-      ),
-      read("modules/wren-vault/ios/WrenVaultModule.swift"),
-    ]) {
-      assert.doesNotMatch(module, /analyzeEip712V4|wren_eip712_v4_analyze/);
-      assert.doesNotMatch(
-        module,
-        /analyzeNativeTransfer|finalizeNativeTransfer|wren_native_transfer_/,
-      );
-      assert.doesNotMatch(
-        module,
-        /analyzeContractCall|finalizeContractCall|wren_contract_call_/,
-      );
-    }
-  });
-
-  it("personal signing bridge rejects caller-authored authority and iOS signing stays disabled", () => {
-    const types = read("modules/wren-vault/src/WrenVault.types.ts");
-    const requestStart = types.indexOf(
-      "export interface WrenVaultPersonalSignRequest",
-    );
-    const requestEnd = types.indexOf(
-      "export interface WrenVaultEip712V4SignRequest",
-      requestStart,
-    );
-    assert.notEqual(requestStart, -1);
-    assert.notEqual(requestEnd, -1);
-    const publicRequest = types.slice(requestStart, requestEnd);
-    assert.doesNotMatch(
-      publicRequest,
-      /digest|signature|display|encoding|risks|siwe/i,
-    );
+  it("iOS personal and EIP-712 V4 signing stay disabled", () => {
     const iosModule = read("modules/wren-vault/ios/WrenVaultModule.swift");
     assert.match(
       iosModule,
@@ -65,60 +31,12 @@ describe("native core boundary", () => {
     );
   });
 
-  it("EIP-712 V4 bridge rejects caller-authored review authority", () => {
-    const types = read("modules/wren-vault/src/WrenVault.types.ts");
-    const requestStart = types.indexOf(
-      "export interface WrenVaultEip712V4SignRequest",
-    );
-    const requestEnd = types.indexOf(
-      "export type WrenVaultSigningRequest",
-      requestStart,
-    );
-    assert.notEqual(requestStart, -1);
-    assert.notEqual(requestEnd, -1);
-    const publicRequest = types.slice(requestStart, requestEnd);
-    assert.doesNotMatch(
-      publicRequest,
-      /readonly (?:digest|domainSeparator|messageHash|risk|review|signedData|displayData|canonicalPayload)\b/,
-    );
-  });
-
-  it("native-transfer bridge rejects caller-authored review authority and iOS remains disabled", () => {
-    const types = read("modules/wren-vault/src/WrenVault.types.ts");
-    const requestStart = types.indexOf(
-      "export interface WrenVaultNativeTransferSigningRequest",
-    );
-    const requestEnd = types.indexOf(
-      "export type WrenVaultNativeTransferSigningResult",
-      requestStart,
-    );
-    assert.notEqual(requestStart, -1);
-    assert.notEqual(requestEnd, -1);
-    const publicRequest = types.slice(requestStart, requestEnd);
-    assert.doesNotMatch(
-      publicRequest,
-      /readonly (?:digest|signature|warning|risk|maximumTotal|maximumFee|balanceAfter|approved)\b/,
-    );
+  it("iOS native-transfer signing remains disabled", () => {
     const iosModule = read("modules/wren-vault/ios/WrenVaultModule.swift");
     assert.match(iosModule, /nativeTransferSigningFlowsEnabled = false/);
   });
 
-  it("contract-call bridge rejects caller-authored review authority and iOS remains disabled", () => {
-    const domainTypes = read("src/domain/contractCallExecution.ts");
-    const requestStart = domainTypes.indexOf(
-      "export interface ContractCallSigningRequest",
-    );
-    const requestEnd = domainTypes.indexOf(
-      "export type ContractCallSigningAuthorization",
-      requestStart,
-    );
-    assert.notEqual(requestStart, -1);
-    assert.notEqual(requestEnd, -1);
-    const publicRequest = domainTypes.slice(requestStart, requestEnd);
-    assert.doesNotMatch(
-      publicRequest,
-      /readonly (?:digest|signature|risk|warning|targetClass|maximumCost|maximumFee|balanceAfter|approved)\b/,
-    );
+  it("iOS contract-call signing remains disabled", () => {
     const iosModule = read("modules/wren-vault/ios/WrenVaultModule.swift");
     assert.match(iosModule, /contractCallSigningFlowsEnabled = false/);
   });

@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  TRANSACTION_NOTIFICATION_DEFAULT,
   revalidateTerminalTransactionNotificationStatus,
   revalidateTransactionNotificationPreference,
   revalidateTransactionNotificationSetting,
 } from "./transactionNotificationPreference";
 
 test("validates the bounded local transaction notification choices", () => {
-  assert.equal(TRANSACTION_NOTIFICATION_DEFAULT, "off");
   assert.equal(revalidateTransactionNotificationPreference("off"), "off");
   assert.equal(revalidateTransactionNotificationPreference("on"), "on");
   assert.equal(

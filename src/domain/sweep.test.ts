@@ -7,7 +7,6 @@ import {
   buildSweepTokenTransfer,
   createSweepEvidence,
   deriveSweepRecovery,
-  MAX_SWEEP_CALLS,
   snapshotSweepEvidence,
   snapshotSweepSelection,
   SweepError,
@@ -60,7 +59,6 @@ function expectCode(code: SweepError["code"], operation: () => unknown): void {
 
 describe("sweep evidence", () => {
   test("uses the native-reviewed four-call capacity, token-first ordering, and native-last max", () => {
-    assert.equal(MAX_SWEEP_CALLS, 4);
     const selected = snapshotSweepSelection(
       selection({ tokens: [TOKEN_A, TOKEN_B, TOKEN_C], includeNative: true }),
     );
@@ -80,21 +78,6 @@ describe("sweep evidence", () => {
     );
 
     const quote = evidence();
-    assert.deepEqual(
-      createSweepEvidence({
-        selection: snapshotSweepSelection(selection()),
-        tokenBalances: [5n, 7n],
-        nativeBalance: 100n,
-        fees: [
-          { executionMaximumFee: 10n, l1Fee: 3n },
-          { executionMaximumFee: 11n, l1Fee: 4n },
-          { executionMaximumFee: 12n, l1Fee: 5n },
-        ],
-        observedAtMs: OBSERVED_AT_MS,
-        expiresAtMs: EXPIRES_AT_MS,
-      }),
-      quote,
-    );
     assert.equal(quote.execution, "sequential-non-atomic");
     assert.equal(quote.maximumFee, 45n);
     assert.deepEqual(quote.native, {

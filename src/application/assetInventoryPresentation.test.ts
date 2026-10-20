@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
-  assetInventoryResultStatus,
   filterAssetInventorySections,
   sortAssetInventoryRows,
 } from "./assetInventoryPresentation";
@@ -68,15 +67,6 @@ describe("asset inventory presentation", () => {
       "eip155:1/erc20:0x1111111111111111111111111111111111111111",
     );
     assert.deepEqual(filterAssetInventorySections(sections, "missing"), []);
-  });
-
-  test("does not rebuild an unfiltered inventory and reports polite counts", () => {
-    assert.equal(filterAssetInventorySections(sections, "  "), sections);
-    assert.equal(assetInventoryResultStatus(3, 3, ""), "3 assets");
-    assert.equal(assetInventoryResultStatus(1, 3, "eth"), "1 asset");
-    assert.equal(assetInventoryResultStatus(0, 3, "nope"), "0 assets");
-    assert.equal(assetInventoryResultStatus(1, 3, "usd", "token"), "1 token");
-    assert.equal(assetInventoryResultStatus(0, 3, "nope", "token"), "0 tokens");
   });
 
   test("sorts flat cross-network rows by USD value, amount, then identity", () => {

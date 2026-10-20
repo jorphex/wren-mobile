@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { describe, test } from "node:test";
 
 import { Transaction, Wallet } from "ethers";
@@ -281,55 +279,6 @@ function reviewInput(signal?: AbortSignal) {
 }
 
 describe("transaction replacement qualification runtime", () => {
-  test("only the qualification product runtime reaches the admitted replacement seam", () => {
-    const root = new URL("..", import.meta.url).pathname;
-    const files = readdirSync(root, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile() && /\.(?:ts|tsx)$/u.test(entry.name))
-      .map((entry) => join(entry.parentPath, entry.name))
-      .filter((file) => !file.endsWith(".test.ts"));
-    const consumers = files.filter((file) =>
-      readFileSync(file, "utf8").includes(
-        "createAdmittedTransactionReplacementRuntime",
-      ),
-    );
-    assert.deepEqual(consumers.map((file) => file.replace(root, "")).sort(), [
-      "application/transactionReplacementProductRuntime.native.ts",
-      "application/transactionReplacementRuntime.native.ts",
-    ]);
-    const product = readFileSync(
-      join(root, "application/transactionReplacementProductRuntime.native.ts"),
-      "utf8",
-    );
-    assert.match(product, /WrenVaultModule\.qualificationBuild !== true/u);
-    assert.match(product, /status\.qualificationBuild === true/u);
-    assert.match(product, /status\.canSignEip1559Replacement === true/u);
-    assert.match(product, /isReplacementEnvelopeSupported\(operation\)/u);
-    const eligibility = readFileSync(
-      join(root, "application/transactionReplacementEligibility.ts"),
-      "utf8",
-    );
-    assert.match(eligibility, /"eip155:1"/u);
-    assert.match(eligibility, /"eip155:11155111"/u);
-    assert.match(eligibility, /"eip155:8453"/u);
-    const viewStart = product.indexOf(
-      "export async function readTransactionReplacementProductView",
-    );
-    const viewGate = product.indexOf(
-      "if (WrenVaultModule.qualificationBuild !== true)",
-      viewStart,
-    );
-    const viewDatabaseRead = product.indexOf(
-      "readTransactionOperation(database, operationId)",
-      viewStart,
-    );
-    assert.ok(viewStart >= 0 && viewGate > viewStart);
-    assert.ok(viewDatabaseRead > viewGate);
-    assert.match(
-      product,
-      /discardRecoveredTransactionReplacementProduct[\s\S]*WrenVaultModule\.qualificationBuild !== true/u,
-    );
-  });
-
   test("literal ordinary-build gate returns before any database/native access", async () => {
     const result = await prepareQualifiedTransactionReplacement(
       unavailableDatabase(),

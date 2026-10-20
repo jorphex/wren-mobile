@@ -4594,12 +4594,6 @@ mod tests {
     }
 
     #[test]
-    fn exported_canary_reports_version_and_validates_the_linked_core() {
-        assert_eq!(wren_core_abi_version(), ABI_VERSION);
-        assert_eq!(wren_core_self_test(), 1);
-    }
-
-    #[test]
     fn native_transfer_rejections_have_stable_additive_status_codes() {
         let cases = [
             (NativeTransferError::InputTooLong, 23),

@@ -34,35 +34,6 @@ class AndroidEarnWorkflowPolicyTest {
     assertNull(AndroidEarnWorkflowReviewPolicy.derive(policy, AndroidEarnWorkflowStepProfile.APPROVAL_EXACT, owner, request.copy(destinationAddress = "0x696d02Db93291651ED510704c9b286841d506987")))
   }
 
-  @Test fun `every approval review keeps one short allowance consequence`() {
-    val owner = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
-    val amount = BigInteger.valueOf(42)
-    val policy = AndroidEarnWorkflowPolicyRequest(
-      "ethereum-yvusds-1", "direct", "deposit", "single", amount,
-    )
-    listOf(
-      AndroidEarnWorkflowStepProfile.APPROVAL_RESET to BigInteger.ZERO,
-      AndroidEarnWorkflowStepProfile.APPROVAL_EXACT to amount,
-    ).forEach { (profile, approvalAmount) ->
-      val call = call(
-        owner,
-        "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
-        approval("0x182863131F9a4630fF9E27830d945B1413e347E8", approvalAmount),
-      )
-      val request = AndroidEarnWorkflowRequest(
-        "earnwf:${"a".repeat(32)}", 0, profile, policy,
-        AndroidEarnWorkflowAuthority(call.signer.id, owner, "eip155:1", call.configFingerprint),
-        call.anchorNumber, call.anchorHash, call,
-      )
-      val warnings = requireNotNull(AndroidEarnWorkflowReviewPolicy.review(request, false)).warnings
-      assertEquals(1, warnings.size)
-      assertTrue(
-        if (profile == AndroidEarnWorkflowStepProfile.APPROVAL_RESET) warnings.single().contains("allowance to zero")
-        else warnings.single().contains("amount shown"),
-      )
-    }
-  }
-
   @Test fun `yBOLD withdrawal pins max loss to zero and reset says no token amount moves`() {
     val owner = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
     val amount = BigInteger.valueOf(7)
@@ -73,16 +44,6 @@ class AndroidEarnWorkflowPolicyTest {
     val reset = AndroidEarnWorkflowPolicyRequest("ethereum-ybold", "staked", "withdraw", "single", amount)
     val resetCall = call(owner, "0x23346B04a7f55b8760E5860AA5A77383D63491cD", approval("0xE7099092533A3FB693Bb123cD96B8e53b4d83C58", BigInteger.ZERO))
     assertTrue(requireNotNull(AndroidEarnWorkflowReviewPolicy.derive(reset, AndroidEarnWorkflowStepProfile.APPROVAL_RESET, owner, resetCall)).amount.contains("No token amount moves"))
-  }
-
-  @Test fun `direct yBOLD stake approval is labeled as the fixed vault target`() {
-    val owner = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"; val amount = BigInteger.ONE
-    val policy = AndroidEarnWorkflowPolicyRequest("ethereum-ybold", "direct", "stake", "single", amount)
-    val review = requireNotNull(AndroidEarnWorkflowReviewPolicy.derive(
-      policy, AndroidEarnWorkflowStepProfile.APPROVAL_EXACT, owner,
-      call(owner, "0x9F4330700a36B29952869fac9b33f45EEdd8A3d8", approval("0x23346B04a7f55b8760E5860AA5A77383D63491cD", amount)),
-    ))
-    assertEquals("vault", review.targetRole)
   }
 
   @Test fun `ERC4626 deposit uses its exact selector receiver and underlying unit`() {

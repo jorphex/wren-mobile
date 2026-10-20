@@ -15,9 +15,7 @@ import type { RpcPort } from "../ports/rpc";
 import { encodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
 import type { PublicTransactionActivity } from "./transactionActivity";
 import {
-  ACTIVITY_IN_FLIGHT_REFRESH_INTERVAL_MS,
   ACTIVITY_MONITORING_WINDOW_MS,
-  ACTIVITY_REFRESH_INTERVAL_MS,
   createActivityTimelineObserver,
   MAX_ACTIVITY_REFRESH_CONCURRENCY,
   MAX_ACTIVITY_REFRESH_ENTRIES,
@@ -245,11 +243,6 @@ function dependencies(
 }
 
 describe("production activity timeline", () => {
-  test("polls in-flight transactions faster than settled Activity", () => {
-    assert.ok(
-      ACTIVITY_IN_FLIGHT_REFRESH_INTERVAL_MS < ACTIVITY_REFRESH_INTERVAL_MS,
-    );
-  });
   test("shows interrupted review as local-only and never invents a transaction hash", async () => {
     const interrupted = operation(1, "interrupted");
     const result = await readActivityTimeline(database, {

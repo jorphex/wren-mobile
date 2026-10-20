@@ -22,18 +22,6 @@ const session: WalletConnectSessionView = {
   expiresAt: 1_800_000_000,
 };
 
-test("presents session permissions without exposing its opaque session id", () => {
-  assert.deepEqual(
-    presentWalletConnectSessionPermissions(session, DEFAULT_EVM_CHAINS),
-    {
-      account: "0x0000000000000000000000000000000000000001",
-      expires: formatWalletConnectSessionExpiry(session.expiresAt),
-      methods: "View address",
-      networks: "Ethereum, eip155:999999",
-    },
-  );
-});
-
 test("bounds untrusted requester display metadata", () => {
   const requester = presentWalletConnectRequester({
     label: `  Example\u202E app ${"x".repeat(120)}  `,

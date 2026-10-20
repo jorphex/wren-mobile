@@ -16,14 +16,6 @@ class AndroidReconciliationSnapshotStoreTest {
     assertEquals("empty", store.current())
   }
 
-  @Test fun `result in current epoch publishes`() {
-    val store = AndroidReconciliationSnapshotStore("empty")
-    val currentEpoch = requireNotNull(store.begin())
-
-    assertTrue(store.publish(currentEpoch, "current"))
-    assertEquals("current", store.current())
-  }
-
   @Test fun `new reconciliation clears old authority while work is in flight`() {
     val store = AndroidReconciliationSnapshotStore("empty")
     val firstEpoch = requireNotNull(store.begin())

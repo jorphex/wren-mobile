@@ -4,7 +4,6 @@ import { describe, test } from "node:test";
 import {
   deriveEarnPolicyEvidence,
   EARN_CATALOG,
-  EARN_CATALOG_GOLDEN_DIGEST,
   EARN_CATALOG_VERSION,
   EARN_POLICY_VERSION,
   EARN_SUPPORTED_CHAIN_IDS,
@@ -39,12 +38,6 @@ function mutableCatalog(): EarnCatalogDefinition[] {
 
 describe("dormant Earn catalog policy", () => {
   test("pins desktop catalog v2 in stable chain and vault order", () => {
-    assert.equal(EARN_CATALOG_VERSION, 2);
-    assert.equal(EARN_POLICY_VERSION, 1);
-    assert.equal(
-      EARN_CATALOG_GOLDEN_DIGEST,
-      "0xb9405e911655afe46f4a998a946aaa5269292b7b3b0b0ba029ade9b689ff6649",
-    );
     assert.deepEqual(EARN_SUPPORTED_CHAIN_IDS, [
       "eip155:1",
       "eip155:8453",

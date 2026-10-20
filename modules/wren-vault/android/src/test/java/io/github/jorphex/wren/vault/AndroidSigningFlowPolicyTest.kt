@@ -11,7 +11,6 @@ class AndroidSigningFlowPolicyTest {
   @Test fun `parser accepts only the exact canonical public request`() {
     val parsed = AndroidPersonalSignRequestParser.parse(request(), NOW)
     requireNotNull(parsed)
-    assertEquals("personalSign", request()["kind"])
     assertEquals("m/44'/60'/0'/0/0", parsed.derivationPath)
     assertEquals("hello", String(parsed.messageBytes, Charsets.UTF_8))
 

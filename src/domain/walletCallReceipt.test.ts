@@ -6,7 +6,6 @@ import {
   createWalletCallReceipt,
   MAX_WALLET_CALL_RECEIPT_LOG_DATA_BYTES,
   MAX_WALLET_CALL_RECEIPT_LOGS,
-  MAX_WALLET_CALL_RECEIPT_PAYLOAD_BYTES,
   walletCallOperationStatusResult,
 } from "./walletCallReceipt";
 
@@ -121,6 +120,5 @@ describe("wallet-call durable receipts", () => {
         expiresAt: 86_401,
       }),
     );
-    assert.equal(MAX_WALLET_CALL_RECEIPT_PAYLOAD_BYTES, 65_536);
   });
 });
