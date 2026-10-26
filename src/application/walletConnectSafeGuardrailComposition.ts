@@ -246,19 +246,8 @@ export function createQualifiedWalletConnectSafetyRuntime(
   const guardrails = createSessionGuardrailApplication({
     store: createSqliteSessionGuardrailStore(database),
     sessions: {
-      async isActiveScope(scope) {
-        const controller = new AbortController();
-        const admitted = await transport.reAdmitSafeMethod(
-          {
-            topic: scope.topic,
-            requestId: 0,
-            chainId: scope.chainId,
-            method: "wallet_getPermissions",
-            expiresAt: nowSeconds() + 60,
-          },
-          { signal: controller.signal },
-        );
-        return admitted?.account.toLowerCase() === scope.account.toLowerCase();
+      isActiveScope(scope) {
+        return transport.isActiveSessionScope(scope);
       },
     },
     nowSeconds,

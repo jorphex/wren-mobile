@@ -33,6 +33,7 @@ import {
   EIP712_V4_METHOD,
   PERSONAL_SIGN_METHOD,
   supportedSessionMethods,
+  WALLETCONNECT_TRANSACTION_FIELDS,
   WALLET_CALL_SESSION_METHODS,
   WALLET_SEND_CALLS_METHOD,
   WALLET_SWITCH_ETHEREUM_CHAIN_METHOD,
@@ -1860,6 +1861,53 @@ export class WalletConnectTransport {
     }
   }
 
+  /** Policy-scope liveness, independent of any particular RPC method grant. */
+  isActiveSessionScope(scope: {
+    readonly topic: string;
+    readonly account: string;
+    readonly chainId: string;
+  }): boolean {
+    const account = this.account;
+    const chain = canonicalSessionChain(scope.chainId);
+    const session = this.observedActiveSessions()[scope.topic];
+    if (
+      !account ||
+      !this.accountConfigured ||
+      this.authoritySuspended ||
+      this.revokedTopics.has(scope.topic) ||
+      !TOPIC.test(scope.topic) ||
+      account.address.toLowerCase() !== scope.account.toLowerCase() ||
+      !chain ||
+      !this.supportedChains.includes(chain)
+    )
+      return false;
+    if (
+      !session ||
+      session.topic !== scope.topic ||
+      !Number.isSafeInteger(session.expiry) ||
+      session.expiry <= Math.floor(Date.now() / 1_000)
+    )
+      return false;
+    try {
+      const grant = createSessionGrant(
+        session.topic,
+        session.expiry,
+        session.namespaces,
+      );
+      return grant.chainApprovals.some(
+        (approval) =>
+          approval.chainId === chain &&
+          approval.accounts.some(
+            (approved) =>
+              approved.toLowerCase() ===
+              `${chain}:${account.address}`.toLowerCase(),
+          ),
+      );
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Narrow live-authority port for `createWalletConnectSafeMethodsService`.
    * Composition closes over this method; it never exposes a provider or raw
@@ -3075,13 +3123,16 @@ export class WalletConnectTransport {
         if (!Array.isArray(admitted.params) || admitted.params.length !== 1) {
           return qualifiedUnauthorized();
         }
-        guardrailIntent = createWalletConnectTransactionGuardrailIntent(
-          admitted.params[0] as {
-            readonly to?: string;
-            readonly value?: string;
-            readonly data?: string;
-          },
-        );
+        const { to, value, data } = admitted.params[0] as {
+          readonly to?: string;
+          readonly value?: string;
+          readonly data?: string;
+        };
+        guardrailIntent = createWalletConnectTransactionGuardrailIntent({
+          ...(to !== undefined && { to }),
+          ...(value !== undefined && { value }),
+          ...(data !== undefined && { data }),
+        });
         await this.admitGuardrail(
           "request-time",
           admitted.identity,
@@ -4332,7 +4383,7 @@ function captureQualifiedMethodParams(
   if (!item || typeof item !== "object" || Array.isArray(item)) return;
   const allowed =
     method === ETH_SEND_TRANSACTION_METHOD
-      ? new Set(["from", "to", "value", "data", "chainId"])
+      ? new Set(WALLETCONNECT_TRANSACTION_FIELDS)
       : new Set(["chainId"]);
   const prototype = Object.getPrototypeOf(item);
   const keys = Reflect.ownKeys(item);

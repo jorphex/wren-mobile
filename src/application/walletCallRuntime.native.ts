@@ -19,6 +19,7 @@ import {
   type WalletConnectWalletCallHandler,
 } from "../adapters/walletConnect/client";
 import type { SecretAccount } from "../domain/account";
+import { WALLETCONNECT_TRANSACTION_FIELDS } from "../domain/walletConnect";
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "../domain/chain";
 import {
   getAddress,
@@ -263,15 +264,7 @@ export function createProductionWalletCallHandler(
 const EIP155 = /^eip155:([1-9][0-9]*)$/;
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
 const DATA = /^0x(?:[0-9a-f]{2})*$/;
-const TRANSACTION_KEYS = new Set([
-  "from",
-  "to",
-  "value",
-  "data",
-  "chainId",
-  "maxFeePerGas",
-  "maxPriorityFeePerGas",
-]);
+const TRANSACTION_KEYS = new Set(WALLETCONNECT_TRANSACTION_FIELDS);
 
 type WalletConnectTransaction = Readonly<{
   readonly to: string;
@@ -439,8 +432,7 @@ function transactionHash(result: unknown): string | undefined {
   ) {
     return;
   }
-  const hash = (candidate.operation as { readonly transactionHash?: unknown })
-    .transactionHash;
+  const hash = (candidate.operation as { readonly hash?: unknown }).hash;
   return typeof hash === "string" && /^0x[0-9a-f]{64}$/i.test(hash)
     ? hash
     : undefined;
