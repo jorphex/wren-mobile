@@ -99,6 +99,13 @@ set for the flows it is built to exercise.
    WalletConnect. It is a public client identifier, not a wallet secret.
 4. Run `npm run android` or `npm run ios` to build a development client with the local vault module.
 
+Expo SDK 57 pins Screens 4.26.2, which has an Android mounting-listener lifetime race.
+Installation backports upstream [Screens PR4413](https://github.com/software-mansion/react-native-screens/pull/4413)
+with only source-path adjustments; its [MIT license](scripts/patches/LICENSE.react-native-screens)
+is retained. Verification and qualification builds require the patch. Remove it when an
+Expo-supported Screens release includes the fix; changing the pinned version deliberately fails
+installation until reviewed.
+
 `scripts/build-qualification-apk.sh` is the only supported Android qualification artifact path. It
 uses a separate package, label, and deep-link scheme; restricts the APK to the two Rust-core ABIs;
 requires an explicit non-debug signing identity; and verifies certificate, permissions, ABIs, and
