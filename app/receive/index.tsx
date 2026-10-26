@@ -352,7 +352,7 @@ export default function ReceiveScreen() {
                     <Pressable
                       ref={accountLauncher}
                       accessibilityHint="Choose which account this Receive screen shows"
-                      accessibilityLabel={`${accountLabel}, ${account.address}`}
+                      accessibilityLabel={`${accountLabel}, ${account.type === "watch" ? "Watch-only, " : ""}${account.address}`}
                       accessibilityRole="button"
                       onPress={() => setAccountSheetOpen(true)}
                       style={({ pressed }) => [
@@ -374,6 +374,9 @@ export default function ReceiveScreen() {
                       {accountLabel}
                     </Text>
                   )}
+                  {account.type === "watch" ? (
+                    <Text style={styles.accountCapability}>Watch-only</Text>
+                  ) : null}
                 </View>
 
                 {paymentUri ? (
@@ -478,7 +481,7 @@ export default function ReceiveScreen() {
                 onPress={() => chooseAccount(candidate.id)}
                 selected={candidate.id === account?.id}
                 showChevron={false}
-                subtitle={compactAddress(candidate.address)}
+                subtitle={`${candidate.type === "watch" ? "Watch-only · " : ""}${compactAddress(candidate.address)}`}
                 title={label}
               />
             );
@@ -528,6 +531,7 @@ const styles = StyleSheet.create({
     padding: wrenSpace[3],
   },
   destination: { alignItems: "center" },
+  accountCapability: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   accountChoice: {
     alignItems: "center",
     flexDirection: "row",

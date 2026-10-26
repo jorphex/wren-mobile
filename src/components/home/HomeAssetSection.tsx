@@ -180,23 +180,28 @@ export function HomeAssetSection({
           />
         );
       })}
-      {hasMore ? <HomeAssetContinuation onPress={onOpenAll} /> : null}
+      <HomeAssetContinuation hasMore={hasMore} onPress={onOpenAll} />
     </WrenLedgerSection>
   );
 }
 
 export function HomeAssetContinuation({
+  hasMore = true,
   onPress,
-}: Readonly<{ onPress: () => void }>) {
+}: Readonly<{ hasMore?: boolean; onPress: () => void }>) {
   return (
     <Pressable
-      accessibilityHint="Opens the complete asset list"
-      accessibilityLabel="More assets. View all"
+      accessibilityHint="Opens the complete asset list and token management"
+      accessibilityLabel={
+        hasMore ? "More assets. View all" : "View and manage tokens"
+      }
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [styles.continuation, pressed && styles.pressed]}
     >
-      <Text style={styles.continuationLabel}>View all</Text>
+      <Text style={styles.continuationLabel}>
+        {hasMore ? "View all" : "View and manage tokens"}
+      </Text>
       <WrenIcon name="chevron-right" size={16} color={wrenColors.textMuted} />
     </Pressable>
   );

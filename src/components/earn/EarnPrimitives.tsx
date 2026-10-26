@@ -1,4 +1,5 @@
 import type { PropsWithChildren, ReactNode } from "react";
+import { useSQLiteContext } from "expo-sqlite";
 import {
   Pressable,
   StyleSheet,
@@ -14,6 +15,8 @@ import {
   formatUntrustedEarnRisk,
 } from "../../application/earnReadOnlyCatalog";
 import type { Account } from "../../domain/account";
+import { useAccountProfiles } from "../../application/useAccountProfiles";
+import { accountDisplayLabels } from "../../application/accountLabels";
 import { compactAddress } from "../../design/addressPresentation";
 import {
   wrenColors,
@@ -128,11 +131,7 @@ export function EarnVaultRow({
             >
               {item.vault.name}
             </Text>
-            <Text
-              ellipsizeMode="tail"
-              numberOfLines={stacked ? undefined : 1}
-              style={styles.vaultAsset}
-            >
+            <Text style={styles.vaultAsset}>
               {item.vault.asset.symbol} · {item.vault.chainName} · {risk} risk
             </Text>
           </View>
@@ -158,12 +157,19 @@ export function EarnVaultRow({
 }
 
 export function EarnAccountSelector({
+  accounts,
   selected,
   onManage,
 }: {
+  readonly accounts: readonly Account[];
   readonly selected: Account | undefined;
   readonly onManage: () => void;
 }) {
+  const database = useSQLiteContext();
+  const profiles = useAccountProfiles(database);
+  const label = selected
+    ? accountDisplayLabels(accounts, profiles)[selected.id]
+    : undefined;
   if (!selected) {
     return <EarnNotice text="Add an account to use Earn." />;
   }
@@ -171,14 +177,15 @@ export function EarnAccountSelector({
     <WrenListSection title="Account">
       <WrenListRow
         accessibilityHint="Opens the account selector"
-        accessibilityLabel={`${selected.type === "watch" ? "Watch-only" : "Local"} account. Full address ${selected.address}`}
+        accessibilityLabel={`${label}. ${selected.type === "watch" ? "Watch-only" : "Local"} account. Full address ${selected.address}`}
         leading={
           <WrenIcon color={wrenColors.textMuted} name="account" size={18} />
         }
         onPress={onManage}
-        subtitle={compactAddress(selected.address)}
+        subtitle={`${selected.type === "watch" ? "Watch-only · " : ""}${compactAddress(selected.address)}`}
         title={
-          selected.type === "watch" ? "Watch-only account" : "Local wallet"
+          label ??
+          (selected.type === "watch" ? "Watch account" : "Local wallet")
         }
       />
     </WrenListSection>

@@ -110,6 +110,7 @@ export function EarnOverview({
             </WrenSelectionGroup>
           </View>
           <EarnAccountSelector
+            accounts={catalog.accounts}
             onManage={() =>
               navigateOnce({
                 pathname: "/",

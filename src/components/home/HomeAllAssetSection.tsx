@@ -108,7 +108,7 @@ export function HomeAllAssetSection({
           unverified={item.unverified}
         />
       ))}
-      {hasMore ? <HomeAssetContinuation onPress={onOpenAll} /> : null}
+      <HomeAssetContinuation hasMore={hasMore} onPress={onOpenAll} />
     </WrenListSection>
   );
 }

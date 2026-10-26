@@ -239,6 +239,7 @@ export default function EarnVaultDetailScreen() {
 
         {catalog.phase === "ready" ? (
           <EarnAccountSelector
+            accounts={catalog.accounts}
             onManage={() =>
               navigateOnce({
                 pathname: "/",
