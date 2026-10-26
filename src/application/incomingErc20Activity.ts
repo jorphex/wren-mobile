@@ -1,7 +1,11 @@
 import type { SQLiteDatabase } from "expo-sqlite";
-import { getAddress } from "ethers";
+import { getAddress, sha256, toUtf8Bytes } from "ethers";
 
-import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import {
+  RpcRouter,
+  RpcAdapterError,
+  computeRpcConfigFingerprint,
+} from "../adapters/rpc/router";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import { listCustomErc20DefinitionsInTransaction } from "../adapters/sqlite/customErc20Definitions";
@@ -145,11 +149,9 @@ function contractsForScope(
       (entry) => entry.definition.contractAddress,
     ),
   ];
-  return Object.freeze(
-    [
-      ...new Map(values.map((value) => [value.toLowerCase(), value])).values(),
-    ].slice(0, MAX_INCOMING_ERC20_TOKENS),
-  );
+  return Object.freeze([
+    ...new Map(values.map((value) => [value.toLowerCase(), value])).values(),
+  ]);
 }
 
 async function scopes(database: SQLiteDatabase): Promise<readonly Scope[]> {
@@ -201,23 +203,159 @@ async function scopes(database: SQLiteDatabase): Promise<readonly Scope[]> {
   return result;
 }
 
-async function cursor(
+interface ScanCursor {
+  readonly key: string;
+  readonly next: string | undefined;
+  readonly updatedAt: number;
+}
+
+interface CursorRow {
+  readonly config_fingerprint: string;
+  readonly account_address: string;
+  readonly next_block_number: string;
+  readonly updated_at: number;
+}
+
+function cursorKey(scope: Scope, contract: string): string {
+  // Cursor configuration includes the token; receipt evidence continues to use
+  // the unmodified RPC fingerprint. No cursor can cover an unqueried token.
+  return sha256(
+    toUtf8Bytes(
+      JSON.stringify([
+        "incoming-erc20-v2",
+        scope.fingerprint,
+        contract.toLowerCase(),
+      ]),
+    ),
+  );
+}
+
+async function scanBatch(
   database: SQLiteDatabase,
   scope: Scope,
-): Promise<bigint | undefined> {
-  const row = await database.getFirstAsync<{
-    readonly next_block_number: unknown;
-  }>(
-    `SELECT next_block_number FROM incoming_erc20_activity_cursors
-     WHERE account_id = $accountId AND chain_id = $chainId AND config_fingerprint = $fingerprint`,
-    {
-      $accountId: scope.account.id,
-      $chainId: scope.chain.id,
-      $fingerprint: scope.fingerprint,
-    },
-  );
-  return row ? quantity(row.next_block_number) : undefined;
+  safe: bigint,
+  signal?: AbortSignal,
+): Promise<{ scope: Scope; from: bigint; cursors: readonly ScanCursor[] }> {
+  let batch:
+    { scope: Scope; from: bigint; cursors: readonly ScanCursor[] } | undefined;
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    if (signal?.aborted) throw new Error("Incoming scan cancelled");
+    const legacy = await transaction.getFirstAsync<CursorRow>(
+      `SELECT config_fingerprint, account_address, next_block_number, updated_at
+       FROM incoming_erc20_activity_cursors WHERE account_id = $accountId
+       AND chain_id = $chainId AND config_fingerprint = $fingerprint`,
+      {
+        $accountId: scope.account.id,
+        $chainId: scope.chain.id,
+        $fingerprint: scope.fingerprint,
+      },
+    );
+    if (legacy) {
+      quantity(legacy.next_block_number);
+      if (
+        legacy.account_address !== scope.account.address ||
+        !Number.isSafeInteger(legacy.updated_at) ||
+        legacy.updated_at <= 0
+      )
+        throw new Error("Invalid incoming cursor");
+      // Preserve the old eight-token privacy/progress boundary, while newly
+      // covered contracts start their own recent window. Translate only once.
+      for (const contract of scope.contracts.slice(
+        0,
+        MAX_INCOMING_ERC20_TOKENS,
+      )) {
+        await transaction.runAsync(
+          `INSERT INTO incoming_erc20_activity_cursors
+           (account_id, account_address, chain_id, config_fingerprint, next_block_number, updated_at)
+           VALUES ($accountId, $address, $chainId, $key, $next, $updated)
+           ON CONFLICT(account_id, chain_id, config_fingerprint) DO NOTHING`,
+          {
+            $accountId: scope.account.id,
+            $address: scope.account.address,
+            $chainId: scope.chain.id,
+            $key: cursorKey(scope, contract),
+            $next: legacy.next_block_number,
+            $updated: legacy.updated_at,
+          },
+        );
+      }
+      await transaction.runAsync(
+        `DELETE FROM incoming_erc20_activity_cursors WHERE account_id = $accountId
+         AND chain_id = $chainId AND config_fingerprint = $fingerprint`,
+        {
+          $accountId: scope.account.id,
+          $chainId: scope.chain.id,
+          $fingerprint: scope.fingerprint,
+        },
+      );
+    }
+    const rows = new Map<string, CursorRow>();
+    const keys = scope.contracts.map((contract) => cursorKey(scope, contract));
+    for (let start = 0; start < keys.length; start += 64) {
+      const parameters: Record<string, string> = {
+        $accountId: scope.account.id,
+        $chainId: scope.chain.id,
+      };
+      const placeholders = keys.slice(start, start + 64).map((key, index) => {
+        const name = `$key${index}`;
+        parameters[name] = key;
+        return name;
+      });
+      for (const row of await transaction.getAllAsync<CursorRow>(
+        `SELECT config_fingerprint, account_address, next_block_number, updated_at
+         FROM incoming_erc20_activity_cursors WHERE account_id = $accountId AND chain_id = $chainId
+         AND config_fingerprint IN (${placeholders.join(",")})`,
+        parameters,
+      )) {
+        quantity(row.next_block_number);
+        if (
+          row.account_address !== scope.account.address ||
+          !Number.isSafeInteger(row.updated_at) ||
+          row.updated_at <= 0
+        )
+          throw new Error("Invalid incoming cursor");
+        rows.set(row.config_fingerprint, row);
+      }
+    }
+    const initial =
+      safe >= MAX_INCOMING_ERC20_BLOCK_RANGE
+        ? safe - MAX_INCOMING_ERC20_BLOCK_RANGE + 1n
+        : 0n;
+    const candidates = scope.contracts
+      .map((contract, index) => {
+        const key = keys[index]!;
+        const row = rows.get(key);
+        return {
+          contract,
+          key,
+          from: row ? quantity(row.next_block_number) : initial,
+          next: row?.next_block_number,
+          updatedAt: row?.updated_at ?? 0,
+        };
+      })
+      .filter((entry) => entry.from <= safe)
+      .sort((a, b) => a.updatedAt - b.updatedAt);
+    // Persistent least-recently-scanned ordering also survives process restarts.
+    const from = candidates[0]?.from ?? safe + 1n;
+    const selected = candidates
+      .filter((entry) => entry.from === from)
+      .slice(0, MAX_INCOMING_ERC20_TOKENS);
+    if (signal?.aborted) throw new Error("Incoming scan cancelled");
+    batch = {
+      scope: { ...scope, contracts: selected.map((entry) => entry.contract) },
+      from,
+      cursors: selected.map(({ key, next, updatedAt }) => ({
+        key,
+        next,
+        updatedAt,
+      })),
+    };
+  });
+  if (!batch) throw new Error("Incoming cursor unavailable");
+  return batch;
 }
+
+class IncomingCapacityError extends Error {}
 
 function parseLogs(
   value: unknown,
@@ -225,7 +363,9 @@ function parseLogs(
   from: bigint,
   to: bigint,
 ): readonly IncomingErc20ActivityEntry[] {
-  if (!Array.isArray(value) || value.length > MAX_INCOMING_ERC20_CANDIDATES) {
+  if (Array.isArray(value) && value.length > MAX_INCOMING_ERC20_CANDIDATES)
+    throw new IncomingCapacityError();
+  if (!Array.isArray(value)) {
     throw new Error("Incoming ERC-20 response is unavailable");
   }
   const expectedRecipient = recipientTopic(scope.account.address);
@@ -238,6 +378,7 @@ function parseLogs(
       const item = record(raw);
       const contract = address(item.address);
       if (
+        item.removed === true ||
         !allowed.has(contract.toLowerCase()) ||
         typeof item.data !== "string" ||
         !WORD.test(item.data)
@@ -353,19 +494,27 @@ async function persist(
   scope: Scope,
   entries: readonly IncomingErc20ActivityEntry[],
   next: bigint,
-): Promise<void> {
+  cursors: readonly ScanCursor[],
+  signal?: AbortSignal,
+): Promise<boolean> {
+  let saved = false;
   await database.withExclusiveTransactionAsync(async (transaction) => {
+    if (signal?.aborted) return;
     const accounts = await readAccountRegistryInTransaction(transaction);
     const chains = await readEvmChainRegistryInTransaction(transaction);
     const account = accounts.accounts.find(
       (entry) => entry.id === scope.account.id,
     );
     const chain = chains.chains.find((entry) => entry.id === scope.chain.id);
+    const custom = await listCustomErc20DefinitionsInTransaction(transaction);
     if (
       !account ||
       account.address !== scope.account.address ||
       !chain ||
       !chain.enabled ||
+      !scope.contracts.every((contract) =>
+        contractsForScope(chain, custom).includes(contract),
+      ) ||
       computeRpcConfigFingerprint({
         chainId: chain.id,
         endpoints: chain.rpcEndpoints,
@@ -373,6 +522,23 @@ async function persist(
     ) {
       return;
     }
+    for (const cursor of cursors) {
+      const current = await transaction.getFirstAsync<CursorRow>(
+        `SELECT next_block_number, updated_at FROM incoming_erc20_activity_cursors
+         WHERE account_id = $account AND chain_id = $chain AND config_fingerprint = $key`,
+        {
+          $account: scope.account.id,
+          $chain: scope.chain.id,
+          $key: cursor.key,
+        },
+      );
+      if (
+        current?.next_block_number !== cursor.next ||
+        (current?.updated_at ?? 0) !== cursor.updatedAt
+      )
+        return;
+    }
+    if (signal?.aborted) return;
     for (const entry of entries) {
       await transaction.runAsync(
         `INSERT INTO incoming_erc20_activity (
@@ -401,22 +567,23 @@ async function persist(
         },
       );
     }
-    await transaction.runAsync(
-      `INSERT INTO incoming_erc20_activity_cursors (
+    for (const cursor of cursors)
+      await transaction.runAsync(
+        `INSERT INTO incoming_erc20_activity_cursors (
          account_id, account_address, chain_id, config_fingerprint, next_block_number, updated_at
        ) VALUES ($accountId, $accountAddress, $chainId, $fingerprint, $nextBlock, $updatedAt)
        ON CONFLICT(account_id, chain_id, config_fingerprint) DO UPDATE SET
          account_address = excluded.account_address, next_block_number = excluded.next_block_number,
          updated_at = excluded.updated_at`,
-      {
-        $accountId: scope.account.id,
-        $accountAddress: scope.account.address,
-        $chainId: scope.chain.id,
-        $fingerprint: scope.fingerprint,
-        $nextBlock: hexQuantity(next),
-        $updatedAt: Date.now(),
-      },
-    );
+        {
+          $accountId: scope.account.id,
+          $accountAddress: scope.account.address,
+          $chainId: scope.chain.id,
+          $fingerprint: cursor.key,
+          $nextBlock: hexQuantity(next),
+          $updatedAt: Date.now(),
+        },
+      );
     await transaction.runAsync(
       `DELETE FROM incoming_erc20_activity WHERE activity_id IN (
         SELECT activity_id FROM incoming_erc20_activity
@@ -424,7 +591,12 @@ async function persist(
         LIMIT -1 OFFSET ${MAX_INCOMING_ERC20_ROWS}
       )`,
     );
+    // Focus can be lost during an awaited SQLite write. Throw inside the
+    // transaction so neither partial observations nor cursor progress commits.
+    if (signal?.aborted) throw new Error("Incoming scan cancelled");
+    saved = true;
   });
+  return saved;
 }
 
 async function scanScope(
@@ -439,6 +611,7 @@ async function scanScope(
     readSessionTimeoutMs: 30_000,
   });
   let session: RpcReadSession | undefined;
+  const deadlineAt = Date.now() + 30_000;
   const abort = () => {
     try {
       session?.close();
@@ -452,6 +625,7 @@ async function scanScope(
     }
   };
   signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, 30_000);
   try {
     session = await rpc.openReadSession(METHODS);
     // `safe` is required: logs against `latest` are not durable confirmation
@@ -460,34 +634,70 @@ async function scanScope(
     const safe = block(
       await session.request("eth_getBlockByNumber", ["safe", false]),
     );
-    const from =
-      (await cursor(database, scope)) ??
-      (safe.number >= MAX_INCOMING_ERC20_BLOCK_RANGE
-        ? safe.number - MAX_INCOMING_ERC20_BLOCK_RANGE + 1n
-        : 0n);
+    const batch = await scanBatch(database, scope, safe.number, signal);
+    scope = batch.scope;
+    const from = batch.from;
     if (from > safe.number) return true;
-    const to =
+    let to =
       from + MAX_INCOMING_ERC20_BLOCK_RANGE - 1n > safe.number
         ? safe.number
         : from + MAX_INCOMING_ERC20_BLOCK_RANGE - 1n;
-    const logs = parseLogs(
-      await session.request("eth_getLogs", [
-        {
-          address: scope.contracts,
-          fromBlock: hexQuantity(from),
-          toBlock: hexQuantity(to),
-          topics: [TRANSFER_TOPIC, null, recipientTopic(scope.account.address)],
-        },
-      ]),
-      scope,
-      from,
-      to,
-    );
-    const blocks = new Map<string, `0x${string}`>();
-    for (const entry of logs)
-      blocks.set(hexQuantity(entry.blockNumber), entry.blockHash);
-    if (blocks.size > MAX_INCOMING_ERC20_BLOCKS)
-      throw new Error("Incoming ERC-20 block candidate limit");
+    let logs: readonly IncomingErc20ActivityEntry[] = [];
+    let blocks = new Map<string, `0x${string}`>();
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        logs = parseLogs(
+          await session.request("eth_getLogs", [
+            {
+              address: scope.contracts,
+              fromBlock: hexQuantity(from),
+              toBlock: hexQuantity(to),
+              topics: [
+                TRANSFER_TOPIC,
+                null,
+                recipientTopic(scope.account.address),
+              ],
+            },
+          ]),
+          scope,
+          from,
+          to,
+        );
+        blocks = new Map();
+        for (const entry of logs) {
+          const number = hexQuantity(entry.blockNumber);
+          if (blocks.has(number) && blocks.get(number) !== entry.blockHash)
+            throw new Error("Conflicting incoming block hashes");
+          blocks.set(number, entry.blockHash);
+        }
+        if (blocks.size > MAX_INCOMING_ERC20_BLOCKS)
+          throw new IncomingCapacityError();
+        break;
+      } catch (error) {
+        const retryable =
+          error instanceof IncomingCapacityError ||
+          (error instanceof RpcAdapterError &&
+            (error.code === "remote-error" || error.code === "body-too-large"));
+        if (
+          !retryable ||
+          from === to ||
+          attempt >= 9 ||
+          signal?.aborted ||
+          Date.now() >= deadlineAt
+        )
+          throw error;
+        to = from + (to - from) / 2n;
+        if (error instanceof RpcAdapterError) {
+          session.close();
+          session = await rpc.openReadSession(METHODS);
+          const freshSafe = block(
+            await session.request("eth_getBlockByNumber", ["safe", false]),
+          );
+          if (freshSafe.number < from) return false;
+          if (to > freshSafe.number) to = freshSafe.number;
+        }
+      }
+    }
     for (const [number, hash] of blocks) {
       const canonical = block(
         await session.request("eth_getBlockByNumber", [number, false]),
@@ -499,15 +709,16 @@ async function scanScope(
     if (
       finalChain.toString() !== scope.chain.id.slice(7) ||
       signal?.aborted ||
+      Date.now() >= deadlineAt ||
       !(await stillCurrent(database, scope))
     )
       return false;
-    await persist(database, scope, logs, to + 1n);
-    return true;
+    return await persist(database, scope, logs, to + 1n, batch.cursors, signal);
   } catch {
     // A bounded scanner fails closed: no cursor advances and no unverified log persists.
     return false;
   } finally {
+    clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
     try {
       session?.close();
