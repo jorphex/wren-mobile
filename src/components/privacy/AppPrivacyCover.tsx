@@ -18,6 +18,7 @@ import {
 } from "../../application/nativeSecretAccounts";
 import {
   isProtectedNativePresentationActive,
+  waitForProtectedNativePresentations,
   withProtectedNativePresentation,
 } from "../../adapters/nativeVault/nativePresentation";
 import { WrenButton } from "../WrenButton";
@@ -71,6 +72,7 @@ export function AppPrivacyCover({
     setMessage(undefined);
     try {
       await lockTask.current;
+      await waitForProtectedNativePresentations();
       if (!isCurrent()) return;
       const result = await withProtectedNativePresentation(
         () =>
