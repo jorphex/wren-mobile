@@ -32,7 +32,18 @@ export async function bootstrapProductForProvider(
   ) => Promise<ProductBootstrap> = bootstrapProduct,
 ): Promise<ProductBootstrap> {
   try {
-    return await initialize(database);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await initialize(database);
+      } catch (error) {
+        if (!isSqliteBusyError(error) || attempt === 5) throw error;
+        // Let the outgoing Activity finish its short database write. Retrying
+        // local, idempotent bootstrap never restores signing authority.
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, 100 * 2 ** attempt),
+        );
+      }
+    }
   } catch (error) {
     try {
       await database.closeAsync();
@@ -41,4 +52,13 @@ export async function bootstrapProductForProvider(
     }
     throw error;
   }
+}
+
+function isSqliteBusyError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "ERR_INTERNAL_SQLITE_ERROR" &&
+    /\bdatabase(?: table)? is locked\b/i.test(error.message)
+  );
 }
