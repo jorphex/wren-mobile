@@ -261,10 +261,17 @@ export default function ActivityRoute() {
         }}
         onClear={clear}
         onOpen={(operationId) =>
-          void navigateOnce({
-            pathname: "/activity/[operationId]",
-            params: { operationId },
-          })
+          void navigateOnce(
+            operationId.startsWith("inc20:")
+              ? {
+                  pathname: "/activity/received/[receiptId]" as const,
+                  params: { receiptId: operationId },
+                }
+              : {
+                  pathname: "/activity/[operationId]" as const,
+                  params: { operationId },
+                },
+          )
         }
         onRefresh={() => void refresh()}
         {...(notice ? { notice } : {})}
@@ -274,14 +281,14 @@ export default function ActivityRoute() {
       />
       <WrenReviewOverlay
         confirmLabel="Clear local records"
-        consequence="Deletes eligible completed local records and recent recipients. Pending work and on-chain history stay unchanged."
+        consequence="Deletes eligible local transfer or review records for this account, including records hidden by filters. Also clears received-token records, app-request records, and recent-recipient memory for every account on this device. Pending work and on-chain history stay unchanged."
         kind="destructive"
         onCancel={() => setClearCandidates(undefined)}
         onConfirm={confirmClear}
         pending={clearing}
         pendingLabel="Clearing local history…"
         restoreFocusRef={clearLauncherRef}
-        title="Clear eligible recent records?"
+        title="Clear local records on this device?"
         visible={clearCandidates !== undefined}
       />
     </>

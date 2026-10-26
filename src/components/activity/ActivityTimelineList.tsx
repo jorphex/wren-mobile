@@ -223,6 +223,7 @@ export function ActivityTimelineRow({
   const value = valueLabel(entry, valuesHidden);
   const transactionEntry =
     entry.kind !== "walletconnect-request" && entry.kind !== "incoming-erc20";
+  const canOpen = entry.kind !== "walletconnect-request";
   const stale = entry.freshness === "stale";
   const unrefreshed = entry.freshness === "durable-only";
   const detail =
@@ -278,7 +279,7 @@ export function ActivityTimelineRow({
             <Text style={styles.time}>{timeLabel(entry.updatedAt)}</Text>
           </View>
         </View>
-        {transactionEntry ? (
+        {canOpen ? (
           <WrenIcon
             accessibilityElementsHidden
             color={wrenColors.textMuted}
@@ -300,7 +301,7 @@ export function ActivityTimelineRow({
 
   return (
     <View style={[styles.row, showDetail && styles.rowWithDetail]}>
-      {transactionEntry ? (
+      {canOpen ? (
         <Pressable
           accessibilityHint="Opens transaction details"
           accessibilityLabel={accessibilityLabel}
