@@ -163,7 +163,7 @@ pub fn recover_evm_address(digest: &[u8], signature: &[u8]) -> Result<EvmAddress
         .map_err(|_| CoreError::InvalidSignature)?;
     let recovery_id = RecoveryId::from_byte(signature[64]).ok_or(CoreError::InvalidSignature)?;
     let compact = Signature::try_from(&signature[..64]).map_err(|_| CoreError::InvalidSignature)?;
-    if compact.normalize_s().is_some() {
+    if compact.normalize_s() != compact {
         return Err(CoreError::InvalidSignature);
     }
     let verifying_key = VerifyingKey::recover_from_prehash(digest, &compact, recovery_id)
@@ -390,7 +390,7 @@ fn with_mnemonic_signing_key<T>(
 }
 
 fn address_from_verifying_key(key: &VerifyingKey) -> EvmAddress {
-    let encoded = key.to_encoded_point(false);
+    let encoded = key.to_sec1_point(false);
     let hash = Keccak256::digest(&encoded.as_bytes()[1..]);
     let mut address = [0_u8; 20];
     address.copy_from_slice(&hash[12..]);
@@ -399,9 +399,7 @@ fn address_from_verifying_key(key: &VerifyingKey) -> EvmAddress {
 
 fn sign_digest(key: &SigningKey, digest: &[u8]) -> Result<EvmSignature, CoreError> {
     let digest: &[u8; 32] = digest.try_into().map_err(|_| CoreError::InvalidDigest)?;
-    let (signature, recovery_id): (Signature, RecoveryId) = key
-        .sign_prehash_recoverable(digest)
-        .map_err(|_| CoreError::SigningFailed)?;
+    let (signature, recovery_id): (Signature, RecoveryId) = key.sign_prehash_recoverable(digest);
     let mut bytes = [0_u8; 65];
     bytes[..64].copy_from_slice(&signature.to_bytes());
     bytes[64] = recovery_id.to_byte();
@@ -580,7 +578,7 @@ mod tests {
         let recovered = VerifyingKey::recover_from_prehash(&digest, &compact, recovery_id).unwrap();
 
         assert_eq!(signature.as_bytes(), &TEST_SIGNATURE);
-        assert!(compact.normalize_s().is_none());
+        assert_eq!(compact.normalize_s(), compact);
         assert_eq!(
             address_from_verifying_key(&recovered).as_bytes(),
             &TEST_ADDRESS
