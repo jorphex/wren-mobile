@@ -83,6 +83,7 @@ type DetailState =
       kind: "reviewed";
       definition: Erc20AssetDefinition;
       catalog: ReviewedTokenCatalogEntry;
+      record?: StoredCustomErc20Definition;
       networkName: string;
       networkEnabled: boolean;
       accountId: string | undefined;
@@ -104,7 +105,6 @@ export default function AssetDetailScreen() {
     contractAddress?: string | string[];
     chainId?: string | string[];
   }>();
-  const portfolio = useAssetPortfolio(database);
   const [detail, setDetail] = useState<DetailState>();
   const [message, setMessage] = useState<string>();
   const [loading, setLoading] = useState(true);
@@ -143,6 +143,19 @@ export default function AssetDetailScreen() {
     }
   }, [params.chainId, params.contractAddress]);
 
+  const portfolio = useAssetPortfolio(
+    database,
+    !!identity &&
+      detail?.definition.chainId === identity.chainId &&
+      detail.definition.contractAddress === identity.contractAddress &&
+      detail.networkEnabled,
+    identity?.chainId,
+  );
+  const requestVisibleAssetIds = portfolio.requestVisibleAssetIds;
+  useEffect(() => {
+    requestVisibleAssetIds(detail ? [detail.definition.assetId] : []);
+  }, [detail, requestVisibleAssetIds]);
+
   const load = useCallback(
     async (preserveMessage = false) => {
       const requestGeneration = ++generation.current;
@@ -178,7 +191,7 @@ export default function AssetDetailScreen() {
         if ((!record && !catalog) || !chain) {
           setDetail(undefined);
           setMessage("This token is no longer available.");
-        } else if (record) {
+        } else if (record && !catalog) {
           setDetail({
             kind: "custom",
             definition: record.observation.definition,
@@ -195,6 +208,7 @@ export default function AssetDetailScreen() {
             kind: "reviewed",
             definition: catalog!.definition,
             catalog: catalog!,
+            ...(record ? { record } : {}),
             networkName: networkPresentationName(chain.id, chain.name),
             networkEnabled: chain.enabled,
             accountId: accountRegistry.selected?.id,
@@ -252,14 +266,14 @@ export default function AssetDetailScreen() {
   );
 
   const remove = useCallback(() => {
-    if (!detail || detail.kind !== "custom" || removing || review) return;
+    if (!detail?.record || removing || review) return;
     removalAlert.run(() => {
       setReview("remove");
     });
   }, [detail, removalAlert, removing, review]);
 
   const confirmRemove = useCallback(() => {
-    if (!detail || detail.kind !== "custom" || removing) return;
+    if (!detail?.record || removing) return;
     const definition = detail.definition;
     allowRemoval.current = false;
     setRemoving(true);
@@ -291,17 +305,16 @@ export default function AssetDetailScreen() {
 
   const definition = detail?.definition;
   const selectedBalance =
-    portfolio.phase === "ready" && definition
+    portfolio.phase === "ready" &&
+    definition &&
+    portfolio.portfolio.chain.id === definition.chainId &&
+    portfolio.portfolio.account?.id === detail?.accountId
       ? portfolio.portfolio.tokens.find(
           (candidate) =>
             assetPortfolioTokenDefinition(candidate).assetId ===
             definition.assetId,
         )?.balance
       : undefined;
-  const selectedNetworkMatches =
-    portfolio.phase === "ready" &&
-    definition !== undefined &&
-    portfolio.portfolio.chain.id === definition.chainId;
   const privacyScopes = useMemo<readonly BalancePrivacyScope[]>(
     () =>
       definition && detail?.accountId
@@ -445,22 +458,24 @@ export default function AssetDetailScreen() {
               </View>
               <View
                 accessibilityLiveRegion="polite"
-                accessibilityState={{ busy: portfolio.phase === "loading" }}
+                accessibilityState={{
+                  busy: detail.networkEnabled && portfolio.phase === "loading",
+                }}
                 style={styles.balanceGroup}
               >
                 <Text style={styles.balance}>
                   {privacy.accountValuesHidden
                     ? MASKED_BALANCE_VALUE
-                    : selectedBalance?.phase === "ready"
-                      ? formatAssetAmount(
-                          selectedBalance.snapshot.baseUnits,
-                          definition.decimals,
-                          definition.symbol,
-                        )
-                      : portfolio.phase === "loading"
-                        ? "Reading balance…"
-                        : portfolio.phase === "ready" && !selectedNetworkMatches
-                          ? `Switch to ${detail.networkName} to load`
+                    : !detail.networkEnabled
+                      ? `${detail.networkName} is disabled`
+                      : selectedBalance?.phase === "ready"
+                        ? formatAssetAmount(
+                            selectedBalance.snapshot.baseUnits,
+                            definition.decimals,
+                            definition.symbol,
+                          )
+                        : portfolio.phase === "loading"
+                          ? "Reading balance…"
                           : "Balance unavailable"}
                 </Text>
                 {portfolio.phase === "error" ? (
@@ -539,12 +554,12 @@ export default function AssetDetailScreen() {
                 </WrenFilmFrame>
               </View>
             ) : null}
-            {!selectedNetworkMatches && portfolio.phase === "ready" ? (
-              <Text style={styles.note}>
-                {detail.networkEnabled
-                  ? `Switch to ${detail.networkName} to read this balance.`
-                  : `Enable ${detail.networkName} to read this balance.`}
-              </Text>
+            {!detail.networkEnabled ? (
+              <WrenButton
+                label={`Manage ${detail.networkName}`}
+                onPress={() => navigateOnce("/networks")}
+                variant="secondary"
+              />
             ) : null}
             {message ? (
               <Text accessibilityRole="alert" style={styles.errorInline}>
@@ -569,12 +584,16 @@ export default function AssetDetailScreen() {
                 variant="secondary"
               />
             ) : null}
-            {detail.kind === "custom" ? (
+            {detail.record ? (
               <View style={styles.removeAction}>
                 <WrenButton
                   busy={removing}
                   busyLabel="Removing…"
-                  label="Remove local token"
+                  label={
+                    detail.kind === "reviewed"
+                      ? "Remove old local record"
+                      : "Remove local token"
+                  }
                   onPress={remove}
                   ref={removalLauncherRef}
                   variant="danger-text"
@@ -585,15 +604,25 @@ export default function AssetDetailScreen() {
         )}
       </WrenScreen>
       <WrenReviewOverlay
-        confirmLabel="Remove token"
-        consequence="This removes only Wren’s local token record. It does not move or change on-chain assets."
+        confirmLabel={
+          detail?.kind === "reviewed" ? "Remove local record" : "Remove token"
+        }
+        consequence={
+          detail?.kind === "reviewed"
+            ? "Removes only the older custom record. The reviewed token stays available. On-chain assets stay unchanged."
+            : "This removes only Wren’s local token record. It does not move or change on-chain assets."
+        }
         kind="destructive"
         onCancel={cancelReview}
         onConfirm={confirmRemove}
         pending={removing}
         pendingLabel="Removing…"
         restoreFocusRef={removalLauncherRef}
-        title={`Remove ${definition?.symbol ?? "token"}?`}
+        title={
+          detail?.kind === "reviewed"
+            ? "Remove old local record?"
+            : `Remove ${definition?.symbol ?? "token"}?`
+        }
         visible={review === "remove"}
       />
     </>

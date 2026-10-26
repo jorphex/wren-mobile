@@ -1,5 +1,12 @@
 import type { SQLiteDatabase } from "expo-sqlite";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AppState } from "react-native";
 
 import {
@@ -10,7 +17,7 @@ import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
 import { subscribeToAssetPortfolioRegistry } from "./assetPortfolioRegistryEvents";
 import {
   type AssetPortfolioPresentationState,
-  useAssetPortfolioPresentationSnapshot,
+  createAssetPortfolioPresentationStore,
   useAssetPortfolioPresentationStore,
 } from "./assetPortfolioPresentation";
 import { subscribeToChainRegistry } from "./chainRegistry";
@@ -26,6 +33,7 @@ import {
 import { mergeAssetPortfolioPages } from "./assetPortfolioPageMerge";
 import { selectedPortfolioNeedsRefresh } from "./assetPortfolioRefreshPolicy";
 import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
+import type { Eip155ChainId } from "../domain/chain";
 
 export {
   assetPortfolioCachedEvidenceKind,
@@ -38,9 +46,23 @@ export type AssetPortfolioViewState = AssetPortfolioPresentationState;
  * Owns one focused/foreground refresh generation. Backgrounding aborts work
  * while retaining exact presentation evidence; authority changes withdraw it.
  */
-export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
-  const presentation = useAssetPortfolioPresentationStore();
-  const shared = useAssetPortfolioPresentationSnapshot();
+export function useAssetPortfolio(
+  database: SQLiteDatabase,
+  active = true,
+  chainId?: Eip155ChainId,
+) {
+  const selectedPresentation = useAssetPortfolioPresentationStore();
+  // A route-scoped read must never replace Wallet's selected-chain evidence.
+  const routePresentation = useMemo(
+    () => (chainId ? createAssetPortfolioPresentationStore() : undefined),
+    [chainId],
+  );
+  const presentation = routePresentation ?? selectedPresentation;
+  const shared = useSyncExternalStore(
+    presentation.subscribe,
+    presentation.getSnapshot,
+    presentation.getSnapshot,
+  );
   const state = shared.selected ?? ({ phase: "loading" } as const);
   const [revision, setRevision] = useState(0);
   const [requestedAssetIds, setRequestedAssetIds] = useState<readonly string[]>(
@@ -95,7 +117,7 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
       }
       let cachedPublished = false;
       try {
-        const authority = await readAssetPortfolioAuthority(database);
+        const authority = await readAssetPortfolioAuthority(database, chainId);
         const cached = await readCachedAssetPortfolio(database, authority);
         if (
           cached &&
@@ -138,6 +160,7 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
       }
       try {
         const portfolio = await readAssetPortfolio(database, {
+          ...(chainId ? { chainId, retainRequestedZeroBalances: true } : {}),
           signal: nextController.signal,
           requestedAssetIds,
         });
@@ -211,7 +234,7 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
         }
       }
     },
-    [active, database, presentation, requestedAssetIds],
+    [active, chainId, database, presentation, requestedAssetIds],
   );
 
   const refresh = useCallback(() => {
@@ -231,11 +254,11 @@ export function useAssetPortfolio(database: SQLiteDatabase, active = true) {
   const invalidateAuthority = useCallback(() => {
     // This remains mounted while the route is blurred, so a changed account, chain, or endpoint
     // cannot reappear as an apparently current cached Home portfolio on the next focus.
-    cancel(false);
+    cancel(chainId !== undefined);
     if (focused.current && active && AppState.currentState === "active") {
       void load(true);
     }
-  }, [active, cancel, load]);
+  }, [active, cancel, chainId, load]);
 
   useEffect(() => {
     const unsubscribeAccount = subscribeToAccountRegistry(invalidateAuthority);

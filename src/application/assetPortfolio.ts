@@ -20,7 +20,7 @@ import {
   formatBaseUnits,
   type NativeBalanceSnapshot,
 } from "../domain/balance";
-import type { EvmChainConfig } from "../domain/chain";
+import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
 import {
   reviewedTokenCatalogForChain,
   type ReviewedTokenCatalogEntry,
@@ -120,6 +120,9 @@ export interface AssetPortfolioAuthority {
 }
 
 export interface AssetPortfolioReadOptions {
+  /** Read-only route scope; never changes the saved signing network. */
+  readonly chainId?: Eip155ChainId;
+  readonly retainRequestedZeroBalances?: boolean;
   readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
   /**
@@ -369,6 +372,7 @@ function accountIdentity(account: Account | null): readonly unknown[] | null {
 
 export async function readAssetPortfolioAuthority(
   database: SQLiteDatabase,
+  chainId?: Eip155ChainId,
 ): Promise<AssetPortfolioAuthority> {
   let captured:
     | Readonly<{
@@ -387,7 +391,11 @@ export async function readAssetPortfolioAuthority(
   });
   if (!captured) throw new Error("Asset portfolio authority is missing");
   const { registry, accounts, allRecords } = captured;
-  const chain = revalidatePublicReadChain(registry.selected);
+  const candidate = chainId
+    ? registry.chains.find((entry) => entry.id === chainId && entry.enabled)
+    : registry.selected;
+  if (!candidate) throw new Error("Asset network is unavailable");
+  const chain = revalidatePublicReadChain(candidate);
   const accountCandidate = accounts.selected;
   const account = accountCandidate
     ? revalidatePublicReadAccount(accountCandidate)
@@ -584,7 +592,7 @@ export async function readAssetPortfolio(
   const nowMs = options.nowMs ?? Date.now;
   let initial: AssetPortfolioAuthority;
   try {
-    initial = await readAssetPortfolioAuthority(database);
+    initial = await readAssetPortfolioAuthority(database, options.chainId);
   } catch {
     return fail("load-failed");
   }
@@ -618,7 +626,10 @@ export async function readAssetPortfolio(
   assertNotCancelled(options.signal);
   let finalAuthority: AssetPortfolioAuthority;
   try {
-    finalAuthority = await readAssetPortfolioAuthority(database);
+    finalAuthority = await readAssetPortfolioAuthority(
+      database,
+      options.chainId,
+    );
   } catch {
     return fail("load-failed");
   }
@@ -638,7 +649,11 @@ export async function readAssetPortfolio(
         (token) =>
           token.record !== undefined ||
           (token.balance.phase === "ready" &&
-            token.balance.snapshot.baseUnits > 0n),
+            (token.balance.snapshot.baseUnits > 0n ||
+              (options.retainRequestedZeroBalances === true &&
+                options.requestedAssetIds?.includes(
+                  assetPortfolioTokenDefinition(token).assetId,
+                )))),
       ),
     ),
     refreshedAtMs: readTime(nowMs),

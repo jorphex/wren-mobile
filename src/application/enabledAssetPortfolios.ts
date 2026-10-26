@@ -215,9 +215,12 @@ async function readAuthority(database: SQLiteDatabase): Promise<Authority> {
     }
     const tokensByChain = new Map<string, readonly AssetPortfolioToken[]>();
     for (const chain of chains) {
-      const records = mutableRecords.get(chain.id) ?? [];
-      const customAssetIds = new Set(
-        records.map(({ observation }) => observation.definition.assetId),
+      const catalog = reviewedTokenCatalogForChain(chain.id);
+      const reviewedIds = new Set(
+        catalog.map(({ definition }) => definition.assetId),
+      );
+      const records = (mutableRecords.get(chain.id) ?? []).filter(
+        ({ observation }) => !reviewedIds.has(observation.definition.assetId),
       );
       tokensByChain.set(
         chain.id,
@@ -225,9 +228,9 @@ async function readAuthority(database: SQLiteDatabase): Promise<Authority> {
           ...records.map((record) =>
             Object.freeze({ record, balance: unavailable }),
           ),
-          ...reviewedTokenCatalogForChain(chain.id)
-            .filter(({ definition }) => !customAssetIds.has(definition.assetId))
-            .map((catalog) => Object.freeze({ catalog, balance: unavailable })),
+          ...catalog.map((catalog) =>
+            Object.freeze({ catalog, balance: unavailable }),
+          ),
         ]),
       );
     }
