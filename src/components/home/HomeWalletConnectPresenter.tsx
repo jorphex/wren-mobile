@@ -21,7 +21,6 @@ import { WrenStateView } from "../WrenStateView";
 import { WrenInput } from "../WrenInput";
 import { WalletConnectQrScanner } from "../walletConnect";
 import {
-  grantedWalletConnectValues,
   presentWalletConnectMethods,
   ungrantedWalletConnectValues,
 } from "../walletConnect/proposalPresentation";
@@ -127,12 +126,7 @@ export function HomeWalletConnectPresenter({
     proposal.grantable.accountId === proposalAuthority.account.id &&
     proposal.grantable.accountAddress === proposalAuthority.account.address &&
     proposalAuthority.revision > 0;
-  const grantedMethods = proposal
-    ? grantedWalletConnectValues(
-        proposal.requestedMethods,
-        proposal.grantable?.methods ?? [],
-      )
-    : [];
+  const grantedMethods = proposal?.grantable?.methods ?? [];
   const ungrantedMethods = proposal
     ? ungrantedWalletConnectValues(
         proposal.requestedMethods,

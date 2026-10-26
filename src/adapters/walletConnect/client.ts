@@ -108,6 +108,8 @@ const MAX_PENDING_PAIRING_CLEANUPS = 16;
 const PAIRING_CANCELLATION_FENCE_MS = 60_000;
 const SETTLEMENT_RETRY_DELAY_MS = 2_000;
 const MAX_SAFE_JOURNAL_BYTES = 64 * 1_024;
+const MAX_REQUEST_TTL_SECONDS = 15 * 60;
+const REQUEST_CLOCK_SKEW_SECONDS = 5;
 /** A denial write must not leave a timed-out approval waiting indefinitely. */
 const APPROVAL_DENIAL_PERSIST_TIMEOUT_MS = 2_000;
 /** Failed approval evidence outlives the relay proposal and any late session it creates. */
@@ -653,6 +655,30 @@ function inspectProposal(
   const optional = valuesFromNamespaces(proposal.optionalNamespaces);
   const metadata = proposal.proposer.metadata;
   const verification = event.verifyContext.verified.validation;
+  let approved: ReturnType<typeof valuesFromNamespaces> | undefined;
+  if (grantable?.compatible) {
+    try {
+      // Show the same namespace projection used by approveProposal, including
+      // scoped keys and the SDK's empty-proposal semantics.
+      approved = valuesFromNamespaces(
+        buildApprovedNamespaces({
+          proposal,
+          supportedNamespaces: {
+            eip155: {
+              chains: [...grantable.chains],
+              methods: [...grantable.methods],
+              events: [...SUPPORTED_EVENTS],
+              accounts: grantable.chains.map(
+                (chain) => `${chain}:${grantable.accountAddress}`,
+              ),
+            },
+          },
+        }),
+      );
+    } catch {
+      // A failed projection cannot advertise permissions or enable approval.
+    }
+  }
 
   const icons = Array.isArray(metadata.icons)
     ? metadata.icons
@@ -686,10 +712,11 @@ function inspectProposal(
         : Object.freeze({
             accountId: grantable.accountId,
             accountAddress: grantable.accountAddress,
-            chains: grantable.chains,
-            methods: grantable.methods,
+            chains: Object.freeze(approved?.chains ?? []),
+            methods: Object.freeze(approved?.methods ?? []),
           }),
-    compatibleWithCurrentCapabilities: grantable?.compatible === true,
+    compatibleWithCurrentCapabilities:
+      grantable?.compatible === true && approved !== undefined,
   });
 }
 
@@ -1824,8 +1851,11 @@ export class WalletConnectTransport {
     if (!TOPIC.test(id) || !this.observedActiveSessions()[id]) {
       throw new Error("WalletConnect session is no longer available");
     }
-    const [result] = await this.disconnectTopics([id]);
-    if (!result || result.status === "rejected") {
+    const results = await this.disconnectTopics([id]);
+    if (
+      results.length === 0 ||
+      results.some((result) => result.status === "rejected")
+    ) {
       throw new Error("WalletConnect session could not disconnect");
     }
   }
@@ -2758,14 +2788,14 @@ export class WalletConnectTransport {
     }
     const chainId = envelope.params.chainId;
     const request = envelope.params.request;
-    const expiresAt = request.expiryTimestamp;
+    const rawExpiry = request.expiryTimestamp;
     if (
       typeof envelope.topic !== "string" ||
       typeof envelope.id !== "number" ||
       typeof chainId !== "string" ||
       typeof request.method !== "string" ||
-      typeof expiresAt !== "number" ||
-      !Number.isSafeInteger(expiresAt)
+      typeof rawExpiry !== "number" ||
+      !Number.isSafeInteger(rawExpiry)
     ) {
       return Object.freeze({
         outcome: "error" as const,
@@ -2773,6 +2803,7 @@ export class WalletConnectTransport {
         message: "Invalid wallet-call envelope.",
       });
     }
+    const expiresAt = admittedRequestExpiry(rawExpiry, nowSeconds);
     const runtime = this.readWalletCallRuntime(envelope.topic);
     if (!runtime)
       return Object.freeze({
@@ -2787,18 +2818,40 @@ export class WalletConnectTransport {
         message: "This chain is not supported.",
       });
     }
-    return snapshotWalletCallTransportRequestResult(
-      {
-        topic: envelope.topic,
-        id: envelope.id,
-        chainId,
-        method: request.method,
-        params: request.params,
-        expiresAt,
-      },
+    const input = {
+      topic: envelope.topic,
+      id: envelope.id,
+      chainId,
+      method: request.method,
+      params: request.params,
+      expiresAt,
+    };
+    const bounded = snapshotWalletCallTransportRequestResult(
+      input,
       runtime,
       nowSeconds,
     );
+    if (bounded.outcome !== "snapshot" || expiresAt === rawExpiry)
+      return bounded;
+    // Keep replay identity tied to the wire deadline, even when a slightly
+    // ahead peer clock requires a shorter local execution deadline. The
+    // future validation time is used only to reconstruct that fingerprint.
+    const wire = snapshotWalletCallTransportRequestResult(
+      { ...input, expiresAt: rawExpiry },
+      runtime,
+      nowSeconds + rawExpiry - expiresAt,
+    );
+    if (wire.outcome !== "snapshot") return wire;
+    return Object.freeze({
+      outcome: "snapshot" as const,
+      snapshot: Object.freeze({
+        ...bounded.snapshot,
+        identity: Object.freeze({
+          ...bounded.snapshot.identity,
+          fingerprint: wire.snapshot.identity.fingerprint,
+        }),
+      }),
+    });
   }
 
   private readWalletCallRuntime(
@@ -3754,7 +3807,18 @@ export class WalletConnectTransport {
           );
         }
       }
-      await this.client.core.pairing.disconnect({ topic: pairingTopic });
+      const stillPresent = () =>
+        this.client.core.pairing
+          .getPairings()
+          .some((pairing) => pairing.topic === pairingTopic);
+      try {
+        await this.client.core.pairing.disconnect({ topic: pairingTopic });
+      } catch (error) {
+        // SDK/session-delete cleanup may remove the same pairing first.
+        // A remaining or still-pending pairing keeps its durable retry marker.
+        if (stillPresent() || this.hasCancelledPendingPairing(pairingTopic))
+          throw error;
+      }
       if (!(await this.pairingCleanupStore.retire(pairingTopic))) {
         this.pairingCleanupStorageUnavailable = true;
         throw new Error("WalletConnect pairing cleanup could not be retired");
@@ -4025,6 +4089,15 @@ function unauthorizedResponse(id: number, message: string) {
   return formatJsonRpcError(id, { code: 4100, message });
 }
 
+/** Keep the local deadline bounded when peer clocks differ by a few seconds. */
+function admittedRequestExpiry(raw: unknown, nowSeconds: number): number {
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw)) return 0;
+  const maximum = nowSeconds + MAX_REQUEST_TTL_SECONDS;
+  return raw > maximum && raw <= maximum + REQUEST_CLOCK_SKEW_SECONDS
+    ? maximum
+    : raw;
+}
+
 function requestJournalSnapshot(
   event: WalletKitTypes.SessionRequest,
   nowSeconds: number,
@@ -4141,7 +4214,7 @@ function requestJournalSnapshot(
     chainId,
     method,
     params: normalizedParams,
-    expiresAt: typeof rawExpiry === "number" ? rawExpiry : 0,
+    expiresAt: admittedRequestExpiry(rawExpiry, nowSeconds),
   });
   return Object.freeze({ identity, request: incomingRequest });
 }
@@ -4237,7 +4310,7 @@ function safeRequestJournalSnapshot(
       requestId: identity.id,
       chainId: canonicalChainId,
       method: request.method,
-      expiresAt: typeof rawExpiry === "number" ? rawExpiry : 0,
+      expiresAt: admittedRequestExpiry(rawExpiry, nowSeconds),
     }),
     params,
   });

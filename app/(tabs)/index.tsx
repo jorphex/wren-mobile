@@ -2060,7 +2060,17 @@ export default function HomeScreen() {
         pairingUri={pairingUri}
         routeFocused={routeFocused}
         signingAccountPresent={walletConnectSigningAccountPresent}
-        proposalAuthority={walletConnectAuthority}
+        proposalAuthority={{
+          ...walletConnectAuthority,
+          account: walletConnectAuthority.account
+            ? {
+                ...walletConnectAuthority.account,
+                label:
+                  accountSheetLabels[walletConnectAuthority.account.id] ??
+                  walletConnectAuthority.account.label,
+              }
+            : undefined,
+        }}
       />
       <WrenReviewOverlay
         confirmLabel="Disconnect all"

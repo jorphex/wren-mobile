@@ -3095,7 +3095,7 @@ describe("WalletConnect transport settlement", () => {
       accountId: account.id,
       accountAddress: account.address,
       chains: ["eip155:1"],
-      methods: ["eth_accounts", "eth_requestAccounts", "personal_sign"],
+      methods: ["eth_accounts", "eth_requestAccounts"],
     });
 
     transport.setAccount(undefined);
