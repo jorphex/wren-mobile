@@ -86,6 +86,10 @@ lineage; ordinary builds and iOS remain false-gated. Base replacement binds same
 L1 fee evidence to the exact parent, candidate, and replacement bytes. Sweep retains its separate
 qualification boundary.
 
+Native V4 authorization summaries use exact catalog token units when available. Exact maximum
+approval and operator-grant calldata require separate broad-access consent; unknown calldata stays
+opaque. Legacy V3 keeps its existing generic review and omitted-field disclosure.
+
 The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node and npm are
 exact-pinned; application versions are lockfile-resolved within Expo-compatible ranges. A local
 Swift/Kotlin vault module is linked. Distribution variants report every secret and signing

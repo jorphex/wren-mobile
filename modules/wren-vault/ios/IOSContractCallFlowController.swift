@@ -2,6 +2,49 @@ import CoreFoundation
 import Foundation
 import UIKit
 
+/// Exact two-word calldata only; no claim about the contract's implementation.
+struct IOSTokenAuthorization {
+  let spender: String
+  let amount: String
+  let isOperator: Bool
+  let riskFlag: UInt8
+
+  static func parse(_ hex: String) -> IOSTokenAuthorization? {
+    guard hex.hasPrefix("0x"), hex.count == 138 else { return nil }
+    let characters = Array(hex.dropFirst(2))
+    var bytes = [UInt8]()
+    for index in stride(from: 0, to: characters.count, by: 2) {
+      guard let byte = UInt8(String(characters[index...index + 1]), radix: 16) else { return nil }
+      bytes.append(byte)
+    }
+    return parse(Data(bytes))
+  }
+
+  static func parse(_ data: Data) -> IOSTokenAuthorization? {
+    guard data.count == 68, data[4..<16].allSatisfy({ $0 == 0 }) else { return nil }
+    let selector = data.prefix(4).map { String(format: "%02x", $0) }.joined()
+    let amountBytes = data.subdata(in: 36..<68)
+    let amount = IOSUInt256(bigEndian: amountBytes).decimal
+    guard selector == "095ea7b3" || (selector == "a22cb465" && (amount == "0" || amount == "1")) else { return nil }
+    let isOperator = selector == "a22cb465"
+    let risk: UInt8 = isOperator && amount == "1" ? 64 : (!isOperator && amountBytes.allSatisfy({ $0 == 255 }) ? 32 : 0)
+    return IOSTokenAuthorization(spender: "0x" + data[16..<36].map { String(format: "%02x", $0) }.joined(),
+      amount: amount, isOperator: isOperator, riskFlag: risk)
+  }
+
+  func title(chainId: String, token: String) -> String {
+    if !isOperator && IOSReviewedTokenPresentationCatalog.amount(chainId: chainId, contractAddress: token, baseUnits: "0") == nil { return "Review approval call" }
+    if isOperator { return amount == "1" ? "Allow operator access" : "Revoke operator access" }
+    return amount == "0" ? "Revoke token allowance" : riskFlag == 32 ? "Allow unlimited token access" : "Set token allowance"
+  }
+
+  var acknowledgement: String? {
+    if riskFlag == 32 { return "I understand a maximum approval can grant unlimited token access." }
+    if riskFlag == 64 { return "I understand this requests operator access to all assets in this contract." }
+    return nil
+  }
+}
+
 struct IOSContractCallSigner: Sendable {
   let id: String
   let vaultId: String
@@ -531,6 +574,7 @@ enum IOSContractCallAnalyzer {
     var expectedRisk: UInt8 = 1
     if value > .zero { expectedRisk |= 2 }; if request.calldata.isEmpty { expectedRisk |= 4 }
     if request.chain.testnet { expectedRisk |= 8 }; if expectedClass == 2 { expectedRisk |= 16 }
+    expectedRisk |= IOSTokenAuthorization.parse(request.calldata)?.riskFlag ?? 0
     guard chain == request.chainId, nonce == request.nonce, priority == request.maxPriorityFeePerGas,
       maximum == request.maxFeePerGas, gas == request.gasLimit, value == request.value,
       destination == request.target, bytes[345] == expectedRisk, bytes[346] == expectedClass else { return nil }
@@ -617,6 +661,8 @@ enum IOSContractCallFingerprint {
     if analysis.riskFlags & 4 != 0 { risks.append("empty-calldata") }
     if analysis.riskFlags & 8 != 0 { risks.append("testnet") }
     if analysis.riskFlags & 16 != 0 { risks.append("target-eip-7702-delegation") }
+    if analysis.riskFlags & 32 != 0 { risks.append("maximum-token-approval") }
+    if analysis.riskFlags & 64 != 0 { risks.append("token-operator-approval") }
     return digest([
       evidenceDomain,
       preparation,
@@ -981,7 +1027,16 @@ private final class IOSContractCallViewController: UIViewController {
   func render(request: IOSContractCallRequest, review: IOSContractCallReview,
               presentation: IOSContractCallReviewPresentation) {
     detailAcknowledgement = presentation.detailAcknowledgement; approvalLabel = presentation.approvalLabel
-    title = presentation.title; let firstHeading = heading(presentation.title, .title1)
+    let authorization = IOSTokenAuthorization.parse(request.calldata)
+    let reviewTitle = authorization?.title(chainId: request.chain.id, token: request.targetAddress) ?? presentation.title
+    title = reviewTitle; let firstHeading = heading(reviewTitle, .title1)
+    if let authorization {
+      field(authorization.isOperator ? "Operator" : "Spender", authorization.spender, mono: true)
+      if authorization.isOperator { field("Access", authorization.amount == "1" ? "All assets in this contract" : "None") }
+      else if let formatted = IOSReviewedTokenPresentationCatalog.amount(chainId: request.chain.id, contractAddress: request.targetAddress, baseUnits: authorization.amount) {
+        field(authorization.riskFlag == 32 ? "Allowance" : "Allowance (catalog units)", authorization.riskFlag == 32 ? "Unlimited" : formatted, mono: true)
+      } else { field("Approval argument (uint256)", authorization.amount, mono: true) }
+    }
     if let summary = presentation.summary { field("Built-in Earn step", summary) }
     field("Native value", review.value)
     field("Contract", request.targetAddress, mono: true)
@@ -1005,6 +1060,14 @@ private final class IOSContractCallViewController: UIViewController {
     let detail = button("☐ \(presentation.detailAcknowledgement)", filled: false); detail.tag = -1; detail.accessibilityLabel = presentation.detailAcknowledgement; detail.accessibilityValue = "Not checked"; detail.addTarget(self, action: #selector(toggle(_:)), for: .touchUpInside); stack.addArrangedSubview(detail); detailButton = detail
     let warnings = review.warnings + presentation.supplementalWarnings
     warningAcknowledged = Array(repeating: true, count: warnings.count)
+    if let acknowledgement = authorization?.acknowledgement {
+      let index = warningAcknowledged.count
+      warningAcknowledged.append(false)
+      let check = button("☐ \(acknowledgement)", filled: false)
+      check.tag = index; check.accessibilityLabel = acknowledgement; check.accessibilityValue = "Not checked"
+      check.addTarget(self, action: #selector(toggle(_:)), for: .touchUpInside)
+      stack.addArrangedSubview(check); warningButtons.append(check)
+    }
     if !warnings.isEmpty { heading("Check", .headline); warnings.forEach { warning($0) } }
     let separator = UIView(); separator.backgroundColor = UIColor(red: 61.0/255.0, green: 73.0/255.0, blue: 63.0/255.0, alpha: 1); separator.heightAnchor.constraint(equalToConstant: 1).isActive = true; stack.addArrangedSubview(separator)
     let reject = button("Reject", filled: false); reject.addTarget(self, action: #selector(reject), for: .touchUpInside); stack.addArrangedSubview(reject)

@@ -72,6 +72,7 @@ internal class AndroidWalletCallBundleReviewController(
   private var dialog: Dialog? = null
   private val settled = AtomicBoolean(false)
   private var expiryTask: Runnable? = null
+  private val acknowledgments = mutableListOf<CheckBox>()
 
   fun present() {
     if (System.currentTimeMillis() >= request.expiresAtMs) return settle("expired")
@@ -87,6 +88,9 @@ internal class AndroidWalletCallBundleReviewController(
       AndroidWrenSigningUi.value(activity, value, monospace = technical, strong = strong)
     }
     var continueButton: Button? = null
+    fun acknowledge(text: String): CheckBox = AndroidWrenSigningUi.acknowledgment(activity, text) {
+      continueButton?.isEnabled = acknowledgments.all { it.isChecked }
+    }.also(acknowledgments::add)
     val reviewRoot = AndroidWrenSigningUi.rootWithPinnedActions(activity, 2) {
       addView(text("Review sequential calls", 26, heading = true))
       addView(text("${request.calls.size} calls will be reviewed and sent one at a time.", strong = true))
@@ -114,6 +118,11 @@ internal class AndroidWalletCallBundleReviewController(
           strong = true,
         ))
         addView(AndroidWrenSigningUi.fact(activity, "To", call.to, monospace = true))
+        AndroidTokenAuthorization.parse(call.data)?.takeIf { it.riskFlag != 0 }?.let { authorization ->
+          addView(AndroidWrenSigningUi.fact(activity, "Action", authorization.title(request.chainId, call.to)))
+          addView(AndroidWrenSigningUi.fact(activity, if (authorization.operator) "Operator" else "Spender", authorization.spender, monospace = true))
+          addView(acknowledge("Call ${index + 1}: ${authorization.acknowledgement}"))
+        }
         addView(AndroidWrenSigningUi.fact(
           activity,
           "Data",
@@ -136,12 +145,7 @@ internal class AndroidWalletCallBundleReviewController(
         "Sequential calls",
         listOf("Earlier calls may complete if a later call fails. Each call has its own confirmation."),
       ))
-      lateinit var acknowledgement: CheckBox
-      acknowledgement = AndroidWrenSigningUi.acknowledgment(
-        activity,
-        "I understand that some calls may complete while others fail.",
-      ) { continueButton?.isEnabled = acknowledgement.isChecked }
-      addView(acknowledgement)
+      addView(acknowledge("I understand that some calls may complete while others fail."))
       addView(AndroidWrenSigningUi.divider(activity))
       addView(AndroidWrenSigningUi.button(activity, "Reject", secondary = true) { settle("rejected") })
       continueButton = AndroidWrenSigningUi.button(activity, "Continue") { approve() }.apply {
@@ -164,6 +168,7 @@ internal class AndroidWalletCallBundleReviewController(
   }
   fun interrupt() = settle("interrupted")
   private fun approve() {
+    if (acknowledgments.isEmpty() || acknowledgments.any { !it.isChecked }) return
     val nowMs = System.currentTimeMillis()
     if (nowMs >= request.expiresAtMs) return settle("expired")
     if (!securePresentationActive()) return settle("interrupted")
@@ -202,6 +207,7 @@ internal class AndroidWalletCallBundleReviewController(
     clearExpiry()
     dialog?.dismiss()
     dialog = null
+    acknowledgments.clear()
     onSettled()
   }
 

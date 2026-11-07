@@ -29,6 +29,8 @@ pub const CONTRACT_CALL_RISK_NATIVE_VALUE: u8 = 0x02;
 pub const CONTRACT_CALL_RISK_EMPTY_CALLDATA: u8 = 0x04;
 pub const CONTRACT_CALL_RISK_TESTNET: u8 = 0x08;
 pub const CONTRACT_CALL_RISK_DELEGATION: u8 = 0x10;
+pub const CONTRACT_CALL_RISK_MAX_APPROVAL: u8 = 0x20;
+pub const CONTRACT_CALL_RISK_OPERATOR_APPROVAL: u8 = 0x40;
 pub const CONTRACT_CALL_TARGET_CLASS_CONTRACT: u8 = 1;
 pub const CONTRACT_CALL_TARGET_CLASS_DELEGATION: u8 = 2;
 
@@ -356,6 +358,22 @@ fn classify_review_evidence(
     }
     if target_class == CONTRACT_CALL_TARGET_CLASS_DELEGATION {
         risk_flags |= CONTRACT_CALL_RISK_DELEGATION;
+    }
+    // Only canonical two-word ABI calls qualify. Extra bytes, noncanonical
+    // addresses and boolean words remain opaque. Selector recognition does not
+    // prove the contract implements a token standard.
+    if calldata.len() == 68 && calldata[4..16].iter().all(|byte| *byte == 0) {
+        if calldata[..4] == [0x09, 0x5e, 0xa7, 0xb3]
+            && calldata[36..].iter().all(|byte| *byte == 0xff)
+        {
+            risk_flags |= CONTRACT_CALL_RISK_MAX_APPROVAL;
+        }
+        if calldata[..4] == [0xa2, 0x2c, 0xb4, 0x65]
+            && calldata[36..67].iter().all(|byte| *byte == 0)
+            && calldata[67] == 1
+        {
+            risk_flags |= CONTRACT_CALL_RISK_OPERATOR_APPROVAL;
+        }
     }
     Ok((risk_flags, target_class))
 }

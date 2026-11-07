@@ -80,9 +80,20 @@ enum IOSReviewedTokenPresentationCatalog {
   ]
 
   static func symbol(chainId: String, contractAddress: String, decimals: Int) -> String? {
-    guard let entry = entries["(chainId)/(contractAddress.lowercased())"], entry.decimals == decimals else {
+    guard let entry = entries["\(chainId)/\(contractAddress.lowercased())"], entry.decimals == decimals else {
       return nil
     }
     return entry.symbol
+  }
+
+  static func amount(chainId: String, contractAddress: String, baseUnits: String) -> String? {
+    guard let entry = entries["\(chainId)/\(contractAddress.lowercased())"],
+      baseUnits.range(of: "^(0|[1-9][0-9]{0,77})$", options: .regularExpression) != nil else { return nil }
+    let digits = String(repeating: "0", count: max(0, entry.decimals + 1 - baseUnits.count)) + baseUnits
+    if entry.decimals == 0 { return "\(digits) \(entry.symbol)" }
+    let whole = String(digits.dropLast(entry.decimals))
+    var fraction = String(digits.suffix(entry.decimals))
+    while fraction.last == "0" { fraction.removeLast() }
+    return (fraction.isEmpty ? whole : "\(whole).\(fraction)") + " \(entry.symbol)"
   }
 }

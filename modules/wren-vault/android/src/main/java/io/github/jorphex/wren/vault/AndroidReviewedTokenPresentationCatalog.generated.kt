@@ -82,4 +82,14 @@ internal object AndroidReviewedTokenPresentationCatalog {
     val entry = entries["$chainId/${contractAddress.lowercase(Locale.ROOT)}"] ?: return null
     return entry.symbol.takeIf { entry.decimals == decimals }
   }
+
+  fun amount(chainId: String, contractAddress: String, baseUnits: String): String? {
+    val entry = entries["$chainId/${contractAddress.lowercase(Locale.ROOT)}"] ?: return null
+    if (!Regex("0|[1-9][0-9]{0,77}").matches(baseUnits)) return null
+    val digits = baseUnits.padStart(entry.decimals + 1, '0')
+    if (entry.decimals == 0) return "$digits ${entry.symbol}"
+    val whole = digits.dropLast(entry.decimals)
+    val fraction = digits.takeLast(entry.decimals).trimEnd('0')
+    return (if (fraction.isEmpty()) whole else "$whole.$fraction") + " ${entry.symbol}"
+  }
 }

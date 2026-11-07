@@ -477,7 +477,8 @@ internal object AndroidContractCallAnalyzer {
     val expectedClass = if (isDelegation(request.targetCode)) 2 else 1
     val expectedRisk = 1 or (if (value.signum() > 0) 2 else 0) or
       (if (calldata.isEmpty()) 4 else 0) or (if (request.chain.testnet) 8 else 0) or
-      (if (expectedClass == 2) 16 else 0)
+      (if (expectedClass == 2) 16 else 0) or
+      (AndroidTokenAuthorization.parse(calldata)?.riskFlag ?: 0)
     if (chainId != request.transactionChainId || nonce != request.nonce ||
       priority != request.maxPriorityFeePerGas || maximum != request.maxFeePerGas ||
       gas != request.gasLimit || value != request.value ||
@@ -635,6 +636,8 @@ internal object AndroidContractCallFingerprint {
       if (analysis.riskFlags and 4 != 0) add("empty-calldata")
       if (analysis.riskFlags and 8 != 0) add("testnet")
       if (analysis.riskFlags and 16 != 0) add("target-eip-7702-delegation")
+      if (analysis.riskFlags and 32 != 0) add("maximum-token-approval")
+      if (analysis.riskFlags and 64 != 0) add("token-operator-approval")
     }
     return digest(
       listOf(
@@ -707,6 +710,8 @@ internal object AndroidContractCallReviewPolicy {
         add("Custom fees can delay confirmation. Network cost can reach the maximum shown.")
       }
       add("This is an opaque contract call. Wren cannot explain what the contract will do.")
+      if (analysis.riskFlags and 32 != 0) add("This request encodes the maximum approval argument. For ERC-20 tokens this is an unlimited allowance.")
+      if (analysis.riskFlags and 64 != 0) add("This request encodes operator access to all assets in this contract.")
       if (analysis.riskFlags and 2 != 0) add("This call also transfers native currency.")
       if (analysis.riskFlags and 4 != 0) add("This call has empty calldata.")
       if (analysis.riskFlags and 8 != 0) add("This call is on a test network.")

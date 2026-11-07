@@ -1,6 +1,7 @@
 import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 
 import { createSecretAccount } from "./account";
+import { tokenAuthorizationRisk } from "./tokenAuthorization";
 import {
   classifyEvmCode,
   type EvmCodeClassification,
@@ -179,7 +180,9 @@ export type ContractCallPreflightRisk =
   | "native-value"
   | "empty-calldata"
   | "testnet"
-  | "target-eip-7702-delegation";
+  | "target-eip-7702-delegation"
+  | "maximum-token-approval"
+  | "token-operator-approval";
 
 export interface ContractCallPreflight {
   readonly phase: "contract-call-preflight-evidence";
@@ -1212,6 +1215,8 @@ function risks(value: Canonical): readonly ContractCallPreflightRisk[] {
   if (value.chain.testnet) output.push("testnet");
   if (value.code.target.classification === "eip-7702-delegation")
     output.push("target-eip-7702-delegation");
+  const authorizationRisk = tokenAuthorizationRisk(value.call.data);
+  if (authorizationRisk) output.push(authorizationRisk);
   return Object.freeze(output);
 }
 

@@ -404,11 +404,17 @@ internal object AndroidEip712AuthorityPolicy {
 
   fun detailAcknowledgement(): String = "I reviewed every recognized authority detail above."
 
-  fun reviewRows(authority: AndroidEip712V4Authority): List<Pair<String, String>> = when (authority) {
+  private fun amountRow(activeChainId: String?, domainChainId: String, token: String, amount: String): Pair<String, String> =
+    if (activeChainId == "eip155:$domainChainId") {
+      AndroidReviewedTokenPresentationCatalog.amount(activeChainId, token, amount)
+        ?.let { "Amount (catalog units)" to it } ?: ("Amount (base units)" to amount)
+    } else "Amount (base units)" to amount
+
+  fun reviewRows(authority: AndroidEip712V4Authority, activeChainId: String? = null): List<Pair<String, String>> = when (authority) {
     is AndroidEip2612PermitAuthority -> listOf(
       "Effect" to if (authority.grantsAuthority) "Grants the exact token allowance shown." else "Sets the token allowance to zero.",
       "Contract" to authority.verifyingContract, "Owner" to authority.owner,
-      "Spender" to authority.spender, "Amount (base units)" to authority.value,
+      "Spender" to authority.spender, amountRow(activeChainId, authority.domainChainId, authority.verifyingContract, authority.value),
       "Deadline" to authority.deadline, "Nonce" to authority.nonce, "Domain chain" to authority.domainChainId,
     )
     is AndroidDaiPermitAuthority -> listOf(
@@ -428,7 +434,9 @@ internal object AndroidEip712AuthorityPolicy {
       add("Witness" to if (authority.witness) "present (content hidden)" else "false")
       authority.permissions.forEachIndexed { index, permission ->
         val position = index + 1
-        add("Permission $position token" to permission.token); add("Permission $position amount (base units)" to permission.amount)
+        add("Permission $position token" to permission.token)
+        val amount = amountRow(activeChainId, authority.domainChainId, permission.token, permission.amount)
+        add("Permission $position ${amount.first.lowercase()}" to amount.second)
         permission.expiration?.let { add("Permission $position expiration" to it) }
         permission.nonce?.let { add("Permission $position nonce" to it) }
       }
@@ -440,7 +448,7 @@ internal object AndroidEip712AuthorityPolicy {
       "Effect" to if (authority.grantsAuthority) "Authorizes the exact token transfer shown." else "Authorizes a zero-amount transfer.",
       "Authorization form" to authority.primaryType, "Contract" to authority.verifyingContract,
       "Domain chain" to authority.domainChainId, "From" to authority.from, "To" to authority.to,
-      "Amount (base units)" to authority.value, "Valid after" to authority.validAfter,
+      amountRow(activeChainId, authority.domainChainId, authority.verifyingContract, authority.value), "Valid after" to authority.validAfter,
       "Valid before" to authority.validBefore, "Nonce" to authority.nonce,
     )
     is AndroidErc3009CancelAuthority -> listOf(

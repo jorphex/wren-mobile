@@ -164,12 +164,12 @@ internal class AndroidEip712V4SigningFlowController(
       section(context, "Account", request.address, true)
       request.derivationPath?.let { section(context, "Derivation path", it, true) }
       section(context, "Active network", request.chainId)
+      initialAnalysis.permit?.let { permit -> permitReview(context, permit) }
       addView(label(context, "Domain", 20))
       tree(context, "domain", initialAnalysis.review.get("domain")!!, 0, forceExpanded = true)
       if (initialAnalysis.risks != 0) {
         addView(AndroidWrenSigningUi.notice(context, "Check", riskWarningCopies()))
       }
-      initialAnalysis.permit?.let { permit -> permitReview(context, permit) }
       addView(label(context, "Message", 20)); addView(value(context, "Primary type: ${(initialAnalysis.review.get("primaryType") as AndroidEip712Json.StringValue).value}"))
       tree(context, "message", initialAnalysis.review.get("message")!!, 0)
       val technicalDetails = LinearLayout(context).apply {
@@ -413,7 +413,7 @@ internal class AndroidEip712V4SigningFlowController(
 
   private fun LinearLayout.permitReview(context: Context, permit: AndroidEip712V4Authority) {
     addView(label(context, "Authorization", 20))
-    AndroidEip712AuthorityPolicy.reviewRows(permit).forEach { (heading, content) ->
+    AndroidEip712AuthorityPolicy.reviewRows(permit, request.chainId).forEach { (heading, content) ->
       section(context, heading, content, heading != "Effect")
     }
     val warnings = initialPermitVerdict?.risks.orEmpty()

@@ -216,7 +216,7 @@ final class IOSWalletCallBundleReviewController: NSObject, @unchecked Sendable {
     dispatchPrecondition(condition: .onQueue(.main))
     guard !isExpired else { finish(.expired(identity: request.identity)); return }
     guard UIApplication.shared.applicationState == .active, !UIScreen.main.isCaptured,
-      screen?.nonAtomicRiskAcknowledged == true, admissionValidation()
+      screen?.nonAtomicRiskAcknowledged == true, screen?.broadAccessAcknowledged == true, admissionValidation()
     else {
       screen?.announceAcknowledgementRequired()
       return
@@ -314,6 +314,8 @@ private final class IOSWalletCallBundleReviewViewController: UIViewController {
   private var acknowledgementButton: UIButton?
   private var timer: Timer?
   private(set) var nonAtomicRiskAcknowledged = false
+  private var broadAcknowledgments = [Bool]()
+  var broadAccessAcknowledged: Bool { broadAcknowledgments.allSatisfy { $0 } }
 
   init(flow: IOSWalletCallBundleReviewController) {
     self.flow = flow
@@ -369,6 +371,15 @@ private final class IOSWalletCallBundleReviewViewController: UIViewController {
     for (index, call) in request.calls.enumerated() {
       heading("Call \(index + 1) of \(request.calls.count)", .headline)
       field("To", call.to, mono: true)
+      if let authorization = IOSTokenAuthorization.parse(call.data), let acknowledgment = authorization.acknowledgement {
+        field("Action", authorization.title(chainId: request.chainId, token: call.to))
+        field(authorization.isOperator ? "Operator" : "Spender", authorization.spender, mono: true)
+        let check = button("☐ Call \(index + 1): \(acknowledgment)", filled: false)
+        check.tag = broadAcknowledgments.count; broadAcknowledgments.append(false)
+        check.accessibilityLabel = "Call \(index + 1): \(acknowledgment)"; check.accessibilityValue = "Not checked"
+        check.addTarget(self, action: #selector(toggleBroadAcknowledgment(_:)), for: .touchUpInside)
+        stack.addArrangedSubview(check)
+      }
       let amount = IOSUInt256(walletCallHexQuantity: call.value).map {
         IOSNativeTransferReviewPolicy.format($0, decimals: 18, symbol: request.currencySymbol)
       } ?? call.value
@@ -412,10 +423,11 @@ private final class IOSWalletCallBundleReviewViewController: UIViewController {
   }
 
   func announceAcknowledgementRequired() {
-    UIAccessibility.post(notification: .announcement, argument: "Acknowledge the partial-completion risk before continuing.")
+    UIAccessibility.post(notification: .announcement, argument: "Acknowledge the call risks before continuing.")
   }
 
   func clearRequestUI() {
+    broadAcknowledgments.removeAll()
     timer?.invalidate()
     timer = nil
     nonAtomicRiskAcknowledged = false
@@ -485,9 +497,26 @@ private final class IOSWalletCallBundleReviewViewController: UIViewController {
     acknowledgementButton?.accessibilityValue = nonAtomicRiskAcknowledged ? "Checked" : "Not checked"
     if nonAtomicRiskAcknowledged { acknowledgementButton?.accessibilityTraits.insert(.selected) }
     else { acknowledgementButton?.accessibilityTraits.remove(.selected) }
-    continueButton?.isEnabled = nonAtomicRiskAcknowledged
-    continueButton?.accessibilityHint = nonAtomicRiskAcknowledged ? "Creates approval for the calls shown" : "Acknowledge the partial-completion risk before continuing"
-    UIAccessibility.post(notification: .announcement, argument: nonAtomicRiskAcknowledged ? "Checked. Continue is available." : "Not checked")
+    updateContinue()
+    UIAccessibility.post(notification: .announcement, argument: nonAtomicRiskAcknowledged ? "Checked" : "Not checked")
+  }
+
+  @objc private func toggleBroadAcknowledgment(_ sender: UIButton) {
+    guard broadAcknowledgments.indices.contains(sender.tag) else { return }
+    broadAcknowledgments[sender.tag].toggle()
+    let checked = broadAcknowledgments[sender.tag]
+    sender.configuration?.title = "\(checked ? "☑︎" : "☐") \(sender.accessibilityLabel ?? "Broad access")"
+    sender.accessibilityValue = checked ? "Checked" : "Not checked"
+    if checked { sender.accessibilityTraits.insert(.selected) } else { sender.accessibilityTraits.remove(.selected) }
+    updateContinue()
+    UIAccessibility.post(notification: .announcement, argument: checked ? "Checked" : "Not checked")
+  }
+
+  private func updateContinue() {
+    let ready = nonAtomicRiskAcknowledged && broadAccessAcknowledged
+    continueButton?.isEnabled = ready
+    continueButton?.accessibilityHint = ready ? "Creates approval for the calls shown" : "Acknowledge the call risks before continuing"
+    if ready { UIAccessibility.post(notification: .announcement, argument: "Continue is available.") }
   }
 
   @objc private func reject() { flow?.rejectByUser() }

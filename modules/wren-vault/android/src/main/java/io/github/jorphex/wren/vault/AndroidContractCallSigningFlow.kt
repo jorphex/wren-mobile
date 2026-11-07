@@ -158,7 +158,13 @@ internal class AndroidContractCallSigningFlowController(
   fun createView(context: Context, owner: AndroidContractCallSigningFlowFragment): View {
     fragment = owner
     return root(context) {
-      addView(label(context, "Review contract call", 28, heading = true))
+      val authorization = AndroidTokenAuthorization.parse(initialAnalysis.calldata)
+      addView(label(context, authorization?.title(request.chain.id, request.destinationAddress) ?: "Review contract call", 28, heading = true))
+      authorization?.let {
+        section(context, if (it.operator) "Operator" else "Spender", it.spender, mono = true)
+        val amount = it.amountLabel(request.chain.id, request.destinationAddress)
+        section(context, amount.first, amount.second, mono = true, strong = true)
+      }
       section(context, "Native value", review.nativeValue, mono = true, strong = true)
       section(context, "Contract", request.destinationAddress, mono = true)
       section(context, "Network", request.chain.name)
@@ -183,6 +189,7 @@ internal class AndroidContractCallSigningFlowController(
         addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
       }
       addView(acknowledgment(context, "I reviewed the contract, value, data, and maximum fee."))
+      authorization?.acknowledgement?.let { addView(acknowledgment(context, it)) }
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
       approve = button(context, "Sign contract call", action = ::approve).also(::addView)
@@ -522,7 +529,7 @@ internal class AndroidContractCallSigningFlowController(
   private fun securityActive() = !captureDetected.get() && !expired() &&
     activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
     ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
-  private fun ready() = acknowledgments.singleOrNull()?.isChecked == true
+  private fun ready() = acknowledgments.isNotEmpty() && acknowledgments.all { it.isChecked }
   private fun updateApproval(announce: Boolean = false) {
     val enabled = ready()
     approve?.isEnabled = enabled

@@ -1290,9 +1290,9 @@ private final class IOSEIP712V4ViewController: UIViewController {
     addHeading("Unverified requester", .headline); addValue(input.requesterLabel); if let url = input.requesterURL { addValue(url) }
     addHeading("Account", .headline); addValue(input.address, mono: true)
     addHeading("Network", .headline); addValue(input.chainId, mono: true)
+    if case .recognized(let verdict) = input.permit { addPermit(verdict) }
     addHeading("Domain", .headline); addTree(input.review["domain"]!, label: "domain", path: "domain", forceExpanded: true, into: stack)
     addHeading("Warnings", .headline); warningTexts(input.risks).forEach(addWarning)
-    if case .recognized(let verdict) = input.permit { addPermit(verdict) }
     addHeading("Message", .headline)
     addValue("primaryType: \(input.review["primaryType"] as? String ?? "invalid")", mono: true)
     addTree(input.review["message"]!, label: "message", path: "message", into: stack)
@@ -1332,12 +1332,20 @@ private final class IOSEIP712V4ViewController: UIViewController {
     verdict.risks.forEach { addWarning(permitRiskWarning($0)) }
   }
 
+  private func amountRow(_ chainId: String, _ token: String, _ amount: String) -> (String, String) {
+    if renderInput?.chainId == "eip155:\(chainId)",
+       let formatted = IOSReviewedTokenPresentationCatalog.amount(chainId: "eip155:\(chainId)", contractAddress: token, baseUnits: amount) {
+      return ("Amount (catalog units)", formatted)
+    }
+    return ("Amount (base units)", amount)
+  }
+
   private func authorityRows(_ authority: IOSEIP712V4Authority) -> [(String, String)] {
     switch authority {
     case .eip2612(let value):
       return [("Effect", value.grantsAuthority ? "Grants the exact token allowance shown." : "Sets the token allowance to zero."),
               ("Contract", value.verifyingContract), ("Owner", value.owner), ("Spender", value.spender),
-              ("Amount (base units)", value.value), ("Deadline", value.deadline), ("Nonce", value.nonce),
+              amountRow(value.domainChainId, value.verifyingContract, value.value), ("Deadline", value.deadline), ("Nonce", value.nonce),
               ("Domain chain", value.domainChainId)]
     case .dai(let value):
       return [("Effect", value.allowed ? "Grants an unlimited token allowance." : "Revokes the token allowance."),
@@ -1352,7 +1360,9 @@ private final class IOSEIP712V4ViewController: UIViewController {
                   ("Batch", String(value.batch)), ("Witness", value.witness ? "present (content hidden)" : "false")]
       for (index, permission) in value.permissions.enumerated() {
         let position = index + 1
-        rows.append(("Permission \(position) token", permission.token)); rows.append(("Permission \(position) amount (base units)", permission.amount))
+        rows.append(("Permission \(position) token", permission.token))
+        let amount = amountRow(value.domainChainId, permission.token, permission.amount)
+        rows.append(("Permission \(position) \(amount.0.lowercased())", amount.1))
         if let expiration = permission.expiration { rows.append(("Permission \(position) expiration", expiration)) }
         if let nonce = permission.nonce { rows.append(("Permission \(position) nonce", nonce)) }
       }
@@ -1364,7 +1374,7 @@ private final class IOSEIP712V4ViewController: UIViewController {
       return [("Effect", value.grantsAuthority ? "Authorizes the exact token transfer shown." : "Authorizes a zero-amount transfer."),
               ("Authorization form", value.primaryType), ("Contract", value.verifyingContract),
               ("Domain chain", value.domainChainId), ("From", value.from), ("To", value.to),
-              ("Amount (base units)", value.value), ("Valid after", value.validAfter),
+              amountRow(value.domainChainId, value.verifyingContract, value.value), ("Valid after", value.validAfter),
               ("Valid before", value.validBefore), ("Nonce", value.nonce)]
     case .erc3009Cancel(let value):
       return [("Effect", "Revokes the exact authorization nonce shown. It grants no spending or transfer authority."),

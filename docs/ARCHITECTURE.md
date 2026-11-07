@@ -140,13 +140,24 @@ bridge and independently decodes any returned signed transaction, requiring cano
 every reviewed field, the exact signer, and the locally computed hash. Android and iOS now each have
 a separate contract-call review controller behind a literal false gate. They render Rust-derived
 transaction facts and calldata separately from explicitly unverified app/configured-RPC evidence,
-require the technical disclosure and every warning acknowledgement, reanalyze after native
+retain optional technical disclosure, require explicit review acknowledgment, reanalyze after native
 authentication, finalize against the core review commitment, and verify the recovered signer. The
 signed result remains `broadcastable:false`. Native admission binds the current selected chain and
 configuration, and both platforms independently derive the exact framed public preflight
 fingerprint before review. RPC observations remain explicitly advisory unless they are independently
 re-observed; device lifecycle/authentication qualification is still required before either gate can
 be enabled.
+
+Token-authorization presentation recognizes only exact 68-byte `approve(address,uint256)` and
+`setApprovalForAll(address,bool)` calldata with canonical address padding and boolean words. Rust,
+TypeScript, and each native decoder independently derive the maximum-approval/operator risk bits;
+those bits remain inside the existing review commitment and preflight fingerprint. Broad access
+requires a distinct native acknowledgment in addition to ordinary contract-call consent. Sequential
+bundle consent independently requires each broad call’s acknowledgment; Android Earn applies the
+same guard, and iOS Earn reuses generic contract review. Selector
+recognition does not prove contract behavior. V4 recognized-authority amounts use only the pinned
+native catalog when domain and active chains agree, with exact base-unit fallback. Legacy V3's
+unrecognized-authority projection is unchanged.
 
 Type-2 fee editing and replacement are separate narrow contracts, not generic transaction signing.
 Fee editing prepares a user-selected, bounded fee proof from fresh transaction evidence; replacement

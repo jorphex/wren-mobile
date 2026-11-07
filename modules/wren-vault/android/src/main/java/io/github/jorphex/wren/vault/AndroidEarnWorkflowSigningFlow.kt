@@ -10,6 +10,7 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -84,6 +85,7 @@ internal class AndroidEarnWorkflowSigningFlowController(
   private var expiry: Runnable? = null
   private var delayedClose: Runnable? = null
   private var approval: Button? = null
+  private var broadAcknowledgment: CheckBox? = null
   private var root: View? = null
 
   fun present() {
@@ -121,6 +123,13 @@ internal class AndroidEarnWorkflowSigningFlowController(
       if (review.warnings.isNotEmpty()) {
         addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
       }
+      AndroidTokenAuthorization.parse(analysis.calldata)?.let { authorization ->
+        authorization.acknowledgement?.let { acknowledgment ->
+          fact(context, "Spender", authorization.spender, mono = true)
+          addView(AndroidWrenSigningUi.acknowledgment(context, acknowledgment) { updateApproval() }
+            .also { broadAcknowledgment = it })
+        }
+      }
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Cancel", true, ::rejectByUser))
       approval = button(context, "Continue", false, ::approve).also(::addView)
@@ -138,6 +147,7 @@ internal class AndroidEarnWorkflowSigningFlowController(
   }
 
   private fun approve() {
+    if (broadAcknowledgment?.isChecked == false) return updateApproval()
     if (expired()) return settle("expired")
     if (!securityActive() || !admissionIsCurrent()) return settle("interrupted")
     approval?.isEnabled = false
@@ -245,13 +255,13 @@ internal class AndroidEarnWorkflowSigningFlowController(
   private fun clear() {
     expiry?.let(handler::removeCallbacks); expiry = null; delayedClose?.let(handler::removeCallbacks); delayedClose = null
     if (Build.VERSION.SDK_INT >= 34) runCatching { stopCapture?.invoke() }; stopCapture = null
-    runCatching { biometric?.cancelAuthentication() }; biometric = null; approval = null; root = null
+    runCatching { biometric?.cancelAuthentication() }; biometric = null; approval = null; broadAcknowledgment = null; root = null
     AndroidContractCallAnalyzer.clear(analysis); request.clear()
   }
   private fun scheduleExpiry() { expiry = Runnable { if (!settled.get()) settle("expired") }.also { handler.postDelayed(it, (request.contractCall.evidenceExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(0)) } }
   private fun expired() = request.contractCall.evidenceExpiresAtMs <= System.currentTimeMillis()
   private fun securityActive() = !captureDetected.get() && !expired() && admissionIsCurrent() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
-  private fun updateApproval() { approval?.isEnabled = true }
+  private fun updateApproval() { approval?.isEnabled = broadAcknowledgment?.isChecked != false }
   private fun LinearLayout.fact(
     context: Context,
     label: String,
