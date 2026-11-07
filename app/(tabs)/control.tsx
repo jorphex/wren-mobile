@@ -35,6 +35,11 @@ export default function ControlScreen() {
       open: () => navigateOnce("/contacts"),
     },
     {
+      title: "Token approvals",
+      icon: "link",
+      open: () => navigateOnce("/approvals"),
+    },
+    {
       title: "Vaults",
       icon: "key",
       open: () => navigateOnce("/vaults"),

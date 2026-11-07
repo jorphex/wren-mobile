@@ -86,6 +86,12 @@ lineage; ordinary builds and iOS remain false-gated. Base replacement binds same
 L1 fee evidence to the exact parent, candidate, and replacement bytes. Sweep retains its separate
 qualification boundary.
 
+Control → Token approvals lists account-scoped ERC-20 approvals observed in retained submitted
+Wren transactions. Bounded configured-RPC reads show current allowances; unavailable evidence never
+appears as zero. Catalog-token revocation uses fresh preflight, native review, and the existing
+durable submission/recovery path in qualification builds. Custom tokens remain read-only. This is
+not a complete approval history: earlier approvals, NFTs, and signed permits are excluded, and
+clearing local transaction records removes observations without changing on-chain allowances.
 Native V4 authorization summaries use exact catalog token units when available. Exact maximum
 approval and operator-grant calldata require separate broad-access consent; unknown calldata stays
 opaque. Legacy V3 keeps its existing generic review and omitted-field disclosure.

@@ -602,6 +602,22 @@ export async function readTransactionOperation(
   return operation;
 }
 
+/** Point-read one fully validated observation; execution keeps its full-store checks. */
+export async function readTransactionOperationForObservation(
+  database: SQLiteDatabase,
+  candidateId: string,
+): Promise<TransactionOperation | null> {
+  const operationId = canonicalizeOperationId(candidateId);
+  const row = await database.getFirstAsync<TransactionOperationRow>(
+    `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+            signer_id, signer_address, unsigned_transaction, state,
+            raw_transaction, hash, created_at, updated_at
+     FROM transaction_operations WHERE operation_id = $operationId`,
+    { $operationId: operationId },
+  );
+  return row ? revalidateTransactionOperation(row) : null;
+}
+
 /** Reads one fully validated operation through an already-exclusive transaction. */
 export async function readTransactionOperationInTransaction(
   database: SQLiteDatabase,

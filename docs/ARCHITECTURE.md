@@ -159,6 +159,32 @@ recognition does not prove contract behavior. V4 recognized-authority amounts us
 native catalog when domain and active chains agree, with exact base-unit fallback. Legacy V3's
 unrecognized-authority projection is unchanged.
 
+Control's Token approvals route derives at most 500 account-scoped ERC-20 observations from the
+existing bounded submitted outbox, deduplicated by owner, chain, token, and spender. Only pinned
+catalog or locally admitted custom ERC-20 identities enter the list because ERC-721 shares the
+`approve` selector. There is no new schema, external indexer, history scan, or claim about NFT or
+signed-permit authority. Clearing retained transaction records also removes these observations;
+it never revokes an allowance. Twenty rows per page use at most two concurrent ten-second reads
+within a twelve-second read budget after local preparation. Refresh retains completed values with
+their original checked times and resumes the remaining rows; an expired or failed attempt invalidates
+its older value. Cached page evidence is discarded on owner/configuration/page/focus/background
+changes. Per-row observation checks use an indexed, fully signature-validated operation read;
+listing and execution retain their existing full-store validation. Each read binds an exact canonical block, rechecks its hash,
+chain, selected owner, enabled network, and RPC configuration, and distinguishes failure from zero.
+
+Shortcut revocation independently re-admits the selected signing account, enabled active network,
+unchanged configured RPC, pinned ERC-20 identity, and exact qualification capability. It rereads
+positive allowance before preparing only `approve(observedSpender,0)`, then reuses the existing
+contract-call preflight, native review, outbox, one-shot submission, and receipt recovery. Cached
+screen evidence cannot authorize signing. Custom observations remain read-only, and Ethereum,
+Sepolia, and Base follow the existing contract-call capabilities; distribution and iOS gates stay
+closed. Preparation keeps its thirty-second RPC deadline; native review is bounded by the existing exact
+evidence expiry rather than that preparation timer. WalletConnect transaction handlers pass the
+required single-element wallet-call parameter array to both ordinary and fee-edit execution.
+The route retains the durable operation ID before submission so a subsequent error still opens
+that exact Activity recovery record. It cancels stale reads on account/network/focus changes and preserves the return
+surface while the native presenter owns device authentication.
+
 Type-2 fee editing and replacement are separate narrow contracts, not generic transaction signing.
 Fee editing prepares a user-selected, bounded fee proof from fresh transaction evidence; replacement
 reanalyzes one signed parent and a same-nonce type-2 speed-up or self-cancel candidate set before
