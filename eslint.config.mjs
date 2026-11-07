@@ -12,7 +12,6 @@ export default defineConfig([
   {
     files: ["app/**/*.{ts,tsx}", "src/**/*.{ts,tsx}"],
     ignores: [
-      "src/application/nativeSendReview.ts",
       "src/application/nativeTransferPreflight.ts",
       "src/domain/send.test.ts",
       "src/domain/nativeTransferPreflight.test.ts",

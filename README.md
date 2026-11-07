@@ -35,9 +35,10 @@ accounts, Home, Assets, Receive, Send, Earn, Activity, Inspector, Contacts, Netw
 consequence-oriented full-screen app reviews, with bounded motion, focus restoration, Dynamic Type,
 and 48 dp action targets. Watch-account details expose local labels, removal,
 full-address copy, and explicit read-only limits. Settings now contains persisted balance privacy,
-an optional authenticated presentation cover, sanitized copyable diagnostics, About, opt-in
+sanitized copyable diagnostics, About, opt-in
 confirmed-recipient suggestions, and default-off best-effort local transaction alerts; there is no
-remote push service or background delivery guarantee. Send can rebuild native-transfer preflight, enter native
+remote push service or background delivery guarantee. Returning wallets require authenticated entry
+on cold launch and genuine background return. Send can rebuild native-transfer preflight, enter native
 review, persist exact signed bytes, and make one bounded submission attempt. Activity can submit a
 saved signed transaction or check and explicitly retry identical uncertain bytes without signing
 again. Its bounded outgoing timeline includes search, local filters, archive/clear controls, global
@@ -79,10 +80,11 @@ multi-call Base bundles remain unadvertised. Activity additionally retains priva
 bounded recent incoming ERC-20 observations from configured RPCs; it explicitly does not claim
 complete account history. Distribution JavaScript and platform launchers remain independently
 false-gated. The Android qualification build exposes exact EIP-1559 fee control for Send and bounded
-WalletConnect fee pairs, plus Ethereum/Sepolia pending Speed Up and same-nonce cancellation attempts
+WalletConnect fee pairs, plus Ethereum/Sepolia/Base pending Speed Up and same-nonce cancellation attempts
 through Activity. Each path re-preflights, uses a dedicated native review, and retains restart-safe
-lineage; ordinary builds and iOS remain false-gated. Base replacement stays unavailable until its
-lineage binds the OP Stack L1 fee. Sweep retains its separate qualification boundary.
+lineage; ordinary builds and iOS remain false-gated. Base replacement binds same-anchor GasPriceOracle
+L1 fee evidence to the exact parent, candidate, and replacement bytes. Sweep retains its separate
+qualification boundary.
 
 The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node and npm are
 exact-pinned; application versions are lockfile-resolved within Expo-compatible ranges. A local

@@ -789,11 +789,13 @@ endpoints, WalletConnect state, vault material, or secrets; restore merges or re
 enablement atomically after a preview. Confirmation carries the exact preview target revision into
 the write seam, rejects drift with zero writes, and retains adapter CAS on that same revision.
 
-Schema v23 also stores a default-off presentation-cover preference. Once enabled through device
-authentication, the capture guard is mounted before lifecycle loss, native authority is locked on
-inactive/background, and an opaque accessibility-modal cover remains until a fresh device
-authentication succeeds in the foreground. This is defense-in-depth presentation privacy, not
-secret-vault authentication or a guarantee that every platform screenshot is impossible.
+Schema v23 retains the historical default-off presentation-cover preference for settings
+import/export compatibility. Returning wallets now require authenticated entry regardless of that
+preference. On cold launch and genuine background return, native authority is locked and an opaque
+accessibility-modal cover remains until fresh device authentication succeeds in the foreground.
+Native protected presentations hold a lifecycle lease to avoid recursive entry prompts. This is
+defense-in-depth presentation privacy, not secret-vault authentication or a guarantee that every
+platform screenshot is impossible.
 
 Diagnostics are constructed from a deliberately narrow input: app/runtime version, schema health,
 capability states, notification setting, chain IDs, enabled/source state, and endpoint counts. The
