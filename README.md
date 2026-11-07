@@ -108,6 +108,12 @@ is retained. Verification and qualification builds require the patch. Remove it 
 Expo-supported Screens release includes the fix; changing the pinned version deliberately fails
 installation until reviewed.
 
+Installation also applies a version-checked Android SQLite 57.0.4 teardown guard: pending IO stops,
+started calls finish, and cached connections close before runtime cleanup. Its
+[MIT license](scripts/patches/LICENSE.expo-sqlite) is retained. Verification requires the guard;
+Android autolinking builds this module from source so Expo's precompiled AAR cannot bypass it.
+Review it when changing SQLite versions.
+
 `scripts/build-qualification-apk.sh` is the only supported Android qualification artifact path. It
 uses a separate package, label, and deep-link scheme; restricts the APK to the two Rust-core ABIs;
 requires an explicit non-debug signing identity; and verifies certificate, permissions, ABIs, and

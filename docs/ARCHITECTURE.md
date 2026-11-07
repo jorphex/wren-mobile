@@ -43,6 +43,14 @@ process-local presentation lease because their OS authentication can temporarily
 AppState. Their native capture, lifecycle, and authority controls remain exclusive until terminal
 settlement instead of racing a second app-level authentication prompt.
 
+The pinned Android Expo SQLite 57.0.4 teardown guard stops its independent IO queue and drains
+started native calls before runtime cleanup releases their handles. Cleanup snapshots the cached
+database list before clearing it, so old connections actually close. This prevents an observed
+`sqlite3_reset` use-after-free during font-size recreation without changing transaction or recovery
+rules. The version-checked patch runs at installation and is checked by serialized verification;
+review it when changing the SQLite version. Android autolinking opts this module out of Expo's
+precompiled AARs, and the guard check requires that source-build configuration.
+
 Schema v13 stores a singleton public `product_state` row. A newly created database starts in
 onboarding; every intact pre-v13 database migrates as returning, including a wallet whose last
 account was deliberately removed. Completing onboarding is a durable write performed only after

@@ -1,0 +1,31 @@
+--- a/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
++++ b/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
+@@ -14,6 +14,9 @@
+ import expo.modules.kotlin.modules.ModuleDefinition
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.cancelAndJoin
++import kotlinx.coroutines.runBlocking
+ import java.io.File
+ import java.io.IOException
+ 
+@@ -62,6 +65,9 @@
+ 
+     OnDestroy {
+       try {
++        // This module owns an IO scope outside AppContext's queues. Stop queued
++        // calls and let running SQLite calls finish before finalizing handles.
++        runBlocking { moduleCoroutineScope.coroutineContext[Job]?.cancelAndJoin() }
+         removeAllCachedDatabases().forEach {
+           closeDatabase(it)
+         }
+@@ -612,7 +618,7 @@
+ 
+   @Synchronized
+   private fun removeAllCachedDatabases(): List<NativeDatabase> {
+-    val databases = cachedDatabases
++    val databases = cachedDatabases.toList()
+     cachedDatabases.clear()
+     return databases
+   }
