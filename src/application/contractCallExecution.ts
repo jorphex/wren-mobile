@@ -67,6 +67,7 @@ export interface ContractCallExecutionOptions {
   /** A transport-owned live-authority fence immediately before native signing. */
   readonly beforeNativeSigning?: () => Promise<void>;
   readonly signal?: AbortSignal;
+  /** Bounds preparation; native review remains bounded by its exact evidence expiry. */
   readonly timeoutMs?: number;
 }
 
@@ -174,15 +175,26 @@ function assertExecutionActive(signal: AbortSignal): void {
 
 function executionLifecycle(options: CanonicalOptions): Readonly<{
   signal: AbortSignal;
+  beginReview: (expiresAtMs: number, nowMs: number) => void;
   dispose: () => void;
 }> {
   const deadline = new AbortController();
   const relay = () => deadline.abort();
   options.signal?.addEventListener("abort", relay, { once: true });
   if (options.signal?.aborted) deadline.abort();
-  const timer = setTimeout(() => deadline.abort(), options.timeoutMs);
+  let timer = setTimeout(() => deadline.abort(), options.timeoutMs);
   return Object.freeze({
     signal: deadline.signal,
+    beginReview: (expiresAtMs: number, nowMs: number) => {
+      assertExecutionActive(deadline.signal);
+      clearTimeout(timer);
+      // The native request already binds this expiry. Preparation latency must
+      // not spend a separate, shorter timer while the user reads that review.
+      timer = setTimeout(
+        () => deadline.abort(),
+        Math.max(0, Math.min(60_000, expiresAtMs - nowMs)),
+      );
+    },
     dispose: () => {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", relay);
@@ -475,6 +487,7 @@ export async function executeContractCall(
       throw new ContractCallExecutionAuthorityError("operation-collision");
     }
     activeOperationIds.add(operationId);
+    lifecycle.beginReview(preflight.evidence.expiresAtMs, options.nowMs());
     return await executeClaimedContractCall(
       database,
       signingFlow,
@@ -568,6 +581,7 @@ export async function executeAdmittedContractCallFeeEdit(
     } catch {
       throw new ContractCallExecutionAuthorityError("fee-edit-invalid");
     }
+    lifecycle.beginReview(preflight.evidence.expiresAtMs, options.nowMs());
     return await executeClaimedContractCall(
       database,
       signingFlow,

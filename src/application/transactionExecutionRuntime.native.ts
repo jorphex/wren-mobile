@@ -299,6 +299,7 @@ export async function executeAndSubmitContractCall(
   const rpc = await currentRpc(database);
   const executionOptions: ContractCallExecutionOptions = {
     randomBytes: getRandomBytesAsync,
+    ...(options.signal ? { signal: options.signal } : {}),
     ...(options.nowMs ? { nowMs: options.nowMs } : {}),
     ...(options.beforeNativeSigning && {
       beforeNativeSigning: options.beforeNativeSigning,

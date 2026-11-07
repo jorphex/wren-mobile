@@ -516,19 +516,21 @@ export function createProductionWalletConnectTransactionHandler(
           approvedAccount: request.account.address,
           expiresAt: request.expiresAt,
         };
-        const params = {
-          version: "2.0.0",
-          chainId: chainQuantity(request.chainId),
-          atomicRequired: false,
-          from: request.account.address,
-          calls: [
-            {
-              to: parsed.to,
-              value: `0x${parsed.value.toString(16)}`,
-              data: parsed.data,
-            },
-          ],
-        };
+        const params = [
+          {
+            version: "2.0.0",
+            chainId: chainQuantity(request.chainId),
+            atomicRequired: false,
+            from: request.account.address,
+            calls: [
+              {
+                to: parsed.to,
+                value: `0x${parsed.value.toString(16)}`,
+                data: parsed.data,
+              },
+            ],
+          },
+        ];
         let result;
         if (parsed.data === "0x" && status.canSignNativeTransfer === true) {
           if (parsed.fees) {
