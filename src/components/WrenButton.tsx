@@ -34,7 +34,7 @@ import { wrenTactileFeedback } from "./WrenHaptics";
 export type WrenButtonProps = Readonly<{
   label: string;
   onPress: NonNullable<PressableProps["onPress"]>;
-  variant?: "primary" | "secondary" | "danger" | "danger-text";
+  variant?: "primary" | "secondary" | "success" | "danger" | "danger-text";
   disabled?: boolean;
   busy?: boolean;
   busyLabel?: string;
@@ -200,6 +200,11 @@ const styles = StyleSheet.create({
     ...wrenShadows.control,
     ...wrenTactileBevels.neutral,
   },
+  success: {
+    backgroundColor: wrenColors.mossSoft,
+    borderColor: wrenColors.mossBorder,
+    borderWidth: 1,
+  },
   "danger-text": { backgroundColor: "transparent" },
   "danger-textLabel": { color: wrenColors.danger, textAlign: "left" },
   "danger-textPressed": { backgroundColor: wrenColors.dangerSoft },
@@ -224,6 +229,7 @@ const styles = StyleSheet.create({
   },
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },
+  successLabel: { color: wrenColors.success },
   dangerLabel: { color: wrenColors.danger },
   disabled: { opacity: 0.62, elevation: 0, shadowOpacity: 0 },
   disabledPrimary: {
@@ -255,6 +261,7 @@ const styles = StyleSheet.create({
     ...wrenPressedBevels.neutral,
     backgroundColor: wrenColors.active,
   },
+  successPressed: { backgroundColor: wrenColors.active },
   dangerPressed: {
     ...wrenPressedBevels.danger,
     backgroundColor: wrenColors.dangerActive,

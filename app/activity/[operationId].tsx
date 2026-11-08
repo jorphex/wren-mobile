@@ -36,6 +36,7 @@ import { ActivityDetailScreen } from "../../src/components/activity/ActivityDeta
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import type { Account } from "../../src/domain/account";
 import type { Contact } from "../../src/domain/contact";
@@ -323,6 +324,7 @@ export default function ActivityDetailRoute() {
       const copied = await Clipboard.setStringAsync(value);
       if (!focused.current || !appActive.current) return;
       if (!copied) throw new Error("clipboard-write-failed");
+      wrenCopyFeedback();
       copyGeneration.current += 1;
       const generation = copyGeneration.current;
       if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);

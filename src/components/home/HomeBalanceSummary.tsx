@@ -160,10 +160,10 @@ function HomeBalanceDusk() {
             <Stop offset="0" stopColor={wrenColors.gold} stopOpacity={0.13} />
             <Stop
               offset="0.44"
-              stopColor={wrenColors.ember}
+              stopColor={wrenColors.gold}
               stopOpacity={0.055}
             />
-            <Stop offset="0.74" stopColor={wrenColors.ember} stopOpacity={0} />
+            <Stop offset="0.74" stopColor={wrenColors.gold} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect fill="url(#wrenBalanceDusk)" height="100%" width="100%" />
@@ -176,11 +176,11 @@ const styles = StyleSheet.create({
   root: { alignItems: "stretch", gap: wrenSpace[2] },
   summary: {
     justifyContent: "flex-start",
-    minHeight: 84,
+    minHeight: 124,
     overflow: "hidden",
-    paddingBottom: wrenSpace[2],
-    paddingHorizontal: wrenSpace[3],
-    paddingTop: wrenSpace[3],
+    paddingBottom: wrenSpace[4],
+    paddingHorizontal: wrenSpace[4],
+    paddingTop: wrenSpace[4],
     position: "relative",
   },
   dusk: {
@@ -192,8 +192,8 @@ const styles = StyleSheet.create({
     zIndex: 0,
   },
   labelRow: {
-    marginTop: -8,
-    marginBottom: -4,
+    marginTop: -6,
+    marginBottom: wrenSpace[1],
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -206,10 +206,8 @@ const styles = StyleSheet.create({
   },
   label: {
     ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoSemibold,
-    letterSpacing: 1.4,
-    textTransform: "uppercase",
+    color: wrenColors.textSecondary,
+    fontFamily: wrenFonts.uiMedium,
     zIndex: 1,
   },
   visibility: {
@@ -223,6 +221,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flex: 1,
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: wrenSpace[2],
     justifyContent: "flex-start",
     minHeight: 48,
@@ -250,7 +249,7 @@ const styles = StyleSheet.create({
   },
   unitLabel: {
     ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
+    color: wrenColors.gold,
     fontFamily: wrenFonts.monoRegular,
   },
   unitFocusRing: {

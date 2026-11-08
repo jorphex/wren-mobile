@@ -54,7 +54,7 @@ import { networkPresentationName } from "../../src/design/networkPresentation";
 import { compactAddress } from "../../src/design/addressPresentation";
 
 const emptyTokensImage =
-  require("../../assets/ui/empty-custom-tokens-v1.png") as number;
+  require("../../assets/ui/wren-empty-balances-v2.png") as number;
 
 interface LocalTokenManagementState {
   readonly accountId: string | undefined;

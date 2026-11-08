@@ -12,7 +12,6 @@ import {
   useState,
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import WrenVaultModule from "../modules/wren-vault";
 import { readProductState } from "../src/adapters/sqlite/productState";
@@ -30,7 +29,6 @@ import { WalletConnectProvider } from "../src/components/walletConnect/WalletCon
 import {
   useWrenReducedMotion,
   wrenColors,
-  wrenFonts,
   wrenSpace,
   wrenTextStyles,
 } from "../src/design/wren";
@@ -106,7 +104,7 @@ export default function RootLayout() {
 
   return (
     <View style={styles.root}>
-      <StatusBar style={qualificationBuild ? "dark" : "light"} />
+      <StatusBar style="light" />
       <BootstrapBoundary
         key={databaseAttempt}
         onRetry={retryDatabase}
@@ -126,29 +124,6 @@ export default function RootLayout() {
           <BootstrapPending />
         ) : null}
       </BootstrapBoundary>
-      {qualificationBuild ? <QualificationStatusMarker /> : null}
-    </View>
-  );
-}
-
-/**
- * Qualification identity occupies the status-bar inset already reserved by
- * each route. It must never become another layout row above the app.
- */
-function QualificationStatusMarker() {
-  const insets = useSafeAreaInsets();
-  return (
-    <View
-      accessibilityLabel="Qualification build. Test funds only."
-      accessibilityRole="alert"
-      pointerEvents="none"
-      style={[styles.qualificationStatus, { height: insets.top }]}
-    >
-      {insets.top >= 20 ? (
-        <Text numberOfLines={1} style={styles.qualificationText}>
-          TEST FUNDS
-        </Text>
-      ) : null}
     </View>
   );
 }
@@ -390,24 +365,6 @@ class BootstrapBoundary extends Component<
 
 const styles = StyleSheet.create({
   root: { backgroundColor: wrenColors.walletCanvas, flex: 1 },
-  qualificationStatus: {
-    alignItems: "center",
-    backgroundColor: wrenColors.danger,
-    left: 0,
-    justifyContent: "center",
-    position: "absolute",
-    right: 0,
-    top: 0,
-    zIndex: 100,
-  },
-  qualificationText: {
-    color: wrenColors.textInverse,
-    fontFamily: wrenFonts.uiBold,
-    fontSize: 12,
-    letterSpacing: 0.6,
-    lineHeight: 16,
-    textAlign: "center",
-  },
   systemPending: {
     backgroundColor: wrenColors.walletCanvas,
     flex: 1,

@@ -1,6 +1,6 @@
 import { forwardRef, useState } from "react";
 import type { TextInputProps } from "react-native";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 
 import {
   wrenBevels,
@@ -33,12 +33,17 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
       accessibilityLabel,
       accessibilityHint,
       accessibilityState,
+      cursorColor = wrenColors.focus,
       editable = true,
       error,
       label,
       labelVisible = true,
       leadingIcon,
       placeholderTextColor = wrenColors.textMuted,
+      selectionColor = Platform.OS === "ios"
+        ? wrenColors.focus
+        : wrenColors.textSelection,
+      selectionHandleColor = wrenColors.gold,
       style,
       supportingText,
       valueRole = "text",
@@ -91,6 +96,9 @@ export const WrenInput = forwardRef<TextInput, WrenInputProps>(
             }
             autoCorrect={valueRole === "technical" ? false : props.autoCorrect}
             editable={editable}
+            cursorColor={cursorColor}
+            selectionColor={selectionColor}
+            selectionHandleColor={selectionHandleColor}
             onFocus={(event) => {
               setFocused(true);
               props.onFocus?.(event);

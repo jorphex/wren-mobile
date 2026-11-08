@@ -27,6 +27,7 @@ import { WrenButton } from "../WrenButton";
 import { WrenFormSection } from "../WrenLedger";
 import { WrenInput } from "../WrenInput";
 import { WrenNotice } from "../WrenNotice";
+import { WrenFilmFrame } from "../WrenSurface";
 import {
   SendAddress,
   type ManualRecipientProvenance,
@@ -60,6 +61,7 @@ export const Erc20TransferComposer = forwardRef<
     resolvedRecipientAddress: string | undefined;
     selectedContact: Contact | undefined;
     signer: SecretAccount;
+    signerLabel?: string;
   }>
 >(function Erc20TransferComposer(props, headingRef) {
   const networkName = networkPresentationName(props.chain.id, props.chain.name);
@@ -102,7 +104,7 @@ export const Erc20TransferComposer = forwardRef<
     </Text>
   ) : null;
   return (
-    <>
+    <WrenFilmFrame>
       <Text
         ref={headingRef}
         accessibilityRole="header"
@@ -110,7 +112,7 @@ export const Erc20TransferComposer = forwardRef<
       >
         Send token
       </Text>
-      <WrenFormSection title="Asset">
+      <WrenFormSection embedded title="Asset">
         <Pressable
           accessibilityHint="Choose another asset or network"
           accessibilityLabel={`Sending with ${props.definition.symbol} on ${networkName}`}
@@ -136,12 +138,13 @@ export const Erc20TransferComposer = forwardRef<
             numberOfLines={1}
             style={styles.authorityAddress}
           >
+            {props.signerLabel ? `${props.signerLabel} · ` : "From "}
             {compactAddress(props.signer.address)}
           </Text>
           <Text style={styles.changeAsset}>Change</Text>
         </Pressable>
       </WrenFormSection>
-      <WrenFormSection title="Amount">
+      <WrenFormSection embedded title="Amount">
         <View style={styles.formSection}>
           <View
             style={[styles.amountRow, largeText && styles.amountRowLargeText]}
@@ -162,6 +165,7 @@ export const Erc20TransferComposer = forwardRef<
                 }
                 returnKeyType={props.selectedContact ? "done" : "next"}
                 placeholder="0"
+                style={styles.amountInput}
                 value={props.amountDecimal}
                 valueRole="technical"
               />
@@ -186,7 +190,7 @@ export const Erc20TransferComposer = forwardRef<
           ) : null}
         </View>
       </WrenFormSection>
-      <WrenFormSection title="To">
+      <WrenFormSection embedded title="Recipient">
         <View style={styles.formSection}>
           {props.selectedContact ? (
             <>
@@ -246,12 +250,15 @@ export const Erc20TransferComposer = forwardRef<
           )}
         </View>
       </WrenFormSection>
-      <WrenFormSection title="Fee">{props.feeControl}</WrenFormSection>
-    </>
+      <WrenFormSection embedded title="Fee">
+        {props.feeControl}
+      </WrenFormSection>
+    </WrenFilmFrame>
   );
 });
 
 const styles = StyleSheet.create({
+  amountInput: { fontSize: 26, lineHeight: 34, minHeight: 68 },
   composerSection: { gap: wrenSpace[2] },
   sectionLabel: {
     ...wrenTextStyles.caption,

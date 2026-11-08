@@ -62,6 +62,7 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenSelectionOption } from "../../src/components/WrenSelection";
 import { RecentRecipientSuggestions } from "../../src/components/recipients/RecentRecipientSuggestions";
@@ -1042,7 +1043,9 @@ export default function SendScreen() {
   const copyResolvedRecipient = useCallback(async () => {
     if (!resolvedRecipient) return;
     try {
-      await Clipboard.setStringAsync(resolvedRecipient.address);
+      if (!(await Clipboard.setStringAsync(resolvedRecipient.address)))
+        throw new Error("clipboard-write-failed");
+      wrenCopyFeedback();
       setCopyFeedback(true);
       if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
       copyFeedbackTimer.current = setTimeout(
@@ -1725,6 +1728,9 @@ export default function SendScreen() {
             usingMax={loading === "max"}
             ref={stageHeading}
             signer={publicState.signer}
+            signerLabel={
+              publicState.accountLabels[publicState.signer.id] ?? "Local wallet"
+            }
           />
           {vault.phase === "error" ? (
             <WrenNotice
@@ -2294,6 +2300,9 @@ function Erc20SendScreen({
       resolvedRecipientAddress={resolvedRecipient?.address}
       selectedContact={selectedContact}
       signer={publicState.signer}
+      signerLabel={
+        publicState.accountLabels[publicState.signer.id] ?? "Local wallet"
+      }
     />
   ) : portfolio.phase === "ready" ? (
     <WrenStateView

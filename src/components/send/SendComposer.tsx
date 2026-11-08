@@ -37,6 +37,7 @@ import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../WrenButton";
 import { WrenCameraScanner } from "../WrenCameraScanner";
 import { WrenInput } from "../WrenInput";
+import { WrenIcon } from "../WrenIcon";
 import { WrenFormSection } from "../WrenLedger";
 import { WrenSheet } from "../WrenSheet";
 import { WrenFilmFrame } from "../WrenSurface";
@@ -79,6 +80,7 @@ export const NativeTransferComposer = forwardRef<
     readonly onSetManualAddress: (value: string) => void;
     readonly onUseMax: () => void;
     readonly signer: SecretAccount;
+    readonly signerLabel?: string;
     readonly recipientValid: boolean;
     readonly recipientError: RecipientError | undefined;
     readonly recipientCopied: boolean;
@@ -171,7 +173,7 @@ export const NativeTransferComposer = forwardRef<
   }, []);
 
   return (
-    <>
+    <WrenFilmFrame>
       <Text
         ref={headingRef}
         accessibilityRole="header"
@@ -179,7 +181,7 @@ export const NativeTransferComposer = forwardRef<
       >
         New transfer
       </Text>
-      <WrenFormSection title="Asset">
+      <WrenFormSection embedded title="Asset">
         <Pressable
           accessibilityHint="Choose another asset or network"
           accessibilityLabel={`Sending with ${props.chain.nativeCurrency.symbol} on ${networkName}`}
@@ -201,12 +203,13 @@ export const NativeTransferComposer = forwardRef<
             numberOfLines={1}
             style={styles.authorityAddress}
           >
+            {props.signerLabel ? `${props.signerLabel} · ` : "From "}
             {compactAddress(props.signer.address)}
           </Text>
           <Text style={styles.changeAsset}>Change</Text>
         </Pressable>
       </WrenFormSection>
-      <WrenFormSection title="Amount">
+      <WrenFormSection embedded title="Amount">
         <WrenInput
           ref={amountRef}
           autoCorrect={false}
@@ -225,6 +228,7 @@ export const NativeTransferComposer = forwardRef<
             }
           }}
           placeholder="0"
+          style={styles.amountInput}
           returnKeyType={props.contact ? "done" : "next"}
           valueRole="technical"
           value={props.amountDecimal}
@@ -270,7 +274,7 @@ export const NativeTransferComposer = forwardRef<
           </Text>
         ) : null}
       </WrenFormSection>
-      <WrenFormSection title="To">
+      <WrenFormSection embedded title="Recipient">
         {props.contact ? (
           <>
             <ResolvedRecipient
@@ -333,6 +337,13 @@ export const NativeTransferComposer = forwardRef<
                 ref={recipientActionRef}
                 accessibilityLabel="Choose a Wren account or saved contact"
                 label="Address book"
+                icon={
+                  <WrenIcon
+                    name="contacts"
+                    color={wrenColors.textSecondary}
+                    size={18}
+                  />
+                }
                 fillHeight
                 onPress={props.onOpenContacts}
                 style={styles.secondaryButton}
@@ -342,6 +353,13 @@ export const NativeTransferComposer = forwardRef<
                 ref={scannerActionRef}
                 accessibilityLabel="Scan a recipient address"
                 label="Scan"
+                icon={
+                  <WrenIcon
+                    name="qr"
+                    color={wrenColors.textSecondary}
+                    size={18}
+                  />
+                }
                 fillHeight
                 onPress={props.onOpenScanner}
                 style={styles.secondaryButton}
@@ -353,9 +371,11 @@ export const NativeTransferComposer = forwardRef<
         )}
       </WrenFormSection>
       {props.feeControl ? (
-        <WrenFormSection title="Fee">{props.feeControl}</WrenFormSection>
+        <WrenFormSection embedded title="Fee">
+          {props.feeControl}
+        </WrenFormSection>
       ) : null}
-    </>
+    </WrenFilmFrame>
   );
 });
 
@@ -395,6 +415,11 @@ function ResolvedRecipient({
           pressed && styles.pressed,
         ]}
       >
+        <WrenIcon
+          name={copied ? "check" : "copy"}
+          color={copied ? wrenColors.success : wrenColors.gold}
+          size={17}
+        />
         <Text style={styles.copyRecipientText}>
           {copied ? "Copied" : "Copy"}
         </Text>
@@ -711,6 +736,7 @@ export function SendFeeControl({
 }
 
 const styles = StyleSheet.create({
+  amountInput: { fontSize: 26, lineHeight: 34, minHeight: 68 },
   value: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
@@ -782,6 +808,8 @@ const styles = StyleSheet.create({
   copyRecipientButton: {
     alignItems: "center",
     justifyContent: "center",
+    flexDirection: "row",
+    gap: wrenSpace[1],
     minHeight: 48,
     minWidth: 56,
     paddingHorizontal: wrenSpace[2],
@@ -891,10 +919,11 @@ const styles = StyleSheet.create({
   recipientSectionLabel: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiSemibold,
+    fontFamily: wrenFonts.uiHeadingSemibold,
+    fontSize: 14,
+    lineHeight: 20,
     marginBottom: wrenSpace[1],
     marginTop: wrenSpace[2],
-    textTransform: "uppercase",
   },
   scanFeedback: { gap: wrenSpace[3], marginTop: wrenSpace[3] },
   contactRow: {

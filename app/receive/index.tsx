@@ -19,6 +19,7 @@ import { useChainRegistry } from "../../src/application/useChainRegistry";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
+import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenListRow } from "../../src/components/WrenListRow";
@@ -31,6 +32,7 @@ import {
 } from "../../src/components/WrenSelection";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenStateView } from "../../src/components/WrenStateView";
+import { WrenMark } from "../../src/components/WrenMark";
 import {
   WrenFilmFrame,
   WrenSunkenWell,
@@ -164,7 +166,7 @@ export default function ReceiveScreen() {
     }
   }, [account, allNetworks, amountState.amount, amountState.error, chain]);
   const canSharePaymentRequest = Boolean(paymentUri && !amountState.error);
-  const qrFrameSize = Math.max(120, Math.min(144, width - wrenSpace[12]));
+  const qrFrameSize = Math.max(120, Math.min(176, width - wrenSpace[12]));
   const qrIsAddressOnly = allNetworks || amountState.amount === undefined;
   const qrLabel =
     account && (allNetworks || chain)
@@ -184,8 +186,10 @@ export default function ReceiveScreen() {
     systemAction.run(async () => {
       setCopyError(undefined);
       try {
-        await Clipboard.setStringAsync(address);
+        if (!(await Clipboard.setStringAsync(address)))
+          throw new Error("clipboard-write-failed");
         if (generation !== copyGeneration.current) return;
+        wrenCopyFeedback();
         setCopiedAddress(address);
         AccessibilityInfo.announceForAccessibility("Address copied");
         if (copyTimer.current) clearTimeout(copyTimer.current);
@@ -272,6 +276,7 @@ export default function ReceiveScreen() {
                     : "Enter a valid amount or remove it before sharing the payment request"
                 }
                 disabled={!canSharePaymentRequest}
+                fillHeight
                 label={allNetworks ? "Share address" : "Share request"}
                 onPress={sharePaymentRequest}
                 style={styles.shelfAction}
@@ -279,13 +284,27 @@ export default function ReceiveScreen() {
               />
               <WrenButton
                 accessibilityHint="Copies the complete account address"
+                fillHeight
+                icon={
+                  <WrenIcon
+                    color={
+                      copiedAddress === account.address
+                        ? wrenColors.success
+                        : wrenColors.textInverse
+                    }
+                    name={copiedAddress === account.address ? "check" : "copy"}
+                    size={18}
+                  />
+                }
+                variant={
+                  copiedAddress === account.address ? "success" : "primary"
+                }
                 label={
                   copiedAddress === account.address
                     ? "Address copied"
                     : "Copy address"
                 }
                 onPress={copyAddress}
-                feedback="impact"
                 style={styles.shelfAction}
               />
             </WrenActionShelf>
@@ -347,6 +366,15 @@ export default function ReceiveScreen() {
           <>
             <WrenFilmFrame seed={19}>
               <WrenSunkenWell style={styles.requestWell}>
+                <View style={styles.cardHeading}>
+                  <WrenIcon
+                    color={wrenColors.textSecondary}
+                    name="receive"
+                    size={20}
+                  />
+                  <Text style={styles.cardHeadingLabel}>Ready to receive</Text>
+                  <WrenMark size={28} />
+                </View>
                 <View style={styles.destination}>
                   {canChooseAccount ? (
                     <Pressable
@@ -400,6 +428,7 @@ export default function ReceiveScreen() {
                 ) : null}
 
                 <View style={styles.addressBlock}>
+                  <Text style={styles.addressLabel}>Wallet address</Text>
                   <Text
                     accessibilityLabel={`Full address ${account.address}`}
                     selectable
@@ -527,8 +556,23 @@ const styles = StyleSheet.create({
   content: { gap: wrenSpace[4] },
   requestWell: {
     alignItems: "stretch",
-    gap: wrenSpace[3],
-    padding: wrenSpace[3],
+    gap: wrenSpace[4],
+    padding: wrenSpace[4],
+  },
+  cardHeading: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: wrenSpace[2],
+  },
+  cardHeadingLabel: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+    flex: 1,
+  },
+  addressLabel: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textMuted,
+    marginBottom: wrenSpace[2],
   },
   destination: { alignItems: "center" },
   accountCapability: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
@@ -541,14 +585,14 @@ const styles = StyleSheet.create({
   },
   accountChoicePressed: { opacity: 0.72 },
   accountName: {
-    ...wrenTextStyles.body,
+    ...wrenTextStyles.heading,
     color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiMedium,
+    fontFamily: wrenFonts.uiHeadingSemibold,
   },
   accountNameStatic: {
-    ...wrenTextStyles.body,
+    ...wrenTextStyles.heading,
     color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiMedium,
+    fontFamily: wrenFonts.uiHeadingSemibold,
     minHeight: 48,
     paddingVertical: wrenSpace[3],
   },
@@ -559,6 +603,8 @@ const styles = StyleSheet.create({
   qrFrame: {
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: "#D3D8D0",
+    borderRadius: 4,
   },
   addressOnlyCue: {
     color: wrenColors.textMuted,

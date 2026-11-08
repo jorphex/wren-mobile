@@ -77,6 +77,7 @@ import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { assetChainColorFor } from "../../src/components/assets/AssetMark";
 import {
@@ -1360,7 +1361,9 @@ export default function HomeScreen() {
   const copyDisplayAddress = async () => {
     if (!displayAccount) return;
     try {
-      await Clipboard.setStringAsync(displayAccount.address);
+      if (!(await Clipboard.setStringAsync(displayAccount.address)))
+        throw new Error("clipboard-write-failed");
+      wrenCopyFeedback();
       setCopiedFeedback();
       AccessibilityInfo.announceForAccessibility("Address copied");
     } catch {

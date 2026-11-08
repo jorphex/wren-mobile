@@ -22,6 +22,7 @@ import {
 } from "../../design/wren";
 import { compactAddress } from "../../design/addressPresentation";
 import { WrenIcon, type WrenIconName } from "../WrenIcon";
+import { WrenPendingPulse } from "../WrenPendingPulse";
 import { activityTokenAmountLabel } from "./activityAssetPresentation";
 import {
   activityNativeSymbol,
@@ -257,7 +258,7 @@ export function ActivityTimelineRow({
   const summary = (
     <>
       <View style={[styles.summary, largeText && styles.summaryLarge]}>
-        <StatusTile status={entry.status} />
+        <StatusTile entry={entry} />
         <View
           style={[styles.summaryCopy, largeText && styles.summaryCopyLarge]}
         >
@@ -327,16 +328,29 @@ export function ActivityTimelineRow({
   );
 }
 
-function StatusTile({ status }: { readonly status: ActivityTimelineStatus }) {
+function StatusTile({ entry }: { readonly entry: ActivityTimelineEntry }) {
+  const status = entry.status;
   const tone = STATUS_TONES[status];
+  const ordinary = status === "confirmed" || status === "submitted";
+  const icon = ordinary
+    ? entry.kind === "incoming-erc20"
+      ? "receive"
+      : entry.kind === "native-transfer" || entry.kind === "erc20-transfer"
+        ? "send"
+        : STATUS_ICONS[status]
+    : STATUS_ICONS[status];
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={styles.tile}
+    <WrenPendingPulse
+      active={status === "submitted" && entry.freshness === "fresh"}
     >
-      <WrenIcon color={tone} name={STATUS_ICONS[status]} size={18} />
-    </View>
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={styles.tile}
+      >
+        <WrenIcon color={tone} name={icon} size={18} />
+      </View>
+    </WrenPendingPulse>
   );
 }
 
@@ -344,7 +358,7 @@ const styles = StyleSheet.create({
   row: {
     minHeight: 56,
     paddingHorizontal: wrenSpace[3],
-    paddingVertical: wrenSpace[1],
+    paddingVertical: wrenSpace[2],
   },
   rowWithDetail: { paddingBottom: wrenSpace[2] },
   summary: {
@@ -368,13 +382,13 @@ const styles = StyleSheet.create({
     alignItems: "baseline",
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: wrenSpace[2],
+    gap: wrenSpace[1],
   },
   primaryLineLarge: { alignItems: "flex-start", flexDirection: "column" },
   title: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiMedium,
-    fontSize: 14,
+    fontSize: 13,
     lineHeight: 18,
   },
   context: {
@@ -394,8 +408,8 @@ const styles = StyleSheet.create({
   amount: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.monoMedium,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 14,
+    lineHeight: 20,
   },
   detail: {
     ...wrenTextStyles.small,

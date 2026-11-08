@@ -10,6 +10,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenFilmFrame, WrenSunkenWell } from "../WrenSurface";
+import { WrenIcon } from "../WrenIcon";
 import {
   transactionLifecyclePresentation,
   replacementLifecyclePresentation,
@@ -44,11 +45,28 @@ export function TransactionLifecycle({
           accessibilityLiveRegion="polite"
           accessibilityRole="summary"
         >
-          <View style={styles.copy}>
-            <Text style={[styles.title, { color: tone }]}>
-              {presentation.title}
-            </Text>
-            <Text style={styles.detail}>{presentation.detail}</Text>
+          <View style={styles.statusLead}>
+            <View style={styles.statusMark}>
+              <WrenIcon
+                color={tone}
+                name={
+                  presentation.tone === "success"
+                    ? "check"
+                    : presentation.tone === "danger"
+                      ? "failed"
+                      : presentation.tone === "warning"
+                        ? "alert"
+                        : "clock"
+                }
+                size={23}
+              />
+            </View>
+            <View style={styles.copy}>
+              <Text style={[styles.title, { color: tone }]}>
+                {presentation.title}
+              </Text>
+              <Text style={styles.detail}>{presentation.detail}</Text>
+            </View>
           </View>
           <View
             accessibilityElementsHidden
@@ -118,10 +136,23 @@ function toneColor(tone: TransactionLifecyclePresentation["tone"]): string {
 
 const styles = StyleSheet.create({
   well: { gap: wrenSpace[4], padding: wrenSpace[4] },
-  copy: { gap: wrenSpace[1] },
+  statusLead: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: wrenSpace[3],
+  },
+  statusMark: {
+    alignItems: "center",
+    justifyContent: "center",
+    height: 42,
+    width: 42,
+    backgroundColor: wrenColors.panelStrong,
+    borderRadius: 9,
+  },
+  copy: { gap: wrenSpace[1], flex: 1 },
   title: {
-    ...wrenTextStyles.body,
-    fontFamily: wrenFonts.uiSemibold,
+    ...wrenTextStyles.heading,
+    fontFamily: wrenFonts.uiHeadingSemibold,
   },
   detail: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
   steps: {

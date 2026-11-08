@@ -4,6 +4,7 @@ import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
+import { WrenBackground } from "../../src/components/WrenBackground";
 import {
   wrenColors,
   wrenFonts,
@@ -30,67 +31,70 @@ export default function WalletTabsLayout() {
   const tabBarHeight = tabBarContentHeight + insets.bottom;
 
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        animation: "none",
-        freezeOnBlur: false,
-        sceneStyle: { backgroundColor: wrenColors.walletCanvas },
-        tabBarActiveTintColor: wrenColors.gold,
-        tabBarInactiveTintColor: wrenColors.textMuted,
-        tabBarAllowFontScaling: true,
-        tabBarBackground: TabBarBackground,
-        tabBarHideOnKeyboard: true,
-        tabBarIconStyle: styles.icon,
-        tabBarItemStyle: [styles.item, largeText && styles.itemLarge],
-        tabBarLabelStyle: {
-          fontFamily: wrenFonts.monoMedium,
-          fontSize: 10,
-          letterSpacing: 1.2,
-          lineHeight: 14,
-        },
-        tabBarStyle: {
-          backgroundColor: "transparent",
-          borderTopWidth: 0,
-          height: tabBarHeight,
-          paddingBottom: insets.bottom + 4,
-          paddingTop: 4,
-        },
-      }}
-    >
-      <Tabs.Screen
-        name="index"
-        options={{
-          tabBarAccessibilityLabel: "Wallet tab",
-          tabBarIcon: tabIcon("wallet"),
-          title: "WALLET",
+    <WrenBackground>
+      <Tabs
+        screenOptions={{
+          headerShown: false,
+          animation: "none",
+          freezeOnBlur: false,
+          sceneStyle: { backgroundColor: "transparent" },
+          tabBarActiveTintColor: wrenColors.gold,
+          tabBarInactiveTintColor: wrenColors.textMuted,
+          tabBarAllowFontScaling: true,
+          tabBarBackground: TabBarBackground,
+          tabBarHideOnKeyboard: true,
+          tabBarIconStyle: styles.icon,
+          tabBarItemStyle: [styles.item, largeText && styles.itemLarge],
+          tabBarLabelStyle: {
+            fontFamily: wrenFonts.uiSemibold,
+            fontSize: 12,
+            letterSpacing: 0,
+            lineHeight: 16,
+          },
+          tabBarStyle: {
+            backgroundColor: "transparent",
+            borderTopWidth: 0,
+            elevation: 0,
+            height: tabBarHeight,
+            paddingBottom: insets.bottom + 4,
+            paddingTop: 4,
+          },
         }}
-      />
-      <Tabs.Screen
-        name="activity"
-        options={{
-          tabBarAccessibilityLabel: "Activity tab",
-          tabBarIcon: tabIcon("clock"),
-          title: "ACTIVITY",
-        }}
-      />
-      <Tabs.Screen
-        name="earn"
-        options={{
-          tabBarAccessibilityLabel: "Earn tab",
-          tabBarIcon: tabIcon("sprout"),
-          title: "EARN",
-        }}
-      />
-      <Tabs.Screen
-        name="control"
-        options={{
-          tabBarAccessibilityLabel: "Control tab",
-          tabBarIcon: tabIcon("settings"),
-          title: "CONTROL",
-        }}
-      />
-    </Tabs>
+      >
+        <Tabs.Screen
+          name="index"
+          options={{
+            tabBarAccessibilityLabel: "Wallet tab",
+            tabBarIcon: tabIcon("wallet"),
+            title: "Wallet",
+          }}
+        />
+        <Tabs.Screen
+          name="activity"
+          options={{
+            tabBarAccessibilityLabel: "Activity tab",
+            tabBarIcon: tabIcon("clock"),
+            title: "Activity",
+          }}
+        />
+        <Tabs.Screen
+          name="earn"
+          options={{
+            tabBarAccessibilityLabel: "Earn tab",
+            tabBarIcon: tabIcon("sprout"),
+            title: "Earn",
+          }}
+        />
+        <Tabs.Screen
+          name="control"
+          options={{
+            tabBarAccessibilityLabel: "Control tab",
+            tabBarIcon: tabIcon("settings"),
+            title: "Control",
+          }}
+        />
+      </Tabs>
+    </WrenBackground>
   );
 }
 
@@ -100,7 +104,6 @@ function TabBarBackground() {
 
 const styles = StyleSheet.create({
   background: {
-    backgroundColor: "rgba(7, 9, 7, 0.96)",
     borderTopColor: "rgba(61, 73, 63, 0.42)",
     borderTopWidth: StyleSheet.hairlineWidth,
     bottom: 0,

@@ -3,35 +3,35 @@ import { AccessibilityInfo, useWindowDimensions } from "react-native";
 import type { TextStyle, ViewStyle } from "react-native";
 
 /**
- * Perch's dark-native Wren palette. Mobile uses one warm near-black canvas,
- * one gold action hierarchy, quiet green surfaces, and semantic state colors.
+ * Desktop's dark Wren palette, with the approved mobile surface construction.
+ * Color roles follow resources/base.styl at Desktop 2bc9212e.
  */
 export const wrenColors = {
   walletCanvas: "#070907",
-  subtle: "#0D100C",
+  subtle: "#0E1210",
   elevated: "#141A16",
-  panel: "#111713",
+  panel: "#171D19",
   panelStrong: "#1D251F",
-  card: "#111713",
-  hover: "#1B1F19",
-  active: "#242720",
+  card: "#171D19",
+  hover: "#1A211C",
+  active: "#202A23",
   inset: "#070A08",
   overlay: "#0C100E",
-  borderSubtle: "rgba(150, 182, 150, 0.10)",
+  borderSubtle: "rgba(137, 149, 139, 0.10)",
   border: "#3D493F",
   borderStrong: "#5A695C",
-  textPrimary: "#F2EFE8",
-  textSecondary: "#D6D2C8",
-  textTertiary: "#97917F",
-  textMuted: "#97917F",
-  textDisabled: "#6D7568",
-  textInverse: "#12150F",
+  textPrimary: "#F2F4EF",
+  textSecondary: "#D0D6CE",
+  textTertiary: "#A9B3AA",
+  textMuted: "#89958B",
+  textDisabled: "#6E796F",
+  // One RGB step darker than Desktop inverse ink for pressed-gold contrast.
+  textInverse: "#11140E",
+  textSelection: "rgba(242, 244, 239, 0.20)",
   gold: "#A68A61",
   goldHover: "#B79A70",
   goldActive: "#947953",
   goldSoft: "rgba(166, 138, 97, 0.075)",
-  /** Warm dusk accent for the balance horizon's faint sunset glow. */
-  ember: "#B25C28",
   moss: "#87A880",
   mossHover: "#98BA90",
   mossActive: "#75956F",
@@ -62,16 +62,15 @@ export const wrenColors = {
   bevelDeep: "#050806",
   sunkenEdge: "#020403",
   sunkenLift: "#2B352D",
-  separator: "rgba(150, 182, 150, 0.10)",
-  selectionInset: "#30291E",
-  selectionInsetBorder: "#6E5B3F",
-  /* Desktop-verified card material (base.styl --wren-surface-card): translucent
-     over the canvas + top fade + grain, so the atmosphere bleeds through
-     instead of sitting on an opaque plate. */
-  filmFrame: "rgba(10, 15, 12, 0.38)",
-  filmFrameBorder: "rgba(150, 182, 150, 0.16)",
+  separator: "rgba(137, 149, 139, 0.10)",
+  selectionInset: "#29231B",
+  selectionInsetBorder: "#947953",
+  /* Matte charcoal collections retain a little canvas atmosphere and a quiet
+     warm edge. Depth belongs to controls rather than every content group. */
+  filmFrame: "rgba(14, 18, 15, 0.64)",
+  filmFrameBorder: "rgba(137, 149, 139, 0.40)",
   primaryBevelDeep: "#513E28",
-  primaryBevelLight: "#C8AC81",
+  primaryBevelLight: "#B79A70",
   primaryBevelDark: "#816A47",
   dangerBevelDeep: "#160706",
   dangerBevelDark: "#5B2D29",
@@ -114,30 +113,30 @@ export const wrenRadii = {
 
 export const wrenType = {
   display: 32,
-  /** Deliberately quieter than display for the privacy-sensitive wallet total. */
-  balance: 29,
-  title: 19,
+  /** Exact figures anchor the overview; the existing privacy control masks them. */
+  balance: 32,
+  title: 22,
   heading: 18,
   sheetTitle: 18,
   body: 14,
   control: 14,
   small: 12,
   caption: 12,
-  tabTitle: 19,
+  tabTitle: 28,
 } as const;
 
 export const wrenLineHeights = {
   display: 38,
-  balance: 34,
-  title: 24,
+  balance: 40,
+  title: 28,
   heading: 23,
   sheetTitle: 25,
-  body: 19,
+  body: 20,
   control: 19,
   small: 17,
   caption: 16,
   mono: 17,
-  tabTitle: 25,
+  tabTitle: 34,
 } as const;
 
 /**
@@ -166,15 +165,15 @@ export const wrenTextStyles = {
     lineHeight: wrenLineHeights.display,
   },
   balance: {
-    color: wrenColors.textSecondary,
-    fontFamily: wrenFonts.uiRegular,
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.monoMedium,
     fontSize: wrenType.balance,
-    letterSpacing: -0.25,
+    letterSpacing: -1.1,
     lineHeight: wrenLineHeights.balance,
   },
   title: {
     color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.uiHeadingSemibold,
+    fontFamily: wrenFonts.uiHeadingBold,
     fontSize: wrenType.title,
     letterSpacing: -0.24,
     lineHeight: wrenLineHeights.title,
@@ -225,17 +224,17 @@ export const wrenTextStyles = {
  */
 export const wrenShadows = {
   frame: {
-    elevation: 2,
+    elevation: 0,
     shadowColor: wrenColors.shadow,
     shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.5,
-    shadowRadius: 26,
+    shadowOpacity: 0,
+    shadowRadius: 0,
   },
   control: {
-    elevation: 2,
+    elevation: 1,
     shadowColor: wrenColors.shadow,
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.28,
+    shadowOpacity: 0.18,
     shadowRadius: 4,
   },
   raised: {
@@ -254,7 +253,7 @@ export const wrenShadows = {
  */
 export const wrenBevels = {
   neutral: {
-    backgroundColor: wrenColors.subtle,
+    backgroundColor: wrenColors.elevated,
     borderBottomColor: wrenColors.bevelDeep,
     borderLeftColor: wrenColors.bevelLight,
     borderRightColor: wrenColors.bevelDark,
@@ -278,7 +277,7 @@ export const wrenBevels = {
     borderWidth: 1,
   },
   sunken: {
-    backgroundColor: "rgba(5, 8, 6, 0.58)",
+    backgroundColor: wrenColors.inset,
     borderBottomColor: wrenColors.sunkenLift,
     borderBottomWidth: 1,
     borderLeftColor: wrenColors.sunkenEdge,

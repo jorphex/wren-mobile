@@ -45,10 +45,12 @@ import { WrenSheet } from "../WrenSheet";
 import { WrenStateView } from "../WrenStateView";
 import { ActivityTimelineRow } from "./ActivityTimelineList";
 import { activityNetworkLabel } from "./activityNetworkPresentation";
+import { compactAddress } from "../../design/addressPresentation";
 
 const NO_ARCHIVED_ACTIVITY: ReadonlySet<string> = new Set();
 
 export function ActivityScreen({
+  accountScope,
   snapshot,
   onBack,
   onClear,
@@ -61,6 +63,7 @@ export function ActivityScreen({
   onOpenNetworkHistory,
   incomingUnavailable = false,
 }: {
+  readonly accountScope?: Readonly<{ label: string; address: string }>;
   readonly networkHistory?: readonly { label: string; url: string }[];
   readonly onOpenNetworkHistory?: (url: string) => void;
   readonly incomingUnavailable?: boolean;
@@ -112,6 +115,11 @@ export function ActivityScreen({
         presentation={onBack ? "route" : "tab"}
         scroll={false}
         title="Activity"
+        {...(accountScope
+          ? {
+              subtitle: `${accountScope.label} · ${compactAddress(accountScope.address)}`,
+            }
+          : {})}
       >
         <View style={styles.screenStack}>
           <Text accessibilityLiveRegion="polite" style={styles.visuallyHidden}>
@@ -588,12 +596,11 @@ const styles = StyleSheet.create({
   },
   timelineLabel: {
     flex: 1,
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoSemibold,
-    fontSize: 12,
-    letterSpacing: 1.4,
-    lineHeight: 16,
-    textTransform: "uppercase",
+    color: wrenColors.textSecondary,
+    fontFamily: wrenFonts.uiHeadingSemibold,
+    fontSize: 14,
+    letterSpacing: 0.1,
+    lineHeight: 20,
   },
   content: {
     flexGrow: 1,
@@ -652,8 +659,7 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[6],
   },
   emptyTitle: {
-    ...wrenTextStyles.body,
-    fontFamily: wrenTextStyles.heading.fontFamily,
+    ...wrenTextStyles.heading,
   },
   emptyMessage: {
     ...wrenTextStyles.small,

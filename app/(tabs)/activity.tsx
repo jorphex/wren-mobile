@@ -11,6 +11,7 @@ import {
   type ActivityTimelineEntry,
 } from "../../src/application/activityTimeline";
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
+import { useAccountProfiles } from "../../src/application/useAccountProfiles";
 import { useActivityTimeline } from "../../src/application/useActivityTimeline";
 import { refreshConfiguredIncomingErc20Activity } from "../../src/application/incomingErc20Activity";
 import { createIncomingActivityRefresh } from "../../src/application/incomingActivityRefresh";
@@ -31,6 +32,11 @@ export default function ActivityRoute() {
   const clearAction = useSingleAction();
   const timeline = useActivityTimeline(database);
   const accountRegistry = useAccountRegistry(database);
+  const accountProfiles = useAccountProfiles(database);
+  const selectedAccount =
+    accountRegistry.phase === "ready"
+      ? accountRegistry.snapshot.selected
+      : undefined;
   const chains = useChainRegistry(database);
   const [incomingUnavailable, setIncomingUnavailable] = useState(false);
   const networkHistory = useMemo(() => {
@@ -243,6 +249,18 @@ export default function ActivityRoute() {
   return (
     <>
       <ActivityScreen
+        {...(selectedAccount
+          ? {
+              accountScope: {
+                label:
+                  accountProfiles.get(selectedAccount.id)?.label ??
+                  (selectedAccount.type === "watch"
+                    ? "Watch account"
+                    : "Local wallet"),
+                address: selectedAccount.address,
+              },
+            }
+          : {})}
         networkHistory={networkHistory}
         incomingUnavailable={incomingUnavailable}
         onOpenNetworkHistory={(url) => {

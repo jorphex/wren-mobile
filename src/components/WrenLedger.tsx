@@ -40,6 +40,8 @@ export type WrenFormSectionProps = PropsWithChildren<{
   readonly accessory?: ReactNode;
   readonly footer?: ReactNode;
   readonly style?: StyleProp<ViewStyle>;
+  /** Join fields inside a caller-owned collection instead of nesting cards. */
+  readonly embedded?: boolean;
 }>;
 
 function sectionFilmSeed(title: string | undefined): number {
@@ -112,26 +114,34 @@ export function WrenFormSection({
   accessory,
   children,
   footer,
+  embedded = false,
   style,
   title,
 }: WrenFormSectionProps) {
   const largeText = useWrenLargeTextLayout();
+  const fields = (
+    <>
+      <View style={[styles.sectionHeader, largeText && styles.headerLargeText]}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>
+          {title}
+        </Text>
+        {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
+      </View>
+      <View style={styles.formFlow}>{children}</View>
+    </>
+  );
   return (
-    <View style={[styles.section, style]}>
-      <WrenFilmFrame
-        contentStyle={styles.collection}
-        seed={sectionFilmSeed(title)}
-      >
-        <View
-          style={[styles.sectionHeader, largeText && styles.headerLargeText]}
+    <View style={[styles.section, embedded && styles.embeddedSection, style]}>
+      {embedded ? (
+        fields
+      ) : (
+        <WrenFilmFrame
+          contentStyle={styles.collection}
+          seed={sectionFilmSeed(title)}
         >
-          <Text accessibilityRole="header" style={styles.sectionTitle}>
-            {title}
-          </Text>
-          {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
-        </View>
-        <View style={styles.formFlow}>{children}</View>
-      </WrenFilmFrame>
+          {fields}
+        </WrenFilmFrame>
+      )}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );
@@ -227,6 +237,7 @@ export function WrenFactRow({
 
 const styles = StyleSheet.create({
   section: { gap: wrenSpace[2] },
+  embeddedSection: { gap: 0 },
   sectionHeader: {
     alignItems: "center",
     flexDirection: "row",
@@ -240,12 +251,11 @@ const styles = StyleSheet.create({
   flowHeader: { paddingHorizontal: 0 },
   headerLargeText: { alignItems: "flex-start", flexDirection: "column" },
   sectionTitle: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.monoSemibold,
-    fontSize: 12,
-    letterSpacing: 1.4,
-    lineHeight: 16,
-    textTransform: "uppercase",
+    color: wrenColors.textSecondary,
+    fontFamily: wrenFonts.uiHeadingSemibold,
+    fontSize: 14,
+    letterSpacing: 0.1,
+    lineHeight: 20,
   },
   accessory: { flexShrink: 1 },
   flow: { gap: wrenSpace[3] },

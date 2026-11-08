@@ -29,7 +29,7 @@ export function WrenBackground({
     <View style={[styles.root, style]} testID={testID}>
       <LinearGradient
         colors={[
-          "rgba(201, 181, 148, 0.09)",
+          "rgba(201, 181, 148, 0.10)",
           "rgba(201, 181, 148, 0.025)",
           "rgba(201, 181, 148, 0)",
         ]}
@@ -48,7 +48,7 @@ export function WrenBackground({
               rx="100%"
               ry="100%"
             >
-              <Stop offset="0" stopColor="#5c365c" stopOpacity={0.1} />
+              <Stop offset="0" stopColor="#5c365c" stopOpacity={0.24} />
               <Stop offset="1" stopColor="#5c365c" stopOpacity={0} />
             </RadialGradient>
           </Defs>
@@ -65,7 +65,7 @@ export function WrenBackground({
               rx="100%"
               ry="100%"
             >
-              <Stop offset="0" stopColor="#2e5844" stopOpacity={0.12} />
+              <Stop offset="0" stopColor="#2e5844" stopOpacity={0.24} />
               <Stop offset="1" stopColor="#2e5844" stopOpacity={0} />
             </RadialGradient>
           </Defs>
@@ -118,7 +118,7 @@ const styles = StyleSheet.create({
   grain: {
     bottom: 0,
     left: 0,
-    opacity: 0.045,
+    mixBlendMode: "overlay",
     position: "absolute",
     right: 0,
     top: 0,

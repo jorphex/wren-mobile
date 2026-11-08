@@ -57,6 +57,50 @@ export function HomeAccountHeader({
   const networkPress = useWrenPressFeedback();
   return (
     <View style={[styles.root, largeText && styles.rootLargeText]}>
+      <View style={styles.brandRow}>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={styles.brand}
+        >
+          <WrenMark size={36} />
+          <Text style={styles.wordmark}>Wren</Text>
+        </View>
+        <View style={[styles.actions, largeText && styles.actionsLargeText]}>
+          <AnimatedPressable
+            ref={networkLauncherRef}
+            accessibilityHint="Choose which networks Wallet shows"
+            accessibilityLabel={`Network scope, ${networkName}`}
+            accessibilityRole="button"
+            hitSlop={6}
+            onPress={onOpenNetwork}
+            onPressIn={networkPress.onPressIn}
+            onPressOut={networkPress.onPressOut}
+            style={[
+              styles.network,
+              largeText && styles.networkLargeText,
+              networkPress.style,
+              networkPress.pressed && styles.networkPressed,
+            ]}
+          >
+            <View
+              accessibilityElementsHidden
+              style={[
+                styles.networkIndicator,
+                { backgroundColor: networkColor },
+              ]}
+            />
+            <Text numberOfLines={1} style={styles.networkName}>
+              {networkName}
+            </Text>
+            <WrenIcon
+              color={wrenColors.textMuted}
+              name="chevron-down"
+              size={14}
+            />
+          </AnimatedPressable>
+        </View>
+      </View>
       <View style={styles.accountGroup}>
         <Pressable
           ref={accountLauncherRef}
@@ -71,7 +115,11 @@ export function HomeAccountHeader({
           ]}
         >
           <View accessibilityElementsHidden style={styles.accountMark}>
-            <WrenMark size={22} />
+            <WrenIcon
+              color={wrenColors.gold}
+              name={accountType === "watch" ? "account" : "wallet"}
+              size={20}
+            />
           </View>
           <View style={styles.identity}>
             <Text
@@ -113,37 +161,6 @@ export function HomeAccountHeader({
           />
         </Pressable>
       </View>
-      <View style={[styles.actions, largeText && styles.actionsLargeText]}>
-        <AnimatedPressable
-          ref={networkLauncherRef}
-          accessibilityHint="Choose which networks Wallet shows"
-          accessibilityLabel={`Network scope, ${networkName}`}
-          accessibilityRole="button"
-          hitSlop={6}
-          onPress={onOpenNetwork}
-          onPressIn={networkPress.onPressIn}
-          onPressOut={networkPress.onPressOut}
-          style={[
-            styles.network,
-            largeText && styles.networkLargeText,
-            networkPress.style,
-            networkPress.pressed && styles.networkPressed,
-          ]}
-        >
-          <View
-            accessibilityElementsHidden
-            style={[styles.networkIndicator, { backgroundColor: networkColor }]}
-          />
-          <Text numberOfLines={1} style={styles.networkName}>
-            {networkName}
-          </Text>
-          <WrenIcon
-            color={wrenColors.textMuted}
-            name="chevron-down"
-            size={14}
-          />
-        </AnimatedPressable>
-      </View>
     </View>
   );
 }
@@ -152,13 +169,29 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const styles = StyleSheet.create({
   root: {
+    alignItems: "stretch",
+    flexDirection: "column",
+    gap: wrenSpace[2],
+    minHeight: 104,
+  },
+  rootLargeText: { alignItems: "stretch" },
+  brandRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: wrenSpace[1],
-    minHeight: 40,
+    gap: wrenSpace[3],
+    justifyContent: "space-between",
+    minHeight: 48,
   },
-  rootLargeText: { alignItems: "stretch", flexDirection: "column" },
+  brand: { alignItems: "center", flexDirection: "row", gap: wrenSpace[1] },
+  wordmark: {
+    color: wrenColors.textPrimary,
+    fontFamily: wrenFonts.uiHeadingBold,
+    fontSize: 27,
+    lineHeight: 34,
+    letterSpacing: -0.8,
+  },
   accountGroup: {
+    alignSelf: "stretch",
     alignItems: "center",
     flex: 1,
     flexDirection: "row",
@@ -170,7 +203,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     gap: wrenSpace[1],
-    minHeight: 40,
+    minHeight: 48,
     minWidth: 0,
     paddingRight: wrenSpace[1],
   },
@@ -193,13 +226,13 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
   },
   actions: { alignItems: "center", flexDirection: "row", flexShrink: 0 },
-  actionsLargeText: { alignSelf: "stretch" },
+  actionsLargeText: { alignSelf: "center", flex: 1, minWidth: 0 },
   iconAction: {
     alignItems: "center",
     borderRadius: wrenRadii.control,
     justifyContent: "center",
-    height: 32,
-    width: 32,
+    height: 48,
+    width: 48,
   },
   network: {
     ...wrenShadows.control,
@@ -211,7 +244,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[1],
     justifyContent: "center",
     maxWidth: 148,
-    minHeight: 40,
+    minHeight: 48,
     paddingHorizontal: wrenSpace[2],
   },
   networkLargeText: { flex: 1, maxWidth: undefined },

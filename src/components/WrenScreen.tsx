@@ -65,6 +65,8 @@ export function WrenScreen({
   const tabRoot = presentation === "tab";
   const fixedShelf = actionShelf ?? footer;
   const hasRouteHeader = !tabRoot && (onBack !== undefined || headerAction);
+  // Tab roots share the navigator's full-height canvas, including its tab bar.
+  const Background = tabRoot ? View : WrenBackground;
   const content = (
     <View style={[styles.content, tabRoot && styles.tabContent, contentStyle]}>
       {hero ? (
@@ -106,7 +108,10 @@ export function WrenScreen({
   );
 
   return (
-    <WrenBackground {...(testID === undefined ? {} : { testID })}>
+    <Background
+      style={styles.safeArea}
+      {...(testID === undefined ? {} : { testID })}
+    >
       <SafeAreaView
         {...(tabRoot ? { edges: ["top", "left", "right"] as const } : {})}
         style={styles.safeArea}
@@ -147,7 +152,7 @@ export function WrenScreen({
           </View>
         ) : null}
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={styles.keyboard}
         >
           {scroll ? (
@@ -170,7 +175,7 @@ export function WrenScreen({
           ) : null}
         </KeyboardAvoidingView>
       </SafeAreaView>
-    </WrenBackground>
+    </Background>
   );
 }
 
@@ -254,7 +259,6 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
   },
   actionShelf: {
-    backgroundColor: "rgba(7, 9, 7, 0.96)",
     borderTopColor: wrenColors.separator,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingBottom: wrenSpace[3],

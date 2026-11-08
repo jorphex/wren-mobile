@@ -24,7 +24,7 @@ export function WrenFilmFrame({
   return (
     <View style={[styles.frame, style]} testID={testID}>
       <LinearGradient
-        colors={["rgba(255, 255, 255, 0.028)", "rgba(255, 255, 255, 0)"]}
+        colors={["rgba(242, 244, 239, 0.018)", "rgba(242, 244, 239, 0)"]}
         end={{ x: 0.55, y: 1 }}
         pointerEvents="none"
         start={{ x: 0, y: 0 }}
@@ -77,7 +77,7 @@ const styles = StyleSheet.create({
     backgroundColor: wrenColors.filmFrame,
     borderColor: wrenColors.filmFrameBorder,
     borderRadius: wrenRadii.emphasized,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
   frameContent: { zIndex: 1 },
@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
   iconWell: {
     alignItems: "center",
     backgroundColor: wrenColors.elevated,
-    borderColor: wrenColors.filmFrameBorder,
+    borderColor: wrenColors.borderSubtle,
     borderRadius: wrenRadii.icon,
     borderWidth: 1,
     height: 34,
