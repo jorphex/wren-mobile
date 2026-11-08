@@ -45,6 +45,8 @@ import {
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import type { EvmChainConfig } from "../../src/domain/chain";
+import { searchTokenDiscovery } from "../../src/domain/tokenDiscovery";
+import { listCustomErc20Definitions } from "../../src/adapters/sqlite/customErc20Definitions";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 type AddStage = "address" | "review";
@@ -91,6 +93,14 @@ export default function AddAssetScreen() {
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false);
   const [chainStatus, setChainStatus] = useState<ChainStatus>("loading");
   const [address, setAddress] = useState("");
+  const [knownTokens, setKnownTokens] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const discovery = useMemo(
+    () => searchTokenDiscovery(chain?.id, address),
+    [address, chain?.id],
+  );
+  const addressEntered = /^0x[0-9a-fA-F]{40}$/u.test(address.trim());
   const [stage, setStage] = useState<AddStage>("address");
   const [review, setReview] = useState<CustomErc20AdmissionReview>();
   const [message, setMessage] = useState<string>();
@@ -139,7 +149,16 @@ export default function AddAssetScreen() {
     setChainStatus("loading");
     try {
       const registry = await readChainRegistry(database);
+      const records = await listCustomErc20Definitions(database);
       if (!focused.current || requestGeneration !== generation.current) return;
+      setKnownTokens(
+        new Set(
+          records.map(
+            ({ observation: { definition } }) =>
+              `${definition.chainId}/${definition.contractAddress.toLowerCase()}`,
+          ),
+        ),
+      );
       setChain(registry.selected);
       setEnabledChains(
         registry.chains.filter((candidate) => candidate.enabled),
@@ -150,6 +169,7 @@ export default function AddAssetScreen() {
       if (!focused.current || requestGeneration !== generation.current) return;
       setChain(undefined);
       setEnabledChains([]);
+      setKnownTokens(new Set());
       setChainStatus("error");
     }
   }, [database]);
@@ -224,58 +244,76 @@ export default function AddAssetScreen() {
     return () => clearTimeout(timer);
   }, [cancelReview, review]);
 
-  const checkContract = useCallback(async () => {
-    if (!chain || loading) return;
-    let contractAddress: string;
-    try {
-      const trimmed = address.trim();
-      contractAddress = getAddress(trimmed);
-      if (contractAddress === "0x0000000000000000000000000000000000000000") {
-        throw new Error("zero");
-      }
-    } catch {
-      setMessage("Enter a valid token contract address.");
-      return;
-    }
-    cancelReview();
-    Keyboard.dismiss();
-    const requestGeneration = generation.current;
-    const nextController = new AbortController();
-    controller.current = nextController;
-    setLoading("checking");
-    setMessage(undefined);
-    try {
-      const nextReview = await service.prepare(
-        { chainId: chain.id, contractAddress },
-        { signal: nextController.signal },
-      );
+  const checkContract = useCallback(
+    async (candidate?: string) => {
       if (
+        !chain ||
+        loading ||
+        controller.current ||
         !focused.current ||
-        requestGeneration !== generation.current ||
         AppState.currentState !== "active"
-      ) {
-        service.cancel({ reviewId: nextReview.reviewId });
+      )
+        return;
+      let contractAddress: string;
+      try {
+        const trimmed = (candidate ?? address).trim();
+        contractAddress = getAddress(trimmed);
+        if (contractAddress === "0x0000000000000000000000000000000000000000") {
+          throw new Error("zero");
+        }
+      } catch {
+        setMessage("Enter a valid token contract address.");
         return;
       }
-      reviewRef.current = nextReview;
-      setReview(nextReview);
-      setAddress(contractAddress);
-      setStage("review");
-    } catch (error) {
-      if (
-        focused.current &&
-        requestGeneration === generation.current &&
-        !nextController.signal.aborted
-      ) {
-        setMessage(safeMessage(error));
+      if (knownTokens.has(`${chain.id}/${contractAddress.toLowerCase()}`)) {
+        navigateOnce({
+          pathname: "/assets/[contractAddress]",
+          params: { chainId: chain.id, contractAddress },
+        });
+        return;
       }
-    } finally {
-      if (requestGeneration === generation.current) {
-        controller.current = undefined;
-        setLoading(undefined);
+      cancelReview();
+      if (candidate) setAddress(contractAddress);
+      Keyboard.dismiss();
+      const requestGeneration = generation.current;
+      const nextController = new AbortController();
+      controller.current = nextController;
+      setLoading("checking");
+      setMessage(undefined);
+      try {
+        const nextReview = await service.prepare(
+          { chainId: chain.id, contractAddress },
+          { signal: nextController.signal },
+        );
+        if (
+          !focused.current ||
+          requestGeneration !== generation.current ||
+          AppState.currentState !== "active"
+        ) {
+          service.cancel({ reviewId: nextReview.reviewId });
+          return;
+        }
+        reviewRef.current = nextReview;
+        setReview(nextReview);
+        setAddress(contractAddress);
+        setStage("review");
+      } catch (error) {
+        if (
+          focused.current &&
+          requestGeneration === generation.current &&
+          !nextController.signal.aborted
+        ) {
+          setMessage(safeMessage(error));
+        }
+      } finally {
+        if (requestGeneration === generation.current) {
+          controller.current = undefined;
+          setLoading(undefined);
+        }
       }
-    }
-  }, [address, cancelReview, chain, loading, service]);
+    },
+    [address, cancelReview, chain, loading, service, knownTokens, navigateOnce],
+  );
 
   const admit = useCallback(async () => {
     const current = reviewRef.current;
@@ -335,7 +373,7 @@ export default function AddAssetScreen() {
         }
       >
         {stage === "address" ? (
-          <WrenFormSection title="Token contract">
+          <WrenFormSection title="Find token">
             <View
               accessibilityLiveRegion="polite"
               accessibilityState={{ busy: chainStatus === "loading" }}
@@ -382,32 +420,91 @@ export default function AddAssetScreen() {
                 autoCorrect={false}
                 editable={!loading && chainStatus === "ready"}
                 {...(message ? { error: message } : {})}
-                label="Token contract address"
-                maxLength={42}
+                label="Name, symbol or contract"
+                accessibilityHint="Search this network’s bundled token candidates, or paste a contract address"
+                leadingIcon="search"
+                maxLength={128}
                 onChangeText={(value) => {
                   setAddress(value);
                   setMessage(undefined);
                 }}
                 onSubmitEditing={() => {
                   addressInput.current?.blur();
-                  void checkContract();
+                  if (addressEntered) void checkContract();
                 }}
-                placeholder="0x…"
-                valueRole="technical"
-                returnKeyType="done"
+                placeholder="Search tokens or paste 0x…"
+                valueRole={
+                  address.trim().startsWith("0x") ? "technical" : "text"
+                }
+                returnKeyType={addressEntered ? "done" : "search"}
                 spellCheck={false}
                 value={address}
               />
             </View>
-            <WrenButton
-              busy={loading === "checking"}
-              busyLabel="Checking…"
-              disabled={
-                chainStatus !== "ready" || Boolean(loading) || !address.trim()
-              }
-              label="Check contract"
-              onPress={() => void checkContract()}
-            />
+            {!addressEntered && address.trim().length >= 2 ? (
+              <View style={styles.candidates}>
+                {discovery.entries.map((candidate) => (
+                  <Pressable
+                    key={candidate.contractAddress}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${knownTokens.has(`${chain?.id}/${candidate.contractAddress}`) ? "Open" : "Check"} ${candidate.name}, ${candidate.symbol}, ${candidate.contractAddress} on ${chain?.name}`}
+                    accessibilityHint={
+                      knownTokens.has(
+                        `${chain?.id}/${candidate.contractAddress}`,
+                      )
+                        ? "Opens the token you already added"
+                        : "Reads fresh contract metadata before you can add this token"
+                    }
+                    disabled={Boolean(loading) || chainStatus !== "ready"}
+                    onPress={() =>
+                      void checkContract(candidate.contractAddress)
+                    }
+                    style={({ pressed }) => [
+                      styles.candidate,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.candidateName}>
+                      {candidate.name} · {candidate.symbol}
+                    </Text>
+                    <Text style={styles.candidateAddress}>
+                      {candidate.contractAddress}
+                    </Text>
+                    {knownTokens.has(
+                      `${chain?.id}/${candidate.contractAddress}`,
+                    ) ? (
+                      <Text style={styles.contextMuted}>
+                        Already added · Open token
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                ))}
+                <Text style={styles.contextMuted}>
+                  {discovery.entries.length === 0
+                    ? "No local matches. Try another name or paste a contract."
+                    : discovery.hasMore
+                      ? "More matches. Narrow your search."
+                      : "Catalog labels. Contract details are checked before adding."}
+                </Text>
+              </View>
+            ) : null}
+            {addressEntered || address.trim().length < 2 ? (
+              <WrenButton
+                busy={loading === "checking"}
+                busyLabel="Checking…"
+                disabled={
+                  chainStatus !== "ready" || Boolean(loading) || !addressEntered
+                }
+                label={
+                  knownTokens.has(
+                    `${chain?.id}/${address.trim().toLowerCase()}`,
+                  )
+                    ? "Open token"
+                    : "Check contract"
+                }
+                onPress={() => void checkContract()}
+              />
+            ) : null}
             <WrenSheet
               onClose={() => closeNetworkPicker()}
               onShown={networkPickerFlight.release}
@@ -519,6 +616,14 @@ const styles = StyleSheet.create({
     color: wrenColors.textMuted,
   },
   section: { gap: wrenSpace[3] },
+  candidates: { gap: wrenSpace[2] },
+  candidate: {
+    minHeight: 52,
+    paddingVertical: wrenSpace[3],
+    gap: wrenSpace[1],
+  },
+  candidateName: { ...wrenTextStyles.body, color: wrenColors.textPrimary },
+  candidateAddress: { ...wrenTextStyles.mono, color: wrenColors.textSecondary },
   facts: {
     paddingHorizontal: 14,
     paddingTop: wrenSpace[3],

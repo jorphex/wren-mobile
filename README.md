@@ -92,9 +92,15 @@ appears as zero. Catalog-token revocation uses fresh preflight, native review, a
 durable submission/recovery path in qualification builds. Custom tokens remain read-only. This is
 not a complete approval history: earlier approvals, NFTs, and signed permits are excluded, and
 clearing local transaction records removes observations without changing on-chain allowances.
+Saved spender contacts and admitted custom-token units are optional list presentation, with
+their source and exact addresses/base units retained; they cannot enable custom-token revocation.
 Native V4 authorization summaries use exact catalog token units when available. Exact maximum
 approval and operator-grant calldata require separate broad-access consent; unknown calldata stays
 opaque. Legacy V3 keeps its existing generic review and omitted-field disclosure.
+
+Add token searches a pinned offline set of 7,620 candidates across the five existing discovery
+chains, then uses fresh RPC metadata and explicit admission. This search data never widens the
+native reviewed-token catalog or triggers background scans. [Source and licenses](src/domain/tokenDiscoveryCatalog.SOURCE.md).
 
 The repository targets Expo SDK 57 and uses development builds rather than Expo Go. Node and npm are
 exact-pinned; application versions are lockfile-resolved within Expo-compatible ranges. A local

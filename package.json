@@ -81,7 +81,7 @@
     "core:verify": "npm run core:format:check && npm run core:lint && npm run core:test && npm run core:test:abi && npm run core:check:mobile",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test src/domain/*.test.ts src/application/*.test.ts src/components/*.test.ts src/components/**/*.test.ts src/adapters/asyncStorage/*.test.ts src/adapters/defiLlama/*.test.ts src/adapters/nativeVault/*.test.ts src/adapters/rpc/*.test.ts src/adapters/sqlite/*.test.ts src/adapters/walletConnect/*.test.ts src/adapters/yearn/*.test.ts scripts/*.test.mjs",
-    "verify": "node scripts/patch-react-native-screens.mjs --check && node scripts/patch-expo-sqlite.mjs --check && npm run core:verify && npm run lint && npm run format:check && npm run typecheck && npm test && npx expo install --check",
+    "verify": "node scripts/patch-react-native-screens.mjs --check && node scripts/patch-expo-sqlite.mjs --check && node scripts/generate-token-discovery.mjs --check && npm run core:verify && npm run lint && npm run format:check && npm run typecheck && npm test && npx expo install --check",
     "audit:release": "npm audit --omit=dev --audit-level=high"
   },
   "engines": {

@@ -4,6 +4,7 @@ import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 import { readAccountRegistry } from "../adapters/sqlite/accountRegistry";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import { listCustomErc20Definitions } from "../adapters/sqlite/customErc20Definitions";
+import { listContacts } from "../adapters/sqlite/contacts";
 import {
   listTransactionOperations,
   readTransactionOperationForObservation,
@@ -11,6 +12,7 @@ import {
 } from "../adapters/sqlite/transactionOperations";
 import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import type { Account } from "../domain/account";
+import type { Erc20AssetDefinition } from "../domain/asset";
 import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
 import { decodeTokenAuthorization } from "../domain/tokenAuthorization";
 import { findReviewedTokenCatalogEntry } from "../domain/reviewedTokenCatalog";
@@ -80,18 +82,23 @@ export async function listObservedTokenApprovals(
     chains: readonly EvmChainConfig[];
     selectedChainId: string;
     entries: readonly ObservedTokenApproval[];
+    customTokens: ReadonlyMap<string, Erc20AssetDefinition>;
+    spenderLabels: ReadonlyMap<string, string>;
   }>
 > {
   const { selected: account } = await readAccountRegistry(database);
   const registry = await readEvmChainRegistry(database);
   const entries = new Map<string, ObservedTokenApproval>();
+  const customTokens = new Map<string, Erc20AssetDefinition>();
+  const spenderLabels = new Map<string, string>();
   if (account) {
-    const customTokens = new Set(
-      (await listCustomErc20Definitions(database)).map(
-        ({ observation }) =>
-          `${observation.definition.chainId}/${observation.definition.contractAddress.toLowerCase()}`,
-      ),
-    );
+    for (const {
+      observation: { definition },
+    } of await listCustomErc20Definitions(database))
+      customTokens.set(
+        `${definition.chainId}/${definition.contractAddress.toLowerCase()}`,
+        definition,
+      );
     const operations = [...(await listTransactionOperations(database))].sort(
       (a, b) =>
         b.createdAt - a.createdAt || a.operationId.localeCompare(b.operationId),
@@ -109,6 +116,12 @@ export async function listObservedTokenApprovals(
         entries.set(entry.id, entry);
       if (entries.size >= MAX_OBSERVED_TOKEN_APPROVALS) break;
     }
+    try {
+      for (const contact of await listContacts(database))
+        spenderLabels.set(contact.address.toLowerCase(), contact.label);
+    } catch {
+      // Optional saved labels cannot block allowance checks or become authority.
+    }
   }
   const current = (await readAccountRegistry(database)).selected;
   if (current?.id !== account?.id) throw new Error("Approval account changed");
@@ -117,6 +130,8 @@ export async function listObservedTokenApprovals(
     chains: registry.chains,
     selectedChainId: registry.selected.id,
     entries: Object.freeze([...entries.values()]),
+    customTokens,
+    spenderLabels,
   });
 }
 

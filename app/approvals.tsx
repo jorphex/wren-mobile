@@ -2,7 +2,6 @@ import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
-import { formatUnits } from "ethers";
 import { useCallback, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -33,6 +32,7 @@ import {
   type TokenAllowance,
 } from "../src/application/tokenApprovals";
 import { findReviewedTokenCatalogEntry } from "../src/domain/reviewedTokenCatalog";
+import { formatBaseUnits } from "../src/domain/balance";
 import { WrenButton } from "../src/components/WrenButton";
 import { WrenIcon } from "../src/components/WrenIcon";
 import { useWrenAccessibilityFocus } from "../src/components/WrenFocus";
@@ -75,6 +75,7 @@ export default function TokenApprovalsScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string>();
   const [copied, setCopied] = useState<string>();
+  const [baseUnits, setBaseUnits] = useState<ReadonlySet<string>>(new Set());
   const focused = useRef(false);
   const generation = useRef(0);
   const readAbort = useRef<AbortController | undefined>(undefined);
@@ -389,19 +390,27 @@ export default function TokenApprovalsScreen() {
               const networkName = chain
                 ? networkPresentationName(chain.id, chain.name)
                 : entry.chainId;
-              const definition = findReviewedTokenCatalogEntry(
+              const catalogDefinition = findReviewedTokenCatalogEntry(
                 entry.chainId,
                 entry.token,
               )?.definition;
+              const definition =
+                catalogDefinition ??
+                snapshot.customTokens.get(
+                  `${entry.chainId}/${entry.token.toLowerCase()}`,
+                );
+              const savedSpender = snapshot.spenderLabels.get(
+                entry.spender.toLowerCase(),
+              );
               const allowance = allowances.get(entry.id);
               const current = allowance?.phase === "current";
               const value = current
                 ? privacy.accountValuesHidden
                   ? "••••"
-                  : definition && allowance.amount === MAXIMUM
+                  : catalogDefinition && allowance.amount === MAXIMUM
                     ? "Unlimited"
-                    : definition
-                      ? `${formatUnits(allowance.amount, definition.decimals)} ${definition.symbol}`
+                    : definition && !baseUnits.has(entry.id)
+                      ? `${formatBaseUnits(allowance.amount, definition.decimals)} ${definition.symbol}`
                       : `${allowance.amount} base units`
                 : allowance?.phase === "network-off"
                   ? "Network disabled"
@@ -411,7 +420,7 @@ export default function TokenApprovalsScreen() {
                       ? "Checking allowance…"
                       : "Not checked";
               const signing =
-                definition !== undefined &&
+                catalogDefinition !== undefined &&
                 capable &&
                 snapshot.account?.type !== "watch" &&
                 ["eip155:1", "eip155:8453", "eip155:11155111"].includes(
@@ -423,11 +432,45 @@ export default function TokenApprovalsScreen() {
                   <Text style={styles.token}>
                     {definition?.name ?? "Token"}
                   </Text>
+                  {!catalogDefinition && definition ? (
+                    <Text style={styles.hint}>
+                      RPC token metadata · Unverified
+                    </Text>
+                  ) : null}
                   <Text style={styles.hint}>{networkName}</Text>
                   <Text selectable style={styles.address}>
                     {entry.token}
                   </Text>
-                  <Text style={styles.value}>{value}</Text>
+                  {current &&
+                  !catalogDefinition &&
+                  definition &&
+                  !privacy.accountValuesHidden ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${value}. ${baseUnits.has(entry.id) ? "Show token units" : "Show base units"}`}
+                      onPress={() =>
+                        setBaseUnits((previous) => {
+                          const next = new Set(previous);
+                          if (next.has(entry.id)) next.delete(entry.id);
+                          else next.add(entry.id);
+                          return next;
+                        })
+                      }
+                      style={({ pressed }) => [
+                        styles.amountControl,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.value}>{value}</Text>
+                      <Text style={styles.hint}>
+                        {baseUnits.has(entry.id)
+                          ? "Show token units"
+                          : "Show base units"}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Text style={styles.value}>{value}</Text>
+                  )}
                   {current ? (
                     <Text style={styles.hint}>
                       Checked{" "}
@@ -439,7 +482,7 @@ export default function TokenApprovalsScreen() {
                   ) : null}
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Copy spender address ${entry.spender}`}
+                    accessibilityLabel={`Copy spender address ${savedSpender ? `${savedSpender}, saved contact, ` : ""}${entry.spender}`}
                     onPress={() => void copy(entry)}
                     style={({ pressed }) => [
                       styles.spender,
@@ -450,6 +493,16 @@ export default function TokenApprovalsScreen() {
                       <Text style={styles.hint}>
                         {copied === entry.id ? "Spender copied" : "Spender"}
                       </Text>
+                      {snapshot.spenderLabels.get(
+                        entry.spender.toLowerCase(),
+                      ) ? (
+                        <Text style={styles.hint}>
+                          Saved contact ·{" "}
+                          {snapshot.spenderLabels.get(
+                            entry.spender.toLowerCase(),
+                          )}
+                        </Text>
+                      ) : null}
                       <Text style={styles.address}>{entry.spender}</Text>
                     </View>
                     <WrenIcon
@@ -509,7 +562,7 @@ export default function TokenApprovalsScreen() {
                         launchers.current.set(entry.id, target);
                       }}
                       label={
-                        !definition
+                        !catalogDefinition
                           ? "Read-only token"
                           : !signing
                             ? snapshot.account?.type === "watch"
@@ -571,6 +624,7 @@ const styles = StyleSheet.create({
   row: { padding: wrenSpace[4], gap: wrenSpace[2] },
   token: wrenTextStyles.heading,
   value: wrenTextStyles.mono,
+  amountControl: { minHeight: 48, gap: wrenSpace[1], justifyContent: "center" },
   address: { ...wrenTextStyles.mono, color: wrenColors.textSecondary },
   spender: {
     minHeight: 48,

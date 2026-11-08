@@ -172,6 +172,18 @@ changes. Per-row observation checks use an indexed, fully signature-validated op
 listing and execution retain their existing full-store validation. Each read binds an exact canonical block, rechecks its hash,
 chain, selected owner, enabled network, and RPC configuration, and distinguishes failure from zero.
 
+Approval-list presentation may use validated saved contacts and admitted custom-token metadata.
+Saved names remain labeled as contacts, and contract-reported metadata remains unverified; full
+addresses and exact base-unit disclosure stay available, including balance privacy. These labels
+never enter signing authority, and only the independent native catalog enables shortcut revocation.
+
+Add token's offline candidate catalog is separate from both admitted token definitions and the
+native reviewed catalog. Bounded local search includes only five existing discovery chains and
+renders at most eight full-address results. Selection calls the existing fresh RPC preparation
+and explicit admission flow. The pinned data omits decimals and artwork, embeds its MIT notice,
+and cannot schedule portfolio scans or authorize signing. Source and normalized digests are
+checked during serialized verification without a runtime service or Desktop dependency.
+
 Shortcut revocation independently re-admits the selected signing account, enabled active network,
 unchanged configured RPC, pinned ERC-20 identity, and exact qualification capability. It rereads
 positive allowance before preparing only `approve(observedSpender,0)`, then reuses the existing
