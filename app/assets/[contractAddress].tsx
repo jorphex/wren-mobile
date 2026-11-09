@@ -42,6 +42,7 @@ import {
   MASKED_BALANCE_VALUE,
   useBalancePrivacyPresentation,
 } from "../../src/components/assets/useBalancePrivacyPresentation";
+import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenListRow } from "../../src/components/WrenListRow";
@@ -333,7 +334,9 @@ export default function AssetDetailScreen() {
   const copyContract = useCallback(async () => {
     if (!definition) return;
     try {
-      await Clipboard.setStringAsync(definition.contractAddress);
+      if (!(await Clipboard.setStringAsync(definition.contractAddress)))
+        throw new Error("clipboard-write-failed");
+      wrenCopyFeedback();
       copyGeneration.current += 1;
       const current = copyGeneration.current;
       if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);

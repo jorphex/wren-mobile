@@ -33,6 +33,7 @@ import {
 } from "../src/application/tokenApprovals";
 import { findReviewedTokenCatalogEntry } from "../src/domain/reviewedTokenCatalog";
 import { formatBaseUnits } from "../src/domain/balance";
+import { wrenCopyFeedback } from "../src/components/WrenHaptics";
 import { WrenButton } from "../src/components/WrenButton";
 import { WrenIcon } from "../src/components/WrenIcon";
 import { useWrenAccessibilityFocus } from "../src/components/WrenFocus";
@@ -302,7 +303,9 @@ export default function TokenApprovalsScreen() {
 
   const copy = async (entry: ObservedTokenApproval) => {
     try {
-      await Clipboard.setStringAsync(entry.spender);
+      if (!(await Clipboard.setStringAsync(entry.spender)))
+        throw new Error("clipboard-write-failed");
+      wrenCopyFeedback();
       setCopied(entry.id);
       AccessibilityInfo.announceForAccessibility("Spender address copied");
     } catch {

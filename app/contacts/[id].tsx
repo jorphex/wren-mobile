@@ -22,6 +22,7 @@ import {
   updateContactMetadata,
 } from "../../src/adapters/sqlite/contacts";
 import { ContactEditor } from "../../src/components/ContactEditor";
+import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -261,6 +262,7 @@ export default function ContactDetailScreen() {
         ) {
           setError(undefined);
           setStatus(undefined);
+          wrenCopyFeedback();
           setAddressCopied(true);
           if (copyFeedbackTimer.current) {
             clearTimeout(copyFeedbackTimer.current);

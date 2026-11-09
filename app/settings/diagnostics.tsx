@@ -17,6 +17,9 @@ import { readChainRegistry } from "../../src/application/chainRegistry";
 import { buildSanitizedDiagnosticsBundle } from "../../src/application/diagnosticsBundle";
 import { PUBLIC_DATABASE_SCHEMA_VERSION } from "../../src/adapters/sqlite/migrations";
 import { WrenButton } from "../../src/components/WrenButton";
+import { WrenActionShelf } from "../../src/components/WrenActionShelf";
+import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
+import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenStateView } from "../../src/components/WrenStateView";
@@ -40,9 +43,11 @@ export default function DiagnosticsScreen() {
   const [facts, setFacts] = useState<DiagnosticsFacts>();
   const [error, setError] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [copied, setCopied] = useState(false);
   const generation = useRef(0);
   const load = useCallback(async () => {
     const current = ++generation.current;
+    setCopied(false);
     try {
       const [registry, notification, vaultStatus] = await Promise.all([
         readChainRegistry(database),
@@ -91,16 +96,42 @@ export default function DiagnosticsScreen() {
   );
   const copy = useCallback(async () => {
     if (!facts) return;
+    const current = generation.current;
     try {
-      await Clipboard.setStringAsync(facts.bundle);
+      if (!(await Clipboard.setStringAsync(facts.bundle)))
+        throw new Error("clipboard-write-failed");
+      if (current !== generation.current) return;
+      wrenCopyFeedback();
+      setCopied(true);
       setCopyFailed(false);
       AccessibilityInfo.announceForAccessibility("Diagnostics copied");
     } catch {
-      setCopyFailed(true);
+      if (current === generation.current) {
+        setCopied(false);
+        setCopyFailed(true);
+      }
     }
   }, [facts]);
   return (
     <WrenScreen
+      actionShelf={
+        facts && !error ? (
+          <WrenActionShelf>
+            <WrenButton
+              icon={
+                <WrenIcon
+                  name={copied ? "check" : "copy"}
+                  color={copied ? wrenColors.success : wrenColors.textInverse}
+                  size={18}
+                />
+              }
+              label={copied ? "Copied" : "Copy diagnostics"}
+              onPress={() => void copy()}
+              variant={copied ? "success" : "primary"}
+            />
+          </WrenActionShelf>
+        ) : undefined
+      }
       backLabel="Settings"
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/settings")
@@ -124,7 +155,6 @@ export default function DiagnosticsScreen() {
         />
       ) : facts ? (
         <View style={styles.content}>
-          <WrenButton label="Copy diagnostics" onPress={() => void copy()} />
           {copyFailed ? (
             <WrenNotice
               message="Couldn’t copy diagnostics."
@@ -132,11 +162,11 @@ export default function DiagnosticsScreen() {
               tone="danger"
             />
           ) : null}
-          <Text accessibilityRole="header" style={styles.label}>
-            Preview
-          </Text>
           <WrenFilmFrame seed={71}>
             <WrenSunkenWell>
+              <Text accessibilityRole="header" style={styles.label}>
+                Preview
+              </Text>
               <Text selectable style={styles.bundle}>
                 {facts.bundle}
               </Text>
@@ -150,7 +180,14 @@ export default function DiagnosticsScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[3] },
-  label: { ...wrenTextStyles.small, color: wrenColors.textSecondary },
+  label: {
+    ...wrenTextStyles.heading,
+    fontSize: 14,
+    lineHeight: 20,
+    color: wrenColors.textSecondary,
+    paddingHorizontal: wrenSpace[3],
+    paddingTop: wrenSpace[3],
+  },
   bundle: {
     ...wrenTextStyles.mono,
     color: wrenColors.textTertiary,

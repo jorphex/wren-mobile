@@ -57,6 +57,7 @@ import {
 } from "../../src/application/transactionExecutionRuntime.native";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
+import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenIcon } from "../../src/components/WrenIcon";
@@ -394,8 +395,10 @@ export default function AccountDetailScreen() {
   const copyAddress = async () => {
     if (!detail) return;
     try {
-      await Clipboard.setStringAsync(detail.account.address);
+      if (!(await Clipboard.setStringAsync(detail.account.address)))
+        throw new Error("clipboard-write-failed");
       if (!mounted.current) return;
+      wrenCopyFeedback();
       copyGeneration.current += 1;
       const current = copyGeneration.current;
       if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
@@ -420,8 +423,10 @@ export default function AccountDetailScreen() {
     if (observation.status === "none") return;
     delegationCopyAction.run(async () => {
       try {
-        await Clipboard.setStringAsync(observation.delegate);
+        if (!(await Clipboard.setStringAsync(observation.delegate)))
+          throw new Error("clipboard-write-failed");
         if (!mounted.current) return;
+        wrenCopyFeedback();
         copyGeneration.current += 1;
         const current = copyGeneration.current;
         if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);

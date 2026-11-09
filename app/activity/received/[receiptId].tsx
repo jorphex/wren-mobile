@@ -12,6 +12,7 @@ import {
   readIncomingActivityDetail,
   type IncomingActivityDetail,
 } from "../../../src/application/incomingActivityDetail";
+import { wrenCopyFeedback } from "../../../src/components/WrenHaptics";
 import { WrenButton } from "../../../src/components/WrenButton";
 import { WrenIcon } from "../../../src/components/WrenIcon";
 import {
@@ -138,7 +139,8 @@ export default function ReceivedTokenRoute() {
     setFeedback(undefined);
     setFailure(undefined);
     try {
-      await Clipboard.setStringAsync(value);
+      if (!(await Clipboard.setStringAsync(value)))
+        throw new Error("clipboard-write-failed");
       if (
         !active.current ||
         current !== generation.current ||
@@ -146,6 +148,7 @@ export default function ReceivedTokenRoute() {
         AppState.currentState !== "active"
       )
         return;
+      wrenCopyFeedback();
       setFeedback(`${label} copied`);
       copyTimer.current = setTimeout(() => setFeedback(undefined), 2_000);
     } catch {
