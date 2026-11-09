@@ -63,6 +63,7 @@ export default function ContactsScreen() {
     useState<Readonly<{ generation: number; preview: ContactImportPreview }>>();
   const listOwnsScroll = !loading && !error && contacts.length > 0;
   const refreshGeneration = useRef(0);
+  const hasSnapshot = useRef(false);
   const archiveFlight = useRef(false);
   const archiveGeneration = useRef(0);
   const importAbortRef = useRef<AbortController | undefined>(undefined);
@@ -71,15 +72,18 @@ export default function ContactsScreen() {
 
   const refresh = useCallback(async () => {
     const generation = ++refreshGeneration.current;
-    setLoading(true);
+    // Keep the last validated list visible when returning from a contact edit.
+    setLoading(!hasSnapshot.current);
     setError(false);
     try {
       const next = await listContacts(database);
       if (generation !== refreshGeneration.current) return;
+      hasSnapshot.current = true;
       setContacts(next);
       setLoading(false);
     } catch {
       if (generation !== refreshGeneration.current) return;
+      hasSnapshot.current = false;
       setContacts([]);
       setError(true);
       setLoading(false);

@@ -550,9 +550,7 @@ function FilterControl({
         pressed && styles.filterControlPressed,
       ]}
     >
-      <Text numberOfLines={1} style={styles.filterControlLabel}>
-        {label}
-      </Text>
+      <Text style={styles.filterControlLabel}>{label}</Text>
       <WrenIcon color={wrenColors.textMuted} name="chevron-down" size={13} />
     </Pressable>
   );

@@ -249,7 +249,7 @@ export function HomeWalletConnectPresenter({
                 valueRole="technical"
               />
               <WrenFactRow
-                label="Expires"
+                label="Request deadline"
                 value={formatWalletConnectSessionExpiry(proposal.expiresAt)}
               />
               <WrenFactRow
