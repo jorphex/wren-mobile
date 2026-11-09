@@ -489,33 +489,34 @@ export default function ReceiveScreen() {
         title="Receive account"
         visible={accountSheetOpen}
       >
-        <View accessibilityRole="radiogroup">
-          {availableAccounts.map((candidate) => {
-            const label =
-              labels[candidate.id] ??
-              (candidate.type === "watch" ? "Watch account" : "Local wallet");
-            return (
-              <WrenListRow
-                accessibilityHint="Shows this account on Receive without changing Wallet"
-                accessibilityRole="radio"
-                key={candidate.id}
-                leading={
-                  <WrenIcon
-                    color={wrenColors.gold}
-                    name={candidate.type === "watch" ? "account" : "wallet"}
-                    size={18}
-                  />
-                }
-                leadingTreatment="flat"
-                onPress={() => chooseAccount(candidate.id)}
-                selected={candidate.id === account?.id}
-                showChevron={false}
-                subtitle={`${candidate.type === "watch" ? "Watch-only · " : ""}${compactAddress(candidate.address)}`}
-                title={label}
-              />
-            );
-          })}
-        </View>
+        <WrenFilmFrame>
+          <View accessibilityRole="radiogroup">
+            {availableAccounts.map((candidate) => {
+              const label =
+                labels[candidate.id] ??
+                (candidate.type === "watch" ? "Watch account" : "Local wallet");
+              return (
+                <WrenListRow
+                  accessibilityHint="Shows this account on Receive without changing Wallet"
+                  accessibilityRole="radio"
+                  key={candidate.id}
+                  leading={
+                    <WrenIcon
+                      color={wrenColors.gold}
+                      name={candidate.type === "watch" ? "account" : "wallet"}
+                      size={18}
+                    />
+                  }
+                  onPress={() => chooseAccount(candidate.id)}
+                  selected={candidate.id === account?.id}
+                  showChevron={false}
+                  subtitle={`${candidate.type === "watch" ? "Watch-only · " : ""}${compactAddress(candidate.address)}`}
+                  title={label}
+                />
+              );
+            })}
+          </View>
+        </WrenFilmFrame>
       </WrenSheet>
       <WrenSheet
         onClose={() => setNetworkSheetOpen(false)}

@@ -15,8 +15,10 @@ import {
 } from "../design/wren";
 import { WrenActionShelf } from "./WrenActionShelf";
 import { WrenButton } from "./WrenButton";
+import { WrenIcon } from "./WrenIcon";
 import { useWrenAccessibilityFocus } from "./WrenFocus";
 import { WrenScreen } from "./WrenScreen";
+import { WrenFilmFrame } from "./WrenSurface";
 
 export type WrenReviewOverlayProps = PropsWithChildren<{
   readonly title: string;
@@ -174,15 +176,29 @@ export function WrenReviewOverlay({
             }
             hero={
               <View style={styles.hero}>
-                <Text
-                  accessibilityRole="header"
-                  ref={titleRef}
-                  style={styles.title}
-                >
-                  {title}
-                </Text>
+                <View style={styles.heading}>
+                  <WrenIcon
+                    accessibilityElementsHidden
+                    color={
+                      kind === "destructive"
+                        ? wrenColors.danger
+                        : wrenColors.gold
+                    }
+                    name={kind === "destructive" ? "alert" : "info"}
+                    size={24}
+                  />
+                  <Text
+                    accessibilityRole="header"
+                    ref={titleRef}
+                    style={styles.title}
+                  >
+                    {title}
+                  </Text>
+                </View>
                 {consequence ? (
-                  <Text style={styles.consequence}>{consequence}</Text>
+                  <WrenFilmFrame contentStyle={styles.consequenceCard}>
+                    <Text style={styles.consequence}>{consequence}</Text>
+                  </WrenFilmFrame>
                 ) : null}
               </View>
             }
@@ -198,8 +214,14 @@ export function WrenReviewOverlay({
 
 const styles = StyleSheet.create({
   root: { backgroundColor: wrenColors.walletCanvas, flex: 1 },
-  hero: { gap: wrenSpace[2] },
-  title: wrenTextStyles.sheetTitle,
+  hero: { gap: wrenSpace[4] },
+  heading: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: wrenSpace[3],
+  },
+  title: { ...wrenTextStyles.title, flex: 1, minWidth: 0 },
+  consequenceCard: { padding: wrenSpace[4] },
   consequence: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   content: { gap: wrenSpace[3] },
 });

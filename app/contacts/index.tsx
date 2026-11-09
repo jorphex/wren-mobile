@@ -456,7 +456,6 @@ export default function ContactsScreen() {
                         size={20}
                       />
                     }
-                    leadingTreatment="flat"
                     onPress={() =>
                       navigateOnce({
                         pathname: "/contacts/[id]",

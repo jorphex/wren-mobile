@@ -1,20 +1,18 @@
 import Constants from "expo-constants";
 import { useRouter } from "expo-router";
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 
 import WrenVaultModule from "../../modules/wren-vault";
 import {
   WrenFactRow,
   WrenLedgerSection,
+  WrenListSection,
 } from "../../src/components/WrenLedger";
+import { WrenIcon } from "../../src/components/WrenIcon";
+import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleAction } from "../../src/components/useSingleAction";
-import {
-  wrenColors,
-  wrenSpace,
-  wrenTargets,
-  wrenTextStyles,
-} from "../../src/design/wren";
+import { wrenColors, wrenSpace } from "../../src/design/wren";
 
 // Matches the repository URL declared by the Rust workspace and native module.
 const SOURCE_URL = "https://github.com/jorphex/wren-mobile";
@@ -53,14 +51,21 @@ export default function AboutWrenScreen() {
           />
           <WrenFactRow label="Cloud account" value="None" />
         </WrenLedgerSection>
-        <Pressable
-          accessibilityHint="Opens the Wren source repository in your browser"
-          accessibilityRole="link"
-          onPress={() => openSource.run(() => Linking.openURL(SOURCE_URL))}
-          style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
-        >
-          <Text style={styles.linkText}>View source code</Text>
-        </Pressable>
+        <WrenListSection title="Project">
+          <WrenListRow
+            accessibilityHint="Opens the Wren source repository in your browser"
+            accessibilityRole="link"
+            leading={
+              <WrenIcon
+                color={wrenColors.textSecondary}
+                name="link"
+                size={19}
+              />
+            }
+            onPress={() => openSource.run(() => Linking.openURL(SOURCE_URL))}
+            title="View source code"
+          />
+        </WrenListSection>
       </View>
     </WrenScreen>
   );
@@ -68,7 +73,4 @@ export default function AboutWrenScreen() {
 
 const styles = StyleSheet.create({
   content: { gap: wrenSpace[5] },
-  link: { justifyContent: "center", minHeight: wrenTargets.action },
-  linkPressed: { opacity: 0.68 },
-  linkText: { ...wrenTextStyles.body, color: wrenColors.gold },
 });

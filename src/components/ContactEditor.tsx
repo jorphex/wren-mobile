@@ -11,6 +11,7 @@ import {
   wrenBevels,
   wrenColors,
   wrenFonts,
+  wrenRadii,
   wrenSpace,
   wrenTextStyles,
 } from "../design/wren";
@@ -208,6 +209,7 @@ const styles = StyleSheet.create({
   readOnlyAddress: {
     ...wrenBevels.sunken,
     backgroundColor: wrenColors.inset,
+    borderRadius: wrenRadii.control,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.monoRegular,
     fontSize: 14,

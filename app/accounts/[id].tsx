@@ -793,7 +793,7 @@ function SeedVaultActions({
             ]}
           >
             <Text style={styles.backupStatusText}>
-              {verifying ? "verifying…" : "unverified"}
+              {verifying ? "Verifying…" : "Unverified"}
             </Text>
           </Pressable>
         ) : undefined
@@ -809,6 +809,13 @@ function SeedVaultActions({
       ) : null}
       {canDerive ? (
         <WrenListRow
+          leading={
+            <WrenIcon
+              color={wrenColors.textSecondary}
+              name="account"
+              size={18}
+            />
+          }
           accessibilityHint="Choose another account number from this recovery phrase"
           disabled={disabled || verifying}
           title="Add another account"
@@ -1079,7 +1086,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[3],
     padding: wrenSpace[4],
   },
-  awarenessNeutral: { backgroundColor: "rgba(5, 8, 6, 0.58)" },
+  awarenessNeutral: { backgroundColor: "transparent" },
   identity: {
     gap: wrenSpace[3],
   },
@@ -1104,10 +1111,13 @@ const styles = StyleSheet.create({
   backupStatusText: {
     ...wrenTextStyles.caption,
     color: wrenColors.warning,
-    fontFamily: wrenFonts.monoMedium,
-    letterSpacing: 1.2,
+    fontFamily: wrenFonts.uiSemibold,
   },
-  sectionTitle: { ...wrenTextStyles.small, color: wrenColors.textPrimary },
+  sectionTitle: {
+    ...wrenTextStyles.body,
+    fontFamily: wrenFonts.uiHeadingSemibold,
+    color: wrenColors.textSecondary,
+  },
   awarenessAlert: {
     alignItems: "flex-start",
     flexDirection: "row",

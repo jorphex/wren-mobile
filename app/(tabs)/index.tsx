@@ -77,6 +77,7 @@ import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenFilmFrame } from "../../src/components/WrenSurface";
 import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { assetChainColorFor } from "../../src/components/assets/AssetMark";
@@ -1903,41 +1904,43 @@ export default function HomeScreen() {
                 title="No accounts"
               />
             ) : (
-              <View accessibilityRole="radiogroup">
-                {accounts.map((account, index) => {
-                  const selected = activeAccount?.id === account.id;
-                  const busy = selectingAccountId !== undefined;
-                  const label =
-                    accountSheetLabels[account.id] ??
-                    (account.type === "watch"
-                      ? "Watch account"
-                      : "Local wallet");
-                  return (
-                    <HomeRadioRow
-                      accessibilityLabel={`${label}, address ${account.address}${selected ? ", selected" : ""}`}
-                      busy={selectingAccountId === account.id}
-                      checked={selected}
-                      disabled={busy}
-                      key={account.id}
-                      onPress={() => void chooseAccount(account.id)}
-                      separated={index > 0}
-                      leading={
-                        <View style={styles.sheetAccountMark}>
-                          <WrenIcon
-                            color={wrenColors.gold}
-                            name={
-                              account.type === "watch" ? "account" : "wallet"
-                            }
-                            size={18}
-                          />
-                        </View>
-                      }
-                      subtitle={compactAddress(account.address)}
-                      title={label}
-                    />
-                  );
-                })}
-              </View>
+              <WrenFilmFrame>
+                <View accessibilityRole="radiogroup">
+                  {accounts.map((account, index) => {
+                    const selected = activeAccount?.id === account.id;
+                    const busy = selectingAccountId !== undefined;
+                    const label =
+                      accountSheetLabels[account.id] ??
+                      (account.type === "watch"
+                        ? "Watch account"
+                        : "Local wallet");
+                    return (
+                      <HomeRadioRow
+                        accessibilityLabel={`${label}, address ${account.address}${selected ? ", selected" : ""}`}
+                        busy={selectingAccountId === account.id}
+                        checked={selected}
+                        disabled={busy}
+                        key={account.id}
+                        onPress={() => void chooseAccount(account.id)}
+                        separated={index > 0}
+                        leading={
+                          <View style={styles.sheetAccountMark}>
+                            <WrenIcon
+                              color={wrenColors.gold}
+                              name={
+                                account.type === "watch" ? "account" : "wallet"
+                              }
+                              size={18}
+                            />
+                          </View>
+                        }
+                        subtitle={compactAddress(account.address)}
+                        title={label}
+                      />
+                    );
+                  })}
+                </View>
+              </WrenFilmFrame>
             )}
             {accountSelectionError ? (
               <Text accessibilityRole="alert" style={styles.error}>

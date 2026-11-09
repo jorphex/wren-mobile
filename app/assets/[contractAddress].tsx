@@ -641,7 +641,6 @@ const styles = StyleSheet.create({
   network: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    textTransform: "uppercase",
   },
   name: {
     ...wrenTextStyles.heading,

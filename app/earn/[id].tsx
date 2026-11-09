@@ -345,7 +345,6 @@ const styles = StyleSheet.create({
   heroNetwork: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    textTransform: "uppercase",
   },
   heroAsset: { ...wrenTextStyles.heading, color: wrenColors.textPrimary },
   description: {

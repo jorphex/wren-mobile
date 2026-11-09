@@ -538,7 +538,7 @@ export default function AddAssetScreen() {
           </WrenFormSection>
         ) : evidence ? (
           <View style={styles.flow}>
-            <View style={styles.tokenHero}>
+            <WrenFilmFrame contentStyle={styles.tokenHero}>
               <AssetMark
                 chainId={evidence.definition.chainId}
                 contractAddress={evidence.definition.contractAddress}
@@ -559,7 +559,7 @@ export default function AddAssetScreen() {
                   {evidence.definition.symbol}
                 </Text>
               </View>
-            </View>
+            </WrenFilmFrame>
             <View style={styles.section}>
               <WrenFilmFrame seed={2}>
                 <WrenSunkenWell style={styles.facts}>
@@ -645,12 +645,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 64,
+    padding: wrenSpace[4],
   },
   tokenHeroCopy: { flex: 1, minWidth: 0 },
   tokenNetwork: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
-    textTransform: "uppercase",
   },
   tokenName: { ...wrenTextStyles.heading, marginTop: 2 },
   tokenSymbol: {

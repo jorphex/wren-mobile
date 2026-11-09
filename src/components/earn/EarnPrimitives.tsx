@@ -300,7 +300,6 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiSemibold,
-    textTransform: "uppercase",
   },
   vaultName: {
     color: wrenColors.textPrimary,
@@ -309,10 +308,8 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   vaultAsset: {
+    ...wrenTextStyles.small,
     color: wrenColors.textTertiary,
-    fontFamily: wrenFonts.monoRegular,
-    fontSize: 11,
-    lineHeight: 16,
   },
   vaultObservation: { alignItems: "flex-end", minWidth: 54 },
   vaultObservationStacked: {
@@ -321,15 +318,15 @@ const styles = StyleSheet.create({
   },
   vaultApy: {
     ...wrenTextStyles.mono,
-    fontSize: 13,
+    fontSize: 14,
+    lineHeight: 20,
     color: wrenColors.textPrimary,
-    fontFamily: wrenFonts.monoSemibold,
+    fontFamily: wrenFonts.monoMedium,
   },
   vaultApyLabel: {
     ...wrenTextStyles.caption,
     color: wrenColors.textMuted,
     fontFamily: wrenFonts.uiMedium,
-    textTransform: "uppercase",
   },
   noticeFlow: { gap: wrenSpace[2] },
   pressed: { opacity: 0.64 },

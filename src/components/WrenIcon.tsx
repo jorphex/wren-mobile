@@ -28,6 +28,7 @@ const iconNames = [
   "link",
   "menu",
   "network",
+  "notifications",
   "pause",
   "pending",
   "qr",
@@ -65,6 +66,12 @@ const line = (content: ReactNode): Glyph => ({ content });
  * with the bird mark. Every glyph keeps its familiar wallet meaning.
  */
 const glyphs: Readonly<Record<WrenIconName, Glyph>> = {
+  notifications: line(
+    <>
+      <Path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5l-2 3Z" />
+      <Path d="M10 20a2.5 2.5 0 0 0 4 0M12 3V2" />
+    </>,
+  ),
   account: line(
     <>
       <Circle cx={12} cy={8} r={3} />

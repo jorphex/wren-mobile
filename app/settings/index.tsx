@@ -7,6 +7,7 @@ import { useBalancePrivacyPresentation } from "../../src/components/assets/useBa
 import { useRecentRecipientsPreference } from "../../src/components/recipients/useRecentRecipientsPreference";
 import { WrenListSection } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
+import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
@@ -107,18 +108,39 @@ export default function SettingsScreen() {
       <WrenListSection title="App">
         <WrenListRow
           accessibilityHint="Opens notification settings"
+          leading={
+            <WrenIcon
+              color={wrenColors.textSecondary}
+              name="notifications"
+              size={19}
+            />
+          }
           onPress={() => void navigateOnce("/settings/notifications")}
           showChevron
           title="Notifications"
         />
         <WrenListRow
           accessibilityHint="Opens local diagnostics"
+          leading={
+            <WrenIcon
+              color={wrenColors.textSecondary}
+              name="activity"
+              size={19}
+            />
+          }
           onPress={() => void navigateOnce("/settings/diagnostics")}
           showChevron
           title="Diagnostics"
         />
         <WrenListRow
           accessibilityHint="Opens settings data tools"
+          leading={
+            <WrenIcon
+              color={wrenColors.textSecondary}
+              name="control"
+              size={19}
+            />
+          }
           onPress={() => void navigateOnce("/settings/data")}
           showChevron
           subtitle="Export or restore selected settings. Not a wallet backup."
@@ -126,6 +148,9 @@ export default function SettingsScreen() {
         />
         <WrenListRow
           accessibilityHint="Opens version and license information"
+          leading={
+            <WrenIcon color={wrenColors.textSecondary} name="info" size={19} />
+          }
           onPress={() => void navigateOnce("/settings/about")}
           showChevron
           title="About Wren"
