@@ -83,9 +83,10 @@ import {
 } from "../../application/walletConnectSafeGuardrailRuntime";
 import type { DappGuardrailIntent } from "../../domain/dappGuardrail";
 import type { SessionGuardrailAdmission } from "../../application/sessionGuardrails";
-import type {
-  WalletConnectSafeInteractiveReview,
-  WalletConnectSafeRequestContext,
+import {
+  WalletConnectSafeMethodFailure,
+  type WalletConnectSafeInteractiveReview,
+  type WalletConnectSafeRequestContext,
 } from "../../application/walletConnectSafeMethods";
 
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
@@ -1966,7 +1967,8 @@ export class WalletConnectTransport {
     }
     return Promise.resolve(
       Object.freeze({
-        account: account.address,
+        // The safe-method authority port requires canonical lowercase.
+        account: account.address.toLowerCase(),
         chains: Object.freeze([...grant.chains]),
         methods: Object.freeze([...grant.methods]),
         sessionExpiresAt: grant.expiresAt,
@@ -2590,6 +2592,11 @@ export class WalletConnectTransport {
         | WalletConnectRequestResolution
         | WalletCallTransportResolution
         | QualifiedChainResolution
+        | Readonly<{
+            readonly outcome: "error";
+            readonly code: WalletConnectSafeMethodFailure["jsonRpcCode"];
+            readonly message: string;
+          }>
         | Readonly<{ readonly outcome: "result"; readonly value: unknown }>
         | undefined;
       if (snapshot.kind === "wallet-call") {
@@ -2602,11 +2609,24 @@ export class WalletConnectTransport {
         if (!runtime) {
           resolution = qualifiedUnauthorized();
         } else {
-          const safeResolution = await runtime.resolveSafeMethod(
-            snapshot.context,
-            snapshot.params,
-          );
-          if (safeResolution.state === "review-required") {
+          let safeResolution:
+            Awaited<ReturnType<typeof runtime.resolveSafeMethod>> | undefined;
+          try {
+            safeResolution = await runtime.resolveSafeMethod(
+              snapshot.context,
+              snapshot.params,
+            );
+          } catch (error) {
+            resolution = Object.freeze({
+              outcome: "error" as const,
+              code:
+                error instanceof WalletConnectSafeMethodFailure
+                  ? error.jsonRpcCode
+                  : -32603,
+              message: "This request could not be completed.",
+            });
+          }
+          if (safeResolution?.state === "review-required") {
             let markSettled: () => void = () => undefined;
             const settled = new Promise<void>((resolve) => {
               markSettled = resolve;
@@ -2660,7 +2680,7 @@ export class WalletConnectTransport {
               });
               resolution = qualifiedUnauthorized();
             }
-          } else {
+          } else if (safeResolution) {
             resolution = Object.freeze({
               outcome: "result" as const,
               value: safeResolution.value,
