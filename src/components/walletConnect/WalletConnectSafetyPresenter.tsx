@@ -274,7 +274,7 @@ function GuardrailWarningFacts({
 
 function safeTitle(kind: "permission" | "add-chain" | "watch-asset") {
   return kind === "permission"
-    ? "Review connected-app access"
+    ? "Review app access"
     : kind === "add-chain"
       ? "Review network addition"
       : "Review token addition";
