@@ -1,8 +1,8 @@
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   AccountSelectionSettlementPendingError,
   selectCurrentAccount,
@@ -34,7 +34,7 @@ import {
 } from "../../src/domain/accountProfile";
 
 export default function AddWatchAccountScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const { controller: walletConnect } = useWalletConnectContext();

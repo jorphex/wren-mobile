@@ -21,6 +21,13 @@ export interface EnsResolutionObservation {
   readonly trust: "onchain-forward-resolution";
 }
 
+export class EnsNameHasNoAddressError extends Error {
+  constructor() {
+    super("ENS name has no address");
+    this.name = "EnsNameHasNoAddressError";
+  }
+}
+
 /** Keep ENS work deliberately less eager than typing, matching desktop behavior. */
 export const ENS_RESOLUTION_DEBOUNCE_MS = 320;
 
@@ -299,6 +306,6 @@ function decodeAddressWord(candidate: unknown): string {
     throw new Error("ENS address response is invalid");
   }
   const address = getAddress(`0x${candidate.slice(-40)}`);
-  if (address === ZERO_ADDRESS) throw new Error("ENS name has no address");
+  if (address === ZERO_ADDRESS) throw new EnsNameHasNoAddressError();
   return address;
 }

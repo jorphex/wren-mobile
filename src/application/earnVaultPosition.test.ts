@@ -48,7 +48,7 @@ class FakeRpc implements RpcPort {
 
   constructor(
     private readonly reply: Reply,
-    private readonly chain: EvmChainConfig = mainnet,
+    chain: EvmChainConfig = mainnet,
     private readonly claimedChainId = chain.id,
     private readonly fingerprint = computeRpcConfigFingerprint({
       chainId: chain.id,

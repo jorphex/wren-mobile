@@ -44,14 +44,6 @@ export type WrenFormSectionProps = PropsWithChildren<{
   readonly embedded?: boolean;
 }>;
 
-function sectionFilmSeed(title: string | undefined): number {
-  if (!title) return 0;
-  return [...title].reduce(
-    (total, character) => total + character.charCodeAt(0),
-    0,
-  );
-}
-
 function flattenRows(children: ReactNode): ReactNode[] {
   return Children.toArray(children).flatMap((child) =>
     isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment
@@ -82,10 +74,7 @@ export function WrenListSection({
   const largeText = useWrenLargeTextLayout();
   return (
     <View style={[styles.section, style]}>
-      <WrenFilmFrame
-        contentStyle={styles.collection}
-        seed={sectionFilmSeed(title)}
-      >
+      <WrenFilmFrame contentStyle={styles.collection}>
         {title || accessory ? (
           <View
             style={[styles.sectionHeader, largeText && styles.headerLargeText]}
@@ -135,12 +124,7 @@ export function WrenFormSection({
       {embedded ? (
         fields
       ) : (
-        <WrenFilmFrame
-          contentStyle={styles.collection}
-          seed={sectionFilmSeed(title)}
-        >
-          {fields}
-        </WrenFilmFrame>
+        <WrenFilmFrame contentStyle={styles.collection}>{fields}</WrenFilmFrame>
       )}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
@@ -159,7 +143,7 @@ export function WrenLedgerSection({
   const largeText = useWrenLargeTextLayout();
   return (
     <View style={[styles.section, style]}>
-      <WrenFilmFrame seed={sectionFilmSeed(title)}>
+      <WrenFilmFrame>
         {title || accessory ? (
           <View
             style={[styles.sectionHeader, largeText && styles.headerLargeText]}

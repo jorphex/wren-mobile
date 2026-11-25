@@ -5,6 +5,7 @@ use std::{error::Error, fmt};
 use alloy_rlp::{Encodable, Header};
 use sha3::{Digest, Keccak256};
 
+use crate::rlp_integer::{bounded_u64, encode_uint256, is_zero, u64_word, uint256};
 use crate::{EvmAddress, recover_evm_address};
 
 pub const MAX_ERC20_TRANSFER_UNSIGNED_LENGTH: usize = 1_024;
@@ -35,9 +36,9 @@ impl Erc20TransferAdmission {
     #[must_use]
     pub fn is_well_formed(&self) -> bool {
         !is_zero(&self.chain_id)
-            && !is_zero_address(self.selected_signer.as_bytes())
+            && !is_zero(self.selected_signer.as_bytes())
             && !is_zero(&self.config_fingerprint)
-            && !is_zero_address(self.token_contract.as_bytes())
+            && !is_zero(self.token_contract.as_bytes())
             && !is_zero(&self.token_identity)
             && !is_zero(&self.preflight_review_fingerprint)
     }
@@ -288,7 +289,7 @@ fn decode_transfer_calldata(data: &[u8]) -> Result<([u8; 20], [u8; 32]), Erc20Tr
     let amount: [u8; 32] = data[36..68]
         .try_into()
         .map_err(|_| Erc20TransferError::InvalidCalldata)?;
-    if is_zero_address(&recipient) {
+    if is_zero(&recipient) {
         return Err(Erc20TransferError::InvalidCalldata);
     }
     Ok((recipient, amount))
@@ -336,43 +337,6 @@ fn take_list<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], Erc20TransferError> 
     }
     Header::decode_bytes(fields, true).map_err(|_| Erc20TransferError::InvalidRlp)
 }
-fn uint256(value: &[u8], error: Erc20TransferError) -> Result<[u8; 32], Erc20TransferError> {
-    if value.len() > 32 || value.first() == Some(&0) {
-        return Err(error);
-    }
-    let mut word = [0; 32];
-    word[32 - value.len()..].copy_from_slice(value);
-    Ok(word)
-}
-fn bounded_u64(value: &[u8], error: Erc20TransferError) -> Result<u64, Erc20TransferError> {
-    if value.len() > 8 || value.first() == Some(&0) {
-        return Err(error);
-    }
-    let mut bytes = [0; 8];
-    bytes[8 - value.len()..].copy_from_slice(value);
-    Ok(u64::from_be_bytes(bytes))
-}
-const fn u64_word(value: u64) -> [u8; 32] {
-    let mut word = [0; 32];
-    let bytes = value.to_be_bytes();
-    let mut index = 0;
-    while index < 8 {
-        word[24 + index] = bytes[index];
-        index += 1;
-    }
-    word
-}
-fn is_zero(value: &[u8; 32]) -> bool {
-    value.iter().all(|b| *b == 0)
-}
-fn is_zero_address(value: &[u8; 20]) -> bool {
-    value.iter().all(|b| *b == 0)
-}
-fn encode_uint256(value: &[u8], out: &mut Vec<u8>) {
-    let index = value.iter().position(|b| *b != 0).unwrap_or(value.len());
-    value[index..].encode(out);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

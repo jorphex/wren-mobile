@@ -1,9 +1,7 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { parseRpcBlockAnchor, parseRpcQuantity } from "../domain/rpcEvidence";
 
-import {
-  createRpcRouter,
-  computeRpcConfigFingerprint,
-} from "../adapters/rpc/router";
+import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
   listCustomErc20DefinitionsInTransaction,
   type StoredCustomErc20Definition,
@@ -38,9 +36,6 @@ const NATIVE_BALANCE_METHODS = Object.freeze([
   "eth_getBalance",
   "eth_chainId",
 ]);
-const HASH = /^0x[0-9a-f]{64}$/;
-const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
-const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const TOKEN_READ_CONCURRENCY = 4;
 const TOKEN_REFRESH_BUDGET_MS = 30_000;
@@ -103,12 +98,6 @@ export class AssetPortfolioError extends Error {
     super(`Asset portfolio refresh failed: ${code}`);
     this.name = "AssetPortfolioError";
   }
-}
-
-interface BlockAnchor {
-  readonly number: bigint;
-  readonly numberText: `0x${string}`;
-  readonly hash: `0x${string}`;
 }
 
 export interface AssetPortfolioAuthority {
@@ -206,64 +195,6 @@ export function prioritizeAssetIds(
   return Object.freeze(ordered);
 }
 
-function captureRecord(candidate: unknown): Record<string, unknown> {
-  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
-    throw new Error("block");
-  }
-  const prototype = Object.getPrototypeOf(candidate);
-  const keys = Reflect.ownKeys(candidate);
-  if (
-    (prototype !== Object.prototype && prototype !== null) ||
-    keys.length > 128 ||
-    keys.some((key) => typeof key !== "string")
-  ) {
-    throw new Error("block");
-  }
-  const result = Object.create(null) as Record<string, unknown>;
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(candidate, key);
-    if (!descriptor?.enumerable || !("value" in descriptor)) {
-      throw new Error("block");
-    }
-    result[key as string] = descriptor.value;
-  }
-  return result;
-}
-
-function parseBlockAnchor(candidate: unknown): BlockAnchor {
-  const record = captureRecord(candidate);
-  if (
-    typeof record.number !== "string" ||
-    record.number.length > 66 ||
-    !QUANTITY.test(record.number) ||
-    typeof record.hash !== "string" ||
-    record.hash.length !== 66 ||
-    !HASH.test(record.hash)
-  ) {
-    throw new Error("block");
-  }
-  const number = BigInt(record.number);
-  if (number > MAX_UINT256) throw new Error("block");
-  return Object.freeze({
-    number,
-    numberText: record.number as `0x${string}`,
-    hash: record.hash as `0x${string}`,
-  });
-}
-
-function parseChainId(candidate: unknown): bigint {
-  if (
-    typeof candidate !== "string" ||
-    candidate.length > 66 ||
-    !QUANTITY.test(candidate)
-  ) {
-    throw new Error("chain");
-  }
-  const chainId = BigInt(candidate);
-  if (chainId > MAX_UINT256) throw new Error("chain");
-  return chainId;
-}
-
 /** Reads native balance against one canonical block hash and verifies the anchor. */
 export async function readAnchoredNativeBalance(
   rpc: RpcPort,
@@ -305,7 +236,7 @@ export async function readAnchoredNativeBalance(
       acquiring = false;
     }
     assertNotCancelled(options.signal);
-    const anchor = parseBlockAnchor(
+    const anchor = parseRpcBlockAnchor(
       await session.request("eth_getBlockByNumber", ["latest", false]),
     );
     assertNotCancelled(options.signal);
@@ -314,13 +245,15 @@ export async function readAnchoredNativeBalance(
       { blockHash: anchor.hash, requireCanonical: true },
     ]);
     assertNotCancelled(options.signal);
-    const reread = parseBlockAnchor(
+    const reread = parseRpcBlockAnchor(
       await session.request("eth_getBlockByNumber", [anchor.numberText, false]),
     );
     if (reread.number !== anchor.number || reread.hash !== anchor.hash) {
       fail("authority-changed");
     }
-    const finalChainId = parseChainId(await session.request("eth_chainId", []));
+    const finalChainId = parseRpcQuantity(
+      await session.request("eth_chainId", []),
+    );
     assertNotCancelled(options.signal);
     if (
       finalChainId.toString() !== chain.id.slice("eip155:".length) ||
@@ -505,7 +438,7 @@ async function readTokenBalances(
       if (!record) continue;
       let balance: AssetBalanceState<Erc20BalanceSnapshot> = unavailable;
       try {
-        const rpc = createRpcRouter({
+        const rpc = new RpcRouter({
           chainId: authority.chain.id,
           endpoints: authority.chain.rpcEndpoints,
         });
@@ -536,7 +469,7 @@ async function readTokenBalances(
     let catalogTokens: readonly AssetPortfolioToken[] = Object.freeze([]);
     if (catalog.length > 0 && !deadline.signal.aborted) {
       try {
-        const rpc = createRpcRouter({
+        const rpc = new RpcRouter({
           chainId: authority.chain.id,
           endpoints: authority.chain.rpcEndpoints,
         });
@@ -602,7 +535,7 @@ export async function readAssetPortfolio(
     unavailable;
   if (initial.account) {
     try {
-      const rpc = createRpcRouter({
+      const rpc = new RpcRouter({
         chainId: initial.chain.id,
         endpoints: initial.chain.rpcEndpoints,
       });

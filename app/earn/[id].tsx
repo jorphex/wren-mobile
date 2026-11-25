@@ -1,8 +1,8 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useState } from "react";
 import { Linking, RefreshControl, StyleSheet, Text, View } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   defaultEarnDisplayVariant,
   earnVariantObservation,
@@ -45,7 +45,7 @@ import {
 } from "../../src/design/wren";
 
 export default function EarnVaultDetailScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const externalLauncher = useSingleAction();
   const navigateOnce = useSingleNavigation();

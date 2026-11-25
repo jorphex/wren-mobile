@@ -9,6 +9,7 @@ import {
   type AssetPortfolioPriceObservation,
   type AssetPortfolioPriceUnavailableReason,
 } from "../../domain/assetPortfolioPrice";
+import { cancelResponseBody, readJsonBody } from "../readJsonBody";
 
 export const ASSET_PORTFOLIO_PRICE_ORIGIN = "https://coins.llama.fi" as const;
 export const ASSET_PORTFOLIO_PRICE_TIMEOUT_MS = 10_000;
@@ -109,8 +110,6 @@ export interface AssetPortfolioPriceReadOptions {
 
 type ExactRecord = Record<string, unknown>;
 type ChainPriceConfig = Readonly<{ chain: string; native: string }>;
-
-class BodyReadAborted extends Error {}
 
 const OWNED_ERRORS = new WeakSet<AssetPortfolioPriceAdapterError>();
 
@@ -439,59 +438,6 @@ function requestUrl(path: string, identifiers: readonly string[]): string {
   return url;
 }
 
-function cancelReaderWithoutWaiting(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): void {
-  try {
-    void reader.cancel().catch(() => undefined);
-  } catch {
-    // A hostile stream cannot delay settlement.
-  }
-}
-
-function cancelBodyWithoutWaiting(response: Response): void {
-  try {
-    void response.body?.cancel().catch(() => undefined);
-  } catch {
-    // A hostile or locked body cannot delay settlement.
-  }
-}
-
-function readChunkWithAbort(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  signal: AbortSignal,
-): Promise<ReadableStreamReadResult<Uint8Array>> {
-  if (signal.aborted) {
-    cancelReaderWithoutWaiting(reader);
-    return Promise.reject(new BodyReadAborted());
-  }
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (callback: () => void): void => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener("abort", onAbort);
-      callback();
-    };
-    const onAbort = (): void => {
-      cancelReaderWithoutWaiting(reader);
-      finish(() => reject(new BodyReadAborted()));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    let read: Promise<ReadableStreamReadResult<Uint8Array>>;
-    try {
-      read = reader.read();
-    } catch (error) {
-      finish(() => reject(error));
-      return;
-    }
-    void read.then(
-      (result) => finish(() => resolve(result)),
-      (error: unknown) => finish(() => reject(error)),
-    );
-  });
-}
-
 function assertBoundedJson(candidate: unknown): void {
   const stack: { value: unknown; depth: number }[] = [
     { value: candidate, depth: 0 },
@@ -564,58 +510,12 @@ async function readBoundedJson(
       return fail("body-too-large");
     }
   }
-  const reader = response.body?.getReader();
-  if (reader === undefined) return fail("malformed");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  let fullyRead = false;
-  try {
-    while (true) {
-      let next: ReadableStreamReadResult<Uint8Array>;
-      try {
-        next = await readChunkWithAbort(reader, controller.signal);
-      } catch (error) {
-        if (error instanceof BodyReadAborted) throw error;
-        return fail("transport");
-      }
-      if (next.done) {
-        fullyRead = true;
-        break;
-      }
-      if (!(next.value instanceof Uint8Array)) return fail("malformed");
-      size += next.value.byteLength;
-      if (size > ASSET_PORTFOLIO_PRICE_MAX_BODY_BYTES) {
-        controller.abort();
-        return fail("body-too-large");
-      }
-      chunks.push(next.value);
-    }
-  } finally {
-    if (!fullyRead) cancelReaderWithoutWaiting(reader);
-    try {
-      reader.releaseLock();
-    } catch {
-      // Cancelled hostile reads remain terminal.
-    }
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return fail("malformed");
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return fail("malformed");
-  }
+  const parsed = await readJsonBody(
+    response,
+    controller,
+    ASSET_PORTFOLIO_PRICE_MAX_BODY_BYTES,
+    fail,
+  );
   assertBoundedJson(parsed);
   return parsed;
 }
@@ -749,7 +649,7 @@ async function fetchQuotes(
     consumed = true;
     return parseQuotes(payload, requested);
   } finally {
-    if (response !== undefined && !consumed) cancelBodyWithoutWaiting(response);
+    if (response !== undefined && !consumed) cancelResponseBody(response);
   }
 }
 

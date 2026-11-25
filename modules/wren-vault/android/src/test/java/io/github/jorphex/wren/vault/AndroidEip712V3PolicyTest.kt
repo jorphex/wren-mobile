@@ -17,24 +17,24 @@ class AndroidEip712V3PolicyTest {
   }
 
   @Test fun `parser admits only exact public source bytes and commitment`() {
-    val parsed = AndroidEip712V3RequestParser.parse(request(), NOW)
+    val parsed = AndroidEip712RequestParser.parseV3(request(), NOW)
     assertNotNull(parsed)
     assertEquals(32, parsed!!.sourceCommitmentBytes.size)
-    parsed.typedDataBytes.fill(0)
-    parsed.addressBytes.fill(0)
+    parsed.request.typedDataBytes.fill(0)
+    parsed.request.addressBytes.fill(0)
     parsed.sourceCommitmentBytes.fill(0)
 
-    assertNull(AndroidEip712V3RequestParser.parse(request() + ("digest" to HASH), NOW))
-    assertNull(AndroidEip712V3RequestParser.parse(
+    assertNull(AndroidEip712RequestParser.parseV3(request() + ("digest" to HASH), NOW))
+    assertNull(AndroidEip712RequestParser.parseV3(
       request("sourceCommitment" to "0X${"0".repeat(64)}"), NOW,
     ))
-    assertNull(AndroidEip712V3RequestParser.parse(
+    assertNull(AndroidEip712RequestParser.parseV3(
       request("typedDataHex" to "0xff"), NOW,
     ))
-    assertNull(AndroidEip712V3RequestParser.parse(
+    assertNull(AndroidEip712RequestParser.parseV3(
       request("expiresAt" to (NOW + 901)), NOW,
     ))
-    assertNull(AndroidEip712V3RequestParser.parse(
+    assertNull(AndroidEip712RequestParser.parseV3(
       request("typedDataHex" to "0x${"61".repeat(32 * 1_024 + 1)}"), NOW,
     ))
   }

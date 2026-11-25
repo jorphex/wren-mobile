@@ -8,12 +8,11 @@ import {
   resolvePinnedTokenArtworkSvg,
 } from "./assetMarkArtwork";
 
-test("never selects branded artwork from a token symbol", () => {
+test("binds branded artwork to the exact chain and contract", () => {
   assert.equal(
     resolveAssetMarkArtwork({
       chainId: "eip155:1",
       contractAddress: "0x0000000000000000000000000000000000000001",
-      symbol: "WBTC",
     }),
     undefined,
   );
@@ -21,17 +20,15 @@ test("never selects branded artwork from a token symbol", () => {
     resolveAssetMarkArtwork({
       chainId: "eip155:8453",
       contractAddress: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
-      symbol: "WBTC",
     }),
     undefined,
   );
   assert.equal(
     resolveAssetMarkArtwork({
       chainId: "eip155:1",
-      contractAddress: "0x0000000000000000000000000000000000000001",
-      symbol: "ETH",
+      contractAddress: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
     }),
-    undefined,
+    "wbtc",
   );
 });
 
@@ -40,7 +37,6 @@ test("uses Ethereum native artwork only on known Ether-native chains", () => {
     resolveAssetMarkArtwork({
       chainId: "eip155:11155111",
       native: true,
-      symbol: "sepETH",
     }),
     "ethereum",
   );
@@ -48,7 +44,6 @@ test("uses Ethereum native artwork only on known Ether-native chains", () => {
     resolveAssetMarkArtwork({
       chainId: "eip155:999999",
       native: true,
-      symbol: "ETH",
     }),
     undefined,
   );

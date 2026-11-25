@@ -1,8 +1,8 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, StyleSheet, Text, View } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   readTransactionNotificationPreference,
   setTransactionNotificationPreference,
@@ -23,7 +23,7 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 import type { TransactionNotificationPreference } from "../../src/domain/transactionNotificationPreference";
 
 export default function NotificationSettingsScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const openSettingsAction = useSingleAction();
   const [preference, setPreference] =

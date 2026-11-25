@@ -4,7 +4,6 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
 import {
   useCallback,
@@ -24,6 +23,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   AccountSelectionSettlementPendingError,
   readAccountRegistry,
@@ -57,7 +57,7 @@ import {
 } from "../../src/application/transactionExecutionRuntime.native";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
-import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
+import { useCopyFeedback } from "../../src/components/useCopyFeedback";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEvidenceText } from "../../src/components/WrenEvidenceText";
 import { WrenIcon } from "../../src/components/WrenIcon";
@@ -111,7 +111,7 @@ export default function AccountDetailScreen() {
     [params.id],
   );
   const accountAdded = params.added === "1";
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const { controller: walletConnect } = useWalletConnectContext();
@@ -144,18 +144,17 @@ export default function AccountDetailScreen() {
   const [labelDraft, setLabelDraft] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [savingLabel, setSavingLabel] = useState(false);
-  const [addressCopied, setAddressCopied] = useState(false);
-  const [delegateCopied, setDelegateCopied] = useState(false);
+  const [copyFeedback, showCopyFeedback, clearCopyFeedback] = useCopyFeedback<
+    "address" | "delegate"
+  >();
+  const addressCopied = copyFeedback === "address";
+  const delegateCopied = copyFeedback === "delegate";
   const [removalReviewVisible, setRemovalReviewVisible] = useState(false);
   const [error, setError] = useState<string>();
   const mounted = useRef(false);
   const generation = useRef(0);
   const loadedAccountId = useRef<string | undefined>(undefined);
   const allowNavigation = useRef(false);
-  const copyGeneration = useRef(0);
-  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
   const publishRegistryAfterInteractions = useCallback(() => {
     requestIdleCallback(registryNotification.flush, {
@@ -241,8 +240,6 @@ export default function AccountDetailScreen() {
   useFocusEffect(
     useCallback(() => {
       mounted.current = true;
-      setAddressCopied(false);
-      setDelegateCopied(false);
       setRemovalReviewVisible(false);
       const appState = AppState.addEventListener("change", (nextState) => {
         if (nextState !== "active") setRemovalReviewVisible(false);
@@ -251,16 +248,11 @@ export default function AccountDetailScreen() {
       return () => {
         mounted.current = false;
         generation.current += 1;
-        copyGeneration.current += 1;
-        setDelegateCopied(false);
+        clearCopyFeedback();
         setRemovalReviewVisible(false);
         appState.remove();
-        if (copyFeedbackTimer.current) {
-          clearTimeout(copyFeedbackTimer.current);
-          copyFeedbackTimer.current = undefined;
-        }
       };
-    }, [load]),
+    }, [clearCopyFeedback, load]),
   );
 
   useEffect(
@@ -269,16 +261,6 @@ export default function AccountDetailScreen() {
         if (busy && !allowNavigation.current) event.preventDefault();
       }),
     [busy, navigation],
-  );
-
-  useEffect(
-    () => () => {
-      copyGeneration.current += 1;
-      if (copyFeedbackTimer.current) {
-        clearTimeout(copyFeedbackTimer.current);
-      }
-    },
-    [],
   );
 
   const leave = () => {
@@ -394,22 +376,15 @@ export default function AccountDetailScreen() {
 
   const copyAddress = async () => {
     if (!detail) return;
+    const current = generation.current;
     try {
       if (!(await Clipboard.setStringAsync(detail.account.address)))
         throw new Error("clipboard-write-failed");
-      if (!mounted.current) return;
-      wrenCopyFeedback();
-      copyGeneration.current += 1;
-      const current = copyGeneration.current;
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-      setDelegateCopied(false);
-      setAddressCopied(true);
+      if (current !== generation.current) return;
+      showCopyFeedback("address");
       AccessibilityInfo.announceForAccessibility("Address copied");
-      copyFeedbackTimer.current = setTimeout(() => {
-        if (copyGeneration.current === current) setAddressCopied(false);
-      }, 1_800);
     } catch {
-      if (mounted.current) {
+      if (current === generation.current) {
         AccessibilityInfo.announceForAccessibility(
           "Address could not be copied",
         );
@@ -422,22 +397,15 @@ export default function AccountDetailScreen() {
     const observation = awareness.observation;
     if (observation.status === "none") return;
     delegationCopyAction.run(async () => {
+      const current = generation.current;
       try {
         if (!(await Clipboard.setStringAsync(observation.delegate)))
           throw new Error("clipboard-write-failed");
-        if (!mounted.current) return;
-        wrenCopyFeedback();
-        copyGeneration.current += 1;
-        const current = copyGeneration.current;
-        if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-        setAddressCopied(false);
-        setDelegateCopied(true);
+        if (current !== generation.current) return;
+        showCopyFeedback("delegate");
         AccessibilityInfo.announceForAccessibility("Delegate address copied");
-        copyFeedbackTimer.current = setTimeout(() => {
-          if (copyGeneration.current === current) setDelegateCopied(false);
-        }, 1_800);
       } catch {
-        if (mounted.current) {
+        if (current === generation.current) {
           AccessibilityInfo.announceForAccessibility(
             "Delegate address could not be copied",
           );
@@ -712,7 +680,7 @@ function SeedVaultActions({
     vaultId: string;
   }>
 >) {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const vaultLifecycle = useVaultLifecycle(database);
   const [reminderEligible, setReminderEligible] = useState<boolean>();
   const [verifiedHere, setVerifiedHere] = useState(false);
@@ -940,7 +908,7 @@ function AwarenessSurface({
   neutral = false,
 }: PropsWithChildren<{ readonly neutral?: boolean }>) {
   return (
-    <WrenFilmFrame seed={4}>
+    <WrenFilmFrame>
       <WrenSunkenWell
         style={[styles.awareness, neutral && styles.awarenessNeutral]}
       >
@@ -959,7 +927,7 @@ function Eip7702RevocationAction({
   readonly address: string;
   readonly onBusyChange: (busy: boolean) => void;
 }) {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigateOnce = useSingleNavigation();
   const vault = useVaultLifecycle(database);
   const [busy, setBusy] = useState(false);

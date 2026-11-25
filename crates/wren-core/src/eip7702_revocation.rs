@@ -11,6 +11,7 @@ use std::{error::Error, fmt};
 use alloy_rlp::{Encodable, Header};
 use sha3::{Digest, Keccak256};
 
+use crate::rlp_integer::{encode_uint256, padded_word, u64_word, uint256};
 use crate::{EvmAddress, recover_evm_address};
 
 pub const EIP7702_REVOKE_REVIEW_SCHEMA_VERSION: u8 = 1;
@@ -606,15 +607,6 @@ fn take_list<'a>(
     Header::decode_bytes(fields, true).map_err(|_| error)
 }
 
-fn uint256(value: &[u8], error: Eip7702RevokeError) -> Result<[u8; 32], Eip7702RevokeError> {
-    if value.len() > 32 || value.first() == Some(&0) {
-        return Err(error);
-    }
-    let mut word = [0; 32];
-    word[32 - value.len()..].copy_from_slice(value);
-    Ok(word)
-}
-
 fn bounded_u64(value: &[u8; 32], error: Eip7702RevokeError) -> Result<u64, Eip7702RevokeError> {
     if value[..24].iter().any(|b| *b != 0) {
         return Err(error);
@@ -622,31 +614,6 @@ fn bounded_u64(value: &[u8; 32], error: Eip7702RevokeError) -> Result<u64, Eip77
     Ok(u64::from_be_bytes(
         value[24..].try_into().expect("fixed width"),
     ))
-}
-
-fn padded_word(value: &[u8]) -> Option<[u8; 32]> {
-    if value.len() > 32 || value.first() == Some(&0) {
-        return None;
-    }
-    let mut word = [0; 32];
-    word[32 - value.len()..].copy_from_slice(value);
-    Some(word)
-}
-
-const fn u64_word(value: u64) -> [u8; 32] {
-    let mut word = [0; 32];
-    let bytes = value.to_be_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        word[24 + index] = bytes[index];
-        index += 1;
-    }
-    word
-}
-
-fn encode_uint256(value: &[u8], out: &mut Vec<u8>) {
-    let first = value.iter().position(|b| *b != 0).unwrap_or(value.len());
-    value[first..].encode(out);
 }
 
 #[cfg(test)]

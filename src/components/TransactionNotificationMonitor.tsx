@@ -1,8 +1,9 @@
 import * as Notifications from "expo-notifications";
-import { useSQLiteContext } from "expo-sqlite";
-import { useEffect } from "react";
+import { useNavigationContainerRef } from "expo-router";
+import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 
+import { usePublicDatabase } from "./PublicDatabaseProvider";
 import {
   readTransactionNotificationPreference,
   reserveTerminalTransactionNotification,
@@ -27,6 +28,7 @@ import {
   processTransactionNotificationCycle,
 } from "../application/transactionNotifications";
 import { confirmedLocalSendRecentRecipient } from "../application/confirmedRecentRecipient";
+import { navigationSingleFlight } from "../application/navigationSingleFlight";
 import { useSingleNavigation } from "./useSingleNavigation";
 
 /**
@@ -34,14 +36,16 @@ import { useSingleNavigation } from "./useSingleNavigation";
  * It is not a remote push service and makes no delivery guarantee.
  */
 export function TransactionNotificationMonitor() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
+  const navigation = useNavigationContainerRef();
   const navigateOnce = useSingleNavigation();
   const lastResponse = Notifications.useLastNotificationResponse();
+  const handledResponse = useRef<Notifications.NotificationResponse>(undefined);
 
   useEffect(() => installTransactionNotificationHandler(), []);
 
   useEffect(() => {
-    if (!lastResponse) return;
+    if (!lastResponse || handledResponse.current === lastResponse) return;
     const data = lastResponse.notification.request.content.data;
     if (
       lastResponse.actionIdentifier !==
@@ -51,23 +55,34 @@ export function TransactionNotificationMonitor() {
       return;
     }
     let live = true;
-    let attempts = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const open = () => {
-      if (!live) return;
-      if (navigateOnce(data.route)) {
-        void Notifications.clearLastNotificationResponseAsync();
+      if (
+        !live ||
+        handledResponse.current === lastResponse ||
+        AppState.currentState !== "active" ||
+        !navigation.isReady()
+      )
         return;
+      if (navigateOnce(data.route)) {
+        handledResponse.current = lastResponse;
+        void Notifications.clearLastNotificationResponseAsync().catch(
+          () => undefined,
+        );
       }
-      attempts += 1;
-      if (attempts < 8) timer = setTimeout(open, 250);
     };
+    const ready = navigation.addListener("ready", open);
+    const idle = navigationSingleFlight.subscribeToIdle(() =>
+      queueMicrotask(open),
+    );
+    const app = AppState.addEventListener("change", open);
     open();
     return () => {
       live = false;
-      if (timer !== undefined) clearTimeout(timer);
+      ready();
+      idle();
+      app.remove();
     };
-  }, [lastResponse, navigateOnce]);
+  }, [lastResponse, navigateOnce, navigation]);
 
   useEffect(() => {
     let live = true;

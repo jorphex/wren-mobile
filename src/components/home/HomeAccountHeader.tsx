@@ -34,7 +34,6 @@ export function HomeAccountHeader({
   networkColor,
   networkLauncherRef,
   networkName,
-  networkScope,
   onCopyAddress,
   onOpenAccount,
   onOpenNetwork,
@@ -47,7 +46,6 @@ export function HomeAccountHeader({
   networkColor: string;
   networkLauncherRef: LauncherRef;
   networkName: string;
-  networkScope: "all" | string;
   onCopyAddress: () => void;
   onOpenAccount: () => void;
   onOpenNetwork: () => void;

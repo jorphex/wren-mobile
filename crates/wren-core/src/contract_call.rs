@@ -5,6 +5,7 @@ use std::{error::Error, fmt};
 use alloy_rlp::{Encodable, Header};
 use sha3::{Digest, Keccak256};
 
+use crate::rlp_integer::{bounded_u64, encode_uint256, is_zero, u64_word, uint256};
 use crate::{EvmAddress, recover_evm_address};
 
 /// Maximum accepted canonical unsigned or signed contract-call envelope length.
@@ -469,47 +470,6 @@ fn take_list<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], ContractCallError> {
         return Err(ContractCallError::InvalidFieldCount);
     }
     Header::decode_bytes(fields, true).map_err(|_| ContractCallError::InvalidRlp)
-}
-
-fn uint256(value: &[u8], field_error: ContractCallError) -> Result<[u8; 32], ContractCallError> {
-    if value.len() > 32 || value.first() == Some(&0) {
-        return Err(field_error);
-    }
-    let mut word = [0_u8; 32];
-    word[32 - value.len()..].copy_from_slice(value);
-    Ok(word)
-}
-
-fn bounded_u64(value: &[u8], field_error: ContractCallError) -> Result<u64, ContractCallError> {
-    if value.len() > 8 || value.first() == Some(&0) {
-        return Err(field_error);
-    }
-    let mut bytes = [0_u8; 8];
-    bytes[8 - value.len()..].copy_from_slice(value);
-    Ok(u64::from_be_bytes(bytes))
-}
-
-const fn u64_word(value: u64) -> [u8; 32] {
-    let mut word = [0_u8; 32];
-    let bytes = value.to_be_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        word[24 + index] = bytes[index];
-        index += 1;
-    }
-    word
-}
-
-fn is_zero(value: &[u8; 32]) -> bool {
-    value.iter().all(|byte| *byte == 0)
-}
-
-fn encode_uint256(value: &[u8], out: &mut Vec<u8>) {
-    let first_nonzero = value
-        .iter()
-        .position(|byte| *byte != 0)
-        .unwrap_or(value.len());
-    value[first_nonzero..].encode(out);
 }
 
 #[cfg(test)]

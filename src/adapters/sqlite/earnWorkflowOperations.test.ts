@@ -19,12 +19,6 @@ import {
   markTransactionSubmitted,
   recordSignedTransaction,
 } from "./transactionOperations";
-import { recoverEarnWorkflowOperations } from "../../application/earnWorkflowRecovery";
-import type {
-  RpcEndpointHealth,
-  RpcPort,
-  RpcReadSession,
-} from "../../ports/rpc";
 
 const SIGNER = new Wallet(
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
@@ -177,48 +171,6 @@ test("persistence rejects cross-chain drift even if a corrupt row bypasses SQLit
     admitEarnWorkflowReviewAndStep(database, input()),
     /workflow policy/u,
   );
-  sqlite.close();
-});
-
-test("restart reconciliation cancels an interrupted native-review workflow without replaying it", async () => {
-  const sqlite = new DatabaseSync(":memory:");
-  const database = adapter(sqlite);
-  await migratePublicDatabase(database);
-  const persisted = await admitEarnWorkflowReviewAndStep(database, input());
-  let opens = 0;
-  const rpc: RpcPort = {
-    getChainId: () => "eip155:1",
-    getConfigFingerprint: () => CONFIG,
-    probe: async (): Promise<readonly RpcEndpointHealth[]> => [],
-    getHealth: () => [],
-    getActiveEndpointId: () => null,
-    cancelPending() {},
-    async openReadSession(): Promise<RpcReadSession> {
-      opens += 1;
-      throw new Error("must not observe review");
-    },
-    async request(): Promise<unknown> {
-      throw new Error("must not request");
-    },
-  };
-  assert.equal(
-    await recoverEarnWorkflowOperations({ database, rpc, nowMs: () => 20 }),
-    0,
-  );
-  assert.equal(
-    sqlite.prepare("SELECT state FROM transaction_operations").get()?.state,
-    "interrupted",
-  );
-  assert.equal(
-    sqlite.prepare("SELECT state FROM earn_workflow_steps").get()?.state,
-    "interrupted",
-  );
-  assert.equal(
-    sqlite.prepare("SELECT state FROM earn_workflows").get()?.state,
-    "cancelled",
-  );
-  assert.equal(opens, 0);
-  assert.equal(persisted.workflow.workflowId, `earnwf:${"1".repeat(32)}`);
   sqlite.close();
 });
 

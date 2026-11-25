@@ -38,7 +38,7 @@ export function TransactionLifecycle({
     .join(". ")}.`;
 
   return (
-    <WrenFilmFrame seed={4}>
+    <WrenFilmFrame>
       <WrenSunkenWell style={styles.well}>
         <View
           accessibilityLabel={accessibilityLabel}

@@ -4,7 +4,6 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { getRandomBytesAsync } from "expo-crypto";
 import {
   useCallback,
@@ -16,6 +15,7 @@ import {
 } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   insertContact,
   listContacts,
@@ -48,7 +48,7 @@ interface ContactDraft {
 }
 
 export default function AddContactScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const params = useLocalSearchParams<{ address?: string | string[] }>();

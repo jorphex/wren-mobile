@@ -3,10 +3,10 @@ import * as DocumentPicker from "expo-document-picker";
 import { File, Paths } from "expo-file-system";
 import { useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState, type ComponentRef } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   listContacts,
   mergeImportedContacts,
@@ -45,7 +45,7 @@ import {
 } from "../../src/domain/contactArchive";
 
 export default function ContactsScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const largeText = useWrenLargeTextLayout();

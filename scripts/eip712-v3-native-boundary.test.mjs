@@ -21,7 +21,7 @@ test("Android V3 signing remains qualification-only before parsing", () => {
   const gate = module.indexOf(
     "if (!AndroidBuildCapabilities.eip712V3SigningEnabled)",
   );
-  const parse = module.indexOf("AndroidEip712V3RequestParser.parse", gate);
+  const parse = module.indexOf("AndroidEip712RequestParser.parseV3", gate);
   assert.ok(gate >= 0 && parse > gate);
 });
 

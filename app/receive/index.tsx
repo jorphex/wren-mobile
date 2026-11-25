@@ -1,6 +1,5 @@
 import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
@@ -12,6 +11,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
 import { useAccountProfiles } from "../../src/application/useAccountProfiles";
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
@@ -19,7 +19,7 @@ import { useChainRegistry } from "../../src/application/useChainRegistry";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenHeaderAction } from "../../src/components/WrenHeaderAction";
-import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
+import { useCopyFeedback } from "../../src/components/useCopyFeedback";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenInput } from "../../src/components/WrenInput";
 import { WrenListRow } from "../../src/components/WrenListRow";
@@ -58,7 +58,7 @@ type AmountState = Readonly<{
 }>;
 
 export default function ReceiveScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const { chainId: requestedChainId } = useLocalSearchParams<{
     chainId?: string | string[];
@@ -69,7 +69,8 @@ export default function ReceiveScreen() {
   const chains = useChainRegistry(database);
   const systemAction = useSingleAction();
   const [amount, setAmount] = useState("");
-  const [copiedAddress, setCopiedAddress] = useState<string>();
+  const [copiedAddress, showCopyFeedback, clearCopyFeedback] =
+    useCopyFeedback<string>();
   const [copyError, setCopyError] = useState<string>();
   const [shareError, setShareError] = useState<string>();
   const requestedChain =
@@ -82,9 +83,6 @@ export default function ReceiveScreen() {
   const [networkSheetOpen, setNetworkSheetOpen] = useState(false);
   const accountLauncher = useRef<ComponentRef<typeof Pressable>>(null);
   const networkLauncher = useRef<ComponentRef<typeof WrenHeaderAction>>(null);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   const copyGeneration = useRef(0);
   const shareGeneration = useRef(0);
 
@@ -92,7 +90,6 @@ export default function ReceiveScreen() {
     () => () => {
       copyGeneration.current += 1;
       shareGeneration.current += 1;
-      if (copyTimer.current) clearTimeout(copyTimer.current);
     },
     [],
   );
@@ -181,22 +178,16 @@ export default function ReceiveScreen() {
 
   const copyAddress = () => {
     if (!account) return;
-    const generation = ++copyGeneration.current;
     const address = account.address;
     systemAction.run(async () => {
+      const generation = ++copyGeneration.current;
       setCopyError(undefined);
       try {
         if (!(await Clipboard.setStringAsync(address)))
           throw new Error("clipboard-write-failed");
         if (generation !== copyGeneration.current) return;
-        wrenCopyFeedback();
-        setCopiedAddress(address);
+        showCopyFeedback(address);
         AccessibilityInfo.announceForAccessibility("Address copied");
-        if (copyTimer.current) clearTimeout(copyTimer.current);
-        copyTimer.current = setTimeout(() => {
-          copyTimer.current = undefined;
-          setCopiedAddress(undefined);
-        }, 1_800);
       } catch {
         if (generation !== copyGeneration.current) return;
         setCopyError(
@@ -211,8 +202,8 @@ export default function ReceiveScreen() {
 
   const sharePaymentRequest = () => {
     if (!paymentUri || amountState.error) return;
-    const generation = ++shareGeneration.current;
     systemAction.run(async () => {
+      const generation = ++shareGeneration.current;
       setShareError(undefined);
       try {
         await Share.share({
@@ -243,11 +234,7 @@ export default function ReceiveScreen() {
   const chooseAccount = (accountId: string) => {
     copyGeneration.current += 1;
     shareGeneration.current += 1;
-    if (copyTimer.current) {
-      clearTimeout(copyTimer.current);
-      copyTimer.current = undefined;
-    }
-    setCopiedAddress(undefined);
+    clearCopyFeedback();
     setCopyError(undefined);
     setShareError(undefined);
     setReceiveAccountId(accountId);
@@ -364,7 +351,7 @@ export default function ReceiveScreen() {
           />
         ) : allNetworks || chain ? (
           <>
-            <WrenFilmFrame seed={19}>
+            <WrenFilmFrame>
               <WrenSunkenWell style={styles.requestWell}>
                 <View style={styles.cardHeading}>
                   <WrenIcon

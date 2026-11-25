@@ -124,7 +124,7 @@ is retained. Verification and qualification builds require the patch. Remove it 
 Expo-supported Screens release includes the fix; changing the pinned version deliberately fails
 installation until reviewed.
 
-Installation also applies a version-checked Android SQLite 57.0.4 teardown guard: pending IO stops,
+Installation also applies a version-checked Android SQLite 57.0.7 teardown guard: pending IO stops,
 started calls finish, and cached connections close before runtime cleanup. Its
 [MIT license](scripts/patches/LICENSE.expo-sqlite) is retained. Verification requires the guard;
 Android autolinking builds this module from source so Expo's precompiled AAR cannot bypass it.

@@ -1,7 +1,7 @@
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Linking } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { clearCompletedActivityHistory } from "../../src/adapters/sqlite/activityArchive";
 import { canClearActivityEntry } from "../../src/application/activityListControls";
 import {
@@ -27,7 +27,7 @@ import { networkPresentationName } from "../../src/design/networkPresentation";
 const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 
 export default function ActivityRoute() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigateOnce = useSingleNavigation();
   const clearAction = useSingleAction();
   const timeline = useActivityTimeline(database);

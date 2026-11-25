@@ -1,7 +1,7 @@
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { usePublicDatabase } from "../PublicDatabaseProvider";
 import { RpcRouter } from "../../adapters/rpc/router";
 import { subscribeToChainRegistry } from "../../application/chainRegistry";
 import {
@@ -54,7 +54,7 @@ export function useEarnPosition(
   chain: EvmChainConfig | null,
   vaultId: string,
 ) {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const authority = useMemo(() => {
     if (!account || !chain?.enabled) return undefined;
     try {

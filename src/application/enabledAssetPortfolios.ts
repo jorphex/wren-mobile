@@ -1,9 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
-import {
-  createRpcRouter,
-  computeRpcConfigFingerprint,
-} from "../adapters/rpc/router";
+import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
   listCustomErc20DefinitionsInTransaction,
   type StoredCustomErc20Definition,
@@ -344,7 +341,7 @@ const productionPorts: EnabledAssetPortfolioReadPorts = Object.freeze({
     chain: EvmChainConfig,
     options: AssetPortfolioReadOptions,
   ) {
-    const rpc = createRpcRouter({
+    const rpc = new RpcRouter({
       chainId: chain.id,
       endpoints: chain.rpcEndpoints,
     });
@@ -356,7 +353,7 @@ const productionPorts: EnabledAssetPortfolioReadPorts = Object.freeze({
     definition: Erc20AssetDefinition,
     options: AssetPortfolioReadOptions,
   ) {
-    const rpc = createRpcRouter({
+    const rpc = new RpcRouter({
       chainId: chain.id,
       endpoints: chain.rpcEndpoints,
     });
@@ -368,7 +365,7 @@ const productionPorts: EnabledAssetPortfolioReadPorts = Object.freeze({
     catalog: readonly ReviewedTokenCatalogEntry[],
     options: AssetPortfolioReadOptions,
   ) {
-    const rpc = createRpcRouter({
+    const rpc = new RpcRouter({
       chainId: chain.id,
       endpoints: chain.rpcEndpoints,
     });

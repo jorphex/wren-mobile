@@ -1,7 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -11,6 +10,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { nativeVault } from "../../src/adapters/nativeVault/vault";
 import { readTransactionNotificationPreference } from "../../src/adapters/sqlite/transactionNotificationPreference";
 import { readChainRegistry } from "../../src/application/chainRegistry";
@@ -38,7 +38,7 @@ const walletConnectConfigured = /^[0-9a-f]{32}$/i.test(
 );
 
 export default function DiagnosticsScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const [facts, setFacts] = useState<DiagnosticsFacts>();
   const [error, setError] = useState(false);
@@ -162,7 +162,7 @@ export default function DiagnosticsScreen() {
               tone="danger"
             />
           ) : null}
-          <WrenFilmFrame seed={71}>
+          <WrenFilmFrame>
             <WrenSunkenWell>
               <Text accessibilityRole="header" style={styles.label}>
                 Preview

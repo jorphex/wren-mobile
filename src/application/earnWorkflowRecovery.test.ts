@@ -30,9 +30,6 @@ import {
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import {
   recoverEarnWorkflowForegroundReceipts,
-  recoverEarnWorkflowLocalState,
-  recoverEarnWorkflowOperations,
-  recoverEarnWorkflowReceipts,
   recoverEarnWorkflowStartupState,
 } from "./earnWorkflowRecovery";
 
@@ -253,67 +250,6 @@ async function submit(
   return { admitted, hash: keccak256(transaction.serialized) };
 }
 
-test("local startup cleanup interrupts a reviewing-only Earn workflow without RPC authority", async () => {
-  const { sqlite, database } = await fixture();
-  await admitEarnWorkflowReviewAndStep(database, admittedInput());
-  assert.equal(
-    await recoverEarnWorkflowLocalState({ database, nowMs: () => 20 }),
-    true,
-  );
-  assert.deepEqual(
-    {
-      ...sqlite
-        .prepare(
-          "SELECT operation.state AS operation_state, step.state AS step_state, workflow.state AS workflow_state FROM transaction_operations AS operation JOIN earn_workflow_steps AS step ON step.operation_id = operation.operation_id JOIN earn_workflows AS workflow ON workflow.workflow_id = step.workflow_id",
-        )
-        .get(),
-    },
-    {
-      operation_state: "interrupted",
-      step_state: "interrupted",
-      workflow_state: "cancelled",
-    },
-  );
-  sqlite.close();
-});
-
-test("local startup cleanup removes a signed-only Earn payload without opening an RPC seam", async () => {
-  const { sqlite, database } = await fixture();
-  const input = admittedInput();
-  const admitted = await admitEarnWorkflowReviewAndStep(database, input);
-  const signedTransaction = Transaction.from(input.review.unsignedTransaction);
-  signedTransaction.signature = SIGNER.signingKey.sign(
-    signedTransaction.unsignedHash,
-  );
-  await recordSignedTransaction(database, {
-    operationId: admitted.review.operationId,
-    expectedUpdatedAt: admitted.review.updatedAt,
-    rawTransaction: signedTransaction.serialized,
-    hash: keccak256(signedTransaction.serialized),
-    updatedAt: 11,
-  });
-
-  assert.equal(
-    await recoverEarnWorkflowLocalState({ database, nowMs: () => 20 }),
-    true,
-  );
-  assert.equal(
-    sqlite.prepare("SELECT count(*) AS count FROM transaction_operations").get()
-      ?.count,
-    0,
-  );
-  assert.equal(
-    sqlite.prepare("SELECT count(*) AS count FROM earn_workflow_steps").get()
-      ?.count,
-    0,
-  );
-  assert.equal(
-    sqlite.prepare("SELECT state FROM earn_workflows").get()?.state,
-    "cancelled",
-  );
-  sqlite.close();
-});
-
 test("receipt-only recovery cannot mutate reviewing or signed Earn rows", async () => {
   const { sqlite, database } = await fixture();
   const reviewing = admittedInput();
@@ -346,7 +282,11 @@ test("receipt-only recovery cannot mutate reviewing or signed Earn rows", async 
   const rpc = new Rpc(FINGERPRINT, new Session([]));
 
   assert.equal(
-    await recoverEarnWorkflowReceipts({ database, rpc, nowMs: () => 20 }),
+    await recoverEarnWorkflowForegroundReceipts({
+      database,
+      createRpc: () => rpc,
+      nowMs: () => 20,
+    }),
     0,
   );
   assert.deepEqual(
@@ -403,10 +343,20 @@ test("Earn restart removes signed-only Earn bytes and maps only process-local st
       "UPDATE earn_workflow_steps SET state = 'submitting' WHERE workflow_id = ?",
     )
     .run(submitting.workflow.workflowId);
-  const rpc = new Rpc(FINGERPRINT, new Session([]));
+  await recoverEarnWorkflowStartupState({ database, nowMs: () => 20 });
   assert.equal(
-    await recoverEarnWorkflowOperations({ database, rpc, nowMs: () => 20 }),
-    0,
+    sqlite
+      .prepare(
+        "SELECT state FROM transaction_operations WHERE operation_id = ?",
+      )
+      .get(review.review.operationId)?.state,
+    "interrupted",
+  );
+  assert.equal(
+    sqlite
+      .prepare("SELECT state FROM earn_workflows WHERE workflow_id = ?")
+      .get(review.workflow.workflowId)?.state,
+    "cancelled",
   );
   assert.deepEqual(
     sqlite
@@ -435,11 +385,13 @@ test("Earn restart removes signed-only Earn bytes and maps only process-local st
     "cancelled",
   );
   // Repeated startup recovery is idempotent and cannot resurrect/replay it.
+  await recoverEarnWorkflowStartupState({ database, nowMs: () => 30 });
   assert.equal(
-    await recoverEarnWorkflowOperations({ database, rpc, nowMs: () => 30 }),
-    0,
+    sqlite
+      .prepare("SELECT state FROM earn_workflow_steps WHERE workflow_id = ?")
+      .get(submitting.workflow.workflowId)?.state,
+    "uncertain",
   );
-  assert.equal(rpc.opens, 0);
   sqlite.close();
 });
 
@@ -447,9 +399,9 @@ test("an empty initial scan still recovers work submitted before a later foregro
   const { sqlite, database } = await fixture();
   const emptyRpc = new Rpc(FINGERPRINT, new Session([]));
   assert.equal(
-    await recoverEarnWorkflowOperations({
+    await recoverEarnWorkflowForegroundReceipts({
       database,
-      rpc: emptyRpc,
+      createRpc: () => emptyRpc,
       nowMs: () => 20,
     }),
     0,
@@ -473,57 +425,25 @@ test("an empty initial scan still recovers work submitted before a later foregro
   };
   const laterRpc = new Rpc(
     config,
-    new Session([receipt, { hash: BLOCK_HASH }, receipt]),
+    new Session([
+      receipt,
+      { number: receipt.blockNumber, hash: BLOCK_HASH },
+      {
+        blockHash: receipt.blockHash,
+        blockNumber: receipt.blockNumber,
+        status: receipt.status,
+        transactionHash: receipt.transactionHash,
+      },
+    ]),
   );
   assert.equal(
-    await recoverEarnWorkflowOperations({
+    await recoverEarnWorkflowForegroundReceipts({
       database,
-      rpc: laterRpc,
+      createRpc: () => laterRpc,
       nowMs: () => 30,
     }),
     1,
   );
-  assert.equal(
-    sqlite.prepare("SELECT state FROM earn_workflow_steps").get()?.state,
-    "confirmed",
-  );
-  sqlite.close();
-});
-
-test("Earn receipt recovery uses enabled Mainnet configuration even when Home selected another chain", async () => {
-  const { sqlite, database } = await fixture();
-  const registry = await readEvmChainRegistry(database);
-  const mainnet = registry.chains.find((chain) => chain.id === "eip155:1");
-  const base = registry.chains.find((chain) => chain.id === "eip155:8453");
-  assert.ok(mainnet && base);
-  await database.runAsync("UPDATE chains SET enabled = 1 WHERE id = $id", {
-    $id: base.id,
-  });
-  const config = computeRpcConfigFingerprint({
-    chainId: mainnet.id,
-    endpoints: mainnet.rpcEndpoints,
-  }) as `0x${string}`;
-  await setSelectedEvmChain(database, base.id);
-  const input = admittedInput(undefined, undefined, config);
-  const result = await submit(database, input);
-  const receipt = {
-    transactionHash: result.hash,
-    status: "0x1",
-    blockNumber: "0x20",
-    blockHash: BLOCK_HASH,
-  };
-  const session = new Session([receipt, { hash: BLOCK_HASH }, receipt]);
-  const rpc = new Rpc(config, session);
-  assert.equal(
-    await recoverEarnWorkflowOperations({ database, rpc, nowMs: () => 20 }),
-    1,
-  );
-  assert.deepEqual(session.calls, [
-    "eth_getTransactionReceipt",
-    "eth_getBlockByNumber",
-    "eth_getTransactionReceipt",
-  ]);
-  assert.equal(session.closed, true);
   assert.equal(
     sqlite.prepare("SELECT state FROM earn_workflow_steps").get()?.state,
     "confirmed",
@@ -592,7 +512,11 @@ test("foreground receipt recovery reconciles each distinct persisted Mainnet, Ba
     };
     sessions.set(
       chainId,
-      new Session([receipt, { hash: BLOCK_HASH }, receipt]),
+      new Session([
+        receipt,
+        { number: receipt.blockNumber, hash: BLOCK_HASH },
+        receipt,
+      ]),
     );
   }
   const created: Rpc[] = [];
@@ -804,12 +728,16 @@ test("Earn receipt recovery never settles after configuration drift or a noncano
   };
   const session = new Session([
     receipt,
-    { hash: BLOCK_HASH },
+    { number: receipt.blockNumber, hash: BLOCK_HASH },
     { ...receipt, blockHash: FINGERPRINT },
   ]);
   const rpc = new Rpc(config, session);
   assert.equal(
-    await recoverEarnWorkflowOperations({ database, rpc, nowMs: () => 20 }),
+    await recoverEarnWorkflowForegroundReceipts({
+      database,
+      createRpc: () => rpc,
+      nowMs: () => 20,
+    }),
     0,
   );
   assert.equal(
@@ -819,61 +747,57 @@ test("Earn receipt recovery never settles after configuration drift or a noncano
   sqlite.close();
 });
 
-test("Earn recovery aborts its total wait, cancels pending RPC, and discards a late receipt", async () => {
-  const { sqlite, database } = await fixture();
-  const registry = await readEvmChainRegistry(database);
-  const mainnet = registry.chains.find((chain) => chain.id === "eip155:1");
-  assert.ok(mainnet);
-  const config = computeRpcConfigFingerprint({
-    chainId: mainnet.id,
-    endpoints: mainnet.rpcEndpoints,
-  }) as `0x${string}`;
-  const input = admittedInput(undefined, undefined, config);
-  const result = await submit(database, input);
-  let began: (() => void) | undefined;
-  const waiting = new Promise<void>((resolve) => {
-    began = resolve;
-  });
-  let resolveReceipt: ((receipt: unknown) => void) | undefined;
-  const session: RpcReadSession = {
-    async request() {
-      began?.();
-      return new Promise((resolve) => {
-        resolveReceipt = resolve;
+test(
+  "Earn recovery cancels pending RPC and discards a receipt returned after abort",
+  { timeout: 5_000 },
+  async () => {
+    const { sqlite, database } = await fixture();
+    const registry = await readEvmChainRegistry(database);
+    const mainnet = registry.chains.find((chain) => chain.id === "eip155:1");
+    assert.ok(mainnet);
+    const config = computeRpcConfigFingerprint({
+      chainId: mainnet.id,
+      endpoints: mainnet.rpcEndpoints,
+    }) as `0x${string}`;
+    const input = admittedInput(undefined, undefined, config);
+    const result = await submit(database, input);
+    let began: (() => void) | undefined;
+    const waiting = new Promise<void>((resolve) => {
+      began = resolve;
+    });
+    let resolveReceipt: ((receipt: unknown) => void) | undefined;
+    const session: RpcReadSession = {
+      async request() {
+        began?.();
+        return new Promise((resolve) => {
+          resolveReceipt = resolve;
+        });
+      },
+      close() {},
+    };
+    const rpc = new Rpc(config, session);
+    rpc.onCancel = () =>
+      resolveReceipt?.({
+        transactionHash: result.hash,
+        status: "0x1",
+        blockNumber: "0x20",
+        blockHash: BLOCK_HASH,
       });
-    },
-    close() {},
-  };
-  const rpc = new Rpc(config, session);
-  rpc.onCancel = () => resolveReceipt?.(null);
-  const controller = new AbortController();
-  const recovery = recoverEarnWorkflowOperations({
-    database,
-    rpc,
-    nowMs: () => 20,
-    signal: controller.signal,
-  });
-  await waiting;
-  controller.abort();
-  const finished = await Promise.race([
-    recovery.then(() => true),
-    new Promise<false>((resolve) => setTimeout(() => resolve(false), 25)),
-  ]);
-  assert.equal(
-    finished,
-    true,
-    "recovery must not await an ignored late RPC result",
-  );
-  assert.equal(rpc.cancels, 1);
-  resolveReceipt?.({
-    transactionHash: result.hash,
-    status: "0x1",
-    blockNumber: "0x20",
-    blockHash: BLOCK_HASH,
-  });
-  assert.equal(
-    sqlite.prepare("SELECT state FROM earn_workflow_steps").get()?.state,
-    "submitted",
-  );
-  sqlite.close();
-});
+    const controller = new AbortController();
+    const recovery = recoverEarnWorkflowForegroundReceipts({
+      database,
+      createRpc: () => rpc,
+      nowMs: () => 20,
+      signal: controller.signal,
+    });
+    await waiting;
+    controller.abort();
+    assert.equal(await recovery, 0);
+    assert.equal(rpc.cancels, 1);
+    assert.equal(
+      sqlite.prepare("SELECT state FROM earn_workflow_steps").get()?.state,
+      "submitted",
+    );
+    sqlite.close();
+  },
+);

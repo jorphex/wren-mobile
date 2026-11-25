@@ -6,6 +6,7 @@ import {
   toUtf8String,
   ZeroAddress,
 } from "ethers";
+import { parseRpcBlockAnchor, parseRpcQuantity } from "../domain/rpcEvidence";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { createUnverifiedErc20AssetDefinition } from "../domain/asset";
@@ -38,10 +39,7 @@ const SELECTORS = Object.freeze({
   decimals: "0x313ce567",
   totalSupply: "0x18160ddd",
 });
-const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
-const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
-const HASH = /^0x[0-9a-f]{64}$/;
 const CODE = /^0x(?:[0-9a-f]{2})+$/;
 const ABI_HEX = /^0x[0-9a-f]*$/;
 const ABI_WORD = /^0x[0-9a-f]{64}$/;
@@ -66,12 +64,6 @@ export class CustomErc20MetadataError extends Error {
   }
 }
 
-interface BlockAnchor {
-  readonly number: bigint;
-  readonly numberText: `0x${string}`;
-  readonly hash: `0x${string}`;
-}
-
 type ExactRecord = Record<string, unknown>;
 
 interface CapturedOptions {
@@ -81,30 +73,6 @@ interface CapturedOptions {
 
 function fail(code: CustomErc20MetadataErrorCode): never {
   throw new CustomErc20MetadataError(code);
-}
-
-function captureRecord(input: unknown, maximumKeys = 128): ExactRecord {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("record");
-  }
-  const prototype = Object.getPrototypeOf(input);
-  const keys = Reflect.ownKeys(input);
-  if (
-    (prototype !== Object.prototype && prototype !== null) ||
-    keys.length > maximumKeys ||
-    keys.some((key) => typeof key !== "string")
-  ) {
-    throw new Error("record");
-  }
-  const captured = Object.create(null) as ExactRecord;
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(input, key);
-    if (!descriptor?.enumerable || !("value" in descriptor)) {
-      throw new Error("record");
-    }
-    captured[key as string] = descriptor.value;
-  }
-  return captured;
 }
 
 function captureOptions(input: unknown): CapturedOptions {
@@ -154,40 +122,6 @@ function captureOptions(input: unknown): CapturedOptions {
     nowMs = captured.nowMs as () => number;
   }
   return Object.freeze({ signal, nowMs });
-}
-
-function parseBlockAnchor(candidate: unknown): BlockAnchor {
-  const record = captureRecord(candidate);
-  if (
-    typeof record.number !== "string" ||
-    record.number.length > 66 ||
-    !QUANTITY.test(record.number) ||
-    typeof record.hash !== "string" ||
-    record.hash.length !== 66 ||
-    !HASH.test(record.hash)
-  ) {
-    throw new Error("block");
-  }
-  const number = BigInt(record.number);
-  if (number > MAX_UINT256) throw new Error("block");
-  return Object.freeze({
-    number,
-    numberText: record.number as `0x${string}`,
-    hash: record.hash as `0x${string}`,
-  });
-}
-
-function parseChainId(candidate: unknown): bigint {
-  if (
-    typeof candidate !== "string" ||
-    candidate.length > 66 ||
-    !QUANTITY.test(candidate)
-  ) {
-    throw new Error("chain");
-  }
-  const value = BigInt(candidate);
-  if (value > MAX_UINT256) throw new Error("chain");
-  return value;
 }
 
 function parseContractCode(candidate: unknown): void {
@@ -400,7 +334,7 @@ export async function observeCustomErc20Metadata(
       session.request("eth_getBlockByNumber", ["latest", false]),
     );
     assertNotCancelled(signal);
-    const anchor = parseBlockAnchor(latestValue);
+    const anchor = parseRpcBlockAnchor(latestValue);
     const blockReference = Object.freeze({
       blockHash: anchor.hash,
       requireCanonical: true,
@@ -466,14 +400,14 @@ export async function observeCustomErc20Metadata(
       session.request("eth_getBlockByNumber", [anchor.numberText, false]),
     );
     assertNotCancelled(signal);
-    const reread = parseBlockAnchor(rereadValue);
+    const reread = parseRpcBlockAnchor(rereadValue);
     if (reread.number !== anchor.number || reread.hash !== anchor.hash) {
       fail("anchor-changed");
     }
     const finalChainValue = await waitFor(session.request("eth_chainId", []));
     assertNotCancelled(signal);
     if (
-      parseChainId(finalChainValue).toString() !==
+      parseRpcQuantity(finalChainValue).toString() !==
       chain.id.slice("eip155:".length)
     ) {
       fail("network-changed");

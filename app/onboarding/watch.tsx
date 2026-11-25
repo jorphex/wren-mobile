@@ -1,8 +1,8 @@
 import { useNavigation, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   admitOnboardingWatchAccount,
   completeOnboardingAfterVaultReconciliation,
@@ -30,7 +30,7 @@ import {
 } from "../../src/domain/accountProfile";
 
 export default function OnboardingWatchScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const allowNavigation = useRef(false);

@@ -3698,30 +3698,6 @@ export class WalletConnectTransport {
     }
   }
 
-  /** Fallback only for malformed proposal pairing evidence. */
-  private fenceNewOrMatchingApprovalSessions(
-    topicsBefore: ReadonlySet<string>,
-    runtime: WalletConnectSafeGuardrailRuntime | undefined,
-    matchingTopic?: string,
-  ) {
-    let activeTopics: readonly string[];
-    try {
-      activeTopics = this.activeSessionTopics();
-    } catch {
-      if (matchingTopic && TOPIC.test(matchingTopic)) {
-        void this.disconnectTopics([matchingTopic], runtime);
-      }
-      return;
-    }
-    const topics = new Set(
-      activeTopics.filter(
-        (topic) => !topicsBefore.has(topic) || topic === matchingTopic,
-      ),
-    );
-    if (matchingTopic && TOPIC.test(matchingTopic)) topics.add(matchingTopic);
-    if (topics.size > 0) void this.disconnectTopics([...topics], runtime);
-  }
-
   private fenceTopics(
     topics: readonly string[],
     runtime: WalletConnectSafeGuardrailRuntime | undefined = this.safetyRuntime,

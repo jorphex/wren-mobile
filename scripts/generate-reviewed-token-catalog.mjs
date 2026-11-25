@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { format } from "prettier";
 
@@ -135,8 +133,9 @@ const sources = REVIEWED_SOURCE_ARTIFACTS.map((descriptor) =>
 );
 const selected = [];
 for (const descriptor of REVIEWED_SOURCE_ARTIFACTS) {
-  const artifactPath = fileURLToPath(
-    new URL(`./reviewed-token-source/${descriptor.filename}`, import.meta.url),
+  const artifactPath = new URL(
+    `./reviewed-token-source/${descriptor.filename}`,
+    import.meta.url,
   );
   const artifactRaw = await readFile(artifactPath);
   if (
@@ -316,68 +315,31 @@ ${selected
   }
 }
 `;
-const defaultTarget = fileURLToPath(
-  new URL("../src/domain/reviewedTokenCatalog.generated.ts", import.meta.url),
-);
-const defaultAndroidTarget = fileURLToPath(
-  new URL(
-    "../modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidReviewedTokenPresentationCatalog.generated.kt",
-    import.meta.url,
-  ),
-);
-const defaultIosTarget = fileURLToPath(
-  new URL(
-    "../modules/wren-vault/ios/IOSReviewedTokenPresentationCatalog.generated.swift",
-    import.meta.url,
-  ),
-);
-const targetIndex = process.argv.indexOf("--target");
-if (targetIndex >= 0 && !process.argv[targetIndex + 1]) {
-  throw new Error("Reviewed token generator target is missing");
+const args = process.argv.slice(2);
+const checkOnly = args.length === 1 && args[0] === "--check";
+if (args.length && !checkOnly) {
+  throw new Error(
+    "Usage: node scripts/generate-reviewed-token-catalog.mjs [--check]",
+  );
 }
-const androidTargetIndex = process.argv.indexOf("--android-target");
-if (androidTargetIndex >= 0 && !process.argv[androidTargetIndex + 1]) {
-  throw new Error("Reviewed token Android generator target is missing");
-}
-const iosTargetIndex = process.argv.indexOf("--ios-target");
-if (iosTargetIndex >= 0 && !process.argv[iosTargetIndex + 1]) {
-  throw new Error("Reviewed token iOS generator target is missing");
-}
-const target =
-  targetIndex >= 0
-    ? resolve(process.cwd(), process.argv[targetIndex + 1])
-    : defaultTarget;
-const androidTarget =
-  androidTargetIndex >= 0
-    ? resolve(process.cwd(), process.argv[androidTargetIndex + 1])
-    : defaultAndroidTarget;
-const iosTarget =
-  iosTargetIndex >= 0
-    ? resolve(process.cwd(), process.argv[iosTargetIndex + 1])
-    : defaultIosTarget;
-const typescriptOnly =
-  targetIndex >= 0 && androidTargetIndex < 0 && iosTargetIndex < 0;
 
-if (process.argv.includes("--check")) {
-  const checked = await readFile(target, "utf8");
-  if (checked !== typescriptOutput) {
-    throw new Error("reviewed token catalog generated source is stale");
-  }
-  if (!typescriptOnly) {
-    const [checkedAndroid, checkedIos] = await Promise.all([
-      readFile(androidTarget, "utf8"),
-      readFile(iosTarget, "utf8"),
-    ]);
-    if (checkedAndroid !== androidOutput || checkedIos !== iosOutput) {
-      throw new Error("reviewed token native presentation catalog is stale");
+for (const [path, content] of [
+  ["../src/domain/reviewedTokenCatalog.generated.ts", typescriptOutput],
+  [
+    "../modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidReviewedTokenPresentationCatalog.generated.kt",
+    androidOutput,
+  ],
+  [
+    "../modules/wren-vault/ios/IOSReviewedTokenPresentationCatalog.generated.swift",
+    iosOutput,
+  ],
+]) {
+  const target = new URL(path, import.meta.url);
+  if (checkOnly) {
+    if ((await readFile(target, "utf8")) !== content) {
+      throw new Error(`Reviewed token catalog is stale in ${path}`);
     }
-  }
-} else {
-  await writeFile(target, typescriptOutput);
-  if (!typescriptOnly) {
-    await Promise.all([
-      writeFile(androidTarget, androidOutput),
-      writeFile(iosTarget, iosOutput),
-    ]);
+  } else {
+    await writeFile(target, content);
   }
 }

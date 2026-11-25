@@ -1,6 +1,6 @@
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { useSQLiteContext } from "expo-sqlite";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { useVaultLifecycle } from "../../src/application/useVaultLifecycle";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenMark } from "../../src/components/WrenMark";
@@ -10,7 +10,7 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 export default function OnboardingWelcomeScreen() {
   const navigateOnce = useSingleNavigation();
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const vault = useVaultLifecycle(database);
   const { height } = useWindowDimensions();
   const compactHeight = height <= 600;

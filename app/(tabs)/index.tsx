@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import {
   useCallback,
   useEffect,
@@ -21,6 +20,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   AccountSelectionSettlementPendingError,
   selectCurrentAccount,
@@ -78,7 +78,7 @@ import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenFilmFrame } from "../../src/components/WrenSurface";
-import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
+import { useCopyFeedback } from "../../src/components/useCopyFeedback";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { assetChainColorFor } from "../../src/components/assets/AssetMark";
 import {
@@ -173,7 +173,7 @@ const walletCallStatusCopy = (status: number) => {
 };
 
 export default function HomeScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   useWalletCallRecovery(database);
   const largeText = useWrenLargeTextLayout();
   const routeParams = useLocalSearchParams<{
@@ -215,7 +215,7 @@ export default function HomeScreen() {
       selectionCommitted: boolean;
     }>
   >();
-  const [copyFeedback, setCopyFeedback] = useState<"address" | undefined>();
+  const [copiedAddress, showCopyFeedback] = useCopyFeedback<string>();
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
   const [walletAssetScope, setWalletAssetScopeState] =
@@ -237,7 +237,6 @@ export default function HomeScreen() {
   const pendingSheetFocusRestore = useRef<HomeSheetLauncher | null>(null);
   const restoreAccessibilityFocus = useWrenAccessibilityFocus();
   const focusRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const accountSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const requestSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
   const networkSheetLauncher = useRef<React.ElementRef<typeof Pressable>>(null);
@@ -310,7 +309,6 @@ export default function HomeScreen() {
   useEffect(
     () => () => {
       if (focusRestoreTimer.current) clearTimeout(focusRestoreTimer.current);
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
     },
     [],
   );
@@ -1350,22 +1348,12 @@ export default function HomeScreen() {
           : "";
     walletCallStatusMessage = `${walletCallStatusCopy(walletCallStatus.status).message} On ${networkName}.${receiptCopy}`;
   }
-  const addressCopied = copyFeedback === "address";
-  const setCopiedFeedback = () => {
-    setCopyFeedback("address");
-    if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-    copyFeedbackTimer.current = setTimeout(() => {
-      setCopyFeedback(undefined);
-      copyFeedbackTimer.current = null;
-    }, 1_800);
-  };
   const copyDisplayAddress = async () => {
     if (!displayAccount) return;
     try {
       if (!(await Clipboard.setStringAsync(displayAccount.address)))
         throw new Error("clipboard-write-failed");
-      wrenCopyFeedback();
-      setCopiedFeedback();
+      showCopyFeedback(displayAccount.address);
       AccessibilityInfo.announceForAccessibility("Address copied");
     } catch {
       AccessibilityInfo.announceForAccessibility("Address could not be copied");
@@ -1562,11 +1550,10 @@ export default function HomeScreen() {
               accountLauncherRef={accountSheetLauncher}
               accountName={displayAccountName}
               accountType={displayAccount.type}
-              addressCopied={addressCopied}
+              addressCopied={copiedAddress === displayAccount.address}
               networkColor={selectedChainColor}
               networkLauncherRef={networkSheetLauncher}
               networkName={selectedNetworkName}
-              networkScope={walletAssetScope}
               onCopyAddress={() => void copyDisplayAddress()}
               onOpenAccount={() => openSheet("accounts", accountSheetLauncher)}
               onOpenNetwork={() => openSheet("network", networkSheetLauncher)}

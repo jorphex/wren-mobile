@@ -484,7 +484,7 @@ class WrenVaultModule : Module() {
                 }
               }
               "eip712V4" -> {
-                val parsed = AndroidEip712V4RequestParser.parse(request, System.currentTimeMillis() / 1_000L)
+                val parsed = AndroidEip712RequestParser.parseV4(request, System.currentTimeMillis() / 1_000L)
                 if (parsed == null || AndroidAdmittedSigner(parsed.vaultId, parsed.accountType, parsed.address, parsed.derivationPath) != selectedSigner) {
                   parsed?.typedDataBytes?.fill(0)
                   parsed?.addressBytes?.fill(0)
@@ -548,25 +548,25 @@ class WrenVaultModule : Module() {
           else -> {
             val snapshot = vaultSnapshots.current()
             val selectedSigner = snapshot.selectedSigner
-            val parsed = AndroidEip712V3RequestParser.parse(
+            val parsed = AndroidEip712RequestParser.parseV3(
               request,
               System.currentTimeMillis() / 1_000L,
             )
             if (parsed == null || AndroidAdmittedSigner(
-                parsed.vaultId,
-                parsed.accountType,
-                parsed.address,
-                parsed.derivationPath,
+                parsed.request.vaultId,
+                parsed.request.accountType,
+                parsed.request.address,
+                parsed.request.derivationPath,
               ) != selectedSigner
             ) {
-              parsed?.typedDataBytes?.fill(0)
-              parsed?.addressBytes?.fill(0)
+              parsed?.request?.typedDataBytes?.fill(0)
+              parsed?.request?.addressBytes?.fill(0)
               parsed?.sourceCommitmentBytes?.fill(0)
               promise.reject("E_EIP712_V3_INVALID_REQUEST", "Request is invalid", null)
             } else when (val analysis = AndroidEip712V3Analyzer.analyze(parsed)) {
               is AndroidEip712V3AnalysisResult.Failed -> {
-                parsed.typedDataBytes.fill(0)
-                parsed.addressBytes.fill(0)
+                parsed.request.typedDataBytes.fill(0)
+                parsed.request.addressBytes.fill(0)
                 parsed.sourceCommitmentBytes.fill(0)
                 promise.reject("E_EIP712_V3_INVALID_REQUEST", "Request is invalid", null)
               }
@@ -578,10 +578,10 @@ class WrenVaultModule : Module() {
                 {
                   vaultSnapshots.current() === snapshot &&
                     AndroidAdmittedSigner(
-                      parsed.vaultId,
-                      parsed.accountType,
-                      parsed.address,
-                      parsed.derivationPath,
+                      parsed.request.vaultId,
+                      parsed.request.accountType,
+                      parsed.request.address,
+                      parsed.request.derivationPath,
                     ) == snapshot.selectedSigner
                 },
                 promise,

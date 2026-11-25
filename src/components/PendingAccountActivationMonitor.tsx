@@ -1,7 +1,7 @@
-import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { usePublicDatabase } from "./PublicDatabaseProvider";
 import { nativeAuthorityCoordinator } from "../application/nativeSecretAccounts";
 import { settlePendingAccountActivation } from "../application/pendingAccountActivation";
 import { readAccountRegistry } from "../application/accountRegistry";
@@ -10,7 +10,7 @@ import { useWalletConnectContext } from "./walletConnect/WalletConnectProvider";
 
 /** Retries a crash-surviving public activation intent whenever Wren returns foreground. */
 export function PendingAccountActivationMonitor() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const { authority, controller: walletConnect } = useWalletConnectContext();
   const mounted = useRef(false);
   const [task] = useState(() => new CoalescingTask(async () => undefined));

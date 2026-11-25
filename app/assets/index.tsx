@@ -1,5 +1,4 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import {
   type ComponentRef,
   useCallback,
@@ -20,6 +19,7 @@ import {
   type ViewToken,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   assetPortfolioTokenDefinition,
   formatAssetAmount,
@@ -111,7 +111,7 @@ interface AssetInventoryQuote {
 
 export default function AssetsScreen() {
   const largeText = useWrenLargeTextLayout();
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const networkSelectorFlight = useSingleAction();

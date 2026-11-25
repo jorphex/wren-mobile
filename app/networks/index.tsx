@@ -1,5 +1,4 @@
 import { useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import {
   useCallback,
   useMemo,
@@ -15,6 +14,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   deleteCustomChain,
   peekChainRegistryPresentationSnapshot,
@@ -56,7 +56,7 @@ const compareChains = (left: EvmChainConfig, right: EvmChainConfig) => {
 };
 
 export default function NetworksScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const largeText = useWrenLargeTextLayout();
   const navigateOnce = useSingleNavigation();

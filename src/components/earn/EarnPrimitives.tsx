@@ -1,5 +1,4 @@
 import type { PropsWithChildren, ReactNode } from "react";
-import { useSQLiteContext } from "expo-sqlite";
 import {
   Pressable,
   StyleSheet,
@@ -8,6 +7,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../PublicDatabaseProvider";
 import type { EarnReadOnlyCatalogItem } from "../../application/earnReadOnlyCatalog";
 import {
   earnVariantObservation,
@@ -165,7 +165,7 @@ export function EarnAccountSelector({
   readonly selected: Account | undefined;
   readonly onManage: () => void;
 }) {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const profiles = useAccountProfiles(database);
   const label = selected
     ? accountDisplayLabels(accounts, profiles)[selected.id]

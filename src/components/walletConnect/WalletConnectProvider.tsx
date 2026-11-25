@@ -1,4 +1,3 @@
-import { useSQLiteContext } from "expo-sqlite";
 import {
   createContext,
   type PropsWithChildren,
@@ -11,6 +10,7 @@ import {
 } from "react";
 import { AppState } from "react-native";
 
+import { usePublicDatabase } from "../PublicDatabaseProvider";
 import WrenVaultModule from "../../../modules/wren-vault";
 import {
   readAccountRegistryInTransaction,
@@ -64,7 +64,7 @@ const WalletConnectContext = createContext<
 >(undefined);
 
 export function WalletConnectProvider({ children }: PropsWithChildren) {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const vault = useVaultLifecycle(database);
   const observedVaultStatus =
     vault.phase === "ready" ? vault.status : undefined;

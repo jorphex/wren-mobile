@@ -13,11 +13,11 @@ import {
 } from "../../domain/chain";
 import { keccak256, toUtf8Bytes } from "ethers";
 import { recordRpcHealthEvidence } from "../../domain/rpcHealthEvidence";
+import { parseRpcQuantity } from "../../domain/rpcEvidence";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_READ_SESSION_TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 64 * 1024;
-const MAX_METHOD_BYTES = 256;
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_ENDPOINTS = 5;
 const MAX_ENDPOINT_ID_BYTES = 64;
@@ -259,7 +259,7 @@ function validateEndpoint(endpoint: RpcEndpoint): RpcEndpoint {
 interface CanonicalRpcConfig {
   readonly chainId: string;
   readonly expectedChainId: bigint;
-  readonly endpoints: readonly RpcEndpoint[];
+  readonly endpoints: readonly Readonly<Required<RpcEndpoint>>[];
 }
 
 function canonicalizeRpcConfig(
@@ -308,16 +308,11 @@ function canonicalizeRpcConfig(
 export function computeRpcConfigFingerprint(
   options: Pick<RpcRouterOptions, "chainId" | "endpoints">,
 ): string {
-  const canonical = canonicalizeRpcConfig(options);
-  const value = JSON.stringify({
-    chainId: canonical.chainId,
-    endpoints: canonical.endpoints.map(({ id, url, enabled }) => ({
-      id,
-      url,
-      enabled: enabled !== false,
-    })),
-  });
-  return keccak256(toUtf8Bytes(value));
+  return fingerprint(canonicalizeRpcConfig(options));
+}
+
+function fingerprint({ chainId, endpoints }: CanonicalRpcConfig): string {
+  return keccak256(toUtf8Bytes(JSON.stringify({ chainId, endpoints })));
 }
 
 function validateReadSessionMethods(
@@ -332,15 +327,7 @@ function validateReadSessionMethods(
   }
   const methods = new Set<string>();
   for (const method of allowedMethods) {
-    if (
-      typeof method !== "string" ||
-      method.length === 0 ||
-      method.length > MAX_METHOD_BYTES ||
-      utf8ByteLength(method, "configuration") > MAX_METHOD_BYTES ||
-      !UNPRIVILEGED_RPC_METHODS.has(method) ||
-      !isBoundedJsonValue(method) ||
-      methods.has(method)
-    ) {
+    if (!UNPRIVILEGED_RPC_METHODS.has(method) || methods.has(method)) {
       throw new RpcAdapterError("configuration");
     }
     methods.add(method);
@@ -404,18 +391,13 @@ function validateJsonRpcResponse(
 }
 
 function canonicalChainHex(value: unknown): bigint {
-  if (
-    typeof value !== "string" ||
-    !/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/.test(value) ||
-    value === "0x0"
-  ) {
-    throw new RpcAdapterError("malformed");
-  }
   try {
-    return BigInt(value);
+    const chainId = parseRpcQuantity(value);
+    if (chainId > 0n) return chainId;
   } catch {
-    throw new RpcAdapterError("malformed");
+    // Noncanonical provider quantities and zero both fail the chain probe.
   }
+  throw new RpcAdapterError("malformed");
 }
 
 function responseIsOk(response: Response): boolean {
@@ -519,7 +501,7 @@ export class RpcRouter implements RpcPort {
     const canonicalConfig = canonicalizeRpcConfig(options);
     this.chainId = canonicalConfig.chainId;
     this.expectedChainId = canonicalConfig.expectedChainId;
-    this.configFingerprint = computeRpcConfigFingerprint(canonicalConfig);
+    this.configFingerprint = fingerprint(canonicalConfig);
     this.transport =
       typeof options.transport === "function"
         ? { fetch: options.transport as RpcFetch }
@@ -665,13 +647,14 @@ export class RpcRouter implements RpcPort {
       state.status = "unknown";
       state.latencyMs = null;
     }
+    const probeBody = encodeRequest("eth_chainId", undefined, 1);
     let firstHealthy = false;
     for (const state of this.states) {
       if (generation !== this.cancellationGeneration) break;
       if (state.endpoint.enabled === false) continue;
       const startedAt = Date.now();
       try {
-        const result = await this.sendAndDecode(state, "eth_chainId");
+        const result = await this.sendAndDecode(state, probeBody, 1);
         if (generation !== this.cancellationGeneration) break;
         if ("error" in result) throw new RpcAdapterError("malformed");
         if (canonicalChainHex(result.result) !== this.expectedChainId) {
@@ -696,31 +679,12 @@ export class RpcRouter implements RpcPort {
 
   async request(method: string, params?: unknown): Promise<unknown> {
     const generation = this.cancellationGeneration;
-    let validParams = true;
-    try {
-      validParams =
-        params === undefined ||
-        ((Array.isArray(params) || isRecord(params)) &&
-          isBoundedJsonValue(params));
-    } catch {
-      validParams = false;
-    }
-    if (
-      typeof method !== "string" ||
-      method.length === 0 ||
-      method.length > MAX_METHOD_BYTES ||
-      utf8ByteLength(method, "configuration") > MAX_METHOD_BYTES ||
-      !UNPRIVILEGED_RPC_METHODS.has(method) ||
-      !isBoundedJsonValue(method) ||
-      !validParams
-    ) {
+    if (!UNPRIVILEGED_RPC_METHODS.has(method)) {
       throw new RpcAdapterError("configuration");
     }
+    validateParams(params);
     const requestId = this.nextRequestId();
-    const body = serializeJson(
-      { jsonrpc: "2.0", id: requestId, method, params: params ?? [] },
-      "configuration",
-    );
+    const body = encodeRequest(method, params, requestId);
     if (!this.hasProbed || this.getActiveEndpointId() === null)
       await this.probe();
     if (generation !== this.cancellationGeneration) {
@@ -801,7 +765,8 @@ export class RpcRouter implements RpcPort {
         state.calls += 1;
       }
       const requestId = this.nextReadSessionRequestId();
-      const body = this.buildRequestBody(method, params, requestId);
+      validateParams(params);
+      const body = encodeRequest(method, params, requestId);
       const startedAt = Date.now();
       const decoded = await this.sendAndDecode(
         state.endpoint,
@@ -860,49 +825,12 @@ export class RpcRouter implements RpcPort {
     this.activeReadSessions.delete(state);
   }
 
-  private buildRequestBody(
-    method: string,
-    params: unknown,
-    requestId: JsonRpcId,
-  ): string {
-    let validParams = true;
-    try {
-      validParams =
-        params === undefined ||
-        ((Array.isArray(params) || isRecord(params)) &&
-          isBoundedJsonValue(params));
-    } catch {
-      validParams = false;
-    }
-    if (
-      typeof method !== "string" ||
-      method.length === 0 ||
-      method.length > MAX_METHOD_BYTES ||
-      utf8ByteLength(method, "configuration") > MAX_METHOD_BYTES ||
-      !isBoundedJsonValue(method) ||
-      !validParams
-    ) {
-      throw new RpcAdapterError("configuration");
-    }
-    return serializeJson(
-      { jsonrpc: "2.0", id: requestId, method, params: params ?? [] },
-      "configuration",
-    );
-  }
-
   private async sendAndDecode(
     state: EndpointState,
-    bodyOrMethod: string,
-    requestId?: JsonRpcId,
+    body: string,
+    requestId: JsonRpcId,
     readSession?: ReadSessionState,
   ): Promise<JsonRpcResponse> {
-    const body =
-      requestId === undefined
-        ? serializeJson(
-            { jsonrpc: "2.0", id: 1, method: bodyOrMethod, params: [] },
-            "configuration",
-          )
-        : bodyOrMethod;
     if (typeof AbortController !== "function") {
       throw new RpcAdapterError("unavailable");
     }
@@ -918,13 +846,13 @@ export class RpcRouter implements RpcPort {
       body,
       credentials: "omit",
       redirect: "error",
+      signal: controller.signal,
     };
-    init.signal = controller.signal;
     const operation = this.transport
       .fetch(state.endpoint.url, init)
       .then(async (response) => {
         if (!responseIsOk(response)) throw new RpcAdapterError("http");
-        return this.decodeResponse(response, requestId ?? 1);
+        return this.decodeResponse(response, requestId);
       });
     const timeoutPromise = new Promise<JsonRpcResponse>((_, reject) => {
       timer = setTimeout(
@@ -1002,6 +930,23 @@ export {
 /** Naming aliases for callers that refer to the adapter as a client. */
 export { RpcRouter as JsonRpcRouter, RpcRouter as RpcClient };
 
-export function createRpcRouter(options: RpcRouterOptions): RpcRouter {
-  return new RpcRouter(options);
+function validateParams(params: unknown): void {
+  try {
+    if (
+      params === undefined ||
+      ((Array.isArray(params) || isRecord(params)) &&
+        isBoundedJsonValue(params))
+    )
+      return;
+  } catch {
+    // Malformed inputs have one public failure code.
+  }
+  throw new RpcAdapterError("configuration");
+}
+
+function encodeRequest(method: string, params: unknown, id: JsonRpcId): string {
+  return serializeJson(
+    { jsonrpc: "2.0", id, method, params: params ?? [] },
+    "configuration",
+  );
 }

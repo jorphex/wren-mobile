@@ -124,12 +124,10 @@ export function resolveAssetMarkArtwork({
   chainId,
   contractAddress,
   native = false,
-  symbol,
 }: {
   readonly chainId: string;
   readonly contractAddress?: string;
   readonly native?: boolean;
-  readonly symbol: string;
 }): AssetMarkArtwork | undefined {
   if (native) {
     return ETHER_NATIVE_CHAINS.has(chainId) ? "ethereum" : undefined;
@@ -151,7 +149,6 @@ export function resolveAssetMarkArtwork({
  */
 export function createAssetIdentityMark(
   contractAddress: string | undefined,
-  _symbol: string,
 ): AssetIdentityMark | undefined {
   if (
     typeof contractAddress !== "string" ||

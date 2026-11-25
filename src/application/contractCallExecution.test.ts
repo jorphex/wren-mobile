@@ -440,7 +440,7 @@ describe("contract call execution orchestration", () => {
         executeContractCall(
           database.adapter,
           new FakeRpc(new FakeReadSession(successfulReplies())),
-          port(async (request) => {
+          port(async () => {
             if (mode === "throw") throw failure;
             return {
               outcome: "rejected",

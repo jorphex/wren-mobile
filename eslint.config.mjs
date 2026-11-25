@@ -2,9 +2,17 @@ import expoConfig from "eslint-config-expo/flat.js";
 import { defineConfig } from "eslint/config";
 
 export default defineConfig([
+  {
+    ignores: [
+      "android/**",
+      "ios/**",
+      "dist/**",
+      "modules/**/build/**",
+      "artifacts/**",
+    ],
+  },
   ...expoConfig,
   {
-    ignores: ["android/**", "ios/**", "dist/**", "modules/**/build/**"],
     rules: {
       "no-console": "error",
     },

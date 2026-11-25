@@ -4,7 +4,6 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import {
   useCallback,
   useEffect,
@@ -22,6 +21,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   computeRpcConfigFingerprint,
   RpcAdapterError,
@@ -69,7 +69,7 @@ export default function NetworkEndpointEditorScreen() {
   const params = useLocalSearchParams<{ chainId?: string | string[] }>();
   const chainId =
     typeof params.chainId === "string" ? params.chainId : undefined;
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const [original, setOriginal] = useState<EvmChainConfig>();

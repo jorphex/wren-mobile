@@ -1,7 +1,7 @@
 import { getRandomBytesAsync } from "expo-crypto";
 import type { SQLiteDatabase } from "expo-sqlite";
 
-import { createRpcRouter } from "../adapters/rpc/router";
+import { RpcRouter } from "../adapters/rpc/router";
 import {
   createCustomErc20AdmissionService,
   type CustomErc20AdmissionService,
@@ -18,7 +18,7 @@ export function getCustomErc20AdmissionService(
   if (existing) return existing;
   const service = createCustomErc20AdmissionService(database, {
     createRpc: (chain) =>
-      createRpcRouter({
+      new RpcRouter({
         chainId: chain.id,
         endpoints: chain.rpcEndpoints,
       }),

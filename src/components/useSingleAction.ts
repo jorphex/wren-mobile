@@ -1,8 +1,7 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import { AppState } from "react-native";
+import { useCallback, useMemo, useRef } from "react";
 
-import { getNavigationSingleFlight } from "../application/navigationSingleFlight";
+import { navigationSingleFlight } from "../application/navigationSingleFlight";
 
 type SingleAction = () => void | Promise<void>;
 
@@ -13,34 +12,26 @@ type SingleAction = () => void | Promise<void>;
  */
 export function useSingleAction() {
   const owner = useRef({});
-  const gate = getNavigationSingleFlight();
+  const release = useCallback(
+    () => navigationSingleFlight.release(owner.current),
+    [],
+  );
 
   useFocusEffect(
     useCallback(() => {
-      const currentOwner = owner.current;
       return () => {
-        gate.release(currentOwner);
+        release();
       };
-    }, [gate]),
+    }, [release]),
   );
 
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState !== "active") gate.reset();
-    });
-    return () => subscription.remove();
-  }, [gate]);
-
-  const release = useCallback(() => gate.release(owner.current), [gate]);
   const run = useCallback(
     (action: SingleAction) =>
-      gate.run(owner.current, () => {
+      navigationSingleFlight.run(owner.current, (complete) => {
         const result = action();
-        if (result && typeof result.then === "function") {
-          void result.then(release, release);
-        }
+        if (result) void result.then(complete, complete);
       }),
-    [gate, release],
+    [],
   );
 
   return useMemo(() => ({ release, run }) as const, [release, run]);

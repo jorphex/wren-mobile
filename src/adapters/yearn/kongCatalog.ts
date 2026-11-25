@@ -1,4 +1,5 @@
 import { getAddress } from "ethers";
+import { cancelResponseBody, readJsonBody } from "../readJsonBody";
 
 import {
   EARN_CATALOG,
@@ -357,65 +358,10 @@ function assertBoundedJson(value: unknown): void {
   }
 }
 
-class BodyReadAborted extends Error {}
-
-function cancelReaderWithoutWaiting(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): void {
-  try {
-    void reader.cancel().catch(() => undefined);
-  } catch {
-    // Cancellation is best-effort after authority has already been revoked.
-  }
-}
-
-function cancelBodyWithoutWaiting(response: Response): void {
-  try {
-    void response.body?.cancel().catch(() => undefined);
-  } catch {
-    // A locked or hostile body must not delay the coarse terminal result.
-  }
-}
-
-function readChunkWithAbort(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  signal: AbortSignal,
-): Promise<ReadableStreamReadResult<Uint8Array>> {
-  if (signal.aborted) {
-    cancelReaderWithoutWaiting(reader);
-    return Promise.reject(new BodyReadAborted());
-  }
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (callback: () => void): void => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener("abort", onAbort);
-      callback();
-    };
-    const onAbort = (): void => {
-      cancelReaderWithoutWaiting(reader);
-      finish(() => reject(new BodyReadAborted()));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    let read: Promise<ReadableStreamReadResult<Uint8Array>>;
-    try {
-      read = reader.read();
-    } catch (error) {
-      finish(() => reject(error));
-      return;
-    }
-    void read.then(
-      (result) => finish(() => resolve(result)),
-      (error: unknown) => finish(() => reject(error)),
-    );
-  });
-}
-
 async function readBoundedJson(
   response: Response,
   controller: AbortController,
-): Promise<unknown> {
+): Promise<readonly unknown[]> {
   const contentType = response.headers.get("content-type");
   if (
     contentType === null ||
@@ -430,58 +376,12 @@ async function readBoundedJson(
       adapterFail("body-too-large");
     }
   }
-  const reader = response.body?.getReader();
-  if (reader === undefined) adapterFail("malformed");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  let fullyRead = false;
-  try {
-    while (true) {
-      let next: ReadableStreamReadResult<Uint8Array>;
-      try {
-        next = await readChunkWithAbort(reader, controller.signal);
-      } catch (error) {
-        if (error instanceof BodyReadAborted) throw error;
-        adapterFail("transport");
-      }
-      if (next.done) {
-        fullyRead = true;
-        break;
-      }
-      if (!(next.value instanceof Uint8Array)) adapterFail("malformed");
-      size += next.value.byteLength;
-      if (size > YEARN_KONG_MAX_RESPONSE_BYTES) {
-        controller.abort();
-        adapterFail("body-too-large");
-      }
-      chunks.push(next.value);
-    }
-  } finally {
-    if (!fullyRead) cancelReaderWithoutWaiting(reader);
-    try {
-      reader.releaseLock();
-    } catch {
-      // A pending hostile read remains cancelled and must not delay return.
-    }
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    adapterFail("malformed");
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    adapterFail("malformed");
-  }
+  const parsed = await readJsonBody(
+    response,
+    controller,
+    YEARN_KONG_MAX_RESPONSE_BYTES,
+    adapterFail,
+  );
   assertBoundedJson(parsed);
   if (!Array.isArray(parsed)) adapterFail("malformed");
   return parsed;
@@ -747,19 +647,18 @@ export function createKongEarnCatalogMetadataAdapter(
         ) {
           adapterFail("configuration");
         }
-        return normalizeEvidence(payload as readonly unknown[], fetchedAtMs);
+        return normalizeEvidence(payload, fetchedAtMs);
       } catch (error) {
         if (timedOut) adapterFail("timeout");
         if (requestGeneration !== generation) adapterFail("cancelled");
         if (error instanceof KongCatalogAdapterError) throw error;
-        if (error instanceof BodyReadAborted) adapterFail("transport");
         adapterFail("malformed");
       } finally {
         clearTimeout(timer);
         controllers.delete(controller);
         controller.abort();
         if (response !== undefined && !bodyConsumed) {
-          cancelBodyWithoutWaiting(response);
+          cancelResponseBody(response);
         }
       }
     },

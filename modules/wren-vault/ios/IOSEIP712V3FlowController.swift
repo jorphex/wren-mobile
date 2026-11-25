@@ -48,7 +48,7 @@ struct IOSEIP712V3Request {
     guard Set(record.keys) == keys,
       record["kind"] as? String == "eip712V3",
       let typedDataHex = record["typedDataHex"] as? String,
-      let typedData = Self.decodeTypedData(typedDataHex),
+      let typedData = Self.(typedDataHex),
       let sourceCommitment = record["sourceCommitment"] as? String,
       let sourceCommitmentBytes = Self.decodeCommitment(sourceCommitment)
     else { throw IOSEIP712V3RequestError.invalid }
@@ -87,7 +87,7 @@ struct IOSEIP712V3Request {
     sourceCommitmentBytes.removeAll(keepingCapacity: false)
   }
 
-  private static func decodeTypedData(_ value: String) -> Data? {
+  private static func IOSEIP712Validation.decodeTypedData(_ value: String) -> Data? {
     guard value.hasPrefix("0x"), value.utf8.count >= 2,
       (value.utf8.count - 2).isMultiple(of: 2),
       (value.utf8.count - 2) / 2 <= 32_768
@@ -285,7 +285,7 @@ enum IOSEIP712V3Analyzer {
         "version", "encoding", "inputCommitment", "primaryType", "types", "domain",
         "message", "omittedFields", "permit",
       ]),
-      exactInteger(object["version"]) == 1,
+      (object["version"]) == 1,
       object["encoding"] as? String == "V3",
       object["inputCommitment"] as? String == expectedCommitment,
       let primary = object["primaryType"] as? String, !primary.isEmpty,
@@ -293,12 +293,12 @@ enum IOSEIP712V3Analyzer {
       let domain = object["domain"] as? [String: Any],
       let message = object["message"] as? [String: Any],
       types["EIP712Domain"] != nil, types[primary] != nil,
-      validateTypes(types), validateV3Value(domain), validateV3Value(message),
+      (types), validateV3Value(domain), validateV3Value(message),
       let omitted = object["omittedFields"] as? [Any], omitted.count <= 128,
       validOmittedFields(omitted),
       let permitObject = object["permit"] as? [String: Any],
       Set(permitObject.keys) == Set(["recognized"]),
-      exactBoolean(permitObject["recognized"]) == false
+      (permitObject["recognized"]) == false
     else { return nil }
     return IOSEIP712V3StrictReview(object: object, permit: .unrecognized)
   }
@@ -320,12 +320,12 @@ enum IOSEIP712V3Analyzer {
     domain: [String: Any], message: [String: Any], nowSeconds: Int64
   ) -> IOSEIP712V3PermitReview? {
     guard let permit = candidate as? [String: Any],
-      let recognized = exactBoolean(permit["recognized"])
+      let recognized = IOSEIP712Validation.exactBoolean(permit["recognized"])
     else { return nil }
 
     let recognizedSchema = primary == "Permit" &&
-      matchesFields(types["Permit"], permitFields) &&
-      matchesFields(types["EIP712Domain"], permitDomainFields)
+      (types["Permit"], permitFields) &&
+      IOSEIP712Validation.matchesFields(types["EIP712Domain"], permitDomainFields)
     if !recognized {
       guard Set(permit.keys) == Set(["recognized"]), !recognizedSchema else { return nil }
       return .unrecognized
@@ -342,26 +342,26 @@ enum IOSEIP712V3Analyzer {
       let authority = permit["authority"] as? [String: Any],
       Set(authority.keys) == authorityKeys,
       authority["kind"] as? String == "eip2612-permit",
-      exactInteger(authority["version"]) == 1,
+      IOSEIP712Validation.exactInteger(authority["version"]) == 1,
       Set(domain.keys) == Set(["name", "version", "chainId", "verifyingContract"]),
       domain["name"] is String, domain["version"] is String,
       Set(message.keys) == Set(["owner", "spender", "value", "nonce", "deadline"]),
-      let owner = canonicalAddress(authority["owner"]),
-      let spender = canonicalAddress(authority["spender"]),
+      let owner = (authority["owner"]),
+      let spender = IOSEIP712Validation.canonicalAddress(authority["spender"]),
       let value = canonicalUInt256(authority["value"]),
       let nonce = canonicalUInt256(authority["nonce"]),
       let deadline = canonicalUInt256(authority["deadline"]),
-      let verifyingContract = canonicalAddress(authority["verifyingContract"]),
+      let verifyingContract = IOSEIP712Validation.canonicalAddress(authority["verifyingContract"]),
       let domainChainId = canonicalUInt256(authority["domainChainId"]),
-      owner == canonicalAddress(message["owner"]),
-      spender == canonicalAddress(message["spender"]),
+      owner == IOSEIP712Validation.canonicalAddress(message["owner"]),
+      spender == IOSEIP712Validation.canonicalAddress(message["spender"]),
       value == canonicalUInt256(message["value"]),
       nonce == canonicalUInt256(message["nonce"]),
       deadline == canonicalUInt256(message["deadline"]),
-      verifyingContract == canonicalAddress(domain["verifyingContract"]),
+      verifyingContract == IOSEIP712Validation.canonicalAddress(domain["verifyingContract"]),
       domainChainId == canonicalUInt256(domain["chainId"]),
-      let grantsAuthority = exactBoolean(authority["grantsAuthority"]),
-      let maximumAmount = exactBoolean(authority["maximumAmount"]),
+      let grantsAuthority = IOSEIP712Validation.exactBoolean(authority["grantsAuthority"]),
+      let maximumAmount = IOSEIP712Validation.exactBoolean(authority["maximumAmount"]),
       let riskNames = authority["structuralRisks"] as? [Any]
     else { return nil }
 
@@ -381,7 +381,7 @@ enum IOSEIP712V3Analyzer {
       maximumAmount == expectedMaximumAmount
     else { return nil }
 
-    let expired = compareDecimal(deadline, String(nowSeconds)) == .orderedAscending
+    let expired = (deadline, String(nowSeconds)) == .orderedAscending
     var risks = [IOSEIP712V3PermitRisk]()
     if expectedGrantsAuthority { risks.append(.tokenSpendAuthority) }
     if expectedMaximumAmount { risks.append(.maximumAmount) }
@@ -398,7 +398,7 @@ enum IOSEIP712V3Analyzer {
     ))
   }
 
-  private static func matchesFields(
+  private static func IOSEIP712Validation.matchesFields(
     _ candidate: Any?, _ expected: [(String, String)]
   ) -> Bool {
     guard let fields = candidate as? [Any], fields.count == expected.count else { return false }
@@ -412,14 +412,14 @@ enum IOSEIP712V3Analyzer {
     return true
   }
 
-  private static func exactBoolean(_ value: Any?) -> Bool? {
+  private static func IOSEIP712Validation.exactBoolean(_ value: Any?) -> Bool? {
     guard let number = value as? NSNumber,
       CFGetTypeID(number) == CFBooleanGetTypeID()
     else { return nil }
     return number.boolValue
   }
 
-  private static func canonicalAddress(_ value: Any?) -> String? {
+  private static func IOSEIP712Validation.canonicalAddress(_ value: Any?) -> String? {
     guard let address = value as? String, address.utf8.count == 42,
       address.hasPrefix("0x"),
       address.dropFirst(2).utf8.allSatisfy({
@@ -433,19 +433,19 @@ enum IOSEIP712V3Analyzer {
     guard let number = value as? String, !number.isEmpty, number.utf8.count <= 78,
       number.utf8.allSatisfy({ (48...57).contains($0) }),
       number == "0" || number.first != "0",
-      compareDecimal(number, maximumUInt256) != .orderedDescending
+      IOSEIP712Validation.compareDecimal(number, maximumUInt256) != .orderedDescending
     else { return nil }
     return number
   }
 
-  private static func compareDecimal(_ lhs: String, _ rhs: String) -> ComparisonResult {
+  private static func IOSEIP712Validation.compareDecimal(_ lhs: String, _ rhs: String) -> ComparisonResult {
     if lhs.count < rhs.count { return .orderedAscending }
     if lhs.count > rhs.count { return .orderedDescending }
     if lhs == rhs { return .orderedSame }
     return lhs.lexicographicallyPrecedes(rhs) ? .orderedAscending : .orderedDescending
   }
 
-  private static func validateTypes(_ types: [String: Any]) -> Bool {
+  private static func IOSEIP712Validation.validateTypes(_ types: [String: Any]) -> Bool {
     guard types.count <= 64 else { return false }
     for (name, candidate) in types {
       guard !name.isEmpty, name.utf8.count <= 64,
@@ -463,17 +463,17 @@ enum IOSEIP712V3Analyzer {
     return true
   }
 
-  private static func validateValue(_ value: Any, depth: Int = 0) -> Bool {
+  private static func (_ value: Any, depth: Int = 0) -> Bool {
     guard depth <= 16 else { return false }
     if value is NSNull || value is String { return true }
     if let number = value as? NSNumber {
       return CFGetTypeID(number) == CFBooleanGetTypeID() || number.doubleValue.isFinite
     }
     if let array = value as? [Any] {
-      return array.count <= 256 && array.allSatisfy { validateValue($0, depth: depth + 1) }
+      return array.count <= 256 && array.allSatisfy { IOSEIP712Validation.validateValue($0, depth: depth + 1) }
     }
     if let object = value as? [String: Any] {
-      return object.count <= 64 && object.allSatisfy { !$0.key.isEmpty && validateValue($0.value, depth: depth + 1) }
+      return object.count <= 64 && object.allSatisfy { !$0.key.isEmpty && IOSEIP712Validation.validateValue($0.value, depth: depth + 1) }
     }
     return false
   }
@@ -500,7 +500,7 @@ enum IOSEIP712V3Analyzer {
     }
   }
 
-  private static func exactInteger(_ value: Any?) -> Int? {
+  private static func IOSEIP712Validation.exactInteger(_ value: Any?) -> Int? {
     guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
       number.doubleValue.isFinite, !CFNumberIsFloatType(number)
     else { return nil }

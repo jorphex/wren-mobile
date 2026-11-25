@@ -93,8 +93,7 @@ fi
 export NODE_ENV=production
 
 cd "$project_dir"
-node scripts/patch-react-native-screens.mjs --check
-node scripts/patch-expo-sqlite.mjs --check
+node scripts/patch-native-dependencies.mjs --check
 WREN_QUALIFICATION_BUILD=1 npx expo prebuild --clean --platform android --no-install
 
 cd "$project_dir/android"

@@ -56,17 +56,14 @@ export function useAssetPortfolioPrices(
     timer.current = undefined;
   }, []);
 
-  const cancel = useCallback(
-    (withdraw: boolean) => {
-      generation.current += 1;
-      clearTimer();
-      controller.current?.abort();
-      controller.current = undefined;
-      // Inactive consumers do not own a refresh, but the ProductStack cache
-      // retains the exact public quote identity for another focused consumer.
-    },
-    [clearTimer],
-  );
+  const cancel = useCallback(() => {
+    generation.current += 1;
+    clearTimer();
+    controller.current?.abort();
+    controller.current = undefined;
+    // Inactive consumers do not own a refresh, but the ProductStack cache
+    // retains the exact public quote identity for another focused consumer.
+  }, [clearTimer]);
 
   const load = useCallback(async () => {
     const selected = portfolio ? Object.freeze([portfolio]) : undefined;
@@ -229,10 +226,10 @@ export function useAssetPortfolioPrices(
       void revision;
       focused.current = true;
       if (!active) {
-        cancel(true);
+        cancel();
         return () => {
           focused.current = false;
-          cancel(true);
+          cancel();
         };
       }
       const lifecycle = installAssetPortfolioLifecycle(
@@ -247,14 +244,14 @@ export function useAssetPortfolioPrices(
           onActive: () => {
             if (focused.current) void load();
           },
-          onInactive: () => cancel(false),
+          onInactive: cancel,
         },
       );
       lifecycle.sample();
       return () => {
         focused.current = false;
         lifecycle.remove();
-        cancel(false);
+        cancel();
       };
     }, [active, cancel, load, revision]),
   );

@@ -5,7 +5,6 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import {
   useCallback,
   useEffect,
@@ -16,13 +15,14 @@ import {
 } from "react";
 import { AccessibilityInfo } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   deleteContact,
   listContacts,
   updateContactMetadata,
 } from "../../src/adapters/sqlite/contacts";
 import { ContactEditor } from "../../src/components/ContactEditor";
-import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
+import { useCopyFeedback } from "../../src/components/useCopyFeedback";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
@@ -40,7 +40,7 @@ export default function ContactDetailScreen() {
       return undefined;
     }
   }, [id]);
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const copyAction = useSingleAction();
@@ -51,25 +51,17 @@ export default function ContactDetailScreen() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [status, setStatus] = useState<string>();
   const [deleteVisible, setDeleteVisible] = useState(false);
-  const [addressCopied, setAddressCopied] = useState(false);
+  const [addressCopied, showCopyFeedback, clearCopyFeedback] =
+    useCopyFeedback<boolean>();
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const loadGeneration = useRef(0);
   const allowRemoval = useRef(false);
   const currentContactId = useRef(contactId);
   const deleteLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
-  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   useEffect(() => {
     currentContactId.current = contactId;
   }, [contactId]);
-  useEffect(
-    () => () => {
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-    },
-    [],
-  );
   const load = useCallback(
     async (idToLoad: string) => {
       const generation = ++loadGeneration.current;
@@ -97,23 +89,15 @@ export default function ContactDetailScreen() {
   useFocusEffect(
     useCallback(() => {
       mounted.current = true;
-      if (copyFeedbackTimer.current) {
-        clearTimeout(copyFeedbackTimer.current);
-        copyFeedbackTimer.current = undefined;
-      }
-      setAddressCopied(false);
       if (contactId) void load(contactId);
       return () => {
         mounted.current = false;
         loadGeneration.current += 1;
         copyAction.release();
-        if (copyFeedbackTimer.current) {
-          clearTimeout(copyFeedbackTimer.current);
-          copyFeedbackTimer.current = undefined;
-        }
+        clearCopyFeedback();
         setDeleteVisible(false);
       };
-    }, [contactId, copyAction, load]),
+    }, [clearCopyFeedback, contactId, copyAction, load]),
   );
   useEffect(
     () =>
@@ -262,15 +246,7 @@ export default function ContactDetailScreen() {
         ) {
           setError(undefined);
           setStatus(undefined);
-          wrenCopyFeedback();
-          setAddressCopied(true);
-          if (copyFeedbackTimer.current) {
-            clearTimeout(copyFeedbackTimer.current);
-          }
-          copyFeedbackTimer.current = setTimeout(() => {
-            setAddressCopied(false);
-            copyFeedbackTimer.current = undefined;
-          }, 1_800);
+          showCopyFeedback(true);
           AccessibilityInfo.announceForAccessibility("Full address copied");
         }
       } catch {
@@ -312,7 +288,7 @@ export default function ContactDetailScreen() {
               onChange={() => {
                 setError(undefined);
                 setStatus(undefined);
-                setAddressCopied(false);
+                clearCopyFeedback();
               }}
               onSave={(value) => void save(value)}
             />

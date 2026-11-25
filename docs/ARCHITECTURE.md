@@ -43,7 +43,12 @@ process-local presentation lease because their OS authentication can temporarily
 AppState. Their native capture, lifecycle, and authority controls remain exclusive until terminal
 settlement instead of racing a second app-level authentication prompt.
 
-The pinned Android Expo SQLite 57.0.4 teardown guard stops its independent IO queue and drains
+The public database is initialized once per React Native runtime. Android can replace the
+activity while that runtime and its SQLite statements are still active. React unmounts detach
+the UI from the connection. If initialization fails, Wren closes the failed connection and
+clears the cached attempt so Retry can open a new one.
+
+The pinned Android Expo SQLite 57.0.7 teardown guard stops its independent IO queue and drains
 started native calls before runtime cleanup releases their handles. Cleanup snapshots the cached
 database list before clearing it, so old connections actually close. This prevents an observed
 `sqlite3_reset` use-after-free during font-size recreation without changing transaction or recovery

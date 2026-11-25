@@ -13,15 +13,13 @@ import {
   revalidatePublicReadAccount,
   revalidatePublicReadChain,
 } from "./publicReadAuthority";
+import { parseRpcBlockAnchor, parseRpcQuantity } from "../domain/rpcEvidence";
 
 const ERC20_BALANCE_RPC_METHODS = Object.freeze([
   "eth_getBlockByNumber",
   "eth_call",
   "eth_chainId",
 ]);
-const HASH = /^0x[0-9a-f]{64}$/;
-const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
-const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const BALANCE_OF_SELECTOR = "70a08231";
 
@@ -45,74 +43,8 @@ export class Erc20AssetBalanceError extends Error {
   }
 }
 
-type ExactRecord = Record<string, unknown>;
-
-interface BlockAnchor {
-  readonly number: bigint;
-  readonly numberText: `0x${string}`;
-  readonly hash: `0x${string}`;
-}
-
 function fail(code: Erc20AssetBalanceErrorCode): never {
   throw new Erc20AssetBalanceError(code);
-}
-
-function captureRecord(input: unknown, maximumKeys = 16): ExactRecord {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("invalid record");
-  }
-  const prototype = Object.getPrototypeOf(input);
-  const keys = Reflect.ownKeys(input);
-  if (
-    (prototype !== Object.prototype && prototype !== null) ||
-    keys.length > maximumKeys ||
-    keys.some((key) => typeof key !== "string")
-  ) {
-    throw new Error("invalid record");
-  }
-  const captured = Object.create(null) as ExactRecord;
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(input, key);
-    if (!descriptor?.enumerable || !("value" in descriptor)) {
-      throw new Error("invalid record");
-    }
-    captured[key as string] = descriptor.value;
-  }
-  return captured;
-}
-
-function parseBlockAnchor(candidate: unknown): BlockAnchor {
-  const record = captureRecord(candidate, 128);
-  if (
-    typeof record.number !== "string" ||
-    record.number.length > 66 ||
-    !QUANTITY.test(record.number) ||
-    typeof record.hash !== "string" ||
-    record.hash.length !== 66 ||
-    !HASH.test(record.hash)
-  ) {
-    throw new Error("block");
-  }
-  const number = BigInt(record.number);
-  if (number > MAX_UINT256) throw new Error("block");
-  return Object.freeze({
-    number,
-    numberText: record.number as `0x${string}`,
-    hash: record.hash as `0x${string}`,
-  });
-}
-
-function parseChainId(candidate: unknown): bigint {
-  if (
-    typeof candidate !== "string" ||
-    candidate.length > 66 ||
-    !QUANTITY.test(candidate)
-  ) {
-    throw new Error("chain id");
-  }
-  const chainId = BigInt(candidate);
-  if (chainId > MAX_UINT256) throw new Error("chain id");
-  return chainId;
 }
 
 function calldata(address: string): `0x${string}` {
@@ -222,7 +154,7 @@ export async function readErc20AssetBalance(
       false,
     ]);
     assertNotCancelled(options.signal);
-    const anchor = parseBlockAnchor(latestValue);
+    const anchor = parseRpcBlockAnchor(latestValue);
     const balanceValue = await session.request("eth_call", [
       {
         to: definition.contractAddress,
@@ -237,13 +169,13 @@ export async function readErc20AssetBalance(
       false,
     ]);
     assertNotCancelled(options.signal);
-    const reread = parseBlockAnchor(rereadValue);
+    const reread = parseRpcBlockAnchor(rereadValue);
     if (reread.number !== anchor.number || reread.hash !== anchor.hash) {
       fail("anchor-changed");
     }
     const finalChainIdValue = await session.request("eth_chainId", []);
     assertNotCancelled(options.signal);
-    const finalChainId = parseChainId(finalChainIdValue);
+    const finalChainId = parseRpcQuantity(finalChainIdValue);
     if (
       finalChainId.toString() !== chain.id.slice("eip155:".length) ||
       rpc.getChainId() !== chain.id ||

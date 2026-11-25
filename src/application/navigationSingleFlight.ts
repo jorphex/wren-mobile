@@ -8,12 +8,13 @@ export interface NavigationSingleFlight {
    */
   readonly run: (
     owner: NavigationSingleFlightOwner,
-    navigate: () => void,
+    navigate: (complete: () => void) => void,
   ) => boolean;
   /** Releases a flight only when it belongs to this owner. */
   readonly release: (owner: NavigationSingleFlightOwner) => boolean;
   /** Releases a pending flight after an app-wide lifecycle interruption. */
   readonly reset: () => void;
+  readonly subscribeToIdle: (listener: () => void) => () => void;
 }
 
 export interface NavigationSingleFlightOptions {
@@ -51,48 +52,51 @@ export function createNavigationSingleFlight(
   options: NavigationSingleFlightOptions = {},
 ): NavigationSingleFlight {
   const recoveryMs = options.recoveryMs ?? DEFAULT_RECOVERY_MS;
-  let pendingOwner: NavigationSingleFlightOwner | undefined;
+  let pending: { readonly owner: NavigationSingleFlightOwner } | undefined;
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  const listeners = new Set<() => void>();
 
-  const clearRecoveryTimer = () => {
-    if (recoveryTimer === undefined) return;
+  const reset = () => {
+    if (!pending) return;
     clearTimeout(recoveryTimer);
     recoveryTimer = undefined;
+    pending = undefined;
+    for (const listener of listeners) listener();
   };
 
   const release = (owner: NavigationSingleFlightOwner) => {
-    if (pendingOwner !== owner) return false;
-    clearRecoveryTimer();
-    pendingOwner = undefined;
+    if (pending?.owner !== owner) return false;
+    reset();
     return true;
   };
 
   return Object.freeze({
-    run(owner: NavigationSingleFlightOwner, navigate: () => void) {
-      if (pendingOwner !== undefined) return false;
-      pendingOwner = owner;
-      recoveryTimer = setTimeout(() => {
-        release(owner);
-      }, recoveryMs);
+    run(owner, navigate) {
+      if (pending) return false;
+      const flight = { owner };
+      pending = flight;
+      const complete = () => {
+        if (pending === flight) reset();
+      };
+      recoveryTimer = setTimeout(complete, recoveryMs);
       try {
-        navigate();
+        navigate(complete);
         return true;
       } catch (error) {
-        release(owner);
+        complete();
         throw error;
       }
     },
     release,
-    reset() {
-      clearRecoveryTimer();
-      pendingOwner = undefined;
+    reset,
+    subscribeToIdle(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
-  });
+  } satisfies NavigationSingleFlight);
 }
-
-const globalNavigationSingleFlight = createNavigationSingleFlight();
 
 /** All mounted navigation and sheet launchers share one process-local fence. */
-export function getNavigationSingleFlight(): NavigationSingleFlight {
-  return globalNavigationSingleFlight;
-}
+export const navigationSingleFlight = createNavigationSingleFlight();

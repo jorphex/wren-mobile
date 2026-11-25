@@ -1,10 +1,10 @@
 import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { usePublicDatabase } from "../../../src/components/PublicDatabaseProvider";
 import { subscribeToAccountRegistry } from "../../../src/application/accountRegistry";
 import { activityExplorerTransactionUrl } from "../../../src/application/activityDetailConvenience";
 import { subscribeToChainRegistry } from "../../../src/application/chainRegistry";
@@ -12,7 +12,7 @@ import {
   readIncomingActivityDetail,
   type IncomingActivityDetail,
 } from "../../../src/application/incomingActivityDetail";
-import { wrenCopyFeedback } from "../../../src/components/WrenHaptics";
+import { useCopyFeedback } from "../../../src/components/useCopyFeedback";
 import { WrenButton } from "../../../src/components/WrenButton";
 import { WrenIcon } from "../../../src/components/WrenIcon";
 import {
@@ -42,7 +42,7 @@ const NO_SCOPES = Object.freeze([]);
 type CopyLabel = "To" | "Token contract" | "Transaction hash";
 
 export default function ReceivedTokenRoute() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const navigate = useSingleNavigation();
   const { receiptId: candidate } = useLocalSearchParams<{
@@ -54,26 +54,23 @@ export default function ReceivedTokenRoute() {
     "loading" | "ready" | "missing" | "error" | "private"
   >("loading");
   const [detail, setDetail] = useState<IncomingActivityDetail>();
-  const [feedback, setFeedback] = useState<string>();
+  const [feedback, showCopyFeedback, clearCopyFeedback] =
+    useCopyFeedback<string>(2_000);
   const [failure, setFailure] = useState<string>();
   const active = useRef(false);
   const generation = useRef(0);
   const currentDetail = useRef<IncomingActivityDetail | undefined>(undefined);
   const copyGeneration = useRef(0);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
 
   const withdraw = useCallback(() => {
     generation.current += 1;
     copyGeneration.current += 1;
     currentDetail.current = undefined;
-    if (copyTimer.current) clearTimeout(copyTimer.current);
     setDetail(undefined);
-    setFeedback(undefined);
+    clearCopyFeedback();
     setFailure(undefined);
     setPhase("private");
-  }, []);
+  }, [clearCopyFeedback]);
 
   const load = useCallback(async () => {
     if (!active.current || AppState.currentState !== "active") return;
@@ -135,8 +132,7 @@ export default function ReceivedTokenRoute() {
       return;
     const current = generation.current;
     const copyRequest = ++copyGeneration.current;
-    if (copyTimer.current) clearTimeout(copyTimer.current);
-    setFeedback(undefined);
+    clearCopyFeedback();
     setFailure(undefined);
     try {
       if (!(await Clipboard.setStringAsync(value)))
@@ -148,9 +144,7 @@ export default function ReceivedTokenRoute() {
         AppState.currentState !== "active"
       )
         return;
-      wrenCopyFeedback();
-      setFeedback(`${label} copied`);
-      copyTimer.current = setTimeout(() => setFeedback(undefined), 2_000);
+      showCopyFeedback(`${label} copied`);
     } catch {
       if (
         active.current &&

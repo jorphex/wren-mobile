@@ -1,5 +1,4 @@
 import { useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
@@ -9,6 +8,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   createDeferredChainRegistryNotification,
   verifyAndSaveCustomChain,
@@ -32,7 +32,7 @@ import { WrenScreen } from "../../src/components/WrenScreen";
 import { wrenMotion, wrenSpace } from "../../src/design/wren";
 
 export default function AddNetworkScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const [chainNumber, setChainNumber] = useState("");
   const [name, setName] = useState("");

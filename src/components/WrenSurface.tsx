@@ -5,9 +5,7 @@ import { LinearGradient } from "expo-linear-gradient";
 
 import { wrenColors, wrenRadii, wrenShadows } from "../design/wren";
 
-export type WrenFilmFrameProps = PropsWithChildren<{
-  /** Retained for source compatibility; Perch cards use one quiet material. */
-  readonly seed?: number;
+type WrenFilmFrameProps = PropsWithChildren<{
   readonly style?: StyleProp<ViewStyle>;
   readonly contentStyle?: StyleProp<ViewStyle>;
   readonly testID?: string;
@@ -17,7 +15,6 @@ export type WrenFilmFrameProps = PropsWithChildren<{
 export function WrenFilmFrame({
   children,
   contentStyle,
-  seed: _seed = 0,
   style,
   testID,
 }: WrenFilmFrameProps) {

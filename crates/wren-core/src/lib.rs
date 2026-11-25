@@ -22,6 +22,7 @@ mod eip712;
 mod eip7702_revocation;
 mod erc20_transfer;
 mod native_transfer;
+mod rlp_integer;
 mod vault;
 mod web3_keystore;
 

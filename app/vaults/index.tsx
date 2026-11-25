@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useState } from "react";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   listManagedVaultAccountSnapshots,
   type ManagedVaultAccountSnapshot,
@@ -16,7 +16,7 @@ import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import { compactAddress } from "../../src/design/addressPresentation";
 
 export default function VaultsScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const [vaults, setVaults] =

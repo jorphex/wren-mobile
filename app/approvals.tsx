@@ -1,6 +1,5 @@
 import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useRef, useState } from "react";
 import {
@@ -12,6 +11,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../src/components/PublicDatabaseProvider";
 import { nativeVault } from "../src/adapters/nativeVault/vault";
 import { writeWalletNetworkScopePreference } from "../src/adapters/asyncStorage/homeNetworkScopePreference";
 import { isProtectedNativePresentationActive } from "../src/adapters/nativeVault/nativePresentation";
@@ -57,7 +57,7 @@ const NO_SCOPES = Object.freeze([]);
 const MAXIMUM = (1n << 256n) - 1n;
 
 export default function TokenApprovalsScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const focusAccessibility = useWrenAccessibilityFocus();

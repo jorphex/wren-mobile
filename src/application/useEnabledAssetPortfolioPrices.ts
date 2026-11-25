@@ -46,16 +46,13 @@ export function useEnabledAssetPortfolioPrices(
     timer.current = undefined;
   }, []);
 
-  const cancel = useCallback(
-    (withdraw: boolean) => {
-      generation.current += 1;
-      clearTimer();
-      controller.current?.abort();
-      controller.current = undefined;
-      // Quotes remain reusable only under their exact public identity.
-    },
-    [clearTimer],
-  );
+  const cancel = useCallback(() => {
+    generation.current += 1;
+    clearTimer();
+    controller.current?.abort();
+    controller.current = undefined;
+    // Quotes remain reusable only under their exact public identity.
+  }, [clearTimer]);
 
   const load = useCallback(async () => {
     const selected = portfolios;
@@ -171,10 +168,10 @@ export function useEnabledAssetPortfolioPrices(
       void revision;
       focused.current = true;
       if (!active) {
-        cancel(false);
+        cancel();
         return () => {
           focused.current = false;
-          cancel(false);
+          cancel();
         };
       }
       const lifecycle = installAssetPortfolioLifecycle(
@@ -189,14 +186,14 @@ export function useEnabledAssetPortfolioPrices(
           onActive: () => {
             if (focused.current) void load();
           },
-          onInactive: () => cancel(false),
+          onInactive: cancel,
         },
       );
       lifecycle.sample();
       return () => {
         focused.current = false;
         lifecycle.remove();
-        cancel(false);
+        cancel();
       };
     }, [active, cancel, load, revision]),
   );

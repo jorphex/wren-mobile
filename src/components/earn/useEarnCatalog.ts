@@ -1,7 +1,7 @@
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { usePublicDatabase } from "../PublicDatabaseProvider";
 import { createKongEarnCatalogMetadataAdapter } from "../../adapters/yearn/kongCatalog";
 import {
   createEarnReadOnlyCatalogView,
@@ -56,7 +56,7 @@ function safeCancelMetadata(port: EarnCatalogMetadataPort | undefined): void {
  * addresses leave the app only through the separate per-vault position hook.
  */
 export function useEarnCatalog() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const [state, setState] = useState<EarnCatalogState>(INITIAL_STATE);
   const [revision, setRevision] = useState(0);
   const generation = useRef(0);

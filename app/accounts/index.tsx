@@ -1,8 +1,8 @@
 import { useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   listManagedVaultAccountSnapshots,
   listPendingVaultDeletions,
@@ -28,7 +28,7 @@ import { compactAddress } from "../../src/design/addressPresentation";
 import type { Account } from "../../src/domain/account";
 
 export default function AccountsScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const registry = useAccountRegistry(database);

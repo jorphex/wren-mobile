@@ -1,8 +1,11 @@
 import { Stack } from "expo-router";
+import type { ComponentProps } from "react";
 import { useWrenReducedMotion, wrenColors } from "../design/wren";
 
 /** Consistent pushed-route motion and canvas for every nested product stack. */
-export function WrenRouteStack() {
+export function WrenRouteStack({
+  children,
+}: Pick<ComponentProps<typeof Stack>, "children">) {
   const reduceMotion = useWrenReducedMotion();
   const routeAnimation = reduceMotion ? "none" : "slide_from_right";
   return (
@@ -16,6 +19,8 @@ export function WrenRouteStack() {
         freezeOnBlur: false,
         headerShown: false,
       }}
-    />
+    >
+      {children}
+    </Stack>
   );
 }

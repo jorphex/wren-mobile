@@ -1,6 +1,5 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
-import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -10,6 +9,7 @@ import {
   Text,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { useActivityDetail } from "../../src/application/useActivityDetail";
 import {
   activityCounterpartyContactAction,
@@ -36,7 +36,7 @@ import { ActivityDetailScreen } from "../../src/components/activity/ActivityDeta
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
-import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
+import { useCopyFeedback } from "../../src/components/useCopyFeedback";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import type { Account } from "../../src/domain/account";
 import type { Contact } from "../../src/domain/contact";
@@ -46,7 +46,7 @@ const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const NO_BALANCE_PRIVACY_SCOPES = Object.freeze([]);
 
 export default function ActivityDetailRoute() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const copyAction = useSingleAction();
   const externalAction = useSingleAction();
@@ -61,10 +61,8 @@ export default function ActivityDetailRoute() {
   const replacementGeneration = useRef(0);
   const counterpartyDirectoryGeneration = useRef(0);
   const copyGeneration = useRef(0);
-  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
-  const [copyFeedback, setCopyFeedback] = useState<CopyLabel>();
+  const [copyFeedback, showCopyFeedback, clearCopied] =
+    useCopyFeedback<CopyLabel>();
   const [copyFailure, setCopyFailure] = useState<string>();
   const [actionFailure, setActionFailure] = useState<string>();
   const [counterpartyDirectory, setCounterpartyDirectory] = useState<
@@ -215,13 +213,9 @@ export default function ActivityDetailRoute() {
 
   const clearCopyFeedback = useCallback(() => {
     copyGeneration.current += 1;
-    if (copyFeedbackTimer.current) {
-      clearTimeout(copyFeedbackTimer.current);
-      copyFeedbackTimer.current = undefined;
-    }
-    setCopyFeedback(undefined);
+    clearCopied();
     setCopyFailure(undefined);
-  }, []);
+  }, [clearCopied]);
 
   const loadCounterpartyDirectory = useCallback(async () => {
     const directoryGeneration = ++counterpartyDirectoryGeneration.current;
@@ -286,8 +280,6 @@ export default function ActivityDetailRoute() {
     }, [clearCopyFeedback, loadCounterpartyDirectory]),
   );
 
-  useEffect(() => clearCopyFeedback, [clearCopyFeedback]);
-
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       appActive.current = nextState === "active";
@@ -318,41 +310,27 @@ export default function ActivityDetailRoute() {
     return () => subscription.remove();
   }, [clearCopyFeedback, loadCounterpartyDirectory]);
 
-  const copy = useCallback(async (value: string, label: CopyLabel) => {
-    if (!focused.current || !appActive.current) return;
-    try {
-      const copied = await Clipboard.setStringAsync(value);
+  const copy = useCallback(
+    async (value: string, label: CopyLabel) => {
       if (!focused.current || !appActive.current) return;
-      if (!copied) throw new Error("clipboard-write-failed");
-      wrenCopyFeedback();
-      copyGeneration.current += 1;
-      const generation = copyGeneration.current;
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-      setCopyFailure(undefined);
-      setCopyFeedback(label);
-      AccessibilityInfo.announceForAccessibility(copyFeedbackMessage(label));
-      copyFeedbackTimer.current = setTimeout(() => {
-        if (
-          copyGeneration.current === generation &&
-          focused.current &&
-          appActive.current
-        ) {
-          setCopyFeedback(undefined);
-        }
-      }, 1_800);
-    } catch {
-      if (!focused.current || !appActive.current) return;
-      copyGeneration.current += 1;
-      if (copyFeedbackTimer.current) {
-        clearTimeout(copyFeedbackTimer.current);
-        copyFeedbackTimer.current = undefined;
+      const current = ++copyGeneration.current;
+      try {
+        if (!(await Clipboard.setStringAsync(value)))
+          throw new Error("clipboard-write-failed");
+        if (current !== copyGeneration.current) return;
+        setCopyFailure(undefined);
+        showCopyFeedback(label);
+        AccessibilityInfo.announceForAccessibility(copyFeedbackMessage(label));
+      } catch {
+        if (current !== copyGeneration.current) return;
+        const message = copyFailureMessage(label);
+        clearCopied();
+        setCopyFailure(message);
+        AccessibilityInfo.announceForAccessibility(message);
       }
-      const message = copyFailureMessage(label);
-      setCopyFeedback(undefined);
-      setCopyFailure(message);
-      AccessibilityInfo.announceForAccessibility(message);
-    }
-  }, []);
+    },
+    [clearCopied, showCopyFeedback],
+  );
 
   const onCopy = useCallback(
     (value: string, label: CopyLabel) => {

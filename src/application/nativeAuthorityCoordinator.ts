@@ -177,11 +177,6 @@ export class NativeAuthorityCoordinator {
     });
   }
 
-  async #failClosed() {
-    this.invalidate();
-    await this.#enqueue(async () => this.native.lock());
-  }
-
   async #lockAfterFailure() {
     this.invalidate();
     try {

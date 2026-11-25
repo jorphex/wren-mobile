@@ -5,7 +5,6 @@ import {
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -18,6 +17,7 @@ import {
   findNodeHandle,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { RpcAdapterError, RpcRouter } from "../../src/adapters/rpc/router";
 import { readEvmChainRegistryInTransaction } from "../../src/adapters/sqlite/chains";
 import { listContactsInTransaction } from "../../src/adapters/sqlite/contacts";
@@ -31,6 +31,7 @@ import {
   type NativeTransferPreflightRequest,
 } from "../../src/application/nativeTransferPreflight";
 import { ContractCallPreflightAuthorityError } from "../../src/application/contractCallPreflight";
+import { NativeTransferExecutionAuthorityError } from "../../src/application/nativeTransferExecution";
 import { buildNativeMax } from "../../src/application/nativeMax";
 import { Erc20TransferExecutionError } from "../../src/application/erc20TransferExecution";
 import {
@@ -62,7 +63,7 @@ import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenNotice } from "../../src/components/WrenNotice";
 import { WrenScreen } from "../../src/components/WrenScreen";
-import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
+import { useCopyFeedback } from "../../src/components/useCopyFeedback";
 import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenSelectionOption } from "../../src/components/WrenSelection";
 import { RecentRecipientSuggestions } from "../../src/components/recipients/RecentRecipientSuggestions";
@@ -100,6 +101,7 @@ import {
 } from "../../src/application/sendRecipient";
 import {
   createEnsResolutionController,
+  EnsNameHasNoAddressError,
   reResolveEnsObservation,
   resolveEnsName,
   type EnsResolutionObservation,
@@ -195,32 +197,19 @@ function amountText(
   return `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`;
 }
 
-function sameRecipient(
-  left: ResolvedSendRecipient,
-  right: ResolvedSendRecipient,
-): boolean {
-  return (
-    left.kind === right.kind &&
-    left.address === right.address &&
-    (left.kind !== "contact" ||
-      (right.kind === "contact" &&
-        left.contactId === right.contactId &&
-        left.contactUpdatedAt === right.contactUpdatedAt))
-  );
-}
-
 function ensFailureKind(error: unknown): RecipientError {
-  return error instanceof Error && error.message === "ENS name has no address"
+  return error instanceof EnsNameHasNoAddressError
     ? "ens-no-record"
     : "ens-unavailable";
 }
 
 function reviewDeadlineFailure(error: unknown): SendMessage | undefined {
-  const code =
+  if (!(
+    error instanceof NativeTransferExecutionAuthorityError ||
     error instanceof Erc20TransferExecutionError
-      ? error.code
-      : (namedErrorCode(error, "NativeTransferExecutionAuthorityError") ??
-        namedErrorCode(error, "Erc20TransferExecutionError"));
+  ))
+    return undefined;
+  const { code } = error;
   if (code === "review-expired")
     return {
       title: "Review expired",
@@ -236,207 +225,167 @@ function reviewDeadlineFailure(error: unknown): SendMessage | undefined {
   return undefined;
 }
 
-function safeFailure(error: unknown, preflight = false): SendMessage {
+function sendError(title: string, text: string): SendMessage {
+  return { text, title, tone: "error" };
+}
+
+function rpcFailure(error: RpcAdapterError): SendMessage {
+  return error.code === "wrong-chain"
+    ? sendError(
+        "Wrong network response",
+        "The RPC answered for another network. Check this network in Control.",
+      )
+    : sendError(
+        "Network unavailable",
+        "Could not reach this network. Try again or check its RPC in Control.",
+      );
+}
+
+function nativeTransferFailure(error: unknown): SendMessage {
   const deadlineFailure = reviewDeadlineFailure(error);
   if (deadlineFailure) return deadlineFailure;
   if (error instanceof NativeTransferPreflightAuthorityError) {
     if (error.code === "unsupported-fee-semantics") {
-      return {
-        text: "This network is not yet available for final checks.",
-        title: "Network unsupported",
-        tone: "error",
-      };
+      return sendError(
+        "Network unsupported",
+        "This network is not yet available for final checks.",
+      );
     }
     if (error.code === "signer-unavailable") {
-      return {
-        text: "This wallet is no longer available. Choose it again.",
-        title: "Wallet changed",
-        tone: "error",
-      };
+      return sendError(
+        "Wallet changed",
+        "This wallet is no longer available. Choose it again.",
+      );
     }
     if (error.code === "network-changed") {
-      return {
-        text: "Choose the same network in Wallet and Send, then review again.",
-        title: "Network changed",
-        tone: "error",
-      };
+      return sendError(
+        "Network changed",
+        "Choose the same network in Wallet and Send, then review again.",
+      );
     }
   }
   if (
     error instanceof NativeTransferPreflightError &&
     error.code === NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance
   ) {
-    return {
-      text: "This account needs enough native currency to pay the network fee.",
-      title: "Network fee required",
-      tone: "error",
-    };
+    return sendError(
+      "Network fee required",
+      "This account needs enough native currency to pay the network fee.",
+    );
   }
-  if (error instanceof RpcAdapterError) {
-    return {
-      text:
-        error.code === "wrong-chain"
-          ? "The RPC answered for another network. Check this network in Control."
-          : "Could not reach this network. Try again or check its RPC in Control.",
-      title:
-        error.code === "wrong-chain"
-          ? "Wrong network response"
-          : "Network unavailable",
-      tone: "error",
-    };
-  }
-  return {
-    text: preflight
-      ? "Could not check this transfer. Try again."
-      : "Could not prepare this transfer. Try again.",
-    title: preflight ? "Check failed" : "Review unavailable",
-    tone: "error",
-  };
+  if (error instanceof RpcAdapterError) return rpcFailure(error);
+  return sendError("Check failed", "Could not check this transfer. Try again.");
 }
 
 function erc20Failure(error: unknown): SendMessage {
   const deadlineFailure = reviewDeadlineFailure(error);
   if (deadlineFailure) return deadlineFailure;
-  const executionCode =
-    error instanceof Erc20TransferExecutionError
-      ? error.code
-      : namedErrorCode(error, "Erc20TransferExecutionError");
-  if (executionCode) {
+  if (error instanceof Erc20TransferExecutionError) {
+    const { code: executionCode } = error;
     if (executionCode === "authority-changed") {
-      return {
-        text: "The account, network, token, recipient, or fee changed. Review again.",
-        title: "Transfer changed",
-        tone: "error",
-      };
+      return sendError(
+        "Transfer changed",
+        "The account, network, token, recipient, or fee changed. Review again.",
+      );
     }
     if (executionCode === "token-unavailable") {
-      return {
-        text: "This token is no longer available in the wallet.",
-        title: "Token unavailable",
-        tone: "error",
-      };
+      return sendError(
+        "Token unavailable",
+        "This token is no longer available in the wallet.",
+      );
     }
     if (executionCode === "rpc-failed") {
-      return {
-        text: "Could not check current network data. Try again.",
-        title: "Network unavailable",
-        tone: "error",
-      };
+      return sendError(
+        "Network unavailable",
+        "Could not check current network data. Try again.",
+      );
     }
     if (executionCode === "storage-failed") {
-      return {
-        text: "Wren could not safely record this transfer. Nothing was signed or sent.",
-        title: "Wallet storage unavailable",
-        tone: "error",
-      };
+      return sendError(
+        "Wallet storage unavailable",
+        "Wren could not safely record this transfer. Nothing was signed or sent.",
+      );
     }
     if (executionCode === "unavailable") {
-      return {
-        text: "Secure token review is unavailable right now.",
-        title: "Send unavailable",
-        tone: "error",
-      };
+      return sendError(
+        "Send unavailable",
+        "Secure token review is unavailable right now.",
+      );
     }
-    return {
-      text: "Transfer details are invalid. Check them and try again.",
-      title: "Transfer invalid",
-      tone: "error",
-    };
+    return sendError(
+      "Transfer invalid",
+      "Transfer details are invalid. Check them and try again.",
+    );
   }
-  const authorityCode =
-    error instanceof ContractCallPreflightAuthorityError
-      ? error.code
-      : namedErrorCode(error, "ContractCallPreflightAuthorityError");
-  if (authorityCode) {
+  if (error instanceof ContractCallPreflightAuthorityError) {
+    const { code: authorityCode } = error;
     if (
       authorityCode === "signer-unavailable" ||
       authorityCode === "network-changed" ||
       authorityCode === "anchor-changed" ||
       authorityCode === "expired"
     ) {
-      return {
-        text: "The account, network, or fee changed. Review again.",
-        title: "Transfer changed",
-        tone: "error",
-      };
+      return sendError(
+        "Transfer changed",
+        "The account, network, or fee changed. Review again.",
+      );
     }
     if (authorityCode === "unsupported-fee-semantics") {
-      return {
-        text: "This network is not available for token sends.",
-        title: "Network unsupported",
-        tone: "error",
-      };
+      return sendError(
+        "Network unsupported",
+        "This network is not available for token sends.",
+      );
     }
     if (authorityCode === "rpc-failed") {
-      return {
-        text: "Could not check current network data. Try again.",
-        title: "Network unavailable",
-        tone: "error",
-      };
+      return sendError(
+        "Network unavailable",
+        "Could not check current network data. Try again.",
+      );
     }
     if (authorityCode === "cancelled") {
-      return {
-        text: "Network checks stopped. Try again.",
-        title: "Review stopped",
-        tone: "error",
-      };
+      return sendError("Review stopped", "Network checks stopped. Try again.");
     }
     if (authorityCode === "target-not-contract") {
-      return {
-        text: "The selected token contract is unavailable.",
-        title: "Token unavailable",
-        tone: "error",
-      };
+      return sendError(
+        "Token unavailable",
+        "The selected token contract is unavailable.",
+      );
     }
-    return {
-      text: "Transfer checks could not use the current details.",
-      title: "Review unavailable",
-      tone: "error",
-    };
+    return sendError(
+      "Review unavailable",
+      "Transfer checks could not use the current details.",
+    );
   }
-  const railCode =
-    error instanceof ContractCallPreflightError
-      ? error.code
-      : namedErrorCode(error, "ContractCallPreflightError");
-  if (railCode) {
+  if (error instanceof ContractCallPreflightError) {
+    const { code: railCode } = error;
     if (railCode === CONTRACT_CALL_PREFLIGHT_VALIDATION.InsufficientBalance) {
-      return {
-        text: "This account needs enough native currency for the network fee.",
-        title: "Network fee required",
-        tone: "error",
-      };
+      return sendError(
+        "Network fee required",
+        "This account needs enough native currency for the network fee.",
+      );
     }
-    return {
-      text: "Current network checks did not match. Review again.",
-      title: "Final checks changed",
-      tone: "error",
-    };
+    return sendError(
+      "Final checks changed",
+      "Current network checks did not match. Review again.",
+    );
   }
-  const evidenceCode =
-    error instanceof Erc20TransferPreflightError
-      ? error.code
-      : namedErrorCode(error, "Erc20TransferPreflightError");
-  if (evidenceCode) {
+  if (error instanceof Erc20TransferPreflightError) {
+    const { code: evidenceCode } = error;
     if (
       evidenceCode === ERC20_TRANSFER_PREFLIGHT_VALIDATION.TokenBalanceInvalid
     ) {
-      return {
-        text: "The token balance changed. Review the current balance and try again.",
-        title: "Balance changed",
-        tone: "error",
-      };
+      return sendError(
+        "Balance changed",
+        "The token balance changed. Review the current balance and try again.",
+      );
     }
-    return {
-      text: "Fresh network evidence did not match this transfer. Review again.",
-      title: "Final checks changed",
-      tone: "error",
-    };
+    return sendError(
+      "Final checks changed",
+      "Fresh network evidence did not match this transfer. Review again.",
+    );
   }
-  const signingCode =
-    error instanceof Erc20TransferSigningError
-      ? error.code
-      : namedErrorCode(error, "Erc20TransferSigningError");
-  if (signingCode) {
+  if (error instanceof Erc20TransferSigningError) {
+    const { code: signingCode } = error;
     return {
       text:
         signingCode === "expired"
@@ -446,147 +395,113 @@ function erc20Failure(error: unknown): SendMessage {
       tone: "error",
     };
   }
-  const rpcCode =
-    error instanceof RpcAdapterError
-      ? error.code
-      : namedErrorCode(error, "RpcAdapterError");
-  if (rpcCode) {
-    return {
-      text:
-        rpcCode === "wrong-chain"
-          ? "The RPC answered for another network. Check this network in Control."
-          : "Could not reach this network. Try again or check its RPC in Control.",
-      title:
-        rpcCode === "wrong-chain"
-          ? "Wrong network response"
-          : "Network unavailable",
-      tone: "error",
-    };
-  }
-  const nativeCode = nativeErc20FailureCode(error);
-  if (nativeCode === "E_ERC20_TRANSFER_BUSY") {
-    return {
-      text: "Finish the open secure action, then try again.",
-      title: "Wallet busy",
-      tone: "error",
-    };
-  }
-  if (nativeCode === "E_ERC20_TRANSFER_AUTHORITY") {
-    return {
-      text: "The selected account or network changed. Review again.",
-      title: "Transfer changed",
-      tone: "error",
-    };
-  }
-  if (nativeCode === "E_ERC20_TRANSFER_REQUEST") {
-    return {
-      text: "Prepared transfer data changed. Review again.",
-      title: "Review data changed",
-      tone: "error",
-    };
-  }
-  if (nativeCode === "E_ERC20_TRANSFER_ANALYSIS") {
-    return {
-      text: "The prepared transfer did not match final checks. Review again.",
-      title: "Final checks changed",
-      tone: "error",
-    };
-  }
-  if (nativeCode === "E_ERC20_TRANSFER_FEE_POLICY") {
-    return {
-      text: "Reset the fee to Automatic and review again.",
-      title: "Custom fee unavailable",
-      tone: "error",
-    };
-  }
-  if (nativeCode === "E_ERC20_TRANSFER_DEVICE_LOCK") {
-    return {
-      text: "Set a device screen lock before signing.",
-      title: "Device lock required",
-      tone: "error",
-    };
-  }
-  if (
-    nativeCode === "E_ERC20_TRANSFER_AUTHENTICATION" ||
-    nativeCode === "E_ERC20_TRANSFER_FAILED"
-  ) {
-    return {
-      text: "Authentication did not complete. Nothing was signed.",
-      title: "Authentication failed",
-      tone: "error",
-    };
-  }
-  if (nativeCode === "E_ERC20_TRANSFER_UNAVAILABLE") {
-    return {
-      text: "Secure token review is unavailable right now.",
-      title: "Send unavailable",
-      tone: "error",
-    };
-  }
-  if (nativeCode === "E_ERC20_TRANSFER_STORAGE") {
-    return {
-      text: "Secure wallet storage is unavailable right now.",
-      title: "Wallet unavailable",
-      tone: "error",
-    };
-  }
-  const submissionCode =
-    error instanceof NativeTransferSubmissionError
-      ? error.code
-      : namedErrorCode(error, "NativeTransferSubmissionError");
-  if (submissionCode) {
+  if (error instanceof RpcAdapterError) return rpcFailure(error);
+  const nativeFailure = readNativeErc20Failure(error);
+  if (nativeFailure) return nativeFailure;
+  if (error instanceof NativeTransferSubmissionError) {
+    const { code: submissionCode } = error;
     if (
       submissionCode === "submission-uncertain" ||
       submissionCode === "reconciliation-uncertain"
     ) {
-      return {
-        text: "The signed transfer may have reached the network. Check Activity before trying again.",
-        title: "Submission uncertain",
-        tone: "error",
-      };
+      return sendError(
+        "Submission uncertain",
+        "The signed transfer may have reached the network. Check Activity before trying again.",
+      );
     }
     if (submissionCode === "network-changed") {
-      return {
-        text: "The network changed before submission. The signed transfer was not sent.",
-        title: "Network changed",
-        tone: "error",
-      };
+      return sendError(
+        "Network changed",
+        "The network changed before submission. The signed transfer was not sent.",
+      );
     }
-    return {
-      text: "The signed transfer could not be submitted. Open Activity to recover it safely.",
-      title: "Submission stopped",
-      tone: "error",
-    };
+    return sendError(
+      "Submission stopped",
+      "The signed transfer could not be submitted. Open Activity to recover it safely.",
+    );
   }
-  return {
-    text: "Wren stopped before signing because this transfer could not be verified.",
-    title: "Transfer stopped",
-    tone: "error",
-  };
+  return sendError(
+    "Transfer stopped",
+    "Wren stopped before signing because this transfer could not be verified.",
+  );
 }
 
-/** Presentation-only recognition; no classified code grants transaction authority. */
-function namedErrorCode(
-  error: unknown,
-  expectedName: string,
-): string | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  try {
-    const candidate = error as Readonly<{ code?: unknown; name?: unknown }>;
-    return candidate.name === expectedName && typeof candidate.code === "string"
-      ? candidate.code
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const NATIVE_ERC20_FAILURES = new Map<string, SendMessage>([
+  [
+    "E_ERC20_TRANSFER_BUSY",
+    sendError("Wallet busy", "Finish the open secure action, then try again."),
+  ],
+  [
+    "E_ERC20_TRANSFER_AUTHORITY",
+    sendError(
+      "Transfer changed",
+      "The selected account or network changed. Review again.",
+    ),
+  ],
+  [
+    "E_ERC20_TRANSFER_REQUEST",
+    sendError(
+      "Review data changed",
+      "Prepared transfer data changed. Review again.",
+    ),
+  ],
+  [
+    "E_ERC20_TRANSFER_ANALYSIS",
+    sendError(
+      "Final checks changed",
+      "The prepared transfer did not match final checks. Review again.",
+    ),
+  ],
+  [
+    "E_ERC20_TRANSFER_FEE_POLICY",
+    sendError(
+      "Custom fee unavailable",
+      "Reset the fee to Automatic and review again.",
+    ),
+  ],
+  [
+    "E_ERC20_TRANSFER_DEVICE_LOCK",
+    sendError(
+      "Device lock required",
+      "Set a device screen lock before signing.",
+    ),
+  ],
+  [
+    "E_ERC20_TRANSFER_AUTHENTICATION",
+    sendError(
+      "Authentication failed",
+      "Authentication did not complete. Nothing was signed.",
+    ),
+  ],
+  [
+    "E_ERC20_TRANSFER_FAILED",
+    sendError(
+      "Authentication failed",
+      "Authentication did not complete. Nothing was signed.",
+    ),
+  ],
+  [
+    "E_ERC20_TRANSFER_UNAVAILABLE",
+    sendError(
+      "Send unavailable",
+      "Secure token review is unavailable right now.",
+    ),
+  ],
+  [
+    "E_ERC20_TRANSFER_STORAGE",
+    sendError(
+      "Wallet unavailable",
+      "Secure wallet storage is unavailable right now.",
+    ),
+  ],
+]);
 
-function nativeErc20FailureCode(error: unknown): string | undefined {
+function readNativeErc20Failure(error: unknown): SendMessage | undefined {
   if (typeof error !== "object" || error === null) return undefined;
   try {
-    const code = (error as Readonly<{ code?: unknown }>).code;
-    return typeof code === "string" && code.startsWith("E_ERC20_TRANSFER_")
-      ? code
+    const { code } = error as { readonly code?: unknown };
+    return typeof code === "string"
+      ? NATIVE_ERC20_FAILURES.get(code)
       : undefined;
   } catch {
     return undefined;
@@ -594,7 +509,7 @@ function nativeErc20FailureCode(error: unknown): string | undefined {
 }
 
 export default function SendScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const params = useLocalSearchParams<{
     asset?: string | string[];
@@ -623,7 +538,8 @@ export default function SendScreen() {
     Extract<AddressQrChainMatch, { kind: "chain-mismatch" }> | undefined
   >(undefined);
   const [scanError, setScanError] = useState<string>();
-  const [copyFeedback, setCopyFeedback] = useState(false);
+  const [copiedRecipient, showCopyFeedback, clearCopyFeedback] =
+    useCopyFeedback<string>();
   const [maxQuote, setMaxQuote] = useState<NativeMaxQuote>();
   const [loading, setLoading] = useState<"max" | "review" | "broadcasting">();
   const [message, setMessage] = useState<SendMessage>();
@@ -640,9 +556,6 @@ export default function SendScreen() {
   const [isFocused, setIsFocused] = useState(false);
   const scanConsumed = useRef(false);
   const scanGeneration = useRef(0);
-  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   const stageHeading = useRef<Text>(null);
   const vault = useVaultLifecycle(database);
   const enabledAssets = useEnabledAssetPortfolios(
@@ -704,13 +617,6 @@ export default function SendScreen() {
   }, [enabledAssets, publicState]);
 
   useEffect(() => () => ensController.dispose(), [ensController]);
-
-  useEffect(
-    () => () => {
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-    },
-    [],
-  );
 
   useEffect(() => {
     ensController.withdraw();
@@ -977,7 +883,7 @@ export default function SendScreen() {
     [cancelRequests, ensController, router],
   );
 
-  const recipientInput = useCallback((): ResolvedSendRecipient | undefined => {
+  const resolvedRecipient = useMemo((): ResolvedSendRecipient | undefined => {
     if (!publicState) return undefined;
     try {
       if (contactId) {
@@ -1039,23 +945,16 @@ export default function SendScreen() {
     }
   }, [amountDecimal, publicState]);
   const balanceKnown = nativeBalance.phase === "ready";
-  const resolvedRecipient = useMemo(() => recipientInput(), [recipientInput]);
   const copyResolvedRecipient = useCallback(async () => {
     if (!resolvedRecipient) return;
     try {
       if (!(await Clipboard.setStringAsync(resolvedRecipient.address)))
         throw new Error("clipboard-write-failed");
-      wrenCopyFeedback();
-      setCopyFeedback(true);
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-      copyFeedbackTimer.current = setTimeout(
-        () => setCopyFeedback(false),
-        1_800,
-      );
+      showCopyFeedback(resolvedRecipient.address);
     } catch {
       setMessage({ text: "Could not copy the full address.", tone: "error" });
     }
-  }, [resolvedRecipient]);
+  }, [resolvedRecipient, showCopyFeedback]);
   const amountInvalid =
     amountDecimal.trim().length > 0 && amountBaseUnits === undefined;
   const amountExceedsBalance =
@@ -1073,21 +972,19 @@ export default function SendScreen() {
 
   const prepareFeeSource = useCallback(
     async (signal: AbortSignal) => {
-      if (!publicState || !selectedSigner || !canReview) {
+      if (!publicState || !selectedSigner || !resolvedRecipient || !canReview) {
         throw new Error("fee-unavailable");
       }
       if (!(await revalidateEnsForAdmission())) {
         throw new Error("recipient-changed");
       }
-      const recipient = recipientInput();
-      if (!recipient || signal.aborted)
-        throw new Error("recipient-unavailable");
+      if (signal.aborted) throw new Error("recipient-unavailable");
       return prepareNativeTransferFeeEditSource(
         database,
         {
           signerId: selectedSigner.id,
           expectedChainId: publicState.chain.id,
-          recipient,
+          recipient: resolvedRecipient,
           amountDecimal,
         },
         { signal },
@@ -1098,7 +995,7 @@ export default function SendScreen() {
       canReview,
       database,
       publicState,
-      recipientInput,
+      resolvedRecipient,
       revalidateEnsForAdmission,
       selectedSigner,
     ],
@@ -1115,7 +1012,7 @@ export default function SendScreen() {
   const buildMax = useCallback(async () => {
     if (!publicState || !selectedSigner || recipientStatus !== "resolved")
       return;
-    const recipient = recipientInput();
+    const recipient = resolvedRecipient;
     if (!recipient) {
       setMessage({
         text: "Enter a recipient before using Max so Wren can check the fee.",
@@ -1134,8 +1031,8 @@ export default function SendScreen() {
           text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address.",
           tone: "error",
         });
+        setLoading(undefined);
       }
-      setLoading(undefined);
       return;
     }
     if (
@@ -1144,8 +1041,6 @@ export default function SendScreen() {
       AppState.currentState !== "active"
     )
       return;
-    const freshRecipient = recipientInput();
-    if (!freshRecipient) return;
     const rpc = new RpcRouter({
       chainId: publicState.chain.id,
       endpoints: publicState.chain.rpcEndpoints,
@@ -1153,7 +1048,7 @@ export default function SendScreen() {
     activeRouter.current = rpc;
     try {
       const quote = await buildNativeMax(database, rpc, {
-        recipient: freshRecipient,
+        recipient,
         signerId: selectedSigner.id,
       });
       if (
@@ -1162,13 +1057,6 @@ export default function SendScreen() {
         AppState.currentState !== "active"
       )
         return;
-      const currentRecipient = recipientInput();
-      if (
-        !currentRecipient ||
-        !sameRecipient(currentRecipient, freshRecipient)
-      ) {
-        return;
-      }
       setAmountDecimal(quote.amountDecimal);
       maxAmountDerived.current = true;
       setMaxQuote(quote);
@@ -1191,7 +1079,7 @@ export default function SendScreen() {
     clearMaxAmount,
     database,
     publicState,
-    recipientInput,
+    resolvedRecipient,
     recipientStatus,
     revalidateEnsForAdmission,
     selectedSigner,
@@ -1201,6 +1089,7 @@ export default function SendScreen() {
     if (
       !publicState ||
       !selectedSigner ||
+      !resolvedRecipient ||
       !canReview ||
       loading !== undefined ||
       vault.phase !== "ready" ||
@@ -1232,12 +1121,10 @@ export default function SendScreen() {
         AppState.currentState !== "active"
       )
         return;
-      const recipient = recipientInput();
-      if (!recipient) return;
       const reviewRequest: NativeTransferPreflightRequest = Object.freeze({
         signerId: selectedSigner.id,
         expectedChainId: publicState.chain.id,
-        recipient,
+        recipient: resolvedRecipient,
         amountDecimal,
       });
       const executionOptions = {
@@ -1302,7 +1189,7 @@ export default function SendScreen() {
       throw new Error("invalid transfer result");
     } catch (error) {
       if (generation === requestGeneration.current && focused.current) {
-        setMessage(safeFailure(error, true));
+        setMessage(nativeTransferFailure(error));
       }
     } finally {
       if (customFee) {
@@ -1326,7 +1213,7 @@ export default function SendScreen() {
     loading,
     consumeFeeEdit,
     publicState,
-    recipientInput,
+    resolvedRecipient,
     revalidateEnsForAdmission,
     router,
     selectedSigner,
@@ -1338,7 +1225,7 @@ export default function SendScreen() {
       cancelRequests();
       clearMaxAmount();
       ensController.withdraw();
-      setCopyFeedback(false);
+      clearCopyFeedback();
       setEnsObservation(undefined);
       setRecipientError(undefined);
       setContactId(undefined);
@@ -1358,14 +1245,14 @@ export default function SendScreen() {
             : "error",
       );
     },
-    [cancelRequests, clearMaxAmount, ensController],
+    [cancelRequests, clearCopyFeedback, clearMaxAmount, ensController],
   );
 
   const chooseContact = (contact: Contact) => {
     cancelRequests();
     clearMaxAmount();
     ensController.withdraw();
-    setCopyFeedback(false);
+    clearCopyFeedback();
     setEnsObservation(undefined);
     setRecipientError(undefined);
     setRecipientStatus("resolved");
@@ -1381,7 +1268,7 @@ export default function SendScreen() {
       cancelRequests();
       clearMaxAmount();
       ensController.withdraw();
-      setCopyFeedback(false);
+      clearCopyFeedback();
       setEnsObservation(undefined);
       setRecipientError(undefined);
       setRecipientStatus("resolved");
@@ -1399,7 +1286,14 @@ export default function SendScreen() {
       }
       closeScanner();
     },
-    [cancelRequests, clearMaxAmount, closeScanner, ensController, publicState],
+    [
+      cancelRequests,
+      clearCopyFeedback,
+      clearMaxAmount,
+      closeScanner,
+      ensController,
+      publicState,
+    ],
   );
 
   const processScan = useCallback(
@@ -1697,7 +1591,7 @@ export default function SendScreen() {
               cancelRequests();
               clearMaxAmount();
               ensController.withdraw();
-              setCopyFeedback(false);
+              clearCopyFeedback();
               setEnsObservation(undefined);
               setRecipientError(undefined);
               setRecipientStatus("empty");
@@ -1724,7 +1618,10 @@ export default function SendScreen() {
             recipientValid={Boolean(resolvedRecipient)}
             recipientStatus={recipientStatus}
             recipientError={recipientError}
-            recipientCopied={copyFeedback}
+            recipientCopied={
+              copiedRecipient !== undefined &&
+              copiedRecipient === resolvedRecipient?.address
+            }
             usingMax={loading === "max"}
             ref={stageHeading}
             signer={publicState.signer}
@@ -1837,7 +1734,7 @@ function Erc20SendScreen({
   readonly publicState: PublicState;
   readonly route: Extract<SendRouteAsset, { readonly kind: "erc20" }>;
 }) {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const portfolio = useAssetPortfolio(database);
   const privacy = useBalancePrivacyPresentation(
     database,

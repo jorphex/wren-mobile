@@ -4,7 +4,6 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import * as Clipboard from "expo-clipboard";
 import { getAddress } from "ethers";
 import {
@@ -17,6 +16,7 @@ import {
 } from "react";
 import { AppState, RefreshControl, StyleSheet, Text, View } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   deleteCustomErc20Definition,
   listCustomErc20Definitions,
@@ -42,7 +42,7 @@ import {
   MASKED_BALANCE_VALUE,
   useBalancePrivacyPresentation,
 } from "../../src/components/assets/useBalancePrivacyPresentation";
-import { wrenCopyFeedback } from "../../src/components/WrenHaptics";
+import { useCopyFeedback } from "../../src/components/useCopyFeedback";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenListRow } from "../../src/components/WrenListRow";
@@ -96,7 +96,7 @@ function one(value: string | string[] | undefined): string | undefined {
 }
 
 export default function AssetDetailScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
@@ -113,13 +113,10 @@ export default function AssetDetailScreen() {
   const [removing, setRemoving] = useState(false);
   const [review, setReview] = useState<"remove">();
   const [hideSaving, setHideSaving] = useState(false);
-  const [copyFeedback, setCopyFeedback] = useState(false);
+  const [copyFeedback, showCopyFeedback, clearCopyFeedback] =
+    useCopyFeedback<boolean>();
   const [technicalVisible, setTechnicalVisible] = useState(false);
   const generation = useRef(0);
-  const copyGeneration = useRef(0);
-  const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   const removalLauncherRef = useRef<ComponentRef<typeof WrenButton>>(null);
   const focused = useRef(false);
   const allowRemoval = useRef(false);
@@ -237,15 +234,13 @@ export default function AssetDetailScreen() {
       return () => {
         focused.current = false;
         generation.current += 1;
-        copyGeneration.current += 1;
-        if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-        setCopyFeedback(false);
+        clearCopyFeedback();
         setReview(undefined);
         setHideSaving(false);
         removalAlert.release();
         hideAlert.release();
       };
-    }, [hideAlert, load, removalAlert]),
+    }, [clearCopyFeedback, hideAlert, load, removalAlert]),
   );
 
   useFocusEffect(
@@ -333,28 +328,17 @@ export default function AssetDetailScreen() {
   const privacyScope = privacyScopes[0];
   const copyContract = useCallback(async () => {
     if (!definition) return;
+    const current = generation.current;
     try {
       if (!(await Clipboard.setStringAsync(definition.contractAddress)))
         throw new Error("clipboard-write-failed");
-      wrenCopyFeedback();
-      copyGeneration.current += 1;
-      const current = copyGeneration.current;
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-      setCopyFeedback(true);
-      copyFeedbackTimer.current = setTimeout(() => {
-        if (copyGeneration.current === current) setCopyFeedback(false);
-      }, 1_800);
+      if (current === generation.current) showCopyFeedback(true);
     } catch {
-      setMessage("Could not copy the contract address.");
+      if (current === generation.current) {
+        setMessage("Could not copy the contract address.");
+      }
     }
-  }, [definition]);
-  useEffect(
-    () => () => {
-      copyGeneration.current += 1;
-      if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current);
-    },
-    [],
-  );
+  }, [definition, showCopyFeedback]);
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active" || removing || hideSaving) return;
@@ -496,7 +480,7 @@ export default function AssetDetailScreen() {
               </View>
             </WrenFormSection>
             <View style={styles.section}>
-              <WrenFilmFrame seed={2}>
+              <WrenFilmFrame>
                 <WrenSunkenWell style={styles.facts}>
                   <AssetSectionLabel>Token</AssetSectionLabel>
                   <AssetFact
@@ -534,7 +518,7 @@ export default function AssetDetailScreen() {
 
             {technicalVisible ? (
               <View style={styles.section}>
-                <WrenFilmFrame seed={4}>
+                <WrenFilmFrame>
                   <WrenSunkenWell style={styles.facts}>
                     <AssetSectionLabel>Technical details</AssetSectionLabel>
                     <AssetFact

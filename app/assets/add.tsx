@@ -1,5 +1,4 @@
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { getAddress } from "ethers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -14,6 +13,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   readChainRegistry,
   subscribeToChainRegistry,
@@ -77,7 +77,7 @@ function safeMessage(error: unknown): string {
 }
 
 export default function AddAssetScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const networkPickerFlight = useSingleAction();
@@ -561,7 +561,7 @@ export default function AddAssetScreen() {
               </View>
             </WrenFilmFrame>
             <View style={styles.section}>
-              <WrenFilmFrame seed={2}>
+              <WrenFilmFrame>
                 <WrenSunkenWell style={styles.facts}>
                   <AssetSectionLabel>Token details</AssetSectionLabel>
                   <AssetFact

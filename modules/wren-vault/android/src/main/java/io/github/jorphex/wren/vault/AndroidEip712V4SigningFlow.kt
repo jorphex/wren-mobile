@@ -95,7 +95,7 @@ internal class AndroidEip712V4SigningFlowFragment : DialogFragment() {
 internal class AndroidEip712V4SigningFlowController(
   private val activity: FragmentActivity,
   private val coordinator: AndroidVaultCoordinator,
-  private val request: AndroidEip712V4Request,
+  private val request: AndroidEip712Request,
   private val initialAnalysis: AndroidEip712V4Analysis,
   private val isSignerAdmitted: () -> Boolean,
   private val promise: Promise,

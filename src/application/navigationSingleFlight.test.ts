@@ -85,57 +85,50 @@ test("reopens after a synchronous navigation failure", () => {
   gate.reset();
 });
 
-test("keeps a delayed flight fenced only for the short no-op recovery deadline", async () => {
+test("only the current flight can complete after fallback or reset", ({
+  mock,
+}) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
   const gate = createNavigationSingleFlight({ recoveryMs: 25 });
-  const firstOwner = {};
-  const secondOwner = {};
-
+  const owner = {};
+  let completeFirst: (() => void) | undefined;
+  let idle = 0;
+  const unsubscribe = gate.subscribeToIdle(() => idle++);
   assert.equal(
-    gate.run(firstOwner, () => undefined),
+    gate.run(owner, (complete) => {
+      completeFirst = complete;
+    }),
     true,
   );
-  await new Promise<void>((resolve) => setTimeout(resolve, 5));
   assert.equal(
-    gate.run(secondOwner, () => undefined),
+    gate.run(owner, () => undefined),
     false,
   );
-  await new Promise<void>((resolve) => setTimeout(resolve, 30));
+  mock.timers.tick(25);
+  assert.equal(idle, 1);
   assert.equal(
-    gate.run(secondOwner, () => undefined),
+    gate.run(owner, () => undefined),
     true,
   );
+  assert.ok(completeFirst);
+  completeFirst();
+  assert.equal(
+    gate.run(owner, () => undefined),
+    false,
+  );
+  assert.equal(idle, 1);
   gate.reset();
+  assert.equal(idle, 2);
+  assert.equal(
+    gate.run(owner, () => undefined),
+    true,
+  );
+  unsubscribe();
+  gate.reset();
+  assert.equal(idle, 2);
 });
 
-test("recovers after a no-op action and an app-background reset", async () => {
-  const gate = createNavigationSingleFlight({ recoveryMs: 0 });
-  const firstOwner = {};
-  const secondOwner = {};
-
-  assert.equal(
-    gate.run(firstOwner, () => undefined),
-    true,
-  );
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  assert.equal(
-    gate.run(secondOwner, () => undefined),
-    true,
-  );
-
-  gate.reset();
-  assert.equal(
-    gate.run(firstOwner, () => undefined),
-    true,
-  );
-  gate.reset();
-  assert.equal(
-    gate.run(secondOwner, () => undefined),
-    true,
-  );
-  gate.reset();
-});
-
-test("a parameter-only route transition releases a location fence", () => {
+test("location identity tracks parameters independently of object key order", () => {
   const source = navigationLocationKey("/", {
     sheet: "connections",
     accountId: "first",
@@ -147,7 +140,7 @@ test("a parameter-only route transition releases a location fence", () => {
 
   assert.notEqual(source, destination);
   assert.equal(
-    navigationLocationKey("/accounts/0xabc", { tab: ["activity"] }),
-    navigationLocationKey("/accounts/0xabc", { tab: ["activity"] }),
+    source,
+    navigationLocationKey("/", { accountId: "first", sheet: "connections" }),
   );
 });

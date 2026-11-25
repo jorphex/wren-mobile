@@ -85,17 +85,13 @@ export function AssetMark({
       : size === "card"
         ? { outer: 34, glyph: 32, artwork: 32, ethereum: 19, identity: 32 }
         : { outer: 32, glyph: 30, artwork: 30, ethereum: 18, identity: 30 };
-  const artwork = resolveAssetMarkArtwork({
+  const identity = {
     chainId,
     ...(contractAddress ? { contractAddress } : {}),
     native,
-    symbol,
-  });
-  const tokenSvg = resolvePinnedTokenArtworkSvg({
-    chainId,
-    ...(contractAddress ? { contractAddress } : {}),
-    native,
-  });
+  };
+  const artwork = resolveAssetMarkArtwork(identity);
+  const tokenSvg = resolvePinnedTokenArtworkSvg(identity);
   const artworkKey = tokenSvg
     ? `${chainId}:${contractAddress?.toLowerCase() ?? "native"}:pinned-svg`
     : artwork
@@ -111,7 +107,7 @@ export function AssetMark({
       : artwork;
   const identityMark = visibleArtwork
     ? undefined
-    : createAssetIdentityMark(contractAddress, symbol);
+    : createAssetIdentityMark(contractAddress);
   const fallback = Array.from(symbol.trim())[0]?.toUpperCase() ?? "?";
 
   return (

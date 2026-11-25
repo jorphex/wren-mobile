@@ -1,5 +1,4 @@
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   PixelRatio,
@@ -9,6 +8,7 @@ import {
   View,
 } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import {
   createPrivateKeyAccount,
   createSeedAccount,
@@ -54,7 +54,7 @@ function isMnemonicGenerationFailure(cause: unknown): boolean {
 }
 
 export default function OnboardingStartScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigation = useNavigation();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();

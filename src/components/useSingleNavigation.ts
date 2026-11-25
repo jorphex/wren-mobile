@@ -5,11 +5,10 @@ import {
   type Href,
 } from "expo-router";
 import { useCallback, useEffect, useRef } from "react";
-import { AppState } from "react-native";
 
 import {
-  getNavigationSingleFlight,
   navigationLocationKey,
+  navigationSingleFlight,
 } from "../application/navigationSingleFlight";
 
 /** Pushes one forward destination through the app-wide launch fence. */
@@ -20,7 +19,6 @@ export function useSingleNavigation() {
   const locationKey = navigationLocationKey(pathname, globalParams);
   const owner = useRef({});
   const launchedFromLocation = useRef<string | undefined>(undefined);
-  const gate = getNavigationSingleFlight();
 
   useEffect(() => {
     if (
@@ -28,31 +26,24 @@ export function useSingleNavigation() {
       launchedFromLocation.current !== locationKey
     ) {
       launchedFromLocation.current = undefined;
-      gate.release(owner.current);
+      navigationSingleFlight.release(owner.current);
     }
-  }, [gate, locationKey]);
+  }, [locationKey]);
 
   useEffect(() => {
     const currentOwner = owner.current;
     return () => {
       launchedFromLocation.current = undefined;
-      gate.release(currentOwner);
+      navigationSingleFlight.release(currentOwner);
     };
-  }, [gate]);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState !== "active") gate.reset();
-    });
-    return () => subscription.remove();
-  }, [gate]);
+  }, []);
 
   return useCallback(
     (href: Href) =>
-      gate.run(owner.current, () => {
+      navigationSingleFlight.run(owner.current, () => {
         launchedFromLocation.current = locationKey;
         router.push(href);
       }),
-    [gate, locationKey, router],
+    [locationKey, router],
   );
 }

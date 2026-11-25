@@ -9,17 +9,17 @@ import org.junit.Test
 
 class AndroidEip712V4PolicyTest {
   @Test fun `request parser admits only the exact no-caller-analysis shape`() {
-    val parsed = AndroidEip712V4RequestParser.parse(request(), NOW)
+    val parsed = AndroidEip712RequestParser.parseV4(request(), NOW)
     requireNotNull(parsed)
     assertEquals("m/44'/60'/0'/0/0", parsed.derivationPath)
     assertEquals(TYPED_DATA, String(parsed.typedDataBytes, Charsets.UTF_8))
 
-    assertNull(AndroidEip712V4RequestParser.parse(request() + ("digest" to "0x${"00".repeat(32)}"), NOW))
-    assertNull(AndroidEip712V4RequestParser.parse(request("typedDataHex" to "0X00"), NOW))
-    assertNull(AndroidEip712V4RequestParser.parse(request("typedDataHex" to "0x0"), NOW))
-    assertNull(AndroidEip712V4RequestParser.parse(request("typedDataHex" to "0xff"), NOW))
-    assertNull(AndroidEip712V4RequestParser.parse(request("chainId" to "eip155:01"), NOW))
-    assertNull(AndroidEip712V4RequestParser.parse(request("expiresAt" to (NOW + 901)), NOW))
+    assertNull(AndroidEip712RequestParser.parseV4(request() + ("digest" to "0x${"00".repeat(32)}"), NOW))
+    assertNull(AndroidEip712RequestParser.parseV4(request("typedDataHex" to "0X00"), NOW))
+    assertNull(AndroidEip712RequestParser.parseV4(request("typedDataHex" to "0x0"), NOW))
+    assertNull(AndroidEip712RequestParser.parseV4(request("typedDataHex" to "0xff"), NOW))
+    assertNull(AndroidEip712RequestParser.parseV4(request("chainId" to "eip155:01"), NOW))
+    assertNull(AndroidEip712RequestParser.parseV4(request("expiresAt" to (NOW + 901)), NOW))
   }
 
   @Test fun `schema v2 requires an exact root and exact unrecognized projection`() {

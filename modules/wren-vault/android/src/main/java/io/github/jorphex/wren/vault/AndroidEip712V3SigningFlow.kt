@@ -91,12 +91,13 @@ internal class AndroidEip712V3SigningFlowFragment : DialogFragment() {
 internal class AndroidEip712V3SigningFlowController(
   private val activity: FragmentActivity,
   private val coordinator: AndroidVaultCoordinator,
-  private val request: AndroidEip712V3Request,
+  private val v3: AndroidEip712V3Request,
   private val initialAnalysis: AndroidEip712V3Analysis,
   private val isSignerAdmitted: () -> Boolean,
   private val promise: Promise,
   private val onSettled: () -> Unit,
 ) : AndroidSigningFlowLifecycle {
+  private val request = v3.request
   val sessionId: String = UUID.randomUUID().toString()
   private val terminal = AndroidEip712V3TerminalOnce()
   private val captureDetected = AtomicBoolean(false)
@@ -119,7 +120,7 @@ internal class AndroidEip712V3SigningFlowController(
   private var rawDisclosureButton: Button? = null
   private val acknowledgments = mutableListOf<android.widget.CheckBox>()
   private val hiddenBranches = linkedSetOf<String>()
-  private val permitClock = AndroidEip712V3PermitClock(
+  private val permitClock = AndroidEip712PermitClock(
     System.currentTimeMillis(),
     SystemClock.elapsedRealtime(),
     SystemClock::elapsedRealtime,
@@ -336,7 +337,7 @@ internal class AndroidEip712V3SigningFlowController(
     }
     if (!permitVerdictStable()) { runCatching { coordinator.cancel(open) }; operation = null; return settle("interrupted") }
     // This second pass is intentionally after fresh auth and immediately before signing.
-    when (val rerun = AndroidEip712V3Analyzer.analyze(request)) {
+    when (val rerun = AndroidEip712V3Analyzer.analyze(v3)) {
       is AndroidEip712V3AnalysisResult.Failed -> { runCatching { coordinator.cancel(open) }; operation = null; reject(Failure.FAILED) }
       is AndroidEip712V3AnalysisResult.Ready -> {
         try {
@@ -506,7 +507,7 @@ internal class AndroidEip712V3SigningFlowController(
     .replace('.', ' ')
 
   private fun signed(signature: String) {
-    val inputCommitment = request.sourceCommitment
+    val inputCommitment = v3.sourceCommitment
     val digest = hex(initialAnalysis.digest)
     val signer = request.address
     terminal.deliver(
@@ -570,7 +571,7 @@ internal class AndroidEip712V3SigningFlowController(
     runCatching { AndroidEip712V3Analyzer.clear(initialAnalysis) }
     runCatching { request.typedDataBytes.fill(0) }
     runCatching { request.addressBytes.fill(0) }
-    runCatching { request.sourceCommitmentBytes.fill(0) }
+    runCatching { v3.sourceCommitmentBytes.fill(0) }
   }
   private fun scheduleExpiry() {
     val expiryMillis = request.expiresAt * 1_000L
@@ -619,7 +620,7 @@ internal class AndroidEip712V3SigningFlowController(
 
   private fun finalValidation(): Boolean {
     if (!securityActive() || permitExpired() || !permitVerdictStable() || !isSignerAdmitted()) return false
-    return when (val rerun = AndroidEip712V3Analyzer.analyze(request)) {
+    return when (val rerun = AndroidEip712V3Analyzer.analyze(v3)) {
       is AndroidEip712V3AnalysisResult.Failed -> false
       is AndroidEip712V3AnalysisResult.Ready -> try {
         AndroidEip712V3Analyzer.same(initialAnalysis, rerun.analysis) &&

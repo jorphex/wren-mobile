@@ -1,8 +1,8 @@
 import { useRouter } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { useRecentRecipientsPreference } from "../../src/components/recipients/useRecentRecipientsPreference";
 import { WrenListSection } from "../../src/components/WrenLedger";
@@ -17,7 +17,7 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 const EMPTY_SCOPES = Object.freeze([]);
 
 export default function SettingsScreen() {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const privacy = useBalancePrivacyPresentation(database, EMPTY_SCOPES);

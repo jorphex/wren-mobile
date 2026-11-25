@@ -4,10 +4,10 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
 
+import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import WrenVaultModule from "../../modules/wren-vault";
 import {
   AccountSelectionSettlementPendingError,
@@ -106,7 +106,7 @@ function DerivationUnavailableScreen() {
 
 function EnabledDeriveAccountScreen() {
   const largeText = useWrenLargeTextLayout();
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigateOnce = useSingleNavigation();
   const navigation = useNavigation();
   const params = useLocalSearchParams<{ vaultId?: string | string[] }>();

@@ -2,37 +2,36 @@ import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import * as SystemUI from "expo-system-ui";
-import { SQLiteProvider, useSQLiteContext } from "expo-sqlite";
 import { StatusBar } from "expo-status-bar";
 import {
   Component,
   type ReactNode,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { AppState, StyleSheet, Text, View } from "react-native";
 
 import WrenVaultModule from "../modules/wren-vault";
 import { readProductState } from "../src/adapters/sqlite/productState";
 import { BOOTSTRAP_WATCHDOG_MS } from "../src/application/bootstrapWatchdog";
-import { bootstrapProductForProvider } from "../src/application/productBootstrap";
+import { navigationSingleFlight } from "../src/application/navigationSingleFlight";
 import { AssetPortfolioPresentationProvider } from "../src/application/assetPortfolioPresentation";
 import { subscribeToProductState } from "../src/application/productOnboarding";
 import { WrenScreen } from "../src/components/WrenScreen";
+import { WrenRouteStack } from "../src/components/WrenRouteStack";
 import { WrenStateView } from "../src/components/WrenStateView";
+import {
+  PublicDatabaseProvider,
+  usePublicDatabase,
+} from "../src/components/PublicDatabaseProvider";
 import { TransactionNotificationMonitor } from "../src/components/TransactionNotificationMonitor";
 import { PendingAccountActivationMonitor } from "../src/components/PendingAccountActivationMonitor";
 import { AppPrivacyCover } from "../src/components/privacy/AppPrivacyCover";
-import { EarnWorkflowRecoveryMonitor } from "../src/components/earn/EarnWorkflowRecoveryMonitor";
+import { ReceiptRecoveryMonitor } from "../src/components/ReceiptRecoveryMonitor";
 import { WalletConnectProvider } from "../src/components/walletConnect/WalletConnectProvider";
-import {
-  useWrenReducedMotion,
-  wrenColors,
-  wrenSpace,
-  wrenTextStyles,
-} from "../src/design/wren";
-import { SweepRecoveryMonitor } from "../src/components/sweep/SweepRecoveryMonitor";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../src/design/wren";
 
 // SDK 57 SystemUI owns the native root behind React. Match the wallet canvas
 // before any route can transition so Android never exposes its light default.
@@ -64,29 +63,37 @@ export default function RootLayout() {
   const [databaseAttempt, setDatabaseAttempt] = useState(0);
   const [bootstrapSettled, setBootstrapSettled] = useState(false);
   const [splashReleased, setSplashReleased] = useState(false);
-  const [watchdogExpired, setWatchdogExpired] = useState(false);
   const markBootstrapSettled = useCallback(() => {
     setBootstrapSettled(true);
     setSplashReleased(true);
   }, []);
   const retryDatabase = useCallback(() => {
     setBootstrapSettled(false);
-    setWatchdogExpired(false);
     setDatabaseAttempt((attempt) => attempt + 1);
   }, []);
 
   useEffect(() => {
-    if (bootstrapSettled || fontError) return;
-    const task = setTimeout(() => {
-      setWatchdogExpired(true);
-      setSplashReleased(true);
-    }, BOOTSTRAP_WATCHDOG_MS);
+    if (bootstrapSettled || fontError || splashReleased) return;
+    const task = setTimeout(
+      () => setSplashReleased(true),
+      BOOTSTRAP_WATCHDOG_MS,
+    );
     return () => clearTimeout(task);
-  }, [bootstrapSettled, fontError]);
+  }, [bootstrapSettled, fontError, splashReleased]);
 
   useEffect(() => {
-    if (splashReleased) void SplashScreen.hideAsync();
+    if (splashReleased) SplashScreen.hide();
   }, [splashReleased]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") navigationSingleFlight.reset();
+    });
+    return () => {
+      subscription.remove();
+      navigationSingleFlight.reset();
+    };
+  }, []);
 
   if (fontError) {
     return (
@@ -97,9 +104,7 @@ export default function RootLayout() {
     );
   }
   if (!fontsLoaded) {
-    return watchdogExpired || splashReleased ? (
-      <SystemFontStartupPending />
-    ) : null;
+    return splashReleased ? <SystemFontStartupPending /> : null;
   }
 
   return (
@@ -110,28 +115,17 @@ export default function RootLayout() {
         onRetry={retryDatabase}
         onVisible={markBootstrapSettled}
       >
-        <SQLiteProvider
-          databaseName="wren-public.db"
-          onInit={initializeBootstrap}
-        >
+        <PublicDatabaseProvider>
           <BootstrapGate
             qualificationBuild={qualificationBuild}
             onDecision={markBootstrapSettled}
             onRetry={retryDatabase}
           />
-        </SQLiteProvider>
-        {!bootstrapSettled && (watchdogExpired || splashReleased) ? (
-          <BootstrapPending />
-        ) : null}
+        </PublicDatabaseProvider>
+        {!bootstrapSettled && splashReleased ? <BootstrapPending /> : null}
       </BootstrapBoundary>
     </View>
   );
-}
-
-async function initializeBootstrap(
-  database: Parameters<typeof bootstrapProductForProvider>[0],
-) {
-  await bootstrapProductForProvider(database);
 }
 
 function SystemFontStartupPending() {
@@ -170,7 +164,7 @@ function BootstrapGate({
   onDecision: () => void;
   onRetry: () => void;
 }>) {
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const [state, setState] = useState<
     | Readonly<{ phase: "loading" }>
     | Readonly<{
@@ -179,33 +173,30 @@ function BootstrapGate({
       }>
     | Readonly<{ phase: "error" }>
   >({ phase: "loading" });
+  const generation = useRef(0);
 
-  const load = useCallback(
-    async (preserveReady = false) => {
-      if (!preserveReady) setState({ phase: "loading" });
-      try {
-        const productState = await readProductState(database);
+  const load = useCallback(() => {
+    const current = ++generation.current;
+    void readProductState(database).then(
+      (productState) => {
+        if (current !== generation.current) return;
         setState({
           phase: "ready",
           returning: productState.onboarding === "complete",
         });
-      } catch {
-        setState({ phase: "error" });
-      }
-    },
-    [database],
-  );
+      },
+      () => {
+        if (current === generation.current) setState({ phase: "error" });
+      },
+    );
+  }, [database]);
 
   useEffect(() => {
-    const unsubscribe = subscribeToProductState(() => {
-      void load(true);
-    });
-    const task = setTimeout(() => {
-      void load();
-    }, 0);
+    const unsubscribe = subscribeToProductState(load);
+    load();
     return () => {
+      generation.current += 1;
       unsubscribe();
-      clearTimeout(task);
     };
   }, [load]);
 
@@ -218,7 +209,7 @@ function BootstrapGate({
     return (
       <BootstrapProblem
         message="Wren could not verify local setup, so your wallet did not open."
-        onRetry={() => void load(true)}
+        onRetry={load}
       />
     );
   }
@@ -237,18 +228,9 @@ function ProductStack({
   qualificationBuild,
   returning,
 }: Readonly<{ qualificationBuild: boolean; returning: boolean }>) {
-  const database = useSQLiteContext();
-  const reduceMotion = useWrenReducedMotion();
-  const routeAnimation = reduceMotion ? "none" : "slide_from_right";
+  const database = usePublicDatabase();
   const productStack = (
-    <Stack
-      screenOptions={{
-        animation: routeAnimation,
-        contentStyle: { backgroundColor: wrenColors.walletCanvas },
-        freezeOnBlur: false,
-        headerShown: false,
-      }}
-    >
+    <WrenRouteStack>
       <Stack.Protected guard={returning}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="activity" />
@@ -266,14 +248,13 @@ function ProductStack({
       <Stack.Protected guard={!returning}>
         <Stack.Screen name="onboarding" />
       </Stack.Protected>
-    </Stack>
+    </WrenRouteStack>
   );
   return (
     <AssetPortfolioPresentationProvider>
       <AppPrivacyCover database={database} required={returning}>
         {returning ? <TransactionNotificationMonitor /> : null}
-        {returning ? <EarnWorkflowRecoveryMonitor /> : null}
-        {returning && qualificationBuild ? <SweepRecoveryMonitor /> : null}
+        {returning && qualificationBuild ? <ReceiptRecoveryMonitor /> : null}
         {returning ? (
           <WalletConnectProvider>
             <PendingAccountActivationMonitor />

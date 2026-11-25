@@ -1,10 +1,10 @@
 import { getRandomBytesAsync } from "expo-crypto";
 import { useFocusEffect } from "expo-router";
-import { useSQLiteContext } from "expo-sqlite";
 import { formatUnits, parseUnits } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 
+import { usePublicDatabase } from "../PublicDatabaseProvider";
 import {
   listEarnLockedExitHandoffs,
   listEarnWorkflowProgress,
@@ -213,7 +213,7 @@ export function EarnWorkflowActions({
   const largeText = useWrenLargeTextLayout();
   const { width } = useWindowDimensions();
   const compactAmount = !largeText && width >= 360;
-  const database = useSQLiteContext();
+  const database = usePublicDatabase();
   const navigateOnce = useSingleNavigation();
   const actionGate = useSingleAction();
   const [availability, setAvailability] =
