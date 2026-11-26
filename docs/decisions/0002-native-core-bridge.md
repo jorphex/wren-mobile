@@ -2,7 +2,11 @@
 
 ## Status
 
-Accepted. The bridge and secret-buffer rules apply to both native platforms.
+Accepted.
+
+The bridge and secret-buffer rules apply to both native platforms.
+
+See [build gates](../ARCHITECTURE.md#physical-device-qualification).
 
 ## Decision
 

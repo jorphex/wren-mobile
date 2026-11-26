@@ -2,11 +2,15 @@
 
 ## Status
 
-Accepted. Android qualification only for Earn actions. This decision defines the implementation
-boundary. Earn actions require the exact native Earn capability. Ordinary Android distribution
-is false. iOS source parity is dormant and reports false. Its Apple toolchain build and
+Accepted. Android qualification only for Earn actions.
+
+This decision defines the implementation boundary. Earn actions require the exact native Earn
+capability. iOS source parity is dormant and reports false. Its Apple toolchain build and
 qualification are pending.
+
 This ADR does not claim a product route, APK, or physical-device qualification.
+
+See [build gates](../ARCHITECTURE.md#physical-device-qualification).
 
 ## Decision
 

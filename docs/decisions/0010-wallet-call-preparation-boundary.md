@@ -7,7 +7,9 @@ Android qualification only.
 The isolated Android qualification build implements EIP-5792 requests and status, a durable
 bundle and receipt store, native review, sequential submission, receipt and log recovery, and
 WalletConnect methods. Advertisement requires its qualification identity and exact native
-wallet-call capability. Ordinary Android distribution and current iOS gates remain false.
+wallet-call capability.
+
+See [build gates](../ARCHITECTURE.md#physical-device-qualification).
 
 ## Decision
 

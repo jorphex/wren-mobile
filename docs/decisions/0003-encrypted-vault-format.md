@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted. Distribution capabilities remain gated.
+Accepted.
+
+See [build gates](../ARCHITECTURE.md#physical-device-qualification).
 
 ## Decision
 

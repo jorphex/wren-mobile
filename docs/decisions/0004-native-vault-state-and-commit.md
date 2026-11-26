@@ -2,7 +2,11 @@
 
 ## Status
 
-Accepted. Distribution capabilities stay closed pending implementation and device qualification.
+Accepted.
+
+Distribution capabilities stay closed pending implementation and device qualification.
+
+See [build gates](../ARCHITECTURE.md#physical-device-qualification).
 
 ## Decision
 

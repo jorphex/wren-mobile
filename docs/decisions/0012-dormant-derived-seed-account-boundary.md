@@ -6,8 +6,10 @@ Android qualification only.
 
 The public inventory, TypeScript application seam, Expo bridge, and native Android and iOS
 controllers are implemented. Expose the route only in the isolated Android qualification
-build with the exact derivation capability. Ordinary Android distribution and current iOS
-gates remain false. Without the capability, the route reaches neither SQLite nor native code.
+build with the exact derivation capability. Without the capability, the route reaches neither
+SQLite nor native code.
+
+See [build gates](../ARCHITECTURE.md#physical-device-qualification).
 
 ## Decision
 

@@ -2,7 +2,11 @@
 
 ## Status
 
-Accepted. Release signing remains subject to the gates below.
+Accepted.
+
+Release signing remains subject to the gates below.
+
+See [build gates](../ARCHITECTURE.md#physical-device-qualification).
 
 ## Decision
 

@@ -78,8 +78,7 @@ onboarding completion only after the selected account path settles. See
 
 The isolated Android qualification variant starts at Welcome. The exact native capabilities
 control access to native 12-word creation, CSPRNG private-key creation, and both import forms.
-Watch and account-free entry have their own paths. Ordinary distribution and current iOS secret
-capabilities remain false.
+Watch and account-free entry have their own paths. See [build gates](#physical-device-qualification).
 
 Recovery depends on which write completed before restart.
 
@@ -883,10 +882,11 @@ from launch. Recheck admission before and after authentication, at coordinator f
 and before releasing the result.
 
 For EIP-712, rerun the Rust analyzer before signing. The fresh result must match the review
-exactly. Ordinary distribution rejects both launchers before parsing or storage. The Android
-qualification build reports only its exact per-flow capabilities. No legacy aggregate flag
-exists. iOS compilation, real-device approval, authentication and lifecycle tests, and live
-WalletConnect relay tests remain gates.
+exactly. Ordinary distribution rejects both launchers before parsing or storage. See
+[build gates](#physical-device-qualification).
+
+No legacy aggregate flag exists. iOS compilation, real-device approval, authentication and
+lifecycle tests, and live WalletConnect relay tests remain gates.
 
 ### Cryptographic core and bridge
 
@@ -917,9 +917,8 @@ race. Both platforms connect these calls to native create, import, and reveal sc
 Generate private keys from Rust-backed OS CSPRNG bytes with secp256k1 scalar rejection and
 retry. Verify the key in native presentation before commit. Return only public account metadata.
 
-Hard-disable ordinary distribution entry points and report the exact capabilities false.
-The Android qualification entry reports only capabilities it exercises. Adapter admission
-and device testing remain separate gates. See [ADR 0002](decisions/0002-native-core-bridge.md).
+See [build gates](#physical-device-qualification). Adapter admission and device testing
+remain separate gates. See [ADR 0002](decisions/0002-native-core-bridge.md).
 
 ### Vault storage and lifecycle
 
@@ -992,8 +991,9 @@ only after durable marker write and fresh reconciliation. See
 
 The Home screen shows a non-dismissible warning for pending seed vaults reported by
 reconciliation. Launch native verification one vault at a time. Final Send review keeps
-backup status visible. Each action requires its exact native capability. Ordinary
-distribution capabilities remain false.
+backup status visible. Each action requires its exact native capability.
+
+See [build gates](#physical-device-qualification).
 
 ## Persistence
 
@@ -1098,11 +1098,15 @@ remote errors, secrets, and WalletConnect topics. Settings also includes About.
 
 ## Physical-device qualification
 
-Ordinary Android distribution constants and all current iOS secret/signing capabilities remain
-independently false. The Android qualification build has a separate package, label, and signature. It may set only
-its exact native status v8 capabilities for the paths below. Distribution still needs its own
-device qualification. Host and emulator checks are required alongside device checks. The iOS
-source is dormant. Compilation and tests on the required Apple toolchain remain pending.
+Wren has ordinary Android and iOS distribution builds and a separate Android qualification build.
+Ordinary Android and iOS hard-disable secret storage and signing and report those capabilities
+as false. The Android qualification build uses a separate package, label, and signature. It may
+report only the exact capabilities it exercises. The Status column below is authoritative for
+per-flow qualification. Runtime access requires the exact [native capability flag](#capability-status).
+
+Distribution still needs its own device qualification. Host and emulator checks are required
+alongside device checks. The iOS source is dormant. Compilation and tests on the required
+Apple toolchain remain pending.
 
 | Capability                        | Required retained evidence                                                                                                                                                                                                                                                                                | Status                                           |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |

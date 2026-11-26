@@ -10,9 +10,10 @@ construction, Rust two-signature analysis and finalization, native review, and a
 It makes one bounded submission. Activity reconciles it and checks clearance independently at
 a bound block.
 
-Every distribution gate remains literal false. iOS source has parity and static boundary
-coverage. Its build remains pending. Wren has no general authorization signer or WalletConnect
-EIP-7702 capability.
+iOS source has parity and static boundary coverage. Its build remains pending. Wren has no
+general authorization signer or WalletConnect EIP-7702 capability.
+
+See [build gates](../ARCHITECTURE.md#physical-device-qualification).
 
 ## Decision
 
