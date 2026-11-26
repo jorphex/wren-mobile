@@ -184,6 +184,7 @@ internal class AndroidNativeTransferSigningFlowController(
       })
 
       val details = vertical(context).apply {
+        (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12)
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
         setPadding(dp(10), dp(10), dp(10), 0)
       }

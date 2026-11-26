@@ -574,11 +574,7 @@ function kindLabel(kind: ActivityListFilters["kind"]): string {
 }
 
 const styles = StyleSheet.create({
-  screenContent: {
-    flex: 1,
-    gap: 0,
-    paddingBottom: 0,
-  },
+  screenContent: { flex: 1 },
   screenStack: { flex: 1, gap: wrenSpace[3] },
   timelineCard: { flex: 1 },
   timelineCardContent: { flex: 1 },

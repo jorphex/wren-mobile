@@ -222,6 +222,7 @@ internal class AndroidSweepCallSigningFlowController(
       addView(AndroidWrenSigningUi.notice(context, "Check", reviewWarnings))
 
       val technical = AndroidWrenSigningUi.vertical(context).apply {
+        (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8)
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
         setPadding(dp(10), dp(10), dp(10), 0)
       }

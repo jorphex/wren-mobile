@@ -524,7 +524,7 @@ function ContactSeparator() {
 }
 
 const styles = StyleSheet.create({
-  screenContent: { flex: 1, gap: 0, paddingBottom: 0 },
+  screenContent: { flex: 1, gap: 0 },
   contactInventory: { flex: 1, gap: wrenSpace[3] },
   contactCard: { flex: 1 },
   contactCardContent: { flex: 1 },
