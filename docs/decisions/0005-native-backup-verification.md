@@ -6,7 +6,7 @@ Accepted, staged.
 
 The secret capability stays disabled pending device qualification.
 
-See [build gates](../ARCHITECTURE.md#physical-device-qualification).
+See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 

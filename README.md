@@ -28,15 +28,15 @@ design decisions. Local implementation notes and plans are untracked.
 
 **Wren Mobile 0.1.0** as of **2026-11-26**.
 
-| Area                     | Available in this milestone                                                                                                                                                              |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Wallet                   | Watch accounts, balances, Assets, and Receive                                                                                                                                            |
-| Activity and Control     | Local Activity, read-only Inspector, Contacts, Networks, Settings, and observed token approvals                                                                                          |
-| Earn                     | Fixed catalog and read-only positions                                                                                                                                                    |
-| WalletConnect            | Pairing and session details. Method grants depend on what the running app [supports](docs/SAFETY.md#glossary).                                                                           |
-| Native vault and signing | Ordinary builds on Android and iOS [disable secret storage and signing](docs/ARCHITECTURE.md#physical-device-qualification). A separate Android test build can exercise supported flows. |
+| Area                     | Available in this milestone                                                                                                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wallet                   | Watch accounts, balances, Assets, and Receive                                                                                                                                             |
+| Activity and Control     | Local Activity, read-only Inspector, Contacts, Networks, Settings, and observed token approvals                                                                                           |
+| Earn                     | Fixed catalog and read-only positions                                                                                                                                                     |
+| WalletConnect            | Pairing and session details. Method grants depend on what the running app [supports](docs/SAFETY.md#glossary).                                                                            |
+| Native vault and signing | Ordinary builds on Android and iOS [disable secret storage and signing](docs/QUALIFICATION.md#physical-device-qualification). A separate Android test build can exercise supported flows. |
 
-See [Architecture](docs/ARCHITECTURE.md) for each flow’s requirements and recovery steps. The
+See [Flows](docs/FLOWS.md) for each flow’s requirements and recovery steps. The
 [Android qualification build](docs/SAFETY.md#glossary) has its own identity and is for testing only.
 
 Use Expo SDK 57 development builds. The local Swift/Kotlin vault module requires a development

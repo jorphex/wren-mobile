@@ -10,7 +10,7 @@ qualification are pending.
 
 This ADR does not claim a product route, APK, or physical-device qualification.
 
-See [build gates](../ARCHITECTURE.md#physical-device-qualification).
+See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 

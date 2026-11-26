@@ -6,7 +6,7 @@ Accepted.
 
 Release signing remains subject to the gates below.
 
-See [build gates](../ARCHITECTURE.md#physical-device-qualification).
+See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 
@@ -51,4 +51,4 @@ narrow core cannot meet device qualification.
 - [RustCrypto k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256)
 - [rust-bitcoin bip39](https://github.com/rust-bitcoin/rust-bip39)
 - [RustCrypto bip32](https://github.com/iqlusioninc/crates/tree/main/bip32)
-- [Trust Wallet Core integration](https://developer.trustwallet.com/developer/wallet-core/integration-guide)
+- [Trust Wallet Core Integration Guide](https://trustwallet.github.io/developer/wallet-core/integration-guide.html)

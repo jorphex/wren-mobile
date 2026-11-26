@@ -7,7 +7,7 @@ Android qualification only.
 Advertise and admit `personal_sign` only in the isolated Android qualification build with its
 exact native capability.
 
-See [build gates](../ARCHITECTURE.md#physical-device-qualification).
+See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 

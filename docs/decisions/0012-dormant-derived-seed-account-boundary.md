@@ -9,7 +9,7 @@ controllers are implemented. Expose the route only in the isolated Android quali
 build with the exact derivation capability. Without the capability, the route reaches neither
 SQLite nor native code.
 
-See [build gates](../ARCHITECTURE.md#physical-device-qualification).
+See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 

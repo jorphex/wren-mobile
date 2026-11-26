@@ -16,7 +16,7 @@ qualification covered Safe 7 over USB and Model One within documented limits. Pr
 review. Reject unsupported type-1 transactions without rewriting them.
 
 - [Trezor Connect package guidance](https://github.com/trezor/trezor-suite/blob/develop/packages/connect/README.md)
-- [Trezor Ethereum firmware/capability matrix](https://github.com/trezor/trezor-suite/blob/develop/packages/connect/src/data/config.ts)
+- [Trezor Connect firmware support by model](https://github.com/trezor/trezor-suite/blob/develop/packages/connect-core/src/data/config.ts)
 - Out-of-repo Desktop Wren references are `HARDWARE_SUPPORT.md` and `main/signers/trezor`.
 
 ## Boundary

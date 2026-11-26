@@ -8,7 +8,7 @@ The Rust analysis ABI, independently gated native controllers, and durable Walle
 are implemented. Advertise and admit V4 only in the isolated Android qualification build with
 its exact native capability.
 
-See [build gates](../ARCHITECTURE.md#physical-device-qualification).
+See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 

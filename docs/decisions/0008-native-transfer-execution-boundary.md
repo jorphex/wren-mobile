@@ -12,7 +12,7 @@ outbox bytes.
 The isolated Android qualification build can execute this profile through Send or a bounded
 WalletConnect transaction with its exact native capability.
 
-See [build gates](../ARCHITECTURE.md#physical-device-qualification).
+See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 

@@ -9,7 +9,7 @@ bundle and receipt store, native review, sequential submission, receipt and log 
 WalletConnect methods. Advertisement requires its qualification identity and exact native
 wallet-call capability.
 
-See [build gates](../ARCHITECTURE.md#physical-device-qualification).
+See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 
