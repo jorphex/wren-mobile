@@ -2,53 +2,58 @@
 
 ## Status
 
-The public inventory, TypeScript application seam, Expo bridge, and Android/iOS derivation
-controllers are implemented. The isolated Android qualification build exposes the route only under
-its exact native derivation capability. Ordinary Android distribution and current iOS gates remain
-false, and the route reaches neither SQLite nor native code without that capability.
+Android qualification only.
+
+The public inventory, TypeScript application seam, Expo bridge, and native Android and iOS
+controllers are implemented. Expose the route only in the isolated Android qualification
+build with the exact derivation capability. Ordinary Android distribution and current iOS
+gates remain false. Without the capability, the route reaches neither SQLite nor native code.
 
 ## Decision
 
-Wren may add another account only to an existing, active recovery-phrase vault. The user-facing
-account number is 1 through 100 and maps exactly to BIP-32 child index 0 through 99 at
-`m/44'/60'/0'/0/<index>`. No caller supplies a path, address, seed, account type, or arbitrary
-index. The default is the lowest unused supported account number; already admitted numbers cannot
-be selected for admission.
+Add accounts only to an existing active recovery-phrase vault. User-facing numbers 1 through
+100 map exactly to BIP-32 indexes 0 through 99 at `m/44'/60'/0'/0/<index>`. Reject caller-supplied
+paths, addresses, seeds, account types, or arbitrary indexes. Default to the lowest unused
+supported number. An admitted number cannot be selected again.
 
-The reconciliation contract now carries the complete public `managedVaults` inventory. An active
-seed vault may have zero children; a private-key vault has exactly one. `operationalSigners` must be
-the exact flattened child set of non-deleting managed vaults, the selected signer must be in that
-set, and deletion inventory must exactly match the managed records. Native code rejects legacy,
-partial, duplicated, reordered, or contradictory views.
+Reconciliation carries complete public `managedVaults`. An active seed vault can have zero
+children. A private-key vault has exactly one. Require `operationalSigners` to equal the exact
+flattened child set of non-deleting managed vaults. The selected signer must belong to that
+set. Deletion inventory must match managed records exactly. Reject legacy, partial, duplicate,
+reordered, or contradictory views.
 
-After the exact derivation-capability gate, TypeScript rereads the active seed vault, maps the bounded account
-number, and asks native code only for `{vaultId,index}`. Android and iOS independently require the
-same exact current managed-vault admission before authentication, after device-owner
-authentication, and before deriving the public address. Native returns only the vault ID, index,
-canonical path, and EIP-55 address. Mutable buffers and authentication contexts are cleared on
-every terminal path, lifecycle changes interrupt the flow, and derivation is mutually exclusive
-with creation, reveal, signing, transfer review, contract-call review, and deletion.
+After the exact derivation-capability gate, TypeScript rereads the active seed vault. Map
+the bounded number and send only `{vaultId,index}` to native code. Each platform requires the
+same exact current managed-vault admission before and after device-owner authentication and
+before deriving the address.
 
-SQLite admits the returned public child in one exclusive transaction only if the vault is still an
-active seed vault and the path remains unused. It then reconciles the complete public inventory and
-publishes the account-registry change even if that post-commit reconciliation reports failure. A
-native derivation that loses the SQLite race grants no signer authority.
+Native returns only vault ID, index, canonical path, and EIP-55 address. Clear mutable buffers
+and auth contexts on every terminal path. Lifecycle changes interrupt the flow. Serialize
+derivation against creation, reveal, signing, transfer review, contract-call review, and
+deletion.
 
-The disabled deep-link screen is an honest empty state and mounts no database or vault hooks.
-Account and vault detail affordances require both live native storage capability and the separate
-product gate, so the current release contains no disabled teaser.
+Admit the public child in one exclusive SQLite transaction only if the vault remains active
+and of seed kind, and the path remains unused. Reconcile complete public inventory after
+commit. Publish the account-registry change even if reconciliation fails. A native
+derivation that loses the SQLite race confers no signing authority.
 
-## Enablement gate
+## Consequences
 
-Enabling requires one reviewed change that qualifies the TypeScript and native gates together on
-physical Android and iOS devices. Evidence must cover biometric and device-credential success,
-cancellation, lifecycle interruption, concurrent reconciliation/account/deletion changes,
-duplicate-path races, process death, accessibility, and exact public-state recovery. Host tests and
-emulator builds do not authorize a gate change.
+The disabled deep-link screen shows an empty state without mounting database or vault hooks.
+Account and vault details require live native storage capability and the separate product
+gate for any derivation control. Keep disabled teasers out of the release.
+
+## Gates
+
+Qualify TypeScript and native gates together on physical Android and iOS devices in one
+reviewed change. Cover biometric and device-credential success, cancellation, lifecycle
+interruption, concurrent reconciliation and account or deletion changes, and duplicate-path
+races. Also cover process death, accessibility, and exact public-state recovery. Host tests
+and emulators cannot authorize a gate change.
 
 ## References
 
-- Desktop account derivation behavior reviewed at commit `534b3dc3`; mobile does not reuse its
-  Electron/worker implementation.
+- Desktop derivation behavior at reviewed commit `534b3dc3`. Mobile excludes the Electron and
+  worker implementation.
 - [ADR 0002: Native core bridge](0002-native-core-bridge.md)
 - [ADR 0004: Native vault state and commit](0004-native-vault-state-and-commit.md)

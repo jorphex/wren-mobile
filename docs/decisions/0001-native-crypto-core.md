@@ -1,46 +1,50 @@
 # ADR 0001: Narrow source-built Rust cryptographic core
 
+## Status
+
+Accepted. Release signing remains subject to the gates below.
+
 ## Decision
 
-Wren Mobile will use a small Rust library for BIP-39 recovery material, BIP-32 Ethereum derivation,
-Keccak-256 addressing, and recoverable secp256k1 ECDSA. The initial direct dependencies are
-exact-pinned RustCrypto/rust-bitcoin crates. Cargo's lockfile is committed, unsafe code is forbidden
-in Wren's core, and native artifacts must be built from source in the release pipeline.
+Use a small Rust core for BIP-39 recovery material, BIP-32 Ethereum derivation, Keccak-256
+addressing, and recoverable secp256k1 ECDSA. Exact-pin the initial direct RustCrypto and
+rust-bitcoin dependencies. Commit Cargo's lockfile. Forbid unsafe code in Wren's core.
+Build release artifacts from source.
 
-Swift and Kotlin remain responsible for native-owned secret input/recovery views, lifecycle policy,
-and device-bound storage. React Native receives public addresses, status, and signatures only.
+Swift and Kotlin own secret screens, lifecycle policy, and device-bound storage. React Native
+receives only public addresses, status, and signatures.
 
-## Why
+## Consequences
 
-- Wren is EVM-only; a core supporting more than 130 unrelated chains creates unnecessary signing
-  surface and binary weight.
-- One Rust implementation gives iOS and Android identical derivation and signature behavior.
-- `bip39` supports zeroization, `bip32` derives through pure-Rust `k256`, and RustCrypto `k256`
-  provides Ethereum-compatible recoverable ECDSA.
-- Source builds and a lockfile avoid authenticated binary registries and make provenance checks
-  possible in CI.
+- Keep the signing surface and binary small by supporting only the EVM.
+- Use the same Rust derivation and signature behavior on iOS and Android.
+- Use `bip39` zeroization, `bip32` with pure-Rust `k256`, and Ethereum-compatible recoverable
+  ECDSA from `k256`.
+- Source builds and the lockfile avoid authenticated binary registries and support CI
+  provenance checks.
 
-## Rejected alternative
+The lockfile records `bip32`'s inactive optional C-backed `secp256k1-ffi`. The command
+`cargo tree --workspace --target all` confirms that no active target uses it. The selected
+`secp256k1` feature uses the pure-Rust `k256` backend.
 
-Trust Wallet Core is mature, audited, Apache-2.0, mobile-focused, and remains the fallback if the
-narrow core cannot meet device qualification. It was not selected initially because its supported
-surface is much broader than Wren's and its Android release artifacts are distributed through
-authenticated GitHub Packages.
+### Rejected alternative
 
-## Admission gates
+Trust Wallet Core is mature, audited, Apache-2.0, and mobile-focused. It supports more than 130
+chains. Its Android artifacts use authenticated GitHub Packages. Keep it as a fallback if the
+narrow core cannot meet device qualification.
 
-- Known-answer tests must cover mnemonic parsing, derivation, address generation, low-S recoverable
+## Gates
+
+- Run known-answer tests for mnemonic parsing, derivation, addresses, low-S recoverable
   signatures, invalid material, and both supported mobile architectures.
-- Secret-bearing types must zeroize on drop; native wrappers must clear transient platform buffers.
-- No FFI function may accept or return a mnemonic/private key through JavaScript.
-- Dependency licenses, advisories, checksums, and the final iOS/Android artifacts must be recorded
-  and reproducible before signing is enabled.
+- Zeroize secret-bearing types on drop. Clear transient platform buffers in native wrappers.
+- Never accept or return a mnemonic or private key through JavaScript FFI.
+- Record dependency licenses, advisories, checksums, and final iOS and Android artifacts.
+  Require reproducible records and artifacts before enabling signing.
 
-Cargo's lockfile also records `bip32`'s inactive optional C-backed `secp256k1-ffi` dependency.
-`cargo tree --workspace --target all` confirms that it is absent from every active build graph; the
-selected `secp256k1` feature is `bip32`'s pure-Rust `k256` backend.
+## References
 
-Sources: [RustCrypto k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256),
-[rust-bitcoin bip39](https://github.com/rust-bitcoin/rust-bip39),
-[RustCrypto bip32](https://github.com/iqlusioninc/crates/tree/main/bip32), and
-[Trust Wallet Core integration](https://developer.trustwallet.com/developer/wallet-core/integration-guide).
+- [RustCrypto k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256)
+- [rust-bitcoin bip39](https://github.com/rust-bitcoin/rust-bip39)
+- [RustCrypto bip32](https://github.com/iqlusioninc/crates/tree/main/bip32)
+- [Trust Wallet Core integration](https://developer.trustwallet.com/developer/wallet-core/integration-guide)
