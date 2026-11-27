@@ -520,10 +520,20 @@ and rolls back the transaction. An old preview cannot authorize a later mutation
    delivery. Duplicate or restored delivery replays that response without another native review.
    After delivery, keep a settled tombstone until expiry.
 
+The Android qualification build queues interactive WalletConnect reviews in Wren. A review
+releases the queue after it closes and its terminal response is durable. The request journal
+guards against duplicate signing. Replies and retries can proceed independently through one
+delivery lease per request.
+
 A proposal grants and shows only the intersection of the dapp request, exact live native
 capabilities, and supported EIP-155 chains, methods, events, and accounts. The isolated
 qualification build has distinct metadata, package, and redirect. It requires a public
 Reown project ID at build time. Keep that ID out of artifact reports.
+
+After pairing succeeds, return to Wallet with a connection confirmation. The app also confirms
+a standalone switch of the signing network. Across routes, show the network while preparing
+and submitting a transaction. The status links to Activity and updates when Wren reads the
+receipt. The same transaction's Activity detail shows its own status.
 
 Require wallet confirmation for `wallet_switchEthereumChain`. It can select only an already
 enabled configured network. If a transaction or bundle targets another approved network, ask
@@ -650,6 +660,11 @@ Accept one owned type-2 call on a network with an active contract-call profile.
   simulation return data and logs.
 - On OP Stack, bind the same-anchor GasPriceOracle fees to the exact type-2 bytes and gas
   limit. Include them in funding and protected review.
+
+The Android review shows the configured RPC's simulation result up front. Show expected
+ETH and WETH amounts for exact deposits and withdrawals on the reviewed Ethereum and Base
+WETH contracts. Native review matches the chain, destination, runtime code hash, calldata,
+and value before showing those amounts.
 
 Execution rebuilds evidence, commits the exact review to the profile-aware outbox, and
 invokes only the separately gated native signer. Submit only the resulting durable exact

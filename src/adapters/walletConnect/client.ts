@@ -104,7 +104,7 @@ const MAX_SESSION_METHOD_LENGTH = 120;
 const MAX_SESSION_ACCOUNTS = 64;
 const MAX_SESSION_ACCOUNT_LENGTH = 160;
 const EVM_ADDRESS_PARAM = /^0x[0-9a-fA-F]{40}$/;
-const MAX_DEFERRED_REQUESTS = 256;
+const MAX_PENDING_REQUESTS = 256;
 /** Bound locally retained pairing-cancellation evidence. */
 const MAX_PENDING_PAIRING_CLEANUPS = 16;
 /** Core deletion is authoritative; this only covers in-flight event delivery. */
@@ -238,6 +238,17 @@ export class WalletConnectApprovalFailure extends Error {
 }
 
 type Client = Awaited<ReturnType<typeof WalletKit.init>>;
+type PendingSafeReview = {
+  readonly identity: WalletConnectRequestIdentity;
+  readonly review: WalletConnectSafeInteractiveReview;
+  readonly runtime: WalletConnectSafeGuardrailRuntime;
+  readonly settled: Promise<void>;
+  readonly markSettled: () => void;
+  readonly expiry: ReturnType<typeof setTimeout>;
+  settling: boolean;
+  lifecycleRejected: boolean;
+  responseDelivery: Promise<void> | undefined;
+};
 type QualifiedChainResolution = Readonly<{
   readonly outcome: "error";
   readonly code: 4901 | 4902 | -32602;
@@ -350,6 +361,8 @@ export interface WalletConnectTransactionHandler {
     >;
     /** Runs after preflight and immediately before the native signer is invoked. */
     readonly recheckImmediatelyBeforeNative?: () => Promise<void>;
+    /** Observes the durable signed operation before broadcast. */
+    readonly onSubmitting?: (operationId: string) => void;
   }): Promise<
     | Readonly<{
         readonly outcome: "submitted";
@@ -360,13 +373,25 @@ export interface WalletConnectTransactionHandler {
           | "rejected"
           | "unavailable"
           | "uncertain"
-          | "failed"
+          | "invalid-transaction"
           | "invalid-gas-limit"
           | "select-network";
+      }>
+    | Readonly<{
+        readonly outcome: "failed";
+        readonly reason?: "pending-nonce-mismatch" | "preflight";
       }>
   >;
   cancel(): Promise<void>;
 }
+
+export type WalletConnectTransactionFeedback = Readonly<{
+  accountId: string;
+  chainId: string;
+  phase: "preparing" | "submitting" | "submitted" | "uncertain" | "failed";
+  operationId?: string;
+  message?: string;
+}>;
 
 /** Bounded configured-chain changes; arbitrary RPC URLs never cross WC. */
 export interface WalletConnectChainHandler {
@@ -425,6 +450,15 @@ export type WalletConnectTransportEvent =
       readonly type: "sessions-changed";
       readonly count: number;
       readonly sessions: readonly WalletConnectSessionView[];
+    }
+  | {
+      readonly type: "transaction-feedback";
+      readonly feedback: WalletConnectTransactionFeedback | undefined;
+    }
+  | {
+      readonly type: "signing-network-selected";
+      readonly accountId: string;
+      readonly chainId: string;
     }
   | {
       readonly type: "safe-method-review";
@@ -1034,21 +1068,7 @@ export class WalletConnectTransport {
   private activityRecorder: WalletConnectActivityRecorder | undefined;
   /** Undefined is the intentional false gate: safe methods stay unadvertised. */
   private safetyRuntime: WalletConnectSafeGuardrailRuntime | undefined;
-  private readonly safeReviews = new Map<
-    string,
-    {
-      readonly identity: WalletConnectRequestIdentity;
-      readonly context: WalletConnectSafeRequestContext;
-      readonly review: WalletConnectSafeInteractiveReview;
-      /** Retained only until this exact unsigned review is retired. */
-      readonly runtime: WalletConnectSafeGuardrailRuntime;
-      /** Resolves only after this review's protocol settlement path exits. */
-      readonly settled: Promise<void>;
-      readonly markSettled: () => void;
-      settling: boolean;
-      lifecycleRejected: boolean;
-    }
-  >();
+  private readonly safeReviews = new Map<string, PendingSafeReview>();
   private readonly safetyCancellation = new Map<string, Promise<void>>();
   private readonly safetyRevocations = new Map<
     string,
@@ -1066,12 +1086,13 @@ export class WalletConnectTransport {
   >();
   /** One exact review fingerprint, retained only for this in-flight request. */
   private readonly guardrailAcknowledgements = new Map<string, string>();
-  private signingQueue: Promise<void> = Promise.resolve();
+  private reviewQueue: Promise<void> = Promise.resolve();
   private restoredRequestsQueued = false;
   private readonly deferredRequests = new Map<
     string,
     WalletKitTypes.SessionRequest
   >();
+  private readonly queuedReviewRequests = new Set<string>();
   private settlementRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private settlementRetryRunning = false;
   private readonly remoteDisconnects = new Map<string, Promise<void>>();
@@ -1200,6 +1221,9 @@ export class WalletConnectTransport {
       // These packages resolve the same @walletconnect/types release, but its
       // Core declarations conflict under exactOptionalPropertyTypes.
       core: core as WalletKitTypes.Options["core"],
+      // Use Wren's bounded review queue. WalletKit's queue waits for relay
+      // acknowledgement before emitting an otherwise independent request.
+      ...(qualificationBuild && { signConfig: { disableRequestQueue: true } }),
       metadata: {
         name: qualificationBuild ? "Wren Qualification" : "Wren",
         description: "Standalone EVM wallet for iOS and Android",
@@ -1370,13 +1394,13 @@ export class WalletConnectTransport {
       this.restoredRequestsQueued = true;
       const restored: WalletKitTypes.SessionRequest[] = [];
       for (const request of this.deferredRequests.values()) {
-        if (restored.length >= MAX_DEFERRED_REQUESTS) break;
+        if (restored.length >= MAX_PENDING_REQUESTS) break;
         restored.push(request);
       }
       const pending = this.client.getPendingSessionRequests();
       for (
         let index = 0;
-        index < pending.length && restored.length < MAX_DEFERRED_REQUESTS;
+        index < pending.length && restored.length < MAX_PENDING_REQUESTS;
         index += 1
       ) {
         const request = pending[index];
@@ -1892,7 +1916,7 @@ export class WalletConnectTransport {
       // Topics remain unfenced until every protocol-visible rejection has had
       // the opportunity to settle. Fencing earlier makes settlement discard
       // the response while clearing the exact same journal.
-      await this.rejectAllSafeMethodReviews();
+      await this.rejectAllSafeMethodReviews(true);
       this.fenceTopics(topics, runtime);
       await this.serializeWithdrawal(() =>
         this.prepareTopicRevocations(topics),
@@ -2300,7 +2324,9 @@ export class WalletConnectTransport {
             }),
           );
           if (recorded.state === "recorded" || recorded.state === "terminal") {
-            await this.settleJournalEntry(pending.identity);
+            pending.responseDelivery = this.deliverJournalResponse(
+              pending.identity,
+            );
           }
         }
         return false;
@@ -2311,7 +2337,9 @@ export class WalletConnectTransport {
         response,
       );
       if (recorded.state === "recorded" || recorded.state === "terminal") {
-        await this.settleJournalEntry(pending.identity);
+        pending.responseDelivery = this.deliverJournalResponse(
+          pending.identity,
+        );
         return true;
       }
       return false;
@@ -2340,7 +2368,9 @@ export class WalletConnectTransport {
         }),
       );
       if (recorded.state === "recorded" || recorded.state === "terminal") {
-        await this.settleJournalEntry(pending.identity);
+        pending.responseDelivery = this.deliverJournalResponse(
+          pending.identity,
+        );
       }
       return false;
     } finally {
@@ -2352,11 +2382,7 @@ export class WalletConnectTransport {
         this.activeChainRegistryCommit = undefined;
         this.preservedChainRegistryCommitOrigin = undefined;
       }
-      pending.markSettled();
-      if (this.safeReviews.get(reviewId) === pending) {
-        this.safeReviews.delete(reviewId);
-        this.emit({ type: "safe-method-review-closed", reviewId });
-      }
+      this.closeSafeMethodReview(reviewId, pending);
     }
   }
 
@@ -2381,7 +2407,9 @@ export class WalletConnectTransport {
         }),
       );
       if (recorded.state === "recorded" || recorded.state === "terminal") {
-        await this.settleJournalEntry(pending.identity);
+        pending.responseDelivery = this.deliverJournalResponse(
+          pending.identity,
+        );
         return true;
       }
       return false;
@@ -2400,15 +2428,22 @@ export class WalletConnectTransport {
         }),
       );
       if (recorded.state === "recorded" || recorded.state === "terminal") {
-        await this.settleJournalEntry(pending.identity);
+        pending.responseDelivery = this.deliverJournalResponse(
+          pending.identity,
+        );
       }
       return false;
     } finally {
-      pending.markSettled();
-      if (this.safeReviews.get(reviewId) === pending) {
-        this.safeReviews.delete(reviewId);
-        this.emit({ type: "safe-method-review-closed", reviewId });
-      }
+      this.closeSafeMethodReview(reviewId, pending);
+    }
+  }
+
+  private closeSafeMethodReview(reviewId: string, pending: PendingSafeReview) {
+    clearTimeout(pending.expiry);
+    pending.markSettled();
+    if (this.safeReviews.get(reviewId) === pending) {
+      this.safeReviews.delete(reviewId);
+      this.emit({ type: "safe-method-review-closed", reviewId });
     }
   }
 
@@ -2417,7 +2452,7 @@ export class WalletConnectTransport {
    * keeps the runtime which prepared it so a changing current account cannot
    * strand an unsigned local review.
    */
-  async rejectAllSafeMethodReviews(): Promise<void> {
+  async rejectAllSafeMethodReviews(waitForDelivery = false): Promise<void> {
     const pending = [...this.safeReviews.values()];
     pending.forEach((review) => {
       review.lifecycleRejected = true;
@@ -2431,6 +2466,9 @@ export class WalletConnectTransport {
       await this.rejectSafeMethodReview(reviewId).catch(() => undefined);
     }
     await Promise.all(pending.map((review) => review.settled));
+    if (waitForDelivery) {
+      await Promise.all(pending.map((review) => review.responseDelivery));
+    }
   }
 
   private async rejectSafeMethodReviewsExcept(
@@ -2561,16 +2599,32 @@ export class WalletConnectTransport {
   }
 
   private enqueueRequest(event: WalletKitTypes.SessionRequest) {
+    const target = requestResponseTarget(event);
+    if (!target) return;
+    const identity = `${target.topic}:${target.id}`;
     if (!this.accountConfigured || this.authoritySuspended) {
-      const target = requestResponseTarget(event);
-      if (!target) return;
-      const identity = `${target.topic}:${target.id}`;
       if (
         this.deferredRequests.has(identity) ||
-        this.deferredRequests.size < MAX_DEFERRED_REQUESTS
+        this.deferredRequests.size < MAX_PENDING_REQUESTS
       ) {
         this.deferredRequests.set(identity, event);
       }
+      return;
+    }
+    if (
+      this.queuedReviewRequests.has(identity) ||
+      this.activeRequests.has(identity)
+    ) {
+      return;
+    }
+    if (
+      this.queuedReviewRequests.size + this.activeRequests.size >=
+      MAX_PENDING_REQUESTS
+    ) {
+      void this.respond(
+        target.topic,
+        unauthorizedResponse(target.id, "Wren is busy with other requests."),
+      );
       return;
     }
     const method = readRequestMethod(event);
@@ -2580,10 +2634,22 @@ export class WalletConnectTransport {
       method === EIP712_V4_METHOD ||
       method === WALLET_SEND_CALLS_METHOD ||
       method === ETH_SEND_TRANSACTION_METHOD ||
-      method === WALLET_SWITCH_ETHEREUM_CHAIN_METHOD
+      method === WALLET_SWITCH_ETHEREUM_CHAIN_METHOD ||
+      method === "wallet_addEthereumChain" ||
+      method === "wallet_watchAsset" ||
+      method === "wallet_requestPermissions"
     ) {
-      const run = this.signingQueue.then(() => this.handleRequest(event));
-      this.signingQueue = run.catch(() => undefined);
+      this.queuedReviewRequests.add(identity);
+      this.reviewQueue = this.reviewQueue
+        .then(() => {
+          this.queuedReviewRequests.delete(identity);
+          if (!this.accountConfigured || this.authoritySuspended) {
+            this.enqueueRequest(event);
+            return;
+          }
+          return this.handleRequest(event);
+        })
+        .catch(() => undefined);
     } else {
       void this.handleRequest(event);
     }
@@ -2602,7 +2668,7 @@ export class WalletConnectTransport {
       ? this.snapshotWalletCallRequest(event, now)
       : undefined;
     if (walletCallSnapshotResult?.outcome === "error") {
-      await this.respond(
+      void this.respond(
         responseTarget.topic,
         formatJsonRpcError(responseTarget.id, {
           code: walletCallSnapshotResult.code,
@@ -2628,7 +2694,7 @@ export class WalletConnectTransport {
           ? Object.freeze({ kind: "legacy" as const, ...legacySnapshot })
           : undefined;
     if (!snapshot) {
-      await this.respond(
+      void this.respond(
         responseTarget.topic,
         unauthorizedResponse(
           responseTarget.id,
@@ -2651,11 +2717,11 @@ export class WalletConnectTransport {
         return;
       }
       if (claim.state === "terminal") {
-        await this.settleJournalEntry(identity);
+        void this.deliverJournalResponse(identity);
         return;
       }
       if (claim.state === "unavailable") {
-        await this.respond(
+        void this.respond(
           identity.topic,
           unauthorizedResponse(identity.id, "Request state is unavailable."),
         );
@@ -2681,7 +2747,7 @@ export class WalletConnectTransport {
           ),
         );
         if (recorded.state === "recorded" || recorded.state === "terminal") {
-          await this.settleJournalEntry(identity);
+          void this.deliverJournalResponse(identity);
         }
         return;
       }
@@ -2725,57 +2791,64 @@ export class WalletConnectTransport {
             });
           }
           if (safeResolution?.state === "review-required") {
+            const review = safeResolution.review;
             let markSettled: () => void = () => undefined;
             const settled = new Promise<void>((resolve) => {
               markSettled = resolve;
             });
-            const pending = {
+            const expiry = setTimeout(
+              () => {
+                if (this.safeReviews.get(review.reviewId) === pending) {
+                  void this.rejectSafeMethodReview(review.reviewId).catch(
+                    () => undefined,
+                  );
+                }
+              },
+              Math.max(0, review.expiresAt * 1000 - Date.now()),
+            );
+            (expiry as unknown as { unref?: () => void }).unref?.();
+            const pending: PendingSafeReview = {
               identity,
-              context: snapshot.context,
-              review: safeResolution.review,
+              review,
               runtime,
               settled,
               markSettled,
+              expiry,
               settling: false,
               lifecycleRejected: false,
+              responseDelivery: undefined,
             };
-            this.safeReviews.set(safeResolution.review.reviewId, pending);
+            this.safeReviews.set(review.reviewId, pending);
             try {
               await runtime.presentSafeMethodReview({
                 context: snapshot.context,
-                review: safeResolution.review,
+                review,
               });
+              if (this.safeReviews.get(review.reviewId) !== pending) return;
               const authority = this.exactReviewAuthority(
                 identity.topic,
                 snapshot.context.chainId,
               );
-              if (
-                !authority ||
-                this.safeReviews.get(safeResolution.review.reviewId) !== pending
-              ) {
-                await runtime.rejectSafeMethod(safeResolution.review.reviewId);
-                pending.markSettled();
-                this.safeReviews.delete(safeResolution.review.reviewId);
-                this.emit({
-                  type: "safe-method-review-closed",
-                  reviewId: safeResolution.review.reviewId,
-                });
+              if (!authority) {
+                await runtime
+                  .rejectSafeMethod(review.reviewId)
+                  .catch(() => undefined);
+                this.closeSafeMethodReview(review.reviewId, pending);
                 return;
               }
               this.emit({
                 type: "safe-method-review",
-                review: safeResolution.review,
+                review,
                 ...authority,
               });
+              await pending.settled;
               return;
             } catch {
-              await runtime.rejectSafeMethod(safeResolution.review.reviewId);
-              pending.markSettled();
-              this.safeReviews.delete(safeResolution.review.reviewId);
-              this.emit({
-                type: "safe-method-review-closed",
-                reviewId: safeResolution.review.reviewId,
-              });
+              if (this.safeReviews.get(review.reviewId) !== pending) return;
+              await runtime
+                .rejectSafeMethod(review.reviewId)
+                .catch(() => undefined);
+              this.closeSafeMethodReview(review.reviewId, pending);
               resolution = qualifiedUnauthorized();
             }
           } else if (safeResolution) {
@@ -2825,9 +2898,9 @@ export class WalletConnectTransport {
             this.account,
           );
         }
-        await this.settleJournalEntry(identity);
+        void this.deliverJournalResponse(identity);
       } else if (recorded.state === "terminal") {
-        await this.settleJournalEntry(identity);
+        void this.deliverJournalResponse(identity);
       }
       this.guardrailAcknowledgements.delete(activeIdentity);
     } finally {
@@ -3320,6 +3393,37 @@ export class WalletConnectTransport {
       if (!handler || !handler.supportsChain(admitted.chainId)) {
         return qualifiedUnauthorized();
       }
+      let operationId: string | undefined;
+      let hasSubmissionFeedback = false;
+      const present = (
+        phase?: WalletConnectTransactionFeedback["phase"],
+        message?: string,
+      ) => {
+        this.emit({
+          type: "transaction-feedback",
+          feedback: phase
+            ? Object.freeze({
+                accountId: secretAccount.id,
+                chainId: admitted.chainId,
+                phase,
+                ...(operationId && { operationId }),
+                ...(message && { message }),
+              })
+            : undefined,
+        });
+      };
+      const presentFailure = (
+        response:
+          | WalletConnectRequestResolution
+          | WalletCallTransportResolution
+          | QualifiedChainResolution,
+      ) => {
+        if (!hasSubmissionFeedback && response.outcome === "error") {
+          present("failed", response.message);
+        }
+        return response;
+      };
+      present("preparing");
       const guardrailScope = Object.freeze({
         topic: admitted.topic,
         account: secretAccount.address,
@@ -3328,7 +3432,7 @@ export class WalletConnectTransport {
       let guardrailIntent: DappGuardrailIntent;
       try {
         if (!Array.isArray(admitted.params) || admitted.params.length !== 1) {
-          return qualifiedUnauthorized();
+          return presentFailure(qualifiedUnauthorized());
         }
         const { to, value, data } = admitted.params[0] as {
           readonly to?: string;
@@ -3348,7 +3452,7 @@ export class WalletConnectTransport {
           admitted.expiresAt,
         );
       } catch {
-        return qualifiedUnauthorized();
+        return presentFailure(qualifiedUnauthorized());
       }
       let guardrailFailed = false;
       const result = await this.runSigningReview(
@@ -3375,6 +3479,10 @@ export class WalletConnectTransport {
             account: secretAccount,
             params: admitted.params,
             expiresAt: admitted.expiresAt,
+            onSubmitting: (id) => {
+              operationId = id;
+              present("submitting");
+            },
             ...(this.chainHandler && {
               selectNetwork: () =>
                 this.selectRequestChain(
@@ -3400,39 +3508,90 @@ export class WalletConnectTransport {
             },
           });
         },
-      ).catch(() => Object.freeze({ outcome: "failed" as const }));
+      ).catch(() =>
+        Object.freeze({ outcome: "failed" as const, reason: undefined }),
+      );
+      const submitted =
+        result.outcome === "submitted" &&
+        /^0x[0-9a-f]{64}$/i.test(result.transactionHash);
+      if (submitted) {
+        hasSubmissionFeedback = true;
+        present("submitted");
+      } else if (operationId || result.outcome === "uncertain") {
+        hasSubmissionFeedback = true;
+        present(
+          "uncertain",
+          "Check Activity before retrying this transaction.",
+        );
+      }
       // Re-read and re-admit after native review/submission so an account,
       // session, or capability withdrawal cannot settle a transaction response.
       try {
         if (this.transactionHandler !== handler) {
-          return qualifiedUnauthorized();
+          return presentFailure(qualifiedUnauthorized());
         }
         this.reAdmitQualifiedRequest(request, secretAccount);
       } catch {
-        return qualifiedUnauthorized();
+        return presentFailure(qualifiedUnauthorized());
       }
-      if (guardrailFailed) return qualifiedUnauthorized();
-      if (result.outcome === "unavailable") return qualifiedUnauthorized();
+      if (guardrailFailed || result.outcome === "unavailable") {
+        return presentFailure(qualifiedUnauthorized());
+      }
       if (result.outcome === "select-network") {
-        return Object.freeze({
-          outcome: "error" as const,
-          code: 4901 as const,
-          message: "Select the connected app’s network in Wren and try again.",
-        });
+        return presentFailure(
+          Object.freeze({
+            outcome: "error" as const,
+            code: 4901 as const,
+            message:
+              "Select the connected app’s network in Wren and try again.",
+          }),
+        );
       }
       if (result.outcome === "invalid-gas-limit") {
-        return Object.freeze({
-          outcome: "error" as const,
-          code: 4100 as const,
-          message: "The app's gas limit is outside Wren's allowed range.",
-        });
+        return presentFailure(
+          Object.freeze({
+            outcome: "error" as const,
+            code: 4100 as const,
+            message: "The app's gas limit is outside Wren's allowed range.",
+          }),
+        );
       }
-      if (result.outcome === "uncertain" || result.outcome === "failed") {
+      if (result.outcome === "invalid-transaction") {
+        return presentFailure(
+          Object.freeze({
+            outcome: "error" as const,
+            code: -32602 as const,
+            message: "The app sent a transaction Wren cannot read or review.",
+          }),
+        );
+      }
+      if (
+        result.outcome === "uncertain" ||
+        (result.outcome === "failed" && operationId)
+      ) {
         return qualifiedIndeterminate();
       }
-      if (result.outcome !== "submitted") return qualifiedRejected();
-      if (!/^0x[0-9a-f]{64}$/i.test(result.transactionHash)) {
-        return qualifiedUnauthorized();
+      if (result.outcome === "failed") {
+        const message =
+          result.reason === "pending-nonce-mismatch"
+            ? "The network's pending and confirmed transaction counts differ. Check Activity before retrying."
+            : result.reason === "preflight"
+              ? "Wren could not prepare this transaction with the network's configured RPC."
+              : "Wren could not complete this transaction.";
+        return presentFailure(
+          Object.freeze({
+            outcome: "error" as const,
+            code: -32603 as const,
+            message,
+          }),
+        );
+      }
+      if (result.outcome !== "submitted") {
+        present();
+        return qualifiedRejected();
+      }
+      if (!submitted) {
+        return presentFailure(qualifiedUnauthorized());
       }
       return Object.freeze({
         outcome: "result" as const,
@@ -3460,6 +3619,11 @@ export class WalletConnectTransport {
       chainId,
     );
     if (outcome === "approved") {
+      this.emit({
+        type: "signing-network-selected",
+        accountId: runtime.account.id,
+        chainId,
+      });
       return Object.freeze({ outcome: "result" as const, value: null });
     }
     if (outcome === "rejected") return qualifiedRejected();
@@ -3672,6 +3836,14 @@ export class WalletConnectTransport {
     if (this.activeSigning?.exactCancellation) this.cancelActiveSigning();
   }
 
+  /** Review completion depends on the durable reply. Delivery can settle separately. */
+  private deliverJournalResponse(identity: WalletConnectRequestIdentity) {
+    return this.settleJournalEntry(identity).then(
+      () => undefined,
+      () => this.scheduleSettlementRetry(),
+    );
+  }
+
   private async settleJournalEntry(identity: WalletConnectRequestIdentity) {
     const lease = await this.requestJournal.beginSettlement(identity);
     if (!lease) return false;
@@ -3702,14 +3874,18 @@ export class WalletConnectTransport {
   }
 
   private async retryPendingSettlements() {
-    if (!this.accountConfigured || this.settlementRetryRunning) return;
+    if (!this.accountConfigured) return;
+    if (this.settlementRetryRunning) {
+      this.scheduleSettlementRetry();
+      return;
+    }
     this.settlementRetryRunning = true;
     try {
       const pending = await this.requestJournal.listPendingSettlements();
       if (!pending) return;
       for (const identity of pending) {
         if (this.revokedTopics.has(identity.topic)) continue;
-        await this.settleJournalEntry(identity);
+        void this.deliverJournalResponse(identity);
       }
     } finally {
       this.settlementRetryRunning = false;
@@ -3933,9 +4109,7 @@ export class WalletConnectTransport {
     // artifact even if composition is changing and no runtime remains.
     for (const [reviewId, pending] of this.safeReviews) {
       if (denied.has(pending.identity.topic)) {
-        pending.markSettled();
-        this.safeReviews.delete(reviewId);
-        this.emit({ type: "safe-method-review-closed", reviewId });
+        this.closeSafeMethodReview(reviewId, pending);
       }
     }
     for (const [reviewId, pending] of this.guardrailReviews) {

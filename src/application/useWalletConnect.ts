@@ -7,6 +7,7 @@ import {
   getWalletConnectTransport,
   type WalletConnectProposalView,
   type WalletConnectSessionView,
+  type WalletConnectTransactionFeedback,
   type WalletConnectSigningHandler,
   type WalletConnectTransactionHandler,
   type WalletConnectChainHandler,
@@ -29,7 +30,10 @@ import { createWalletConnectChainHandler } from "./walletConnectChainSelection";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
 import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
 import { createSqliteWalletConnectActivityRecorder } from "../adapters/sqlite/activityEvents";
-import { presentWalletConnectRequester } from "../components/walletConnect/sessionPresentation";
+import {
+  presentWalletConnectProposal,
+  presentWalletConnectRequester,
+} from "../components/walletConnect/sessionPresentation";
 import { createQualifiedWalletConnectSafetyRuntime } from "./walletConnectSafeGuardrailComposition";
 import type { SessionGuardrailAdmission } from "./sessionGuardrails";
 import {
@@ -95,6 +99,10 @@ function approvalRecoveryMessage(error: unknown) {
   }
 }
 
+type WalletConnectConfirmation =
+  | Readonly<{ kind: "connection"; accountId: string; app: string }>
+  | Readonly<{ kind: "signing-network"; accountId: string; chainId: string }>;
+
 export interface WalletConnectState {
   readonly status: TransportStatus;
   readonly sessions: number;
@@ -104,6 +112,8 @@ export interface WalletConnectState {
   readonly pairing: WalletConnectPairingState;
   readonly message: string | undefined;
   readonly walletCallStatus: WalletCallOperationStatusResult | undefined;
+  readonly transactionFeedback: WalletConnectTransactionFeedback | undefined;
+  readonly confirmation: WalletConnectConfirmation | undefined;
   readonly chainSwitch:
     | Readonly<{
         readonly requester: Readonly<{
@@ -303,10 +313,24 @@ export function useWalletConnect(
     }),
     message: undefined,
     walletCallStatus: undefined,
+    transactionFeedback: undefined,
+    confirmation: undefined,
     chainSwitch: undefined,
     safeMethodReview: undefined,
     guardrailWarning: undefined,
   });
+  const confirmation = state.confirmation;
+  useEffect(() => {
+    if (!confirmation) return;
+    const timeout = setTimeout(() => {
+      setState((current) =>
+        current.confirmation === confirmation
+          ? { ...current, confirmation: undefined }
+          : current,
+      );
+    }, 6_000);
+    return () => clearTimeout(timeout);
+  }, [confirmation]);
   const supportedChainsIdentity = supportedChains.join("\u0000");
   const stableSupportedChains = useMemo(
     () => Object.freeze(supportedChainsIdentity.split("\u0000")),
@@ -428,6 +452,20 @@ export function useWalletConnect(
               sessionViews: event.sessions,
               message: undefined,
             }));
+          } else if (event.type === "transaction-feedback") {
+            setState((current) => ({
+              ...current,
+              transactionFeedback: event.feedback,
+            }));
+          } else if (event.type === "signing-network-selected") {
+            setState((current) => ({
+              ...current,
+              confirmation: {
+                kind: "signing-network",
+                accountId: event.accountId,
+                chainId: event.chainId,
+              },
+            }));
           } else if (event.type === "safe-method-review") {
             if (!active || AppState.currentState !== "active") {
               void nextTransport.rejectSafeMethodReview(event.review.reviewId);
@@ -501,6 +539,8 @@ export function useWalletConnect(
             }),
             message: "WalletConnect could not start.",
             walletCallStatus: undefined,
+            transactionFeedback: undefined,
+            confirmation: undefined,
             chainSwitch: undefined,
             safeMethodReview: undefined,
             guardrailWarning: undefined,
@@ -521,6 +561,8 @@ export function useWalletConnect(
         ...current,
         safeMethodReview: undefined,
         guardrailWarning: undefined,
+        transactionFeedback: undefined,
+        confirmation: undefined,
       }));
       void initializedTransport?.withdrawLifecycleAuthority();
       initializedTransport?.cancelPairing();
@@ -921,12 +963,23 @@ export function useWalletConnect(
   const cancelPairing = useCallback(() => {
     transport.current?.cancelPairing();
   }, []);
+  const dismissTransactionFeedback = useCallback(
+    (feedback: WalletConnectTransactionFeedback) => {
+      setState((current) =>
+        current.transactionFeedback === feedback
+          ? { ...current, transactionFeedback: undefined }
+          : current,
+      );
+    },
+    [],
+  );
 
   return {
     busy,
     state,
     confirmWalletCallStatusShown,
     dismissWalletCallStatus,
+    dismissTransactionFeedback,
     resolveChainSwitch,
     approveSafeMethodReview,
     rejectSafeMethodReview,
@@ -966,10 +1019,17 @@ export function useWalletConnect(
         setState((current) => ({ ...current, message }));
         return Promise.reject(new Error(message));
       }
-      return run(
-        (client) => client.approveProposal(proposal.id, expected.accountId),
-        approvalRecoveryMessage,
-      );
+      return run(async (client) => {
+        await client.approveProposal(proposal.id, expected.accountId);
+        setState((current) => ({
+          ...current,
+          confirmation: {
+            kind: "connection",
+            accountId: expected.accountId,
+            app: presentWalletConnectProposal(proposal).label,
+          },
+        }));
+      }, approvalRecoveryMessage);
     },
     rejectProposal: () => {
       const proposal = state.proposals[0];

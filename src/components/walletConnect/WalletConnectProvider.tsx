@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppState } from "react-native";
+import { AppState, StyleSheet, View } from "react-native";
 
 import { usePublicDatabase } from "../PublicDatabaseProvider";
 import WrenVaultModule from "../../../modules/wren-vault";
@@ -40,6 +40,7 @@ import {
   type SupportedSessionMethod,
 } from "../../domain/walletConnect";
 import type { VaultStatus } from "../../ports/vault";
+import { WalletConnectFeedback } from "./WalletConnectFeedback";
 import { WalletConnectSafetyPresenter } from "./WalletConnectSafetyPresenter";
 
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
@@ -341,7 +342,16 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
 
   return (
     <WalletConnectContext.Provider value={contextValue}>
-      {children}
+      <View style={styles.shell}>
+        <View style={styles.shell}>{children}</View>
+        <WalletConnectFeedback
+          accountId={
+            walletConnectAuthorityReady ? authority.account?.id : undefined
+          }
+          configuredChains={contextValue.configuredChains}
+          controller={walletConnect}
+        />
+      </View>
       <WalletConnectSafetyPresenter
         busy={walletConnect.busy}
         onApproveGuardrailWarning={walletConnect.approveGuardrailWarning}
@@ -354,6 +364,8 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
     </WalletConnectContext.Provider>
   );
 }
+
+const styles = StyleSheet.create({ shell: { flex: 1 } });
 
 export function useWalletConnectContext(): WalletConnectContextValue {
   const value = useContext(WalletConnectContext);

@@ -81,6 +81,7 @@ export type ContractCallPreflightAuthorityErrorCode =
   | "network-changed"
   | "unsupported-fee-semantics"
   | "target-not-contract"
+  | "pending-nonce-mismatch"
   | "gas-limit-out-of-range"
   | "anchor-changed"
   | "rpc-failed";
@@ -655,6 +656,7 @@ async function buildContractCallPreflightForRail(
             ),
           );
           await requireAnchor(session, anchor, signal);
+          if (pendingNonce !== anchoredNonce) fail("pending-nonce-mismatch");
           const fee = deriveEip1559FeeInput(
             await request(
               session,

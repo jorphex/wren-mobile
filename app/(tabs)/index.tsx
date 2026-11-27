@@ -516,8 +516,12 @@ export default function HomeScreen() {
       readonly revision: number;
     }>,
   ) => {
+    const launcher = sheetLauncher.current;
     try {
       await walletConnect.approveProposal(proposalId, expected);
+      if (walletFocusedRef.current && sheetLauncher.current === launcher) {
+        closeSheet();
+      }
     } catch {
       // The hook owns the user-safe failure state.
     }

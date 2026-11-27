@@ -288,7 +288,8 @@ function SessionPermissionRow({
           disabled={disconnectBusy}
           label="Disconnect"
           onPress={onDisconnect}
-          variant="secondary"
+          style={styles.disconnect}
+          variant="danger-text"
         />
       }
       title={requester.label}
@@ -325,6 +326,7 @@ function SessionPermissionRow({
 }
 
 const styles = StyleSheet.create({
+  disconnect: { alignSelf: "flex-start" },
   sessionFlow: { gap: wrenSpace[3] },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

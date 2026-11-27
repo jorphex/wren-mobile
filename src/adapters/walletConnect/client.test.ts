@@ -382,6 +382,31 @@ function walletCallEvent(method: string, id = 71, params: unknown = []) {
   };
 }
 
+function transactionEvent(
+  id: number,
+  chainId: string,
+  expiresAt = Math.floor(Date.now() / 1_000) + 300,
+) {
+  return {
+    topic,
+    id,
+    params: {
+      chainId,
+      request: {
+        method: "eth_sendTransaction",
+        params: [
+          {
+            to: "0x0000000000000000000000000000000000000002",
+            data: "0x1234",
+            value: "0x1",
+          },
+        ],
+        expiryTimestamp: expiresAt,
+      },
+    },
+  };
+}
+
 function watchAssetEvent(id = 72) {
   return {
     topic,
@@ -1757,6 +1782,388 @@ describe("WalletConnect transport settlement", () => {
     await waitFor(() => client.responses.length === 4);
     assert.equal(selected, mainnet);
     assert.deepEqual(protectedReviewIds, [9212]);
+  });
+
+  test("prepares a second Base request while the first relay acknowledgement is pending", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const base = "eip155:8453";
+    client.session.namespaces.eip155.chains = [base];
+    client.session.namespaces.eip155.accounts = [`${base}:${account.address}`];
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    let acknowledgeFirstResponse: () => void = () => undefined;
+    const firstAcknowledgement = new Promise<void>((resolve) => {
+      acknowledgeFirstResponse = resolve;
+    });
+    const recordResponse = client.respondSessionRequest.bind(client);
+    client.respondSessionRequest = async (input) => {
+      await recordResponse(input);
+      if ((input.response as { id: number }).id === 9221) {
+        await firstAcknowledgement;
+      }
+    };
+    const firstOperation = `txop:${"1".repeat(32)}`;
+    const nextOperation = `txop:${"2".repeat(32)}`;
+    const phases: unknown[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "transaction-feedback") phases.push(event.feedback);
+    });
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (chain) => chain === base,
+      async executeSendTransaction(request) {
+        if (request.id === 9222) {
+          return { outcome: "failed", reason: "pending-nonce-mismatch" };
+        }
+        await request.recheckImmediatelyBeforeNative?.();
+        request.onSubmitting?.(
+          request.id === 9221 ? firstOperation : nextOperation,
+        );
+        return { outcome: "submitted", transactionHash: `0x${"b".repeat(64)}` };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      [base],
+      undefined,
+      transactions,
+    );
+    const send = (id: number) =>
+      client.emit("session_request", {
+        topic,
+        id,
+        params: {
+          chainId: base,
+          request: {
+            method: "eth_sendTransaction",
+            params: [
+              {
+                to: "0x4200000000000000000000000000000000000006",
+                data: "0xd0e30db0",
+                value: "0x1",
+              },
+            ],
+            expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+          },
+        },
+      });
+    try {
+      send(9221);
+      await waitFor(() => client.responses.length === 1);
+      send(9222);
+      await waitFor(() => client.responses.length === 2);
+      send(9223);
+      await waitFor(() => client.responses.length === 3);
+      const failed = client.responses[1]?.response as {
+        error: { code: number };
+      };
+      assert.equal(failed.error.code, -32603);
+      const status = (phase: string, operationId?: string) => ({
+        phase,
+        chainId: base,
+        accountId: account.id,
+        ...(operationId && { operationId }),
+      });
+      assert.deepEqual(phases, [
+        status("preparing"),
+        status("submitting", firstOperation),
+        status("submitted", firstOperation),
+        status("preparing"),
+        {
+          ...status("failed"),
+          message:
+            "The network's pending and confirmed transaction counts differ. Check Activity before retrying.",
+        },
+        status("preparing"),
+        status("submitting", nextOperation),
+        status("submitted", nextOperation),
+      ]);
+    } finally {
+      acknowledgeFirstResponse();
+    }
+  });
+
+  test("retries a later signed reply while an earlier retry waits for acknowledgement", async () => {
+    const client = new FakeWalletKitClient();
+    const journal = new WalletConnectRequestJournal({
+      storage: new MemoryStore(),
+    });
+    const transport = createTransport(client, journal, undefined, [], true);
+    const reviewed: number[] = [];
+    const signing = signingHandler();
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (id) => id === "eip155:1",
+      async executeSendTransaction(request) {
+        reviewed.push(request.id);
+        return { outcome: "submitted", transactionHash: `0x${"a".repeat(64)}` };
+      },
+      cancel: async () => undefined,
+    };
+    const configure = () =>
+      transport.setAccount(
+        account,
+        signing,
+        ["eip155:1"],
+        undefined,
+        transactions,
+      );
+    configure();
+
+    let releaseEarlierReply = () => {};
+    const earlierAcknowledgement = new Promise<void>((resolve) => {
+      releaseEarlierReply = resolve;
+    });
+    const attempts = new Map<number, number>();
+    const respond = client.respondSessionRequest.bind(client);
+    client.respondSessionRequest = async (input) => {
+      const id = (input.response as { id: number }).id;
+      const attempt = (attempts.get(id) ?? 0) + 1;
+      attempts.set(id, attempt);
+      await respond(input);
+      if (attempt === 1) throw new Error("transient relay error");
+      if (id === 9231) await earlierAcknowledgement;
+    };
+    try {
+      client.emit("session_request", transactionEvent(9231, "eip155:1"));
+      await waitFor(() => attempts.get(9231) === 1);
+      configure();
+      await waitFor(() => attempts.get(9231) === 2);
+      client.emit("session_request", transactionEvent(9232, "eip155:1"));
+      for (
+        let attempt = 0;
+        attempt < 250 && attempts.get(9232) !== 2;
+        attempt += 1
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(attempts.get(9232), 2);
+      assert.deepEqual(reviewed, [9231, 9232]);
+      const pending = await journal.listPendingSettlements();
+      assert.deepEqual(
+        pending?.map(({ id }) => id),
+        [9231],
+      );
+    } finally {
+      releaseEarlierReply();
+    }
+  });
+
+  test("an expiry before journal claim does not hold a later transaction review", async () => {
+    const client = new FakeWalletKitClient();
+    let clockOffset = 3;
+    const journal = new WalletConnectRequestJournal({
+      storage: new MemoryStore(),
+      nowSeconds: () => Math.floor(Date.now() / 1_000) + clockOffset,
+    });
+    const transport = createTransport(client, journal, undefined, [], true);
+    const reviewed: number[] = [];
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (id) => id === "eip155:1",
+      async executeSendTransaction(request) {
+        reviewed.push(request.id);
+        return { outcome: "rejected" };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      transactions,
+    );
+    let releaseDeniedReply = () => {};
+    const deniedAcknowledgement = new Promise<void>((resolve) => {
+      releaseDeniedReply = resolve;
+    });
+    const respond = client.respondSessionRequest.bind(client);
+    client.respondSessionRequest = async (input) => {
+      await respond(input);
+      if ((input.response as { id: number }).id === 9233)
+        await deniedAcknowledgement;
+    };
+    try {
+      client.emit(
+        "session_request",
+        transactionEvent(9233, "eip155:1", Math.floor(Date.now() / 1_000) + 1),
+      );
+      await waitFor(() => client.responses.length === 1);
+      assert.equal(
+        (client.responses[0]?.response as { error?: { code: number } }).error
+          ?.code,
+        4100,
+      );
+      clockOffset = 0;
+      client.emit("session_request", transactionEvent(9234, "eip155:1"));
+      await waitFor(() => client.responses.length === 2);
+      assert.deepEqual(reviewed, [9234]);
+    } finally {
+      releaseDeniedReply();
+    }
+  });
+
+  test("releases the next review after the asset decision even while its reply is pending", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client, undefined, undefined, [], true);
+    client.session.namespaces.eip155.methods.push(
+      "wallet_watchAsset",
+      "eth_sendTransaction",
+    );
+    let nativeStarts = 0;
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (id) => id === "eip155:1",
+      async executeSendTransaction() {
+        assert.equal(transport.pendingSafeMethodReviews().length, 0);
+        nativeStarts += 1;
+        return { outcome: "rejected" };
+      },
+      cancel: async () => undefined,
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      transactions,
+      undefined,
+      undefined,
+      safetyRuntime([]),
+    );
+    let releaseAssetReply = () => {};
+    const assetAck = new Promise<void>((resolve) => {
+      releaseAssetReply = resolve;
+    });
+    const respond = client.respondSessionRequest.bind(client);
+    client.respondSessionRequest = async (input) => {
+      await respond(input);
+      if ((input.response as { id: number }).id === 9235) await assetAck;
+    };
+    try {
+      client.emit("session_request", watchAssetEvent(9235));
+      await waitFor(() => transport.pendingSafeMethodReviews().length === 1);
+      client.emit("session_request", transactionEvent(9236, "eip155:1"));
+      client.emit("session_request", walletCallEvent("eth_accounts", 9237));
+      await waitFor(() => client.responses.length === 1);
+      assert.equal((client.responses[0]?.response as { id: number }).id, 9237);
+      assert.equal(nativeStarts, 0);
+      const review = transport.pendingSafeMethodReviews()[0];
+      assert.ok(review);
+      assert.equal(
+        await transport.rejectSafeMethodReview(review.reviewId),
+        true,
+      );
+      await waitFor(() => client.responses.length === 3);
+      assert.equal(nativeStarts, 1);
+    } finally {
+      releaseAssetReply();
+      await transport.rejectAllSafeMethodReviews();
+    }
+  });
+
+  test("releases an expired asset review and continues the next queued review", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client, undefined, undefined, [], true);
+    client.session.namespaces.eip155.methods.push(
+      "wallet_watchAsset",
+      "eth_sendTransaction",
+    );
+    let nativeStarts = 0;
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (id) => id === "eip155:1",
+      async executeSendTransaction() {
+        assert.equal(transport.pendingSafeMethodReviews().length, 0);
+        nativeStarts += 1;
+        return { outcome: "rejected" };
+      },
+      cancel: async () => undefined,
+    };
+    const events: string[] = [];
+    const runtime = safetyRuntime(events);
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      transactions,
+      undefined,
+      undefined,
+      runtime,
+    );
+    const request = watchAssetEvent(9238);
+    request.params.request.expiryTimestamp = Math.ceil(Date.now() / 1_000) + 1;
+    try {
+      client.emit("session_request", request);
+      await waitFor(() => transport.pendingSafeMethodReviews().length === 1);
+      client.emit("session_request", transactionEvent(9239, "eip155:1"));
+      for (let attempt = 0; attempt < 150 && nativeStarts === 0; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.deepEqual(events.slice(0, 2), ["present", "reject"]);
+      assert.equal(nativeStarts, 1);
+    } finally {
+      await transport.rejectAllSafeMethodReviews();
+    }
+  });
+
+  test("confirms a standalone switch only after selecting the signing network", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client, undefined, undefined, [], true);
+    client.session.namespaces.eip155.methods.push("wallet_switchEthereumChain");
+    const confirmations: unknown[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "signing-network-selected") confirmations.push(event);
+    });
+    const decisions: ((approved: boolean) => void)[] = [];
+    const chainHandler: WalletConnectChainHandler = {
+      async switchChain({ chainId, assertCurrent }) {
+        assert.equal(chainId, "eip155:8453");
+        const approved = await new Promise<boolean>((resolve) =>
+          decisions.push(resolve),
+        );
+        if (!approved) return "rejected";
+        assertCurrent();
+        return "approved";
+      },
+    };
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1", "eip155:8453"],
+      undefined,
+      undefined,
+      chainHandler,
+    );
+    client.emit(
+      "session_request",
+      walletCallEvent("wallet_switchEthereumChain", 9241, [
+        { chainId: "0x2105" },
+      ]),
+    );
+    await waitFor(() => decisions.length === 1);
+    assert.deepEqual(confirmations, []);
+    decisions[0]?.(false);
+    await waitFor(() => client.responses.length === 1);
+    assert.deepEqual(confirmations, []);
+    client.emit(
+      "session_request",
+      walletCallEvent("wallet_switchEthereumChain", 9242, [
+        { chainId: "0x2105" },
+      ]),
+    );
+    await waitFor(() => decisions.length === 2);
+    assert.deepEqual(confirmations, []);
+    decisions[1]?.(true);
+    await waitFor(() => client.responses.length === 2);
+    assert.deepEqual(confirmations, [
+      {
+        type: "signing-network-selected",
+        accountId: account.id,
+        chainId: "eip155:8453",
+      },
+    ]);
   });
 
   test("rechecks a warning acknowledgement at request, queued, and pre-native boundaries", async () => {
@@ -4136,7 +4543,7 @@ describe("WalletConnect transport settlement", () => {
       runtime,
     );
     assert.deepEqual(savedChains, ["eip155:8453"]);
-    assert.equal(client.responses.length, 1);
+    await waitFor(() => client.responses.length === 1);
     assert.equal(
       (client.responses[0]?.response as { result?: unknown }).result,
       null,
@@ -4178,7 +4585,7 @@ describe("WalletConnect transport settlement", () => {
     );
   });
 
-  test("lifecycle withdrawal settles every safe review before clearing its topic", async () => {
+  test("lifecycle withdrawal settles the open safe review and leaves queued reviews unopened", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.methods = [
       "eth_accounts",
@@ -4218,24 +4625,25 @@ describe("WalletConnect transport settlement", () => {
     );
     client.emit("session_request", watchAssetEvent(721));
     client.emit("session_request", watchAssetEvent(722));
-    await waitFor(() => transport.pendingSafeMethodReviews().length === 2);
+    await waitFor(() => transport.pendingSafeMethodReviews().length === 1);
 
     await transport.withdrawLifecycleAuthority();
     assert.equal(transport.pendingSafeMethodReviews().length, 0);
     assert.equal(transport.sessionCount(), 0);
-    assert.equal(client.responses.length, 2);
-    assert.deepEqual(
-      client.responses.map(
-        ({ response }) =>
-          (response as { error?: { code?: unknown } }).error?.code,
-      ),
-      [4001, 4001],
+    const denial = client.responses.find(
+      ({ response }) => (response as { id: number }).id === 721,
     );
+    assert.deepEqual(
+      (denial?.response as { error?: { code?: unknown } }).error?.code,
+      4001,
+    );
+    assert.equal(events.filter((event) => event === "present").length, 1);
     assert.deepEqual(client.disconnects, [topic]);
 
+    const responseCount = client.responses.length;
     client.emit("session_request", watchAssetEvent(723));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(client.responses.length, 2);
+    assert.equal(client.responses.length, responseCount);
     assert.equal(transport.pendingSafeMethodReviews().length, 0);
   });
 

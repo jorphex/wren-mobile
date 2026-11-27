@@ -499,7 +499,9 @@ export function createProductionWalletConnectTransactionHandler(
         request.account,
         request.chainId,
       );
-      if (!parsed) return Object.freeze({ outcome: "rejected" as const });
+      if (!parsed) {
+        return Object.freeze({ outcome: "invalid-transaction" as const });
+      }
       if (parsed.fees && status.canEditEip1559Fees !== true) {
         return Object.freeze({ outcome: "unavailable" as const });
       }
@@ -534,6 +536,9 @@ export function createProductionWalletConnectTransactionHandler(
           signal: controller.signal,
           ...(request.recheckImmediatelyBeforeNative && {
             beforeNativeSigning: request.recheckImmediatelyBeforeNative,
+          }),
+          ...(request.onSubmitting && {
+            afterNativeSigning: request.onSubmitting,
           }),
         };
         const nativeInput = {
@@ -661,11 +666,17 @@ export function createProductionWalletConnectTransactionHandler(
           outcome: terminal?.outcome === "rejected" ? "rejected" : "failed",
         });
       } catch (error) {
-        if (
-          error instanceof ContractCallPreflightAuthorityError &&
-          error.code === "gas-limit-out-of-range"
-        ) {
-          return Object.freeze({ outcome: "invalid-gas-limit" as const });
+        if (error instanceof ContractCallPreflightAuthorityError) {
+          if (error.code === "gas-limit-out-of-range") {
+            return Object.freeze({ outcome: "invalid-gas-limit" as const });
+          }
+          return Object.freeze({
+            outcome: "failed" as const,
+            reason:
+              error.code === "pending-nonce-mismatch"
+                ? ("pending-nonce-mismatch" as const)
+                : ("preflight" as const),
+          });
         }
         return Object.freeze({ outcome: "failed" as const });
       } finally {

@@ -92,12 +92,12 @@ export function WalletConnectSafetyPresenter({
       <WrenReviewOverlay
         cancelLabel="Keep current network"
         confirmLabel="Switch network"
-        consequence="This changes Wren’s active network. Transaction approval happens in a separate review."
+        consequence="This selects the network Wren uses for signing. Transaction approval happens in a separate review."
         onCancel={() => onResolveChainSwitch(false)}
         onConfirm={() => onResolveChainSwitch(true)}
         title={
           chainSwitch
-            ? `Switch to ${chainSwitch.chainName}?`
+            ? `Use ${chainSwitch.chainName} for signing?`
             : "Switch network?"
         }
         visible={chainSwitch !== undefined && !covered && !safe && !warning}

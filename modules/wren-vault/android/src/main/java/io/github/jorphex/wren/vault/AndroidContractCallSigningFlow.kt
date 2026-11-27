@@ -159,16 +159,27 @@ internal class AndroidContractCallSigningFlowController(
     fragment = owner
     return root(context) {
       val authorization = AndroidTokenAuthorization.parse(initialAnalysis.calldata)
-      addView(label(context, authorization?.title(request.chain.id, request.destinationAddress) ?: "Review contract call", 28, heading = true))
+      val movement = review.wrappedEther
+      val title = movement?.title ?: authorization?.title(request.chain.id, request.destinationAddress) ?: "Review contract call"
+      addView(label(context, title, 28, heading = true))
+      movement?.let {
+        section(context, "Expected to send", it.sent, mono = true, strong = true)
+        section(context, "Expected to receive", it.received, mono = true, strong = true)
+      }
       authorization?.let {
         section(context, if (it.operator) "Operator" else "Spender", it.spender, mono = true)
         val amount = it.amountLabel(request.chain.id, request.destinationAddress)
         section(context, amount.first, amount.second, mono = true, strong = true)
       }
-      section(context, "Native value", review.nativeValue, mono = true, strong = true)
+      if (movement == null) section(context, "Native value", review.nativeValue, mono = true, strong = true)
       section(context, "Contract", request.destinationAddress, mono = true)
       section(context, "Network", request.chain.name)
       section(context, "From", request.signer.address, mono = true)
+      section(
+        context,
+        "Simulation",
+        "Passed on your configured RPC at block ${request.simulationBlockNumber}. The result may change before confirmation.",
+      )
       val opStack = request.additionalFee as? AndroidContractCallAdditionalFee.OpStack
       if (opStack == null) {
         section(context, "Maximum fee", review.maximumFee, mono = true)
@@ -419,12 +430,6 @@ internal class AndroidContractCallSigningFlowController(
     section(context, "Advisory simulation block", "${request.simulationBlockNumber} · ${request.simulationBlockHash}", true, receiver = container)
     section(context, "Advisory simulation parent hash", request.simulationParentHash, true, receiver = container)
     section(context, "Advisory simulation gas used", request.simulationGasUsed.toString(), true, receiver = container)
-    section(
-      context,
-      "Simulation",
-      "Succeeded through the configured RPC at block ${request.simulationBlockNumber}; execution is not guaranteed.",
-      receiver = container,
-    )
     section(context, "Advisory target code hash", hex(initialAnalysis.targetCodeHash), true, receiver = container)
     section(context, "Advisory full target bytecode", request.targetCodeHex, true, receiver = container)
     section(

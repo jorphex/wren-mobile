@@ -712,7 +712,14 @@ internal data class AndroidContractCallReview(
   val maximumTotal: String,
   val balanceAfter: String,
   val feeEdit: AndroidEip1559FeeEditReview?,
+  val wrappedEther: AndroidWrappedEtherMovement?,
   val warnings: List<String>,
+)
+
+internal data class AndroidWrappedEtherMovement(
+  val title: String,
+  val sent: String,
+  val received: String,
 )
 
 internal object AndroidContractCallReviewPolicy {
@@ -724,6 +731,7 @@ internal object AndroidContractCallReviewPolicy {
     if (maximumFee > MAX_UINT256 || maximumTotal > MAX_UINT256 || maximumTotal > balance ||
       request.simulationGasUsed > analysis.gasLimit
     ) return null
+    val wrappedEther = wrappedEtherMovement(request, analysis)
     val warnings = buildList {
       if (request.feeEdit != null) {
         add("Custom fees can delay confirmation.")
@@ -731,10 +739,10 @@ internal object AndroidContractCallReviewPolicy {
       if (request.additionalFee is AndroidContractCallAdditionalFee.OpStack) {
         add(AndroidContractCallAdditionalFee.OP_STACK_ESTIMATE_NOTICE)
       }
-      add("This is an opaque contract call. Wren cannot explain what the contract will do.")
+      if (wrappedEther == null) add("This is an opaque contract call. Wren cannot explain what the contract will do.")
       if (analysis.riskFlags and 32 != 0) add("This request encodes the maximum approval argument. For ERC-20 tokens this is an unlimited allowance.")
       if (analysis.riskFlags and 64 != 0) add("This request encodes operator access to all assets in this contract.")
-      if (analysis.riskFlags and 2 != 0) add("This call also transfers native currency.")
+      if (wrappedEther == null && analysis.riskFlags and 2 != 0) add("This call also transfers native currency.")
       if (analysis.riskFlags and 4 != 0) add("This call has empty calldata.")
       if (analysis.riskFlags and 8 != 0) add("This call is on a test network.")
       if (analysis.riskFlags and 16 != 0) add("The target uses an EIP-7702 delegation marker.")
@@ -760,9 +768,45 @@ internal object AndroidContractCallReviewPolicy {
           AndroidNativeTransferReviewPolicy.formatUnits(analysis.value.add(maximumExecutionFee), 18, request.chain.currencySymbol),
         )
       },
+      wrappedEther,
       warnings,
     )
   }
+
+  // An address or selector alone cannot identify a wrapper's behavior.
+  private fun wrappedEtherMovement(
+    request: AndroidContractCallRequest,
+    analysis: AndroidContractCallAnalysis,
+  ): AndroidWrappedEtherMovement? {
+    val (address, runtimeHash) = wrappedEtherContracts[request.chain.id] ?: return null
+    if (!request.destinationAddress.equals(address, ignoreCase = true) ||
+      BigInteger(1, analysis.targetCodeHash) != runtimeHash
+    ) return null
+    val data = analysis.calldata
+    if (data.size != 4 && data.size != 36) return null
+    val selector = BigInteger(1, data.copyOfRange(0, 4)).toString(16)
+    fun amount(value: BigInteger, symbol: String) =
+      AndroidNativeTransferReviewPolicy.formatUnits(value, 18, symbol)
+    if (data.size == 4 && selector == "d0e30db0" && analysis.value.signum() > 0) {
+      return AndroidWrappedEtherMovement("Wrap ETH", amount(analysis.value, "ETH"), amount(analysis.value, "WETH"))
+    }
+    if (data.size == 36 && selector == "2e1a7d4d" && analysis.value == BigInteger.ZERO) {
+      val value = BigInteger(1, data.copyOfRange(4, 36))
+      if (value.signum() > 0) return AndroidWrappedEtherMovement("Unwrap WETH", amount(value, "WETH"), amount(value, "ETH"))
+    }
+    return null
+  }
+
+  private val wrappedEtherContracts = mapOf(
+    "eip155:1" to (
+      "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2" to
+        BigInteger("d0a06b12ac47863b5c7be4185c2deaad1c61557033f56c7d4ea74429cbb25e23", 16)
+      ),
+    "eip155:8453" to (
+      "0x4200000000000000000000000000000000000006" to
+        BigInteger("8a3a1f6a9f9dce633117adee5b458245835a8645a8c8726a26382a4622508b1c", 16)
+      ),
+  )
   private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
 }
 

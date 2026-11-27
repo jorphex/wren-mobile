@@ -600,6 +600,37 @@ describe("contract call preflight application composition", () => {
     }
   });
 
+  test("identifies a nonce mismatch before simulation and accepts a fresh consistent read", async () => {
+    const { sqlite, database } = await fixture();
+    try {
+      const replies = [...successfulReplies()];
+      replies[6] = "0x3";
+      const pending = new FakeReadSession(replies);
+      const prepare = (session: FakeReadSession) =>
+        buildContractCallPreflight(
+          database as never,
+          new FakeRpc(session),
+          authority(),
+          params(),
+          { nowMs: () => 1_000 },
+        );
+      await assert.rejects(prepare(pending), {
+        code: "pending-nonce-mismatch",
+      });
+      assert.equal(
+        pending.calls.some(({ method }) => method === "eth_simulateV1"),
+        false,
+      );
+
+      replies[2] = "0x3";
+      const ready = await prepare(new FakeReadSession(replies));
+      assert.equal(ready.evidence.nonces.anchored, 3n);
+      assert.equal(ready.evidence.nonces.pending, 3n);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   test("admits only canonical ERC-20 transfers through the Base transfer rail", async () => {
     const { sqlite, database } = await fixture();
     const base = await selectBase(sqlite, database as never);

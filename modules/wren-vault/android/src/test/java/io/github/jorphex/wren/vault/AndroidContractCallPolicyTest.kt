@@ -302,6 +302,41 @@ class AndroidContractCallPolicyTest {
   }
 
   @Test
+  fun `review previews exact WETH deposits and withdrawals with a matching wrapper code hash`() {
+    val request = requireNotNull(AndroidContractCallRequestParser.parse(request(), NOW))
+    val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(request), request))
+    val wrappers = listOf(
+      Triple("eip155:1", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "d0a06b12ac47863b5c7be4185c2deaad1c61557033f56c7d4ea74429cbb25e23"),
+      Triple("eip155:8453", "0x4200000000000000000000000000000000000006", "8a3a1f6a9f9dce633117adee5b458245835a8645a8c8726a26382a4622508b1c"),
+    )
+    fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    val amount = BigInteger.TEN.pow(16)
+    for ((chainId, address, hash) in wrappers) {
+      val wrap = request.copy(chain = request.chain.copy(id = chainId), destinationAddress = address)
+      val deposit = decoded.copy(calldata = bytes("d0e30db0"), value = amount, targetCodeHash = bytes(hash), riskFlags = 3)
+      val depositReview = requireNotNull(AndroidContractCallReviewPolicy.review(wrap, deposit, false))
+      assertEquals(AndroidWrappedEtherMovement("Wrap ETH", "0.01 ETH", "0.01 WETH"), depositReview.wrappedEther)
+      assertTrue(depositReview.warnings.none { it.contains("opaque") })
+
+      val withdraw = deposit.copy(calldata = bytes("2e1a7d4d${word(amount)}"), value = BigInteger.ZERO, riskFlags = 1)
+      val withdrawReview = requireNotNull(AndroidContractCallReviewPolicy.review(wrap, withdraw, false))
+      assertEquals(AndroidWrappedEtherMovement("Unwrap WETH", "0.01 WETH", "0.01 ETH"), withdrawReview.wrappedEther)
+
+      for (unknown in listOf(
+        deposit.copy(targetCodeHash = ByteArray(32)),
+        deposit.copy(calldata = bytes("d0e30db000")),
+        withdraw.copy(value = BigInteger.ONE),
+      )) {
+        val review = requireNotNull(AndroidContractCallReviewPolicy.review(wrap, unknown, false))
+        assertNull(review.wrappedEther)
+        assertTrue(review.warnings.any { it.contains("opaque") })
+      }
+      assertNull(AndroidContractCallReviewPolicy.review(wrap.copy(destinationAddress = RECIPIENT), deposit, false)?.wrappedEther)
+      assertNull(AndroidContractCallReviewPolicy.review(wrap.copy(chain = wrap.chain.copy(id = "eip155:10")), deposit, false)?.wrappedEther)
+    }
+  }
+
+  @Test
   fun `risk flags are entirely reconstructed from bound evidence`() {
     val target = "0xef0100${"11".repeat(20)}"
     val custom = request(
