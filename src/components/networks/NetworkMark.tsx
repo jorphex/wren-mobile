@@ -1,8 +1,14 @@
-import { StyleSheet, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
 import { wrenColors } from "../../design/wren";
 import { WrenIcon } from "../WrenIcon";
+
+const NETWORK_LOGOS: Readonly<Partial<Record<string, number>>> = Object.freeze({
+  "eip155:56": require("../../../assets/networks/bsc.png") as number,
+  "eip155:4663": require("../../../assets/networks/robinhood.jpg") as number,
+  "eip155:43114": require("../../../assets/networks/avalanche.png") as number,
+});
 
 type NetworkFamily =
   | "arbitrum"
@@ -75,6 +81,7 @@ export function NetworkMark({
   size = 28,
   testnet,
 }: Readonly<{ chainId: string; size?: number; testnet: boolean }>) {
+  const logo = testnet ? undefined : NETWORK_LOGOS[chainId];
   const family = FAMILY_BY_CHAIN_ID[chainId];
   const mark = family ? FAMILY_MARKS[family] : undefined;
   const color = testnet
@@ -87,7 +94,13 @@ export function NetworkMark({
       importantForAccessibility="no-hide-descendants"
       style={[styles.mark, { height: size, width: size }]}
     >
-      {mark ? (
+      {logo !== undefined ? (
+        <Image
+          resizeMode="contain"
+          source={logo}
+          style={{ height: size, width: size }}
+        />
+      ) : mark ? (
         <Svg height={size} viewBox={mark.viewBox} width={size}>
           <Path d={mark.path} fill={color} />
         </Svg>

@@ -1,23 +1,50 @@
+import { useFocusEffect } from "expo-router";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type ComponentRef,
+  type RefObject,
+} from "react";
+import type { Pressable } from "react-native";
+
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
 import { WrenLedgerSection } from "../../src/components/WrenLedger";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
+import { WrenSheet } from "../../src/components/WrenSheet";
+import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
+import {
+  ConnectedSessions,
+  useWalletConnectDisconnect,
+  WalletConnectDisconnectReview,
+} from "../../src/components/walletConnect/ConnectedSessions";
+import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import { wrenColors } from "../../src/design/wren";
 
 type ControlRow = Readonly<{
   title: string;
   icon: WrenIconName;
   open: () => void;
+  launcher?: RefObject<ComponentRef<typeof Pressable> | null>;
 }>;
 
-/**
- * Control center, following the approved mock composition: framed
- * Wallet/Tools/Support sections of whole-row destinations, square icon slots,
- * neutral icon treatment, no hero artwork and no counts after labels.
- */
 export default function ControlScreen() {
   const navigateOnce = useSingleNavigation();
+  const sheetFlight = useSingleAction();
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const connectionsLauncher = useRef<ComponentRef<typeof Pressable>>(null);
+  const { configuredChains, controller, signingAccountPresent } =
+    useWalletConnectContext();
+  const disconnect = useWalletConnectDisconnect(controller);
+  const closeConnections = () => {
+    setConnectionsOpen(false);
+    disconnect.clearStatus();
+    sheetFlight.release();
+  };
+  useFocusEffect(useCallback(() => () => setConnectionsOpen(false), []));
+
   const walletRows: readonly ControlRow[] = [
     {
       title: "Accounts",
@@ -47,8 +74,8 @@ export default function ControlScreen() {
     {
       title: "Connected apps",
       icon: "apps",
-      open: () =>
-        navigateOnce({ pathname: "/", params: { sheet: "connections" } }),
+      open: () => sheetFlight.run(() => setConnectionsOpen(true)),
+      launcher: connectionsLauncher,
     },
   ];
   const toolRows: readonly ControlRow[] = [
@@ -68,7 +95,7 @@ export default function ControlScreen() {
       open: () => navigateOnce("/settings"),
     },
   ];
-  const supportRows: readonly ControlRow[] = [
+  const aboutRows: readonly ControlRow[] = [
     {
       title: "About Wren",
       icon: "info",
@@ -77,23 +104,51 @@ export default function ControlScreen() {
   ];
 
   return (
-    <WrenScreen presentation="tab" title="Control">
-      <ControlSection label="Wallet" rows={walletRows} />
-      <ControlSection label="Tools" rows={toolRows} />
-      <ControlSection label="Support" rows={supportRows} />
-    </WrenScreen>
+    <>
+      <WrenScreen presentation="tab" title="Control">
+        <ControlSection title="Wallet" rows={walletRows} />
+        <ControlSection title="Tools" rows={toolRows} />
+        <ControlSection rows={aboutRows} />
+      </WrenScreen>
+      <WrenSheet
+        dismissDisabled={controller.busy}
+        onClose={closeConnections}
+        onShown={sheetFlight.release}
+        restoreFocusRef={connectionsLauncher}
+        title="Connected apps"
+        visible={connectionsOpen}
+      >
+        <ConnectedSessions
+          {...disconnect.sessionProps}
+          configuredChains={configuredChains}
+          controller={controller}
+          onConnect={() => {
+            if (
+              navigateOnce({
+                pathname: "/",
+                params: { sheet: "walletconnect" },
+              })
+            ) {
+              closeConnections();
+            }
+          }}
+          signingAccountPresent={signingAccountPresent}
+        />
+      </WrenSheet>
+      <WalletConnectDisconnectReview {...disconnect.reviewProps} />
+    </>
   );
 }
 
 function ControlSection({
-  label,
   rows,
+  ...section
 }: {
-  readonly label: string;
   readonly rows: readonly ControlRow[];
+  readonly title?: string;
 }) {
   return (
-    <WrenLedgerSection title={label}>
+    <WrenLedgerSection {...section}>
       {rows.map((row) => (
         <WrenListRow
           key={row.title}
@@ -105,6 +160,7 @@ function ControlSection({
             />
           }
           onPress={row.open}
+          ref={row.launcher ?? null}
           showChevron
           title={row.title}
         />

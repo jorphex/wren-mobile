@@ -4,11 +4,15 @@ import test from "node:test";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
-import { readEvmChainRegistry } from "../adapters/sqlite/chains";
+import {
+  readEvmChainRegistry,
+  saveEvmChainConfig,
+} from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { createSecretAccount } from "../domain/account";
-import { EARN_CATALOG } from "../domain/earn";
+import { createEvmChain } from "../domain/chain";
+import { ACTIVE_EARN_CATALOG } from "../domain/earn";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import { buildAdmittedEarnWorkflowPreflight } from "./earnWorkflowCoordinator";
@@ -24,7 +28,7 @@ function metadata(): EarnCatalogMetadataEvidence {
     source: "yearn-kong",
     catalogVersion: 2,
     fetchedAtMs: 1_000,
-    products: EARN_CATALOG.map((vault) => ({
+    products: ACTIVE_EARN_CATALOG.map((vault) => ({
       vaultId: vault.id,
       chainId: vault.chainId,
       address: vault.address,
@@ -292,7 +296,7 @@ test("new capital needs fresh matching Kong eligibility but an exit does not", a
   sqlite.close();
 });
 
-test("coordinator preserves the fixed Base and Katana authority and asset routes", async () => {
+test("coordinator preserves fixed Base and legacy Katana exit authority", async () => {
   for (const [chainId, rpcChainId, vaultId, decimals] of [
     ["eip155:8453", "0x2105", "base-yvusdc-h", 6],
     ["eip155:747474", "0xb67f2", "katana-yvvbeth", 18],
@@ -300,6 +304,22 @@ test("coordinator preserves the fixed Base and Katana authority and asset routes
     const sqlite = new DatabaseSync(":memory:");
     const database = adapter(sqlite);
     await migratePublicDatabase(database as never);
+    if (chainId === "eip155:747474") {
+      await saveEvmChainConfig(
+        database as never,
+        createEvmChain({
+          id: chainId,
+          name: "Katana",
+          nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+          rpcEndpoints: [
+            { id: "rpc-1", url: "https://katana.example/", enabled: true },
+          ],
+          source: "custom",
+          enabled: true,
+          testnet: false,
+        }),
+      );
+    }
     await admitSecretAccount(
       database as never,
       createSecretAccount({

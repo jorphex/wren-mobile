@@ -8,6 +8,7 @@ import { Transaction, Wallet, keccak256 } from "ethers";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
   readEvmChainRegistry,
+  saveEvmChainConfig,
   setEvmChainEnabled,
   setSelectedEvmChain,
 } from "../adapters/sqlite/chains";
@@ -16,6 +17,7 @@ import {
   reconcileEarnWorkflowOutboxState,
 } from "../adapters/sqlite/earnWorkflowOperations";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { createEvmChain } from "../domain/chain";
 import {
   EARN_WORKFLOW_TRANSACTION_PROFILE,
   beginTransactionSubmission,
@@ -453,6 +455,20 @@ test("an empty initial scan still recovers work submitted before a later foregro
 
 test("foreground receipt recovery reconciles each distinct persisted Mainnet, Base, and Katana chain", async () => {
   const { sqlite, database } = await fixture();
+  await saveEvmChainConfig(
+    database,
+    createEvmChain({
+      id: "eip155:747474",
+      name: "Katana",
+      nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+      rpcEndpoints: [
+        { id: "rpc-1", url: "https://katana.example/", enabled: true },
+      ],
+      source: "custom",
+      enabled: false,
+      testnet: false,
+    }),
+  );
   for (const chainId of [
     "eip155:8453",
     "eip155:747474",

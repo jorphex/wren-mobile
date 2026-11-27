@@ -99,15 +99,10 @@ import {
 } from "../../src/components/home/HomeAllAssetSection";
 import { HomeQuickActions } from "../../src/components/home/HomeQuickActions";
 import { HomeVaultNotice } from "../../src/components/home/HomeVaultNotice";
-import {
-  HomeWalletConnectPresenter,
-  type HomeWalletConnectLauncherRef,
-} from "../../src/components/home/HomeWalletConnectPresenter";
+import { HomeWalletConnectPresenter } from "../../src/components/home/HomeWalletConnectPresenter";
+import { useWalletConnectDisconnect } from "../../src/components/walletConnect/ConnectedSessions";
 import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
-import {
-  presentWalletConnectProposal,
-  presentWalletConnectRequester,
-} from "../../src/components/walletConnect/sessionPresentation";
+import { presentWalletConnectProposal } from "../../src/components/walletConnect/sessionPresentation";
 import {
   useWrenLargeTextLayout,
   wrenColors,
@@ -131,11 +126,6 @@ type HomeSheetLauncher = RefObject<React.ElementRef<typeof Pressable> | null>;
 type BalanceDisplayUnit = "fiat" | "native";
 type HomeAssetScope = NetworkScope;
 type WalletConnectPairingMode = "scanner" | "paste" | "waiting";
-type DisconnectReview = Readonly<{
-  kind: "all";
-  launcher: RefObject<unknown>;
-}>;
-
 const emptyAccountsImage =
   require("../../assets/ui/empty-accounts-v2.png") as number;
 const EMPTY_PORTFOLIO_TOKENS = Object.freeze(
@@ -188,7 +178,6 @@ export default function HomeScreen() {
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const sheetFlight = useSingleAction();
-  const systemActionFlight = useSingleAction();
   const [pairingUri, setPairingUri] = useState("");
   const [pairingMode, setPairingMode] =
     useState<WalletConnectPairingMode>("scanner");
@@ -225,11 +214,6 @@ export default function HomeScreen() {
   const [walletRefreshing, setWalletRefreshing] = useState(false);
   const pullRefreshSawLoading = useRef(false);
   const [activeSheet, setActiveSheet] = useState<HomeSheet>(null);
-  const [disconnectReview, setDisconnectReview] = useState<DisconnectReview>();
-  const [disconnectStatus, setDisconnectStatus] = useState<string>();
-  const disconnectReviewOpen = useRef(false);
-  const disconnectRestoreTarget = useRef<unknown>(null);
-  const disconnectStatusTarget = useRef<React.ElementRef<typeof View>>(null);
   const [currentTimeSeconds, setCurrentTimeSeconds] = useState(() =>
     Math.floor(Date.now() / 1_000),
   );
@@ -347,6 +331,7 @@ export default function HomeScreen() {
     controller: walletConnect,
     vault,
   } = useWalletConnectContext();
+  const disconnect = useWalletConnectDisconnect(walletConnect);
   const cancelWalletConnectPairing = walletConnect.cancelPairing;
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -354,9 +339,6 @@ export default function HomeScreen() {
         cancelWalletConnectPairing();
         setPairingUri("");
         setPairingMode("scanner");
-        disconnectReviewOpen.current = false;
-        setDisconnectReview(undefined);
-        systemActionFlight.release();
       } else if (pendingSheetFocusRestore.current !== null) {
         const launcher = pendingSheetFocusRestore.current;
         pendingSheetFocusRestore.current = null;
@@ -364,7 +346,7 @@ export default function HomeScreen() {
       }
     });
     return () => subscription.remove();
-  }, [cancelWalletConnectPairing, restoreSheetFocus, systemActionFlight]);
+  }, [cancelWalletConnectPairing, restoreSheetFocus]);
   const walletCallStatus = walletConnect.state.walletCallStatus;
   const chainSwitchRequest = walletConnect.state.chainSwitch;
   useFocusEffect(
@@ -389,16 +371,8 @@ export default function HomeScreen() {
         cancelWalletConnectPairing();
         setPairingUri("");
         setPairingMode("scanner");
-        disconnectReviewOpen.current = false;
-        setDisconnectReview(undefined);
-        systemActionFlight.release();
       };
-    }, [
-      cancelWalletConnectPairing,
-      sheet,
-      systemActionFlight,
-      walletCallStatus,
-    ]),
+    }, [cancelWalletConnectPairing, sheet, walletCallStatus]),
   );
   useEffect(() => {
     if (chainSwitchRequest) {
@@ -620,89 +594,6 @@ export default function HomeScreen() {
     } catch {
       // The hook owns the user-safe failure state.
     }
-  };
-
-  const disconnectAllSessions = async (): Promise<boolean> => {
-    try {
-      await walletConnect.disconnectAllSessions();
-      return true;
-    } catch {
-      // The hook owns the user-safe failure state.
-      return false;
-    }
-  };
-
-  const disconnectSession = async (id: string): Promise<boolean> => {
-    try {
-      await walletConnect.disconnectSession(id);
-      return true;
-    } catch {
-      // The hook owns the user-safe failure state.
-      return false;
-    }
-  };
-
-  const confirmDisconnectAllSessions = (
-    launcher: HomeWalletConnectLauncherRef,
-  ) => {
-    if (
-      walletConnect.busy ||
-      walletConnect.state.sessions === 0 ||
-      disconnectReviewOpen.current
-    )
-      return;
-    systemActionFlight.run(() => {
-      disconnectReviewOpen.current = true;
-      setDisconnectStatus(undefined);
-      disconnectRestoreTarget.current = launcher.current;
-      setDisconnectReview({ kind: "all", launcher });
-      systemActionFlight.release();
-    });
-  };
-
-  const confirmDisconnectSession = (
-    id: string,
-    name: string,
-    origin: string,
-    launcher: HomeWalletConnectLauncherRef,
-  ) => {
-    if (walletConnect.busy || disconnectReviewOpen.current) return;
-    const requester = presentWalletConnectRequester({
-      label: name,
-      url: origin,
-    });
-    systemActionFlight.run(async () => {
-      setDisconnectStatus(undefined);
-      disconnectRestoreTarget.current = launcher.current;
-      const disconnected = await disconnectSession(id);
-      if (!disconnected) return;
-      const status = `${requester.label} disconnected.`;
-      setDisconnectStatus(status);
-      disconnectRestoreTarget.current = disconnectStatusTarget.current;
-      AccessibilityInfo.announceForAccessibility(status);
-    });
-  };
-
-  const cancelDisconnectReview = () => {
-    if (walletConnect.busy) return;
-    disconnectReviewOpen.current = false;
-    setDisconnectReview(undefined);
-    systemActionFlight.release();
-  };
-
-  const confirmDisconnectReview = async () => {
-    const review = disconnectReview;
-    if (!review || walletConnect.busy) return;
-    const disconnected = await disconnectAllSessions();
-    if (disconnected) {
-      const status = "All apps disconnected.";
-      setDisconnectStatus(status);
-      disconnectRestoreTarget.current = disconnectStatusTarget.current;
-      AccessibilityInfo.announceForAccessibility(status);
-    }
-    disconnectReviewOpen.current = false;
-    setDisconnectReview(undefined);
-    systemActionFlight.release();
   };
 
   const proposal = walletConnect.state.proposals[0];
@@ -1456,7 +1347,7 @@ export default function HomeScreen() {
     if (activeSheet === "walletconnect") cancelWalletConnectPairing();
     setPairingUri("");
     setPairingMode("scanner");
-    setDisconnectStatus(undefined);
+    disconnect.clearStatus();
     setActiveSheet(null);
     if (sheet === "network" && origin === "send") {
       router.setParams({ chainId: "", origin: "", sheet: "" });
@@ -2034,14 +1925,11 @@ export default function HomeScreen() {
         configuredChains={chainSnapshot?.chains ?? []}
         controller={walletConnect}
         currentTimeSeconds={currentTimeSeconds}
-        disconnectStatus={disconnectStatus}
-        disconnectStatusTarget={disconnectStatusTarget}
+        disconnect={disconnect}
         onApproveProposal={(proposalId, expected) =>
           void approveProposal(proposalId, expected)
         }
         onClose={closeSheet}
-        onDisconnectAll={confirmDisconnectAllSessions}
-        onDisconnectSession={confirmDisconnectSession}
         onPair={() => void pair()}
         onPairScannedUri={pairScannedUri}
         onRejectProposal={() => void rejectProposal()}
@@ -2064,21 +1952,6 @@ export default function HomeScreen() {
               }
             : undefined,
         }}
-      />
-      <WrenReviewOverlay
-        confirmLabel="Disconnect all"
-        consequence="Every WalletConnect session for this account will end. Apps must connect again to request access."
-        {...(disconnectStatus
-          ? { dismissRestoreFocusRef: disconnectStatusTarget }
-          : {})}
-        kind="destructive"
-        onCancel={cancelDisconnectReview}
-        onConfirm={() => void confirmDisconnectReview()}
-        pending={walletConnect.busy}
-        pendingLabel="Disconnecting…"
-        restoreFocusRef={disconnectRestoreTarget}
-        title="Disconnect all apps?"
-        visible={disconnectReview !== undefined}
       />
     </>
   );

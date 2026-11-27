@@ -32,8 +32,8 @@ import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { AssetMark } from "../../src/components/assets/AssetMark";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import {
+  ACTIVE_EARN_CATALOG,
   getEarnVariants,
-  getEarnVault,
   type EarnVariantId,
 } from "../../src/domain/earn";
 import {
@@ -56,7 +56,7 @@ export default function EarnVaultDetailScreen() {
     /^[a-z0-9-]+$/.test(params.id)
       ? params.id
       : "";
-  const vault = getEarnVault(vaultId);
+  const vault = ACTIVE_EARN_CATALOG.find(({ id }) => id === vaultId);
   const variants = vault ? getEarnVariants(vault.id) : undefined;
   const catalog = useEarnCatalog();
   const item = catalog.view?.items.find(

@@ -21,6 +21,7 @@ import { subscribeToAccountRegistry } from "../../application/accountRegistry";
 import { subscribeToChainRegistry } from "../../application/chainRegistry";
 import { useVaultLifecycle } from "../../application/useVaultLifecycle";
 import { useWalletConnect } from "../../application/useWalletConnect";
+import type { EvmChainConfig } from "../../domain/chain";
 import {
   supportedSessionMethods,
   type SupportedSessionMethod,
@@ -36,6 +37,7 @@ type WalletConnectAuthority =
       phase: "ready";
       revision: number;
       account: AccountRegistrySnapshot["selected"];
+      configuredChains: readonly EvmChainConfig[];
       supportedChains: readonly string[];
     }>;
 
@@ -43,6 +45,8 @@ type WalletConnectController = ReturnType<typeof useWalletConnect>;
 
 type WalletConnectContextValue = Readonly<{
   controller: WalletConnectController;
+  configuredChains: readonly EvmChainConfig[];
+  signingAccountPresent: boolean;
   supportedChains: readonly string[];
   supportedMethods: readonly SupportedSessionMethod[];
   vault: ReturnType<typeof useVaultLifecycle>;
@@ -98,6 +102,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
         let snapshot:
           | Readonly<{
               account: AccountRegistrySnapshot["selected"];
+              configuredChains: readonly EvmChainConfig[];
               supportedChains: readonly string[];
             }>
           | undefined;
@@ -106,6 +111,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
           const chains = await readEvmChainRegistryInTransaction(transaction);
           snapshot = Object.freeze({
             account: accounts.selected,
+            configuredChains: chains.chains,
             supportedChains: Object.freeze(
               chains.chains
                 .filter((chain) => chain.enabled)
@@ -276,12 +282,20 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
     () =>
       Object.freeze({
         controller: walletConnect,
+        configuredChains:
+          authority.phase === "ready" ? authority.configuredChains : [],
+        signingAccountPresent: Boolean(
+          authority.phase === "ready" &&
+          authority.account &&
+          authority.account.type !== "watch",
+        ),
         supportedChains,
         supportedMethods,
         vault,
         authority: proposalAuthority,
       }),
     [
+      authority,
       proposalAuthority,
       supportedChains,
       supportedMethods,

@@ -698,6 +698,11 @@ export function validateEarnCatalogPolicy(
 /** The exact desktop Yearn catalog v2, validated and deeply frozen at import. */
 export const EARN_CATALOG = validateEarnCatalogPolicy(RAW_EARN_CATALOG);
 
+// Keep the versioned policy for decoding existing operations.
+export const ACTIVE_EARN_CATALOG = Object.freeze(
+  EARN_CATALOG.filter((vault) => vault.chainId !== "eip155:747474"),
+);
+
 function actionsFor(
   kind: EarnProductKind,
   variantId: EarnVariantId,

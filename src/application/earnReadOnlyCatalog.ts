@@ -1,6 +1,6 @@
 import type { EvmChainConfig } from "../domain/chain";
 import {
-  EARN_CATALOG,
+  ACTIVE_EARN_CATALOG,
   EARN_CATALOG_VERSION,
   type EarnCatalogDefinition,
   type EarnVariantId,
@@ -110,12 +110,12 @@ function metadataMatchesLocalCatalog(
     evidence.catalogVersion !== EARN_CATALOG_VERSION ||
     !Number.isSafeInteger(evidence.fetchedAtMs) ||
     evidence.fetchedAtMs < 0 ||
-    evidence.products.length !== EARN_CATALOG.length
+    evidence.products.length !== ACTIVE_EARN_CATALOG.length
   ) {
     return false;
   }
 
-  return EARN_CATALOG.every((vault, index) => {
+  return ACTIVE_EARN_CATALOG.every((vault, index) => {
     const product = evidence.products[index];
     return (
       product?.vaultId === vault.id &&
@@ -137,7 +137,7 @@ export function createEarnReadOnlyCatalogView(
     ? metadata
     : undefined;
   const byChain = new Map(chains.map((chain) => [chain.id, chain]));
-  const items = EARN_CATALOG.map((vault, index) => {
+  const items = ACTIVE_EARN_CATALOG.map((vault, index) => {
     const chain = byChain.get(vault.chainId) ?? null;
     return Object.freeze({
       vault,

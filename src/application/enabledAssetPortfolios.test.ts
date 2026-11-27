@@ -32,7 +32,10 @@ import {
 const NOW = 1_787_116_000_000;
 const HASH = `0x${"ab".repeat(32)}` as const;
 const ethereum = DEFAULT_EVM_CHAINS[0]!;
-const base = createEvmChain({ ...DEFAULT_EVM_CHAINS[4]!, enabled: true });
+const base = createEvmChain({
+  ...DEFAULT_EVM_CHAINS.find(({ id }) => id === "eip155:8453")!,
+  enabled: true,
+});
 const account = createWatchOnlyAccount(
   "0x1111111111111111111111111111111111111111",
 );

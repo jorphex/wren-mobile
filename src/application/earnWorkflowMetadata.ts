@@ -1,4 +1,4 @@
-import { EARN_CATALOG, EARN_CATALOG_VERSION } from "../domain/earn";
+import { ACTIVE_EARN_CATALOG, EARN_CATALOG_VERSION } from "../domain/earn";
 import type { EarnWorkflowStep } from "../domain/earnWorkflow";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 
@@ -24,8 +24,8 @@ function matchesFixedCatalog(metadata: EarnCatalogMetadataEvidence): boolean {
     metadata.source === "yearn-kong" &&
     metadata.catalogVersion === EARN_CATALOG_VERSION &&
     Array.isArray(metadata.products) &&
-    metadata.products.length === EARN_CATALOG.length &&
-    EARN_CATALOG.every((vault, index) => {
+    metadata.products.length === ACTIVE_EARN_CATALOG.length &&
+    ACTIVE_EARN_CATALOG.every((vault, index) => {
       const product = metadata.products[index];
       return (
         product?.vaultId === vault.id &&

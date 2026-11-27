@@ -42,7 +42,10 @@ import {
   wrenTextStyles,
 } from "../../src/design/wren";
 import { networkPresentationName } from "../../src/design/networkPresentation";
-import type { EvmChainConfig } from "../../src/domain/chain";
+import {
+  DEFAULT_EVM_CHAINS,
+  type EvmChainConfig,
+} from "../../src/domain/chain";
 
 const displayNameFor = (chain: EvmChainConfig) =>
   networkPresentationName(chain.id, chain.name);
@@ -54,6 +57,18 @@ const compareChains = (left: EvmChainConfig, right: EvmChainConfig) => {
   if (leftNumber > rightNumber) return 1;
   return 0;
 };
+
+const mainnetRank = new Map(
+  DEFAULT_EVM_CHAINS.filter((chain) => !chain.testnet).map((chain, index) => [
+    chain.id,
+    index,
+  ]),
+);
+
+const compareMainnets = (left: EvmChainConfig, right: EvmChainConfig) =>
+  (mainnetRank.get(left.id) ?? mainnetRank.size) -
+    (mainnetRank.get(right.id) ?? mainnetRank.size) ||
+  compareChains(left, right);
 
 export default function NetworksScreen() {
   const database = usePublicDatabase();
@@ -80,8 +95,9 @@ export default function NetworksScreen() {
   const refreshGeneration = useRef(0);
   const mainnets = useMemo(
     () =>
-      snapshot?.chains.filter((chain) => !chain.testnet).sort(compareChains) ??
-      [],
+      snapshot?.chains
+        .filter((chain) => !chain.testnet)
+        .sort(compareMainnets) ?? [],
     [snapshot],
   );
   const testnets = useMemo(

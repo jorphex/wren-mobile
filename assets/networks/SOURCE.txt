@@ -1,0 +1,11 @@
+bsc.png is the yellow BNB Chain symbol from the brand guidelines.
+https://www.bnbchain.org/en/brand-guidelines
+https://www.bnbchain.org/images/brand-guidelines/png/BNB%20Chain_Symbol_Yellow.png
+
+robinhood.jpg is Robinhood_Avatar.jpg from the Feather Symbol folder in the Robinhood Chain brand kit.
+https://docs.robinhood.com/chain/brand-guidelines/
+https://cdn.robinhood.com/robinhood_chain/brand_assets/robinhood-chain-brand-assets-v1.zip
+
+avalanche.png is the C-Chain mark from Ava Labs' Builder Hub, served as a 256px PNG.
+https://github.com/ava-labs/builders-hub/blob/master/constants/l1-chains.json
+https://images.ctfassets.net/gcj8jwzm6086/5VHupNKwnDYJvqMENeV7iJ/3e4b8ff10b69bfa31e70080a4b142cd0/avalanche-avax-logo.svg?fm=png&w=256

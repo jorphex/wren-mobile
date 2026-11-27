@@ -313,7 +313,7 @@ describe("dormant Earn vault position reader", () => {
         readEarnVaultPosition(
           rpc,
           watchAccount,
-          DEFAULT_EVM_CHAINS[4]!,
+          DEFAULT_EVM_CHAINS.find(({ id }) => id === "eip155:8453")!,
           "ethereum-yvusds-1",
         ),
       () =>

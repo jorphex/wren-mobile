@@ -251,14 +251,16 @@ export function ActivityScreen({
                 ) : null
               }
               ListEmptyComponent={
-                <EmptyState
-                  filtered={entries.length === 0 && sourceEntries.length > 0}
-                  onClearFilters={() =>
-                    setFilters(DEFAULT_ACTIVITY_LIST_FILTERS)
-                  }
-                  phase={snapshot.phase}
-                  onRefresh={onRefresh}
-                />
+                <View style={styles.emptyStateInset}>
+                  <EmptyState
+                    filtered={entries.length === 0 && sourceEntries.length > 0}
+                    onClearFilters={() =>
+                      setFilters(DEFAULT_ACTIVITY_LIST_FILTERS)
+                    }
+                    phase={snapshot.phase}
+                    onRefresh={onRefresh}
+                  />
+                </View>
               }
               showsVerticalScrollIndicator={false}
             />
@@ -605,6 +607,7 @@ const styles = StyleSheet.create({
     flexGrow: 0,
     paddingBottom: wrenSpace[4],
   },
+  emptyStateInset: { paddingHorizontal: wrenSpace[3] },
   noticeBlock: { gap: wrenSpace[3], paddingBottom: wrenSpace[4] },
   timelineRowSpacing: {
     borderTopColor: wrenColors.separator,
@@ -649,7 +652,6 @@ const styles = StyleSheet.create({
   empty: {
     gap: wrenSpace[1],
     minHeight: 96,
-    paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[6],
   },
   emptyTitle: {

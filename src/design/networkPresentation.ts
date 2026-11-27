@@ -1,10 +1,13 @@
-/**
- * Product-facing network names. Registry names remain untouched authority;
- * this layer only avoids presenting the ambiguous bare name "Mainnet".
- */
+/** Short display names for recognized networks and their registry defaults. */
 export function networkPresentationName(
   chainId: string,
   registryName: string,
 ): string {
-  return chainId === "eip155:1" ? "Ethereum" : registryName;
+  if (chainId === "eip155:1") return "Ethereum";
+  if (chainId === "eip155:56" && registryName === "BNB Smart Chain")
+    return "BSC";
+  if (chainId === "eip155:4663" && registryName === "Robinhood Chain") {
+    return "Robinhood";
+  }
+  return registryName;
 }

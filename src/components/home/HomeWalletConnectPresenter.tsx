@@ -1,7 +1,5 @@
-import { useRef, type ComponentRef, type RefObject } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
-import type { WalletConnectSessionView } from "../../adapters/walletConnect/client";
 import type { useWalletConnect } from "../../application/useWalletConnect";
 import type { EvmChainConfig } from "../../domain/chain";
 import { networkPresentationName } from "../../design/networkPresentation";
@@ -12,7 +10,6 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
-import { WrenActionShelf } from "../WrenActionShelf";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
@@ -21,19 +18,21 @@ import { WrenStateView } from "../WrenStateView";
 import { WrenInput } from "../WrenInput";
 import { WalletConnectQrScanner } from "../walletConnect";
 import {
+  ConnectedSessions,
+  type useWalletConnectDisconnect,
+  WalletConnectDisconnectReview,
+} from "../walletConnect/ConnectedSessions";
+import {
   presentWalletConnectMethods,
   ungrantedWalletConnectValues,
 } from "../walletConnect/proposalPresentation";
 import {
   formatWalletConnectSessionExpiry,
   presentWalletConnectProposal,
-  presentWalletConnectRequester,
-  presentWalletConnectSessionPermissions,
 } from "../walletConnect/sessionPresentation";
 
 export type HomeWalletConnectSurface = "connections" | "walletconnect" | null;
 export type HomeWalletConnectPairingMode = "paste" | "scanner" | "waiting";
-export type HomeWalletConnectLauncherRef = RefObject<unknown>;
 
 type Controller = ReturnType<typeof useWalletConnect>;
 
@@ -44,13 +43,10 @@ export function HomeWalletConnectPresenter({
   configuredChains,
   controller,
   currentTimeSeconds,
-  disconnectStatus,
-  disconnectStatusTarget,
+  disconnect,
   proposalAuthority,
   onApproveProposal,
   onClose,
-  onDisconnectAll,
-  onDisconnectSession,
   onPair,
   onPairScannedUri,
   onRejectProposal,
@@ -69,8 +65,7 @@ export function HomeWalletConnectPresenter({
   configuredChains: readonly EvmChainConfig[];
   controller: Controller;
   currentTimeSeconds: number;
-  disconnectStatus: string | undefined;
-  disconnectStatusTarget: RefObject<unknown>;
+  disconnect: ReturnType<typeof useWalletConnectDisconnect>;
   proposalAuthority: Readonly<{
     readonly revision: number;
     readonly account:
@@ -89,13 +84,6 @@ export function HomeWalletConnectPresenter({
     }>,
   ) => void;
   onClose: () => void;
-  onDisconnectAll: (launcher: HomeWalletConnectLauncherRef) => void;
-  onDisconnectSession: (
-    id: string,
-    name: string,
-    origin: string,
-    launcher: HomeWalletConnectLauncherRef,
-  ) => void;
   onPair: () => void;
   onPairScannedUri: (uri: string) => Promise<void>;
   onRejectProposal: () => void;
@@ -295,16 +283,13 @@ export function HomeWalletConnectPresenter({
       >
         {activeSurface === "connections" ? (
           <ConnectedSessions
+            {...disconnect.sessionProps}
             configuredChains={configuredChains}
             controller={controller}
-            disconnectStatus={disconnectStatus}
-            disconnectStatusTarget={disconnectStatusTarget}
             onConnect={() => {
               onSetPairingMode("scanner");
               onSetSurface("walletconnect");
             }}
-            onDisconnectAll={onDisconnectAll}
-            onDisconnectSession={onDisconnectSession}
             signingAccountPresent={signingAccountPresent}
           />
         ) : activeSurface === "walletconnect" ? (
@@ -324,136 +309,8 @@ export function HomeWalletConnectPresenter({
           />
         ) : null}
       </WrenSheet>
+      <WalletConnectDisconnectReview {...disconnect.reviewProps} />
     </>
-  );
-}
-
-function ConnectedSessions({
-  configuredChains,
-  controller,
-  disconnectStatus,
-  disconnectStatusTarget,
-  onConnect,
-  onDisconnectAll,
-  onDisconnectSession,
-  signingAccountPresent,
-}: Readonly<{
-  configuredChains: readonly EvmChainConfig[];
-  controller: Controller;
-  disconnectStatus: string | undefined;
-  disconnectStatusTarget: RefObject<unknown>;
-  onConnect: () => void;
-  onDisconnectAll: (launcher: HomeWalletConnectLauncherRef) => void;
-  onDisconnectSession: (
-    id: string,
-    name: string,
-    origin: string,
-    launcher: HomeWalletConnectLauncherRef,
-  ) => void;
-  signingAccountPresent: boolean;
-}>) {
-  const disconnectAllLauncher = useRef<ComponentRef<typeof Pressable>>(null);
-  if (controller.state.status === "starting") {
-    return (
-      <WrenStateView
-        compact
-        kind="loading"
-        message="Starting WalletConnect…"
-        title="Starting…"
-      />
-    );
-  }
-  if (controller.state.status === "disabled") {
-    return (
-      <WrenStateView
-        compact
-        kind="empty"
-        message="WalletConnect is not configured in this build."
-        title="Not configured"
-      />
-    );
-  }
-  if (controller.state.status === "error") {
-    return (
-      <WrenStateView
-        compact
-        actionLabel="Try again"
-        kind="error"
-        message="Could not load connected apps."
-        onAction={controller.retryStart}
-        title="WalletConnect unavailable"
-      />
-    );
-  }
-  return (
-    <View
-      accessibilityLiveRegion="polite"
-      ref={disconnectStatusTarget as RefObject<View>}
-      style={styles.sessionFlow}
-    >
-      {disconnectStatus ? (
-        <WrenNotice message={disconnectStatus} title="Connection updated" />
-      ) : null}
-      {controller.state.sessions === 0 ? (
-        signingAccountPresent ? (
-          <WrenStateView
-            compact
-            actionLabel="Connect an app"
-            kind="empty"
-            message="Scan a WalletConnect QR code or paste its URI."
-            onAction={onConnect}
-            title="No connected apps"
-          />
-        ) : (
-          <WrenStateView
-            compact
-            kind="empty"
-            message="Select a signing account to connect an app."
-            title="Signing account required"
-          />
-        )
-      ) : (
-        <>
-          {controller.state.sessionViews.map((session) => (
-            <SessionPermissionRow
-              configuredChains={configuredChains}
-              disconnectBusy={controller.busy}
-              key={session.id}
-              onDisconnect={(launcher) =>
-                onDisconnectSession(
-                  session.id,
-                  session.name,
-                  session.url,
-                  launcher,
-                )
-              }
-              session={session}
-            />
-          ))}
-          <WrenActionShelf>
-            <WrenButton
-              disabled={controller.busy || !signingAccountPresent}
-              label="Connect another"
-              onPress={onConnect}
-              variant="secondary"
-            />
-            <WrenButton
-              ref={disconnectAllLauncher}
-              accessibilityHint="Opens a review before disconnecting every app"
-              disabled={controller.busy}
-              label="Disconnect all"
-              onPress={() => onDisconnectAll(disconnectAllLauncher)}
-              variant="secondary"
-            />
-          </WrenActionShelf>
-        </>
-      )}
-      {controller.state.message ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {controller.state.message}
-        </Text>
-      ) : null}
-    </View>
   );
 }
 
@@ -624,74 +481,8 @@ function PairingContent({
   );
 }
 
-function SessionPermissionRow({
-  configuredChains,
-  disconnectBusy,
-  onDisconnect,
-  session,
-}: Readonly<{
-  configuredChains: readonly EvmChainConfig[];
-  disconnectBusy: boolean;
-  onDisconnect: (launcher: HomeWalletConnectLauncherRef) => void;
-  session: WalletConnectSessionView;
-}>) {
-  const disconnectLauncher = useRef<ComponentRef<typeof Pressable>>(null);
-  const permissions = presentWalletConnectSessionPermissions(
-    session,
-    configuredChains,
-  );
-  const requester = presentWalletConnectRequester({
-    label: session.name,
-    url: session.url,
-  });
-  return (
-    <WrenLedgerSection
-      footer={
-        <WrenButton
-          ref={disconnectLauncher}
-          accessibilityLabel={`Disconnect ${requester.label}`}
-          disabled={disconnectBusy}
-          label="Disconnect"
-          onPress={() => onDisconnect(disconnectLauncher)}
-          variant="secondary"
-        />
-      }
-      title={requester.label}
-    >
-      <WrenFactRow
-        label="Origin"
-        value={requester.url || "Not provided"}
-        valueRole="technical"
-      />
-      {session.permissionsAvailable ? (
-        <>
-          <WrenFactRow
-            label="Account"
-            value={permissions.account}
-            valueRole="technical"
-          />
-          <WrenFactRow label="Networks" value={permissions.networks} />
-          <WrenFactRow
-            label="Methods"
-            value={permissions.methods}
-            valueRole="technical"
-          />
-        </>
-      ) : (
-        <WrenFactRow
-          emphasis="warning"
-          label="Permissions"
-          value="Not provided"
-        />
-      )}
-      <WrenFactRow label="Expires" value={permissions.expires} />
-    </WrenLedgerSection>
-  );
-}
-
 const styles = StyleSheet.create({
   reviewFlow: { gap: wrenSpace[4] },
-  sessionFlow: { gap: wrenSpace[3] },
   pairingFlow: { gap: wrenSpace[3] },
   pairingRecoveryActions: { flexDirection: "row", gap: wrenSpace[2] },
   pairingRecoveryActionsLargeText: { flexDirection: "column" },

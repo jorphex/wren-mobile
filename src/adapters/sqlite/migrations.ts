@@ -5,6 +5,7 @@ import { canonicalizeAccountLabel } from "../../domain/accountProfile";
 import {
   createEvmChain,
   DEFAULT_EVM_CHAINS,
+  RETIRED_BUILT_IN_CHAIN_IDS,
   type EvmChainConfig,
 } from "../../domain/chain";
 import {
@@ -87,7 +88,8 @@ import {
 // Presentation-only provenance: it lets the pending-backup reminder be keyed
 // to origin so imported material, which arrived already backed up, stops
 // nagging. No secret, signing authority, or account state is added.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 31;
+// v32 refreshes the built-in network list while retaining retired chain rows.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 32;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -211,6 +213,12 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
 
     await validateChainPersistence(transaction);
+
+    if (currentVersion > 3 && currentVersion < 32) {
+      await seedDefaultChains(transaction);
+      await retireLegacyBuiltInChains(transaction);
+      await validateChainPersistence(transaction);
+    }
 
     if (currentVersion < 30) {
       await migrateDefaultBaseRpcEndpoint(transaction);
@@ -1575,7 +1583,7 @@ interface SettingsRow {
 
 async function seedDefaultChains(database: SQLiteDatabase) {
   for (const chain of DEFAULT_EVM_CHAINS) {
-    await database.runAsync(
+    const inserted = await database.runAsync(
       `INSERT INTO chains (
          id, name, native_currency_name, native_currency_symbol,
          native_currency_decimals, explorer_url, source, enabled, testnet
@@ -1585,6 +1593,7 @@ async function seedDefaultChains(database: SQLiteDatabase) {
        ) ON CONFLICT(id) DO NOTHING`,
       chainParameters(chain),
     );
+    if (inserted.changes === 0) continue;
     for (const [position, endpoint] of chain.rpcEndpoints.entries()) {
       await database.runAsync(
         `INSERT INTO rpc_endpoints (chain_id, endpoint_id, position, url, enabled)
@@ -1608,6 +1617,37 @@ async function seedDefaultChains(database: SQLiteDatabase) {
      VALUES (1, $selectedChainId)
      ON CONFLICT(singleton) DO NOTHING`,
     { $selectedChainId: mainnet.id },
+  );
+}
+
+async function retireLegacyBuiltInChains(database: SQLiteDatabase) {
+  // Keep the rows and endpoints for history and foreign-key references.
+  for (const id of RETIRED_BUILT_IN_CHAIN_IDS) {
+    await database.runAsync(
+      "UPDATE chains SET enabled = 0 WHERE source = 'builtin' AND id = $id",
+      { $id: id },
+    );
+  }
+  const selectionNeedsRepair = await database.getFirstAsync(
+    `SELECT 1 FROM wallet_settings
+     JOIN chains ON chains.id = wallet_settings.selected_chain_id
+     WHERE singleton = 1 AND chains.enabled = 0`,
+  );
+  if (!selectionNeedsRepair) return;
+
+  const fallback = await database.getFirstAsync<{ readonly id: string }>(
+    `SELECT id FROM chains WHERE enabled = 1
+     ORDER BY (id = 'eip155:1') DESC, rowid ASC LIMIT 1`,
+  );
+  const fallbackId = fallback?.id ?? "eip155:1";
+  if (!fallback) {
+    await database.runAsync("UPDATE chains SET enabled = 1 WHERE id = $id", {
+      $id: fallbackId,
+    });
+  }
+  await database.runAsync(
+    "UPDATE wallet_settings SET selected_chain_id = $id WHERE singleton = 1",
+    { $id: fallbackId },
   );
 }
 

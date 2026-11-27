@@ -315,15 +315,19 @@ and write. Account or chain deletion cascades these rows.
 ## Earn
 
 Pin the curated desktop catalog-v2 semantics. Snapshot and validate its descriptors against
-an independent golden digest. The fixed-purpose Kong adapter sends no account or caller
-query. Join only bounded `third-party-unverified` observations to the local catalog identities.
+an independent golden digest. The active catalog lists Ethereum and Base vaults. Keep the retired
+Katana descriptors for existing workflows and history. The fixed-purpose Kong adapter requests
+the Ethereum and Base lists without account data. Join only bounded `third-party-unverified`
+observations to the local catalog identities.
 
 The per-vault reader derives deposit asset, shares, asset equivalent, and yvUSD cooldown from
 catalog-owned calls at one EIP-1898 block hash. Reread the block and live chain. A malformed
-call fails the snapshot. The overview shows the fixed catalog and optional Kong observations.
+call fails the snapshot. The overview leads with locked yvUSD's estimate. For staked yBOLD, use
+the higher of Yearn's weekly net APY and net oracle APY.
 Detail reads at most one account and vault position on its configured chain.
 
-Qualification-only actions cover pinned Ethereum, Base, and Katana vaults. Serialize allowance
+Qualification-only actions use pinned vault descriptors. New capital requires a match in the
+active Ethereum and Base catalog. Serialize allowance
 reset, exact approval, and action. Bind each step to fresh configured-RPC preflight, native
 review, and its atomic workflow and outbox association. Submit each step at most once.
 Recover receipts without signing or resubmitting.

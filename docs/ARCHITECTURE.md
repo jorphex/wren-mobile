@@ -11,11 +11,11 @@ There is no migration or synchronization protocol between the products.
 
 ## Current state
 
-**Wren Mobile 0.1.0 · 2026-11-26**
+**Wren Mobile 0.1.0 · 2026-11-27**
 
 | Schema                   | Current version | What it describes                                                                                                                     |
 | ------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Public SQLite database   | 31              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
+| Public SQLite database   | 32              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
 | Native capability status | 8               | Status fields and per-flow capabilities reported by the vault. See [`WrenVaultStatus`](../modules/wren-vault/src/WrenVault.types.ts). |
 
 The database and the native status report use separate version numbers. SQLite v8 was a database
@@ -95,8 +95,8 @@ replacement so it cannot race onboarding unmount.
 ### Routes and presentation
 
 Wallet, Activity, and Control are Expo Router tabs. Wallet owns the account switcher and
-connected-app sheet because they share live account and WalletConnect authority. Open Contacts
-and Networks from Control.
+WalletConnect pairing. Wallet and Control show connected apps in their own sheets using the
+same WalletConnect controller. Open Contacts and Networks from Control.
 
 Pushed Assets, Earn, Contacts, Networks, and Send routes share Wren screen, list, state, input,
 button, and evidence components. Onboarding, account detail, Home, Receive, Activity, Inspector,
@@ -131,6 +131,8 @@ revoke only sessions whose same-namespace chain, account, and method grants can 
 
 SQLite stores validated built-in and custom EVM chains, ordered RPC endpoints, and one
 Home-network selection. Migration verifies tables, indexes, foreign keys, and check constraints.
+Networks lists built-in mainnets in DefiLlama TVL order from 2026-11-27. Retired Gnosis and Katana
+built-ins remain disabled in SQLite so local history keeps its chain references.
 Neither `user_version` nor object names prove validity. Decode data through the domain constructors. A registry read decodes every chain and selection
 in one exclusive snapshot. Invalid, missing, disabled, or partial state fails closed. Only
 committed application mutations notify mounted consumers. Consumers reread the SQLite snapshot.

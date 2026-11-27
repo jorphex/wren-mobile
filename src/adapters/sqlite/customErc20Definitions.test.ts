@@ -76,7 +76,7 @@ function sqliteAdapter(
 }
 
 const mainnet = DEFAULT_EVM_CHAINS[0]!;
-const base = DEFAULT_EVM_CHAINS[4]!;
+const base = DEFAULT_EVM_CHAINS.find(({ id }) => id === "eip155:8453")!;
 const USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const SELECT_STORED_ROW = `
   SELECT chain_id, contract_address_key, contract_address, name, symbol,

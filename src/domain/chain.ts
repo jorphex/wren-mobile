@@ -294,7 +294,18 @@ const SEPOLIA_ETHER: EvmNativeCurrencyInput = {
   decimals: 18,
 };
 
-/** Built-ins mirrored from desktop Wren; only Ethereum mainnet starts enabled. */
+export const RETIRED_BUILT_IN_CHAIN_IDS: readonly Eip155ChainId[] =
+  Object.freeze(["eip155:100", "eip155:747474"]);
+
+export function isRetiredBuiltInChain(
+  chain: Pick<EvmChainConfig, "id" | "source">,
+): boolean {
+  return (
+    chain.source === "builtin" && RETIRED_BUILT_IN_CHAIN_IDS.includes(chain.id)
+  );
+}
+
+/** Mainnets follow https://defillama.com/chains TVL as of 2026-11-27. Only Ethereum starts enabled. */
 export const DEFAULT_EVM_CHAINS: readonly EvmChainConfig[] = Object.freeze([
   builtinChain(
     1,
@@ -304,18 +315,32 @@ export const DEFAULT_EVM_CHAINS: readonly EvmChainConfig[] = Object.freeze([
     "https://ethereum-rpc.publicnode.com",
   ),
   builtinChain(
-    10,
-    "Optimism",
+    8453,
+    "Base",
     ETHER,
-    "https://optimistic.etherscan.io",
-    "https://optimism-rpc.publicnode.com",
+    "https://basescan.org",
+    "https://mainnet.base.org",
   ),
   builtinChain(
-    100,
-    "Gnosis",
-    { name: "xDAI", symbol: "xDAI", decimals: 18 },
-    "https://blockscout.com/xdai/mainnet",
-    "https://rpc.gnosischain.com",
+    56,
+    "BNB Smart Chain",
+    { name: "BNB", symbol: "BNB", decimals: 18 },
+    "https://bscscan.com",
+    "https://bsc-dataseed.bnbchain.org",
+  ),
+  builtinChain(
+    42161,
+    "Arbitrum",
+    ETHER,
+    "https://arbiscan.io",
+    "https://arbitrum-one-rpc.publicnode.com",
+  ),
+  builtinChain(
+    4663,
+    "Robinhood Chain",
+    ETHER,
+    "https://robinhoodchain.blockscout.com",
+    "https://rpc.mainnet.chain.robinhood.com",
   ),
   builtinChain(
     137,
@@ -325,25 +350,18 @@ export const DEFAULT_EVM_CHAINS: readonly EvmChainConfig[] = Object.freeze([
     "https://polygon-bor-rpc.publicnode.com",
   ),
   builtinChain(
-    8453,
-    "Base",
-    ETHER,
-    "https://basescan.org",
-    "https://mainnet.base.org",
+    43114,
+    "Avalanche",
+    { name: "Avalanche", symbol: "AVAX", decimals: 18 },
+    "https://snowtrace.io",
+    "https://api.avax.network/ext/bc/C/rpc",
   ),
   builtinChain(
-    747474,
-    "Katana",
+    10,
+    "Optimism",
     ETHER,
-    "https://katanascan.com",
-    "https://rpc.katana.network",
-  ),
-  builtinChain(
-    42161,
-    "Arbitrum",
-    ETHER,
-    "https://arbiscan.io",
-    "https://arbitrum-one-rpc.publicnode.com",
+    "https://optimistic.etherscan.io",
+    "https://optimism-rpc.publicnode.com",
   ),
   builtinChain(
     84532,

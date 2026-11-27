@@ -18,6 +18,12 @@ import {
   MAX_CUSTOM_ERC20_DEFINITIONS,
 } from "./customErc20Definitions";
 import {
+  listEvmChainConfigs,
+  readEvmChainRegistry,
+  setEvmChainEnabled,
+  setSelectedEvmChain,
+} from "./chains";
+import {
   migratePublicDatabase,
   PUBLIC_DATABASE_SCHEMA_VERSION,
 } from "./migrations";
@@ -241,6 +247,77 @@ function dropV26PhaseOnePersistenceFixture(database: DatabaseSync): void {
 }
 
 describe("public database migrations", () => {
+  test("upgrades v31 defaults without deleting retired-chain records or overwriting custom RPCs", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    await migratePublicDatabase(adapter);
+    database.exec(`
+      DELETE FROM chains WHERE id IN ('eip155:56', 'eip155:4663', 'eip155:43114');
+      INSERT INTO chains VALUES
+        ('eip155:100', 'Gnosis', 'xDAI', 'xDAI', 18, NULL, 'builtin', 1, 0),
+        ('eip155:747474', 'Katana', 'Ether', 'ETH', 18, NULL, 'builtin', 1, 0),
+        ('eip155:56', 'My BSC', 'BNB', 'BNB', 18, NULL, 'custom', 0, 0);
+      INSERT INTO rpc_endpoints VALUES
+        ('eip155:100', 'rpc-1', 0, 'https://gnosis.example/', 1),
+        ('eip155:747474', 'rpc-1', 0, 'https://katana.example/', 1),
+        ('eip155:56', 'my-rpc', 0, 'https://bsc.example/', 1);
+      INSERT INTO asset_price_observations (chain_id, asset_id, kind, entry_phase, retrieved_at)
+        VALUES ('eip155:747474', 'eip155:747474/native', 'native', 'missing', 7);
+      UPDATE wallet_settings SET selected_chain_id = 'eip155:747474';
+      UPDATE chains SET enabled = 0 WHERE id = 'eip155:1';
+      UPDATE rpc_endpoints SET url = 'https://base.example/' WHERE chain_id = 'eip155:8453';
+      PRAGMA user_version = 31;
+    `);
+
+    await migratePublicDatabase(adapter);
+    const registry = await readEvmChainRegistry(adapter);
+    assert.equal(registry.selected.id, "eip155:1");
+    assert.deepEqual(
+      registry.chains.map(({ id }) => id).sort(),
+      DEFAULT_EVM_CHAINS.map(({ id }) => id).sort(),
+    );
+    for (const id of ["eip155:100", "eip155:747474"]) {
+      const archived = (await listEvmChainConfigs(adapter)).find(
+        (chain) => chain.id === id,
+      );
+      assert.equal(archived?.enabled, false);
+      assert.equal(archived?.source, "builtin");
+      await assert.rejects(setEvmChainEnabled(adapter, id, true), /retired/);
+      await assert.rejects(setSelectedEvmChain(adapter, id), /enabled/);
+    }
+    assert.equal(
+      registry.chains.find(({ id }) => id === "eip155:56")?.source,
+      "custom",
+    );
+    assert.equal(
+      registry.chains.find(({ id }) => id === "eip155:56")?.rpcEndpoints[0]
+        ?.url,
+      "https://bsc.example/",
+    );
+    assert.equal(
+      registry.chains.find(({ id }) => id === "eip155:8453")?.rpcEndpoints[0]
+        ?.url,
+      "https://base.example/",
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT retrieved_at FROM asset_price_observations WHERE chain_id = 'eip155:747474'",
+        )
+        .get()?.retrieved_at,
+      7,
+    );
+    assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.equal(
+      database.prepare("PRAGMA user_version").get()?.user_version,
+      PUBLIC_DATABASE_SCHEMA_VERSION,
+    );
+
+    await migratePublicDatabase(adapter);
+    assert.deepEqual(await readEvmChainRegistry(adapter), registry);
+    database.close();
+  });
+
   test("repairs the canonical built-in Base receipt endpoint after v29", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
@@ -653,12 +730,15 @@ describe("public database migrations", () => {
     );
     assert.equal(
       database.prepare("SELECT count(*) AS count FROM chains").get()?.count,
-      10,
+      DEFAULT_EVM_CHAINS.length,
     );
     assert.equal(
       database.prepare("SELECT count(*) AS count FROM rpc_endpoints").get()
         ?.count,
-      10,
+      DEFAULT_EVM_CHAINS.reduce(
+        (count, chain) => count + chain.rpcEndpoints.length,
+        0,
+      ),
     );
     const privacy = database
       .prepare("SELECT singleton, preference FROM balance_privacy_settings")
@@ -1326,7 +1406,7 @@ describe("public database migrations", () => {
     );
     assert.equal(
       database.prepare("SELECT count(*) AS count FROM chains").get()?.count,
-      10,
+      DEFAULT_EVM_CHAINS.length,
     );
     assert.equal(
       database.prepare("SELECT count(*) AS count FROM wallet_settings").get()

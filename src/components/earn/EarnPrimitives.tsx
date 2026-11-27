@@ -86,7 +86,12 @@ export function EarnVaultRow({
 }) {
   const { width } = useWindowDimensions();
   const stacked = useWrenLargeTextLayout() || width < 360;
-  const observation = earnVariantObservation(item);
+  const locked = item.vault.kind === "yvUSD";
+  const observation = earnVariantObservation(
+    item,
+    locked ? "locked" : undefined,
+  );
+  const apyLabel = `${locked ? "Locked · " : ""}${observation?.apy.label ?? "APY"}`;
   const apy = observation
     ? formatUntrustedEarnPercent(observation.apy.value)
     : "—";
@@ -100,7 +105,7 @@ export function EarnVaultRow({
         ? "Network off"
         : "Network unavailable";
   const metadataLabel = observation
-    ? `third-party unverified APY ${apy}, risk ${risk}`
+    ? `third-party unverified ${apyLabel} ${apy}, risk ${risk}`
     : "Yearn market data unavailable";
   return (
     <Pressable
@@ -142,9 +147,7 @@ export function EarnVaultRow({
             ]}
           >
             <Text style={styles.vaultApy}>{apy}</Text>
-            <Text style={styles.vaultApyLabel}>
-              {observation?.apy.label ?? "APY"}
-            </Text>
+            <Text style={styles.vaultApyLabel}>{apyLabel}</Text>
           </View>
         </View>
         {networkStatus ? (

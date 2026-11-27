@@ -190,7 +190,11 @@ test("disabled and wrong-chain vault authority is unavailable", () => {
   });
   assert.throws(() => createEarnPositionAuthority(watch, disabled, vaultId));
   assert.throws(() =>
-    createEarnPositionAuthority(watch, DEFAULT_EVM_CHAINS[4]!, vaultId),
+    createEarnPositionAuthority(
+      watch,
+      DEFAULT_EVM_CHAINS.find(({ id }) => id === "eip155:8453")!,
+      vaultId,
+    ),
   );
 });
 

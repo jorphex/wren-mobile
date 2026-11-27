@@ -167,7 +167,7 @@ describe("EVM chain configuration", () => {
     );
   });
 
-  test("deep-freezes created configurations and desktop-parity defaults", () => {
+  test("deep-freezes created configurations and TVL-ordered defaults", () => {
     const chain = createEvmChain(validInput());
     assert.equal(Object.isFrozen(chain), true);
     assert.equal(Object.isFrozen(chain.nativeCurrency), true);
@@ -178,12 +178,13 @@ describe("EVM chain configuration", () => {
       DEFAULT_EVM_CHAINS.map((entry) => entry.id),
       [
         "eip155:1",
-        "eip155:10",
-        "eip155:100",
-        "eip155:137",
         "eip155:8453",
-        "eip155:747474",
+        "eip155:56",
         "eip155:42161",
+        "eip155:4663",
+        "eip155:137",
+        "eip155:43114",
+        "eip155:10",
         "eip155:84532",
         "eip155:11155111",
         "eip155:11155420",
@@ -198,14 +199,14 @@ describe("EVM chain configuration", () => {
       assert.match(entry.rpcEndpoints[0]?.url ?? "", /^https:\/\//);
     }
     assert.equal(
-      DEFAULT_EVM_CHAINS.find((entry) => entry.id === "eip155:100")
+      DEFAULT_EVM_CHAINS.find((entry) => entry.id === "eip155:56")
         ?.rpcEndpoints[0]?.url,
-      "https://rpc.gnosischain.com/",
+      "https://bsc-dataseed.bnbchain.org/",
     );
     assert.equal(
-      DEFAULT_EVM_CHAINS.find((entry) => entry.id === "eip155:747474")
+      DEFAULT_EVM_CHAINS.find((entry) => entry.id === "eip155:4663")
         ?.rpcEndpoints[0]?.url,
-      "https://rpc.katana.network/",
+      "https://rpc.mainnet.chain.robinhood.com/",
     );
   });
 });

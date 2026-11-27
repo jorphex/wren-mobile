@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { DEFAULT_EVM_CHAINS } from "../domain/chain";
-import { EARN_CATALOG } from "../domain/earn";
+import { ACTIVE_EARN_CATALOG, EARN_CATALOG } from "../domain/earn";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import {
   createEarnReadOnlyCatalogView,
@@ -26,7 +26,7 @@ function metadataEvidence(): EarnCatalogMetadataEvidence {
     catalogVersion: 2,
     fetchedAtMs: 123,
     products: Object.freeze(
-      EARN_CATALOG.map((vault) =>
+      ACTIVE_EARN_CATALOG.map((vault) =>
         Object.freeze({
           vaultId: vault.id,
           chainId: vault.chainId,
@@ -45,11 +45,16 @@ test("local catalog order and chain enablement remain authoritative", () => {
   const view = createEarnReadOnlyCatalogView(DEFAULT_EVM_CHAINS);
   assert.deepEqual(
     view.items.map(({ vault }) => vault.id),
-    EARN_CATALOG.map(({ id }) => id),
+    [
+      "ethereum-yvusd",
+      "ethereum-yvusds-1",
+      "ethereum-yvweth-1",
+      "ethereum-ybold",
+      "base-yvusdc-h",
+    ],
   );
   assert.equal(view.items[0]?.networkAvailability, "enabled");
   assert.equal(view.items[4]?.networkAvailability, "disabled");
-  assert.equal(view.items[5]?.networkAvailability, "disabled");
   assert.equal(view.metadataTrust, "unavailable");
   assert.ok(Object.isFrozen(view));
   assert.ok(Object.isFrozen(view.items));
@@ -75,7 +80,7 @@ test("remote identity or ordering drift discards all optional metadata", () => {
   assert.ok(view.items.every(({ metadata }) => metadata === null));
   assert.deepEqual(
     view.items.map(({ vault }) => vault.id),
-    EARN_CATALOG.map(({ id }) => id),
+    ACTIVE_EARN_CATALOG.map(({ id }) => id),
   );
 });
 

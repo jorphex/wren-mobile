@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  ACTIVE_EARN_CATALOG,
   EARN_CATALOG,
   EARN_YBOLD_ZAP_ADDRESS,
   EARN_YVUSD_ZAP_ADDRESS,
@@ -187,7 +188,7 @@ async function expectFailure(
 }
 
 describe("fixed-purpose Yearn Kong catalog metadata adapter", () => {
-  test("sends one immutable account-free request and releases local identities only", async () => {
+  test("sends fixed account-free requests for the active chains and releases local identities only", async () => {
     const { adapter, transport } = adapterFor([
       ...kongRows(),
       {
@@ -198,17 +199,23 @@ describe("fixed-purpose Yearn Kong catalog metadata adapter", () => {
     ]);
 
     const evidence = await adapter.fetch();
-    assert.equal(transport.calls.length, 1);
-    const call = transport.calls[0]!;
-    assert.equal(call.url, YEARN_KONG_VAULT_LIST_URL);
-    assert.equal(call.init.method, "GET");
-    assert.deepEqual(call.init.headers, { accept: "application/json" });
-    assert.equal(call.init.credentials, "omit");
-    assert.equal(call.init.redirect, "error");
-    assert.equal(call.init.referrerPolicy, "no-referrer");
-    assert.equal(call.init.body, undefined);
+    assert.deepEqual(
+      transport.calls.map(({ url }) => url),
+      [
+        `${YEARN_KONG_VAULT_LIST_URL}/1?origin=yearn`,
+        `${YEARN_KONG_VAULT_LIST_URL}/8453?origin=yearn`,
+      ],
+    );
+    for (const { init } of transport.calls) {
+      assert.equal(init.method, "GET");
+      assert.deepEqual(init.headers, { accept: "application/json" });
+      assert.equal(init.credentials, "omit");
+      assert.equal(init.redirect, "error");
+      assert.equal(init.referrerPolicy, "no-referrer");
+      assert.equal(init.body, undefined);
+    }
     assert.equal(
-      JSON.stringify([call.url, call.init]).includes(
+      JSON.stringify(transport.calls).includes(
         "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
       ),
       false,
@@ -225,7 +232,7 @@ describe("fixed-purpose Yearn Kong catalog metadata adapter", () => {
         chainId,
         address,
       })),
-      EARN_CATALOG.map(({ id: vaultId, chainId, address }) => ({
+      ACTIVE_EARN_CATALOG.map(({ id: vaultId, chainId, address }) => ({
         vaultId,
         chainId,
         address,
@@ -251,6 +258,35 @@ describe("fixed-purpose Yearn Kong catalog metadata adapter", () => {
     assert.equal(Object.isFrozen(evidence.products[0]), true);
     assert.equal(Object.isFrozen(evidence.products[0]?.observation), true);
     assert.equal(Object.isFrozen(evidence.products[0]?.variants), true);
+  });
+
+  test("uses Yearn's staked yBOLD estimate without applying it to direct yBOLD", async () => {
+    const rows = kongRows();
+    const yBold = EARN_CATALOG.find(({ id }) => id === "ethereum-ybold")!;
+    const direct = rows.find(
+      ({ address }) => address === yBold.address.toLowerCase(),
+    )!;
+    const staked = rows.find(
+      ({ address }) => address === yBold.companions?.[0]?.address.toLowerCase(),
+    )!;
+    direct.performance = { oracle: { netAPY: 0.071 } };
+    for (const weeklyNet of [0.92367, 0.04, null]) {
+      staked.performance = {
+        estimated: { apy: 0.05 },
+        historical: { weeklyNet },
+        oracle: { netAPY: 0.0637 },
+      };
+      const evidence = await adapterFor(rows).adapter.fetch();
+      const product = evidence.products.find(
+        ({ vaultId }) => vaultId === yBold.id,
+      )!;
+      assert.equal(product.variants[0]?.observation?.apy.value, 0.071);
+      assert.deepEqual(product.variants[1]?.observation?.apy, {
+        label: "Est. APY",
+        source: "yearn-ybold-estimate",
+        value: Math.max(weeklyNet ?? 0, 0.0637),
+      });
+    }
   });
 
   test("fails each selected product closed on missing, duplicate, invalid, or ineligible rows", async () => {

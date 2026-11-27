@@ -3,6 +3,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import {
   canonicalizeEip155ChainId,
   createEvmChain,
+  isRetiredBuiltInChain,
   type Eip155ChainId,
   type EvmChainConfig,
 } from "../../domain/chain";
@@ -132,7 +133,9 @@ export async function readSelectedEvmChainConfig(
       transaction,
       canonicalizeEip155ChainId(settings[0].selected_chain_id),
     );
-    if (!selected.enabled) throw new Error("Selected chain is disabled");
+    if (!selected.enabled || isRetiredBuiltInChain(selected)) {
+      throw new Error("Selected chain is disabled");
+    }
   });
   if (!selected) throw new Error("Selected chain is missing");
   return selected;
@@ -169,7 +172,11 @@ export async function readEvmChainRegistryInTransaction(
     readonly selected: EvmChainConfig;
   }>
 > {
-  const chains = await listEvmChainConfigsInTransaction(database);
+  const chains = Object.freeze(
+    (await listEvmChainConfigsInTransaction(database)).filter(
+      (chain) => !isRetiredBuiltInChain(chain),
+    ),
+  );
   const settings = await database.getAllAsync<SelectedChainRow>(
     "SELECT singleton, selected_chain_id FROM wallet_settings",
   );
@@ -190,6 +197,9 @@ export async function saveEvmChainConfig(
   config: EvmChainConfig,
 ): Promise<EvmChainConfig> {
   const canonical = revalidateConfig(config);
+  if (isRetiredBuiltInChain(canonical)) {
+    throw new Error("Cannot edit a retired built-in chain");
+  }
   await database.withExclusiveTransactionAsync(async (transaction) => {
     const existing = await transaction.getFirstAsync<{
       readonly source: string;
@@ -274,7 +284,12 @@ export async function setSelectedEvmChain(
       { $id: id },
     );
     const target = await readEvmChainConfigById(transaction, id);
-    if (!chain || chain.enabled !== 1 || !target.enabled) {
+    if (
+      !chain ||
+      chain.enabled !== 1 ||
+      !target.enabled ||
+      isRetiredBuiltInChain(target)
+    ) {
       throw new Error("Selected chain must exist and be enabled");
     }
     const result = await transaction.runAsync(
@@ -296,12 +311,15 @@ export async function setEvmChainEnabled(
   if (typeof enabled !== "boolean")
     throw new Error("Invalid chain enabled flag");
   await database.withExclusiveTransactionAsync(async (transaction) => {
-    const chain = await transaction.getFirstAsync<{ readonly enabled: number }>(
-      "SELECT enabled FROM chains WHERE id = $id",
-      { $id: id },
-    );
+    const chain = await transaction.getFirstAsync<{
+      readonly enabled: number;
+      readonly source: EvmChainConfig["source"];
+    }>("SELECT enabled, source FROM chains WHERE id = $id", { $id: id });
     if (!chain || (chain.enabled !== 0 && chain.enabled !== 1)) {
       throw new Error("Persisted chain is missing or corrupt");
+    }
+    if (isRetiredBuiltInChain({ id, source: chain.source })) {
+      throw new Error("Cannot change a retired built-in chain");
     }
     if (!enabled) {
       const selectedRows = await transaction.getAllAsync<SelectedChainRow>(

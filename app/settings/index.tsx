@@ -146,15 +146,6 @@ export default function SettingsScreen() {
           subtitle="Export or restore selected settings. Not a wallet backup."
           title="Data"
         />
-        <WrenListRow
-          accessibilityHint="Opens version and license information"
-          leading={
-            <WrenIcon color={wrenColors.textSecondary} name="info" size={19} />
-          }
-          onPress={() => void navigateOnce("/settings/about")}
-          showChevron
-          title="About Wren"
-        />
       </WrenListSection>
     </WrenScreen>
   );

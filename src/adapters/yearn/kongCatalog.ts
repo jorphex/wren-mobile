@@ -2,7 +2,7 @@ import { getAddress } from "ethers";
 import { cancelResponseBody, readJsonBody } from "../readJsonBody";
 
 import {
-  EARN_CATALOG,
+  ACTIVE_EARN_CATALOG,
   EARN_CATALOG_VERSION,
   getEarnVariants,
   type EarnCatalogDefinition,
@@ -21,7 +21,7 @@ import type {
 } from "../../ports/earnCatalogMetadata";
 
 export const YEARN_KONG_VAULT_LIST_URL =
-  "https://kong.yearn.fi/api/rest/list/vaults?origin=yearn" as const;
+  "https://kong.yearn.fi/api/rest/list/vaults" as const;
 export const YEARN_KONG_TIMEOUT_MS = 15_000;
 export const YEARN_KONG_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export const YEARN_KONG_MAX_ROWS = 20_000;
@@ -170,20 +170,38 @@ function optionalRate(value: unknown): number | null {
   return rate;
 }
 
-function resolveApy(row: Record<string, unknown>): UntrustedEarnApyObservation {
-  const performance = row.performance;
-  if (
-    performance !== undefined &&
-    performance !== null &&
-    !isRecord(performance)
-  ) {
-    throw new Error("invalid performance");
+function optionalPerformance(
+  value: unknown,
+): Record<string, unknown> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) throw new Error("invalid performance");
+  return value;
+}
+
+function resolveApy(
+  row: Record<string, unknown>,
+  variantId: EarnVariantId,
+): UntrustedEarnApyObservation {
+  const performance = optionalPerformance(row.performance);
+  if (variantId === "staked") {
+    // Yearn's staked yBOLD estimate picks the higher of weekly net and net oracle APY.
+    const weeklyNet = optionalRate(
+      optionalPerformance(performance?.historical)?.weeklyNet,
+    );
+    const oracleNet = optionalRate(
+      optionalPerformance(performance?.oracle)?.netAPY,
+    );
+    if (weeklyNet !== null || oracleNet !== null) {
+      return Object.freeze({
+        value: Math.max(weeklyNet ?? 0, oracleNet ?? 0),
+        label: "Est. APY" as const,
+        source: "yearn-ybold-estimate",
+      });
+    }
   }
-  const estimated = isRecord(performance) ? performance.estimated : undefined;
-  if (estimated !== undefined && estimated !== null && !isRecord(estimated)) {
-    throw new Error("invalid estimated performance");
-  }
-  if (isRecord(estimated)) {
+
+  const estimated = optionalPerformance(performance?.estimated);
+  if (estimated) {
     const value = optionalRate(estimated.apy);
     if (value !== null) {
       const components = estimated.components;
@@ -213,11 +231,8 @@ function resolveApy(row: Record<string, unknown>): UntrustedEarnApyObservation {
     }
   }
 
-  const oracle = isRecord(performance) ? performance.oracle : undefined;
-  if (oracle !== undefined && oracle !== null && !isRecord(oracle)) {
-    throw new Error("invalid oracle performance");
-  }
-  if (isRecord(oracle)) {
+  const oracle = optionalPerformance(performance?.oracle);
+  if (oracle) {
     const value = optionalRate(oracle.netAPY) ?? optionalRate(oracle.apy);
     if (value !== null) {
       return Object.freeze({
@@ -228,15 +243,8 @@ function resolveApy(row: Record<string, unknown>): UntrustedEarnApyObservation {
     }
   }
 
-  const historical = isRecord(performance) ? performance.historical : undefined;
-  if (
-    historical !== undefined &&
-    historical !== null &&
-    !isRecord(historical)
-  ) {
-    throw new Error("invalid historical performance");
-  }
-  if (isRecord(historical)) {
+  const historical = optionalPerformance(performance?.historical);
+  if (historical) {
     const value =
       optionalRate(historical.monthlyNet) ?? optionalRate(historical.weeklyNet);
     if (value !== null) {
@@ -254,7 +262,7 @@ function resolveApy(row: Record<string, unknown>): UntrustedEarnApyObservation {
   });
 }
 
-function parseKongRow(value: unknown): KongRow {
+function parseKongRow(value: unknown, variantId: EarnVariantId): KongRow {
   if (!isRecord(value)) throw new Error("invalid row");
   const asset = value.asset;
   if (!isRecord(asset)) throw new Error("invalid asset");
@@ -311,7 +319,7 @@ function parseKongRow(value: unknown): KongRow {
       ? requireInteger(fees.managementFee ?? 0, 0, 10_000)
       : 0,
     inceptionTime,
-    apy: resolveApy(value),
+    apy: resolveApy(value, variantId),
   });
 }
 
@@ -391,16 +399,17 @@ function identityKey(chainId: number, address: string): string {
   return `eip155:${chainId}:${address.toLowerCase()}`;
 }
 
-const SELECTED_IDENTITY_KEYS: ReadonlySet<string> = new Set(
-  EARN_CATALOG.flatMap((definition) => {
-    return [
-      `${definition.chainId}:${definition.address.toLowerCase()}`,
-      ...(definition.companions ?? []).map(
-        (companion) =>
-          `${definition.chainId}:${companion.address.toLowerCase()}`,
-      ),
-    ];
-  }),
+const ACTIVE_CHAIN_IDS = [
+  ...new Set(ACTIVE_EARN_CATALOG.map(({ chainId }) => chainId)),
+];
+
+const SELECTED_VARIANTS = new Map<string, EarnVariantId>(
+  ACTIVE_EARN_CATALOG.flatMap((definition) =>
+    (getEarnVariants(definition.id) ?? []).map(
+      ({ address, id }) =>
+        [`${definition.chainId}:${address.toLowerCase()}`, id] as const,
+    ),
+  ),
 );
 
 function selectedRows(
@@ -418,11 +427,12 @@ function selectedRows(
       continue;
     }
     const key = identityKey(candidate.chainId, candidate.address);
-    if (!SELECTED_IDENTITY_KEYS.has(key)) continue;
+    const variantId = SELECTED_VARIANTS.get(key);
+    if (variantId === undefined) continue;
     const prior = rows.get(key);
     let row: KongRow | null = null;
     try {
-      row = parseKongRow(candidate);
+      row = parseKongRow(candidate, variantId);
     } catch {
       row = null;
     }
@@ -582,9 +592,45 @@ function normalizeEvidence(
     catalogVersion: EARN_CATALOG_VERSION,
     fetchedAtMs,
     products: Object.freeze(
-      EARN_CATALOG.map((definition) => productEvidence(definition, rows)),
+      ACTIVE_EARN_CATALOG.map((definition) =>
+        productEvidence(definition, rows),
+      ),
     ),
   });
+}
+
+async function fetchChainRows(
+  chainId: EarnCatalogDefinition["chainId"],
+  transport: EarnCatalogMetadataTransport,
+  controller: AbortController,
+): Promise<readonly unknown[]> {
+  const numericChainId = Number(chainId.slice("eip155:".length));
+  const url = `${YEARN_KONG_VAULT_LIST_URL}/${numericChainId}?origin=yearn`;
+  let response: Response;
+  try {
+    response = await transport.fetch(url, {
+      method: "GET",
+      headers: REQUEST_HEADERS,
+      credentials: "omit",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: controller.signal,
+    });
+  } catch {
+    return adapterFail("transport");
+  }
+  let bodyConsumed = false;
+  try {
+    if (controller.signal.aborted) adapterFail("transport");
+    if (!response.ok || response.redirected) adapterFail("http");
+    const payload = await readBoundedJson(response, controller);
+    bodyConsumed = true;
+    return payload.filter(
+      (row) => isRecord(row) && row.chainId === numericChainId,
+    );
+  } finally {
+    if (!bodyConsumed) cancelResponseBody(response);
+  }
 }
 
 export function createKongEarnCatalogMetadataAdapter(
@@ -609,36 +655,20 @@ export function createKongEarnCatalogMetadataAdapter(
       const requestGeneration = generation;
       const controller = new AbortController();
       controllers.add(controller);
-      let response: Response | undefined;
-      let bodyConsumed = false;
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
       }, timeoutMs);
       try {
-        try {
-          response = await transport.fetch(YEARN_KONG_VAULT_LIST_URL, {
-            method: "GET",
-            headers: REQUEST_HEADERS,
-            credentials: "omit",
-            redirect: "error",
-            referrerPolicy: "no-referrer",
-            signal: controller.signal,
-          });
-        } catch {
+        const payload: unknown[] = [];
+        for (const chainId of ACTIVE_CHAIN_IDS) {
+          payload.push(
+            ...(await fetchChainRows(chainId, transport, controller)),
+          );
           if (timedOut) adapterFail("timeout");
           if (requestGeneration !== generation) adapterFail("cancelled");
-          adapterFail("transport");
         }
-        if (timedOut) adapterFail("timeout");
-        if (requestGeneration !== generation) adapterFail("cancelled");
-        if (!response.ok) adapterFail("http");
-        if (response.redirected) adapterFail("http");
-        const payload = await readBoundedJson(response, controller);
-        bodyConsumed = true;
-        if (timedOut) adapterFail("timeout");
-        if (requestGeneration !== generation) adapterFail("cancelled");
         const fetchedAtMs = now();
         if (
           !Number.isSafeInteger(fetchedAtMs) ||
@@ -657,9 +687,6 @@ export function createKongEarnCatalogMetadataAdapter(
         clearTimeout(timer);
         controllers.delete(controller);
         controller.abort();
-        if (response !== undefined && !bodyConsumed) {
-          cancelResponseBody(response);
-        }
       }
     },
     cancelPending(): void {

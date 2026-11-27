@@ -15,7 +15,7 @@ import {
 } from "../adapters/sqlite/transactionOperations";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { createSecretAccount } from "../domain/account";
-import { EARN_CATALOG } from "../domain/earn";
+import { ACTIVE_EARN_CATALOG } from "../domain/earn";
 import type { EarnWorkflowSigningRequest } from "../domain/earnWorkflowSigning";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import type {
@@ -54,7 +54,7 @@ function metadata(): EarnCatalogMetadataEvidence {
     source: "yearn-kong",
     catalogVersion: 2,
     fetchedAtMs: NOW,
-    products: EARN_CATALOG.map((vault) => ({
+    products: ACTIVE_EARN_CATALOG.map((vault) => ({
       vaultId: vault.id,
       chainId: vault.chainId,
       address: vault.address,

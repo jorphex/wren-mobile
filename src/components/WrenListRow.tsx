@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentRef, ReactNode, Ref } from "react";
 import type { AccessibilityRole, StyleProp, ViewStyle } from "react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -27,6 +27,7 @@ export type WrenListRowProps = Readonly<{
   disabled?: boolean;
   selected?: boolean;
   showChevron?: boolean;
+  ref?: Ref<ComponentRef<typeof Pressable>>;
   style?: StyleProp<ViewStyle>;
 }>;
 
@@ -38,6 +39,7 @@ export function WrenListRow({
   leading,
   leadingTreatment = "well",
   onPress,
+  ref,
   selected = false,
   showChevron = Boolean(onPress),
   style,
@@ -108,6 +110,7 @@ export function WrenListRow({
       }
       disabled={disabled}
       onPress={onPress}
+      ref={ref}
       style={style}
     >
       {({ pressed }) => (

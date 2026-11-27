@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { EARN_CATALOG } from "../domain/earn";
+import { ACTIVE_EARN_CATALOG } from "../domain/earn";
 import { deriveEarnWorkflowStep } from "../domain/earnWorkflow";
 import type { EarnCatalogMetadataEvidence } from "../ports/earnCatalogMetadata";
 import {
@@ -20,7 +20,7 @@ function metadata(
     source: "yearn-kong",
     catalogVersion: 2,
     fetchedAtMs: 1_000,
-    products: EARN_CATALOG.map((vault) => ({
+    products: ACTIVE_EARN_CATALOG.map((vault) => ({
       vaultId: vault.id,
       chainId: vault.chainId,
       address: vault.address,
@@ -96,4 +96,19 @@ test("verified-position exit remains eligible when Kong is missing or drifted", 
     ),
     true,
   );
+});
+
+test("active metadata cannot admit new capital to a retired Katana vault", () => {
+  const step = deriveEarnWorkflowStep(
+    {
+      vaultId: "katana-yvvbusdc",
+      variantId: "direct",
+      action: "deposit",
+      stage: "single",
+      amountBaseUnits: "7",
+    },
+    OWNER,
+    "action",
+  );
+  assert.equal(isEarnWorkflowMetadataEligible(step, metadata(), 1_001), false);
 });
