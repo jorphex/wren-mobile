@@ -178,7 +178,7 @@ const glyphs: Readonly<Record<WrenIconName, Glyph>> = {
       <Path d="M14 14h3v3h-3v-3ZM18 18h3v3h-3v-3ZM18 13h3M13 19v2" />
     </>,
   ),
-  receive: line(<Path d="M19 5C18 12 12 18 5 19M5 12v7h7" />),
+  receive: line(<Path d="M21 3C16 11 11 16 3 21M3 15v6h6" strokeWidth={2} />),
   refresh: line(
     <>
       <Path d="M20 7v5h-5" />
@@ -191,7 +191,7 @@ const glyphs: Readonly<Record<WrenIconName, Glyph>> = {
       <Path d="m15.2 15.2 4.3 4.3" />
     </>,
   ),
-  send: line(<Path d="M5 19C6 12 12 6 19 5M12 5h7v7" />),
+  send: line(<Path d="M3 21C8 13 13 8 21 3M15 3h6v6" strokeWidth={2} />),
   settings: line(
     <>
       <Path d="M4 6h5M13 6h7M4 12h10M18 12h2M4 18h2M10 18h10" />
