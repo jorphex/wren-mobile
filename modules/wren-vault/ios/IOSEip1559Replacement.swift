@@ -421,12 +421,13 @@ enum IOSEip1559ReplacementCoreBridge {
   private static func facts(_ bytes: Data, offset: Int) -> IOSEip1559ReplacementFacts? {
     guard offset >= 0, offset + 184 <= bytes.count else { return nil }
     let length = bytes[(offset + 180)..<(offset + 184)].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-    guard length <= 768 else { return nil }
+    let destination = bytes.subdata(in: (offset + 96)..<(offset + 116))
+    guard length <= 768, destination.contains(where: { $0 != 0 }) else { return nil }
     return IOSEip1559ReplacementFacts(
       priority: IOSUInt256(bigEndian: bytes.subdata(in: offset..<(offset + 32))),
       maximumFee: IOSUInt256(bigEndian: bytes.subdata(in: (offset + 32)..<(offset + 64))),
       gasLimit: IOSUInt256(bigEndian: bytes.subdata(in: (offset + 64)..<(offset + 96))),
-      destination: bytes.subdata(in: (offset + 96)..<(offset + 116)),
+      destination: destination,
       value: IOSUInt256(bigEndian: bytes.subdata(in: (offset + 116)..<(offset + 148))),
       calldataHash: bytes.subdata(in: (offset + 148)..<(offset + 180)), calldataLength: Int(length)
     )

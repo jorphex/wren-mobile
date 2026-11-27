@@ -11,7 +11,10 @@ import {
   setEvmChainEnabled,
   setSelectedEvmChain,
 } from "../adapters/sqlite/chains";
-import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import {
+  migratePublicDatabase,
+  migratePublicDatabaseThroughV35,
+} from "../adapters/sqlite/migrations";
 import {
   beginTransactionReview,
   beginTransactionSubmission,
@@ -218,10 +221,13 @@ interface Fixture {
 async function fixture(
   profile: TransactionOperation["profile"] = "native-transfer-type2-v1",
   signed = true,
+  migrate: (
+    database: SQLiteDatabase,
+  ) => Promise<unknown> = migratePublicDatabase,
 ): Promise<Fixture> {
   const sqlite = new DatabaseSync(":memory:");
   const database = sqliteAdapter(sqlite);
-  await migratePublicDatabase(database);
+  await migrate(database);
   const registry = await readEvmChainRegistry(database);
   const chain = registry.chains.find(
     (candidate) => candidate.id === "eip155:1",
@@ -667,7 +673,11 @@ describe("native transfer submission and reconciliation", () => {
   });
 
   test("recovers a pre-reference outbox row using its trusted chain reference", async () => {
-    const value = await fixture();
+    const value = await fixture(
+      "native-transfer-type2-v1",
+      true,
+      migratePublicDatabaseThroughV35,
+    );
     await makeUncertain(value);
     value.sqlite.exec(
       "ALTER TABLE transaction_operations DROP COLUMN rpc_reference; PRAGMA user_version = 33;",

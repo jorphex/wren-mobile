@@ -25,6 +25,7 @@ import {
 } from "./chains";
 import {
   migratePublicDatabase,
+  migratePublicDatabaseThroughV35,
   PUBLIC_DATABASE_SCHEMA_VERSION,
 } from "./migrations";
 
@@ -267,7 +268,7 @@ describe("public database migrations", () => {
   test("upgrades v31 defaults without deleting retired-chain records or overwriting custom RPCs", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     database.exec(`
       DELETE FROM chains WHERE id IN ('eip155:56', 'eip155:4663', 'eip155:43114');
       INSERT INTO chains VALUES
@@ -340,7 +341,7 @@ describe("public database migrations", () => {
       const database = new DatabaseSync(":memory:");
       try {
         const adapter = sqliteAdapter(database);
-        await migratePublicDatabase(adapter);
+        await migratePublicDatabaseThroughV35(adapter);
         database
           .prepare(
             `
@@ -372,7 +373,7 @@ describe("public database migrations", () => {
   test("repairs the canonical built-in Base receipt endpoint after v29", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     database
       .prepare(
         "UPDATE rpc_endpoints SET url = ? WHERE chain_id = 'eip155:8453' AND position = 0",
@@ -380,7 +381,7 @@ describe("public database migrations", () => {
       .run("https://base-rpc.publicnode.com/");
     database.exec("PRAGMA user_version = 29;");
 
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
 
     assert.equal(
       database
@@ -412,7 +413,7 @@ describe("public database migrations", () => {
   test("upgrades v27 with one strict empty public-only activation intent", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     database.exec(
       "DROP TABLE pending_account_activation; PRAGMA user_version = 27;",
     );
@@ -438,7 +439,7 @@ describe("public database migrations", () => {
   test("upgrades v24 with empty privacy-bounded Activity projection tables", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     dropV25ActivityDiscoveryFixture(database);
     database.exec("PRAGMA user_version = 24;");
     await migratePublicDatabase(adapter);
@@ -460,7 +461,7 @@ describe("public database migrations", () => {
   test("upgrades v23 with a strict empty receipt-only locked-exit handoff", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     dropV24EarnLockedExitHandoffFixture(database);
     database.exec("PRAGMA user_version = 23;");
     await migratePublicDatabase(adapter);
@@ -480,7 +481,7 @@ describe("public database migrations", () => {
   test("upgrades populated v25 persistence to strict empty Phase-1 tables", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     const operationId = `txop:${"f".repeat(32)}`;
     const transactionHash = keccak256(migrationRaw);
     database
@@ -536,7 +537,7 @@ describe("public database migrations", () => {
   test("rebuilds populated v26 Earn rows, outbox links, and receipt handoffs for v27", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     const workflowId = `earnwf:${"e".repeat(32)}`;
     const operationId = `txop:${"d".repeat(32)}`;
     const transactionHash = keccak256(migrationRaw);
@@ -713,7 +714,7 @@ describe("public database migrations", () => {
     for (const version of [9, 10, 11, 12, 13]) {
       const database = new DatabaseSync(":memory:");
       const adapter = sqliteAdapter(database);
-      await migratePublicDatabase(adapter);
+      await migratePublicDatabaseThroughV35(adapter);
       dropV26PhaseOnePersistenceFixture(database);
       if (version < 10) database.exec("DROP TABLE account_settings");
       if (version < 11) database.exec("DROP TABLE account_profiles");
@@ -872,7 +873,7 @@ describe("public database migrations", () => {
   test("upgrades a populated genuine v19 outbox with notification reservations before wallet tables existed", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     const operationId = `txop:${"9".repeat(32)}`;
     const transactionHash = keccak256(migrationRaw);
     database
@@ -968,7 +969,7 @@ describe("public database migrations", () => {
   test("upgrades empty v20 wallet-call state with strict ordered log storage and sender/app id uniqueness", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     dropV26PhaseOnePersistenceFixture(database);
     database.exec(`
       DROP TABLE wallet_call_receipt_log_topics;
@@ -1016,7 +1017,7 @@ describe("public database migrations", () => {
 
     const terminal = new DatabaseSync(":memory:");
     const terminalAdapter = sqliteAdapter(terminal);
-    await migratePublicDatabase(terminalAdapter);
+    await migratePublicDatabaseThroughV35(terminalAdapter);
     dropV26PhaseOnePersistenceFixture(terminal);
     terminal.exec(`
       INSERT INTO wallet_call_bundles VALUES (
@@ -1043,7 +1044,7 @@ describe("public database migrations", () => {
   test("preserves populated v21 wallet-call associations while widening the outbox profile CHECK", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     const operationId = `txop:${"a".repeat(32)}`;
     const hash = keccak256(migrationRaw);
     database
@@ -1185,7 +1186,7 @@ describe("public database migrations", () => {
     ]) {
       const database = new DatabaseSync(":memory:");
       const adapter = sqliteAdapter(database);
-      await migratePublicDatabase(adapter);
+      await migratePublicDatabaseThroughV35(adapter);
       database.exec(
         `CREATE TRIGGER v21_rebuild_spoof AFTER INSERT ON ${target} BEGIN SELECT 1; END; PRAGMA user_version = 21;`,
       );
@@ -1253,7 +1254,7 @@ describe("public database migrations", () => {
   test("upgrades populated v22 notification reservations and creates strict local QoL persistence", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     const operationId = `txop:${"7".repeat(32)}`;
     const hash = keccak256(migrationRaw);
     database
@@ -1345,7 +1346,7 @@ describe("public database migrations", () => {
   test("upgrades v15 privacy persistence and fails closed for its schema or row corruption", async () => {
     const upgrade = new DatabaseSync(":memory:");
     const upgradeAdapter = sqliteAdapter(upgrade);
-    await migratePublicDatabase(upgradeAdapter);
+    await migratePublicDatabaseThroughV35(upgradeAdapter);
     dropV26PhaseOnePersistenceFixture(upgrade);
     upgrade.exec(`
       DROP TABLE hidden_balance_assets;
@@ -1476,7 +1477,7 @@ describe("public database migrations", () => {
     for (const withAccount of [false, true]) {
       const database = new DatabaseSync(":memory:");
       const adapter = sqliteAdapter(database);
-      await migratePublicDatabase(adapter);
+      await migratePublicDatabaseThroughV35(adapter);
       dropV26PhaseOnePersistenceFixture(database);
       const account = createWatchOnlyAccount(
         "0x0000000000000000000000000000000000000008",
@@ -1539,7 +1540,7 @@ describe("public database migrations", () => {
   test("upgrades v17 contacts as unchecked and rejects a forged attestation", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     dropV26PhaseOnePersistenceFixture(database);
     database.exec(`
       INSERT INTO contacts (
@@ -1728,7 +1729,7 @@ describe("public database migrations", () => {
   test("upgrades v9 with deterministic watch-first live-account selection", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       "DROP TABLE asset_price_observations; DROP TABLE asset_balance_observations; DROP TABLE account_profiles; DROP TABLE account_settings",
@@ -1794,7 +1795,7 @@ describe("public database migrations", () => {
   test("excludes deletion-pending secrets from v9 account selection backfill", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
-    await migratePublicDatabase(adapter);
+    await migratePublicDatabaseThroughV35(adapter);
     dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       "DROP TABLE asset_price_observations; DROP TABLE asset_balance_observations; DROP TABLE account_profiles; DROP TABLE account_settings",

@@ -14,11 +14,15 @@ import {
   ZeroAddress,
 } from "ethers";
 
-import { migratePublicDatabase } from "./migrations";
+import {
+  migratePublicDatabase,
+  migratePublicDatabaseThroughV35,
+} from "./migrations";
 import { readEvmChainRegistry } from "./chains";
 import { RpcRouter } from "../rpc/router";
 import { readEip7702RevocationClearance } from "../../application/eip7702Clearance";
 import { createEip1559ReplacementIntent } from "../../domain/eip1559Envelope";
+import { MAX_CONTRACT_CALL_DATA_BYTES } from "../../domain/contractCallLimits";
 import { parseRpcReferenceBlock } from "../../domain/rpcEvidence";
 import {
   decodeNativeSigningProfile,
@@ -780,7 +784,7 @@ describe("SQLite transaction operation outbox", () => {
         profile: "single-contract-call-type2-v1",
         unsignedTransaction: unsignedWith({
           value: 0n,
-          data: `0x${"aa".repeat(769)}`,
+          data: `0x${"aa".repeat(MAX_CONTRACT_CALL_DATA_BYTES + 1)}`,
         }),
       }),
     );
@@ -801,6 +805,60 @@ describe("SQLite transaction operation outbox", () => {
     database.exec("PRAGMA ignore_check_constraints = OFF");
     await assert.rejects(() => listTransactionOperations(adapter));
     database.close();
+  });
+
+  test("upgrades a populated v35 outbox and recovers larger exact signed bytes", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    try {
+      await migratePublicDatabaseThroughV35(adapter);
+      const old = await beginTransactionReview(adapter, reviewInput(42));
+      database
+        .prepare("INSERT INTO activity_archives VALUES (?, 50)")
+        .run(old.operationId);
+      const operation = {
+        ...reviewInput(51),
+        profile: "single-contract-call-type2-v1" as const,
+        unsignedTransaction: unsignedWith({ data: `0x${"ab".repeat(2_048)}` }),
+      };
+      await assert.rejects(
+        beginTransactionReview(adapter, operation),
+        /CHECK constraint failed/,
+      );
+      await migratePublicDatabase(adapter);
+      assert.deepEqual(
+        await readTransactionOperation(adapter, old.operationId),
+        old,
+      );
+      assert.equal(
+        database.prepare("SELECT operation_id FROM activity_archives").get()
+          ?.operation_id,
+        old.operationId,
+      );
+      assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
+      assert.equal(
+        database.prepare("PRAGMA foreign_keys").get()?.foreign_keys,
+        1,
+      );
+
+      const review = await beginTransactionReview(adapter, operation);
+      const signed = signUnsigned(operation.unsignedTransaction);
+      await recordSignedTransaction(adapter, {
+        operationId: review.operationId,
+        expectedUpdatedAt: review.updatedAt,
+        rawTransaction: signed.rawTransaction,
+        hash: signed.hash,
+        updatedAt: review.updatedAt + 1,
+      });
+      await migratePublicDatabase(adapter);
+      assert.equal(
+        (await readTransactionOperation(adapter, review.operationId))
+          ?.rawTransaction,
+        signed.rawTransaction,
+      );
+    } finally {
+      database.close();
+    }
   });
 
   test("performs a submission CAS inside a caller-owned exclusive transaction", async () => {

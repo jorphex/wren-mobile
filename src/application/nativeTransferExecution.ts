@@ -70,7 +70,7 @@ export interface NativeTransferExecutionOptions {
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
   readonly nowMs?: () => number;
   /** A transport-owned live-authority fence immediately before native signing. */
-  readonly beforeNativeSigning?: () => Promise<void>;
+  readonly beforeNativeSigning?: (nonce: string) => Promise<void>;
   readonly signal?: AbortSignal;
   /** Explicit caller deadline covers the whole operation; default review uses evidence expiry. */
   readonly timeoutMs?: number;
@@ -569,7 +569,7 @@ async function executeClaimedNativeTransfer(
   preflight: Awaited<ReturnType<typeof buildNativeTransferPreflight>>,
   operationId: `txop:${string}`,
   nowMs: () => number,
-  beforeNativeSigning: (() => Promise<void>) | undefined,
+  beforeNativeSigning: ((nonce: string) => Promise<void>) | undefined,
   createdAt = readTime(nowMs),
   admittedReview?: TransactionOperation,
   signal?: AbortSignal,
@@ -624,7 +624,7 @@ async function executeClaimedNativeTransfer(
   signal?.addEventListener("abort", cancelNative, { once: true });
   try {
     if (signal) assertExecutionActive(signal);
-    await beforeNativeSigning?.();
+    await beforeNativeSigning?.(signingRequest.transaction.nonce);
     if (signal) assertExecutionActive(signal);
     enterReview?.(signingRequest.evidenceExpiresAtMs);
     const nativeWork = signingFlow.nativeTransfer(signingRequest);

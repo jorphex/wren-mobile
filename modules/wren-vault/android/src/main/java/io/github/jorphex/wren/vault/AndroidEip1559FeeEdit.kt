@@ -7,7 +7,7 @@ import kotlin.math.abs
 internal data class AndroidEip1559FeeEditTransaction(
   val chainId: String,
   val nonce: BigInteger,
-  val to: String,
+  val to: String?,
   val value: BigInteger,
   val data: String,
   val gasLimit: BigInteger,
@@ -51,7 +51,7 @@ internal data class AndroidEip1559FeeEditExpectation(
   val signerId: String,
   val signerAddress: String,
   val nonce: BigInteger,
-  val to: String,
+  val to: String?,
   val value: BigInteger,
   val data: String,
   val gasLimit: BigInteger,
@@ -110,7 +110,8 @@ internal object AndroidEip1559FeeEditParser {
       (original.maxFeePerGas == edited.maxFeePerGas &&
         original.maxPriorityFeePerGas == edited.maxPriorityFeePerGas)
     ) return invalid()
-    if ((sourceProfile == "native-transfer-type2-v1" && original.data != "0x") ||
+    if ((original.to == null && sourceProfile != "single-contract-call-type2-v1") ||
+      (sourceProfile == "native-transfer-type2-v1" && original.data != "0x") ||
       (sourceProfile == "erc20-transfer-type2-v1" &&
         (original.value.signum() != 0 || !ERC20_TRANSFER_DATA.matches(original.data)))
     ) return invalid()
@@ -166,11 +167,13 @@ internal object AndroidEip1559FeeEditParser {
     if (transaction["type"] != "eip1559") return null
     if (transaction["chainId"] != chainId) return null
     val nonce = uint(transaction["nonce"], MAX_SAFE_NONCE) ?: return null
-    val to = (transaction["to"] as? String)?.takeIf(::canonicalAddress) ?: return null
+    val to = if (transaction["to"] == "") null else
+      (transaction["to"] as? String)?.takeIf(::canonicalAddress) ?: return null
     val amount = uint(transaction["value"]) ?: return null
     val data = (transaction["data"] as? String)?.takeIf {
       it.length in 2..(2 + MAX_DATA_BYTES * 2) && it.length % 2 == 0 && HEX_DATA.matches(it)
     } ?: return null
+    if (to == null && data == "0x") return null
     val gas = uint(transaction["gasLimit"], MAX_GAS) ?: return null
     val maximum = uint(transaction["maxFeePerGas"], MAX_FEE)?.takeIf { it.signum() > 0 } ?: return null
     val priority = uint(transaction["maxPriorityFeePerGas"], MAX_FEE) ?: return null
@@ -181,7 +184,7 @@ internal object AndroidEip1559FeeEditParser {
     if (accessList.isNotEmpty()) return null
     val encoded = unsigned(transaction["unsignedSerialized"]) ?: return null
     val base = listOf(
-      "wren.eip1559-fee-edit.transaction.v1", chainId, nonce.toString(), to, amount.toString(), data,
+      "wren.eip1559-fee-edit.transaction.v1", chainId, nonce.toString(), to.orEmpty(), amount.toString(), data,
       gas.toString(), maximum.toString(), priority.toString(), "access-list:empty", encoded.first,
     )
     val expectedFingerprint = framed(base)
@@ -284,7 +287,7 @@ internal object AndroidEip1559FeeEditParser {
   private val SIGNER_ID = Regex("local:[0-9a-f]{32}:0x[0-9a-f]{40}")
   private val HASH = Regex("0x[0-9a-f]{64}")
   private val DECIMAL = Regex("0|[1-9][0-9]*")
-  private val HEX_DATA = Regex("0x(?:[0-9a-f]{2})*")
+  private val HEX_DATA = Regex("0x[0-9a-f]*")
   private val ERC20_TRANSFER_DATA = Regex(
     "0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}[0-9a-f]{64}",
   )
@@ -292,8 +295,8 @@ internal object AndroidEip1559FeeEditParser {
   private val MAX_SAFE_NONCE = BigInteger.valueOf(9_007_199_254_740_991L)
   private val MAX_GAS = BigInteger.valueOf(12_500_000L)
   private val MAX_FEE = BigInteger.valueOf(9_999_000_000_000L)
-  private const val MAX_DATA_BYTES = 768
-  private const val MAX_UNSIGNED_BYTES = 1_024
+  private const val MAX_DATA_BYTES = MAX_CONTRACT_CALL_DATA_BYTES
+  private const val MAX_UNSIGNED_BYTES = MAX_CONTRACT_CALL_TRANSACTION_BYTES
   private const val MAX_TTL_MS = 60_000L
   private const val MAX_DATE_MS = 8_640_000_000_000_000L
   private const val MAX_SAFE = 9_007_199_254_740_991L

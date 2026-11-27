@@ -1,5 +1,10 @@
 import type { PropsWithChildren, ReactNode, RefObject } from "react";
-import type { ScrollViewProps, StyleProp, ViewStyle } from "react-native";
+import type {
+  LayoutChangeEvent,
+  ScrollViewProps,
+  StyleProp,
+  ViewStyle,
+} from "react-native";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -34,6 +39,7 @@ export type WrenScreenProps = PropsWithChildren<{
   footer?: ReactNode;
   /** Fixed, safe-area-aware action area below the route's only scroll owner. */
   actionShelf?: ReactNode;
+  onActionShelfLayout?: (event: LayoutChangeEvent) => void;
   scroll?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
   keyboardShouldPersistTaps?: ScrollViewProps["keyboardShouldPersistTaps"];
@@ -53,6 +59,7 @@ export function WrenScreen({
   headerAction,
   hero,
   keyboardShouldPersistTaps = "handled",
+  onActionShelfLayout,
   onBack,
   presentation = "route",
   refreshControl,
@@ -171,7 +178,9 @@ export function WrenScreen({
             <View style={styles.staticContent}>{content}</View>
           )}
           {fixedShelf ? (
-            <View style={styles.actionShelf}>{fixedShelf}</View>
+            <View onLayout={onActionShelfLayout} style={styles.actionShelf}>
+              {fixedShelf}
+            </View>
           ) : null}
         </KeyboardAvoidingView>
       </SafeAreaView>

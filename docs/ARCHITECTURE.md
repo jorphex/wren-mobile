@@ -15,7 +15,7 @@ There is no migration or synchronization protocol between the products.
 
 | Schema                   | Current version | What it describes                                                                                                                     |
 | ------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Public SQLite database   | 35              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
+| Public SQLite database   | 36              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
 | Native capability status | 8               | Status fields and per-flow capabilities reported by the vault. See [`WrenVaultStatus`](../modules/wren-vault/src/WrenVault.types.ts). |
 
 The database and the native status report use separate version numbers. SQLite v8 was a database

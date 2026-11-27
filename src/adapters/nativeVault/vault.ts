@@ -1,7 +1,6 @@
 import WrenVaultModule from "../../../modules/wren-vault";
 import { loadSigningProfiles } from "./signingProfiles";
 import type {
-  WrenVaultContractCallSigningRequest,
   WrenVaultEarnWorkflowSigningRequest,
   WrenVaultEip7702RevocationSigningRequest,
   WrenVaultNativeTransferSigningRequest,
@@ -84,6 +83,7 @@ import {
 } from "./sweep";
 import { encodeNativeBridgeSigner } from "./bridgeSigner";
 import {
+  encodeContractCallRequestForNative,
   encodeErc20TransferRequestForNative,
   encodeFeeEditForNative,
 } from "./transactionBridge";
@@ -95,19 +95,6 @@ const EIP712_REQUEST_IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 function nativeTransferRequest(
   request: NativeTransferSigningRequest,
 ): WrenVaultNativeTransferSigningRequest {
-  const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
-  return {
-    ...request,
-    signer: encodeNativeBridgeSigner(request.signer),
-    reviewEvidence: feeEdit
-      ? { ...reviewEvidence, feeEdit: encodeFeeEditForNative(feeEdit) }
-      : reviewEvidence,
-  };
-}
-
-function nativeContractCallRequest(
-  request: ContractCallSigningRequest,
-): WrenVaultContractCallSigningRequest {
   const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
   return {
     ...request,
@@ -338,7 +325,7 @@ export const nativeVault: VaultPort &
       request,
       await withProtectedNativePresentation(() =>
         WrenVaultModule.presentContractCallSigningFlowAsync(
-          nativeContractCallRequest(request),
+          encodeContractCallRequestForNative(request),
         ),
       ),
     );
@@ -505,7 +492,7 @@ export const nativeVault: VaultPort &
   async earnWorkflow(request: EarnWorkflowSigningRequest) {
     const nativeRequest: WrenVaultEarnWorkflowSigningRequest = {
       ...request,
-      contractCall: nativeContractCallRequest(request.contractCall),
+      contractCall: encodeContractCallRequestForNative(request.contractCall),
     };
     const raw = await withProtectedNativePresentation(() =>
       WrenVaultModule.earnWorkflow(nativeRequest),
@@ -541,7 +528,7 @@ export const nativeVault: VaultPort &
       request:
         input.request.kind === "nativeTransfer"
           ? nativeTransferRequest(input.request)
-          : nativeContractCallRequest(input.request),
+          : encodeContractCallRequestForNative(input.request),
     };
     const result = await withProtectedNativePresentation(() =>
       WrenVaultModule.signNextWalletCallAsync(nativeInput),

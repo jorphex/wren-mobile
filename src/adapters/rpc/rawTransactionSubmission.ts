@@ -6,6 +6,10 @@ import {
   type Eip155ChainId,
 } from "../../domain/chain";
 import {
+  LEGACY_TRANSACTION_MAX_BYTES,
+  MAX_CONTRACT_CALL_TRANSACTION_BYTES,
+} from "../../domain/contractCallLimits";
+import {
   matchesRpcReferenceBlock,
   parseRpcReferenceBlock,
 } from "../../domain/rpcEvidence";
@@ -20,7 +24,7 @@ import { computeRpcConfigFingerprint } from "./router";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
-const MAX_RAW_TRANSACTION_BYTES = 1_024;
+const MAX_RAW_TRANSACTION_BYTES = MAX_CONTRACT_CALL_TRANSACTION_BYTES;
 const MAX_ENDPOINTS = 5;
 const MAX_JSON_RPC_ID = Number.MAX_SAFE_INTEGER;
 const TRANSACTION_HASH = /^0x[0-9a-f]{64}$/;
@@ -334,6 +338,8 @@ function canonicalizeInput(input: ExactRawTransactionSubmissionInput): {
     const signature = transaction.signature;
     if (
       (transaction.type !== 2 && transaction.type !== 4) ||
+      (transaction.type === 4 &&
+        rawTransaction.length > LEGACY_TRANSACTION_MAX_BYTES * 2 + 2) ||
       signature === null ||
       !transaction.isValid() ||
       BigInt(signature.r) === 0n ||

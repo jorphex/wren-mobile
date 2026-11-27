@@ -351,7 +351,6 @@ function envelopeFromUnsigned(
       transaction.signature !== null ||
       transaction.unsignedSerialized !== candidate ||
       transaction.chainId !== BigInt(chainId.slice(7)) ||
-      transaction.to === null ||
       transaction.accessList?.length !== 0 ||
       transaction.maxFeePerGas === null ||
       transaction.maxPriorityFeePerGas === null

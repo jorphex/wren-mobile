@@ -407,7 +407,7 @@ function canonicalInput(input: unknown) {
   const data = encodeErc20TransferCalldata(canonicalTransfer);
   if (
     prepared.source.chain.id !== selectedToken.chainId ||
-    prepared.source.call.to.toLowerCase() !== selectedToken.contractAddress ||
+    prepared.source.call.to?.toLowerCase() !== selectedToken.contractAddress ||
     prepared.source.call.value !== 0n ||
     prepared.source.call.data !== data ||
     prepared.source.intent.call.to !== prepared.source.call.to ||
@@ -548,7 +548,7 @@ export function validateErc20TransferPreflight(
   const data = encodeErc20TransferCalldata(canonicalTransfer);
   if (
     rail.chain.id !== selectedToken.chainId ||
-    rail.call.to.toLowerCase() !== selectedToken.contractAddress ||
+    rail.call.to?.toLowerCase() !== selectedToken.contractAddress ||
     rail.call.value !== 0n ||
     rail.call.data !== data ||
     rail.intent.call.to !== rail.call.to ||
@@ -623,7 +623,7 @@ export function createErc20TransferPreflightFromCompletedRail(
   const data = encodeErc20TransferCalldata(canonicalTransfer);
   if (
     rail.chain.id !== selectedToken.chainId ||
-    rail.call.to.toLowerCase() !== selectedToken.contractAddress ||
+    rail.call.to?.toLowerCase() !== selectedToken.contractAddress ||
     rail.call.value !== 0n ||
     rail.call.data !== data ||
     rail.intent.call.to !== rail.call.to ||

@@ -132,7 +132,9 @@ function valueLabel(
   }
   if (entry.kind === "eip7702-revocation") return "Zero-value self-call";
   if (
-    (entry.kind === "contract-call" || entry.kind === "earn-workflow-step") &&
+    (entry.kind === "contract-call" ||
+      entry.kind === "contract-deployment" ||
+      entry.kind === "earn-workflow-step") &&
     entry.valueBaseUnits === 0n
   ) {
     return "";
@@ -162,6 +164,7 @@ function identityLabel(entry: ActivityTimelineEntry): string {
   if (entry.kind === "erc20-transfer") return "Send";
   if (entry.kind === "eip7702-revocation") return "Delegation revocation";
   if (entry.kind === "earn-workflow-step") return "Earn step";
+  if (entry.kind === "contract-deployment") return "Contract deployment";
   return "Contract call";
 }
 

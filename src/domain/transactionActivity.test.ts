@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { MAX_CONTRACT_CALL_DATA_BYTES } from "./contractCallLimits";
 import { describe, test } from "node:test";
 
 import {
@@ -438,7 +439,7 @@ describe("transaction activity domain", () => {
       gasLimit: 50_000n,
       maxFeePerGas: 2_000_000_000n,
       maxPriorityFeePerGas: 1_000_000_000n,
-      data: `0x${"aa".repeat(769)}`,
+      data: `0x${"aa".repeat(MAX_CONTRACT_CALL_DATA_BYTES + 1)}`,
       accessList: [],
     });
     oversizedCall.signature = signer.signingKey.sign(

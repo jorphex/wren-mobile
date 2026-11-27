@@ -1,4 +1,5 @@
 import {
+  getCreateAddress,
   getAddress,
   keccak256,
   Transaction,
@@ -7,6 +8,11 @@ import {
 } from "ethers";
 
 import { canonicalizeEip155ChainId } from "./chain";
+import {
+  GENERIC_CONTRACT_CALL_PROFILE,
+  MAX_CONTRACT_CALL_DATA_BYTES,
+  maximumStoredTransactionBytes,
+} from "./contractCallLimits";
 
 const ACTIVITY_KEYS = Object.freeze([
   "kind",
@@ -54,12 +60,11 @@ const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
 const MAX_UINT256 = (1n << 256n) - 1n;
 const RAW_TYPE_2_TRANSACTION = /^0x02(?:[0-9a-f]{2})+$/;
 const RAW_TYPE_4_TRANSACTION = /^0x04(?:[0-9a-f]{2})+$/;
-const MAX_RAW_TRANSACTION_BYTES = 1_024;
 const MAX_NATIVE_TRANSFER_GAS_LIMIT = 12_500_000n;
 const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
-const MAX_CONTRACT_CALL_DATA_BYTES = 768;
+const MAX_EARN_CALL_DATA_BYTES = 768;
 const NATIVE_TRANSFER_PROFILE = "native-transfer-type2-v1";
-const CONTRACT_CALL_PROFILE = "single-contract-call-type2-v1";
+const CONTRACT_CALL_PROFILE = GENERIC_CONTRACT_CALL_PROFILE;
 const EARN_WORKFLOW_PROFILE = "earn-workflow-contract-call-type2-v1";
 const ERC20_TRANSFER_PROFILE = "erc20-transfer-type2-v1";
 const EIP7702_REVOCATION_PROFILE = "eip7702-self-revocation-type4-v1";
@@ -143,6 +148,7 @@ export interface TransactionActivity {
   readonly kind:
     | "native-transfer"
     | "contract-call"
+    | "contract-deployment"
     | "earn-workflow-step"
     | "erc20-transfer"
     | "eip7702-revocation";
@@ -680,7 +686,8 @@ export function createTransactionActivity(
   }
   if (
     source.rawTransaction.length < 6 ||
-    source.rawTransaction.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
+    source.rawTransaction.length >
+      maximumStoredTransactionBytes(source.profile) * 2 + 2 ||
     source.rawTransaction.length % 2 !== 0 ||
     !(
       source.profile === EIP7702_REVOCATION_PROFILE
@@ -716,7 +723,9 @@ export function createTransactionActivity(
     !Number.isSafeInteger(transaction.nonce) ||
     transaction.nonce < 0 ||
     transaction.from !== source.signerAddress ||
-    transaction.to === null ||
+    (transaction.to === null &&
+      (source.profile !== CONTRACT_CALL_PROFILE ||
+        transaction.data === "0x")) ||
     transaction.to === ZeroAddress ||
     transaction.gasLimit < 1n ||
     transaction.gasLimit > MAX_NATIVE_TRANSFER_GAS_LIMIT ||
@@ -735,9 +744,10 @@ export function createTransactionActivity(
   }
   if (
     (source.profile === NATIVE_TRANSFER_PROFILE && transaction.data !== "0x") ||
-    ((source.profile === CONTRACT_CALL_PROFILE ||
-      source.profile === EARN_WORKFLOW_PROFILE) &&
+    (source.profile === CONTRACT_CALL_PROFILE &&
       transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2) ||
+    (source.profile === EARN_WORKFLOW_PROFILE &&
+      transaction.data.length > MAX_EARN_CALL_DATA_BYTES * 2 + 2) ||
     (source.profile === ERC20_TRANSFER_PROFILE &&
       (transaction.value !== 0n ||
         !ERC20_TRANSFER_DATA.test(transaction.data))) ||
@@ -756,11 +766,15 @@ export function createTransactionActivity(
             ? "eip7702-revocation"
             : source.profile === EARN_WORKFLOW_PROFILE
               ? "earn-workflow-step"
-              : "contract-call",
+              : transaction.to === null
+                ? "contract-deployment"
+                : "contract-call",
     operationId: source.operationId,
     chainId: source.chainId,
     from: transaction.from,
-    to: transaction.to,
+    to:
+      transaction.to ??
+      getCreateAddress({ from: transaction.from, nonce: transaction.nonce }),
     valueBaseUnits: transaction.value,
     nonce: BigInt(transaction.nonce),
     transactionHash: source.transactionHash as `0x${string}`,
@@ -808,6 +822,7 @@ function activitySnapshot(candidate: unknown): TransactionActivity {
   if (
     (record.kind !== "native-transfer" &&
       record.kind !== "contract-call" &&
+      record.kind !== "contract-deployment" &&
       record.kind !== "earn-workflow-step" &&
       record.kind !== "erc20-transfer" &&
       record.kind !== "eip7702-revocation") ||

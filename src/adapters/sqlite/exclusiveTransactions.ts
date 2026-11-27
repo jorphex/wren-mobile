@@ -36,19 +36,59 @@ export async function runForeignKeyExclusiveTransaction(
   task: (transaction: SQLiteDatabase) => Promise<void>,
   openConnection: OpenTransactionConnection,
 ): Promise<void> {
+  return runExclusiveTransaction(database, task, openConnection, 1);
+}
+
+/** Run a parent-table rebuild on a private connection and verify every FK before commit. */
+export async function runForeignKeyCheckedSchemaRebuild(
+  database: SQLiteDatabase,
+  task: (transaction: SQLiteDatabase) => Promise<void>,
+): Promise<void> {
+  const rebuild = async (transaction: SQLiteDatabase) => {
+    await task(transaction);
+    if (await transaction.getFirstAsync("PRAGMA foreign_key_check")) {
+      throw new Error("Public schema rebuild broke a foreign key");
+    }
+  };
+  if (isExpoDatabase(database)) {
+    return runExclusiveTransaction(
+      database,
+      rebuild,
+      openExpoTransactionConnection,
+      0,
+    );
+  }
+  await database.execAsync("PRAGMA foreign_keys = OFF");
+  try {
+    await database.withExclusiveTransactionAsync(rebuild);
+  } finally {
+    await database.execAsync("PRAGMA foreign_keys = ON");
+  }
+}
+
+async function runExclusiveTransaction(
+  database: SQLiteDatabase,
+  task: (transaction: SQLiteDatabase) => Promise<void>,
+  openConnection: OpenTransactionConnection,
+  expectedForeignKeys: 0 | 1,
+): Promise<void> {
   const transaction = await openConnection(database);
   let began = false;
   let failure: unknown;
   try {
-    await transaction.execAsync("PRAGMA foreign_keys = ON");
+    await transaction.execAsync(
+      `PRAGMA foreign_keys = ${expectedForeignKeys ? "ON" : "OFF"}`,
+    );
     const foreignKeys = await transaction.getFirstAsync<{
       readonly foreign_keys: unknown;
     }>("PRAGMA foreign_keys");
-    if (foreignKeys?.foreign_keys !== 1) {
+    if (foreignKeys?.foreign_keys !== expectedForeignKeys) {
       throw new Error("Exclusive transaction foreign keys are unavailable");
     }
 
-    await transaction.execAsync("BEGIN");
+    await transaction.execAsync(
+      expectedForeignKeys ? "BEGIN" : "BEGIN IMMEDIATE",
+    );
     began = true;
     await task(transaction);
     await transaction.execAsync("COMMIT");

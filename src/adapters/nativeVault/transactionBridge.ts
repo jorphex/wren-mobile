@@ -1,8 +1,10 @@
 import type {
+  WrenVaultContractCallSigningRequest,
   WrenVaultEip1559FeeEditPreparation,
   WrenVaultErc20TransferSigningRequest,
 } from "../../../modules/wren-vault";
 
+import type { ContractCallSigningRequest } from "../../domain/contractCallExecution";
 import type { Eip1559FeeEditPreparation } from "../../domain/eip1559FeeEdit";
 import type { Erc20TransferSigningRequest } from "../../domain/erc20TransferExecution";
 import { encodeOpStackFeeAmounts } from "../../domain/opStackFee";
@@ -13,6 +15,7 @@ export function encodeFeeEditForNative(
 ): WrenVaultEip1559FeeEditPreparation {
   const transaction = (input: Eip1559FeeEditPreparation["original"]) => ({
     ...input,
+    to: input.to ?? "",
     nonce: input.nonce.toString(),
     value: input.value.toString(),
     gasLimit: input.gasLimit.toString(),
@@ -29,6 +32,25 @@ export function encodeFeeEditForNative(
       maxPriorityFeePerGas: value.fees.maxPriorityFeePerGas.toString(),
       maxFeePerGas: value.fees.maxFeePerGas.toString(),
     },
+  };
+}
+
+export function encodeContractCallRequestForNative(
+  request: ContractCallSigningRequest,
+): WrenVaultContractCallSigningRequest {
+  const { feeEdit, ...reviewEvidence } = request.reviewEvidence;
+  return {
+    ...request,
+    signer: encodeNativeBridgeSigner(request.signer),
+    // Expo's recursive Any converter only accepts scalar values, arrays and objects.
+    intent: {
+      ...request.intent,
+      call: { ...request.intent.call, to: request.intent.call.to ?? "" },
+    },
+    transaction: { ...request.transaction, to: request.transaction.to ?? "" },
+    reviewEvidence: feeEdit
+      ? { ...reviewEvidence, feeEdit: encodeFeeEditForNative(feeEdit) }
+      : reviewEvidence,
   };
 }
 

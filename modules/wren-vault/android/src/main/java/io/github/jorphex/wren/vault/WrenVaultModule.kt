@@ -1069,7 +1069,7 @@ class WrenVaultModule : Module() {
           )
           else -> {
             val nowMs = System.currentTimeMillis()
-            val parsed = AndroidContractCallRequestParser.parse(request, nowMs, allowRequestedGasLimit = true)
+            val parsed = AndroidContractCallRequestParser.parse(request, nowMs, allowWalletConnectTransaction = true)
             val snapshot = vaultSnapshots.current()
             if (parsed == null || !AndroidContractCallAdditionalFee.hasCurrentQuote(parsed.additionalFee) ||
               parsed.admittedSigner() != snapshot.selectedSigner ||

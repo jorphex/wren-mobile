@@ -18,6 +18,7 @@ import {
   NATIVE_TRANSFER_TRANSACTION_PROFILE,
   MAX_RAW_TRANSACTION_BYTES,
   MAX_TRANSACTION_OPERATIONS,
+  requireOutboxSizeWithinBudget,
   revalidateTransactionOperation,
   type TransactionOperationRow,
 } from "./transactionOperations";
@@ -34,7 +35,14 @@ import {
   MAX_WALLET_CALL_RECEIPT_LOGS,
 } from "../../domain/walletCallReceipt";
 import { MAX_WALLET_CALL_STATUS_ID_BYTES } from "../../domain/walletCallStatus";
-import { configureForeignKeyExclusiveTransactions } from "./exclusiveTransactions";
+import {
+  configureForeignKeyExclusiveTransactions,
+  runForeignKeyCheckedSchemaRebuild,
+} from "./exclusiveTransactions";
+import {
+  GENERIC_CONTRACT_CALL_PROFILE,
+  MAX_CONTRACT_CALL_TRANSACTION_BYTES,
+} from "../../domain/contractCallLimits";
 import {
   canonicalRecentRecipient,
   MAX_RECENT_RECIPIENTS,
@@ -91,7 +99,7 @@ import {
 // v32 refreshes the built-in network list while retaining retired chain rows.
 // v34 retains the approved RPC reference block alongside exact signed bytes.
 // v35 remembers signing compatibility for an exact RPC configuration.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 35;
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 36;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -144,11 +152,24 @@ interface LegacyAccountRow {
 }
 
 export async function migratePublicDatabase(database: SQLiteDatabase) {
+  if (await migratePublicDatabaseThroughV35(database)) {
+    await runForeignKeyCheckedSchemaRebuild(
+      database,
+      migrateTransactionOperationsToV36,
+    );
+  }
+}
+
+/** Validate current storage, or advance older schemas to the outbox rebuild boundary. */
+export async function migratePublicDatabaseThroughV35(
+  database: SQLiteDatabase,
+): Promise<boolean> {
   await database.execAsync(
     "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;",
   );
   configureForeignKeyExclusiveTransactions(database);
 
+  let rebuildOutbox = false;
   await database.withExclusiveTransactionAsync(async (transaction) => {
     const versionRow = await transaction.getFirstAsync<UserVersionRow>(
       "PRAGMA user_version",
@@ -295,6 +316,7 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       currentVersion < 34 &&
       !isCurrentTransactionOperationSchema(
         await tableSql(transaction, "transaction_operations"),
+        CREATE_TRANSACTION_OPERATION_SCHEMA_V34,
       )
     ) {
       await transaction.execAsync(
@@ -302,7 +324,12 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       );
     }
     await rejectTransactionOperationMigrationArtifact(transaction);
-    await validateTransactionOperationPersistence(transaction);
+    await validateTransactionOperationPersistence(
+      transaction,
+      currentVersion === DATABASE_VERSION
+        ? CREATE_TRANSACTION_OPERATION_SCHEMA_V36
+        : CREATE_TRANSACTION_OPERATION_SCHEMA_V34,
+    );
 
     if (currentVersion < 20) {
       await transaction.execAsync(CREATE_WALLET_CALL_OPERATION_SCHEMA);
@@ -547,8 +574,11 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
         "Public RPC signing qualification schema is missing or corrupt",
       );
 
-    await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
+    rebuildOutbox = currentVersion < DATABASE_VERSION;
+    if (currentVersion < 35)
+      await transaction.execAsync("PRAGMA user_version = 35");
   });
+  return rebuildOutbox;
 }
 
 const CREATE_SIGNING_RPC_QUALIFICATIONS = `
@@ -1149,6 +1179,45 @@ const CREATE_TRANSACTION_OPERATION_SCHEMA_V34 =
     "updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),",
     `updated_at INTEGER NOT NULL CHECK (updated_at >= created_at), ${TRANSACTION_RPC_REFERENCE_COLUMN},`,
   );
+
+const CREATE_TRANSACTION_OPERATION_SCHEMA_V36 =
+  CREATE_TRANSACTION_OPERATION_SCHEMA_V34.replaceAll(
+    `<= ${MAX_RAW_TRANSACTION_BYTES * 2 + 2}`,
+    `<= CASE WHEN profile = '${GENERIC_CONTRACT_CALL_PROFILE}'
+             THEN ${MAX_CONTRACT_CALL_TRANSACTION_BYTES * 2 + 2}
+             ELSE ${MAX_RAW_TRANSACTION_BYTES * 2 + 2} END`,
+  );
+
+async function migrateTransactionOperationsToV36(database: SQLiteDatabase) {
+  const version = await database.getFirstAsync<UserVersionRow>(
+    "PRAGMA user_version",
+  );
+  if (version?.user_version === DATABASE_VERSION) return;
+  if (version?.user_version !== 35)
+    throw new Error("The transaction outbox schema version changed");
+  await validateTransactionOperationPersistence(
+    database,
+    CREATE_TRANSACTION_OPERATION_SCHEMA_V34,
+  );
+  await database.execAsync(`
+    ${CREATE_TRANSACTION_OPERATION_SCHEMA_V36.replace(
+      "CREATE TABLE transaction_operations",
+      "CREATE TABLE transaction_operations_v36",
+    )}
+    INSERT INTO transaction_operations_v36
+      SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+             signer_id, signer_address, unsigned_transaction, state,
+             raw_transaction, hash, created_at, updated_at, rpc_reference
+      FROM transaction_operations;
+    DROP TABLE transaction_operations;
+    ALTER TABLE transaction_operations_v36 RENAME TO transaction_operations;
+    PRAGMA user_version = ${DATABASE_VERSION};
+  `);
+  await validateTransactionOperationPersistence(
+    database,
+    CREATE_TRANSACTION_OPERATION_SCHEMA_V36,
+  );
+}
 
 const MIGRATE_TRANSACTION_OPERATIONS_TO_V9 = `
   ALTER TABLE transaction_operations RENAME TO transaction_operations_v8;
@@ -2186,7 +2255,8 @@ async function rejectTransactionOperationMigrationArtifact(
      )
      WHERE name COLLATE NOCASE IN (
        'transaction_operations_v8', 'transaction_operations_v13',
-       'transaction_operations_v18', 'transaction_operations_v19'
+       'transaction_operations_v18', 'transaction_operations_v19',
+       'transaction_operations_v36'
      )
      LIMIT 1`,
   );
@@ -2382,12 +2452,15 @@ async function validateLegacyTransactionOperationPersistence(
   }
 }
 
-function isCurrentTransactionOperationSchema(sql: string): boolean {
+function isCurrentTransactionOperationSchema(
+  sql: string,
+  schema: string,
+): boolean {
   return (
-    sql === normalizeOwnedTableSql(CREATE_TRANSACTION_OPERATION_SCHEMA_V34) ||
+    sql === normalizeOwnedTableSql(schema) ||
     sql ===
       normalizeOwnedTableSql(
-        CREATE_TRANSACTION_OPERATION_SCHEMA_V34.replace(
+        schema.replace(
           "CREATE TABLE transaction_operations",
           'CREATE TABLE "transaction_operations"',
         ),
@@ -2397,6 +2470,7 @@ function isCurrentTransactionOperationSchema(sql: string): boolean {
 
 async function validateTransactionOperationPersistence(
   database: SQLiteDatabase,
+  schema: string,
 ) {
   const columns = await database.getAllAsync<{
     readonly name: string;
@@ -2441,13 +2515,14 @@ async function validateTransactionOperationPersistence(
   }
 
   const sql = await tableSql(database, "transaction_operations");
-  if (!isCurrentTransactionOperationSchema(sql)) {
+  if (!isCurrentTransactionOperationSchema(sql, schema)) {
     throw new Error(
       "Public transaction operation constraints are missing or corrupt",
     );
   }
 
   await assertNoTransactionOperationTriggers(database);
+  await requireOutboxSizeWithinBudget(database);
 
   const rows = await database.getAllAsync<TransactionOperationRow>(
     `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,

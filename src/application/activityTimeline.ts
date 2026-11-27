@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
-import { Transaction } from "ethers";
+import { getCreateAddress, Transaction } from "ethers";
 
 import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
@@ -70,7 +70,7 @@ export interface NativeTransferActivityTimelineEntry extends ActivityTimelineEnt
 }
 
 export interface ContractCallActivityTimelineEntry extends ActivityTimelineEntryBase {
-  readonly kind: "contract-call";
+  readonly kind: "contract-call" | "contract-deployment";
   readonly to: string;
   readonly valueBaseUnits: bigint;
 }
@@ -340,7 +340,8 @@ function interruptedEntry(
   if (
     transaction.type !== 2 ||
     transaction.signature !== null ||
-    transaction.to === null ||
+    (transaction.to === null &&
+      operation.profile !== "single-contract-call-type2-v1") ||
     !Number.isSafeInteger(transaction.nonce) ||
     transaction.nonce < 0 ||
     transaction.chainId.toString() !== operation.chainId.slice(7)
@@ -381,8 +382,15 @@ function interruptedEntry(
     kind:
       operation.profile === "native-transfer-type2-v1"
         ? "native-transfer"
-        : "contract-call",
-    to: transaction.to,
+        : transaction.to === null
+          ? "contract-deployment"
+          : "contract-call",
+    to:
+      transaction.to ??
+      getCreateAddress({
+        from: operation.signerAddress,
+        nonce: transaction.nonce,
+      }),
     valueBaseUnits: transaction.value,
   });
 }
@@ -469,7 +477,10 @@ function transactionEntry(
           ? "eip7702-revocation"
           : operation.profile === "earn-workflow-contract-call-type2-v1"
             ? "earn-workflow-step"
-            : "contract-call";
+            : activity.kind === "contract-deployment" &&
+                Transaction.from(operation.unsignedTransaction).to === null
+              ? "contract-deployment"
+              : "contract-call";
   if (activity.kind !== expectedKind) {
     throw new Error("Activity kind no longer matches its local review");
   }
@@ -502,14 +513,9 @@ function transactionEntry(
       authority: activity.from,
     });
   }
-  const kind =
-    activity.kind === "native-transfer" ||
-    activity.kind === "earn-workflow-step"
-      ? activity.kind
-      : "contract-call";
   return Object.freeze({
     ...base,
-    kind,
+    kind: activity.kind,
     to: activity.to,
     valueBaseUnits: activity.valueBaseUnits,
   });

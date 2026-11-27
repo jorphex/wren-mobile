@@ -1611,7 +1611,7 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(response.result, `0x${"a".repeat(64)}`);
   });
 
-  test("preserves the dapp gas limit through Base transaction admission", async () => {
+  test("admits equivalent type-2 transaction fields on Base", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.chains = ["eip155:8453"];
     client.session.namespaces.eip155.accounts = [
@@ -1625,7 +1625,13 @@ describe("WalletConnect transport settlement", () => {
       executeSendTransaction: async (request) => {
         calls += 1;
         assert.equal(request.chainId, "eip155:8453");
-        assert.equal((request.params as { gas?: string }[])[0]?.gas, "0xd6d8");
+        assert.deepEqual(request.transaction, {
+          to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB",
+          data: "0x1234",
+          value: 0n,
+          nonce: 0n,
+          requestedGasLimit: 55_000n,
+        });
         return Object.freeze({
           outcome: "submitted" as const,
           transactionHash: `0x${"b".repeat(64)}`,
@@ -1652,8 +1658,13 @@ describe("WalletConnect transport settlement", () => {
               from: account.address,
               to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB",
               data: "0x1234",
-              gas: "0xd6d8",
-              chainId: "0x2105",
+              input: "0x1234",
+              gas: 55_000,
+              gasLimit: "0xd6d8",
+              chainId: 8453,
+              type: "0x2",
+              accessList: [],
+              nonce: "0x0",
             },
           ],
           expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
@@ -1664,6 +1675,40 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(calls, 1);
     const response = client.responses[0]?.response as { result?: unknown };
     assert.equal(response.result, `0x${"b".repeat(64)}`);
+  });
+
+  test("rejects conflicting transaction fields before invoking the qualified handler", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transport = createTransport(client);
+    let calls = 0;
+    transport.setAccount(account, signingHandler(), ["eip155:1"], undefined, {
+      supportsChain: () => true,
+      executeSendTransaction: async () => {
+        calls += 1;
+        return { outcome: "unavailable" };
+      },
+      cancel: async () => undefined,
+    });
+    const invalid = [
+      { input: "0xabcd" },
+      { gas: "0xd6d8", gasLimit: "0xd6d9" },
+      { chainId: 8453 },
+      { from: "0x0000000000000000000000000000000000000003" },
+      { type: 1 },
+      { nonce: "0x20000000000000" },
+    ];
+    for (const [index, fields] of invalid.entries()) {
+      const event = transactionEvent(7_520 + index, "eip155:1");
+      Object.assign(event.params.request.params[0]!, fields);
+      client.emit("session_request", event);
+      await waitFor(() => client.responses.length === index + 1);
+      const response = client.responses[index]?.response as {
+        error?: { code: number };
+      };
+      assert.equal(response.error?.code, -32602);
+    }
+    assert.equal(calls, 0);
   });
 
   test("continues the same Base request after a confirmed network switch", async () => {

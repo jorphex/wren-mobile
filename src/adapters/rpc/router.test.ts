@@ -737,14 +737,19 @@ test("rejects oversized request values before transport", async () => {
   const transport = new FakeTransport();
   const rpc = router(transport, [endpointA]);
 
-  await assert.rejects(
-    () => rpc.request("eth_call", ["x".repeat(64 * 1024 + 1)]),
-    (error: unknown) => {
-      assert.ok(error instanceof RpcAdapterError);
-      assert.equal(error.code, "configuration");
-      return true;
-    },
-  );
+  for (const [method, limit] of [
+    ["eth_getBalance", 64 * 1024],
+    ["eth_call", 128 * 1024],
+  ] as const) {
+    await assert.rejects(
+      () => rpc.request(method, ["x".repeat(limit + 1)]),
+      (error: unknown) => {
+        assert.ok(error instanceof RpcAdapterError);
+        assert.equal(error.code, "configuration");
+        return true;
+      },
+    );
+  }
   assert.equal(transport.calls.length, 0);
 });
 

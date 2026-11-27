@@ -220,13 +220,13 @@ internal object AndroidEip1559ReplacementRequestParser {
   private val ADDRESS = Regex("0x[0-9a-fA-F]{40}")
   private val CHAIN = Regex("eip155:[1-9][0-9]{0,77}")
   private val HASH = Regex("0x[0-9a-f]{64}")
-  private val TYPE2 = Regex("0x02(?:[0-9a-f]{2})+")
+  private val TYPE2 = Regex("0x02[0-9a-f]+")
   private val DECIMAL = Regex("(?:0|[1-9][0-9]*)")
   private val BASE_CHAIN_ID = BigInteger("8453")
   private const val BASE_GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000F"
-  private const val MAX_UNSIGNED_BYTES = 1_024
-  private const val MAX_SIGNED_BYTES = 1_024
-  private const val MAX_CANDIDATE_FRAME_BYTES = 32_833
+  private const val MAX_UNSIGNED_BYTES = MAX_CONTRACT_CALL_TRANSACTION_BYTES
+  private const val MAX_SIGNED_BYTES = MAX_CONTRACT_CALL_TRANSACTION_BYTES
+  private const val MAX_CANDIDATE_FRAME_BYTES = 1 + 32 * (2 + MAX_UNSIGNED_BYTES)
   private const val MAX_TTL_MS = 60_000L
   private const val MAX_TIME_MS = 8_640_000_000_000_000L
 }
@@ -312,13 +312,16 @@ internal class AndroidEip1559ReplacementReviewController(
     val admission = request.admission.encode() ?: run { signature.fill(0); return settle(AndroidEip1559ReplacementTerminal.Invalid) }
     val parent = direct(request.signedParent); val replacement = direct(request.replacementUnsigned); val candidates = direct(request.candidatesFrame)
     val admissionBuffer = direct(admission); val commitment = direct(review.reviewCommitment); val signatureBuffer = direct(signature)
-    val raw = ByteBuffer.allocateDirect(1_024); val hash = ByteBuffer.allocateDirect(32); val signer = ByteBuffer.allocateDirect(20)
+    val raw = ByteBuffer.allocateDirect(
+      (request.replacementUnsigned.size + 80).coerceAtMost(MAX_CONTRACT_CALL_TRANSACTION_BYTES),
+    )
+    val hash = ByteBuffer.allocateDirect(32); val signer = ByteBuffer.allocateDirect(20)
     return try {
       val packed = WrenCoreNative.finalizeEip1559Replacement(parent, request.signedParent.size, replacement,
         request.replacementUnsigned.size, admissionBuffer, request.kind.wireCode, candidates,
         request.candidatesFrame.size, commitment, signatureBuffer, raw, hash, signer)
       val status = (packed ushr 32).toInt(); val written = packed.toInt()
-      if (status != 0 || written !in 1..1_024 || !admissionIsCurrent()) return settle(AndroidEip1559ReplacementTerminal.Invalid)
+      if (status != 0 || written !in 1..raw.capacity() || !admissionIsCurrent()) return settle(AndroidEip1559ReplacementTerminal.Invalid)
       val recovered = outputBytes(signer, 20)
       if (!recovered.contentEquals(request.admission.signer)) return settle(AndroidEip1559ReplacementTerminal.Invalid)
       settle(AndroidEip1559ReplacementTerminal.Signed(outputBytes(raw, written), outputBytes(hash, 32), recovered))
@@ -353,11 +356,14 @@ internal class AndroidEip1559ReplacementReviewController(
     }
     return AndroidEip1559ReplacementReviewFacts(
       request.kind, hex(parentData), hex(replacementData),
-      decimalWord(bytes, 244), decimalWord(bytes, 276), decimalWord(bytes, 308), hex(bytes.copyOfRange(340, 360)), decimalWord(bytes, 360),
-      decimalWord(bytes, 428), decimalWord(bytes, 460), decimalWord(bytes, 492), hex(bytes.copyOfRange(524, 544)), decimalWord(bytes, 544),
+      decimalWord(bytes, 244), decimalWord(bytes, 276), decimalWord(bytes, 308), destinationLabel(bytes.copyOfRange(340, 360)), decimalWord(bytes, 360),
+      decimalWord(bytes, 428), decimalWord(bytes, 460), decimalWord(bytes, 492), destinationLabel(bytes.copyOfRange(524, 544)), decimalWord(bytes, 544),
       parentHash, bytes.copyOfRange(64, 96), bytes.copyOfRange(96, 128), bytes.copyOfRange(128, 160), bytes[613].toInt(),
     )
   }
+
+  private fun destinationLabel(bytes: ByteArray): String =
+    if (bytes.all { it == 0.toByte() }) "Contract deployment" else hex(bytes)
 }
 
 internal fun AndroidEip1559ReplacementReviewFacts.sameAs(other: AndroidEip1559ReplacementReviewFacts): Boolean =

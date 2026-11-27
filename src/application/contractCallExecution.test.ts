@@ -386,12 +386,16 @@ describe("contract call execution orchestration", () => {
         {
           randomBytes: randomBytes(),
           nowMs: () => NOW,
-          beforeNativeSigning: async () => {
+          beforeNativeSigning: async (nonce) => {
             const review = await readTransactionOperation(
               database.adapter,
               `txop:${"ab".repeat(16)}`,
             );
             assert.equal(review?.state, "reviewing");
+            assert.equal(
+              nonce,
+              String(Transaction.from(review!.unsignedTransaction).nonce),
+            );
             throw fence;
           },
         },

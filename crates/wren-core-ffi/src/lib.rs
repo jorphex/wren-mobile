@@ -56,6 +56,8 @@ const EIP712_V4_ANALYSIS_LENGTH: usize = 100;
 const EIP712_V4_REVIEW_SCHEMA_VERSION: u8 = 2;
 const NATIVE_TRANSFER_ANALYSIS_LENGTH: usize = 248;
 const MAX_NATIVE_TRANSFER_SIGNED_LENGTH: usize = MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH;
+const CONTRACT_CALL_ANALYSIS_HEADER_LENGTH: usize = 348;
+#[cfg(test)]
 const CONTRACT_CALL_ANALYSIS_LENGTH: usize = 1_116;
 const ERC20_TRANSFER_ANALYSIS_LENGTH: usize = 344;
 const ERC20_TRANSFER_ADMISSION_LENGTH: usize = 169;
@@ -513,6 +515,19 @@ fn validate_exact_mutable(
     expected: usize,
 ) -> Result<BufferRange, WrenCoreStatus> {
     if length != expected {
+        return Err(WrenCoreStatus::InvalidArgument);
+    }
+    BufferRange::new(pointer.cast_const(), length)
+}
+
+fn contract_call_analysis_range(
+    pointer: *mut u8,
+    length: usize,
+) -> Result<BufferRange, WrenCoreStatus> {
+    if !(CONTRACT_CALL_ANALYSIS_HEADER_LENGTH
+        ..=CONTRACT_CALL_ANALYSIS_HEADER_LENGTH + MAX_CONTRACT_CALL_DATA_LENGTH)
+        .contains(&length)
+    {
         return Err(WrenCoreStatus::InvalidArgument);
     }
     BufferRange::new(pointer.cast_const(), length)
@@ -1566,17 +1581,6 @@ pub unsafe extern "C" fn wren_native_transfer_finalize(
     })
 }
 
-/// Analyze one exact canonical unsigned EIP-1559 contract call and exact code observations.
-///
-/// `analysis_out` is exactly 1,116 bytes. It contains six 32-byte transaction words; destination;
-/// calldata, target-code, signing, and review-commitment hashes; calldata length; schema, risk,
-/// target-class, and reserved bytes; then at most 768 exact calldata bytes with zero padding. The
-/// output is all zero on every failure after its exact writable range is validated.
-///
-/// # Safety
-///
-/// Every non-empty range must remain valid for the call. `analysis_out` must be writable, and all
-/// four declared ranges must be pairwise non-overlapping.
 fn erc20_admission(bytes: &[u8]) -> Result<Erc20TransferAdmission, WrenCoreStatus> {
     let signer = bytes[0..20]
         .try_into()
@@ -1818,6 +1822,10 @@ pub unsafe extern "C" fn wren_erc20_transfer_finalize(
 
 /// Strictly analyze exact canonical unsigned EIP-1559 single-contract-call bytes.
 ///
+/// Output holds a 348-byte header followed by the exact calldata and optional zero padding.
+/// Its capacity must cover the header and calldata and may not exceed the header plus the
+/// maximum calldata length. A valid output range is zeroed on failure.
+///
 /// # Safety
 ///
 /// Every pointer/length range must be valid and the mutable output must not overlap an input.
@@ -1862,12 +1870,8 @@ unsafe fn contract_call_analyze(
     admission: Option<ContractCallAdmission>,
 ) -> i32 {
     status_code(|| {
-        let output_range = validate_exact_mutable(
-            analysis_out,
-            analysis_out_length,
-            CONTRACT_CALL_ANALYSIS_LENGTH,
-        )?;
-        // SAFETY: The exact output range was validated immediately above.
+        let output_range = contract_call_analysis_range(analysis_out, analysis_out_length)?;
+        // SAFETY: The output range was validated immediately above.
         let mut output_guard = unsafe { zero_output(analysis_out, analysis_out_length) };
         validate_contract_call_input_lengths(
             unsigned_transaction_length,
@@ -1904,8 +1908,8 @@ unsafe fn contract_call_analyze(
         }
         .map_err(WrenCoreStatus::from)?;
         let calldata = analysis.calldata();
-        if calldata.len() > MAX_CONTRACT_CALL_DATA_LENGTH {
-            return Err(WrenCoreStatus::Panic);
+        if calldata.len() > analysis_out_length - CONTRACT_CALL_ANALYSIS_HEADER_LENGTH {
+            return Err(WrenCoreStatus::BufferTooSmall);
         }
         let calldata_length = u32::try_from(calldata.len()).map_err(|_| WrenCoreStatus::Panic)?;
 
@@ -1917,7 +1921,9 @@ unsafe fn contract_call_analyze(
         output[96..128].copy_from_slice(analysis.max_fee_per_gas());
         output[128..160].copy_from_slice(analysis.gas_limit());
         output[160..192].copy_from_slice(analysis.value());
-        output[192..212].copy_from_slice(analysis.destination().as_bytes());
+        if let Some(destination) = analysis.destination() {
+            output[192..212].copy_from_slice(destination.as_bytes());
+        }
         output[212..244].copy_from_slice(analysis.calldata_hash());
         output[244..276].copy_from_slice(analysis.target_code_hash());
         output[276..308].copy_from_slice(analysis.digest());
@@ -1926,7 +1932,9 @@ unsafe fn contract_call_analyze(
         output[344] = CONTRACT_CALL_REVIEW_SCHEMA_VERSION;
         output[345] = analysis.risk_flags();
         output[346] = analysis.target_class_code();
-        output[348..348 + calldata.len()].copy_from_slice(calldata);
+        output[CONTRACT_CALL_ANALYSIS_HEADER_LENGTH
+            ..CONTRACT_CALL_ANALYSIS_HEADER_LENGTH + calldata.len()]
+            .copy_from_slice(calldata);
         output_guard.disarm();
         Ok(())
     })
@@ -3717,7 +3725,7 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_eip7702R
 /// Direct-buffer JNI adapter for [`wren_contract_call_analyze`].
 ///
 /// The three logical lengths select exact prefixes of their public direct buffers. Any bad
-/// logical length or non-direct input still routes through the C ABI so a valid fixed analysis
+/// logical length or non-direct input still routes through the C ABI so a valid analysis
 /// output is cleared before failure.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -3743,14 +3751,11 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeC
                 // SAFETY: A successful exact-capacity direct lookup is writable for this closure.
                 // Arm before every later caller-controlled JNI lookup so unwinding clears stale
                 // analysis. Invalid output capacities remain untouched for the C ABI to reject.
-                let mut output_guard = match validate_exact_mutable(
-                    output_pointer,
-                    output_length,
-                    CONTRACT_CALL_ANALYSIS_LENGTH,
-                ) {
-                    Ok(_) => Some(unsafe { zero_output(output_pointer, output_length) }),
-                    Err(_) => None,
-                };
+                let mut output_guard =
+                    match contract_call_analysis_range(output_pointer, output_length) {
+                        Ok(_) => Some(unsafe { zero_output(output_pointer, output_length) }),
+                        Err(_) => None,
+                    };
                 let unsigned = direct_buffer_prefix(
                     environment,
                     &unsigned_transaction,
@@ -5251,6 +5256,29 @@ mod tests {
         assert_eq!(&analysis[308..340], expected_commitment);
         assert_eq!(&analysis[340..344], &[0, 0, 0, 2]);
         assert_eq!(&analysis[344..350], &[1, 1, 1, 0, 0x12, 0x34]);
+        for size in [349, 350] {
+            let mut output = vec![0xaa; size];
+            // SAFETY: Public test buffers are sized and disjoint.
+            let status = unsafe {
+                wren_contract_call_analyze(
+                    unsigned.as_ptr(),
+                    unsigned.len(),
+                    ptr::null(),
+                    0,
+                    target_code.as_ptr(),
+                    target_code.len(),
+                    output.as_mut_ptr(),
+                    output.len(),
+                )
+            };
+            if size == 349 {
+                assert_eq!(status, WrenCoreStatus::BufferTooSmall as i32);
+                assert_eq!(output, vec![0; 349]);
+            } else {
+                assert_eq!(status, WrenCoreStatus::Ok as i32);
+                assert_eq!(output, analysis[..350]);
+            }
+        }
         assert!(analysis[350..].iter().all(|byte| *byte == 0));
     }
 
@@ -5268,7 +5296,7 @@ mod tests {
             hex_bytes("ba783c065424a112d8b6df49344d8148626c4d8c7973fcbb24bfbbcf65fa130f");
         let digest: [u8; EVM_DIGEST_LENGTH] = expected_digest.try_into().unwrap();
         let signature = private_key_signature(&digest);
-        let mut raw = [0xaa; MAX_CONTRACT_CALL_SIGNED_LENGTH];
+        let mut raw = vec![0xaa; MAX_CONTRACT_CALL_SIGNED_LENGTH];
         let mut raw_written = usize::MAX;
         let mut transaction_hash = [0xaa; EVM_DIGEST_LENGTH];
         let mut signer = [0xaa; EVM_ADDRESS_LENGTH];
@@ -5502,7 +5530,7 @@ mod tests {
         assert_eq!(analysis[615], 0);
         let key = SecretPrivateKey::parse(&TEST_PRIVATE_KEY).unwrap();
         let signature = key.sign_evm_digest(&analysis[64..96]).unwrap();
-        let mut raw = [0xaa; MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH];
+        let mut raw = vec![0xaa; MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH];
         let mut raw_written = usize::MAX;
         let mut hash = [0xaa; EVM_DIGEST_LENGTH];
         let mut signer = [0xaa; EVM_ADDRESS_LENGTH];

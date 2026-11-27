@@ -7,6 +7,10 @@ import {
 } from "ethers";
 
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
+import {
+  MAX_CONTRACT_CALL_DATA_BYTES,
+  WALLETCONNECT_TRANSACTION_IDENTITY,
+} from "./contractCallLimits";
 
 export const MAX_WALLET_CALL_INTENT_CALLS = 4;
 export const MAX_WALLET_CALL_INTENT_DATA_BYTES = 768;
@@ -323,15 +327,69 @@ function canonicalTarget(candidate: unknown): string {
   }
 }
 
-function canonicalData(candidate: unknown): `0x${string}` {
+function canonicalData(
+  candidate: unknown,
+  maximumBytes = MAX_WALLET_CALL_INTENT_DATA_BYTES,
+): `0x${string}` {
   if (
     typeof candidate !== "string" ||
-    candidate.length > MAX_WALLET_CALL_INTENT_DATA_BYTES * 2 + 2 ||
+    candidate.length > maximumBytes * 2 + 2 ||
     !HEX_DATA.test(candidate)
   ) {
     fail("invalid-params");
   }
   return candidate as `0x${string}`;
+}
+
+/** One standalone WalletConnect transaction, outside the bundle budget. */
+export function createStandaloneContractCallIntent(
+  authorityCandidate: unknown,
+  callCandidate: unknown,
+  nowSeconds: number,
+) {
+  if (!Number.isSafeInteger(nowSeconds) || nowSeconds < 0) {
+    fail("invalid-clock");
+  }
+  const { identity, chainId, account, expiresAt } = canonicalAuthority(
+    authorityCandidate,
+    nowSeconds,
+  );
+  if (!WALLETCONNECT_TRANSACTION_IDENTITY.test(identity))
+    fail("invalid-authority");
+  const fields = captureExactRecord(
+    callCandidate,
+    ["to", "value", "data"],
+    [],
+    "invalid-params",
+  );
+  const call = Object.freeze({
+    to: fields.to === null ? null : canonicalTarget(fields.to),
+    value: canonicalQuantity(fields.value, true),
+    data: canonicalData(fields.data, MAX_CONTRACT_CALL_DATA_BYTES),
+  });
+  if (call.to === null && call.data === "0x") fail("invalid-params");
+  const fingerprint = keccak256(
+    toUtf8Bytes(
+      JSON.stringify([
+        "wren.standalone-contract-call.v1",
+        identity,
+        chainId,
+        account,
+        expiresAt,
+        call.to,
+        call.value,
+        call.data,
+      ]),
+    ),
+  ) as `0x${string}`;
+  return Object.freeze({
+    identity,
+    chainId,
+    account,
+    expiresAt,
+    fingerprint,
+    call,
+  });
 }
 
 function ignoredCapabilities(candidate: unknown): readonly string[] {

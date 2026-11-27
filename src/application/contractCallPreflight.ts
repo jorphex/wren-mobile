@@ -5,6 +5,7 @@ import {
   usesOpStackFees,
 } from "../domain/chainSigningProfiles";
 import type { SQLiteDatabase } from "expo-sqlite";
+import { MAX_CONTRACT_RUNTIME_CODE_BYTES } from "../domain/contractCallLimits";
 import { Transaction } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
@@ -35,6 +36,7 @@ import {
   parseCanonicalEthereumQuantity,
 } from "../domain/nativeTransferPreflight";
 import {
+  createStandaloneContractCallIntent,
   createWalletCallIntent,
   WalletCallIntentError,
   type WalletCallIntent,
@@ -61,7 +63,7 @@ const FIXED_EARN_REQUEST_IDENTITY = /^earn:earnwf:[0-9a-f]{32}:[0-9]+$/;
 const OPTIONS_KEYS = new Set(["signal", "nowMs", "requestedGasLimit"]);
 const HASH = /^0x[0-9a-f]{64}$/;
 const DATA = /^0x(?:[0-9a-f]{2})*$/;
-const MAX_CODE_BYTES = 24_576;
+const MAX_CODE_BYTES = MAX_CONTRACT_RUNTIME_CODE_BYTES;
 const PREFLIGHT_LIFETIME_MS = 60_000;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const abortSignalAbortedGetter = Object.getOwnPropertyDescriptor(
@@ -82,7 +84,6 @@ export type ContractCallPreflightAuthorityErrorCode =
   | "unsupported-fee-semantics"
   | "target-not-contract"
   | "pending-nonce-mismatch"
-  | "gas-limit-out-of-range"
   | "anchor-changed"
   | "rpc-failed";
 
@@ -326,7 +327,7 @@ function assertRpcProvenance(rpc: RpcPort, chain: EvmChainConfig): void {
 async function readAuthority(
   database: SQLiteDatabase,
   rpc: RpcPort,
-  intent: WalletCallIntent,
+  intent: Pick<WalletCallIntent, "account" | "chainId">,
   expected: AuthoritySnapshot | undefined,
   signal: AbortSignal | undefined,
   operation: ChainSigningOperation,
@@ -421,13 +422,11 @@ function finalize(input: unknown): ContractCallPreflight {
 
 function exactOpStackUnsignedTransaction(
   authority: AuthoritySnapshot,
-  intent: WalletCallIntent,
+  call: ReturnType<typeof createStandaloneContractCallIntent>["call"],
   anchoredNonce: string,
   gasLimit: bigint,
   fee: ReturnType<typeof deriveEip1559FeeInput>,
 ): `0x02${string}` {
-  const call = intent.calls[0];
-  if (!call) fail("rpc-failed");
   try {
     const unsigned = Transaction.from({
       type: 2,
@@ -451,7 +450,7 @@ function exactOpStackUnsignedTransaction(
 async function opStackAdditionalFee(
   session: RpcReadSession,
   authority: AuthoritySnapshot,
-  intent: WalletCallIntent,
+  call: ReturnType<typeof createStandaloneContractCallIntent>["call"],
   anchor: AnchoredBlock,
   anchoredNonce: string,
   gasLimit: bigint,
@@ -466,7 +465,7 @@ async function opStackAdditionalFee(
   }
   const unsignedTransaction = exactOpStackUnsignedTransaction(
     authority,
-    intent,
+    call,
     anchoredNonce,
     gasLimit,
     fee,
@@ -507,31 +506,40 @@ async function buildContractCallPreflightForRail(
     fail("invalid-request");
   assertNotCancelled(signal);
   const initialNowMs = readTime(options.nowMs);
-  let intent: WalletCallIntent;
+  let intent: ReturnType<typeof createStandaloneContractCallIntent>;
   try {
-    intent = createWalletCallIntent(
-      authorityCandidate,
-      paramsCandidate,
-      Math.floor(initialNowMs / 1_000),
-    );
-    if (
-      intent.calls.length !== 1 ||
-      intent.ignoredCapabilities.length !== 0 ||
-      intent.calls[0]?.ignoredCapabilities.length !== 0
-    ) {
-      fail("invalid-request");
-    }
-    if (fixedEarn && !FIXED_EARN_REQUEST_IDENTITY.test(intent.identity)) {
-      fail("invalid-request");
-    }
-    if (erc20Transfer) {
+    const nowSeconds = Math.floor(initialNowMs / 1_000);
+    if (!fixedEarn && !erc20Transfer && !Array.isArray(paramsCandidate)) {
+      intent = createStandaloneContractCallIntent(
+        authorityCandidate,
+        paramsCandidate,
+        nowSeconds,
+      );
+    } else {
+      const bundle = createWalletCallIntent(
+        authorityCandidate,
+        paramsCandidate,
+        nowSeconds,
+      );
+      const call = bundle.calls[0];
       if (
-        intent.identity !== "erc20-transfer" ||
-        intent.calls[0]?.value !== "0x0"
+        bundle.calls.length !== 1 ||
+        bundle.ignoredCapabilities.length !== 0 ||
+        !call ||
+        call.ignoredCapabilities.length !== 0
       ) {
         fail("invalid-request");
       }
-      decodeErc20TransferCalldata(intent.calls[0].data);
+      if (fixedEarn && !FIXED_EARN_REQUEST_IDENTITY.test(bundle.identity)) {
+        fail("invalid-request");
+      }
+      if (erc20Transfer) {
+        if (bundle.identity !== "erc20-transfer" || call.value !== "0x0") {
+          fail("invalid-request");
+        }
+        decodeErc20TransferCalldata(call.data);
+      }
+      intent = { ...bundle, call };
     }
   } catch (error) {
     if (isIssuedError(error)) throw error;
@@ -547,7 +555,7 @@ async function buildContractCallPreflightForRail(
     fail("invalid-request");
   }
   assertNotCancelled(signal);
-  const call = intent.calls[0];
+  const call = intent.call;
   const intentExpiresAtMs = intent.expiresAt * 1_000;
   if (initialNowMs >= intentExpiresAtMs) fail("expired");
   let feeEdit: Eip1559FeeEditPreparation | undefined;
@@ -629,16 +637,20 @@ async function buildContractCallPreflightForRail(
             ),
             MAX_CODE_BYTES,
           );
-          const targetCode = parseData(
-            await request(
-              session,
-              "eth_getCode",
-              [call.to, anchoredSelector],
-              signal,
-            ),
-            MAX_CODE_BYTES,
-          );
-          if (targetCode === "0x") fail("target-not-contract");
+          const targetCode =
+            call.to === null
+              ? "0x"
+              : parseData(
+                  await request(
+                    session,
+                    "eth_getCode",
+                    [call.to, anchoredSelector],
+                    signal,
+                  ),
+                  MAX_CODE_BYTES,
+                );
+          if (call.to !== null && targetCode === "0x")
+            fail("target-not-contract");
           const pendingBalance = canonicalQuantity(
             await request(
               session,
@@ -677,7 +689,7 @@ async function buildContractCallPreflightForRail(
             : fee;
           const transaction = Object.freeze({
             from: initialAuthority.signer.address,
-            to: call.to,
+            ...(call.to === null ? {} : { to: call.to }),
             value: call.value,
             nonce: anchoredNonce,
             input: call.data,
@@ -694,23 +706,11 @@ async function buildContractCallPreflightForRail(
               signal,
             ),
           );
-          let gasLimit: bigint;
-          try {
-            gasLimit = deriveContractCallGasLimit(
-              BigInt(gasEstimate),
-              BigInt(anchor.gasLimit),
-              requestedGasLimit,
-            );
-          } catch (error) {
-            if (
-              requestedGasLimit !== undefined &&
-              error instanceof ContractCallPreflightError &&
-              error.code === CONTRACT_CALL_PREFLIGHT_VALIDATION.GasInvalid
-            ) {
-              fail("gas-limit-out-of-range");
-            }
-            throw error;
-          }
+          const gasLimit = deriveContractCallGasLimit(
+            BigInt(gasEstimate),
+            BigInt(anchor.gasLimit),
+            requestedGasLimit,
+          );
           await requireAnchor(session, anchor, signal);
 
           const preparationAuthority = await readAuthority(
@@ -738,7 +738,7 @@ async function buildContractCallPreflightForRail(
               ? await opStackAdditionalFee(
                   session,
                   preparationAuthority,
-                  intent,
+                  call,
                   anchor,
                   anchoredNonce,
                   gasLimit,
@@ -805,6 +805,7 @@ async function buildContractCallPreflightForRail(
               ],
               signal,
             ),
+            call.to === null,
           );
           await requireAnchor(session, anchor, signal);
           const finalChain = canonicalQuantity(

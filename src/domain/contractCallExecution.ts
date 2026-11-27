@@ -76,7 +76,7 @@ export interface ContractCallSigningRequest {
     expiresAtMs: number;
     account: string;
     chainId: ContractCallPreflightChainId;
-    call: Readonly<{ to: string; value: string; data: `0x${string}` }>;
+    call: Readonly<{ to: string | null; value: string; data: `0x${string}` }>;
   }>;
   readonly signer: Readonly<{
     id: string;
@@ -96,7 +96,7 @@ export interface ContractCallSigningRequest {
     type: "eip1559";
     chainId: string;
     nonce: string;
-    to: string;
+    to: string | null;
     value: string;
     gasLimit: string;
     maxFeePerGas: string;
@@ -480,7 +480,7 @@ function canonicalRequest(candidate: unknown): ContractCallSigningRequest {
   const intentAccount = address(intent.account);
   const intentChain = chainSigningProfile(intent.chainId);
   if (!intentChain) fail(CONTRACT_CALL_EXECUTION_VALIDATION.InvalidRequest);
-  const intentTo = address(intentCall.to);
+  const intentTo = intentCall.to === null ? null : address(intentCall.to);
   const intentValue = decimal(intentCall.value, 78, MAX_UINT256);
   const intentData = data(intentCall.data, MAX_CONTRACT_CALL_DATA_BYTES, true);
 
@@ -542,7 +542,7 @@ function canonicalRequest(candidate: unknown): ContractCallSigningRequest {
     fail(CONTRACT_CALL_EXECUTION_VALIDATION.InvalidRequest);
   const transactionChainId = decimal(transaction.chainId, 78, MAX_UINT256);
   const nonce = decimal(transaction.nonce, 16, MAX_SAFE_NONCE);
-  const to = address(transaction.to);
+  const to = transaction.to === null ? null : address(transaction.to);
   const value = decimal(transaction.value, 78, MAX_UINT256);
   const gasLimit = decimal(
     transaction.gasLimit,
@@ -659,7 +659,11 @@ function canonicalRequest(candidate: unknown): ContractCallSigningRequest {
   );
   if (code.sender !== "0x")
     fail(CONTRACT_CALL_EXECUTION_VALIDATION.InvalidRequest);
-  const targetCode = data(code.target, MAX_CONTRACT_CALL_CODE_BYTES, false);
+  const targetCode = data(
+    code.target,
+    MAX_CONTRACT_CALL_CODE_BYTES,
+    to === null,
+  );
   const simulationBlockNumber = decimal(simulation.blockNumber, 20, MAX_UINT64);
   const simulationBlockHash = hash(simulation.blockHash);
   const simulationParentHash = hash(simulation.parentHash);

@@ -18,6 +18,7 @@ export type WrenNoticeProps = Readonly<{
   readonly message?: string;
   readonly tone?: WrenNoticeTone;
   readonly children?: ReactNode;
+  readonly trailing?: ReactNode;
   readonly style?: StyleProp<ViewStyle>;
 }>;
 
@@ -60,6 +61,7 @@ export function WrenNotice({
   style,
   title,
   tone = "info",
+  trailing,
 }: WrenNoticeProps) {
   const current = presentation[tone];
   const alert = tone === "danger" || tone === "warning" || tone === "uncertain";
@@ -82,6 +84,7 @@ export function WrenNotice({
         {message ? <Text style={styles.message}>{message}</Text> : null}
         {children ? <View style={styles.children}>{children}</View> : null}
       </View>
+      {trailing}
     </View>
   );
 }

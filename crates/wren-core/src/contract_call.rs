@@ -9,11 +9,11 @@ use crate::rlp_integer::{bounded_u64, encode_uint256, is_zero, u64_word, uint256
 use crate::{EvmAddress, recover_evm_address};
 
 /// Maximum accepted canonical unsigned or signed contract-call envelope length.
-pub const MAX_CONTRACT_CALL_UNSIGNED_LENGTH: usize = 1_024;
+pub const MAX_CONTRACT_CALL_UNSIGNED_LENGTH: usize = MAX_CONTRACT_CALL_DATA_LENGTH + 256;
 /// Maximum accepted canonical signed contract-call envelope length.
-pub const MAX_CONTRACT_CALL_SIGNED_LENGTH: usize = 1_024;
+pub const MAX_CONTRACT_CALL_SIGNED_LENGTH: usize = MAX_CONTRACT_CALL_UNSIGNED_LENGTH;
 /// Maximum calldata length admitted by the contract-call profile.
-pub const MAX_CONTRACT_CALL_DATA_LENGTH: usize = 768;
+pub const MAX_CONTRACT_CALL_DATA_LENGTH: usize = 49_152;
 /// Maximum sender or target code observation length.
 pub const MAX_CONTRACT_CALL_CODE_LENGTH: usize = 24_576;
 /// Maximum gas limit admitted by the contract-call profile.
@@ -34,6 +34,7 @@ pub const CONTRACT_CALL_RISK_MAX_APPROVAL: u8 = 0x20;
 pub const CONTRACT_CALL_RISK_OPERATOR_APPROVAL: u8 = 0x40;
 pub const CONTRACT_CALL_TARGET_CLASS_CONTRACT: u8 = 1;
 pub const CONTRACT_CALL_TARGET_CLASS_DELEGATION: u8 = 2;
+pub const CONTRACT_CALL_TARGET_CLASS_CREATION: u8 = 3;
 
 const TYPE_2_TRANSACTION: u8 = 0x02;
 const MAINNET_CHAIN_ID: u64 = 1;
@@ -59,7 +60,7 @@ pub struct ContractCallAnalysis {
     max_priority_fee_per_gas: [u8; 32],
     max_fee_per_gas: [u8; 32],
     gas_limit: [u8; 32],
-    destination: EvmAddress,
+    destination: Option<EvmAddress>,
     value: [u8; 32],
     calldata: Vec<u8>,
     calldata_hash: [u8; 32],
@@ -97,7 +98,7 @@ impl ContractCallAnalysis {
     }
 
     #[must_use]
-    pub const fn destination(&self) -> EvmAddress {
+    pub const fn destination(&self) -> Option<EvmAddress> {
         self.destination
     }
 
@@ -315,12 +316,7 @@ fn analyze_contract_call_inner(
     }
     let gas_limit = u64_word(gas_limit_value);
 
-    let destination: [u8; 20] = destination
-        .try_into()
-        .map_err(|_| ContractCallError::InvalidDestination)?;
-    if destination.iter().all(|byte| *byte == 0) {
-        return Err(ContractCallError::InvalidDestination);
-    }
+    let destination = type2_destination(destination, ContractCallError::InvalidDestination)?;
     let value = uint256(value, ContractCallError::InvalidValue)?;
     if calldata.len() > MAX_CONTRACT_CALL_DATA_LENGTH {
         return Err(ContractCallError::DataTooLong);
@@ -328,8 +324,14 @@ fn analyze_contract_call_inner(
     if !access_list.is_empty() {
         return Err(ContractCallError::NonEmptyAccessList);
     }
-    let (risk_flags, target_class) =
-        classify_review_evidence(sender_code, target_code, &value, calldata, testnet)?;
+    let (risk_flags, target_class) = classify_review_evidence(
+        sender_code,
+        target_code,
+        &value,
+        calldata,
+        testnet,
+        destination.is_none(),
+    )?;
 
     let calldata_hash = Keccak256::digest(calldata).into();
     let target_code_hash = Keccak256::digest(target_code).into();
@@ -344,7 +346,7 @@ fn analyze_contract_call_inner(
         max_priority_fee_per_gas,
         max_fee_per_gas,
         gas_limit,
-        destination: EvmAddress(destination),
+        destination,
         value,
         calldata: calldata.to_vec(),
         calldata_hash,
@@ -356,24 +358,37 @@ fn analyze_contract_call_inner(
     })
 }
 
+pub(crate) fn type2_destination<E>(bytes: &[u8], invalid: E) -> Result<Option<EvmAddress>, E> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    match <[u8; 20]>::try_from(bytes) {
+        Ok(address) if address != [0; 20] => Ok(Some(EvmAddress::from_bytes(address))),
+        _ => Err(invalid),
+    }
+}
+
 fn classify_review_evidence(
     sender_code: &[u8],
     target_code: &[u8],
     value: &[u8; 32],
     calldata: &[u8],
     testnet: bool,
+    creation: bool,
 ) -> Result<(u8, u8), ContractCallError> {
     if !sender_code.is_empty() {
         return Err(ContractCallError::SenderCodePresent);
     }
-    if target_code.is_empty() {
+    let target_class = if creation {
+        if calldata.is_empty() || !target_code.is_empty() {
+            return Err(ContractCallError::InvalidDestination);
+        }
+        CONTRACT_CALL_TARGET_CLASS_CREATION
+    } else if target_code.is_empty() {
         return Err(ContractCallError::TargetCodeMissing);
-    }
-    if target_code.len() > MAX_CONTRACT_CALL_CODE_LENGTH {
+    } else if target_code.len() > MAX_CONTRACT_CALL_CODE_LENGTH {
         return Err(ContractCallError::TargetCodeTooLong);
-    }
-
-    let target_class = if target_code.len() == 23 && target_code.starts_with(&EIP_7702_PREFIX) {
+    } else if target_code.len() == 23 && target_code.starts_with(&EIP_7702_PREFIX) {
         CONTRACT_CALL_TARGET_CLASS_DELEGATION
     } else {
         CONTRACT_CALL_TARGET_CLASS_CONTRACT
@@ -394,7 +409,7 @@ fn classify_review_evidence(
     // Only canonical two-word ABI calls qualify. Extra bytes, noncanonical
     // addresses and boolean words remain opaque. Selector recognition does not
     // prove the contract implements a token standard.
-    if calldata.len() == 68 && calldata[4..16].iter().all(|byte| *byte == 0) {
+    if !creation && calldata.len() == 68 && calldata[4..16].iter().all(|byte| *byte == 0) {
         if calldata[..4] == [0x09, 0x5e, 0xa7, 0xb3]
             && calldata[36..].iter().all(|byte| *byte == 0xff)
         {
@@ -825,6 +840,35 @@ mod tests {
                 .unwrap_err(),
             ContractCallError::TargetCodeTooLong
         );
+    }
+
+    #[test]
+    fn binds_creation_to_empty_destination_and_exact_initcode() {
+        let mut fields = base_fields();
+        fields[5] = encoded_string(&[]);
+        let unsigned = unsigned_from_encoded_fields(&fields);
+        let analysis = analyze_contract_call(&unsigned, &[], &[]).unwrap();
+        assert_eq!(analysis.destination(), None);
+        assert_eq!(
+            analysis.target_class_code(),
+            CONTRACT_CALL_TARGET_CLASS_CREATION
+        );
+        assert_eq!(analysis.calldata(), &[0x12, 0x34]);
+        let key = SecretPrivateKey::parse(&TEST_PRIVATE_KEY).unwrap();
+        let signature = key.sign_evm_digest(analysis.digest()).unwrap();
+        assert!(
+            finalize_contract_call(
+                &unsigned,
+                &[],
+                &[],
+                analysis.review_commitment(),
+                signature.as_bytes()
+            )
+            .is_ok()
+        );
+        assert!(analyze_contract_call(&unsigned, &[], &[1]).is_err());
+        fields[5] = encoded_string(&[0; 20]);
+        assert!(analyze_contract_call(&unsigned_from_encoded_fields(&fields), &[], &[]).is_err());
     }
 
     #[test]

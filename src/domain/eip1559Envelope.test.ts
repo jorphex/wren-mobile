@@ -70,7 +70,7 @@ function expectCode(
 }
 
 describe("selected EIP-1559 envelope", () => {
-  test("serializes one type-2-only, no-access-list, no-creation envelope and derives costs", () => {
+  test("serializes a type-2 call with an empty access list and derives costs", () => {
     const value = envelope();
     assert.equal(value.profile, "eip1559-envelope-type2-v1");
     assert.deepEqual(value.accessList, []);
@@ -188,6 +188,18 @@ describe("selected EIP-1559 envelope", () => {
     assert.equal(cancel.envelope.data, "0x");
     assert.equal(cancel.envelope.gasLimit, 22_000n);
     assert.deepEqual(snapshotEip1559ReplacementIntent(speed), speed);
+    const creation = envelope({
+      to: null,
+      data: `0x${"ab".repeat(2_048)}`,
+      gasLimit: 100_000n,
+    });
+    const fasterCreation = intent({
+      original: creation,
+      liveSameNonce: [creation],
+    });
+    assert.equal(fasterCreation.envelope.to, null);
+    assert.equal(fasterCreation.envelope.data, creation.data);
+    assert.equal(fasterCreation.envelope.nonce, creation.nonce);
     expectCode("original-nonce-advanced", () => intent({ latestNonce: 8n }));
     expectCode("cancellation-gas-unavailable", () =>
       intent({ kind: "cancel", cancellationGasLimit: undefined }),

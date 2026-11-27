@@ -8,6 +8,7 @@ import { WrenBackground } from "../../src/components/WrenBackground";
 import {
   wrenColors,
   wrenFonts,
+  wrenTabBarContentHeight,
   wrenTargets,
   wrenTextScale,
 } from "../../src/design/wren";
@@ -23,12 +24,7 @@ export default function WalletTabsLayout() {
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= wrenTextScale.extraLarge;
-  const tabLabelLineHeight = Math.ceil(16 * Math.max(fontScale, 1));
-  const tabBarContentHeight = Math.max(
-    (largeText ? 64 : wrenTargets.action) + 8,
-    36 + tabLabelLineHeight + 8,
-  );
-  const tabBarHeight = tabBarContentHeight + insets.bottom;
+  const tabBarHeight = wrenTabBarContentHeight(fontScale) + insets.bottom;
 
   return (
     <WrenBackground>

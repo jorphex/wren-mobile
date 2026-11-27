@@ -2,11 +2,16 @@ import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
 import { OP_STACK_GAS_PRICE_ORACLE } from "./opStackFee";
+import {
+  MAX_CONTRACT_CALL_DATA_BYTES,
+  MAX_CONTRACT_CALL_TRANSACTION_BYTES,
+} from "./contractCallLimits";
 
 /** The sole general-purpose transaction envelope selected for Phase 1. */
 export const EIP1559_ENVELOPE_PROFILE = "eip1559-envelope-type2-v1" as const;
-export const MAX_EIP1559_ENVELOPE_DATA_BYTES = 768;
-export const MAX_EIP1559_ENVELOPE_UNSIGNED_BYTES = 1_024;
+export const MAX_EIP1559_ENVELOPE_DATA_BYTES = MAX_CONTRACT_CALL_DATA_BYTES;
+export const MAX_EIP1559_ENVELOPE_UNSIGNED_BYTES =
+  MAX_CONTRACT_CALL_TRANSACTION_BYTES;
 export const MAX_EIP1559_ENVELOPE_GAS_LIMIT = 12_500_000n;
 export const MAX_EIP1559_ENVELOPE_FEE_PER_GAS = 9_999_000_000_000n;
 /** More candidates fail closed rather than omitting a known same-nonce fee floor. */
@@ -48,8 +53,8 @@ export class Eip1559EnvelopeError extends Error {
 export interface Eip1559EnvelopeInput {
   readonly chainId: string;
   readonly nonce: bigint;
-  /** Contract creation is deliberately excluded from this selected profile. */
-  readonly to: string;
+  /** Null encodes the empty destination of contract creation. */
+  readonly to: string | null;
   readonly value: bigint;
   readonly data: `0x${string}`;
   readonly gasLimit: bigint;
@@ -62,7 +67,7 @@ export interface Eip1559Envelope {
   readonly profile: typeof EIP1559_ENVELOPE_PROFILE;
   readonly chainId: Eip155ChainId;
   readonly nonce: bigint;
-  readonly to: string;
+  readonly to: string | null;
   readonly value: bigint;
   readonly data: `0x${string}`;
   readonly gasLimit: bigint;
@@ -327,7 +332,7 @@ function envelopeFingerprint(
     value.profile,
     value.chainId,
     value.nonce.toString(),
-    value.to,
+    value.to ?? "",
     value.value.toString(),
     value.data,
     value.gasLimit.toString(),
@@ -342,7 +347,7 @@ function envelopeFingerprint(
 function serialize(value: {
   chainId: Eip155ChainId;
   nonce: bigint;
-  to: string;
+  to: string | null;
   value: bigint;
   data: `0x${string}`;
   gasLimit: bigint;
@@ -383,9 +388,10 @@ function createEnvelope(
   const chainId = canonicalChain(input.chainId, code);
   const nonce = uint256(input.nonce, code);
   if (nonce > MAX_SAFE_INTEGER_BIGINT) fail(code);
-  const to = canonicalAddress(input.to, code);
+  const to = input.to === null ? null : canonicalAddress(input.to, code);
   const value = uint256(input.value, code);
   const data = canonicalData(input.data, code);
+  if (to === null && data === "0x") fail(code);
   const gasLimit = positive(
     input.gasLimit,
     MAX_EIP1559_ENVELOPE_GAS_LIMIT,
@@ -803,7 +809,6 @@ function replacementAdditionalFee(
       if (
         transaction.type !== 2 ||
         transaction.signature !== null ||
-        transaction.to === null ||
         transaction.accessList?.length !== 0 ||
         transaction.maxFeePerGas === null ||
         transaction.maxPriorityFeePerGas === null ||

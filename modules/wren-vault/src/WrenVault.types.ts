@@ -538,9 +538,16 @@ export type WrenVaultNativeTransferSigningResult =
 /** Canonical domain wire; native generic admission remains independently chain-restricted. */
 export type WrenVaultContractCallSigningRequest = Omit<
   DomainContractCallSigningRequest,
-  "reviewEvidence" | "signer"
+  "intent" | "transaction" | "reviewEvidence" | "signer"
 > & {
   readonly signer: WrenVaultBridgeSigner;
+  /** Empty strings carry creation through Expo's nested Any converter. */
+  readonly intent: DomainContractCallSigningRequest["intent"] & {
+    readonly call: { readonly to: string };
+  };
+  readonly transaction: DomainContractCallSigningRequest["transaction"] & {
+    readonly to: string;
+  };
   readonly reviewEvidence: Omit<
     DomainContractCallSigningRequest["reviewEvidence"],
     "feeEdit"

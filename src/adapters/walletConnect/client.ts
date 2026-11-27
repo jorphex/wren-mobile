@@ -34,12 +34,18 @@ import {
   EIP712_V4_METHOD,
   PERSONAL_SIGN_METHOD,
   supportedSessionMethods,
-  WALLETCONNECT_TRANSACTION_FIELDS,
   WALLET_CALL_SESSION_METHODS,
   WALLET_SEND_CALLS_METHOD,
   WALLET_SWITCH_ETHEREUM_CHAIN_METHOD,
   type IncomingSessionRequest,
 } from "../../domain/walletConnect";
+import {
+  parseWalletConnectTransaction,
+  WALLETCONNECT_TRANSACTION_FIELDS,
+  WALLETCONNECT_TRANSACTION_QUANTITIES,
+  type WalletConnectTransaction,
+} from "../../domain/walletConnectTransaction";
+import { MAX_CONTRACT_CALL_DATA_BYTES } from "../../domain/contractCallLimits";
 import {
   WALLETCONNECT_SAFE_METHODS,
   parseWalletConnectSafeMethod,
@@ -354,7 +360,7 @@ export interface WalletConnectTransactionHandler {
     readonly id: number;
     readonly chainId: string;
     readonly account: SecretAccount;
-    readonly params: unknown;
+    readonly transaction: WalletConnectTransaction;
     readonly expiresAt: number;
     readonly selectNetwork?: () => ReturnType<
       WalletConnectChainHandler["switchChain"]
@@ -374,7 +380,6 @@ export interface WalletConnectTransactionHandler {
           | "unavailable"
           | "uncertain"
           | "invalid-transaction"
-          | "invalid-gas-limit"
           | "select-network";
       }>
     | Readonly<{
@@ -3424,6 +3429,12 @@ export class WalletConnectTransport {
         return response;
       };
       present("preparing");
+      const transaction = parseWalletConnectTransaction(
+        admitted.params,
+        secretAccount.address,
+        admitted.chainId,
+      );
+      if (!transaction) return presentFailure(qualifiedInvalidTransaction());
       const guardrailScope = Object.freeze({
         topic: admitted.topic,
         account: secretAccount.address,
@@ -3431,18 +3442,10 @@ export class WalletConnectTransport {
       });
       let guardrailIntent: DappGuardrailIntent;
       try {
-        if (!Array.isArray(admitted.params) || admitted.params.length !== 1) {
-          return presentFailure(qualifiedUnauthorized());
-        }
-        const { to, value, data } = admitted.params[0] as {
-          readonly to?: string;
-          readonly value?: string;
-          readonly data?: string;
-        };
         guardrailIntent = createWalletConnectTransactionGuardrailIntent({
-          ...(to !== undefined && { to }),
-          ...(value !== undefined && { value }),
-          ...(data !== undefined && { data }),
+          ...(transaction.to === null ? {} : { to: transaction.to }),
+          value: `0x${transaction.value.toString(16)}`,
+          data: transaction.data,
         });
         await this.admitGuardrail(
           "request-time",
@@ -3477,7 +3480,7 @@ export class WalletConnectTransport {
             id: admitted.id,
             chainId: admitted.chainId,
             account: secretAccount,
-            params: admitted.params,
+            transaction,
             expiresAt: admitted.expiresAt,
             onSubmitting: (id) => {
               operationId = id;
@@ -3547,23 +3550,8 @@ export class WalletConnectTransport {
           }),
         );
       }
-      if (result.outcome === "invalid-gas-limit") {
-        return presentFailure(
-          Object.freeze({
-            outcome: "error" as const,
-            code: 4100 as const,
-            message: "The app's gas limit is outside Wren's allowed range.",
-          }),
-        );
-      }
       if (result.outcome === "invalid-transaction") {
-        return presentFailure(
-          Object.freeze({
-            outcome: "error" as const,
-            code: -32602 as const,
-            message: "The app sent a transaction Wren cannot read or review.",
-          }),
-        );
+        return presentFailure(qualifiedInvalidTransaction());
       }
       if (
         result.outcome === "uncertain" ||
@@ -4762,7 +4750,7 @@ function captureQualifiedMethodParams(
   if (!item || typeof item !== "object" || Array.isArray(item)) return;
   const allowed =
     method === ETH_SEND_TRANSACTION_METHOD
-      ? new Set(WALLETCONNECT_TRANSACTION_FIELDS)
+      ? WALLETCONNECT_TRANSACTION_FIELDS
       : new Set(["chainId"]);
   const prototype = Object.getPrototypeOf(item);
   const keys = Reflect.ownKeys(item);
@@ -4774,18 +4762,42 @@ function captureQualifiedMethodParams(
   ) {
     return;
   }
-  const snapshot = Object.create(null) as Record<string, string>;
+  const snapshot = Object.create(null) as Record<string, unknown>;
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(item, key);
-    if (
-      !descriptor?.enumerable ||
-      !("value" in descriptor) ||
-      typeof descriptor.value !== "string"
+    if (!descriptor?.enumerable || !("value" in descriptor)) return;
+    const value = descriptor.value as unknown;
+    if (key === "to" && value === null) {
+      snapshot[key] = null;
+    } else if (key === "accessList") {
+      if (
+        !Array.isArray(value) ||
+        Object.getPrototypeOf(value) !== Array.prototype ||
+        value.length !== 0 ||
+        Reflect.ownKeys(value).length !== 1
+      ) {
+        return;
+      }
+      snapshot[key] = Object.freeze([]);
+    } else if (
+      typeof value === "string" &&
+      value.length <=
+        (key === "data" || key === "input"
+          ? MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2
+          : 66)
     ) {
+      snapshot[key as string] = value;
+    } else if (
+      method === ETH_SEND_TRANSACTION_METHOD &&
+      WALLETCONNECT_TRANSACTION_QUANTITIES.has(key as string) &&
+      typeof value === "number" &&
+      Number.isSafeInteger(value) &&
+      value >= 0
+    ) {
+      snapshot[key as string] = value;
+    } else {
       return;
     }
-    if (descriptor.value.length > 1_538) return;
-    snapshot[key as string] = descriptor.value;
   }
   return Object.freeze([Object.freeze(snapshot)]);
 }
@@ -4858,6 +4870,14 @@ function restoredRequestMetadata(event: WalletKitTypes.SessionRequest):
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function qualifiedInvalidTransaction(): QualifiedChainResolution {
+  return Object.freeze({
+    outcome: "error",
+    code: -32602,
+    message: "The app sent a transaction Wren cannot read or review.",
+  });
 }
 
 function qualifiedUnauthorized(): WalletConnectRequestResolution {

@@ -567,7 +567,8 @@ function statusLabel(status: Exclude<ActivityListFilters["status"], "all">) {
 function kindLabel(kind: ActivityListFilters["kind"]): string {
   if (kind === "native-transfer") return "Transfers";
   if (kind === "erc20-transfer") return "Tokens";
-  if (kind === "contract-call") return "Calls";
+  if (kind === "contract-call" || kind === "contract-deployment")
+    return "Calls";
   if (kind === "earn-workflow-step") return "Earn";
   if (kind === "eip7702-revocation") return "Delegation";
   if (kind === "walletconnect-request") return "App activity";

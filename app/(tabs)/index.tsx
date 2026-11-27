@@ -308,6 +308,7 @@ export default function HomeScreen() {
   const {
     authority: walletConnectAuthority,
     controller: walletConnect,
+    onWalletActionShelfLayout,
     vault,
   } = useWalletConnectContext();
   const disconnect = useWalletConnectDisconnect(walletConnect);
@@ -1341,6 +1342,7 @@ export default function HomeScreen() {
   return (
     <>
       <WrenScreen
+        onActionShelfLayout={onWalletActionShelfLayout}
         actionShelf={
           displayAccount && chainStateReady ? (
             <HomeQuickActions

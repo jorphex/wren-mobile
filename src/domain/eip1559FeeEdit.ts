@@ -2,6 +2,12 @@ import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
 import {
+  GENERIC_CONTRACT_CALL_PROFILE,
+  MAX_CONTRACT_CALL_DATA_BYTES,
+  MAX_CONTRACT_CALL_TRANSACTION_BYTES,
+  maximumStoredTransactionBytes,
+} from "./contractCallLimits";
+import {
   chainSigningProfile,
   matchesSigningFeeModel,
   type ChainSigningOperation,
@@ -18,8 +24,9 @@ export const EIP1559_FEE_EDIT_PROFILE =
 export const MAX_EIP1559_FEE_EDIT_TTL_MS = 60_000;
 export const MAX_EIP1559_FEE_EDIT_GAS_LIMIT = 12_500_000n;
 export const MAX_EIP1559_FEE_EDIT_FEE_PER_GAS = 9_999_000_000_000n;
-export const MAX_EIP1559_FEE_EDIT_DATA_BYTES = 768;
-export const MAX_EIP1559_FEE_EDIT_UNSIGNED_BYTES = 1_024;
+export const MAX_EIP1559_FEE_EDIT_DATA_BYTES = MAX_CONTRACT_CALL_DATA_BYTES;
+export const MAX_EIP1559_FEE_EDIT_UNSIGNED_BYTES =
+  MAX_CONTRACT_CALL_TRANSACTION_BYTES;
 
 const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_DATE_MS = 8_640_000_000_000_000;
@@ -94,7 +101,7 @@ export interface Eip1559FeeEditTransaction {
   readonly type: "eip1559";
   readonly chainId: Eip155ChainId;
   readonly nonce: bigint;
-  readonly to: string;
+  readonly to: string | null;
   readonly value: bigint;
   readonly data: `0x${string}`;
   readonly gasLimit: bigint;
@@ -272,7 +279,7 @@ function canonicalSource(candidate: unknown): Readonly<Eip1559FeeEditSource> {
   if (
     typeof record.unsignedTransaction !== "string" ||
     record.unsignedTransaction.length >
-      MAX_EIP1559_FEE_EDIT_UNSIGNED_BYTES * 2 + 2 ||
+      maximumStoredTransactionBytes(profile) * 2 + 2 ||
     !TYPE_2_TRANSACTION.test(record.unsignedTransaction)
   )
     fail("invalid-source");
@@ -339,7 +346,7 @@ function transactionFingerprint(
     "wren.eip1559-fee-edit.transaction.v1",
     transaction.chainId,
     transaction.nonce.toString(),
-    transaction.to,
+    transaction.to ?? "",
     transaction.value.toString(),
     transaction.data,
     transaction.gasLimit.toString(),
@@ -371,7 +378,7 @@ function serialize(
   transaction: Readonly<{
     chainId: Eip155ChainId;
     nonce: bigint;
-    to: string;
+    to: string | null;
     value: bigint;
     data: `0x${string}`;
     gasLimit: bigint;
@@ -421,7 +428,9 @@ function canonicalOriginal(
     transaction.chainId !== BigInt(source.chainId.slice("eip155:".length)) ||
     !Number.isSafeInteger(transaction.nonce) ||
     transaction.nonce < 0 ||
-    transaction.to === null ||
+    (transaction.to === null &&
+      (source.profile !== GENERIC_CONTRACT_CALL_PROFILE ||
+        transaction.data === "0x")) ||
     transaction.to === ZERO_ADDRESS ||
     transaction.data.length > MAX_EIP1559_FEE_EDIT_DATA_BYTES * 2 + 2 ||
     transaction.gasLimit < 1n ||

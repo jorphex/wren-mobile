@@ -10,6 +10,10 @@ use std::{error::Error, fmt};
 use alloy_rlp::{Encodable, Header};
 use sha3::{Digest, Keccak256};
 
+use crate::contract_call::{
+    MAX_CONTRACT_CALL_DATA_LENGTH, MAX_CONTRACT_CALL_SIGNED_LENGTH,
+    MAX_CONTRACT_CALL_UNSIGNED_LENGTH, type2_destination,
+};
 use crate::rlp_integer::{bounded_u64, encode_uint256, is_zero, u64_word, uint256};
 use crate::{EvmAddress, recover_evm_address};
 
@@ -18,11 +22,11 @@ pub const EIP1559_REPLACEMENT_REVIEW_SCHEMA_VERSION: u8 = 1;
 /// Keep the reviewed native boundary byte-for-byte aligned with the selected application
 /// envelope profile.  A replacement never gets a wider calldata allowance just because its
 /// parent is signed.
-pub const MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH: usize = 1_024;
-pub const MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH: usize = 1_024;
+pub const MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH: usize = MAX_CONTRACT_CALL_UNSIGNED_LENGTH;
+pub const MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH: usize = MAX_CONTRACT_CALL_SIGNED_LENGTH;
 pub const MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH: usize =
     1 + (32 * (2 + MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH));
-pub const MAX_EIP1559_REPLACEMENT_DATA_LENGTH: usize = 768;
+pub const MAX_EIP1559_REPLACEMENT_DATA_LENGTH: usize = MAX_CONTRACT_CALL_DATA_LENGTH;
 pub const MAX_EIP1559_REPLACEMENT_GAS_LIMIT: u64 = 12_500_000;
 pub const MAX_EIP1559_REPLACEMENT_FEE_PER_GAS: u64 = 9_999_000_000_000;
 pub const MAX_EIP1559_REPLACEMENT_NONCE: u64 = 9_007_199_254_740_991;
@@ -539,10 +543,8 @@ fn parse_unsigned(bytes: &[u8]) -> Result<Type2Unsigned, Eip1559ReplacementError
     if !(1..=MAX_EIP1559_REPLACEMENT_GAS_LIMIT).contains(&gas_limit_value) {
         return Err(Eip1559ReplacementError::InvalidGasLimit);
     }
-    let destination: [u8; 20] = destination
-        .try_into()
-        .map_err(|_| Eip1559ReplacementError::InvalidDestination)?;
-    if destination.iter().all(|byte| *byte == 0) {
+    let destination = type2_destination(destination, Eip1559ReplacementError::InvalidDestination)?;
+    if destination.is_none() && calldata.is_empty() {
         return Err(Eip1559ReplacementError::InvalidDestination);
     }
     let value = uint256(value, Eip1559ReplacementError::InvalidValue)?;
@@ -560,7 +562,8 @@ fn parse_unsigned(bytes: &[u8]) -> Result<Type2Unsigned, Eip1559ReplacementError
         max_priority_fee_per_gas,
         max_fee_per_gas,
         gas_limit: u64_word(gas_limit_value),
-        destination: EvmAddress::from_bytes(destination),
+        // The empty RLP destination is the only source of these zero facts.
+        destination: destination.unwrap_or(EvmAddress::from_bytes([0; 20])),
         value,
         calldata: calldata.to_vec(),
         calldata_hash: Keccak256::digest(calldata).into(),

@@ -1,6 +1,7 @@
 import {
   createContext,
   type PropsWithChildren,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -8,7 +9,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppState, StyleSheet, View } from "react-native";
+import {
+  AppState,
+  type LayoutChangeEvent,
+  StyleSheet,
+  View,
+} from "react-native";
 
 import { usePublicDatabase } from "../PublicDatabaseProvider";
 import WrenVaultModule from "../../../modules/wren-vault";
@@ -61,6 +67,7 @@ type WalletConnectController = ReturnType<typeof useWalletConnect>;
 type WalletConnectContextValue = Readonly<{
   controller: WalletConnectController;
   configuredChains: readonly EvmChainConfig[];
+  onWalletActionShelfLayout: (event: LayoutChangeEvent) => void;
   signingAccountPresent: boolean;
   supportedChains: readonly string[];
   supportedMethods: readonly SupportedSessionMethod[];
@@ -92,6 +99,10 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
   const [authority, setAuthority] = useState<WalletConnectAuthority>({
     phase: "loading",
   });
+  const [walletActionShelfHeight, setWalletActionShelfHeight] = useState(0);
+  const onWalletActionShelfLayout = useCallback((event: LayoutChangeEvent) => {
+    setWalletActionShelfHeight(event.nativeEvent.layout.height);
+  }, []);
   const authorityRevision = useRef(0);
   const authoritySuspender = useRef<(origin?: unknown) => void>(
     () => undefined,
@@ -320,6 +331,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
         controller: walletConnect,
         configuredChains:
           authority.phase === "ready" ? authority.configuredChains : [],
+        onWalletActionShelfLayout,
         signingAccountPresent: Boolean(
           authority.phase === "ready" &&
           authority.account &&
@@ -332,6 +344,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       }),
     [
       authority,
+      onWalletActionShelfLayout,
       proposalAuthority,
       supportedChains,
       supportedMethods,
@@ -350,6 +363,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
           }
           configuredChains={contextValue.configuredChains}
           controller={walletConnect}
+          walletActionShelfHeight={walletActionShelfHeight}
         />
       </View>
       <WalletConnectSafetyPresenter

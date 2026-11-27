@@ -135,6 +135,7 @@ export function createErc20TransferSigningRequest(
   const chain = preflight.rail.chain;
   if (
     transaction.value !== 0n ||
+    transaction.to === null ||
     transaction.to.toLowerCase() !==
       preflight.token.contractAddress.toLowerCase()
   )

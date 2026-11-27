@@ -66,7 +66,7 @@ export interface ContractCallExecutionOptions {
   readonly nowMs?: () => number;
   readonly requestedGasLimit?: bigint;
   /** A transport-owned live-authority fence immediately before native signing. */
-  readonly beforeNativeSigning?: () => Promise<void>;
+  readonly beforeNativeSigning?: (nonce: string) => Promise<void>;
   readonly signal?: AbortSignal;
   /** Bounds preparation; native review remains bounded by its exact evidence expiry. */
   readonly timeoutMs?: number;
@@ -76,7 +76,7 @@ interface CanonicalOptions {
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
   readonly nowMs: () => number;
   readonly requestedGasLimit?: bigint;
-  readonly beforeNativeSigning?: () => Promise<void>;
+  readonly beforeNativeSigning?: (nonce: string) => Promise<void>;
   readonly signal?: AbortSignal;
   readonly timeoutMs: number;
 }
@@ -166,8 +166,9 @@ function captureOptions(candidate: unknown): CanonicalOptions {
         requestedGasLimit: gasLimitDescriptor.value as bigint,
       }),
       ...(beforeNativeSigningDescriptor !== undefined && {
-        beforeNativeSigning:
-          beforeNativeSigningDescriptor.value as () => Promise<void>,
+        beforeNativeSigning: beforeNativeSigningDescriptor.value as (
+          nonce: string,
+        ) => Promise<void>,
       }),
       ...(signalDescriptor !== undefined && {
         signal: signalDescriptor.value as AbortSignal,
@@ -629,7 +630,7 @@ async function executeClaimedContractCall(
   preflight: Awaited<ReturnType<typeof buildContractCallPreflight>>,
   operationId: `txop:${string}`,
   nowMs: () => number,
-  beforeNativeSigning: (() => Promise<void>) | undefined,
+  beforeNativeSigning: ((nonce: string) => Promise<void>) | undefined,
   admittedReview?: TransactionOperation,
   signal?: AbortSignal,
 ): Promise<ContractCallSigningAuthorization> {
@@ -683,7 +684,7 @@ async function executeClaimedContractCall(
   signal?.addEventListener("abort", cancelNative, { once: true });
   try {
     if (signal) assertExecutionActive(signal);
-    await beforeNativeSigning?.();
+    await beforeNativeSigning?.(request.transaction.nonce);
     if (signal) assertExecutionActive(signal);
     const nativeWork = signingFlow.contractCall(request);
     untrustedResult = signal

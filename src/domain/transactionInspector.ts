@@ -1,4 +1,5 @@
 import {
+  getCreateAddress,
   getAddress,
   keccak256,
   Transaction,
@@ -7,6 +8,11 @@ import {
 } from "ethers";
 
 import { canonicalizeEip155ChainId } from "./chain";
+import {
+  GENERIC_CONTRACT_CALL_PROFILE,
+  MAX_CONTRACT_CALL_DATA_BYTES,
+  maximumStoredTransactionBytes,
+} from "./contractCallLimits";
 
 const SOURCE_KEYS = Object.freeze([
   "operationId",
@@ -26,7 +32,6 @@ const TYPE_2_TRANSACTION = /^0x02(?:[0-9a-f]{2})+$/;
 const TYPE_4_TRANSACTION = /^0x04(?:[0-9a-f]{2})+$/;
 const ERC20_TRANSFER_DATA =
   /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}[0-9a-f]{64}$/;
-const MAX_RAW_TRANSACTION_BYTES = 1_024;
 const MAX_GAS_LIMIT = 12_500_000n;
 const MAX_FEE_PER_GAS = 9_999_000_000_000n;
 const MAX_UINT256 = (1n << 256n) - 1n;
@@ -36,6 +41,7 @@ const HALF_ORDER =
 export type TransactionInspectorKind =
   | "native-transfer"
   | "contract-call"
+  | "contract-deployment"
   | "earn-workflow-step"
   | "erc20-transfer"
   | "eip7702-revocation";
@@ -188,7 +194,8 @@ function sourceSnapshot(candidate: unknown): TransactionInspectorSource {
         ? TYPE_4_TRANSACTION
         : TYPE_2_TRANSACTION
     ).test(source.unsignedTransaction) ||
-    source.unsignedTransaction.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
+    source.unsignedTransaction.length >
+      maximumStoredTransactionBytes(source.profile) * 2 + 2 ||
     source.unsignedTransaction.length < 6 ||
     source.unsignedTransaction.length % 2 !== 0 ||
     (source.state !== "reviewing" &&
@@ -222,7 +229,8 @@ function sourceSnapshot(candidate: unknown): TransactionInspectorSource {
             ? TYPE_4_TRANSACTION
             : TYPE_2_TRANSACTION
         ).test(source.rawTransaction) ||
-        source.rawTransaction.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
+        source.rawTransaction.length >
+          maximumStoredTransactionBytes(source.profile) * 2 + 2 ||
         source.rawTransaction.length < 6 ||
         source.rawTransaction.length % 2 !== 0 ||
         typeof source.hash !== "string" ||
@@ -316,7 +324,9 @@ function validateTransaction(source: TransactionInspectorSource): {
   if (
     transaction.type !==
       (source.profile === "eip7702-self-revocation-type4-v1" ? 4 : 2) ||
-    transaction.to === null ||
+    (transaction.to === null &&
+      (source.profile !== GENERIC_CONTRACT_CALL_PROFILE ||
+        transaction.data === "0x")) ||
     transaction.to === ZeroAddress ||
     transaction.chainId.toString() !== source.chainId.slice(7) ||
     !Number.isSafeInteger(transaction.nonce) ||
@@ -373,8 +383,9 @@ export function inspectTransactionOperation(
   const calldataByteCount = (data.length - 2) / 2;
   const profileValid =
     (source.profile === "native-transfer-type2-v1" && data === "0x") ||
-    ((source.profile === "single-contract-call-type2-v1" ||
-      source.profile === "earn-workflow-contract-call-type2-v1") &&
+    (source.profile === GENERIC_CONTRACT_CALL_PROFILE &&
+      calldataByteCount <= MAX_CONTRACT_CALL_DATA_BYTES) ||
+    (source.profile === "earn-workflow-contract-call-type2-v1" &&
       calldataByteCount <= 768) ||
     (source.profile === "erc20-transfer-type2-v1" &&
       transaction.value === 0n &&
@@ -395,11 +406,17 @@ export function inspectTransactionOperation(
         })
       : null;
   return Object.freeze({
-    kind: kindFor(source.profile),
+    kind:
+      transaction.to === null ? "contract-deployment" : kindFor(source.profile),
     profile: source.profile,
     chainId: source.chainId,
     from: signedFrom(source, transaction),
-    to: transaction.to as string,
+    to:
+      transaction.to ??
+      getCreateAddress({
+        from: source.signerAddress,
+        nonce: transaction.nonce,
+      }),
     nativeValueBaseUnits: transaction.value,
     nonce: BigInt(transaction.nonce),
     gasLimit: transaction.gasLimit,
@@ -411,7 +428,9 @@ export function inspectTransactionOperation(
     updatedAt: source.updatedAt,
     calldataByteCount,
     calldataSelector:
-      calldataByteCount < 4 ? null : (data.slice(0, 10) as `0x${string}`),
+      transaction.to === null || calldataByteCount < 4
+        ? null
+        : (data.slice(0, 10) as `0x${string}`),
     erc20,
   });
 }

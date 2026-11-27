@@ -2,11 +2,27 @@ package io.github.jorphex.wren.vault
 
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidContractCallPolicyTest {
+  @Test
+  fun `only standalone requests admit an empty destination with initcode`() {
+    val candidate = request(
+      "intent" to (intent() + ("identity" to "wc:${"a".repeat(32)}:42") + ("call" to (call() + ("to" to "")))),
+      "transaction" to (transaction() + ("to" to "")),
+      "reviewEvidence" to evidence(targetCode = "0x"),
+    )
+    assertNull(AndroidContractCallRequestParser.parse(candidate, NOW))
+    val parsed = requireNotNull(AndroidContractCallRequestParser.parse(candidate, NOW, allowWalletConnectTransaction = true))
+    assertNull(parsed.destinationAddress)
+    val wire = analysis(parsed, targetClass = 3)
+    assertNotNull(AndroidContractCallAnalyzer.decode(wire, parsed))
+    assertNull(AndroidContractCallAnalyzer.decode(wire.apply { this[346] = 1 }, parsed))
+  }
+
   @Test
   fun `parser admits only exact request and reconstructs preflight policy`() {
     val parsed = AndroidContractCallRequestParser.parse(request(), NOW)
@@ -204,7 +220,7 @@ class AndroidContractCallPolicyTest {
   }
 
   @Test
-  fun `analysis decoder validates every fixed ABI control and padded calldata`() {
+  fun `analysis decoder validates the ABI header and exact calldata bounds`() {
     val parsed = requireNotNull(AndroidContractCallRequestParser.parse(request(), NOW))
     val wire = analysis(parsed)
     val decoded = AndroidContractCallAnalyzer.decode(wire, parsed)
@@ -215,7 +231,8 @@ class AndroidContractCallPolicyTest {
     assertEquals(1, decoded.riskFlags)
     assertEquals(1, decoded.targetClass)
 
-    assertNull(AndroidContractCallAnalyzer.decode(wire.copyOf(1_115), parsed))
+    assertNotNull(AndroidContractCallAnalyzer.decode(wire.copyOf(350), parsed))
+    assertNull(AndroidContractCallAnalyzer.decode(wire.copyOf(349), parsed))
     assertNull(AndroidContractCallAnalyzer.decode(wire.copyOf().apply { this[344] = 2 }, parsed))
     assertNull(AndroidContractCallAnalyzer.decode(wire.copyOf().apply { this[347] = 1 }, parsed))
     assertNull(AndroidContractCallAnalyzer.decode(wire.copyOf().apply { this[345] = 3 }, parsed))
@@ -257,24 +274,35 @@ class AndroidContractCallPolicyTest {
     )
     assertNull(AndroidContractCallRequestParser.parse(requested, NOW))
     assertNull(AndroidContractCallRequestParser.parseFixedEarn(requested, NOW))
-    val parsed = requireNotNull(AndroidContractCallRequestParser.parse(requested, NOW, allowRequestedGasLimit = true))
+    val parsed = requireNotNull(AndroidContractCallRequestParser.parse(requested, NOW, allowWalletConnectTransaction = true))
     assertEquals(BigInteger.valueOf(55_000), parsed.requestedGasLimit)
     val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(parsed), parsed))
     assertTrue(AndroidContractCallFingerprint.matches(parsed, decoded))
 
-    for (gas in listOf("0", "49999", "55001", "75001", "055000", null)) {
+    for (gas in listOf("0", "49999", "55001", "75001", "055000", "12500001", null)) {
       val invalid = requested + ("reviewEvidence" to (evidence() + ("requestedGasLimit" to gas)))
-      assertNull(AndroidContractCallRequestParser.parse(invalid, NOW, allowRequestedGasLimit = true))
+      assertNull(AndroidContractCallRequestParser.parse(invalid, NOW, allowWalletConnectTransaction = true))
+    }
+    for (gas in listOf("49999", "75001")) {
+      val adjusted = requested + mapOf(
+        "transaction" to transaction(),
+        "reviewEvidence" to (evidence() + ("requestedGasLimit" to gas)),
+      )
+      val adjustedRequest = requireNotNull(
+        AndroidContractCallRequestParser.parse(adjusted, NOW, allowWalletConnectTransaction = true),
+      )
+      assertEquals(BigInteger(gas), adjustedRequest.requestedGasLimit)
+      assertEquals(BigInteger.valueOf(75_000), adjustedRequest.gasLimit)
     }
     val aboveAutomatic = requested + mapOf(
       "transaction" to (transaction() + ("gasLimit" to "75001")),
       "reviewEvidence" to (evidence() + ("requestedGasLimit" to "75001")),
     )
-    assertNull(AndroidContractCallRequestParser.parse(aboveAutomatic, NOW, allowRequestedGasLimit = true))
+    assertNull(AndroidContractCallRequestParser.parse(aboveAutomatic, NOW, allowWalletConnectTransaction = true))
     assertNull(AndroidContractCallRequestParser.parse(
       requested + ("intent" to intent()),
       NOW,
-      allowRequestedGasLimit = true,
+      allowWalletConnectTransaction = true,
     ))
   }
 

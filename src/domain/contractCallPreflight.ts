@@ -9,6 +9,12 @@ import {
 import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 
 import { createSecretAccount } from "./account";
+import {
+  GENERIC_CONTRACT_CALL_PROFILE,
+  MAX_CONTRACT_CALL_DATA_BYTES,
+  MAX_CONTRACT_CALL_TRANSACTION_BYTES,
+  WALLETCONNECT_TRANSACTION_IDENTITY,
+} from "./contractCallLimits";
 import { tokenAuthorizationRisk } from "./tokenAuthorization";
 import {
   classifyEvmCode,
@@ -27,13 +33,13 @@ import {
   type OpStackL1FeeEvidence,
 } from "./opStackFee";
 
-export const CONTRACT_CALL_PREFLIGHT_PROFILE =
-  "single-contract-call-type2-v1" as const;
+export const CONTRACT_CALL_PREFLIGHT_PROFILE = GENERIC_CONTRACT_CALL_PROFILE;
 /** @deprecated Import OP_STACK_GAS_PRICE_ORACLE from opStackFee instead. */
 export const BASE_GAS_PRICE_ORACLE = OP_STACK_GAS_PRICE_ORACLE;
-export const MAX_CONTRACT_CALL_DATA_BYTES = 768;
+export { MAX_CONTRACT_CALL_DATA_BYTES } from "./contractCallLimits";
 export const MAX_CONTRACT_CALL_GAS_LIMIT = 12_500_000n;
-export const MAX_CONTRACT_CALL_UNSIGNED_BYTES = 1_024;
+export const MAX_CONTRACT_CALL_UNSIGNED_BYTES =
+  MAX_CONTRACT_CALL_TRANSACTION_BYTES;
 export const MAX_CONTRACT_CALL_PREFLIGHT_TTL_MS = 60_000;
 export const CONTRACT_CALL_PREPARATION_FINGERPRINT_DOMAIN =
   "wren.contract-call-preflight.preparation.framed.v1";
@@ -50,7 +56,6 @@ const HASH = /^0x[0-9a-f]{64}$/;
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
 const DATA = /^0x(?:[0-9a-f]{2})*$/;
 const IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
-const WALLETCONNECT_TRANSACTION_IDENTITY = /^wc:[0-9a-f]{32}:[0-9]+$/;
 
 export type ContractCallPreflightChainId = Eip155ChainId;
 export type ContractCallAdditionalFeeEvidence =
@@ -97,7 +102,7 @@ export interface ContractCallPreflightInput {
     expiresAtMs: number;
     account: string;
     chainId: ContractCallPreflightChainId;
-    call: Readonly<{ to: string; value: bigint; data: `0x${string}` }>;
+    call: Readonly<{ to: string | null; value: bigint; data: `0x${string}` }>;
   }>;
   readonly signer: Readonly<{
     id: string;
@@ -113,7 +118,7 @@ export interface ContractCallPreflightInput {
     signingProfileHash?: string;
     currency: Readonly<{ symbol: string; decimals: 18 }>;
   }>;
-  readonly call: Readonly<{ to: string; value: bigint; data: `0x${string}` }>;
+  readonly call: ContractCallPreflightInput["intent"]["call"];
   readonly configFingerprint: string;
   readonly additionalFeeSemantics: "none" | "op-stack-l1-fee";
   /** Omitted for automatic fee policy so its legacy evidence stays exact. */
@@ -161,7 +166,7 @@ export interface ContractCallUnsignedTransaction {
   readonly type: "eip1559";
   readonly chainId: bigint;
   readonly nonce: bigint;
-  readonly to: string;
+  readonly to: string | null;
   readonly value: bigint;
   readonly gasLimit: bigint;
   readonly maxFeePerGas: bigint;
@@ -178,7 +183,7 @@ export interface ContractCallPreflightPreparation {
     type: "0x2";
     nonce: string;
     from: string;
-    to: string;
+    to?: string;
     gas: string;
     value: string;
     input: `0x${string}`;
@@ -209,7 +214,7 @@ export interface ContractCallPreflight {
     expiresAtMs: number;
     account: string;
     chainId: ContractCallPreflightChainId;
-    call: Readonly<{ to: string; value: bigint; data: `0x${string}` }>;
+    call: ContractCallPreflightInput["intent"]["call"];
   }>;
   readonly signer: ContractCallPreflightInput["signer"];
   readonly chain: ContractCallPreflightInput["chain"];
@@ -311,9 +316,11 @@ export function deriveContractCallGasLimit(
   const padded = (estimated * 3n + 1n) / 2n;
   const automaticLimit = padded > cap ? cap : padded;
   if (requested === undefined) return automaticLimit;
-  if (requested < estimated || requested > automaticLimit)
+  if (requested <= 0n || requested > MAX_CONTRACT_CALL_GAS_LIMIT)
     fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.GasInvalid);
-  return requested;
+  return requested >= estimated && requested <= automaticLimit
+    ? requested
+    : automaticLimit;
 }
 
 function exactRecord(
@@ -837,10 +844,13 @@ function canonicalPreparation(input: unknown): Canonical {
     CONTRACT_CALL_PREFLIGHT_VALIDATION.CallInvalid,
   );
   const call = Object.freeze({
-    to: canonicalAddress(
-      callRecord.to,
-      CONTRACT_CALL_PREFLIGHT_VALIDATION.CallInvalid,
-    ),
+    to:
+      callRecord.to === null
+        ? null
+        : canonicalAddress(
+            callRecord.to,
+            CONTRACT_CALL_PREFLIGHT_VALIDATION.CallInvalid,
+          ),
     value: uint256Bigint(
       callRecord.value,
       CONTRACT_CALL_PREFLIGHT_VALIDATION.CallInvalid,
@@ -852,10 +862,13 @@ function canonicalPreparation(input: unknown): Canonical {
     ),
   });
   const intentCall = Object.freeze({
-    to: canonicalAddress(
-      intentCallRecord.to,
-      CONTRACT_CALL_PREFLIGHT_VALIDATION.IntentInvalid,
-    ),
+    to:
+      intentCallRecord.to === null
+        ? null
+        : canonicalAddress(
+            intentCallRecord.to,
+            CONTRACT_CALL_PREFLIGHT_VALIDATION.IntentInvalid,
+          ),
     value: uint256Bigint(
       intentCallRecord.value,
       CONTRACT_CALL_PREFLIGHT_VALIDATION.IntentInvalid,
@@ -875,7 +888,10 @@ function canonicalPreparation(input: unknown): Canonical {
     intentRecord.chainId !== chain.id ||
     intentCall.to !== call.to ||
     intentCall.value !== call.value ||
-    intentCall.data !== call.data
+    intentCall.data !== call.data ||
+    (call.to === null &&
+      (call.data === "0x" ||
+        !WALLETCONNECT_TRANSACTION_IDENTITY.test(intentRecord.identity)))
   )
     fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.IntentInvalid);
   const intent = deepFreeze({
@@ -991,7 +1007,7 @@ function canonicalPreparation(input: unknown): Canonical {
   });
   if (code.sender.classification !== "no-code")
     fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.SenderCodePresent);
-  if (code.target.classification === "no-code")
+  if ((code.target.classification === "no-code") !== (call.to === null))
     fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.TargetCodeMissing);
 
   const estimated = uint64(
@@ -1182,7 +1198,7 @@ function preparationFingerprint(value: Canonical): `0x${string}` {
     value.intent.expiresAtMs.toString(),
     value.intent.account,
     value.intent.chainId.slice(7),
-    value.intent.call.to,
+    value.intent.call.to ?? "",
     value.intent.call.value.toString(),
     value.intent.call.data,
     value.signer.id,
@@ -1199,7 +1215,7 @@ function preparationFingerprint(value: Canonical): `0x${string}` {
     ...(value.chain.signingProfileHash
       ? ["signing-profile", value.chain.signingProfileHash]
       : []),
-    value.call.to,
+    value.call.to ?? "",
     value.call.value.toString(),
     value.call.data,
     value.source.configFingerprint,
@@ -1253,7 +1269,10 @@ function risks(value: Canonical): readonly ContractCallPreflightRisk[] {
   if (value.chain.testnet) output.push("testnet");
   if (value.code.target.classification === "eip-7702-delegation")
     output.push("target-eip-7702-delegation");
-  const authorizationRisk = tokenAuthorizationRisk(value.call.data);
+  const authorizationRisk =
+    value.call.to === null
+      ? undefined
+      : tokenAuthorizationRisk(value.call.data);
   if (authorizationRisk) output.push(authorizationRisk);
   return Object.freeze(output);
 }
@@ -1269,7 +1288,7 @@ export function prepareContractCallPreflight(
       type: "0x2" as const,
       nonce: `0x${value.nonces.pending.toString(16)}`,
       from: value.signer.address,
-      to: value.call.to,
+      ...(value.call.to === null ? {} : { to: value.call.to }),
       gas: `0x${value.gas.limit.toString(16)}`,
       value: `0x${value.call.value.toString(16)}`,
       input: value.call.data,
@@ -1305,7 +1324,7 @@ function exactPrepared(input: unknown): Canonical {
       "type",
       "nonce",
       "from",
-      "to",
+      ...(canonical.call.to === null ? [] : ["to"]),
       "gas",
       "value",
       "input",

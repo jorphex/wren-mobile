@@ -137,7 +137,7 @@ describe("EIP-1559 pre-submission fee editing preparation", () => {
           "wren.eip1559-fee-edit.transaction.v1",
           prepared.edited.chainId,
           prepared.edited.nonce.toString(),
-          prepared.edited.to,
+          prepared.edited.to ?? "",
           prepared.edited.value.toString(),
           prepared.edited.data,
           prepared.edited.gasLimit.toString(),

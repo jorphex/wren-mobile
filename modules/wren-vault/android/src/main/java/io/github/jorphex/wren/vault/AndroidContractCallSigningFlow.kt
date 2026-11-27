@@ -158,21 +158,28 @@ internal class AndroidContractCallSigningFlowController(
   fun createView(context: Context, owner: AndroidContractCallSigningFlowFragment): View {
     fragment = owner
     return root(context) {
-      val authorization = AndroidTokenAuthorization.parse(initialAnalysis.calldata)
+      val destination = request.destinationAddress
+      val authorization = destination?.let { AndroidTokenAuthorization.parse(initialAnalysis.calldata) }
       val movement = review.wrappedEther
-      val title = movement?.title ?: authorization?.title(request.chain.id, request.destinationAddress) ?: "Review contract call"
+      val title = if (destination == null) "Review contract deployment" else
+        movement?.title ?: authorization?.title(request.chain.id, destination) ?: "Review contract call"
       addView(label(context, title, 28, heading = true))
       movement?.let {
         section(context, "Expected to send", it.sent, mono = true, strong = true)
         section(context, "Expected to receive", it.received, mono = true, strong = true)
       }
-      authorization?.let {
-        section(context, if (it.operator) "Operator" else "Spender", it.spender, mono = true)
-        val amount = it.amountLabel(request.chain.id, request.destinationAddress)
+      if (authorization != null && destination != null) {
+        section(context, if (authorization.operator) "Operator" else "Spender", authorization.spender, mono = true)
+        val amount = authorization.amountLabel(request.chain.id, destination)
         section(context, amount.first, amount.second, mono = true, strong = true)
       }
       if (movement == null) section(context, "Native value", review.nativeValue, mono = true, strong = true)
-      section(context, "Contract", request.destinationAddress, mono = true)
+      if (destination == null) {
+        section(context, "Initialization code", "${initialAnalysis.calldata.size} bytes")
+        section(context, "Code hash", hex(initialAnalysis.calldataHash), mono = true)
+      } else {
+        section(context, "Contract", destination, mono = true)
+      }
       section(context, "Network", request.chain.name)
       section(context, "From", request.signer.address, mono = true)
       section(
@@ -180,6 +187,13 @@ internal class AndroidContractCallSigningFlowController(
         "Simulation",
         "Passed on your configured RPC at block ${request.simulationBlockNumber}. The result may change before confirmation.",
       )
+      request.requestedGasLimit?.takeIf { it != initialAnalysis.gasLimit }?.let { requested ->
+        section(
+          context,
+          "Gas limit",
+          "The app suggested $requested gas. Wren will use ${initialAnalysis.gasLimit} gas based on its own estimate.",
+        )
+      }
       val opStack = request.additionalFee as? AndroidContractCallAdditionalFee.OpStack
       if (opStack == null) {
         section(context, "Maximum fee", review.maximumFee, mono = true)
@@ -208,11 +222,14 @@ internal class AndroidContractCallSigningFlowController(
       if (review.warnings.isNotEmpty()) {
         addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
       }
-      addView(acknowledgment(context, "I reviewed the contract, value, data, and fees."))
+      val acknowledgement = if (destination == null) {
+        "I reviewed the deployment, initialization code, value, and fees."
+      } else "I reviewed the contract, value, data, and fees."
+      addView(acknowledgment(context, acknowledgement))
       authorization?.acknowledgement?.let { addView(acknowledgment(context, it)) }
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
-      approve = button(context, "Sign contract call", action = ::approve).also(::addView)
+      approve = button(context, if (destination == null) "Sign deployment" else "Sign contract call", action = ::approve).also(::addView)
       updateApproval()
     }
   }
@@ -413,7 +430,7 @@ internal class AndroidContractCallSigningFlowController(
     section(context, "Transaction maximum fee per gas", "${initialAnalysis.maxFeePerGas} wei", true, receiver = container)
     section(context, "Transaction priority fee per gas", "${initialAnalysis.maxPriorityFeePerGas} wei", true, receiver = container)
     section(context, "Chain ID", request.chain.id, true, receiver = container)
-    section(context, "Full calldata", request.calldataHex, true, receiver = container)
+    section(context, if (request.destinationAddress == null) "Full initialization code" else "Full calldata", request.calldataHex, true, receiver = container)
     section(context, "Review expires", formatExpiry(request.evidenceExpiresAtMs), receiver = container)
     section(context, "Transaction calldata hash", hex(initialAnalysis.calldataHash), true, receiver = container)
     section(context, "Unsigned transaction digest", hex(initialAnalysis.digest), true, receiver = container)
@@ -422,8 +439,8 @@ internal class AndroidContractCallSigningFlowController(
     section(context, "Advisory anchored balance", request.anchoredBalance.toString(), true, receiver = container)
     section(context, "Advisory pending balance", request.pendingBalance.toString(), true, receiver = container)
     section(context, "Advisory gas estimate", request.gasEstimated.toString(), true, receiver = container)
-    if (request.requestedGasLimit != null) {
-      section(context, "Gas limit source", "Requested by the connected app", receiver = container)
+    request.requestedGasLimit?.let { requested ->
+      section(context, "Gas suggested by the app", requested.toString(), true, receiver = container)
     }
     section(context, "Advisory next base fee per gas", request.nextBaseFeePerGas.toString(), true, receiver = container)
     section(context, "Advisory anchor block", "${request.anchorNumber} · ${request.anchorHash}", true, receiver = container)

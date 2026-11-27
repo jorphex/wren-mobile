@@ -35,6 +35,7 @@ internal class AndroidWalletCallSignNextController(
     val session = sessions.current(sessionId, callIndex, System.currentTimeMillis())
     if (
       session == null ||
+      request.destinationAddress == null ||
       !sessions.matches(
         session,
         request.signer.id,

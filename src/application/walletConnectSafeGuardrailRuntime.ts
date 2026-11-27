@@ -6,6 +6,7 @@ import {
 } from "../domain/dappGuardrail";
 import { getAddress } from "ethers";
 import { MAX_CONTRACT_CALL_DATA_BYTES } from "../domain/contractCallPreflight";
+import { MAX_WALLET_CALL_INTENT_DATA_BYTES } from "../domain/walletCallIntent";
 import {
   WALLETCONNECT_SAFE_METHODS,
   type WalletConnectSafeMethod,
@@ -33,8 +34,6 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/u;
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/u;
 const HEX_DATA = /^0x(?:[0-9a-fA-F]{2})*$/u;
 const MAX_UINT256 = (1n << 256n) - 1n;
-const MAX_ADMITTED_TRANSACTION_DATA_CHARACTERS =
-  MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2;
 
 /**
  * This is intentionally a paired durable operation. Implementations must use
@@ -152,6 +151,13 @@ function intent(input: {
 export function createWalletConnectTransactionGuardrailIntent(
   input: WalletConnectGuardrailTransactionInput,
 ): DappGuardrailIntent {
+  return projectTransaction(input, MAX_CONTRACT_CALL_DATA_BYTES);
+}
+
+function projectTransaction(
+  input: WalletConnectGuardrailTransactionInput,
+  maximumDataBytes: number,
+): DappGuardrailIntent {
   const candidate = exactRecord(input);
   if (
     Object.keys(candidate).some(
@@ -168,7 +174,7 @@ export function createWalletConnectTransactionGuardrailIntent(
   if (data !== undefined) {
     if (
       typeof data !== "string" ||
-      data.length > MAX_ADMITTED_TRANSACTION_DATA_CHARACTERS ||
+      data.length > maximumDataBytes * 2 + 2 ||
       !HEX_DATA.test(data)
     ) {
       return fail("invalid transaction data");
@@ -223,7 +229,9 @@ export function createWalletConnectWalletCallGuardrailIntent(
   ) {
     return fail("invalid wallet-call intent");
   }
-  const calls = input.calls.map(createWalletConnectTransactionGuardrailIntent);
+  const calls = input.calls.map((call) =>
+    projectTransaction(call, MAX_WALLET_CALL_INTENT_DATA_BYTES),
+  );
   let nativeValue = 0n;
   const targets = new Set<string>();
   const tokenAmounts = new Map<string, bigint>();

@@ -651,6 +651,8 @@ native-transfer assumptions. See [ADR 0010](decisions/0010-wallet-call-preparati
 ### Single-call preflight and execution
 
 Accept one owned type-2 call on a network with an active contract-call profile.
+Android qualification accepts up to 48 KiB of calldata or initialization code in one
+standalone WalletConnect transaction. EIP-5792 keeps its 768-byte per-call limit.
 
 - Atomically recheck the admitted signer and selected chain three times.
 - Pin one RPC endpoint and bind state reads to one canonical block hash.
@@ -669,21 +671,27 @@ and value before showing those amounts.
 Execution rebuilds evidence, commits the exact review to the profile-aware outbox, and
 invokes only the separately gated native signer. Submit only the resulting durable exact
 bytes. Qualification WalletConnect `eth_sendTransaction` and EIP-5792 require their exact
-capabilities and current grant, account, and chain authority. The transaction handler
-passes the single-element wallet-call parameter array to automatic-fee and fee-edit execution.
+capabilities and current grant, account, and chain authority. Standalone requests send the same
+validated transaction to guardrails and execution. Accept equivalent `data`/`input` fields,
+an explicit type 2, and an empty access list. Requests with calldata can use `gas` or
+`gasLimit`. A supplied nonce must match the nonce in fresh review evidence.
 Wren grants transaction methods on the chains qualified for them. The request must match
 Wren's selected network before it can enter transaction review. Bundle capabilities include
 only granted chains with live bundle support. Each WalletConnect session can approve up to
 32 networks, with required networks included before optional ones.
 
-Android qualification accepts a dapp gas limit on a standalone WalletConnect contract call
-when it falls between Wren's own estimate and its capped automatic limit. The simulation,
-fee evidence, and protected review bind that exact limit.
+For a standalone WalletConnect contract call, Wren uses the dapp's gas suggestion when it
+falls between Wren's estimate and its capped automatic limit. Otherwise Wren uses its
+automatic limit and shows both values in protected review. Invalid gas values still fail.
+Simulation, fee evidence, and protected review bind the exact gas limit Wren will sign.
+An absent or null destination with nonempty initialization code requests deployment. Estimation
+and simulation omit the destination. The type-2 bytes encode an empty destination. Protected
+review shows the initialization code size and hash and asks for deployment approval.
 
 Rust reparses the exact unsigned type-2 bytes and bounded sender and target code. It derives
 the digest, calldata and code hashes, target class, structural risk bits, and a
-domain-separated review commitment. The additive C/JNI ABI returns a fixed 1,116-byte
-analysis. To finalize a canonical low-S signature, reanalyze every input and match that
+domain-separated review commitment. The C/JNI ABI returns a 348-byte header followed by the
+exact calldata. To finalize a canonical low-S signature, reanalyze every input and match that
 commitment. Keep raw transaction, hash, and recovered signer as internal native evidence.
 
 The profile grants no submission or WalletConnect authority and leaves native-transfer

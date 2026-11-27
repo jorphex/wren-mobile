@@ -18,16 +18,8 @@ import {
   type WalletConnectTransactionHandler,
   type WalletConnectWalletCallHandler,
 } from "../adapters/walletConnect/client";
-import type { SecretAccount } from "../domain/account";
-import { MAX_CONTRACT_CALL_GAS_LIMIT } from "../domain/contractCallPreflight";
-import { WALLETCONNECT_TRANSACTION_FIELDS } from "../domain/walletConnect";
-import {
-  getAddress,
-  formatUnits,
-  keccak256,
-  toUtf8Bytes,
-  ZeroAddress,
-} from "ethers";
+import type { WalletConnectTransaction } from "../domain/walletConnectTransaction";
+import { formatUnits, keccak256, toUtf8Bytes } from "ethers";
 import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
 import { isWalletCallNativeSupportedChain } from "../domain/walletCallNative";
 import {
@@ -263,165 +255,6 @@ export function createProductionWalletCallHandler(
   return Object.freeze(handler);
 }
 
-const EIP155 = /^eip155:([1-9][0-9]*)$/;
-const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/;
-const DATA = /^0x(?:[0-9a-f]{2})*$/;
-const TRANSACTION_KEYS = new Set(WALLETCONNECT_TRANSACTION_FIELDS);
-
-type WalletConnectTransaction = Readonly<{
-  readonly to: string;
-  readonly value: bigint;
-  readonly data: `0x${string}`;
-  readonly requestedGasLimit?: bigint;
-  readonly fees?: Readonly<{
-    readonly maxFeePerGas: bigint;
-    readonly maxPriorityFeePerGas: bigint;
-  }>;
-}>;
-
-function exactRecord(value: unknown): Record<string, unknown> | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return;
-  try {
-    const prototype = Object.getPrototypeOf(value);
-    const keys = Reflect.ownKeys(value);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      keys.some((key) => typeof key !== "string")
-    ) {
-      return;
-    }
-    const output = Object.create(null) as Record<string, unknown>;
-    for (const key of keys) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) return;
-      output[key as string] = descriptor.value;
-    }
-    return output;
-  } catch {
-    return;
-  }
-}
-
-function chainQuantity(chainId: string): `0x${string}` | undefined {
-  const match = EIP155.exec(chainId);
-  if (!match?.[1]) return;
-  return `0x${BigInt(match[1]).toString(16)}`;
-}
-
-/**
- * Capture the fields Wren can bind to the exact review. A contract request's
- * gas limit must pass independent preflight. An EIP-1559 fee pair needs the
- * fee-edit proof. Nonce, type, access-list, and blob fields are unsupported.
- */
-function parseWalletConnectTransaction(
-  candidate: unknown,
-  account: SecretAccount,
-  chainId: string,
-): WalletConnectTransaction | undefined {
-  if (!Array.isArray(candidate) || candidate.length !== 1) return;
-  const record = exactRecord(candidate[0]);
-  if (
-    !record ||
-    Object.keys(record).some((key) => !TRANSACTION_KEYS.has(key))
-  ) {
-    return;
-  }
-  if (typeof record.to !== "string") return;
-  let to: string;
-  try {
-    to = getAddress(record.to);
-  } catch {
-    return;
-  }
-  if (to === ZeroAddress) return;
-  if (record.from !== undefined) {
-    if (typeof record.from !== "string") return;
-    try {
-      if (
-        getAddress(record.from).toLowerCase() !== account.address.toLowerCase()
-      ) {
-        return;
-      }
-    } catch {
-      return;
-    }
-  }
-  const expectedChain = chainQuantity(chainId);
-  if (!expectedChain) return;
-  if (record.chainId !== undefined && record.chainId !== expectedChain) return;
-  const rawValue = record.value ?? "0x0";
-  if (typeof rawValue !== "string" || !QUANTITY.test(rawValue)) return;
-  let value: bigint;
-  try {
-    value = BigInt(rawValue);
-  } catch {
-    return;
-  }
-  if (value < 0n || value > (1n << 256n) - 1n) return;
-  const rawData = record.data ?? "0x";
-  if (
-    typeof rawData !== "string" ||
-    rawData.length > 1_538 ||
-    !DATA.test(rawData)
-  ) {
-    return;
-  }
-  let requestedGasLimit: bigint | undefined;
-  if (record.gas !== undefined) {
-    if (
-      rawData === "0x" ||
-      typeof record.gas !== "string" ||
-      record.gas.length > 8 ||
-      !QUANTITY.test(record.gas)
-    ) {
-      return;
-    }
-    requestedGasLimit = BigInt(record.gas);
-    if (
-      requestedGasLimit === 0n ||
-      requestedGasLimit > MAX_CONTRACT_CALL_GAS_LIMIT
-    ) {
-      return;
-    }
-  }
-  const hasMaximum = record.maxFeePerGas !== undefined;
-  const hasPriority = record.maxPriorityFeePerGas !== undefined;
-  if (hasMaximum !== hasPriority) return;
-  let fees:
-    | Readonly<{
-        maxFeePerGas: bigint;
-        maxPriorityFeePerGas: bigint;
-      }>
-    | undefined;
-  if (hasMaximum && hasPriority) {
-    if (
-      typeof record.maxFeePerGas !== "string" ||
-      !QUANTITY.test(record.maxFeePerGas) ||
-      typeof record.maxPriorityFeePerGas !== "string" ||
-      !QUANTITY.test(record.maxPriorityFeePerGas)
-    ) {
-      return;
-    }
-    const maxFeePerGas = BigInt(record.maxFeePerGas);
-    const maxPriorityFeePerGas = BigInt(record.maxPriorityFeePerGas);
-    if (
-      maxFeePerGas === 0n ||
-      maxPriorityFeePerGas > maxFeePerGas ||
-      maxFeePerGas > (1n << 256n) - 1n
-    ) {
-      return;
-    }
-    fees = Object.freeze({ maxFeePerGas, maxPriorityFeePerGas });
-  }
-  return Object.freeze({
-    to,
-    value,
-    data: rawData as `0x${string}`,
-    ...(requestedGasLimit !== undefined && { requestedGasLimit }),
-    ...(fees === undefined ? {} : { fees }),
-  });
-}
-
 async function requestedFeeEdit(
   database: SQLiteDatabase,
   source: Eip1559FeeEditReviewSource,
@@ -494,14 +327,7 @@ export function createProductionWalletConnectTransactionHandler(
       const status = await nativeVault.getStatus();
       if (status.qualificationBuild !== true)
         return Object.freeze({ outcome: "unavailable" as const });
-      const parsed = parseWalletConnectTransaction(
-        request.params,
-        request.account,
-        request.chainId,
-      );
-      if (!parsed) {
-        return Object.freeze({ outcome: "invalid-transaction" as const });
-      }
+      const parsed = request.transaction;
       if (parsed.fees && status.canEditEip1559Fees !== true) {
         return Object.freeze({ outcome: "unavailable" as const });
       }
@@ -531,24 +357,20 @@ export function createProductionWalletConnectTransactionHandler(
       const controller = new AbortController();
       active = controller;
       let feeSource: Eip1559FeeEditReviewSource | undefined;
+      let nonceMismatch = false;
       try {
         const executionOptions = {
           signal: controller.signal,
-          ...(request.recheckImmediatelyBeforeNative && {
-            beforeNativeSigning: request.recheckImmediatelyBeforeNative,
-          }),
+          beforeNativeSigning: async (nonce: string) => {
+            if (parsed.nonce !== undefined && parsed.nonce !== BigInt(nonce)) {
+              nonceMismatch = true;
+              throw new Error("WalletConnect transaction nonce changed");
+            }
+            await request.recheckImmediatelyBeforeNative?.();
+          },
           ...(request.onSubmitting && {
             afterNativeSigning: request.onSubmitting,
           }),
-        };
-        const nativeInput = {
-          signerId: request.account.id,
-          expectedChainId: request.chainId,
-          recipient: { kind: "address" as const, address: parsed.to },
-          amountDecimal: formatUnits(
-            parsed.value,
-            registry.selected.nativeCurrency.decimals,
-          ),
         };
         const authority = {
           requestIdentity: opaqueRequestIdentity(request.topic, request.id),
@@ -556,23 +378,26 @@ export function createProductionWalletConnectTransactionHandler(
           approvedAccount: request.account.address,
           expiresAt: request.expiresAt,
         };
-        const params = [
-          {
-            version: "2.0.0",
-            chainId: chainQuantity(request.chainId),
-            atomicRequired: false,
-            from: request.account.address,
-            calls: [
-              {
-                to: parsed.to,
-                value: `0x${parsed.value.toString(16)}`,
-                data: parsed.data,
-              },
-            ],
-          },
-        ];
+        const call = {
+          to: parsed.to,
+          value: `0x${parsed.value.toString(16)}`,
+          data: parsed.data,
+        };
         let result;
-        if (parsed.data === "0x" && status.canSignNativeTransfer === true) {
+        if (
+          parsed.to !== null &&
+          parsed.data === "0x" &&
+          status.canSignNativeTransfer === true
+        ) {
+          const nativeInput = {
+            signerId: request.account.id,
+            expectedChainId: request.chainId,
+            recipient: { kind: "address" as const, address: parsed.to },
+            amountDecimal: formatUnits(
+              parsed.value,
+              registry.selected.nativeCurrency.decimals,
+            ),
+          };
           if (parsed.fees) {
             feeSource = await prepareNativeTransferFeeEditSource(
               database,
@@ -617,7 +442,7 @@ export function createProductionWalletConnectTransactionHandler(
             feeSource = await prepareContractCallFeeEditSource(
               database,
               authority,
-              params,
+              call,
               contractOptions,
             );
             const edit = await requestedFeeEdit(
@@ -629,21 +454,21 @@ export function createProductionWalletConnectTransactionHandler(
               ? await executeAndSubmitContractCallFeeEdit(
                   database,
                   authority,
-                  params,
+                  call,
                   edit,
                   contractOptions,
                 )
               : await executeAndSubmitContractCall(
                   database,
                   authority,
-                  params,
+                  call,
                   contractOptions,
                 );
           } else {
             result = await executeAndSubmitContractCall(
               database,
               authority,
-              params,
+              call,
               contractOptions,
             );
           }
@@ -666,10 +491,9 @@ export function createProductionWalletConnectTransactionHandler(
           outcome: terminal?.outcome === "rejected" ? "rejected" : "failed",
         });
       } catch (error) {
+        if (nonceMismatch)
+          return Object.freeze({ outcome: "invalid-transaction" as const });
         if (error instanceof ContractCallPreflightAuthorityError) {
-          if (error.code === "gas-limit-out-of-range") {
-            return Object.freeze({ outcome: "invalid-gas-limit" as const });
-          }
           return Object.freeze({
             outcome: "failed" as const,
             reason:

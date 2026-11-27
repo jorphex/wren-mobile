@@ -465,12 +465,16 @@ function DetailContent({
           onCopy={onCopy}
           value={local.from}
         />
-        <CopyFact
-          copied={copyFeedback === "To"}
-          label="To"
-          onCopy={onCopy}
-          value={recipient}
-        />
+        {local.kind === "contract-deployment" ? (
+          <Fact label="Expected address" value={recipient} mono />
+        ) : (
+          <CopyFact
+            copied={copyFeedback === "To"}
+            label="To"
+            onCopy={onCopy}
+            value={recipient}
+          />
+        )}
         {local.erc20 ? (
           <Fact
             label="Amount"
@@ -854,6 +858,7 @@ function kindLabel(kind: ActivityDetail["local"]["kind"]): string {
   if (kind === "erc20-transfer") return "Token transfer";
   if (kind === "eip7702-revocation") return "Delegation removal";
   if (kind === "earn-workflow-step") return "Earn step";
+  if (kind === "contract-deployment") return "Contract deployment";
   return "Contract call";
 }
 

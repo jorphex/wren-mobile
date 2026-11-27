@@ -1,4 +1,5 @@
 import type { RpcReferenceBlock } from "../ports/rpc";
+import { MAX_CONTRACT_RUNTIME_CODE_BYTES } from "./contractCallLimits";
 
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -142,7 +143,13 @@ function captureRpcArray(
 }
 
 /** Validate and discard simulation logs and returned bytes before using the proof. */
-export function parseRpcTransactionSimulation(candidate: unknown) {
+export function parseRpcTransactionSimulation(
+  candidate: unknown,
+  creation = false,
+) {
+  const returnLimit = creation
+    ? MAX_CONTRACT_RUNTIME_CODE_BYTES
+    : MAX_RETURN_DATA_BYTES;
   const blocks = captureRpcArray(candidate, 1, 1);
   const block = captureRpcRecord(blocks[0]);
   const { hash, parentHash, number } = block;
@@ -162,7 +169,7 @@ export function parseRpcTransactionSimulation(candidate: unknown) {
   if (
     call.status !== "0x1" ||
     typeof call.returnData !== "string" ||
-    call.returnData.length > MAX_RETURN_DATA_BYTES * 2 + 2 ||
+    call.returnData.length > returnLimit * 2 + 2 ||
     !DATA.test(call.returnData)
   ) {
     throw new Error("Invalid simulation result");

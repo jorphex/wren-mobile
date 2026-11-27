@@ -25,6 +25,7 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_READ_SESSION_TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_REQUEST_BYTES = 64 * 1024;
+const MAX_TRANSACTION_REQUEST_BYTES = 128 * 1024;
 const MAX_ENDPOINTS = 5;
 const MAX_ENDPOINT_ID_BYTES = 64;
 const MAX_ENDPOINT_URL_BYTES = 2_048;
@@ -129,11 +130,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 interface JsonBudget {
   bytes: number;
   nodes: number;
+  readonly limit: number;
+}
+
+function requestByteLimit(method: string): number {
+  // A single 48 KiB payload is hex-encoded in transaction and L1 fee calls.
+  return method === "eth_call" ||
+    method === "eth_estimateGas" ||
+    method === "eth_simulateV1"
+    ? MAX_TRANSACTION_REQUEST_BYTES
+    : MAX_REQUEST_BYTES;
 }
 
 function isBoundedJsonValue(
   value: unknown,
-  budget: JsonBudget = { bytes: 0, nodes: 0 },
+  budget: JsonBudget,
   ancestors = new Set<unknown>(),
   depth = 0,
 ): boolean {
@@ -142,16 +153,16 @@ function isBoundedJsonValue(
   if (budget.nodes > MAX_JSON_NODES) return false;
   if (value === null || typeof value === "boolean") {
     budget.bytes += 5;
-    return budget.bytes <= MAX_REQUEST_BYTES;
+    return budget.bytes <= budget.limit;
   }
   if (typeof value === "string") {
-    if (value.length > MAX_REQUEST_BYTES) return false;
+    if (value.length > budget.limit) return false;
     budget.bytes += utf8ByteLength(value, "configuration") + 2;
-    return budget.bytes <= MAX_REQUEST_BYTES;
+    return budget.bytes <= budget.limit;
   }
   if (typeof value === "number" && Number.isFinite(value)) {
     budget.bytes += 32;
-    return budget.bytes <= MAX_REQUEST_BYTES;
+    return budget.bytes <= budget.limit;
   }
   if (typeof value !== "object" || ancestors.has(value)) return false;
   ancestors.add(value);
@@ -159,7 +170,7 @@ function isBoundedJsonValue(
   if (Array.isArray(value)) {
     budget.bytes += 2 + value.length;
     valid =
-      budget.bytes <= MAX_REQUEST_BYTES &&
+      budget.bytes <= budget.limit &&
       value.every((entry) =>
         isBoundedJsonValue(entry, budget, ancestors, depth + 1),
       );
@@ -171,7 +182,7 @@ function isBoundedJsonValue(
         return false;
       }
       budget.bytes += 2;
-      valid = budget.bytes <= MAX_REQUEST_BYTES;
+      valid = budget.bytes <= budget.limit;
       for (const key in value) {
         if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -180,13 +191,13 @@ function isBoundedJsonValue(
           valid = false;
           break;
         }
-        if (key === "__proto__" || key.length > MAX_REQUEST_BYTES) {
+        if (key === "__proto__" || key.length > budget.limit) {
           valid = false;
           break;
         }
         budget.bytes += utf8ByteLength(key, "configuration") + 4;
         if (
-          budget.bytes > MAX_REQUEST_BYTES ||
+          budget.bytes > budget.limit ||
           !isBoundedJsonValue(descriptor.value, budget, ancestors, depth + 1)
         ) {
           valid = false;
@@ -211,9 +222,14 @@ function utf8ByteLength(value: string, code: RpcFailureCode): number {
   }
 }
 
-function serializeJson(value: unknown, code: RpcFailureCode): string {
+function serializeJson(
+  value: unknown,
+  code: RpcFailureCode,
+  limit: number,
+): string {
   try {
-    if (!isBoundedJsonValue(value)) throw new RpcAdapterError(code);
+    if (!isBoundedJsonValue(value, { bytes: 0, nodes: 0, limit }))
+      throw new RpcAdapterError(code);
   } catch (error) {
     if (error instanceof RpcAdapterError) throw error;
     throw new RpcAdapterError(code);
@@ -224,7 +240,7 @@ function serializeJson(value: unknown, code: RpcFailureCode): string {
   } catch {
     throw new RpcAdapterError(code);
   }
-  if (!serialized || utf8ByteLength(serialized, code) > MAX_REQUEST_BYTES) {
+  if (!serialized || utf8ByteLength(serialized, code) > limit) {
     throw new RpcAdapterError(code);
   }
   return serialized;
@@ -803,7 +819,7 @@ export class RpcRouter implements RpcPort {
     if (!UNPRIVILEGED_RPC_METHODS.has(method)) {
       throw new RpcAdapterError("configuration");
     }
-    validateParams(params);
+    validateParams(method, params);
     const requestId = this.nextRequestId();
     const body = encodeRequest(method, params, requestId);
     if (!this.hasProbed || this.getActiveEndpointId() === null)
@@ -886,7 +902,7 @@ export class RpcRouter implements RpcPort {
         state.calls += 1;
       }
       const requestId = this.nextReadSessionRequestId();
-      validateParams(params);
+      validateParams(method, params);
       const body = encodeRequest(method, params, requestId);
       const startedAt = Date.now();
       const decoded = await this.sendAndDecode(
@@ -1051,12 +1067,16 @@ export {
 /** Naming aliases for callers that refer to the adapter as a client. */
 export { RpcRouter as JsonRpcRouter, RpcRouter as RpcClient };
 
-function validateParams(params: unknown): void {
+function validateParams(method: string, params: unknown): void {
   try {
     if (
       params === undefined ||
       ((Array.isArray(params) || isRecord(params)) &&
-        isBoundedJsonValue(params))
+        isBoundedJsonValue(params, {
+          bytes: 0,
+          nodes: 0,
+          limit: requestByteLimit(method),
+        }))
     )
       return;
   } catch {
@@ -1069,5 +1089,6 @@ function encodeRequest(method: string, params: unknown, id: JsonRpcId): string {
   return serializeJson(
     { jsonrpc: "2.0", id, method, params: params ?? [] },
     "configuration",
+    requestByteLimit(method),
   );
 }

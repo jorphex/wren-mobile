@@ -22,6 +22,7 @@ extern "C" {
 #define WREN_EIP712_V4_ANALYSIS_LENGTH 100U
 #define WREN_NATIVE_TRANSFER_ANALYSIS_LENGTH 248U
 #define WREN_CONTRACT_CALL_ANALYSIS_LENGTH 1116U
+#define WREN_CONTRACT_CALL_ANALYSIS_HEADER_LENGTH 348U
 #define WREN_ERC20_TRANSFER_ANALYSIS_LENGTH 344U
 #define WREN_ERC20_TRANSFER_ADMISSION_LENGTH 169U
 #define WREN_EIP7702_REVOKE_ANALYSIS_LENGTH 312U
@@ -39,16 +40,16 @@ extern "C" {
 #define WREN_MAX_EIP712_V4_REVIEW_LENGTH 262144U
 #define WREN_MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH 1024U
 #define WREN_MAX_NATIVE_TRANSFER_SIGNED_LENGTH 1024U
-#define WREN_MAX_CONTRACT_CALL_DATA_LENGTH 768U
+#define WREN_MAX_CONTRACT_CALL_DATA_LENGTH 49152U
 #define WREN_MAX_CONTRACT_CALL_CODE_LENGTH 24576U
-#define WREN_MAX_CONTRACT_CALL_UNSIGNED_LENGTH 1024U
-#define WREN_MAX_CONTRACT_CALL_SIGNED_LENGTH 1024U
+#define WREN_MAX_CONTRACT_CALL_UNSIGNED_LENGTH 49408U
+#define WREN_MAX_CONTRACT_CALL_SIGNED_LENGTH 49408U
 #define WREN_MAX_SECRET_BUFFER_LENGTH 4096U
 #define WREN_MAX_EIP7702_REVOKE_UNSIGNED_LENGTH 2048U
 #define WREN_MAX_EIP7702_REVOKE_SIGNED_LENGTH 3072U
-#define WREN_MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH 1024U
-#define WREN_MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH 1024U
-#define WREN_MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH 32833U
+#define WREN_MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH 49408U
+#define WREN_MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH 49408U
+#define WREN_MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH 1581121U
 #define WREN_MAX_WEB3_KEYSTORE_LENGTH 65536U
 #define WREN_MAX_WEB3_KEYSTORE_PASSWORD_LENGTH 1024U
 
@@ -422,14 +423,16 @@ int32_t wren_erc20_transfer_finalize(
 
 /*
  * Strictly analyze exact canonical unsigned EIP-1559 single-contract-call bytes against exact
- * sender and target code observations. analysis_out is exactly
- * WREN_CONTRACT_CALL_ANALYSIS_LENGTH bytes: chain ID [0,32), nonce [32,64), maximum priority fee
+ * sender and target code observations. analysis_out holds a 348-byte header plus calldata,
+ * with optional zero padding up to WREN_MAX_CONTRACT_CALL_DATA_LENGTH bytes after the header.
+ * The header contains chain ID [0,32), nonce [32,64), maximum priority fee
  * [64,96), maximum fee [96,128), gas limit [128,160), and value [160,192) as zero-padded
- * big-endian words; destination [192,212); calldata keccak [212,244); target-code keccak
+ * big-endian words; destination [192,212), zero-filled for creation; calldata keccak [212,244); target-code keccak
  * [244,276); signing digest [276,308); review commitment [308,340); calldata length as a
  * big-endian uint32 [340,344); schema version one at 344; risk flags at 345; target
- * classification at 346; a reserved zero byte at 347; and exact calldata followed by zero padding
- * [348,1116). Every input and the fixed output must be pairwise disjoint. The output is zero on
+ * classification at 346 (1 for a contract, 2 for delegation, 3 for creation); a reserved zero byte at 347;
+ * and exact calldata followed by zero padding
+ * from offset 348. Every input and the output must be pairwise disjoint. The output is zero on
  * failure after its range has been validated.
  */
 int32_t wren_contract_call_analyze(

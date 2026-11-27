@@ -22,17 +22,6 @@ export const EIP712_V4_METHOD = "eth_signTypedData_v4" as const;
  * durable outbox and submission boundary used by Wren's Send route.
  */
 export const ETH_SEND_TRANSACTION_METHOD = "eth_sendTransaction" as const;
-export const WALLETCONNECT_TRANSACTION_FIELDS: readonly string[] =
-  Object.freeze([
-    "from",
-    "to",
-    "value",
-    "data",
-    "gas",
-    "chainId",
-    "maxFeePerGas",
-    "maxPriorityFeePerGas",
-  ]);
 export const WALLET_SWITCH_ETHEREUM_CHAIN_METHOD =
   "wallet_switchEthereumChain" as const;
 export const WALLET_SEND_CALLS_METHOD = "wallet_sendCalls" as const;

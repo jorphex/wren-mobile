@@ -13,15 +13,23 @@ import {
 } from "ethers";
 
 import { canonicalizeEip155ChainId } from "../../domain/chain";
+import {
+  GENERIC_CONTRACT_CALL_PROFILE,
+  LEGACY_TRANSACTION_MAX_BYTES,
+  MAX_CONTRACT_CALL_DATA_BYTES,
+  maximumStoredTransactionBytes,
+} from "../../domain/contractCallLimits";
 import { parseRpcReferenceBlock } from "../../domain/rpcEvidence";
 import type { RpcReferenceBlock } from "../../ports/rpc";
 
 export const MAX_TRANSACTION_OPERATIONS = 1_000;
-export const MAX_RAW_TRANSACTION_BYTES = 1_024;
+export const MAX_RAW_TRANSACTION_BYTES = LEGACY_TRANSACTION_MAX_BYTES;
+const MAX_RESERVED_OUTBOX_HEX_CHARS = 8 * 1024 * 1024;
+// Allow for both signatures that can grow a type-4 envelope.
+const SIGNATURE_HEX_RESERVATION = 320;
 export const NATIVE_TRANSFER_TRANSACTION_PROFILE =
   "native-transfer-type2-v1" as const;
-export const CONTRACT_CALL_TRANSACTION_PROFILE =
-  "single-contract-call-type2-v1" as const;
+export const CONTRACT_CALL_TRANSACTION_PROFILE = GENERIC_CONTRACT_CALL_PROFILE;
 /** Fixed-catalog Earn calls are never recorded as arbitrary contract calls. */
 export const EARN_WORKFLOW_TRANSACTION_PROFILE =
   "earn-workflow-contract-call-type2-v1" as const;
@@ -145,7 +153,7 @@ const SECP256K1_HALF_ORDER =
   0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 const MAX_NATIVE_TRANSFER_GAS_LIMIT = 12_500_000n;
 const MAX_NATIVE_TRANSFER_FEE_PER_GAS = 9_999_000_000_000n;
-const MAX_CONTRACT_CALL_DATA_BYTES = 768;
+const MAX_EARN_CALL_DATA_BYTES = 768;
 const ERC20_TRANSFER_DATA =
   /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}[0-9a-f]{64}$/;
 const ETHEREUM_EXECUTION_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
@@ -277,7 +285,7 @@ function canonicalizeUnsignedTransaction(
   if (
     typeof candidate !== "string" ||
     candidate.length < 6 ||
-    candidate.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
+    candidate.length > maximumStoredTransactionBytes(profile) * 2 + 2 ||
     candidate.length % 2 !== 0 ||
     !expectedPattern.test(candidate)
   ) {
@@ -295,7 +303,9 @@ function canonicalizeUnsignedTransaction(
     transaction.chainId !== BigInt(chainId.slice("eip155:".length)) ||
     !Number.isSafeInteger(transaction.nonce) ||
     transaction.nonce < 0 ||
-    transaction.to === null ||
+    (transaction.to === null &&
+      (profile !== CONTRACT_CALL_TRANSACTION_PROFILE ||
+        transaction.data === "0x")) ||
     transaction.to === ZeroAddress ||
     transaction.gasLimit < 1n ||
     transaction.gasLimit > MAX_NATIVE_TRANSFER_GAS_LIMIT ||
@@ -322,10 +332,11 @@ function canonicalizeUnsignedTransaction(
   if (
     (profile === NATIVE_TRANSFER_TRANSACTION_PROFILE &&
       transaction.data !== "0x") ||
-    ((profile === CONTRACT_CALL_TRANSACTION_PROFILE ||
-      profile === EARN_WORKFLOW_TRANSACTION_PROFILE) &&
+    (profile === CONTRACT_CALL_TRANSACTION_PROFILE &&
       (transaction.data.length > MAX_CONTRACT_CALL_DATA_BYTES * 2 + 2 ||
         transaction.data.length % 2 !== 0)) ||
+    (profile === EARN_WORKFLOW_TRANSACTION_PROFILE &&
+      transaction.data.length > MAX_EARN_CALL_DATA_BYTES * 2 + 2) ||
     (profile === ERC20_TRANSFER_TRANSACTION_PROFILE &&
       (transaction.value !== 0n ||
         !ERC20_TRANSFER_DATA.test(transaction.data))) ||
@@ -372,7 +383,7 @@ function canonicalizeSignedPayload(
   if (
     typeof rawCandidate !== "string" ||
     rawCandidate.length < 6 ||
-    rawCandidate.length > MAX_RAW_TRANSACTION_BYTES * 2 + 2 ||
+    rawCandidate.length > maximumStoredTransactionBytes(profile) * 2 + 2 ||
     rawCandidate.length % 2 !== 0 ||
     !(
       profile === EIP7702_REVOCATION_TRANSACTION_PROFILE
@@ -589,6 +600,7 @@ function operationEquals(
 async function listInTransaction(
   database: SQLiteDatabase,
 ): Promise<readonly TransactionOperation[]> {
+  await requireOutboxSizeWithinBudget(database);
   const rows = await database.getAllAsync<TransactionOperationRow>(
     `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
             signer_id, signer_address, unsigned_transaction, state,
@@ -611,6 +623,29 @@ async function listInTransaction(
     return operation;
   });
   return Object.freeze(operations);
+}
+
+/** The Activity and retention readers materialize the full outbox. */
+export async function requireOutboxSizeWithinBudget(
+  database: SQLiteDatabase,
+  unsignedTransaction?: string,
+): Promise<void> {
+  const row = await database.getFirstAsync<{ readonly reserved: number }>(
+    `SELECT coalesce(sum(length(unsigned_transaction) + max(
+       coalesce(length(raw_transaction), 0),
+       length(unsigned_transaction) + ${SIGNATURE_HEX_RESERVATION}
+     )), 0) AS reserved FROM transaction_operations`,
+  );
+  const proposed =
+    unsignedTransaction === undefined
+      ? 0
+      : unsignedTransaction.length * 2 + SIGNATURE_HEX_RESERVATION;
+  if (
+    !row ||
+    !Number.isSafeInteger(row.reserved) ||
+    row.reserved + proposed > MAX_RESERVED_OUTBOX_HEX_CHARS
+  )
+    throw new Error("Transaction operation size capacity exceeded");
 }
 
 export async function listTransactionOperations(
@@ -891,6 +926,7 @@ export async function beginTransactionReviewInTransaction(
   if (operations.length >= MAX_TRANSACTION_OPERATIONS) {
     throw new Error("Transaction operation capacity reached");
   }
+  await requireOutboxSizeWithinBudget(database, candidate.unsignedTransaction);
   const result = await database.runAsync(
     `INSERT INTO transaction_operations (
          operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,

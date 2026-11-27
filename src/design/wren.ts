@@ -100,6 +100,13 @@ export const wrenTextScale = {
   extraLarge: 1.4,
 } as const;
 
+export function wrenTabBarContentHeight(fontScale: number): number {
+  const target =
+    fontScale >= wrenTextScale.extraLarge ? 64 : wrenTargets.action;
+  const labelHeight = Math.ceil(16 * Math.max(fontScale, 1));
+  return Math.max(target + 8, 36 + labelHeight + 8);
+}
+
 export const wrenRadii = {
   input: 9,
   chip: 9,

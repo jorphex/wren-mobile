@@ -62,7 +62,14 @@ export interface ProductionTransactionOptions {
   readonly afterNativeSigning?: (operationId: string) => void | Promise<void>;
 }
 
-type ContractCallTransactionOptions = ProductionTransactionOptions &
+type NativeReviewTransactionOptions = Omit<
+  ProductionTransactionOptions,
+  "beforeNativeSigning"
+> & {
+  readonly beforeNativeSigning?: (nonce: string) => Promise<void>;
+};
+
+type ContractCallTransactionOptions = NativeReviewTransactionOptions &
   Pick<ContractCallExecutionOptions, "requestedGasLimit">;
 
 /** Distribution remains incapable of starting a native-transfer execution. */
@@ -95,7 +102,7 @@ async function currentRpc(database: SQLiteDatabase): Promise<RpcRouter> {
 async function submitDurableSignedOperation(
   database: SQLiteDatabase,
   operationId: string,
-  options: ProductionTransactionOptions,
+  options: Pick<ProductionTransactionOptions, "signal" | "nowMs">,
 ): Promise<ProductionTransactionResult<never>> {
   try {
     const operation = await submitSignedTransaction(
@@ -128,7 +135,7 @@ async function submitDurableSignedOperation(
 
 /** Presentation cannot revise or strand an already-durable signed operation. */
 async function notifyAfterNativeSigning(
-  options: ProductionTransactionOptions,
+  options: Pick<ProductionTransactionOptions, "afterNativeSigning">,
   operationId: string,
 ): Promise<void> {
   try {
@@ -202,7 +209,7 @@ async function runWithCancellation<Result>(
 export async function executeAndSubmitNativeTransfer(
   database: SQLiteDatabase,
   input: NativeTransferPreflightRequest,
-  options: ProductionTransactionOptions = {},
+  options: NativeReviewTransactionOptions = {},
 ): Promise<
   ProductionTransactionResult<
     Exclude<NativeTransferSigningAuthorization, { readonly outcome: "signed" }>
@@ -244,7 +251,7 @@ export async function executeAndSubmitNativeTransferFeeEdit(
   database: SQLiteDatabase,
   input: NativeTransferPreflightRequest,
   feeEdit: Eip1559FeeEditPreparation,
-  options: ProductionTransactionOptions = {},
+  options: NativeReviewTransactionOptions = {},
 ): Promise<
   ProductionTransactionResult<
     Exclude<NativeTransferSigningAuthorization, { readonly outcome: "signed" }>

@@ -696,7 +696,9 @@ function createPreflightPort(
             await session.request("eth_estimateGas", [
               {
                 from: initial.account.address,
-                to: replacementEnvelope.to,
+                ...(replacementEnvelope.to === null
+                  ? {}
+                  : { to: replacementEnvelope.to }),
                 value: asQuantity(replacementEnvelope.value),
                 data: replacementEnvelope.data,
                 nonce: asQuantity(replacementEnvelope.nonce),
