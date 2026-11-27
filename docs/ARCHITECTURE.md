@@ -15,7 +15,7 @@ There is no migration or synchronization protocol between the products.
 
 | Schema                   | Current version | What it describes                                                                                                                     |
 | ------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Public SQLite database   | 32              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
+| Public SQLite database   | 35              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
 | Native capability status | 8               | Status fields and per-flow capabilities reported by the vault. See [`WrenVaultStatus`](../modules/wren-vault/src/WrenVault.types.ts). |
 
 The database and the native status report use separate version numbers. SQLite v8 was a database
@@ -123,9 +123,9 @@ actual accessibility font scale.
 The mobile evidence layer uses bounded parsers and configured-RPC policy for simulation,
 effects, and traces.
 
-The chain registry tracks the active chain and the enabled WalletConnect chain set. Wallet opens
-on a route-local All-networks view and permits any enabled chain. The last view is a public
-presentation preference. Enabling a chain preserves compatible sessions. When disabling a
+The chain registry tracks the active chain and the enabled WalletConnect chain set. Wallet uses
+the active chain for its single-network view. The saved presentation preference controls whether
+Wallet shows all networks or one. Enabling a chain preserves compatible sessions. When disabling a
 chain, select an enabled fallback if needed and publish the committed configuration. Durably
 revoke only sessions whose same-namespace chain, account, and method grants can no longer be met.
 
@@ -136,6 +136,46 @@ built-ins remain disabled in SQLite so local history keeps its chain references.
 Neither `user_version` nor object names prove validity. Decode data through the domain constructors. A registry read decodes every chain and selection
 in one exclusive snapshot. Invalid, missing, disabled, or partial state fails closed. Only
 committed application mutations notify mounted consumers. Consumers reread the SQLite snapshot.
+
+Android qualification uses one bundled transaction-signing catalog for TypeScript and the native
+vault. A profile names the canonical chain ID, reference block, native currency, fee model, and
+admitted operations. RPC changes keep a known chain's profile. Wren selects an endpoint that
+matches both the chain ID and reference block before pinning signing reads. If the endpoint lacks
+a required RPC method, Wren can restart the whole signing check on a verified standby within the
+original deadline.
+
+WalletConnect uses the bundled signing configurations and saved signing checks for edited or
+custom RPC settings. A saved check applies to the exact RPC configuration, profile, and version
+of the check. The check uses the same simulation parser as contract-call review. A temporary outage
+leaves a valid check in place. Use **Verify signing RPC** in Networks to check saved settings after
+an edit or a change to the check. Each request still must pass its own RPC preflight.
+
+A new custom chain can display public data. It needs an imported profile from the trusted
+issuer to sign transactions. The Android vault verifies and stores signed profiles. The review
+binds the profile digest and the exact RPC configuration. The outbox retains the reference
+block for broadcasting, retries, and receipt checks, including after a profile update.
+
+Qualification builders can set `WREN_NETWORK_PROFILE_ISSUER_SPKI` to a base64 P-256 SPKI public key.
+The profile file contains `base64(payload).base64(DER signature)`. Use SHA-256 with ECDSA over
+the exact ASCII payload. Separate these ten fields with LF and omit a trailing line break.
+
+1. `wren-network-profile-v1`
+2. Canonical CAIP-2 chain ID
+3. Positive decimal revision
+4. Network name
+5. Native currency symbol with 18 decimals
+6. `1` for testnet or `0` for mainnet
+7. `eip1559`, `op-stack`, or `nitro`
+8. Canonical hexadecimal reference block number
+9. Lowercase reference block hash
+10. Sorted comma-separated operations from `contract-call`, `erc20-transfer`, and `native-transfer`
+
+The file limit is 1,024 bytes. Built-in profiles cannot be replaced by imports. A profile update
+must raise the revision and keep the enrolled network identity and fee semantics.
+After SQLite commits a custom network deletion, Wren retires the profile and frees its active slot.
+Startup retires profiles for missing networks. Registering a custom ID again checks for an older
+profile before saving the network. Wren retains the last signed revision for rollback checks.
+Signing on the re-added network requires an explicit profile import.
 
 Treat public RPC configuration as privacy-sensitive. Accept one to five canonical HTTPS endpoints
 with no URL credentials. Bound requests and streamed responses, reject redirects, and time out after

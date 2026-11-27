@@ -41,6 +41,13 @@ const SEPOLIA_CHAIN_ID: u64 = 11_155_111;
 const REVIEW_COMMITMENT_DOMAIN: &[u8] = b"wren.contract-call-core-analysis.v1";
 const EIP_7702_PREFIX: [u8; 3] = [0xef, 0x01, 0x00];
 
+/// Network authority established by the native review boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContractCallAdmission {
+    pub chain_id: [u8; 32],
+    pub testnet: bool,
+}
+
 /// A fully validated canonical unsigned EIP-1559 contract call and its reviewed code evidence.
 ///
 /// Fields are private so an analysis can only be constructed by [`analyze_contract_call`].
@@ -225,6 +232,28 @@ pub fn analyze_contract_call(
     sender_code: &[u8],
     target_code: &[u8],
 ) -> Result<ContractCallAnalysis, ContractCallError> {
+    analyze_contract_call_inner(unsigned, sender_code, target_code, None)
+}
+
+/// Analyze the exact call for a network selected by the native wallet.
+///
+/// # Errors
+/// Rejects any mismatched chain id or bytes outside the contract-call profile.
+pub fn analyze_admitted_contract_call(
+    unsigned: &[u8],
+    sender_code: &[u8],
+    target_code: &[u8],
+    admission: ContractCallAdmission,
+) -> Result<ContractCallAnalysis, ContractCallError> {
+    analyze_contract_call_inner(unsigned, sender_code, target_code, Some(admission))
+}
+
+fn analyze_contract_call_inner(
+    unsigned: &[u8],
+    sender_code: &[u8],
+    target_code: &[u8],
+    admission: Option<ContractCallAdmission>,
+) -> Result<ContractCallAnalysis, ContractCallError> {
     if unsigned.len() > MAX_CONTRACT_CALL_UNSIGNED_LENGTH {
         return Err(ContractCallError::InputTooLong);
     }
@@ -254,11 +283,13 @@ pub fn analyze_contract_call(
         return Err(ContractCallError::InvalidFieldCount);
     }
 
-    let chain_id_value = bounded_u64(chain_id, ContractCallError::UnsupportedChain)?;
-    if chain_id_value != MAINNET_CHAIN_ID && chain_id_value != SEPOLIA_CHAIN_ID {
-        return Err(ContractCallError::UnsupportedChain);
-    }
-    let chain_id = u64_word(chain_id_value);
+    let chain_id = uint256(chain_id, ContractCallError::UnsupportedChain)?;
+    let testnet = match admission {
+        Some(scope) if scope.chain_id == chain_id && !is_zero(&chain_id) => scope.testnet,
+        None if chain_id == u64_word(MAINNET_CHAIN_ID) => false,
+        None if chain_id == u64_word(SEPOLIA_CHAIN_ID) => true,
+        _ => return Err(ContractCallError::UnsupportedChain),
+    };
 
     let nonce_value = bounded_u64(nonce, ContractCallError::InvalidNonce)?;
     if nonce_value > MAX_CONTRACT_CALL_NONCE {
@@ -298,7 +329,7 @@ pub fn analyze_contract_call(
         return Err(ContractCallError::NonEmptyAccessList);
     }
     let (risk_flags, target_class) =
-        classify_review_evidence(sender_code, target_code, &value, calldata, chain_id_value)?;
+        classify_review_evidence(sender_code, target_code, &value, calldata, testnet)?;
 
     let calldata_hash = Keccak256::digest(calldata).into();
     let target_code_hash = Keccak256::digest(target_code).into();
@@ -330,7 +361,7 @@ fn classify_review_evidence(
     target_code: &[u8],
     value: &[u8; 32],
     calldata: &[u8],
-    chain_id: u64,
+    testnet: bool,
 ) -> Result<(u8, u8), ContractCallError> {
     if !sender_code.is_empty() {
         return Err(ContractCallError::SenderCodePresent);
@@ -354,7 +385,7 @@ fn classify_review_evidence(
     if calldata.is_empty() {
         risk_flags |= CONTRACT_CALL_RISK_EMPTY_CALLDATA;
     }
-    if chain_id == SEPOLIA_CHAIN_ID {
+    if testnet {
         risk_flags |= CONTRACT_CALL_RISK_TESTNET;
     }
     if target_class == CONTRACT_CALL_TARGET_CLASS_DELEGATION {
@@ -393,6 +424,30 @@ pub fn finalize_contract_call(
     signature: &[u8],
 ) -> Result<FinalizedContractCall, ContractCallError> {
     let analysis = analyze_contract_call(unsigned, sender_code, target_code)?;
+    finalize_reviewed_contract_call(&analysis, reviewed_commitment, signature)
+}
+
+/// Revalidate the reviewed call and its admitted chain before attaching the signature.
+///
+/// # Errors
+/// Rejects invalid call bytes, a changed admission or commitment, and invalid signatures.
+pub fn finalize_admitted_contract_call(
+    unsigned: &[u8],
+    sender_code: &[u8],
+    target_code: &[u8],
+    reviewed_commitment: &[u8; 32],
+    signature: &[u8],
+    admission: ContractCallAdmission,
+) -> Result<FinalizedContractCall, ContractCallError> {
+    let analysis = analyze_admitted_contract_call(unsigned, sender_code, target_code, admission)?;
+    finalize_reviewed_contract_call(&analysis, reviewed_commitment, signature)
+}
+
+fn finalize_reviewed_contract_call(
+    analysis: &ContractCallAnalysis,
+    reviewed_commitment: &[u8; 32],
+    signature: &[u8],
+) -> Result<FinalizedContractCall, ContractCallError> {
     if analysis.review_commitment() != reviewed_commitment {
         return Err(ContractCallError::ReviewMismatch);
     }
@@ -804,6 +859,69 @@ mod tests {
         )
         .unwrap();
         assert!(finalized.raw_transaction().len() <= MAX_CONTRACT_CALL_SIGNED_LENGTH);
+    }
+
+    #[test]
+    fn checks_the_native_admitted_chain_during_analysis_and_finalization() {
+        let mut fields = base_fields();
+        fields[0] = encoded_u64(8_453);
+        let unsigned = unsigned_from_encoded_fields(&fields);
+        let target = &[0x60, 0];
+        let admission = ContractCallAdmission {
+            chain_id: u64_word(8_453),
+            testnet: false,
+        };
+        let wrong_chain = ContractCallAdmission {
+            chain_id: u64_word(1),
+            ..admission
+        };
+        assert_eq!(
+            analyze_contract_call(&unsigned, &[], target),
+            Err(ContractCallError::UnsupportedChain)
+        );
+        assert_eq!(
+            analyze_admitted_contract_call(&unsigned, &[], target, wrong_chain),
+            Err(ContractCallError::UnsupportedChain)
+        );
+        let review = analyze_admitted_contract_call(&unsigned, &[], target, admission).unwrap();
+        assert_eq!(review.chain_id(), &admission.chain_id);
+        let key = SecretPrivateKey::parse(&TEST_PRIVATE_KEY).unwrap();
+        let signature = key.sign_evm_digest(review.digest()).unwrap();
+        let finalized = finalize_admitted_contract_call(
+            &unsigned,
+            &[],
+            target,
+            review.review_commitment(),
+            signature.as_bytes(),
+            admission,
+        )
+        .unwrap();
+        assert_eq!(finalized.raw_transaction()[0], TYPE_2_TRANSACTION);
+        assert_eq!(
+            finalize_admitted_contract_call(
+                &unsigned,
+                &[],
+                target,
+                review.review_commitment(),
+                signature.as_bytes(),
+                wrong_chain,
+            ),
+            Err(ContractCallError::UnsupportedChain)
+        );
+        assert_eq!(
+            finalize_admitted_contract_call(
+                &unsigned,
+                &[],
+                target,
+                review.review_commitment(),
+                signature.as_bytes(),
+                ContractCallAdmission {
+                    testnet: true,
+                    ..admission
+                },
+            ),
+            Err(ContractCallError::ReviewMismatch)
+        );
     }
 
     #[test]

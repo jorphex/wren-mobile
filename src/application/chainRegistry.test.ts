@@ -3,20 +3,34 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 
 import type { SQLiteDatabase } from "expo-sqlite";
+import { keccak256, toUtf8Bytes } from "ethers";
 
 import { createEvmChain } from "../domain/chain";
+import {
+  readSigningRpcQualifications,
+  saveEvmChainConfig,
+} from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { chainSigningProfile } from "../domain/chainSigningProfiles";
 import {
   createDeferredChainRegistryNotification,
   deleteCustomChain,
   notifyChainRegistryChanged,
   readChainRegistry,
+  readWithSigningProfiles,
   selectActiveChain,
   setChainEnabled,
   subscribeToChainRegistry,
+  verifyAndSaveChainEndpoints,
   verifyAndSaveCustomChain,
+  verifyConfiguredSigningRpc,
 } from "./chainRegistry";
 import { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
+import { walletConnectSigningChains } from "./signingReadSession";
+import {
+  createWalletConnectChainHandler,
+  WALLET_CONNECT_CHAIN_SELECTION,
+} from "./walletConnectChainSelection";
 
 function nativeAuthority() {
   return new NativeAuthorityCoordinator({
@@ -56,6 +70,7 @@ function nativeAuthority() {
 function sqliteAdapter(
   database: DatabaseSync,
   afterCommit?: () => void,
+  beforeCommit?: () => void,
 ): SQLiteDatabase {
   const adapter = {
     async execAsync(sql: string) {
@@ -85,6 +100,7 @@ function sqliteAdapter(
       database.exec("BEGIN EXCLUSIVE");
       try {
         await operation(adapter as unknown as SQLiteDatabase);
+        beforeCommit?.();
         database.exec("COMMIT");
         afterCommit?.();
       } catch (error) {
@@ -109,6 +125,8 @@ function customChain() {
     testnet: true,
   });
 }
+
+const noProfile = async () => undefined;
 
 describe("application chain registry", () => {
   test("can hold a committed refresh until route settlement", () => {
@@ -209,6 +227,7 @@ describe("application chain registry", () => {
           adapter,
           authority,
           customChain(),
+          noProfile,
           cancelled.signal,
         ),
       );
@@ -225,6 +244,7 @@ describe("application chain registry", () => {
         adapter,
         authority,
         customChain(),
+        noProfile,
         cancelling.signal,
       );
       cancelling.abort();
@@ -234,7 +254,7 @@ describe("application chain registry", () => {
       globalThis.fetch = async () =>
         new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x1" }));
       await assert.rejects(() =>
-        verifyAndSaveCustomChain(adapter, authority, customChain()),
+        verifyAndSaveCustomChain(adapter, authority, customChain(), noProfile),
       );
       assert.deepEqual(notifications, []);
 
@@ -247,12 +267,23 @@ describe("application chain registry", () => {
         adapter,
         authority,
         customChain(),
+        noProfile,
         undefined,
         walletConnectCommitOrigin,
       );
       await selectActiveChain(adapter, authority, chain.id);
       await setChainEnabled(adapter, authority, chain.id, false);
-      await deleteCustomChain(adapter, authority, chain.id);
+      let retired = false;
+      await deleteCustomChain(adapter, authority, chain.id, async (id) => {
+        assert.equal(id, chain.id);
+        assert.equal(database.isTransaction, false);
+        assert.equal(
+          database.prepare("SELECT id FROM chains WHERE id = ?").get(id),
+          undefined,
+        );
+        retired = true;
+      });
+      assert.equal(retired, true);
       assert.deepEqual(notifications, [
         walletConnectCommitOrigin,
         undefined,
@@ -276,6 +307,357 @@ describe("application chain registry", () => {
       globalThis.fetch = originalFetch;
       unsubscribe();
       unsubscribeThrowing();
+      database.close();
+    }
+  });
+
+  test("retires only after deletion commits and checks for an orphan before re-registering", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    const authority = nativeAuthority();
+    const chain = customChain();
+    const originalFetch = globalThis.fetch;
+    const findChain = () =>
+      database.prepare("SELECT id FROM chains WHERE id = ?").get(chain.id);
+    let retired = 0;
+    try {
+      await migratePublicDatabase(adapter);
+      await saveEvmChainConfig(adapter, chain);
+      const failing = sqliteAdapter(database, undefined, () => {
+        assert.equal(findChain(), undefined);
+        throw new Error("Commit failed");
+      });
+      await assert.rejects(
+        deleteCustomChain(failing, authority, chain.id, async () => {
+          retired += 1;
+        }),
+        /Commit failed/,
+      );
+      assert.equal(retired, 0);
+      assert.equal(findChain()?.id, chain.id);
+
+      await deleteCustomChain(adapter, authority, chain.id, async () => {
+        throw new Error("Retirement temporarily failed");
+      });
+      assert.equal(findChain(), undefined);
+      globalThis.fetch = async () =>
+        new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x7a69" }),
+        );
+      await assert.rejects(
+        verifyAndSaveCustomChain(adapter, authority, chain, async () => {
+          assert.equal(findChain(), undefined);
+          throw new Error("Retirement still unavailable");
+        }),
+        /Retirement still unavailable/,
+      );
+      assert.equal(findChain(), undefined);
+      await verifyAndSaveCustomChain(adapter, authority, chain, async (id) => {
+        assert.equal(id, chain.id);
+        assert.equal(findChain(), undefined);
+        retired += 1;
+      });
+      assert.equal(retired, 1);
+      assert.equal(findChain()?.id, chain.id);
+    } finally {
+      globalThis.fetch = originalFetch;
+      database.close();
+    }
+  });
+
+  test("commits only a confirmed, still-current WalletConnect network selection", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    const authority = nativeAuthority();
+    const target = "eip155:8453";
+    const selected = () =>
+      database.prepare("SELECT selected_chain_id FROM wallet_settings").get()
+        ?.selected_chain_id;
+    const observed: unknown[] = [];
+    let approved = false;
+    let expireBeforeCommit = false;
+    let prompts = 0;
+    const handler = createWalletConnectChainHandler(
+      adapter,
+      authority,
+      async ({ chainId }) => {
+        assert.equal(chainId, target);
+        assert.equal(selected(), "eip155:1");
+        prompts += 1;
+        return approved;
+      },
+    );
+    const request = {
+      chainId: target,
+      requester: { label: "Test app", url: null },
+      assertCurrent() {
+        if (expireBeforeCommit && selected() === target)
+          throw new Error("Selection expired");
+      },
+    };
+    const unsubscribe = subscribeToChainRegistry((origin) => {
+      if (origin === WALLET_CONNECT_CHAIN_SELECTION) {
+        assert.equal(selected(), target);
+        observed.push(origin);
+      }
+    });
+    try {
+      await migratePublicDatabase(adapter);
+      assert.equal(await handler.switchChain(request), "unknown-chain");
+      await setChainEnabled(adapter, authority, target, true);
+      assert.equal(await handler.switchChain(request), "rejected");
+      assert.equal(selected(), "eip155:1");
+      approved = true;
+      expireBeforeCommit = true;
+      await assert.rejects(handler.switchChain(request), /Selection expired/);
+      assert.equal(selected(), "eip155:1");
+      assert.deepEqual(observed, []);
+      expireBeforeCommit = false;
+      assert.equal(await handler.switchChain(request), "approved");
+      assert.equal(selected(), target);
+      assert.equal(await handler.switchChain(request), "approved");
+      assert.equal(prompts, 3);
+      assert.deepEqual(observed, [WALLET_CONNECT_CHAIN_SELECTION]);
+    } finally {
+      unsubscribe();
+      database.close();
+    }
+  });
+
+  test("a saved edit needs exact signing proof, which survives a later RPC outage", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    const authority = nativeAuthority();
+    const originalFetch = globalThis.fetch;
+    try {
+      await migratePublicDatabase(adapter);
+      const original = (await readChainRegistry(adapter)).selected;
+      const profile = chainSigningProfile(original.id);
+      assert.ok(profile?.referenceHash);
+      const primary = {
+        id: "primary",
+        url: "https://primary.example/rpc",
+        enabled: true,
+      };
+      const standby = {
+        id: "standby",
+        url: "https://standby.example/rpc",
+        enabled: true,
+      };
+      const edited = createEvmChain({
+        ...original,
+        rpcEndpoints: [primary, standby],
+      });
+      let ready = false;
+      let completeSimulation = false;
+      const calls: string[] = [];
+      const hash = `0x${"a".repeat(64)}`;
+      globalThis.fetch = async (url, init) => {
+        const { id, method, params } = JSON.parse(String(init?.body));
+        const isPrimary = String(url) === primary.url;
+        const replies: Record<string, unknown> = {
+          eth_chainId: "0x1",
+          eth_getBlockByNumber:
+            params?.[0] === "0x0"
+              ? { number: "0x0", hash: profile.referenceHash }
+              : {
+                  number: "0x20",
+                  hash,
+                  baseFeePerGas: "0x3b9aca00",
+                  gasLimit: "0x1c9c380",
+                },
+          eth_getBalance: "0x0",
+          eth_getTransactionCount: "0x0",
+          eth_getCode: "0x",
+          eth_call: "0x",
+          eth_feeHistory: {
+            oldestBlock: "0xd",
+            baseFeePerGas: Array.from({ length: 21 }, () => "0x3b9aca00"),
+            gasUsedRatio: Array.from({ length: 20 }, () => 0.5),
+            reward: Array.from({ length: 20 }, () => [
+              "0x3b9aca0",
+              "0x77359400",
+            ]),
+          },
+          eth_estimateGas: "0x5208",
+          eth_simulateV1: [
+            {
+              number: "0x21",
+              hash: `0x${"b".repeat(64)}`,
+              parentHash: hash,
+              calls: [
+                {
+                  status: "0x1",
+                  gasUsed: "0x5208",
+                  ...(completeSimulation && { logs: [], returnData: "0x" }),
+                },
+              ],
+            },
+          ],
+        };
+        calls.push(
+          `${isPrimary ? "primary" : "standby"}:${method}:${params?.[0] ?? ""}`,
+        );
+        if (
+          method !== "eth_chainId" &&
+          (!ready || (isPrimary && method === "eth_simulateV1"))
+        ) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id,
+              error: { code: -32601, message: "Method not found" },
+            }),
+          );
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id, result: replies[method] }),
+        );
+      };
+      const grants = async (chain = edited) =>
+        walletConnectSigningChains(
+          [chain],
+          await readSigningRpcQualifications(adapter),
+        );
+      assert.deepEqual(await grants(original), ["eip155:1"]);
+      await verifyAndSaveChainEndpoints(
+        adapter,
+        authority,
+        original,
+        edited,
+        undefined,
+        { qualifyForSigning: true },
+      );
+      assert.deepEqual(await grants(), []);
+      assert.deepEqual(await readSigningRpcQualifications(adapter), []);
+
+      ready = true;
+      const signal = new AbortController().signal;
+      assert.equal(
+        await verifyConfiguredSigningRpc(
+          adapter,
+          authority,
+          edited,
+          profile,
+          signal,
+        ),
+        false,
+      );
+      assert.deepEqual(await grants(), []);
+      completeSimulation = true;
+      calls.length = 0;
+      let published = 0;
+      let concurrentRead: Promise<number> | undefined;
+      assert.equal(
+        await verifyConfiguredSigningRpc(
+          adapter,
+          authority,
+          edited,
+          profile,
+          signal,
+          async () => {
+            concurrentRead = readWithSigningProfiles(async () => {
+              assert.equal(
+                (await readSigningRpcQualifications(adapter)).length,
+                1,
+              );
+              return published;
+            });
+            return () => {
+              assert.ok(
+                database
+                  .prepare("SELECT chain_id FROM signing_rpc_qualifications")
+                  .get(),
+              );
+              published += 1;
+            };
+          },
+        ),
+        true,
+      );
+      assert.equal(published, 1);
+      assert.equal(await concurrentRead, 1);
+      assert.ok(
+        calls.some((call) => call.startsWith("primary:eth_simulateV1:")),
+      );
+      assert.ok(calls.includes("standby:eth_getBlockByNumber:0x0"));
+      assert.ok(calls.includes("standby:eth_getBlockByNumber:latest"));
+      assert.deepEqual(await grants(), ["eip155:1"]);
+      const [proof] = await readSigningRpcQualifications(adapter);
+      assert.ok(proof);
+      assert.deepEqual(
+        walletConnectSigningChains(
+          [edited],
+          [
+            {
+              ...proof,
+              profileFingerprint: keccak256(
+                toUtf8Bytes(JSON.stringify(profile)),
+              ),
+            },
+          ],
+        ),
+        [],
+      );
+      const reversed = createEvmChain({
+        ...edited,
+        rpcEndpoints: [standby, primary],
+      });
+      assert.deepEqual(await grants(reversed), []);
+      await verifyAndSaveChainEndpoints(
+        adapter,
+        authority,
+        edited,
+        reversed,
+        undefined,
+        { qualifyForSigning: true },
+      );
+      assert.deepEqual(await grants(reversed), ["eip155:1"]);
+      assert.deepEqual(await grants(), []);
+
+      database.exec(`CREATE TEMP TRIGGER reject_qualification BEFORE INSERT ON signing_rpc_qualifications
+        BEGIN SELECT RAISE(ABORT, 'proof write failed'); END;`);
+      let failurePublications = 0;
+      const unsubscribe = subscribeToChainRegistry(() => {
+        failurePublications = published;
+      });
+      try {
+        await assert.rejects(
+          verifyConfiguredSigningRpc(
+            adapter,
+            authority,
+            reversed,
+            profile,
+            signal,
+            async () => () => {
+              published += 1;
+            },
+          ),
+          /proof write failed/,
+        );
+        assert.equal(published, 2);
+        assert.equal(failurePublications, 2);
+      } finally {
+        unsubscribe();
+        database.exec("DROP TRIGGER reject_qualification");
+      }
+
+      globalThis.fetch = async () => {
+        throw new Error("offline");
+      };
+      assert.equal(
+        await verifyConfiguredSigningRpc(
+          adapter,
+          authority,
+          reversed,
+          profile,
+          signal,
+        ),
+        false,
+      );
+      assert.deepEqual(await grants(reversed), ["eip155:1"]);
+    } finally {
+      globalThis.fetch = originalFetch;
       database.close();
     }
   });

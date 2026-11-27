@@ -13,7 +13,13 @@ dependencies {
 
 def wrenRepoRoot = file("${projectDir}/../../..").canonicalFile
 def wrenRustBuildScript = new File(wrenRepoRoot, 'scripts/build-rust-core-android.sh')
+def signingProfilesFile = file('../chainSigningProfiles.json')
+def signingProfilesDirectory = layout.buildDirectory.dir('generated/wrenSigningProfiles')
 def wrenQualificationBuild = providers.gradleProperty('wrenQualificationBuild').orElse('false').get()
+def networkProfileIssuer = providers.environmentVariable('WREN_NETWORK_PROFILE_ISSUER_SPKI').orElse('').get()
+if (networkProfileIssuer && !(networkProfileIssuer ==~ '[A-Za-z0-9+/]{120,124}={0,2}')) {
+  throw new GradleException('WREN_NETWORK_PROFILE_ISSUER_SPKI must be a base64 P-256 public key in SPKI format')
+}
 if (wrenQualificationBuild != 'true' && wrenQualificationBuild != 'false') {
   throw new GradleException('wrenQualificationBuild must be true or false')
 }
@@ -36,13 +42,39 @@ android {
   buildFeatures {
     buildConfig true
   }
+  sourceSets.main.java.srcDir(signingProfilesDirectory)
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
     buildConfigField 'boolean', 'WREN_QUALIFICATION_BUILD', wrenQualificationBuild
+    buildConfigField 'String', 'WREN_NETWORK_PROFILE_ISSUER_SPKI',
+      groovy.json.JsonOutput.toJson(wrenQualificationBuild == 'true' ? networkProfileIssuer : '')
   }
   lintOptions {
     abortOnError false
+  }
+}
+
+def generateSigningProfiles = tasks.register('generateWrenSigningProfiles') {
+  inputs.file(signingProfilesFile)
+  outputs.dir(signingProfilesDirectory)
+  doLast {
+    def profiles = new groovy.json.JsonSlurper().parse(signingProfilesFile)
+    def quote = { value -> groovy.json.JsonOutput.toJson(value) }
+    def values = profiles.collect { profile ->
+      def operations = profile.operations.collect(quote).join(', ')
+      "  AndroidChainSigningProfile(${quote(profile.id)}, ${quote(profile.name)}, " +
+        "${quote(profile.symbol)}, ${profile.testnet}, ${quote(profile.feeModel)}, " +
+        "${quote(profile.referenceBlock)}, ${quote(profile.referenceHash)}, setOf(${operations}), ${quote(profile.minimumPriorityFeeWei ?: "0")}),"
+    }.join('\n')
+    def destination = signingProfilesDirectory.get().file('AndroidBundledChainSigningProfiles.kt').asFile
+    destination.parentFile.mkdirs()
+    destination.text = """package io.github.jorphex.wren.vault
+
+internal val androidBundledChainSigningProfiles = listOf(
+${values}
+)
+"""
   }
 }
 
@@ -71,4 +103,5 @@ def buildWrenRustCore = tasks.register('buildWrenRustCore', Exec) {
 
 tasks.named('preBuild').configure {
   dependsOn buildWrenRustCore
+  dependsOn generateSigningProfiles
 }

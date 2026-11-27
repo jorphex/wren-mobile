@@ -1,6 +1,11 @@
 import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 
-import { canonicalizeEip155ChainId } from "./chain";
+import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
+import {
+  chainSigningProfile,
+  matchesSigningFeeModel,
+  type ChainSigningOperation,
+} from "./chainSigningProfiles";
 
 /** The only ordinary type-2 profiles whose existing review rails may consume an edit. */
 export const EIP1559_FEE_EDIT_SOURCE_PROFILES = Object.freeze([
@@ -29,6 +34,15 @@ const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 export type Eip1559FeeEditSourceProfile =
   (typeof EIP1559_FEE_EDIT_SOURCE_PROFILES)[number];
 
+const sourceOperations: Record<
+  Eip1559FeeEditSourceProfile,
+  ChainSigningOperation
+> = {
+  "native-transfer-type2-v1": "native-transfer",
+  "single-contract-call-type2-v1": "contract-call",
+  "erc20-transfer-type2-v1": "erc20-transfer",
+};
+
 export type Eip1559FeeEditFailureCode =
   | "invalid-shape"
   | "invalid-source"
@@ -55,7 +69,7 @@ export class Eip1559FeeEditError extends Error {
 export interface Eip1559FeeEditSource {
   readonly operationId: `txop:${string}`;
   readonly profile: Eip1559FeeEditSourceProfile;
-  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+  readonly chainId: Eip155ChainId;
   readonly configFingerprint: `0x${string}`;
   readonly preflightFingerprint: `0x${string}`;
   readonly signerId: `local:${string}:${string}`;
@@ -78,7 +92,7 @@ export interface Eip1559FeeEditInput {
 
 export interface Eip1559FeeEditTransaction {
   readonly type: "eip1559";
-  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+  readonly chainId: Eip155ChainId;
   readonly nonce: bigint;
   readonly to: string;
   readonly value: bigint;
@@ -220,14 +234,10 @@ function canonicalSource(candidate: unknown): Readonly<Eip1559FeeEditSource> {
     !OPERATION_ID.test(record.operationId)
   )
     fail("invalid-source");
-  let chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+  let chainId: Eip155ChainId;
   try {
     const canonical = canonicalizeEip155ChainId(record.chainId);
-    if (
-      canonical !== "eip155:1" &&
-      canonical !== "eip155:11155111" &&
-      canonical !== "eip155:8453"
-    )
+    if (!chainSigningProfile(canonical, sourceOperations[profile]))
       fail("invalid-source");
     chainId = canonical;
   } catch (error) {
@@ -359,7 +369,7 @@ function sourceFingerprint(source: Eip1559FeeEditSource): `0x${string}` {
 
 function serialize(
   transaction: Readonly<{
-    chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+    chainId: Eip155ChainId;
     nonce: bigint;
     to: string;
     value: bigint;
@@ -455,6 +465,7 @@ function editTransaction(
   fees: Readonly<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }>,
 ): Eip1559FeeEditTransaction {
   if (
+    !matchesSigningFeeModel(original.chainId, fees.maxPriorityFeePerGas) ||
     original.gasLimit * fees.maxFeePerGas > MAX_UINT256 ||
     original.value + original.gasLimit * fees.maxFeePerGas > MAX_UINT256
   )

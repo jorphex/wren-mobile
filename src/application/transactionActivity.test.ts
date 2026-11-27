@@ -23,7 +23,12 @@ import {
   type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig } from "../domain/chain";
-import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
+import type {
+  RpcEndpointHealth,
+  RpcPort,
+  RpcReadSession,
+  RpcReadSessionOptions,
+} from "../ports/rpc";
 import {
   listPublicTransactionActivity,
   refreshPublicTransactionActivity,
@@ -167,6 +172,7 @@ class FakeReadPort implements RpcPort {
   readonly requests: { readonly method: string; readonly params: unknown }[] =
     [];
   allowedMethods: readonly string[] | null = null;
+  options: RpcReadSessionOptions | undefined;
 
   constructor(
     private readonly chain: EvmChainConfig,
@@ -194,8 +200,10 @@ class FakeReadPort implements RpcPort {
   }
   async openReadSession(
     allowedMethods: readonly string[],
+    options?: RpcReadSessionOptions,
   ): Promise<RpcReadSession> {
     this.allowedMethods = Object.freeze([...allowedMethods]);
+    this.options = options;
     return {
       request: async (method, params) => {
         const call = this.requests.length;
@@ -322,6 +330,11 @@ describe("public transaction activity observer", () => {
       chainFingerprint(value.chain),
     );
     assert.equal(seen[0]?.id, "eip155:1");
+    assert.ok(value.operation.rpcReference);
+    assert.deepEqual(
+      read.options?.referenceBlock,
+      value.operation.rpcReference,
+    );
     assert.deepEqual(read.allowedMethods, [
       "eth_getTransactionReceipt",
       "eth_getTransactionByHash",

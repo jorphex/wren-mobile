@@ -236,6 +236,17 @@ function dropV25ActivityDiscoveryFixture(database: DatabaseSync): void {
 
 /** Builds a genuine historical fixture after first creating the current DB. */
 function dropV26PhaseOnePersistenceFixture(database: DatabaseSync): void {
+  if (
+    database
+      .prepare(
+        "SELECT name FROM pragma_table_info('transaction_operations') WHERE name = 'rpc_reference'",
+      )
+      .get()
+  ) {
+    database.exec(
+      "ALTER TABLE transaction_operations DROP COLUMN rpc_reference",
+    );
+  }
   database.exec(`
     DROP TABLE IF EXISTS transaction_replacement_attempts;
     DROP TABLE IF EXISTS transaction_replacement_lineages;
@@ -245,6 +256,12 @@ function dropV26PhaseOnePersistenceFixture(database: DatabaseSync): void {
     DROP TABLE IF EXISTS session_guardrails;
   `);
 }
+
+const legacyOutboxColumns = `(
+  operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+  signer_id, signer_address, unsigned_transaction, state, raw_transaction, hash,
+  created_at, updated_at
+)`;
 
 describe("public database migrations", () => {
   test("upgrades v31 defaults without deleting retired-chain records or overwriting custom RPCs", async () => {
@@ -316,6 +333,40 @@ describe("public database migrations", () => {
     await migratePublicDatabase(adapter);
     assert.deepEqual(await readEvmChainRegistry(adapter), registry);
     database.close();
+  });
+
+  test("updates the v32 built-in Polygon label while keeping edited endpoints and custom metadata", async () => {
+    for (const source of ["builtin", "custom"]) {
+      const database = new DatabaseSync(":memory:");
+      try {
+        const adapter = sqliteAdapter(database);
+        await migratePublicDatabase(adapter);
+        database
+          .prepare(
+            `
+          UPDATE chains
+          SET source = ?, native_currency_name = 'Matic', native_currency_symbol = 'MATIC'
+          WHERE id = 'eip155:137'
+        `,
+          )
+          .run(source);
+        database.exec(`
+          UPDATE rpc_endpoints SET url = 'https://polygon.example/' WHERE chain_id = 'eip155:137';
+          PRAGMA user_version = 32;
+        `);
+        await migratePublicDatabase(adapter);
+        const polygon = (await readEvmChainRegistry(adapter)).chains.find(
+          ({ id }) => id === "eip155:137",
+        );
+        assert.equal(
+          polygon?.nativeCurrency.symbol,
+          source === "builtin" ? "POL" : "MATIC",
+        );
+        assert.equal(polygon?.rpcEndpoints[0]?.url, "https://polygon.example/");
+      } finally {
+        database.close();
+      }
+    }
   });
 
   test("repairs the canonical built-in Base receipt endpoint after v29", async () => {
@@ -434,7 +485,7 @@ describe("public database migrations", () => {
     const transactionHash = keccak256(migrationRaw);
     database
       .prepare(
-        `INSERT INTO transaction_operations VALUES (
+        `INSERT INTO transaction_operations ${legacyOutboxColumns} VALUES (
           ?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?,
           'submitted', ?, ?, 1, 2
         )`,
@@ -531,7 +582,7 @@ describe("public database migrations", () => {
     `);
     database
       .prepare(
-        `INSERT INTO transaction_operations VALUES (
+        `INSERT INTO transaction_operations ${legacyOutboxColumns} VALUES (
           ?, 'earn-workflow-contract-call-type2-v1', 'eip155:1', ?, ?, ?, ?, ?,
           'submitted', ?, ?, 1, 2
         )`,
@@ -826,7 +877,7 @@ describe("public database migrations", () => {
     const transactionHash = keccak256(migrationRaw);
     database
       .prepare(
-        `INSERT INTO transaction_operations VALUES (?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?, 'submitted', ?, ?, 1, 2)`,
+        `INSERT INTO transaction_operations ${legacyOutboxColumns} VALUES (?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?, 'submitted', ?, ?, 1, 2)`,
       )
       .run(
         operationId,
@@ -843,6 +894,7 @@ describe("public database migrations", () => {
         "INSERT INTO transaction_notification_reservations VALUES (?, ?, 'confirmed', 2)",
       )
       .run(operationId, transactionHash);
+    dropV23LocalQolFixture(database);
     const transactionSql = database
       .prepare(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_operations'",
@@ -853,7 +905,6 @@ describe("public database migrations", () => {
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_notification_reservations'",
       )
       .get()?.sql as string;
-    dropV23LocalQolFixture(database);
     database.exec(
       "DROP TABLE transaction_notification_reservations; ALTER TABLE transaction_operations RENAME TO transaction_operations_v19_fixture;",
     );
@@ -997,7 +1048,7 @@ describe("public database migrations", () => {
     const hash = keccak256(migrationRaw);
     database
       .prepare(
-        `INSERT INTO transaction_operations VALUES (?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?, 'submitted', ?, ?, 1, 2)`,
+        `INSERT INTO transaction_operations ${legacyOutboxColumns} VALUES (?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?, 'submitted', ?, ?, 1, 2)`,
       )
       .run(
         operationId,
@@ -1048,6 +1099,7 @@ describe("public database migrations", () => {
         `INSERT INTO transaction_notification_reservations VALUES (?, ?, 'confirmed', 2)`,
       )
       .run(operationId, hash);
+    dropV23LocalQolFixture(database);
     const transactionSql = database
       .prepare(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_operations'",
@@ -1063,7 +1115,6 @@ describe("public database migrations", () => {
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_notification_reservations'",
       )
       .get()?.sql as string;
-    dropV23LocalQolFixture(database);
     database.exec(
       "DROP TABLE wallet_call_bundle_operations; DROP TABLE transaction_notification_reservations; ALTER TABLE transaction_operations RENAME TO transaction_operations_v21_fixture;",
     );
@@ -1207,7 +1258,7 @@ describe("public database migrations", () => {
     const hash = keccak256(migrationRaw);
     database
       .prepare(
-        `INSERT INTO transaction_operations VALUES (
+        `INSERT INTO transaction_operations ${legacyOutboxColumns} VALUES (
           ?, 'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?, ?,
           'submitted', ?, ?, 1, 2
         )`,
@@ -2214,7 +2265,7 @@ describe("public database migrations", () => {
     malformedRow.exec("PRAGMA ignore_check_constraints = ON");
     malformedRow
       .prepare(
-        `INSERT INTO transaction_operations VALUES (
+        `INSERT INTO transaction_operations ${legacyOutboxColumns} VALUES (
            'txop:00000000000000000000000000000001',
            'native-transfer-type2-v1', 'eip155:1', ?, ?, ?, ?,
            ?, 'signed', ?, ?, 1, 2

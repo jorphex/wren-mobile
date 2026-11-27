@@ -33,6 +33,8 @@ export interface RpcRouterOptions {
 }
 
 export interface RpcReadSession {
+  /** Identity of the endpoint pinned for these reads. */
+  readonly endpointId?: string;
   /**
    * Execute a bounded call against the one endpoint pinned when this session
    * opened. The opening allowlist is enforced before any transport work.
@@ -40,6 +42,16 @@ export interface RpcReadSession {
   request(method: string, params?: unknown): Promise<unknown>;
   /** Idempotently abort in-flight calls and reject future calls. */
   close(): void;
+}
+
+export interface RpcReferenceBlock {
+  readonly number: string;
+  readonly hash: string;
+}
+
+export interface RpcReadSessionOptions {
+  readonly referenceBlock?: RpcReferenceBlock;
+  readonly maxCalls?: number;
 }
 
 export interface RpcPort {
@@ -60,7 +72,16 @@ export interface RpcPort {
    * The adapter intersects its read-only policy with the consumer's exact,
    * non-empty method allowlist.
    */
-  openReadSession(allowedMethods: readonly string[]): Promise<RpcReadSession>;
+  openReadSession(
+    allowedMethods: readonly string[],
+    options?: RpcReadSessionOptions,
+  ): Promise<RpcReadSession>;
+  /** Runs a complete read-only proof again when a verified endpoint lacks a method. */
+  runReadSession?<Result>(
+    allowedMethods: readonly string[],
+    options: RpcReadSessionOptions,
+    read: (session: RpcReadSession) => Promise<Result>,
+  ): Promise<Result>;
   /**
    * Execute a method from the adapter's explicit read-only allowlist through
    * the active/fallback endpoint. Signing, account mutation, and broadcast

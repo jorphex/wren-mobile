@@ -89,7 +89,9 @@ import {
 // to origin so imported material, which arrived already backed up, stops
 // nagging. No secret, signing authority, or account state is added.
 // v32 refreshes the built-in network list while retaining retired chain rows.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 32;
+// v34 retains the approved RPC reference block alongside exact signed bytes.
+// v35 remembers signing compatibility for an exact RPC configuration.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 35;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -220,6 +222,15 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       await validateChainPersistence(transaction);
     }
 
+    if (currentVersion < 33) {
+      await transaction.execAsync(`
+        UPDATE chains SET native_currency_name = 'POL', native_currency_symbol = 'POL'
+        WHERE id = 'eip155:137' AND source = 'builtin'
+          AND native_currency_name = 'Matic' AND native_currency_symbol = 'MATIC'
+          AND native_currency_decimals = 18;
+      `);
+    }
+
     if (currentVersion < 30) {
       await migrateDefaultBaseRpcEndpoint(transaction);
     }
@@ -280,6 +291,16 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       await migrateTransactionOperationsToV22(transaction, currentVersion);
     }
 
+    if (
+      currentVersion < 34 &&
+      !isCurrentTransactionOperationSchema(
+        await tableSql(transaction, "transaction_operations"),
+      )
+    ) {
+      await transaction.execAsync(
+        `ALTER TABLE transaction_operations ADD COLUMN ${TRANSACTION_RPC_REFERENCE_COLUMN}`,
+      );
+    }
     await rejectTransactionOperationMigrationArtifact(transaction);
     await validateTransactionOperationPersistence(transaction);
 
@@ -507,9 +528,42 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
     }
     await validateVaultBackupOriginPersistence(transaction);
 
+    if (currentVersion < 35) {
+      await transaction.execAsync(
+        CREATE_SIGNING_RPC_QUALIFICATIONS.replace(
+          "CREATE TABLE",
+          "CREATE TABLE IF NOT EXISTS",
+        ),
+      );
+    }
+    if (
+      (await tableSql(transaction, "signing_rpc_qualifications")) !==
+        normalizeOwnedTableSql(CREATE_SIGNING_RPC_QUALIFICATIONS) ||
+      (await transaction.getFirstAsync(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'signing_rpc_qualifications' COLLATE NOCASE LIMIT 1",
+      ))
+    )
+      throw new Error(
+        "Public RPC signing qualification schema is missing or corrupt",
+      );
+
     await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
 }
+
+const CREATE_SIGNING_RPC_QUALIFICATIONS = `
+  CREATE TABLE signing_rpc_qualifications (
+    chain_id TEXT PRIMARY KEY NOT NULL REFERENCES chains(id) ON DELETE CASCADE,
+    config_fingerprint TEXT NOT NULL CHECK (
+      length(config_fingerprint) = 66 AND substr(config_fingerprint, 1, 2) = '0x'
+      AND substr(config_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+    ),
+    profile_fingerprint TEXT NOT NULL CHECK (
+      length(profile_fingerprint) = 66 AND substr(profile_fingerprint, 1, 2) = '0x'
+      AND substr(profile_fingerprint, 3) NOT GLOB '*[^0-9a-f]*'
+    )
+  ) STRICT;
+`;
 
 async function migrateDefaultBaseRpcEndpoint(database: SQLiteDatabase) {
   await database.runAsync(
@@ -1088,6 +1142,13 @@ const CREATE_TRANSACTION_OPERATION_SCHEMA = `
     )
   ) STRICT;
 `;
+
+const TRANSACTION_RPC_REFERENCE_COLUMN = "rpc_reference TEXT";
+const CREATE_TRANSACTION_OPERATION_SCHEMA_V34 =
+  CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
+    "updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),",
+    `updated_at INTEGER NOT NULL CHECK (updated_at >= created_at), ${TRANSACTION_RPC_REFERENCE_COLUMN},`,
+  );
 
 const MIGRATE_TRANSACTION_OPERATIONS_TO_V9 = `
   ALTER TABLE transaction_operations RENAME TO transaction_operations_v8;
@@ -2321,6 +2382,19 @@ async function validateLegacyTransactionOperationPersistence(
   }
 }
 
+function isCurrentTransactionOperationSchema(sql: string): boolean {
+  return (
+    sql === normalizeOwnedTableSql(CREATE_TRANSACTION_OPERATION_SCHEMA_V34) ||
+    sql ===
+      normalizeOwnedTableSql(
+        CREATE_TRANSACTION_OPERATION_SCHEMA_V34.replace(
+          "CREATE TABLE transaction_operations",
+          'CREATE TABLE "transaction_operations"',
+        ),
+      )
+  );
+}
+
 async function validateTransactionOperationPersistence(
   database: SQLiteDatabase,
 ) {
@@ -2347,6 +2421,7 @@ async function validateTransactionOperationPersistence(
     ["hash", "TEXT", 0, 0],
     ["created_at", "INTEGER", 1, 0],
     ["updated_at", "INTEGER", 1, 0],
+    ["rpc_reference", "TEXT", 0, 0],
   ] as const;
   if (
     columns.length !== expected.length ||
@@ -2366,16 +2441,7 @@ async function validateTransactionOperationPersistence(
   }
 
   const sql = await tableSql(database, "transaction_operations");
-  if (
-    sql !== normalizeOwnedTableSql(CREATE_TRANSACTION_OPERATION_SCHEMA) &&
-    sql !==
-      normalizeOwnedTableSql(
-        CREATE_TRANSACTION_OPERATION_SCHEMA.replace(
-          "CREATE TABLE transaction_operations",
-          'CREATE TABLE "transaction_operations"',
-        ),
-      )
-  ) {
+  if (!isCurrentTransactionOperationSchema(sql)) {
     throw new Error(
       "Public transaction operation constraints are missing or corrupt",
     );
@@ -2387,7 +2453,7 @@ async function validateTransactionOperationPersistence(
     `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
             signer_id, signer_address, unsigned_transaction, state,
             raw_transaction, hash,
-            created_at, updated_at
+            created_at, updated_at, rpc_reference
      FROM transaction_operations ORDER BY operation_id ASC
      LIMIT ${MAX_TRANSACTION_OPERATIONS + 1}`,
   );

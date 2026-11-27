@@ -1,5 +1,10 @@
 import type { Eip155ChainId } from "../domain/chain";
-import type { RpcEndpoint, RpcFetch, RpcTransport } from "./rpc";
+import type {
+  RpcEndpoint,
+  RpcFetch,
+  RpcReferenceBlock,
+  RpcTransport,
+} from "./rpc";
 
 export interface ExactRawTransactionSubmissionInput {
   readonly rawTransaction: string;
@@ -13,6 +18,7 @@ export interface ExactRawTransactionSubmissionResult {
 export interface RawTransactionSubmissionOptions {
   readonly chainId: string;
   readonly endpoints: readonly RpcEndpoint[];
+  readonly referenceBlock?: RpcReferenceBlock;
   readonly transport?: RpcTransport | RpcFetch;
   /** Per-request timeout. Defaults to five seconds. */
   readonly timeoutMs?: number;

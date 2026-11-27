@@ -15,6 +15,7 @@ import {
 } from "../domain/chain";
 import { nativeAssetId } from "../domain/nativeAssetPrice";
 import type { WalletConnectAddEthereumChainRequest } from "../domain/walletConnectSafeMethods";
+import { retireSigningProfile } from "../adapters/nativeVault/signingProfiles";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
 import { verifyAndSaveCustomChain } from "./chainRegistry";
 import { getCustomErc20AdmissionService } from "./customErc20AdmissionRuntime";
@@ -77,6 +78,7 @@ export function createQualifiedWalletConnectSafetyRuntime(
           database,
           nativeAuthorityCoordinator,
           chain,
+          retireSigningProfile,
           options.signal,
           notificationOrigin,
         );

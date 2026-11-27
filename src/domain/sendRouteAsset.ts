@@ -1,17 +1,18 @@
+import { chainSigningProfile } from "./chainSigningProfiles";
 import { getAddress, ZeroAddress } from "ethers";
 
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
 
-export const SEND_SUPPORTED_CHAIN_IDS = Object.freeze([
-  "eip155:1",
-  "eip155:11155111",
-  "eip155:8453",
-] as const);
-
 export function isSendSupportedChain(
   chainId: string,
-): chainId is (typeof SEND_SUPPORTED_CHAIN_IDS)[number] {
-  return SEND_SUPPORTED_CHAIN_IDS.some((candidate) => candidate === chainId);
+  kind: "native" | "erc20" = "native",
+): chainId is Eip155ChainId {
+  return (
+    chainSigningProfile(
+      chainId,
+      kind === "native" ? "native-transfer" : "erc20-transfer",
+    ) !== undefined
+  );
 }
 
 export type SendRouteAsset =

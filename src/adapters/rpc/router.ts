@@ -4,6 +4,8 @@ import type {
   RpcFetch,
   RpcPort,
   RpcReadSession,
+  RpcReadSessionOptions,
+  RpcReferenceBlock,
   RpcRouterOptions,
   RpcTransport,
 } from "../../ports/rpc";
@@ -13,7 +15,11 @@ import {
 } from "../../domain/chain";
 import { keccak256, toUtf8Bytes } from "ethers";
 import { recordRpcHealthEvidence } from "../../domain/rpcHealthEvidence";
-import { parseRpcQuantity } from "../../domain/rpcEvidence";
+import {
+  matchesRpcReferenceBlock,
+  parseRpcQuantity,
+  parseRpcReferenceBlock,
+} from "../../domain/rpcEvidence";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_READ_SESSION_TIMEOUT_MS = 30_000;
@@ -25,6 +31,7 @@ const MAX_ENDPOINT_URL_BYTES = 2_048;
 const MAX_JSON_NODES = 4_096;
 const MAX_ID = Number.MAX_SAFE_INTEGER;
 const MAX_READ_SESSION_CALLS = 16;
+const MAX_EXTENDED_READ_SESSION_CALLS = 17;
 const MAX_READ_SESSION_METHODS = 16;
 const MAX_UINT256 = (1n << 256n) - 1n;
 const UNPRIVILEGED_RPC_METHODS: ReadonlySet<string> = new Set([
@@ -101,6 +108,7 @@ type JsonRpcId = string | number;
 interface ReadSessionState {
   readonly endpoint: EndpointState;
   readonly allowedMethods: ReadonlySet<string>;
+  readonly maxCalls: number;
   readonly generation: number;
   readonly deadlineAt: number;
   readonly controllers: Set<AbortController>;
@@ -566,37 +574,138 @@ export class RpcRouter implements RpcPort {
 
   async openReadSession(
     allowedMethods: readonly string[],
+    options?: RpcReadSessionOptions,
+  ): Promise<RpcReadSession> {
+    return this.openReadSessionForWork(
+      allowedMethods,
+      options,
+      this.cancellationGeneration,
+    );
+  }
+
+  async runReadSession<Result>(
+    allowedMethods: readonly string[],
+    options: RpcReadSessionOptions,
+    read: (session: RpcReadSession) => Promise<Result>,
+  ): Promise<Result> {
+    const generation = this.cancellationGeneration;
+    const deadlineAt = Date.now() + this.readSessionTimeoutMs;
+    const attempted = new Set<string>();
+    for (;;) {
+      const session = await this.openReadSessionForWork(
+        allowedMethods,
+        options,
+        generation,
+        deadlineAt,
+        attempted,
+      );
+      try {
+        const result = await read(session);
+        if (generation !== this.cancellationGeneration)
+          throw new RpcAdapterError("unavailable");
+        if (Date.now() >= deadlineAt) throw new RpcAdapterError("timeout");
+        return result;
+      } catch (error) {
+        if (
+          !options.referenceBlock ||
+          !(error instanceof RpcAdapterError) ||
+          error.code !== "method-unsupported" ||
+          !this.states.some(
+            ({ endpoint }) =>
+              endpoint.enabled !== false && !attempted.has(endpoint.id),
+          )
+        )
+          throw error;
+      } finally {
+        session.close();
+      }
+    }
+  }
+
+  private async openReadSessionForWork(
+    allowedMethods: readonly string[],
+    options: RpcReadSessionOptions | undefined,
+    generation: number,
+    deadlineAt?: number,
+    attempted?: Set<string>,
   ): Promise<RpcReadSession> {
     const methods = validateReadSessionMethods(allowedMethods);
-    const generation = this.cancellationGeneration;
-    if (!this.hasProbed || this.getActiveEndpointId() === null) {
+    const maxCalls = options?.maxCalls ?? MAX_READ_SESSION_CALLS;
+    if (
+      !Number.isInteger(maxCalls) ||
+      maxCalls < 1 ||
+      maxCalls > MAX_EXTENDED_READ_SESSION_CALLS
+    ) {
+      throw new RpcAdapterError("configuration");
+    }
+    let reference: RpcReferenceBlock | undefined;
+    if (options?.referenceBlock !== undefined) {
+      try {
+        reference = parseRpcReferenceBlock(
+          options.referenceBlock.number,
+          options.referenceBlock.hash,
+        );
+      } catch {
+        throw new RpcAdapterError("configuration");
+      }
+    }
+    if (
+      !reference &&
+      (!this.hasProbed || this.getActiveEndpointId() === null)
+    ) {
       await this.probe();
     }
-    if (generation !== this.cancellationGeneration) {
-      throw new RpcAdapterError("unavailable");
-    }
-    const endpoint = this.states.find(
-      (state) => state.endpoint.enabled !== false && state.status === "active",
+    const endpoints = this.states.filter(
+      (state) =>
+        state.endpoint.enabled !== false &&
+        !attempted?.has(state.endpoint.id) &&
+        (reference !== undefined || state.status === "active"),
     );
-    if (!endpoint || typeof AbortController !== "function") {
+    if (typeof AbortController !== "function") {
       throw new RpcAdapterError("unavailable");
     }
+    deadlineAt ??= Date.now() + this.readSessionTimeoutMs;
+    let failure = new RpcAdapterError("unavailable");
+    for (const endpoint of endpoints) {
+      if (generation !== this.cancellationGeneration)
+        throw new RpcAdapterError("unavailable");
+      if (Date.now() >= deadlineAt) throw new RpcAdapterError("timeout");
+      attempted?.add(endpoint.endpoint.id);
+      try {
+        return await this.openPinnedReadSession(
+          {
+            endpoint,
+            allowedMethods: methods,
+            maxCalls,
+            generation,
+            deadlineAt,
+            controllers: new Set(),
+            timer: undefined,
+            calls: 0,
+            closed: false,
+            timedOut: false,
+          },
+          reference,
+        );
+      } catch (error) {
+        if (!reference || !(error instanceof RpcAdapterError)) throw error;
+        failure = error;
+      }
+    }
+    throw failure;
+  }
 
-    const state: ReadSessionState = {
-      endpoint,
-      allowedMethods: methods,
-      generation,
-      deadlineAt: Date.now() + this.readSessionTimeoutMs,
-      controllers: new Set(),
-      timer: undefined,
-      calls: 0,
-      closed: false,
-      timedOut: false,
-    };
-    state.timer = setTimeout(() => {
-      state.timedOut = true;
-      this.closeReadSession(state, true);
-    }, this.readSessionTimeoutMs);
+  private async openPinnedReadSession(
+    state: ReadSessionState,
+    reference: RpcReferenceBlock | undefined,
+  ): Promise<RpcReadSession> {
+    state.timer = setTimeout(
+      () => {
+        state.timedOut = true;
+        this.closeReadSession(state, true);
+      },
+      Math.max(0, state.deadlineAt - Date.now()),
+    );
     this.activeReadSessions.add(state);
 
     try {
@@ -609,13 +718,24 @@ export class RpcRouter implements RpcPort {
       if (canonicalChainHex(chainId) !== this.expectedChainId) {
         throw new RpcAdapterError("wrong-chain");
       }
+      if (reference) {
+        const block = await this.requestWithinReadSession(
+          state,
+          "eth_getBlockByNumber",
+          [reference.number, false],
+          false,
+        );
+        if (!matchesRpcReferenceBlock(block, reference)) {
+          throw new RpcAdapterError("wrong-chain");
+        }
+      }
       this.assertReadSessionOpen(state);
     } catch (error) {
       if (
         !(error instanceof RpcAdapterError) ||
         (error.code !== "unavailable" && error.code !== "configuration")
       ) {
-        this.markFailure(endpoint, Date.now());
+        this.markFailure(state.endpoint, Date.now());
       }
       this.closeReadSession(state, state.timedOut);
       if (error instanceof RpcAdapterError) throw error;
@@ -623,6 +743,7 @@ export class RpcRouter implements RpcPort {
     }
 
     return Object.freeze({
+      endpointId: state.endpoint.endpoint.id,
       request: (method: string, params?: unknown) =>
         this.requestWithinReadSession(state, method, params, true),
       close: () => this.closeReadSession(state, false),
@@ -759,7 +880,7 @@ export class RpcRouter implements RpcPort {
         if (!state.allowedMethods.has(method)) {
           throw new RpcAdapterError("configuration");
         }
-        if (state.calls >= MAX_READ_SESSION_CALLS) {
+        if (state.calls >= state.maxCalls) {
           throw new RpcAdapterError("unavailable");
         }
         state.calls += 1;

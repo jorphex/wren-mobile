@@ -11,6 +11,7 @@ import {
   readSelectedEvmChainConfig,
   readEvmChainRegistry,
   readEvmChainRegistryInTransaction,
+  readSigningRpcQualifications,
   saveEvmChainConfig,
   setEvmChainEnabled,
   setSelectedEvmChain,
@@ -241,13 +242,23 @@ describe("SQLite EVM chain repository", () => {
     database.close();
   });
 
-  test("deletes only non-selected custom chains and cascades their endpoints", async () => {
+  test("deletes custom chains with their endpoints and signing qualification", async () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
-    await saveEvmChainConfig(adapter, customChain());
+    const chain = customChain();
+    const qualification = {
+      chainId: chain.id,
+      configFingerprint: "0x" + "a".repeat(64),
+      profileFingerprint: "0x" + "b".repeat(64),
+    };
+    await saveEvmChainConfig(adapter, chain, { qualification });
+    assert.deepEqual(await readSigningRpcQualifications(adapter), [
+      qualification,
+    ]);
     await assert.rejects(() => deleteCustomEvmChain(adapter, "eip155:1"));
     await deleteCustomEvmChain(adapter, "eip155:31337");
+    assert.deepEqual(await readSigningRpcQualifications(adapter), []);
 
     assert.equal(
       database

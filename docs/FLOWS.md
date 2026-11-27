@@ -31,7 +31,7 @@ Build nonconfirmable preflight evidence from the current signer, selected chain,
 revision. Require an RPC port that matches their chain and ordered endpoint fingerprint. Use one
 runtime-allowlisted pinned session.
 
-- Read balance, nonce, and code at the exact anchor hash.
+- Read balance, nonce, and code using the exact canonical anchor hash as an EIP-1898 selector.
 - Check the canonical anchor before and after numeric-only fee history and gas estimation.
 - Simulate the exact final transaction at that hash. Require its immediate successor block and a
   matching parent.
@@ -39,16 +39,28 @@ runtime-allowlisted pinned session.
   Retain current and pending balances and nonces, code classifications, a final live chain-ID
   check, and an expiry under one minute.
 
-Ethereum mainnet and Sepolia use EIP-1559 execution fees. Base also calls the canonical
-GasPriceOracle at the same block with the exact unsigned type-2 bytes. Include that L1 data fee in
-maximum cost and protected review. Missing, malformed, stale, or byte-mismatched Base evidence
-fails closed. Other chains remain unsupported. Preflight offers no confirmation, signing, or
-broadcast action.
+Native Send uses the Android qualification signing catalog. It covers Ethereum, Base, BSC,
+Arbitrum, Robinhood, Polygon, OP, and the bundled Ethereum, Base, and OP testnets. Avalanche
+stays view-only pending compatible simulation evidence.
+
+- For OP Stack, quote L1 data fees from the exact unsigned type-2 bytes and operator fees from
+  the gas limit. Use the canonical GasPriceOracle at the same block as the other evidence.
+  Include both fees in funding and protected review. Show the execution fee cap and estimated
+  surcharges. The surcharges can change before inclusion. Missing, malformed, stale, or
+  byte-mismatched fee evidence fails closed.
+- For Nitro, estimate gas including the L1 posting charge. Use that estimate even for a
+  no-code self-transfer.
+- BSC requires a zero base fee and positive priority fee. Polygon uses POL and a 25 gwei
+  minimum priority fee.
+
+Preflight offers no confirmation, signing, or broadcast action.
 
 Native Max is short-lived display evidence. Start with a fresh one-wei preflight. Iterate at most
-three times on `min(canonical balance, pending balance) - maximum fee`. Show the reserved
-worst-case fee and expiry. Clear Max on recipient edit, background, expiry, configuration change,
-or failure to converge. Final preflight must independently re-derive Max or reject it as stale.
+three times. Subtract the execution fee cap and any quoted surcharges from the lower of the
+canonical and pending balances. If a fee increase makes a candidate unaffordable, retry with the
+new affordable amount within the same limit. Label OP Stack surcharges as estimates. Clear Max on recipient edit,
+background, expiry, configuration change, or failure to converge. Final preflight must
+independently re-derive Max or reject it as stale.
 
 ### Native transfer review
 
@@ -79,16 +91,15 @@ The `erc20-transfer-type2-v1` profile takes one selected, persisted token identi
 positive uint256 amount, zero native value, and exact `transfer(address,uint256)` calldata. It
 excludes approvals, permits, multicalls, arbitrary calldata, and generic contract calls.
 
-On Base, use the same byte-bound GasPriceOracle evidence as native Send and the single-call
+On OP Stack, use the same byte-bound GasPriceOracle evidence as native Send and the single-call
 profile. Check canonical and pending token balances apart from native maximum-fee coverage.
 Revalidate the exact token, recipient, and amount before wrapping the completed simulation.
 Rust, C ABI, JNI, and Swift bind the signer, chain, RPC configuration, token contract,
 token-provenance fingerprint, decimals, and public preflight fingerprint.
 
-JavaScript and both platform launchers still reject before database/RPC or request decoding under
-independent literal-false gates. The ABI and native review helpers can be tested. A flag change
-alone fails closed until a device-qualified parser, biometric, and vault-signing integration has
-been reviewed.
+The Android qualification gate precedes review and signing. See
+[Physical-device qualification](QUALIFICATION.md#physical-device-qualification) for the retained
+device evidence requirements.
 
 ### Outbox and submission
 
@@ -363,8 +374,8 @@ agree. Ordinary distribution and iOS capability gates remain closed.
 For Base, query the code-pinned GasPriceOracle at one canonical configured-RPC anchor. Use the
 exact fingerprint-ordered parent and candidate set and replacement bytes. Intent fingerprint
 v2 durably binds the results to the persisted exact envelopes. Include the replacement L1 fee
-in funding. Android review validates the exact byte set before showing the L1 fee and maximum
-network fee.
+in funding. Android review validates the exact byte set before showing the execution fee cap and
+estimated L1 data fee.
 
 ### Sweep
 
@@ -515,7 +526,9 @@ qualification build has distinct metadata, package, and redirect. It requires a 
 Reown project ID at build time. Keep that ID out of artifact reports.
 
 Require wallet confirmation for `wallet_switchEthereumChain`. It can select only an already
-enabled configured network. Dapp RPC metadata grants no network authority. Peer metadata
+enabled configured network. If a transaction or bundle targets another approved network, ask
+the user to confirm the switch before continuing the same request. Recheck the request before
+committing the selection. Dapp RPC metadata grants no network authority. Peer metadata
 provides labels and risk signals. Treat its identity as unauthenticated unless independently
 verified. Never log opaque session topics in production.
 
@@ -627,7 +640,7 @@ native-transfer assumptions. See [ADR 0010](decisions/0010-wallet-call-preparati
 
 ### Single-call preflight and execution
 
-Accept one owned type-2 call for Mainnet, Sepolia, or Base.
+Accept one owned type-2 call on a network with an active contract-call profile.
 
 - Atomically recheck the admitted signer and selected chain three times.
 - Pin one RPC endpoint and bind state reads to one canonical block hash.
@@ -635,14 +648,22 @@ Accept one owned type-2 call for Mainnet, Sepolia, or Base.
   emitting immutable, nonconfirmable evidence.
 - Retain exact calldata and bounded target code to rederive risks. Validate and discard
   simulation return data and logs.
-- On Base, bind the same-anchor GasPriceOracle L1 data fee to the exact unsigned type-2
-  bytes. Include it in funding and protected review.
+- On OP Stack, bind the same-anchor GasPriceOracle fees to the exact type-2 bytes and gas
+  limit. Include them in funding and protected review.
 
 Execution rebuilds evidence, commits the exact review to the profile-aware outbox, and
 invokes only the separately gated native signer. Submit only the resulting durable exact
 bytes. Qualification WalletConnect `eth_sendTransaction` and EIP-5792 require their exact
 capabilities and current grant, account, and chain authority. The transaction handler
 passes the single-element wallet-call parameter array to automatic-fee and fee-edit execution.
+Wren grants transaction methods on the chains qualified for them. The request must match
+Wren's selected network before it can enter transaction review. Bundle capabilities include
+only granted chains with live bundle support. Each WalletConnect session can approve up to
+32 networks, with required networks included before optional ones.
+
+Android qualification accepts a dapp gas limit on a standalone WalletConnect contract call
+when it falls between Wren's own estimate and its capped automatic limit. The simulation,
+fee evidence, and protected review bind that exact limit.
 
 Rust reparses the exact unsigned type-2 bytes and bounded sender and target code. It derives
 the digest, calldata and code hashes, target class, structural risk bits, and a

@@ -15,6 +15,7 @@ import {
 } from "react-native";
 
 import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
+import { retireSigningProfile } from "../../src/adapters/nativeVault/signingProfiles";
 import {
   deleteCustomChain,
   peekChainRegistryPresentationSnapshot,
@@ -210,7 +211,12 @@ export default function NetworksScreen() {
     if (!deleteCandidate || mutationInFlight.current) return;
     const chain = deleteCandidate;
     const deleted = await runMutation(chain.id, "delete", () =>
-      deleteCustomChain(database, nativeAuthorityCoordinator, chain.id),
+      deleteCustomChain(
+        database,
+        nativeAuthorityCoordinator,
+        chain.id,
+        retireSigningProfile,
+      ),
     );
     if (deleted) {
       setDeleteSucceeded(true);
@@ -338,7 +344,7 @@ export default function NetworksScreen() {
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Delete network"
-        consequence="Deletes this local network, its RPC endpoints, and its local token definitions. Connected apps disconnect; on-chain assets and history stay unchanged."
+        consequence="Deletes this network, its RPC endpoints, and its local token definitions. It removes any imported signing profile from use and disconnects apps that need this network. Your on-chain assets and history stay."
         kind="destructive"
         {...(deleteSucceeded ? { dismissRestoreFocusRef: addNetworkRef } : {})}
         onCancel={() => setDeleteCandidate(undefined)}

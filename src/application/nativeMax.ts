@@ -5,7 +5,11 @@ import {
   createNativeMaxQuote,
   type NativeMaxQuote,
 } from "../domain/nativeMaxQuote";
-import type { NativeTransferPreflight } from "../domain/nativeTransferPreflight";
+import {
+  NativeTransferFundingError,
+  type NativeTransferPreflight,
+} from "../domain/nativeTransferPreflight";
+import { opStackFeeTotal } from "../domain/opStackFee";
 import type { RpcPort } from "../ports/rpc";
 import {
   buildNativeTransferPreflight,
@@ -75,7 +79,7 @@ export async function buildNativeMax(
             nowMs,
           );
         } catch (error) {
-          if (error instanceof NativeMaxAuthorityError) throw error;
+          if (error instanceof NativeTransferFundingError) throw error;
           assertLive(input.signal);
           throw new NativeMaxAuthorityError("unavailable");
         }
@@ -103,6 +107,12 @@ export async function convergeNativeMaxPreflight(
       preflight = await build(candidate);
     } catch (error) {
       assertLive(signal);
+      if (error instanceof NativeTransferFundingError) {
+        if (error.affordableAmount <= 0n)
+          throw new NativeMaxAuthorityError("unavailable");
+        candidate = error.affordableAmount;
+        continue;
+      }
       throw error;
     }
     assertLive(signal);
@@ -110,7 +120,10 @@ export async function convergeNativeMaxPreflight(
       preflight.evidence.balances.anchored < preflight.evidence.balances.pending
         ? preflight.evidence.balances.anchored
         : preflight.evidence.balances.pending;
-    const next = available - preflight.maximumFee;
+    const next =
+      available -
+      preflight.maximumFee -
+      opStackFeeTotal(preflight.evidence.additionalFee);
     if (next <= 0n) throw new NativeMaxAuthorityError("unavailable");
     if (preflight.amount.baseUnits === next) return toQuote(preflight);
     candidate = next;

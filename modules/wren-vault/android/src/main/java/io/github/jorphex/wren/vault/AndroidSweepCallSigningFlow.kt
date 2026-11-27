@@ -210,12 +210,16 @@ internal class AndroidSweepCallSigningFlowController(
           fact(context, "Recipient", address(profile.facts.recipient), mono = true)
         }
       }
+      val usesOpStackFees = AndroidChainSigningProfiles.usesOpStackFees(request.chain.id)
       fact(
         context,
-        "Maximum fee",
-        formatUnits(request.executionMaximumFee.add(request.l1Fee), 18, request.chain.currencySymbol),
+        if (usesOpStackFees) "Execution fee cap" else "Maximum fee",
+        formatUnits(request.executionMaximumFee, 18, request.chain.currencySymbol),
         mono = true,
       )
+      if (usesOpStackFees) {
+        fact(context, "Estimated L1 data fee", formatUnits(request.l1Fee, 18, request.chain.currencySymbol), mono = true)
+      }
       if (request.remainingCallCount > 0) {
         fact(context, "After this", "${request.remainingCallCount} transfer${if (request.remainingCallCount == 1) " remains" else "s remain"}")
       }

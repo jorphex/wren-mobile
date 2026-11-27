@@ -133,6 +133,7 @@ internal object WrenCoreNative {
     senderCodeLength: Int,
     targetCode: ByteBuffer,
     targetCodeLength: Int,
+    admittedChain: ByteBuffer?,
     analysisOut: ByteBuffer,
   ): Int
 
@@ -144,6 +145,7 @@ internal object WrenCoreNative {
     senderCodeLength: Int,
     targetCode: ByteBuffer,
     targetCodeLength: Int,
+    admittedChain: ByteBuffer?,
     reviewedCommitment: ByteBuffer,
     signature: ByteBuffer,
     rawTransactionOut: ByteBuffer,

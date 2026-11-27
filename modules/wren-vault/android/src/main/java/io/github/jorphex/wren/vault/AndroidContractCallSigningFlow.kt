@@ -169,12 +169,21 @@ internal class AndroidContractCallSigningFlowController(
       section(context, "Contract", request.destinationAddress, mono = true)
       section(context, "Network", request.chain.name)
       section(context, "From", request.signer.address, mono = true)
-      section(context, "Maximum fee", review.maximumFee, mono = true)
+      val opStack = request.additionalFee as? AndroidContractCallAdditionalFee.OpStack
+      if (opStack == null) {
+        section(context, "Maximum fee", review.maximumFee, mono = true)
+      } else {
+        fun nativeAmount(amount: java.math.BigInteger) =
+          AndroidNativeTransferReviewPolicy.formatUnits(amount, 18, request.chain.currencySymbol)
+        section(context, "Execution fee cap", nativeAmount(initialAnalysis.gasLimit.multiply(initialAnalysis.maxFeePerGas)), mono = true)
+        section(context, "Estimated L1 data fee", nativeAmount(opStack.l1Fee), mono = true)
+        opStack.operatorFee?.let { section(context, "Estimated operator fee", nativeAmount(it), mono = true) }
+      }
       if (initialAnalysis.value.signum() > 0) {
-        section(context, "Maximum total", review.maximumTotal, mono = true)
+        section(context, if (opStack == null) "Maximum total" else "Total at quoted fees", review.maximumTotal, mono = true)
       }
       review.feeEdit?.let { fee ->
-        section(context, "Fees edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true)
+        section(context, "Execution fee cap edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true)
       }
 
       val details = vertical(context).apply {
@@ -188,7 +197,7 @@ internal class AndroidContractCallSigningFlowController(
       if (review.warnings.isNotEmpty()) {
         addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
       }
-      addView(acknowledgment(context, "I reviewed the contract, value, data, and maximum fee."))
+      addView(acknowledgment(context, "I reviewed the contract, value, data, and fees."))
       authorization?.acknowledgement?.let { addView(acknowledgment(context, it)) }
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
@@ -402,6 +411,9 @@ internal class AndroidContractCallSigningFlowController(
     section(context, "Advisory anchored balance", request.anchoredBalance.toString(), true, receiver = container)
     section(context, "Advisory pending balance", request.pendingBalance.toString(), true, receiver = container)
     section(context, "Advisory gas estimate", request.gasEstimated.toString(), true, receiver = container)
+    if (request.requestedGasLimit != null) {
+      section(context, "Gas limit source", "Requested by the connected app", receiver = container)
+    }
     section(context, "Advisory next base fee per gas", request.nextBaseFeePerGas.toString(), true, receiver = container)
     section(context, "Advisory anchor block", "${request.anchorNumber} · ${request.anchorHash}", true, receiver = container)
     section(context, "Advisory simulation block", "${request.simulationBlockNumber} · ${request.simulationBlockHash}", true, receiver = container)

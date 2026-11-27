@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { NativeTransferPreflight } from "../domain/nativeTransferPreflight";
+import {
+  NativeTransferFundingError,
+  type NativeTransferPreflight,
+} from "../domain/nativeTransferPreflight";
 import {
   convergeNativeMaxPreflight,
   NativeMaxAuthorityError,
@@ -37,13 +40,35 @@ test("native Max converges from one wei when the fee changes once", async () => 
     async (amount) => {
       calls.push(amount);
       if (calls.length === 1) return preflight(1n, 10n);
-      if (calls.length === 2) return preflight(90n, 20n);
+      if (calls.length === 2) throw new NativeTransferFundingError(80n);
       return preflight(80n, 20n);
     },
     () => quote(80n),
   );
   assert.equal(result.amountBaseUnits, 80n);
   assert.deepEqual(calls, [1n, 90n, 80n]);
+});
+
+test("native Max reserves OP Stack data and operator fees", async () => {
+  const calls: bigint[] = [];
+  const result = await convergeNativeMaxPreflight(
+    async (amount) => {
+      calls.push(amount);
+      const evidence = preflight(amount, 10n);
+      return {
+        ...evidence,
+        evidence: {
+          ...evidence.evidence,
+          additionalFee: { l1Fee: 5n, operatorFee: 2n } as NonNullable<
+            NativeTransferPreflight["evidence"]["additionalFee"]
+          >,
+        },
+      };
+    },
+    (value) => quote(value.amount.baseUnits),
+  );
+  assert.equal(result.amountBaseUnits, 83n);
+  assert.deepEqual(calls, [1n, 83n]);
 });
 
 test("native Max caps non-convergence", async () => {

@@ -79,7 +79,6 @@ import { WrenSheet } from "../../src/components/WrenSheet";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenFilmFrame } from "../../src/components/WrenSurface";
 import { useCopyFeedback } from "../../src/components/useCopyFeedback";
-import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { assetChainColorFor } from "../../src/components/assets/AssetMark";
 import {
   NetworkScopeChooser,
@@ -118,7 +117,6 @@ type HomeSheet =
   | "accounts"
   | "connections"
   | "network"
-  | "chain-switch"
   | "wallet-call-status"
   | "walletconnect"
   | null;
@@ -207,10 +205,13 @@ export default function HomeScreen() {
   const [copiedAddress, showCopyFeedback] = useCopyFeedback<string>();
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
-  const [walletAssetScope, setWalletAssetScopeState] =
+  const [savedWalletAssetScope, setWalletAssetScopeState] =
     useState<HomeAssetScope>("all");
   const walletAssetScopeTouched = useRef(false);
-  const restoringWalletScope = useRef<HomeAssetScope | undefined>(undefined);
+  const walletAssetScope =
+    savedWalletAssetScope === "all"
+      ? "all"
+      : (chainSnapshot?.selected.id ?? savedWalletAssetScope);
   const [walletRefreshing, setWalletRefreshing] = useState(false);
   const pullRefreshSawLoading = useRef(false);
   const [activeSheet, setActiveSheet] = useState<HomeSheet>(null);
@@ -243,29 +244,7 @@ export default function HomeScreen() {
   useEffect(() => {
     let active = true;
     void (async () => {
-      let scope = await readWalletNetworkScopePreference(AsyncStorage);
-      if (!active || walletAssetScopeTouched.current) return;
-      if (scope !== "all") {
-        try {
-          const registry = await readChainRegistry(database);
-          if (!active || walletAssetScopeTouched.current) return;
-          const target = registry.chains.find(
-            (chain) => chain.id === scope && chain.enabled,
-          );
-          if (!target) {
-            scope = "all";
-            void writeWalletNetworkScopePreference(AsyncStorage, scope);
-          } else if (registry.selected.id !== target.id) {
-            await selectActiveChain(
-              database,
-              nativeAuthorityCoordinator,
-              target.id,
-            );
-          }
-        } catch {
-          scope = "all";
-        }
-      }
+      const scope = await readWalletNetworkScopePreference(AsyncStorage);
       if (active && !walletAssetScopeTouched.current) {
         setWalletAssetScopeState(scope);
       }
@@ -348,7 +327,6 @@ export default function HomeScreen() {
     return () => subscription.remove();
   }, [cancelWalletConnectPairing, restoreSheetFocus]);
   const walletCallStatus = walletConnect.state.walletCallStatus;
-  const chainSwitchRequest = walletConnect.state.chainSwitch;
   useFocusEffect(
     useCallback(() => {
       walletFocusedRef.current = true;
@@ -374,15 +352,6 @@ export default function HomeScreen() {
       };
     }, [cancelWalletConnectPairing, sheet, walletCallStatus]),
   );
-  useEffect(() => {
-    if (chainSwitchRequest) {
-      const frame = requestAnimationFrame(() => setActiveSheet("chain-switch"));
-      return () => cancelAnimationFrame(frame);
-    }
-    if (activeSheet !== "chain-switch") return undefined;
-    const frame = requestAnimationFrame(() => setActiveSheet(null));
-    return () => cancelAnimationFrame(frame);
-  }, [activeSheet, chainSwitchRequest]);
   useEffect(() => {
     let nextSheet: HomeSheet | undefined;
     if (walletCallStatus && !routeFocused) {
@@ -434,9 +403,9 @@ export default function HomeScreen() {
       setChainStateReady(true);
       setChainLoadError(false);
       if (
-        walletAssetScope !== "all" &&
+        savedWalletAssetScope !== "all" &&
         !next.chains.some(
-          (chain) => chain.id === walletAssetScope && chain.enabled,
+          (chain) => chain.id === savedWalletAssetScope && chain.enabled,
         )
       ) {
         setWalletAssetScope("all");
@@ -447,7 +416,7 @@ export default function HomeScreen() {
       setChainStateReady(false);
       setChainLoadError(true);
     }
-  }, [database, setWalletAssetScope, walletAssetScope]);
+  }, [database, savedWalletAssetScope, setWalletAssetScope]);
 
   useEffect(() => {
     let active = true;
@@ -462,40 +431,6 @@ export default function HomeScreen() {
       unsubscribe();
     };
   }, [refreshChains]);
-
-  useEffect(() => {
-    if (
-      !routeFocused ||
-      walletAssetScope === "all" ||
-      !chainSnapshot ||
-      chainSnapshot.selected.id === walletAssetScope ||
-      restoringWalletScope.current === walletAssetScope
-    ) {
-      return;
-    }
-    const target = chainSnapshot.chains.find(
-      (chain) => chain.id === walletAssetScope && chain.enabled,
-    );
-    if (!target) return;
-    let active = true;
-    restoringWalletScope.current = walletAssetScope;
-    void selectActiveChain(
-      database,
-      nativeAuthorityCoordinator,
-      walletAssetScope,
-    )
-      .catch(() => {
-        if (active) setChainLoadError(true);
-      })
-      .finally(() => {
-        if (restoringWalletScope.current === walletAssetScope) {
-          restoringWalletScope.current = undefined;
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [chainSnapshot, database, routeFocused, walletAssetScope]);
 
   const chooseAccount = async (accountId: (typeof accounts)[number]["id"]) => {
     if (
@@ -1340,9 +1275,6 @@ export default function HomeScreen() {
     if (activeSheet === "wallet-call-status") {
       walletConnect.dismissWalletCallStatus();
     }
-    if (activeSheet === "chain-switch") {
-      walletConnect.resolveChainSwitch(false);
-    }
     sheetFlight.release();
     if (activeSheet === "walletconnect") cancelWalletConnectPairing();
     setPairingUri("");
@@ -1400,11 +1332,6 @@ export default function HomeScreen() {
       networkSelectionInFlight.current = false;
       setSelectingNetwork(false);
     }
-  };
-
-  const resolveChainSwitch = (approved: boolean) => {
-    walletConnect.resolveChainSwitch(approved);
-    setActiveSheet(null);
   };
 
   return (
@@ -1883,37 +1810,6 @@ export default function HomeScreen() {
           </>
         ) : null}
       </WrenSheet>
-      <WrenReviewOverlay
-        cancelLabel="Keep current network"
-        confirmLabel="Switch network"
-        consequence="This changes Wren’s active network everywhere, including the wallet view and connected-app requests."
-        onCancel={() => resolveChainSwitch(false)}
-        onConfirm={() => resolveChainSwitch(true)}
-        title={
-          chainSwitchRequest
-            ? `Switch to ${chainSwitchRequest.chainName}?`
-            : "Switch network?"
-        }
-        visible={
-          activeSheet === "chain-switch" && chainSwitchRequest !== undefined
-        }
-      >
-        {chainSwitchRequest ? (
-          <View style={styles.chainSwitchFacts}>
-            <Text style={styles.sheetBody}>
-              {chainSwitchRequest.requester.label} requested this network.
-            </Text>
-            {chainSwitchRequest.requester.url ? (
-              <Text selectable style={styles.chainSwitchTechnical}>
-                {chainSwitchRequest.requester.url}
-              </Text>
-            ) : null}
-            <Text selectable style={styles.chainSwitchTechnical}>
-              {chainSwitchRequest.chainId}
-            </Text>
-          </View>
-        ) : null}
-      </WrenReviewOverlay>
       <HomeWalletConnectPresenter
         activeAccountPresent={activeAccount !== undefined}
         activeSurface={
@@ -2084,11 +1980,6 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginBottom: wrenSpace[4],
     marginTop: wrenSpace[2],
-  },
-  chainSwitchFacts: { gap: wrenSpace[2] },
-  chainSwitchTechnical: {
-    ...wrenTextStyles.mono,
-    color: wrenColors.textMuted,
   },
   error: {
     color: wrenColors.danger,

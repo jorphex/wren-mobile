@@ -9,6 +9,7 @@ import {
   listTransactionOperations,
   readTransactionOperation,
   readTransactionOperationInTransaction,
+  transactionRpcReference,
   type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig } from "../domain/chain";
@@ -24,7 +25,7 @@ import {
   type TransactionActivitySource,
   type TransactionReceiptEvidence,
 } from "../domain/transactionActivity";
-import type { RpcPort, RpcReadSession } from "../ports/rpc";
+import type { RpcPort, RpcReadSession, RpcReferenceBlock } from "../ports/rpc";
 
 const ACTIVITY_RPC_METHODS = Object.freeze([
   "eth_getTransactionReceipt",
@@ -355,6 +356,7 @@ function receiptEquals(
 
 async function readNetworkObservation(
   rpc: RpcPort,
+  referenceBlock: RpcReferenceBlock,
   activity: TransactionActivity,
   operationId: string,
   generation: symbol,
@@ -364,7 +366,9 @@ async function readNetworkObservation(
   const closeOnAbort = () => safeClose(session);
   signal?.addEventListener("abort", closeOnAbort, { once: true });
   try {
-    session = await rpc.openReadSession(ACTIVITY_RPC_METHODS);
+    session = await rpc.openReadSession(ACTIVITY_RPC_METHODS, {
+      referenceBlock,
+    });
     assertLive(operationId, generation, signal);
 
     const receiptValue = await session.request("eth_getTransactionReceipt", [
@@ -506,6 +510,8 @@ export async function refreshPublicTransactionActivity(
   const durableActivity = activityFromOperation(operation);
   const durable = durableView(durableActivity, operation.configFingerprint);
   if (durableActivity.status === "signed") return durable;
+  const referenceBlock = transactionRpcReference(operation);
+  if (!referenceBlock) return durable;
   if (activeRefreshes.has(operation.operationId)) fail("refresh-active");
   const generation = Symbol(operation.operationId);
   activeRefreshes.set(operation.operationId, generation);
@@ -547,6 +553,7 @@ export async function refreshPublicTransactionActivity(
       try {
         observation = await readNetworkObservation(
           rpc,
+          referenceBlock,
           durableActivity,
           operation.operationId,
           generation,

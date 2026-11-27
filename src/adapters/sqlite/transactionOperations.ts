@@ -1,3 +1,8 @@
+import {
+  chainSigningProfile,
+  signingProfileReference,
+  type ChainSigningOperation,
+} from "../../domain/chainSigningProfiles";
 import type { SQLiteDatabase } from "expo-sqlite";
 import {
   getAddress,
@@ -8,6 +13,8 @@ import {
 } from "ethers";
 
 import { canonicalizeEip155ChainId } from "../../domain/chain";
+import { parseRpcReferenceBlock } from "../../domain/rpcEvidence";
+import type { RpcReferenceBlock } from "../../ports/rpc";
 
 export const MAX_TRANSACTION_OPERATIONS = 1_000;
 export const MAX_RAW_TRANSACTION_BYTES = 1_024;
@@ -60,6 +67,7 @@ export interface TransactionOperation {
   readonly chainId: `eip155:${string}`;
   readonly configFingerprint: `0x${string}`;
   readonly preflightFingerprint: `0x${string}`;
+  readonly rpcReference?: RpcReferenceBlock;
   readonly signerId: `local:${string}:${string}`;
   readonly signerAddress: string;
   readonly unsignedTransaction: UnsignedTransactionPayload;
@@ -70,12 +78,23 @@ export interface TransactionOperation {
   readonly updatedAt: number;
 }
 
+/** Legacy rows use the trusted reference for their existing chain identity. */
+export function transactionRpcReference(
+  operation: Readonly<{ chainId: string; rpcReference?: RpcReferenceBlock }>,
+): RpcReferenceBlock | undefined {
+  return (
+    operation.rpcReference ??
+    signingProfileReference(chainSigningProfile(operation.chainId))
+  );
+}
+
 export interface TransactionOperationRow {
   readonly operation_id: unknown;
   readonly profile: unknown;
   readonly chain_id: unknown;
   readonly config_fingerprint: unknown;
   readonly preflight_fingerprint: unknown;
+  readonly rpc_reference?: unknown;
   readonly signer_id: unknown;
   readonly signer_address: unknown;
   readonly unsigned_transaction: unknown;
@@ -130,11 +149,13 @@ const MAX_CONTRACT_CALL_DATA_BYTES = 768;
 const ERC20_TRANSFER_DATA =
   /^0xa9059cbb000000000000000000000000(?!0000000000000000000000000000000000000000)[0-9a-f]{40}[0-9a-f]{64}$/;
 const ETHEREUM_EXECUTION_CHAINS = new Set(["eip155:1", "eip155:11155111"]);
-/** Base is admitted only for profiles with exact OP Stack fee evidence. */
-const TYPE_2_EXECUTION_CHAINS = new Set([
-  ...ETHEREUM_EXECUTION_CHAINS,
-  "eip155:8453",
-]);
+const signingOperations: Partial<
+  Record<TransactionOperationProfile, ChainSigningOperation>
+> = {
+  [NATIVE_TRANSFER_TRANSACTION_PROFILE]: "native-transfer",
+  [CONTRACT_CALL_TRANSACTION_PROFILE]: "contract-call",
+  [ERC20_TRANSFER_TRANSACTION_PROFILE]: "erc20-transfer",
+};
 /**
  * The fixed-catalog Earn profile has its own admission rail.  This must not
  * become a general expansion of contract-call, transfer, or revocation
@@ -289,17 +310,15 @@ function canonicalizeUnsignedTransaction(
   ) {
     invalid("unsigned transaction authority");
   }
-  const admittedChains =
+  // Decode the durable public record independently of the current signing registry.
+  // Only a new review needs live admission. Signed recovery must survive profile updates.
+  if (
     profile === EARN_WORKFLOW_TRANSACTION_PROFILE
-      ? EARN_WORKFLOW_EXECUTION_CHAINS
-      : profile === NATIVE_TRANSFER_TRANSACTION_PROFILE ||
-          profile === CONTRACT_CALL_TRANSACTION_PROFILE ||
-          profile === ERC20_TRANSFER_TRANSACTION_PROFILE
-        ? TYPE_2_EXECUTION_CHAINS
-        : ETHEREUM_EXECUTION_CHAINS;
-  if (!admittedChains.has(chainId)) {
+      ? !EARN_WORKFLOW_EXECUTION_CHAINS.has(chainId)
+      : signingOperations[profile] === undefined &&
+        !ETHEREUM_EXECUTION_CHAINS.has(chainId)
+  )
     invalid("unsupported transaction chain");
-  }
   if (
     (profile === NATIVE_TRANSFER_TRANSACTION_PROFILE &&
       transaction.data !== "0x") ||
@@ -469,6 +488,21 @@ export function revalidateTransactionOperation(
     isRow ? value.preflight_fingerprint : value.preflightFingerprint,
     "preflight fingerprint",
   );
+  const storedReference = value.rpc_reference;
+  let rpcReference: RpcReferenceBlock | undefined;
+  if (isRow && storedReference != null) {
+    if (typeof storedReference !== "string" || storedReference.length > 85) {
+      invalid("RPC reference block");
+    }
+    const [number, hash, extra] = storedReference.split(":");
+    if (extra !== undefined) invalid("RPC reference block");
+    rpcReference = parseRpcReferenceBlock(number, hash);
+  } else if (!isRow && value.rpcReference !== undefined) {
+    rpcReference = parseRpcReferenceBlock(
+      value.rpcReference.number,
+      value.rpcReference.hash,
+    );
+  }
   const signer = canonicalizeSigner(
     isRow ? value.signer_id : value.signerId,
     isRow ? value.signer_address : value.signerAddress,
@@ -515,6 +549,7 @@ export function revalidateTransactionOperation(
     chainId,
     configFingerprint,
     preflightFingerprint,
+    ...(rpcReference ? { rpcReference } : {}),
     signerId: signer.id,
     signerAddress: signer.address,
     unsignedTransaction,
@@ -529,6 +564,7 @@ export function revalidateTransactionOperation(
 function operationEquals(
   left: TransactionOperation,
   right: TransactionOperation,
+  allowLegacyReference = false,
 ) {
   return (
     left.operationId === right.operationId &&
@@ -536,6 +572,9 @@ function operationEquals(
     left.chainId === right.chainId &&
     left.configFingerprint === right.configFingerprint &&
     left.preflightFingerprint === right.preflightFingerprint &&
+    ((allowLegacyReference && !left.rpcReference) ||
+      (left.rpcReference?.number === right.rpcReference?.number &&
+        left.rpcReference?.hash === right.rpcReference?.hash)) &&
     left.signerId === right.signerId &&
     left.signerAddress === right.signerAddress &&
     left.unsignedTransaction === right.unsignedTransaction &&
@@ -554,7 +593,7 @@ async function listInTransaction(
     `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
             signer_id, signer_address, unsigned_transaction, state,
             raw_transaction, hash,
-            created_at, updated_at
+            created_at, updated_at, rpc_reference
      FROM transaction_operations
      ORDER BY created_at ASC, operation_id ASC
      LIMIT ${MAX_TRANSACTION_OPERATIONS + 1}`,
@@ -611,7 +650,7 @@ export async function readTransactionOperationForObservation(
   const row = await database.getFirstAsync<TransactionOperationRow>(
     `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
             signer_id, signer_address, unsigned_transaction, state,
-            raw_transaction, hash, created_at, updated_at
+            raw_transaction, hash, created_at, updated_at, rpc_reference
      FROM transaction_operations WHERE operation_id = $operationId`,
     { $operationId: operationId },
   );
@@ -638,6 +677,9 @@ function parameters(operation: TransactionOperation) {
     $chainId: operation.chainId,
     $configFingerprint: operation.configFingerprint,
     $preflightFingerprint: operation.preflightFingerprint,
+    $rpcReference: operation.rpcReference
+      ? `${operation.rpcReference.number}:${operation.rpcReference.hash}`
+      : null,
     $signerId: operation.signerId,
     $signerAddress: operation.signerAddress,
     $unsignedTransaction: operation.unsignedTransaction,
@@ -812,12 +854,16 @@ export async function beginTransactionReviewInTransaction(
   database: SQLiteDatabase,
   input: BeginTransactionReviewInput,
 ): Promise<TransactionOperation> {
+  const operation = signingOperations[input.profile];
+  const profile = chainSigningProfile(input.chainId, operation);
+  if (operation && !profile) invalid("unsupported transaction chain");
   const candidate = revalidateTransactionOperation({
     operationId: input.operationId,
     profile: input.profile,
     chainId: input.chainId,
     configFingerprint: input.configFingerprint,
     preflightFingerprint: input.preflightFingerprint,
+    rpcReference: signingProfileReference(profile),
     signerId: input.signerId,
     signerAddress: input.signerAddress,
     unsignedTransaction: input.unsignedTransaction,
@@ -832,7 +878,7 @@ export async function beginTransactionReviewInTransaction(
     (operation) => operation.operationId === candidate.operationId,
   );
   if (existing) {
-    if (!operationEquals(existing, candidate)) {
+    if (!operationEquals(existing, candidate, true)) {
       throw new Error("Transaction operation identity already exists");
     }
     return existing;
@@ -850,12 +896,12 @@ export async function beginTransactionReviewInTransaction(
          operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
          signer_id, signer_address, unsigned_transaction, state,
          raw_transaction, hash,
-         created_at, updated_at
+         created_at, updated_at, rpc_reference
        ) VALUES (
          $operationId, $profile, $chainId, $configFingerprint, $preflightFingerprint,
          $signerId, $signerAddress, $unsignedTransaction, $state,
          $rawTransaction, $hash,
-         $createdAt, $updatedAt
+         $createdAt, $updatedAt, $rpcReference
        )`,
     parameters(candidate),
   );

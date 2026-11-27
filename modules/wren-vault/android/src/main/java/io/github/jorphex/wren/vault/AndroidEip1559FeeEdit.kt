@@ -81,8 +81,10 @@ internal object AndroidEip1559FeeEditParser {
       source["signerAddress"] != expected.signerAddress
     ) return null
     val sourceOperationId = (source["operationId"] as? String)?.takeIf(OPERATION_ID::matches) ?: return null
-    val sourceProfile = (source["profile"] as? String)?.takeIf(PROFILES::contains) ?: return null
-    val sourceChainId = (source["chainId"] as? String)?.takeIf(CHAINS::contains) ?: return null
+    val sourceProfile = source["profile"] as? String ?: return null
+    val operation = SOURCE_OPERATIONS[sourceProfile] ?: return null
+    val sourceChainId = expected.chainId
+    if (AndroidChainSigningProfiles.find(sourceChainId, operation) == null) return null
     val sourceConfig = hash(source["configFingerprint"]) ?: return null
     val sourcePreflight = hash(source["preflightFingerprint"]) ?: return null
     val sourceSignerId = (source["signerId"] as? String)?.takeIf(SIGNER_ID::matches) ?: return null
@@ -93,8 +95,8 @@ internal object AndroidEip1559FeeEditParser {
     val sourceUpdatedAt = safeTime(source["updatedAt"] as? Number) ?: return null
     if (sourceUpdatedAt < sourceCreatedAt) return null
 
-    val original = parseTransaction(root["original"]) ?: run { sourceUnsigned.second.fill(0); return null }
-    val edited = parseTransaction(root["edited"]) ?: run {
+    val original = parseTransaction(root["original"], sourceChainId) ?: run { sourceUnsigned.second.fill(0); return null }
+    val edited = parseTransaction(root["edited"], sourceChainId) ?: run {
       sourceUnsigned.second.fill(0); original.clear(); return null
     }
     fun invalid(): AndroidEip1559FeeEditProof? {
@@ -159,10 +161,10 @@ internal object AndroidEip1559FeeEditParser {
     )
   }
 
-  private fun parseTransaction(value: Any?): AndroidEip1559FeeEditTransaction? {
+  private fun parseTransaction(value: Any?, chainId: String): AndroidEip1559FeeEditTransaction? {
     val transaction = record(value, TRANSACTION_KEYS) ?: return null
     if (transaction["type"] != "eip1559") return null
-    val chainId = (transaction["chainId"] as? String)?.takeIf(CHAINS::contains) ?: return null
+    if (transaction["chainId"] != chainId) return null
     val nonce = uint(transaction["nonce"], MAX_SAFE_NONCE) ?: return null
     val to = (transaction["to"] as? String)?.takeIf(::canonicalAddress) ?: return null
     val amount = uint(transaction["value"]) ?: return null
@@ -172,7 +174,7 @@ internal object AndroidEip1559FeeEditParser {
     val gas = uint(transaction["gasLimit"], MAX_GAS) ?: return null
     val maximum = uint(transaction["maxFeePerGas"], MAX_FEE)?.takeIf { it.signum() > 0 } ?: return null
     val priority = uint(transaction["maxPriorityFeePerGas"], MAX_FEE) ?: return null
-    if (gas.signum() == 0 || priority > maximum || gas.multiply(maximum) > MAX_UINT256 ||
+    if (!AndroidChainSigningProfiles.validatesFees(chainId, priority) || gas.signum() == 0 || priority > maximum || gas.multiply(maximum) > MAX_UINT256 ||
       amount.add(gas.multiply(maximum)) > MAX_UINT256
     ) return null
     val accessList = transaction["accessList"] as? List<*> ?: return null
@@ -273,10 +275,11 @@ internal object AndroidEip1559FeeEditParser {
     "maxPriorityFeePerGas", "accessList", "unsignedSerialized", "fingerprint",
   )
   private val FEE_KEYS = setOf("policy", "maxBaseFeePerGas", "maxPriorityFeePerGas", "maxFeePerGas")
-  private val PROFILES = setOf(
-    "native-transfer-type2-v1", "single-contract-call-type2-v1", "erc20-transfer-type2-v1",
+  private val SOURCE_OPERATIONS = mapOf(
+    "native-transfer-type2-v1" to "native-transfer",
+    "single-contract-call-type2-v1" to "contract-call",
+    "erc20-transfer-type2-v1" to "erc20-transfer",
   )
-  private val CHAINS = setOf("eip155:1", "eip155:11155111", "eip155:8453")
   private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
   private val SIGNER_ID = Regex("local:[0-9a-f]{32}:0x[0-9a-f]{40}")
   private val HASH = Regex("0x[0-9a-f]{64}")

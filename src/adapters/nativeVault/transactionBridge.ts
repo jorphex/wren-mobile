@@ -5,6 +5,7 @@ import type {
 
 import type { Eip1559FeeEditPreparation } from "../../domain/eip1559FeeEdit";
 import type { Erc20TransferSigningRequest } from "../../domain/erc20TransferExecution";
+import { encodeOpStackFeeAmounts } from "../../domain/opStackFee";
 import { encodeNativeBridgeSigner } from "./bridgeSigner";
 
 export function encodeFeeEditForNative(
@@ -44,8 +45,12 @@ export function encodeErc20TransferRequestForNative(
       ...(additionalFee
         ? {
             additionalFee: {
-              ...additionalFee,
-              l1Fee: additionalFee.l1Fee.toString(),
+              kind: additionalFee.kind,
+              oracle: additionalFee.oracle,
+              unsignedTransaction: additionalFee.unsignedTransaction,
+              ...encodeOpStackFeeAmounts(additionalFee, (value) =>
+                value.toString(),
+              ),
             },
           }
         : {}),

@@ -4,12 +4,16 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
+import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
+import WrenVaultModule from "../../modules/wren-vault";
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentRef,
 } from "react";
 import {
@@ -27,6 +31,12 @@ import {
   RpcAdapterError,
 } from "../../src/adapters/rpc/router";
 import {
+  canImportSigningProfiles,
+  importSigningProfile,
+  inspectSigningProfile,
+  subscribeToSigningProfiles,
+} from "../../src/adapters/nativeVault/signingProfiles";
+import {
   buildEndpointEditedChain,
   MAX_CHAIN_ENDPOINTS,
   moveRpcEndpoint,
@@ -36,8 +46,10 @@ import {
   createDeferredChainRegistryNotification,
   readChainRegistry,
   verifyAndSaveChainEndpoints,
+  verifyConfiguredSigningRpc,
 } from "../../src/application/chainRegistry";
 import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
+import { waitForForeground } from "../../src/application/waitForForeground";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenActionShelf } from "../../src/components/WrenActionShelf";
 import { WrenIcon, type WrenIconName } from "../../src/components/WrenIcon";
@@ -60,6 +72,7 @@ import {
   type EvmChainConfig,
   type EvmRpcEndpoint,
 } from "../../src/domain/chain";
+import { chainSigningProfile } from "../../src/domain/chainSigningProfiles";
 import {
   readRpcHealthEvidence,
   subscribeToRpcHealthEvidence,
@@ -70,6 +83,7 @@ export default function NetworkEndpointEditorScreen() {
   const chainId =
     typeof params.chainId === "string" ? params.chainId : undefined;
   const database = usePublicDatabase();
+  const qualificationBuild = WrenVaultModule.qualificationBuild;
   const navigation = useNavigation();
   const router = useRouter();
   const [original, setOriginal] = useState<EvmChainConfig>();
@@ -78,6 +92,19 @@ export default function NetworkEndpointEditorScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string>();
+  const [profileMessage, setProfileMessage] = useState<
+    Readonly<{
+      readonly success: boolean;
+      readonly message: string;
+    }>
+  >();
+  const [importing, setImporting] = useState(false);
+  const [verifyingSigning, setVerifyingSigning] = useState(false);
+  const profilePicker = useRef<AbortController | undefined>(undefined);
+  const canImport = useSyncExternalStore(
+    subscribeToSigningProfiles,
+    canImportSigningProfiles,
+  );
   const mounted = useRef(false);
   const generation = useRef(0);
   const probe = useRef<AbortController | undefined>(undefined);
@@ -132,6 +159,7 @@ export default function NetworkEndpointEditorScreen() {
         mounted.current = false;
         generation.current += 1;
         probe.current?.abort();
+        profilePicker.current?.abort();
         pendingRemoval.current = undefined;
         setDiscardVisible(false);
       };
@@ -226,7 +254,7 @@ export default function NetworkEndpointEditorScreen() {
   }, [savedHealth]);
 
   const save = async () => {
-    if (!original || saving || !dirty) return;
+    if (!original || probe.current || profilePicker.current || !dirty) return;
     setSaving(true);
     setMessage(undefined);
     try {
@@ -239,9 +267,14 @@ export default function NetworkEndpointEditorScreen() {
         original,
         edited,
         controller.signal,
-        registryNotification.defer,
+        {
+          qualifyForSigning: qualificationBuild,
+          ...(!qualificationBuild && {
+            notifyCommitted: registryNotification.defer,
+          }),
+        },
       );
-      publishRegistryAfterNavigation();
+      if (!qualificationBuild) publishRegistryAfterNavigation();
       if (mounted.current) {
         allowRemoval.current = true;
         leave();
@@ -263,6 +296,127 @@ export default function NetworkEndpointEditorScreen() {
     }
   };
 
+  const importProfile = async () => {
+    if (
+      !original ||
+      original.source !== "custom" ||
+      !canImport ||
+      dirty ||
+      probe.current ||
+      profilePicker.current
+    )
+      return;
+    const handoff = new AbortController();
+    profilePicker.current = handoff;
+    setImporting(true);
+    setProfileMessage(undefined);
+    let file: File | undefined;
+    try {
+      const chosen = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (chosen.canceled) return;
+      const asset = chosen.assets[0];
+      if (!asset) throw new Error("Missing profile");
+      file = new File(asset.uri);
+      if (file.size < 1 || file.size > 1024)
+        throw new Error("Invalid profile size");
+      const envelope = (await file.text()).trim();
+      if (!(await waitForForeground(AppState, handoff.signal))) return;
+      const profile = await inspectSigningProfile(envelope);
+      const verified = await verifyConfiguredSigningRpc(
+        database,
+        nativeAuthorityCoordinator,
+        original,
+        profile,
+        handoff.signal,
+        async () => {
+          if (
+            !mounted.current ||
+            handoff.signal.aborted ||
+            AppState.currentState !== "active"
+          ) {
+            throw new Error("Profile import interrupted");
+          }
+          return importSigningProfile(envelope);
+        },
+      );
+      if (!verified) {
+        if (mounted.current && !handoff.signal.aborted)
+          setProfileMessage({
+            success: false,
+            message:
+              "The profile and the saved network must match. Its RPC also needs to support Wren’s review checks.",
+          });
+        return;
+      }
+      if (mounted.current && !handoff.signal.aborted)
+        setProfileMessage({
+          success: true,
+          message:
+            "Wren verified the signed profile and this network’s saved RPC.",
+        });
+    } catch {
+      if (
+        (await waitForForeground(AppState, handoff.signal)) &&
+        mounted.current
+      )
+        setProfileMessage({
+          success: false,
+          message:
+            "Choose a valid signed Wren profile for this network. Reopen the network if it has changed.",
+        });
+    } finally {
+      try {
+        file?.delete();
+      } catch {
+        // The system picker owns the original file.
+      }
+      profilePicker.current = undefined;
+      if (mounted.current) setImporting(false);
+    }
+  };
+  const signingProfile = chainSigningProfile(original?.id);
+
+  const verifySigning = async () => {
+    if (
+      !original ||
+      !signingProfile ||
+      dirty ||
+      probe.current ||
+      profilePicker.current
+    )
+      return;
+    const controller = new AbortController();
+    probe.current = controller;
+    setVerifyingSigning(true);
+    setProfileMessage(undefined);
+    let verified = false;
+    try {
+      verified = await verifyConfiguredSigningRpc(
+        database,
+        nativeAuthorityCoordinator,
+        original,
+        signingProfile,
+        controller.signal,
+      );
+    } catch {
+      // The saved RPC and profile can be refreshed from Networks.
+    } finally {
+      probe.current = undefined;
+      setVerifyingSigning(false);
+      if (mounted.current && !controller.signal.aborted) {
+        setProfileMessage({
+          success: verified,
+          message: verified
+            ? "The saved RPC passed Wren’s signing checks."
+            : "The saved RPC could not pass Wren’s signing checks. Try again or edit the endpoints.",
+        });
+      }
+    }
+  };
+
   return (
     <>
       <WrenScreen
@@ -272,7 +426,7 @@ export default function NetworkEndpointEditorScreen() {
               <WrenButton
                 busy={saving}
                 busyLabel="Verifying endpoints…"
-                disabled={!dirty}
+                disabled={!dirty || importing || verifyingSigning}
                 label="Verify and save"
                 onPress={() => void save()}
               />
@@ -300,6 +454,53 @@ export default function NetworkEndpointEditorScreen() {
           />
         ) : (
           <View style={styles.content}>
+            {qualificationBuild ? (
+              <WrenFormSection title="Transaction signing">
+                <Text style={styles.help}>
+                  {signingProfile?.operations.some(
+                    (operation) =>
+                      operation === "native-transfer" ||
+                      operation === "erc20-transfer" ||
+                      operation === "contract-call",
+                  )
+                    ? "Wren checks the saved RPC before each transaction review."
+                    : canImport && original.source === "custom"
+                      ? "View only until you import a signed Wren network profile."
+                      : "View only. This network has no active signing profile."}
+                </Text>
+                {signingProfile?.operations.length ? (
+                  <WrenButton
+                    busy={verifyingSigning}
+                    busyLabel="Checking signing RPC…"
+                    disabled={saving || dirty || importing}
+                    label="Verify signing RPC"
+                    onPress={() => void verifySigning()}
+                    variant="secondary"
+                  />
+                ) : null}
+                {canImport && original.source === "custom" ? (
+                  <WrenButton
+                    disabled={saving || dirty || importing || verifyingSigning}
+                    label={
+                      importing ? "Checking profile…" : "Import signing profile"
+                    }
+                    onPress={() => void importProfile()}
+                    variant="secondary"
+                  />
+                ) : null}
+                {profileMessage ? (
+                  <WrenNotice
+                    message={profileMessage.message}
+                    title={
+                      profileMessage.success
+                        ? "Signing RPC verified"
+                        : "Signing RPC unverified"
+                    }
+                    tone={profileMessage.success ? "success" : "danger"}
+                  />
+                ) : null}
+              </WrenFormSection>
+            ) : null}
             <WrenFormSection title="RPC endpoints">
               <Text ref={editorFocusRef} style={styles.help}>
                 Wren tries enabled endpoints in this order and falls back when

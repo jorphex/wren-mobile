@@ -27,7 +27,13 @@ import type {
   ExactRawTransactionSubmissionPort,
   ExactRawTransactionSubmissionResult,
 } from "../ports/rawTransactionSubmission";
-import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
+import type {
+  RpcEndpointHealth,
+  RpcPort,
+  RpcReadSession,
+  RpcReadSessionOptions,
+  RpcReferenceBlock,
+} from "../ports/rpc";
 import {
   NativeTransferSubmissionError,
   reconcileUncertainTransaction,
@@ -126,6 +132,7 @@ class FakeReadPort implements RpcPort {
   readonly requests: { readonly method: string; readonly params: unknown }[] =
     [];
   allowedMethods: readonly string[] | null = null;
+  referenceBlock: RpcReferenceBlock | undefined;
 
   constructor(
     private readonly chain: EvmChainConfig,
@@ -153,8 +160,10 @@ class FakeReadPort implements RpcPort {
   }
   async openReadSession(
     allowedMethods: readonly string[],
+    options?: RpcReadSessionOptions,
   ): Promise<RpcReadSession> {
     this.allowedMethods = [...allowedMethods];
+    this.referenceBlock = options?.referenceBlock;
     return {
       request: async (method, params) => {
         this.requests.push({ method, params });
@@ -598,10 +607,21 @@ describe("native transfer submission and reconciliation", () => {
     const submission = new FakeSubmissionPort(value.chain, () => ({
       transactionHash,
     }));
+    const factories = ports(
+      new FakeReadPort(value.chain, () => null),
+      submission,
+    );
     const result = await retryUncertainTransaction(
       value.database,
       operationId,
-      ports(new FakeReadPort(value.chain, () => null), submission),
+      {
+        ...factories,
+        createSubmissionPort(chain, referenceBlock) {
+          assert.ok(value.operation.rpcReference);
+          assert.deepEqual(referenceBlock, value.operation.rpcReference);
+          return factories.createSubmissionPort(chain, referenceBlock);
+        },
+      },
       { nowMs: () => 300 },
     );
     assert.equal(result.state, "submitted");
@@ -637,10 +657,35 @@ describe("native transfer submission and reconciliation", () => {
       "eth_getTransactionReceipt",
       "eth_getTransactionByHash",
     ]);
+    assert.ok(value.operation.rpcReference);
+    assert.deepEqual(read.referenceBlock, value.operation.rpcReference);
     assert.deepEqual(read.requests, [
       { method: "eth_getTransactionReceipt", params: [transactionHash] },
     ]);
     assert.ok(read.closeCalls > 0);
+    value.sqlite.close();
+  });
+
+  test("recovers a pre-reference outbox row using its trusted chain reference", async () => {
+    const value = await fixture();
+    await makeUncertain(value);
+    value.sqlite.exec(
+      "ALTER TABLE transaction_operations DROP COLUMN rpc_reference; PRAGMA user_version = 33;",
+    );
+    await migratePublicDatabase(value.database);
+    const read = new FakeReadPort(value.chain, () => ({ transactionHash }));
+    const result = await reconcileUncertainTransaction(
+      value.database,
+      operationId,
+      ports(
+        read,
+        new FakeSubmissionPort(value.chain, () => ({ transactionHash })),
+      ),
+      { nowMs: () => 300 },
+    );
+    assert.equal(result.state, "submitted");
+    assert.ok(value.operation.rpcReference);
+    assert.deepEqual(read.referenceBlock, value.operation.rpcReference);
     value.sqlite.close();
   });
 

@@ -8,6 +8,7 @@ import {
   type WalletCallReconciliationCandidate,
 } from "../adapters/sqlite/walletCallOperations";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
+import { transactionRpcReference } from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig } from "../domain/chain";
 import {
   createWalletCallReceipt,
@@ -175,11 +176,27 @@ async function observeCandidate(
   signal: AbortSignal | undefined,
 ): Promise<readonly WalletCallReceipt[] | undefined> {
   if (signal?.aborted) return;
+  const chainId = candidate.scope.chainId;
+  const referenceBlock = transactionRpcReference({
+    chainId,
+    ...candidate.operations[0],
+  });
+  if (
+    !referenceBlock ||
+    candidate.operations.some((operation) => {
+      const reference = transactionRpcReference({ chainId, ...operation });
+      return (
+        reference?.number !== referenceBlock.number ||
+        reference.hash !== referenceBlock.hash
+      );
+    })
+  )
+    return;
   let session: RpcReadSession | undefined;
   const onAbort = () => safeClose(session);
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    session = await rpc.openReadSession(METHODS);
+    session = await rpc.openReadSession(METHODS, { referenceBlock });
     const observed: WalletCallReceipt[] = [];
     for (const operation of candidate.operations) {
       if (signal?.aborted) return;

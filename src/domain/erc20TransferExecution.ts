@@ -1,3 +1,5 @@
+import type { Eip155ChainId } from "./chain";
+import { signingChainMetadata } from "./chainSigningProfiles";
 import { getAddress, keccak256, Transaction } from "ethers";
 
 import {
@@ -38,11 +40,12 @@ export interface Erc20TransferSigningRequest {
     derivationPath: string | null;
   }>;
   readonly chain: Readonly<{
-    readonly id: "eip155:1" | "eip155:11155111" | "eip155:8453";
-    readonly name: "Mainnet" | "Sepolia" | "Base";
+    readonly id: Eip155ChainId;
+    readonly name: string;
     readonly testnet: boolean;
+    readonly signingProfileHash?: string;
     readonly currency: Readonly<{
-      readonly symbol: "ETH" | "sepETH";
+      readonly symbol: string;
       readonly decimals: 18;
     }>;
   }>;
@@ -133,53 +136,19 @@ export function createErc20TransferSigningRequest(
   if (
     transaction.value !== 0n ||
     transaction.to.toLowerCase() !==
-      preflight.token.contractAddress.toLowerCase() ||
-    (chain.id !== "eip155:1" &&
-      chain.id !== "eip155:11155111" &&
-      chain.id !== "eip155:8453")
+      preflight.token.contractAddress.toLowerCase()
   )
     fail("invalid-preflight");
-  const requestChain =
-    chain.id === "eip155:1" &&
-    chain.name === "Mainnet" &&
-    chain.testnet === false &&
-    chain.currency.symbol === "ETH"
-      ? Object.freeze({
-          id: "eip155:1" as const,
-          name: "Mainnet" as const,
-          testnet: false as const,
-          currency: Object.freeze({
-            symbol: "ETH" as const,
-            decimals: 18 as const,
-          }),
-        })
-      : chain.id === "eip155:11155111" &&
-          chain.name === "Sepolia" &&
-          chain.testnet === true &&
-          chain.currency.symbol === "sepETH"
-        ? Object.freeze({
-            id: "eip155:11155111" as const,
-            name: "Sepolia" as const,
-            testnet: true as const,
-            currency: Object.freeze({
-              symbol: "sepETH" as const,
-              decimals: 18 as const,
-            }),
-          })
-        : chain.id === "eip155:8453" &&
-            chain.name === "Base" &&
-            chain.testnet === false &&
-            chain.currency.symbol === "ETH"
-          ? Object.freeze({
-              id: "eip155:8453" as const,
-              name: "Base" as const,
-              testnet: false as const,
-              currency: Object.freeze({
-                symbol: "ETH" as const,
-                decimals: 18 as const,
-              }),
-            })
-          : fail("invalid-preflight");
+  const requestChain = signingChainMetadata(
+    chain.id,
+    chain.name,
+    chain.testnet,
+    chain.currency.symbol,
+    chain.currency.decimals,
+    "erc20-transfer",
+    chain.signingProfileHash,
+  );
+  if (!requestChain) fail("invalid-preflight");
   return Object.freeze({
     kind: "erc20Transfer",
     phase: "erc20-transfer-signing-request",

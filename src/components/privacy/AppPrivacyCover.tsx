@@ -2,7 +2,14 @@ import * as LocalAuthentication from "expo-local-authentication";
 import { usePreventScreenCapture } from "expo-screen-capture";
 import type { SQLiteDatabase } from "expo-sqlite";
 import type { PropsWithChildren } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   AccessibilityInfo,
   AppState,
@@ -24,6 +31,12 @@ import {
 import { WrenButton } from "../WrenButton";
 import { WrenMark } from "../WrenMark";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
+
+const AppPrivacyCoveredContext = createContext(false);
+
+export function useAppPrivacyCovered(): boolean {
+  return useContext(AppPrivacyCoveredContext);
+}
 
 /**
  * Covers wallet presentation after the app becomes inactive. The native vault
@@ -178,7 +191,9 @@ export function AppPrivacyCover({
         importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
         style={styles.content}
       >
-        {children}
+        <AppPrivacyCoveredContext.Provider value={covered}>
+          {children}
+        </AppPrivacyCoveredContext.Provider>
       </View>
       {covered ? <PrivacyCoverCaptureGuard /> : null}
       {covered ? (

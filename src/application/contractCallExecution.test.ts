@@ -220,9 +220,9 @@ async function fixture() {
   return { database, signer };
 }
 
-function authority() {
+function authority(requestIdentity = "topic:42") {
   return {
-    requestIdentity: "topic:42",
+    requestIdentity,
     approvedChainId: "eip155:1",
     approvedAccount: SIGNER.address,
     expiresAt: Math.floor(NOW / 1_000) + 61,
@@ -275,13 +275,20 @@ function port(
   return { contractCall: implementation };
 }
 
-async function reviewedFeeEditPreparation(database: SQLiteDatabase) {
+async function reviewedFeeEditPreparation(
+  database: SQLiteDatabase,
+  requestAuthority = authority(),
+  requestedGasLimit?: bigint,
+) {
   const preflight = await buildContractCallPreflight(
     database,
     new FakeRpc(new FakeReadSession(successfulReplies())),
-    authority(),
+    requestAuthority,
     params(),
-    { nowMs: () => NOW },
+    {
+      nowMs: () => NOW,
+      ...(requestedGasLimit !== undefined && { requestedGasLimit }),
+    },
   );
   const operationId = `txop:${"cd".repeat(16)}`;
   const request = createContractCallSigningRequest(preflight, operationId, NOW);
@@ -529,10 +536,14 @@ describe("contract call execution orchestration", () => {
     database.sqlite.close();
   });
 
-  test("consumes one reviewing source atomically and binds its immutable fee pair", async () => {
+  test("consumes one reviewing source and preserves the dapp gas limit in the fee edit", async () => {
     const { database } = await fixture();
+    const requestAuthority = authority(`wc:${"1".repeat(32)}:42`);
+    const requestedGasLimit = 55_000n;
     const { source, preparation } = await reviewedFeeEditPreparation(
       database.adapter,
+      requestAuthority,
+      requestedGasLimit,
     );
     let nativeCalls = 0;
     const result = await executeAdmittedContractCallFeeEdit(
@@ -552,12 +563,20 @@ describe("contract call execution orchestration", () => {
           request.transaction.maxPriorityFeePerGas,
           preparation.fees.maxPriorityFeePerGas.toString(),
         );
+        assert.equal(
+          request.transaction.gasLimit,
+          requestedGasLimit.toString(),
+        );
+        assert.equal(
+          request.reviewEvidence.requestedGasLimit,
+          request.transaction.gasLimit,
+        );
         return signedResult(request);
       }),
-      authority(),
+      requestAuthority,
       params(),
       preparation,
-      { randomBytes: randomBytes(0xbc), nowMs: () => NOW },
+      { randomBytes: randomBytes(0xbc), nowMs: () => NOW, requestedGasLimit },
     );
     assert.equal(result.outcome, "signed");
     assert.equal(nativeCalls, 1);

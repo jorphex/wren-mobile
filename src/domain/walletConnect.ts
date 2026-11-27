@@ -28,6 +28,7 @@ export const WALLETCONNECT_TRANSACTION_FIELDS: readonly string[] =
     "to",
     "value",
     "data",
+    "gas",
     "chainId",
     "maxFeePerGas",
     "maxPriorityFeePerGas",

@@ -15,7 +15,15 @@ import {
 } from "ethers";
 
 import { migratePublicDatabase } from "./migrations";
+import { readEvmChainRegistry } from "./chains";
+import { RpcRouter } from "../rpc/router";
+import { readEip7702RevocationClearance } from "../../application/eip7702Clearance";
 import { createEip1559ReplacementIntent } from "../../domain/eip1559Envelope";
+import { parseRpcReferenceBlock } from "../../domain/rpcEvidence";
+import {
+  decodeNativeSigningProfile,
+  publishNativeSigningProfiles,
+} from "../../domain/chainSigningProfiles";
 import {
   admitTransactionReplacementLineage,
   beginTransactionReplacementAttempt,
@@ -274,6 +282,59 @@ async function submittedSource(
 }
 
 describe("SQLite transaction operation outbox", () => {
+  test("checks a custom profile for new review and retains its signed bytes through a cold start", async () => {
+    const { database, adapter } = await setup();
+    const input = {
+      ...reviewInput(1),
+      chainId: "eip155:90000001",
+      unsignedTransaction: unsignedWith({ chainId: 90_000_001 }),
+    };
+    try {
+      await assert.rejects(
+        beginTransactionReview(adapter, input),
+        /unsupported transaction chain/,
+      );
+      publishNativeSigningProfiles([
+        decodeNativeSigningProfile({
+          id: input.chainId,
+          name: "Test Network",
+          symbol: "TETH",
+          testnet: true,
+          feeModel: "eip1559",
+          referenceBlock: "0x0",
+          referenceHash: `0x${"a".repeat(64)}`,
+          operations: ["native-transfer"],
+          signingProfileHash: `0x${"b".repeat(64)}`,
+          revision: 1,
+        }),
+      ]);
+      const operation = await beginTransactionReview(adapter, input);
+      const signed = signUnsigned(input.unsignedTransaction);
+      await recordSignedTransaction(adapter, {
+        operationId: operation.operationId,
+        expectedUpdatedAt: operation.updatedAt,
+        ...signed,
+        updatedAt: operation.updatedAt + 1,
+      });
+      publishNativeSigningProfiles([]);
+      await migratePublicDatabase(adapter);
+      const recovered = await readTransactionOperation(
+        adapter,
+        operation.operationId,
+      );
+      assert.equal(recovered?.rawTransaction, signed.rawTransaction);
+      assert.equal(recovered?.hash, signed.hash);
+      assert.equal(recovered?.chainId, input.chainId);
+      assert.deepEqual(recovered?.rpcReference, {
+        number: "0x0",
+        hash: `0x${"a".repeat(64)}`,
+      });
+    } finally {
+      publishNativeSigningProfiles([]);
+      database.close();
+    }
+  });
+
   test("atomically retires an unchanged fee-edit source and admits its successor", async () => {
     const { adapter } = await setup();
     const source = await beginTransactionReview(adapter, reviewInput(1, 10));
@@ -608,6 +669,93 @@ describe("SQLite transaction operation outbox", () => {
       }),
     );
     database.close();
+  });
+
+  test("reads delegation clearance only after checking the outbox network reference", async () => {
+    const { database, adapter } = await setup();
+    try {
+      const chain = (await readEvmChainRegistry(adapter)).selected;
+      const rpcReference = parseRpcReferenceBlock(
+        "0x10",
+        "0x" + "c".repeat(64),
+      );
+      const blockHash = "0x" + "d".repeat(64);
+      const payload = revocationPayload();
+      const calls: [string, unknown][] = [];
+      const rpc = new RpcRouter({
+        chainId: chain.id,
+        endpoints: chain.rpcEndpoints,
+        transport: {
+          async fetch(_url, init) {
+            const { id, method, params } = JSON.parse(String(init.body));
+            calls.push([method, params]);
+            const replies: Record<string, unknown> = {
+              eth_chainId: "0x1",
+              eth_getBlockByNumber:
+                params?.[0] === rpcReference.number
+                  ? rpcReference
+                  : { number: "0x20", hash: blockHash },
+              eth_getTransactionReceipt: {
+                blockNumber: "0x20",
+                blockHash,
+                transactionHash: payload.hash,
+                status: "0x1",
+              },
+              eth_getCode: "0x",
+            };
+            return new Response(
+              JSON.stringify({ jsonrpc: "2.0", id, result: replies[method] }),
+            );
+          },
+        },
+      });
+      const reviewing = await beginTransactionReview(adapter, {
+        ...reviewInput(39, 300),
+        profile: "eip7702-self-revocation-type4-v1",
+        unsignedTransaction: payload.template,
+        configFingerprint: rpc.getConfigFingerprint(),
+      });
+      const signed = await recordSignedTransaction(adapter, {
+        operationId: reviewing.operationId,
+        expectedUpdatedAt: reviewing.updatedAt,
+        rawTransaction: payload.raw,
+        hash: payload.hash,
+        updatedAt: 301,
+      });
+      const submitting = await beginTransactionSubmission(adapter, {
+        operationId: signed.operationId,
+        expectedUpdatedAt: signed.updatedAt,
+        expectedState: "signed",
+        updatedAt: 302,
+      });
+      const submitted = await markTransactionSubmitted(adapter, {
+        operationId: submitting.operationId,
+        expectedUpdatedAt: submitting.updatedAt,
+        updatedAt: 303,
+      });
+      // Represent a review made against an older reference block.
+      database
+        .prepare(
+          "UPDATE transaction_operations SET rpc_reference = ? WHERE operation_id = ?",
+        )
+        .run(
+          rpcReference.number + ":" + rpcReference.hash,
+          submitted.operationId,
+        );
+      const evidence = await readEip7702RevocationClearance(
+        adapter,
+        submitted.operationId,
+        rpc,
+      );
+      assert.equal(evidence.clearance, "cleared");
+      assert.deepEqual(calls.slice(0, 3), [
+        ["eth_chainId", []],
+        ["eth_getBlockByNumber", [rpcReference.number, false]],
+        ["eth_getTransactionReceipt", [payload.hash]],
+      ]);
+    } finally {
+      database.close();
+    }
   });
 
   test("enforces each transaction profile without accepting profile relabeling", async () => {

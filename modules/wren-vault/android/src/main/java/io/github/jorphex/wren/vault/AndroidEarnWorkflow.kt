@@ -198,6 +198,9 @@ internal object AndroidEarnWorkflowReviewPolicy {
         AndroidEarnWorkflowStepProfile.ACTION -> Unit
       }
       if (request.policy.action == "start-cooldown") add("Starting cooldown changes when you can withdraw.")
+      if (request.contractCall.additionalFee is AndroidContractCallAdditionalFee.OpStack) {
+        add(AndroidContractCallAdditionalFee.OP_STACK_ESTIMATE_NOTICE)
+      }
       if (pendingBackup) add("Wallet backup not verified.")
     }
     return derived.copy(warnings = warnings)

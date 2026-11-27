@@ -5,13 +5,17 @@ import {
   canonicalizeHttpsUrl,
   type Eip155ChainId,
 } from "../../domain/chain";
+import {
+  matchesRpcReferenceBlock,
+  parseRpcReferenceBlock,
+} from "../../domain/rpcEvidence";
 import type {
   ExactRawTransactionSubmissionInput,
   ExactRawTransactionSubmissionPort,
   ExactRawTransactionSubmissionResult,
   RawTransactionSubmissionOptions,
 } from "../../ports/rawTransactionSubmission";
-import type { RpcTransport } from "../../ports/rpc";
+import type { RpcReferenceBlock, RpcTransport } from "../../ports/rpc";
 import { computeRpcConfigFingerprint } from "./router";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
@@ -54,6 +58,7 @@ interface OwnedOptionsSnapshot {
   readonly config: CanonicalConfigSnapshot;
   readonly transport: RpcTransport;
   readonly timeoutMs: number;
+  readonly referenceBlock: RpcReferenceBlock | undefined;
 }
 
 interface JsonRpcSuccess {
@@ -228,11 +233,23 @@ function snapshotOptions(
 ): OwnedOptionsSnapshot {
   const values = readOwnDataProperties(
     candidate,
-    ["chainId", "endpoints", "transport", "timeoutMs"],
+    ["chainId", "endpoints", "transport", "timeoutMs", "referenceBlock"],
     ["chainId", "endpoints"],
   );
   const chainId = canonicalizeEip155ChainId(values.get("chainId"));
   const endpoints = snapshotEndpoints(values.get("endpoints"));
+  let referenceBlock: RpcReferenceBlock | undefined;
+  if (values.has("referenceBlock")) {
+    const reference = readOwnDataProperties(
+      values.get("referenceBlock"),
+      ["number", "hash"],
+      ["number", "hash"],
+    );
+    referenceBlock = parseRpcReferenceBlock(
+      reference.get("number"),
+      reference.get("hash"),
+    );
+  }
   const transport = snapshotTransport(values.get("transport"));
   const timeoutCandidate = values.has("timeoutMs")
     ? values.get("timeoutMs")
@@ -249,6 +266,7 @@ function snapshotOptions(
     config: Object.freeze({ chainId, endpoints }),
     transport,
     timeoutMs: timeoutCandidate,
+    referenceBlock,
   });
 }
 
@@ -466,6 +484,7 @@ export class RawTransactionSubmissionAdapter implements ExactRawTransactionSubmi
   private readonly endpoints: readonly CanonicalEndpoint[];
   private readonly transport: RpcTransport;
   private readonly timeoutMs: number;
+  private readonly referenceBlock: RpcReferenceBlock | undefined;
   private readonly activeControllers = new Set<AbortController>();
   private cancellationGeneration = 0;
   private requestId = 0;
@@ -483,6 +502,7 @@ export class RawTransactionSubmissionAdapter implements ExactRawTransactionSubmi
       this.endpoints = snapshot.config.endpoints;
       this.transport = snapshot.transport;
       this.timeoutMs = snapshot.timeoutMs;
+      this.referenceBlock = snapshot.referenceBlock;
     } catch {
       throw new RawTransactionSubmissionError("configuration");
     }
@@ -562,11 +582,31 @@ export class RawTransactionSubmissionAdapter implements ExactRawTransactionSubmi
       try {
         const response = await this.send(endpoint, body, id, generation);
         if (
-          !("error" in response) &&
-          canonicalChainQuantity(response.result) === this.expectedChainId
+          "error" in response ||
+          canonicalChainQuantity(response.result) !== this.expectedChainId
         ) {
-          return endpoint;
+          continue;
         }
+        if (this.referenceBlock) {
+          const blockId = this.nextRequestId();
+          const block = await this.send(
+            endpoint,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: blockId,
+              method: "eth_getBlockByNumber",
+              params: [this.referenceBlock.number, false],
+            }),
+            blockId,
+            generation,
+          );
+          if (
+            "error" in block ||
+            !matchesRpcReferenceBlock(block.result, this.referenceBlock)
+          )
+            continue;
+        }
+        return endpoint;
       } catch {
         // Verification may safely continue because no transaction was sent.
       }

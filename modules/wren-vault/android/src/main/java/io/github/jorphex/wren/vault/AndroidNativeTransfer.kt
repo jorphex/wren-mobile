@@ -20,6 +20,7 @@ internal data class AndroidNativeTransferChain(
   val testnet: Boolean,
   val currencySymbol: String,
   val currencyDecimals: Int,
+  val signingProfileHash: String? = null,
 )
 
 internal data class AndroidNativeTransferContact(
@@ -78,7 +79,7 @@ internal object AndroidNativeTransferRequestParser {
     val signerValue = value["signer"] as? Map<*, *> ?: return null
     val signerKeys = if (signerValue["type"] == "seed") SIGNER_SEED_KEYS else SIGNER_PRIVATE_KEY_KEYS
     val signer = parseSigner(record(signerValue, signerKeys) ?: return null) ?: return null
-    val chain = parseChain(record(value["chain"], CHAIN_KEYS) ?: return null) ?: return null
+    val chain = AndroidChainSigningProfiles.chainMetadata(value["chain"], "native-transfer") ?: return null
     val recipientRecord = value["recipient"] as? Map<*, *> ?: return null
     if (recipientRecord.keys.any { it !is String }) return null
     @Suppress("UNCHECKED_CAST")
@@ -116,22 +117,9 @@ internal object AndroidNativeTransferRequestParser {
       it == "no-code" || it == "contract" || it == "eip-7702-delegation"
     } ?: return null
     val additionalFee = if (hasAdditionalFee) {
-      val additional = record(
-        evidence["additionalFee"],
-        setOf("kind", "l1Fee", "oracle", "unsignedTransaction"),
-      ) ?: return null
-      val l1Fee = decimal(additional["l1Fee"], 78) ?: return null
-      if (chain.id != "eip155:8453" || additional["kind"] != "op-stack-l1-fee" ||
-        additional["oracle"] != OP_STACK_GAS_PRICE_ORACLE ||
-        additional["unsignedTransaction"] != transactionFields.hex
-      ) return null
-      AndroidContractCallAdditionalFee.OpStack(
-        l1Fee,
-        OP_STACK_GAS_PRICE_ORACLE,
-        transactionFields.hex,
-      )
+      AndroidContractCallAdditionalFee.OpStack.parse(evidence["additionalFee"], chain.id, transactionFields.hex) ?: return null
     } else null
-    if ((chain.id == "eip155:8453") != (additionalFee != null)) return null
+    if ((AndroidChainSigningProfiles.usesOpStackFees(chain.id)) != (additionalFee != null)) return null
     val preflightFingerprint = (value["preflightFingerprint"] as? String)
       ?.takeIf { it.isHash() } ?: return null
     val configFingerprint = (value["configFingerprint"] as? String)
@@ -195,27 +183,6 @@ internal object AndroidNativeTransferRequestParser {
     return AndroidNativeTransferSigner(expectedId, vaultId, type, address, addressBytes, path as String?)
   }
 
-  private fun parseChain(value: Map<String, Any?>): AndroidNativeTransferChain? {
-    val id = (value["id"] as? String)?.takeIf(CAIP_CHAIN::matches) ?: return null
-    val chainNumber = decimal(id.substringAfter(':'), 78) ?: return null
-    if (chainNumber == BigInteger.ZERO || chainNumber > MAX_UINT256) return null
-    val name = (value["name"] as? String)?.takeIf { canonicalText(it, 128) } ?: return null
-    val testnet = value["testnet"] as? Boolean ?: return null
-    val currency = record(value["currency"], CURRENCY_KEYS) ?: return null
-    val symbol = (currency["symbol"] as? String)?.takeIf { canonicalText(it, 32) } ?: return null
-    val decimals = safeInt(currency["decimals"] as? Number)?.takeIf { it in 0..255 } ?: return null
-    val expectedMetadata = when (id) {
-      "eip155:1" -> Triple("Mainnet", "ETH", false)
-      "eip155:11155111" -> Triple("Sepolia", "sepETH", true)
-      "eip155:8453" -> Triple("Base", "ETH", false)
-      else -> return null
-    }
-    if (name != expectedMetadata.first || symbol != expectedMetadata.second ||
-      testnet != expectedMetadata.third || decimals != 18
-    ) return null
-    return AndroidNativeTransferChain(id, name, testnet, symbol, decimals)
-  }
-
   private fun parseContact(value: Map<String, Any?>, recipient: String): AndroidNativeTransferContact? {
     val address = (value["address"] as? String)?.takeIf(::canonicalAddress) ?: return null
     if (address != recipient || value["trust"] != "local-unverified") return null
@@ -254,7 +221,9 @@ internal object AndroidNativeTransferRequestParser {
     val gasLimit = decimal(value["gasLimit"], 8) ?: return null
     val maximum = decimal(value["maxFeePerGas"], 78) ?: return null
     val priority = decimal(value["maxPriorityFeePerGas"], 78) ?: return null
-    if (nonce > BigInteger.valueOf(MAX_SAFE_INTEGER)) return null
+    if (nonce > BigInteger.valueOf(MAX_SAFE_INTEGER) ||
+      !AndroidChainSigningProfiles.validatesFees(chain.id, priority)
+    ) return null
     val hex = (value["unsignedSerialized"] as? String)?.takeIf {
       it.length in 4..(2 + MAX_TRANSACTION_BYTES * 2) && it.length % 2 == 0 &&
         it.startsWith("0x02") && it.substring(2).all(::lowerHex)
@@ -365,14 +334,11 @@ internal object AndroidNativeTransferRequestParser {
   private val ROOT_KEYS = setOf("kind", "phase", "confirmable", "operationId", "signer", "chain", "recipient", "transaction", "reviewEvidence", "preflightFingerprint", "configFingerprint", "evidenceExpiresAtMs", "createdAtMs")
   private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
   private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
-  private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
-  private val CURRENCY_KEYS = setOf("symbol", "decimals")
   private val RECIPIENT_KEYS = setOf("address")
   private val RECIPIENT_WITH_CONTACT_KEYS = setOf("address", "contact")
   private val CONTACT_KEYS = setOf("contactId", "label", "address", "contactUpdatedAt", "trust")
   private val TRANSACTION_KEYS = setOf("type", "chainId", "nonce", "to", "value", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "data", "accessList", "unsignedSerialized")
   private val EVIDENCE_KEYS = setOf("availableBalance", "simulation", "recipientCode")
-  private const val OP_STACK_GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000F"
   private val SIMULATION_KEYS = setOf("blockNumber", "gasUsed", "succeeded")
   private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
   private val VAULT_ID = Regex("[0-9a-f]{32}")
@@ -531,9 +497,11 @@ internal object AndroidNativeTransferAnalyzer {
 internal data class AndroidNativeTransferReview(
   val amount: String,
   val maximumFee: String,
+  val executionFeeCap: String,
   val maximumTotal: String,
   val balanceAfter: String,
   val additionalL1Fee: String?,
+  val operatorFee: String?,
   val feeEdit: AndroidEip1559FeeEditReview?,
   val warnings: List<String>,
 )
@@ -558,14 +526,17 @@ internal object AndroidNativeTransferReviewPolicy {
     pendingBackup: Boolean,
   ): AndroidNativeTransferReview? {
     val maximumExecutionFee = analysis.gasLimit.multiply(analysis.maxFeePerGas)
-    val maximumFee = maximumExecutionFee.add(request.additionalFee?.l1Fee ?: BigInteger.ZERO)
+    val maximumFee = maximumExecutionFee.add(request.additionalFee?.total ?: BigInteger.ZERO)
     val maximumTotal = analysis.value.add(maximumFee)
     if (maximumTotal > MAX_UINT256 || request.availableBalance < maximumTotal ||
       request.simulationGasUsed > analysis.gasLimit
     ) return null
     val warnings = buildList {
       if (request.feeEdit != null) {
-        add("Custom fees can delay confirmation. Network cost can reach the maximum shown.")
+        add("Custom fees can delay confirmation.")
+      }
+      if (request.additionalFee != null) {
+        add(AndroidContractCallAdditionalFee.OP_STACK_ESTIMATE_NOTICE)
       }
       val zeroValue = analysis.value == BigInteger.ZERO
       val selfTransfer = request.signer.addressBytes.contentEquals(request.recipientBytes)
@@ -582,10 +553,14 @@ internal object AndroidNativeTransferReviewPolicy {
     return AndroidNativeTransferReview(
       formatUnits(analysis.value, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(maximumFee, request.chain.currencyDecimals, request.chain.currencySymbol),
+      formatUnits(maximumExecutionFee, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(maximumTotal, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(request.availableBalance.subtract(maximumTotal), request.chain.currencyDecimals, request.chain.currencySymbol),
       request.additionalFee?.let {
         formatUnits(it.l1Fee, request.chain.currencyDecimals, request.chain.currencySymbol)
+      },
+      request.additionalFee?.operatorFee?.let {
+        formatUnits(it, request.chain.currencyDecimals, request.chain.currencySymbol)
       },
       request.feeEdit?.let { proof ->
         val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)

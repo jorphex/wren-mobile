@@ -107,8 +107,13 @@ class AndroidContractCallPolicyTest {
     )
     val parsedBase = requireNotNull(AndroidContractCallRequestParser.parseFixedEarn(base, NOW))
     assertEquals(BigInteger.valueOf(123), parsedBase.additionalFee?.l1Fee)
+    val baseAdmission = ByteArray(33)
+    requireNotNull(parsedBase.coreAdmission()).get(baseAdmission)
+    assertEquals(BigInteger.valueOf(8453), BigInteger(1, baseAdmission.copyOf(32)))
+    assertEquals(0, baseAdmission[32].toInt())
     val parsedGenericBase = requireNotNull(AndroidContractCallRequestParser.parse(base, NOW))
     assertEquals(BigInteger.valueOf(123), parsedGenericBase.additionalFee?.l1Fee)
+    assertNull(parsedGenericBase.coreAdmission())
     assertNull(AndroidContractCallRequestParser.parseFixedEarn(
       fixedRequest("eip155:8453", "Base", "8453", (base["reviewEvidence"] as Map<String, Any?>).let {
         (it["additionalFee"] as Map<String, Any?>) + ("oracle" to RECIPIENT)
@@ -128,17 +133,18 @@ class AndroidContractCallPolicyTest {
       "eip155:747474", "Katana", "747474",
       mapOf("kind" to "none", "l1Fee" to "0"),
     )
-    assertTrue(AndroidContractCallRequestParser.parseFixedEarn(katana, NOW) != null)
+    val parsedKatana = requireNotNull(AndroidContractCallRequestParser.parseFixedEarn(katana, NOW))
+    assertNull(parsedKatana.coreAdmission())
     assertNull(AndroidContractCallRequestParser.parse(katana, NOW))
   }
 
   @Test
-  fun `fixed Earn L1 fee changes fingerprint maximum cost and balance after`() {
+  fun `OP Stack fees change fingerprint displayed maximum and balance after`() {
     val parsed = requireNotNull(AndroidContractCallRequestParser.parseFixedEarn(
       fixedRequest(
         "eip155:8453", "Base", "8453",
         mapOf(
-          "kind" to "op-stack-l1-fee", "l1Fee" to "123",
+          "kind" to "op-stack-l1-fee", "l1Fee" to "123", "operatorFee" to "7",
           "oracle" to "0x420000000000000000000000000000000000000F",
           "unsignedTransaction" to KAT_UNSIGNED,
         ),
@@ -149,15 +155,17 @@ class AndroidContractCallPolicyTest {
     val fingerprint = AndroidContractCallFingerprint.compute(parsed, decoded)
     val mutated = parsed.copy(
       additionalFee = AndroidContractCallAdditionalFee.OpStack(
-        BigInteger.valueOf(124),
+        BigInteger.valueOf(123),
         "0x420000000000000000000000000000000000000F",
         KAT_UNSIGNED,
+        BigInteger.valueOf(8),
       ),
     )
     assertTrue(fingerprint != AndroidContractCallFingerprint.compute(mutated, decoded))
     val review = requireNotNull(AndroidContractCallReviewPolicy.review(parsed, decoded, false))
-    assertEquals("0.000169921875000123 ETH", review.maximumTotal)
-    assertEquals("0.999830078124999877 ETH", review.balanceAfter)
+    assertEquals("0.00016992187500013 ETH", review.maximumFee)
+    assertEquals("0.00016992187500013 ETH", review.maximumTotal)
+    assertEquals("0.99983007812499987 ETH", review.balanceAfter)
   }
 
   @Test
@@ -233,6 +241,41 @@ class AndroidContractCallPolicyTest {
         decoded,
       ),
     )
+  }
+
+  @Test
+  fun `binds requested gas only on standalone WalletConnect reviews`() {
+    val requested = request(
+      "intent" to (intent() + ("identity" to "wc:${"1".repeat(32)}:42")),
+      "transaction" to (transaction() + mapOf(
+        "gasLimit" to "55000",
+        "unsignedSerialized" to
+          "0x02e90107843b9aca0084870ab1a882d6d894d8da6bf26964af9d7eed9e03e53415d37aa9604580821234c0",
+      )),
+      "reviewEvidence" to (evidence() + ("requestedGasLimit" to "55000")),
+      "preflightFingerprint" to "0x7247b8e7a30d05ff42a23e10df90a4951ea70f4b86fbc4acf8757f29291ac993",
+    )
+    assertNull(AndroidContractCallRequestParser.parse(requested, NOW))
+    assertNull(AndroidContractCallRequestParser.parseFixedEarn(requested, NOW))
+    val parsed = requireNotNull(AndroidContractCallRequestParser.parse(requested, NOW, allowRequestedGasLimit = true))
+    assertEquals(BigInteger.valueOf(55_000), parsed.requestedGasLimit)
+    val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(parsed), parsed))
+    assertTrue(AndroidContractCallFingerprint.matches(parsed, decoded))
+
+    for (gas in listOf("0", "49999", "55001", "75001", "055000", null)) {
+      val invalid = requested + ("reviewEvidence" to (evidence() + ("requestedGasLimit" to gas)))
+      assertNull(AndroidContractCallRequestParser.parse(invalid, NOW, allowRequestedGasLimit = true))
+    }
+    val aboveAutomatic = requested + mapOf(
+      "transaction" to (transaction() + ("gasLimit" to "75001")),
+      "reviewEvidence" to (evidence() + ("requestedGasLimit" to "75001")),
+    )
+    assertNull(AndroidContractCallRequestParser.parse(aboveAutomatic, NOW, allowRequestedGasLimit = true))
+    assertNull(AndroidContractCallRequestParser.parse(
+      requested + ("intent" to intent()),
+      NOW,
+      allowRequestedGasLimit = true,
+    ))
   }
 
   @Test

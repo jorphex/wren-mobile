@@ -191,6 +191,7 @@ describe("durable wallet-call operations", () => {
       }),
       { state: "duplicate" },
     );
+    assert.ok(operation.rpcReference);
     assert.deepEqual(await listWalletCallReconciliationCandidates(sqlite, 2), [
       {
         scope,
@@ -201,6 +202,7 @@ describe("durable wallet-call operations", () => {
             callIndex: 0,
             operationId: operation.operationId,
             hash: operation.hash,
+            rpcReference: operation.rpcReference,
             state: "signed",
           },
         ],

@@ -9,6 +9,7 @@ import {
 } from "react-native";
 
 import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
+import { retireSigningProfile } from "../../src/adapters/nativeVault/signingProfiles";
 import {
   createDeferredChainRegistryNotification,
   verifyAndSaveCustomChain,
@@ -130,6 +131,7 @@ export default function AddNetworkScreen() {
         database,
         nativeAuthorityCoordinator,
         validation.chain,
+        retireSigningProfile,
         controller.signal,
         undefined,
         registryNotification.defer,

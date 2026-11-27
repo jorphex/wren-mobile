@@ -36,6 +36,7 @@ type ExpectedWireRequest = Omit<
     readonly additionalFee?: Readonly<{
       readonly kind: "op-stack-l1-fee";
       readonly l1Fee: string;
+      readonly operatorFee?: string;
       readonly oracle: "0x420000000000000000000000000000000000000F";
       readonly unsignedTransaction: `0x02${string}`;
     }>;

@@ -36,6 +36,13 @@ import type {
 declare class WrenVaultModule extends NativeModule {
   readonly qualificationBuild: boolean;
   getStatusAsync(): Promise<WrenVaultStatus>;
+  getSigningProfilesAsync?(): Promise<unknown>;
+  inspectSigningProfileAsync?(envelope: string): Promise<unknown>;
+  importSigningProfileAsync?(envelope: string): Promise<unknown>;
+  retireSigningProfileAsync?(chainId: string): Promise<unknown>;
+  reconcileSigningProfilesAsync?(
+    registeredChainIds: readonly string[],
+  ): Promise<unknown>;
   presentSecretFlowAsync(
     request: WrenVaultSecretFlowRequest,
   ): Promise<WrenVaultSecretFlowResult>;

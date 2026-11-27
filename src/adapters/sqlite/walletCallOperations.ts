@@ -15,6 +15,7 @@ import {
   sameWalletCallStatusScope,
   type WalletCallStatusScope,
 } from "../../domain/walletCallStatus";
+import type { RpcReferenceBlock } from "../../ports/rpc";
 import {
   revalidateTransactionOperation,
   type TransactionOperationRow,
@@ -63,6 +64,7 @@ export interface WalletCallReconciliationCandidate {
     readonly callIndex: number;
     readonly operationId: string;
     readonly hash: `0x${string}`;
+    readonly rpcReference?: RpcReferenceBlock;
     readonly state:
       "signed" | "submitting" | "submission-uncertain" | "submitted";
   }[];
@@ -483,7 +485,7 @@ export async function listWalletCallReconciliationCandidates(
       `SELECT association.call_index, operation.operation_id, operation.profile, operation.chain_id,
               operation.config_fingerprint, operation.preflight_fingerprint, operation.signer_id,
               operation.signer_address, operation.unsigned_transaction, operation.state,
-              operation.raw_transaction, operation.hash, operation.created_at, operation.updated_at
+              operation.raw_transaction, operation.hash, operation.created_at, operation.updated_at, operation.rpc_reference
        FROM wallet_call_bundle_operations AS association
        LEFT JOIN transaction_operations AS operation ON operation.operation_id = association.operation_id
        WHERE association.topic = $topic AND association.account = $account AND association.chain_id = $chainId AND association.id = $id
@@ -523,6 +525,9 @@ export async function listWalletCallReconciliationCandidates(
         callIndex: row.call_index as number,
         operationId: operation.operationId,
         hash: operation.hash,
+        ...(operation.rpcReference
+          ? { rpcReference: operation.rpcReference }
+          : {}),
         state: operation.state,
       });
     });

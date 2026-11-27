@@ -45,6 +45,8 @@ internal data class AndroidContractCallRequest(
   val evaluatedAtMs: Long,
   val evidenceExpiresAtMs: Long,
   val createdAtMs: Long,
+  val requestedGasLimit: BigInteger? = null,
+  val usesCatalogAdmission: Boolean = false,
 ) {
   fun admittedSigner() = AndroidAdmittedSigner(
     signer.vaultId,
@@ -68,6 +70,14 @@ internal data class AndroidContractCallRequest(
 
 internal sealed interface AndroidContractCallAdditionalFee {
   val l1Fee: BigInteger
+  val total: BigInteger get() = l1Fee
+
+  companion object {
+    const val OP_STACK_ESTIMATE_NOTICE = "L1 data and operator fees are estimates and can change before confirmation."
+
+    fun hasCurrentQuote(fee: AndroidContractCallAdditionalFee?): Boolean =
+      fee !is OpStack || fee.operatorFee != null
+  }
 
   data object None : AndroidContractCallAdditionalFee {
     override val l1Fee: BigInteger = BigInteger.ZERO
@@ -77,24 +87,56 @@ internal sealed interface AndroidContractCallAdditionalFee {
     override val l1Fee: BigInteger,
     val oracle: String,
     val unsignedTransaction: String,
-  ) : AndroidContractCallAdditionalFee
+    val operatorFee: BigInteger? = null,
+  ) : AndroidContractCallAdditionalFee {
+    override val total: BigInteger get() = l1Fee.add(operatorFee ?: BigInteger.ZERO)
+
+    companion object {
+      fun parse(value: Any?, chainId: String, unsigned: String): OpStack? {
+        if (!AndroidChainSigningProfiles.usesOpStackFees(chainId)) return null
+        val fields = value as? Map<*, *> ?: return null
+        val hasOperatorFee = fields.containsKey("operatorFee")
+        val keys = setOf("kind", "l1Fee", "oracle", "unsignedTransaction")
+        if (fields.keys != (if (hasOperatorFee) keys + "operatorFee" else keys) ||
+          fields["kind"] != "op-stack-l1-fee" ||
+          fields["oracle"] != OP_STACK_GAS_PRICE_ORACLE ||
+          fields["unsignedTransaction"] != unsigned
+        ) return null
+        val l1Fee = parseAmount(fields["l1Fee"]) ?: return null
+        val operatorFee = if (hasOperatorFee) parseAmount(fields["operatorFee"]) ?: return null else null
+        return OpStack(l1Fee, OP_STACK_GAS_PRICE_ORACLE, unsigned, operatorFee)
+      }
+
+      private fun parseAmount(value: Any?): BigInteger? =
+        (value as? String)?.takeIf { it.length in 1..78 && DECIMAL_AMOUNT.matches(it) }
+          ?.toBigIntegerOrNull()?.takeIf { it.bitLength() <= 256 }
+
+      private const val OP_STACK_GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000F"
+      private val DECIMAL_AMOUNT = Regex("0|[1-9][0-9]*")
+    }
+  }
 }
 
 private enum class AndroidContractCallParserRail { GENERIC, FIXED_EARN }
 
 /** Exact, fail-closed parser for the public ContractCallSigningRequest bridge record. */
 internal object AndroidContractCallRequestParser {
-  fun parse(value: Map<String, Any?>, nowMs: Long): AndroidContractCallRequest? =
-    parse(value, nowMs, AndroidContractCallParserRail.GENERIC)
+  fun parse(
+    value: Map<String, Any?>,
+    nowMs: Long,
+    allowRequestedGasLimit: Boolean = false,
+  ): AndroidContractCallRequest? =
+    parse(value, nowMs, AndroidContractCallParserRail.GENERIC, allowRequestedGasLimit)
 
   /** The fixed-policy rail additionally admits Katana and fixed-Earn fee evidence. */
   fun parseFixedEarn(value: Map<String, Any?>, nowMs: Long): AndroidContractCallRequest? =
-    parse(value, nowMs, AndroidContractCallParserRail.FIXED_EARN)
+    parse(value, nowMs, AndroidContractCallParserRail.FIXED_EARN, false)
 
   private fun parse(
     value: Map<String, Any?>,
     nowMs: Long,
     rail: AndroidContractCallParserRail,
+    allowRequestedGasLimit: Boolean,
   ): AndroidContractCallRequest? {
     if (value.size != ROOT_KEYS.size || value.keys != ROOT_KEYS || value["kind"] != "contractCall" ||
       value["phase"] != "contract-call-signing-request" ||
@@ -108,13 +150,6 @@ internal object AndroidContractCallRequestParser {
     val intentExpires = safeTime(intent["expiresAtMs"] as? Number) ?: return null
     val intentAccount = address(intent["account"]) ?: return null
     val intentChain = intent["chainId"] as? String ?: return null
-    if (rail == AndroidContractCallParserRail.GENERIC &&
-      intentChain != "eip155:1" && intentChain != "eip155:8453" &&
-      intentChain != "eip155:11155111"
-    ) return null
-    if (rail == AndroidContractCallParserRail.FIXED_EARN && intentChain !in FIXED_EARN_CHAINS) {
-      return null
-    }
     val intentTo = address(intentCall["to"]) ?: return null
     val intentValue = decimal(intentCall["value"], 78, MAX_UINT256) ?: return null
     val intentDataHex = data(intentCall["data"], MAX_DATA_BYTES, true) ?: return null
@@ -122,12 +157,13 @@ internal object AndroidContractCallRequestParser {
     val signerValue = value["signer"] as? Map<*, *> ?: return null
     val signerKeys = if (signerValue["type"] == "seed") SIGNER_SEED_KEYS else SIGNER_PRIVATE_KEY_KEYS
     val signer = parseSigner(record(signerValue, signerKeys) ?: return null) ?: return null
-    val chain = parseChain(record(value["chain"], CHAIN_KEYS) ?: return null, rail) ?: return null
+    val operation = if (rail == AndroidContractCallParserRail.FIXED_EARN) "fixed-earn" else "contract-call"
+    val chain = AndroidChainSigningProfiles.chainMetadata(value["chain"], operation) ?: return null
     if (signer.address != intentAccount || chain.id != intentChain) return null
 
     val transaction = record(value["transaction"], TRANSACTION_KEYS) ?: return null
     if (transaction["type"] != "eip1559") return null
-    val chainId = decimal(transaction["chainId"], 8, MAX_UINT256) ?: return null
+    val chainId = decimal(transaction["chainId"], 78, MAX_UINT256) ?: return null
     val nonce = decimal(transaction["nonce"], 16, BigInteger.valueOf(MAX_SAFE)) ?: return null
     val to = address(transaction["to"]) ?: return null
     val amount = decimal(transaction["value"], 78, MAX_UINT256) ?: return null
@@ -149,15 +185,19 @@ internal object AndroidContractCallRequestParser {
     @Suppress("UNCHECKED_CAST") val evidenceCandidate = evidenceRaw as Map<String, Any?>
     val hasFeeEdit = evidenceCandidate.containsKey("feeEdit")
     val hasAdditionalFee = evidenceCandidate.containsKey("additionalFee")
+    val hasRequestedGasLimit = evidenceCandidate.containsKey("requestedGasLimit")
     val expectsAdditionalFee = rail == AndroidContractCallParserRail.FIXED_EARN ||
-      chain.id == "eip155:8453"
+      AndroidChainSigningProfiles.usesOpStackFees(chain.id)
     if (hasAdditionalFee != expectsAdditionalFee ||
-      (rail == AndroidContractCallParserRail.FIXED_EARN && hasFeeEdit)
+      (rail == AndroidContractCallParserRail.FIXED_EARN && hasFeeEdit) ||
+      (hasRequestedGasLimit &&
+        (!allowRequestedGasLimit || !WALLETCONNECT_TRANSACTION_IDENTITY.matches(identity) || calldataHex == "0x"))
     ) return null
     val evidence = record(
       evidenceCandidate,
       EVIDENCE_KEYS + (if (hasFeeEdit) setOf("feeEdit") else emptySet()) +
-        (if (hasAdditionalFee) setOf("additionalFee") else emptySet()),
+        (if (hasAdditionalFee) setOf("additionalFee") else emptySet()) +
+        (if (hasRequestedGasLimit) setOf("requestedGasLimit") else emptySet()),
     ) ?: return null
     val anchor = record(evidence["anchor"], ANCHOR_KEYS) ?: return null
     val balances = record(evidence["balances"], BALANCE_KEYS) ?: return null
@@ -173,7 +213,7 @@ internal object AndroidContractCallRequestParser {
     val pendingNonce = decimal(nonces["pending"], 20, MAX_UINT64) ?: return null
     val estimated = decimal(evidence["gasEstimated"], 20, MAX_UINT64) ?: return null
     val nextBase = decimal(evidence["nextBaseFeePerGas"], 78, MAX_UINT256) ?: return null
-    if (code["sender"] != "0x") return null
+    if (!AndroidChainSigningProfiles.validatesFees(chain.id, priority, nextBase) || code["sender"] != "0x") return null
     val targetCodeHex = data(code["target"], MAX_CODE_BYTES, false) ?: return null
     val targetCode = decodeHex(targetCodeHex) ?: return null
     val simulationBlock = decimal(simulation["blockNumber"], 20, MAX_UINT64) ?: return null
@@ -191,9 +231,13 @@ internal object AndroidContractCallRequestParser {
     if (anchorGas == BigInteger.ZERO || anchoredNonce != pendingNonce || nonce != pendingNonce ||
       estimated == BigInteger.ZERO || estimated > cap || nextBase > MAX_FEE
     ) return null
-    val expectedGas = estimated.multiply(THREE).add(BigInteger.ONE).divide(TWO).min(cap)
+    val automaticGas = estimated.multiply(THREE).add(BigInteger.ONE).divide(TWO).min(cap)
+    val requestedGas = if (hasRequestedGasLimit) {
+      decimal(evidence["requestedGasLimit"], 8, MAX_GAS)
+        ?.takeIf { it >= estimated && it <= automaticGas } ?: return null
+    } else null
     val maxBase = nextBase.multiply(EIGHTY_ONE).add(SIXTY_THREE).divide(SIXTY_FOUR)
-    if (gas != expectedGas || maximum > MAX_FEE) return null
+    if (gas != (requestedGas ?: automaticGas) || maximum > MAX_FEE) return null
     if (anchorNumber == MAX_UINT64 || simulationBlock != anchorNumber.add(BigInteger.ONE) ||
       simulationParent != anchorHash || simulationGas == BigInteger.ZERO || simulationGas > gas
     ) return null
@@ -221,7 +265,7 @@ internal object AndroidContractCallRequestParser {
     val admittedMaxBase = feeEdit?.maxBaseFeePerGas ?: maxBase
     if (maximum != admittedMaxBase.add(priority)) return null
     val maximumFee = gas.multiply(maximum)
-    val maximumCost = amount.add(maximumFee).add(additionalFee?.l1Fee ?: BigInteger.ZERO)
+    val maximumCost = amount.add(maximumFee).add(additionalFee?.total ?: BigInteger.ZERO)
     if (maximumFee > MAX_UINT256 || maximumCost > MAX_UINT256 ||
       maximumCost > anchoredBalance.min(pendingBalance)
     ) {
@@ -235,7 +279,10 @@ internal object AndroidContractCallRequestParser {
       decodeHex(calldataHex) ?: return null, unsigned, anchorNumber, anchorHash, anchorGas,
       anchoredBalance, pendingBalance, estimated, nextBase, ByteArray(0), targetCodeHex, targetCode,
       simulationBlock, simulationHash, simulationParent, simulationGas, additionalFee, feeEdit, preflightFingerprint,
-      configFingerprint, observedAt, evaluatedAt, evidenceExpires, createdAt,
+      configFingerprint, observedAt, evaluatedAt, evidenceExpires, createdAt, requestedGas,
+      usesCatalogAdmission = allowRequestedGasLimit ||
+        (rail == AndroidContractCallParserRail.FIXED_EARN &&
+          AndroidChainSigningProfiles.find(chain.id, "contract-call") != null),
     )
   }
 
@@ -247,27 +294,11 @@ internal object AndroidContractCallRequestParser {
     val raw = value as? Map<*, *> ?: return null
     if (raw.keys.any { it !is String }) return null
     @Suppress("UNCHECKED_CAST") val candidate = raw as Map<String, Any?>
-    return when (chainId) {
-      "eip155:1", "eip155:747474" -> {
-        val exact = record(candidate, ADDITIONAL_FEE_NONE_KEYS) ?: return null
-        if (exact["kind"] != "none" || exact["l1Fee"] != "0") null
-        else AndroidContractCallAdditionalFee.None
-      }
-      "eip155:8453" -> {
-        val exact = record(candidate, ADDITIONAL_FEE_OP_STACK_KEYS) ?: return null
-        val l1Fee = decimal(exact["l1Fee"], 78, MAX_UINT256) ?: return null
-        val transaction = data(exact["unsignedTransaction"], MAX_TRANSACTION_BYTES, false)
-          ?: return null
-        if (exact["kind"] != "op-stack-l1-fee" || exact["oracle"] != BASE_GAS_PRICE_ORACLE ||
-          transaction != unsignedTransaction
-        ) null else AndroidContractCallAdditionalFee.OpStack(
-          l1Fee,
-          BASE_GAS_PRICE_ORACLE,
-          transaction,
-        )
-      }
-      else -> null
+    if (!AndroidChainSigningProfiles.usesOpStackFees(chainId)) {
+      val exact = record(candidate, ADDITIONAL_FEE_NONE_KEYS) ?: return null
+      return if (exact["kind"] == "none" && exact["l1Fee"] == "0") AndroidContractCallAdditionalFee.None else null
     }
+    return AndroidContractCallAdditionalFee.OpStack.parse(candidate, chainId, unsignedTransaction)
   }
 
   private fun parseSigner(value: Map<String, Any?>): AndroidNativeTransferSigner? {
@@ -281,29 +312,6 @@ internal object AndroidContractCallRequestParser {
     val id = "local:$vaultId:${address.lowercase()}"
     if (value["id"] != id) return null
     return AndroidNativeTransferSigner(id, vaultId, type, address, decodeHex(address) ?: return null, path as String?)
-  }
-
-  private fun parseChain(
-    value: Map<String, Any?>,
-    rail: AndroidContractCallParserRail,
-  ): AndroidNativeTransferChain? {
-    val currency = record(value["currency"], CURRENCY_KEYS) ?: return null
-    return when {
-      value["id"] == "eip155:1" && value["name"] == "Mainnet" && value["testnet"] == false &&
-        currency["symbol"] == "ETH" && safeLong(currency["decimals"] as? Number) == 18L ->
-        AndroidNativeTransferChain("eip155:1", "Mainnet", false, "ETH", 18)
-      value["id"] == "eip155:11155111" && value["name"] == "Sepolia" && value["testnet"] == true &&
-        currency["symbol"] == "sepETH" && safeLong(currency["decimals"] as? Number) == 18L ->
-        AndroidNativeTransferChain("eip155:11155111", "Sepolia", true, "sepETH", 18)
-      value["id"] == "eip155:8453" && value["name"] == "Base" && value["testnet"] == false &&
-        currency["symbol"] == "ETH" && safeLong(currency["decimals"] as? Number) == 18L ->
-        AndroidNativeTransferChain("eip155:8453", "Base", false, "ETH", 18)
-      rail == AndroidContractCallParserRail.FIXED_EARN &&
-        value["id"] == "eip155:747474" && value["name"] == "Katana" && value["testnet"] == false &&
-        currency["symbol"] == "ETH" && safeLong(currency["decimals"] as? Number) == 18L ->
-        AndroidNativeTransferChain("eip155:747474", "Katana", false, "ETH", 18)
-      else -> null
-    }
   }
 
   private fun record(value: Any?, keys: Set<String>): Map<String, Any?>? {
@@ -365,8 +373,6 @@ internal object AndroidContractCallRequestParser {
   private val CALL_KEYS = setOf("to", "value", "data")
   private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
   private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
-  private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
-  private val CURRENCY_KEYS = setOf("symbol", "decimals")
   private val TRANSACTION_KEYS = setOf("type", "chainId", "nonce", "to", "value", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "data", "accessList", "unsignedSerialized")
   private val EVIDENCE_KEYS = setOf("anchor", "balances", "nonces", "gasEstimated", "nextBaseFeePerGas", "code", "simulation")
   private val ANCHOR_KEYS = setOf("number", "hash", "gasLimit")
@@ -375,10 +381,9 @@ internal object AndroidContractCallRequestParser {
   private val CODE_KEYS = setOf("sender", "target")
   private val SIMULATION_KEYS = setOf("blockNumber", "blockHash", "parentHash", "gasUsed", "callCount", "succeeded")
   private val ADDITIONAL_FEE_NONE_KEYS = setOf("kind", "l1Fee")
-  private val ADDITIONAL_FEE_OP_STACK_KEYS =
-    setOf("kind", "l1Fee", "oracle", "unsignedTransaction")
   private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
   private val IDENTITY = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,255}")
+  private val WALLETCONNECT_TRANSACTION_IDENTITY = Regex("wc:[0-9a-f]{32}:[0-9]+")
   private val VAULT_ID = Regex("[0-9a-f]{32}")
   private val HASH = Regex("0x[0-9a-f]{64}")
   private val DECIMAL = Regex("0|[1-9][0-9]*")
@@ -387,9 +392,6 @@ internal object AndroidContractCallRequestParser {
   private val MAX_UINT64 = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE)
   private val MAX_GAS = BigInteger.valueOf(12_500_000)
   private val MAX_FEE = BigInteger.valueOf(9_999_000_000_000)
-  private val FIXED_EARN_CHAINS = setOf("eip155:1", "eip155:8453", "eip155:747474")
-  private const val BASE_GAS_PRICE_ORACLE =
-    "0x420000000000000000000000000000000000000F"
   private val MAX_SAFE = 9_007_199_254_740_991L
   private const val MAX_DATE_MS = 8_640_000_000_000_000L
   private val TWO = BigInteger.valueOf(2)
@@ -426,6 +428,16 @@ internal sealed interface AndroidContractCallAnalysisResult {
   data class Failed(val reason: AndroidNativeCoreFailure) : AndroidContractCallAnalysisResult
 }
 
+internal fun AndroidContractCallRequest.coreAdmission(): ByteBuffer? {
+  if (!usesCatalogAdmission) return null
+  val encoded = chain.id.substringAfter(':').toBigInteger().toByteArray()
+  val start = if (encoded.size == 33) 1 else 0
+  val bytes = ByteArray(33)
+  encoded.copyInto(bytes, 32 - (encoded.size - start), start)
+  bytes[32] = if (chain.testnet) 1 else 0
+  return ByteBuffer.allocateDirect(bytes.size).apply { put(bytes); flip() }
+}
+
 internal object AndroidContractCallAnalyzer {
   fun analyze(
     request: AndroidContractCallRequest,
@@ -434,11 +446,12 @@ internal object AndroidContractCallAnalyzer {
     val unsigned = direct(request.unsignedTransaction)
     val sender = direct(request.senderCode)
     val target = direct(request.targetCode)
+    val admission = request.coreAdmission()
     val output = ByteBuffer.allocateDirect(ANALYSIS_LENGTH)
     return try {
       val status = WrenCoreNative.analyzeContractCall(
         unsigned, request.unsignedTransaction.size, sender, request.senderCode.size,
-        target, request.targetCode.size, output,
+        target, request.targetCode.size, admission, output,
       )
       if (status != CORE_OK) return AndroidContractCallAnalysisResult.Failed(AndroidNativeCoreFailure(status))
       val bytes = ByteArray(ANALYSIS_LENGTH)
@@ -454,6 +467,7 @@ internal object AndroidContractCallAnalyzer {
       AndroidContractCallAnalysisResult.Failed(AndroidNativeCoreFailure(CORE_INVALID_ARGUMENT))
     } finally {
       wipe(unsigned); wipe(sender); wipe(target); wipe(output)
+      admission?.let(::wipe)
     }
   }
 
@@ -559,7 +573,7 @@ internal object AndroidContractCallFingerprint {
       ?: request.nextBaseFeePerGas.multiply(EIGHTY_ONE).add(SIXTY_THREE).divide(SIXTY_FOUR)
     val maximumFee = request.gasLimit.multiply(request.maxFeePerGas)
     val maximumCost = request.value.add(maximumFee)
-      .add(request.additionalFee?.l1Fee ?: BigInteger.ZERO)
+      .add(request.additionalFee?.total ?: BigInteger.ZERO)
     val targetClassification = if (analysis.targetClass == 2) {
       "eip-7702-delegation"
     } else {
@@ -587,6 +601,7 @@ internal object AndroidContractCallFingerprint {
         if (request.chain.testnet) "1" else "0",
         request.chain.currencySymbol,
         request.chain.currencyDecimals.toString(),
+        *(request.chain.signingProfileHash?.let { arrayOf("signing-profile", it) } ?: emptyArray()),
         request.destinationAddress,
         request.value.toString(),
         request.calldataHex,
@@ -620,11 +635,15 @@ internal object AndroidContractCallFingerprint {
             additional.l1Fee.toString(),
             additional.oracle,
             additional.unsignedTransaction,
+            *(additional.operatorFee?.let { arrayOf("operator-fee", it.toString()) } ?: emptyArray()),
           )
           null -> emptyArray()
         }),
         *(request.feeEdit?.let {
           arrayOf("fee-policy", "user-override", it.fingerprint)
+        } ?: emptyArray()),
+        *(request.requestedGasLimit?.let {
+          arrayOf("requested-gas-limit", it.toString())
         } ?: emptyArray()),
         request.observedAtMs.toString(),
         request.evidenceExpiresAtMs.toString(),
@@ -698,16 +717,19 @@ internal data class AndroidContractCallReview(
 
 internal object AndroidContractCallReviewPolicy {
   fun review(request: AndroidContractCallRequest, analysis: AndroidContractCallAnalysis, pendingBackup: Boolean): AndroidContractCallReview? {
-    val maximumFee = analysis.gasLimit.multiply(analysis.maxFeePerGas)
+    val maximumExecutionFee = analysis.gasLimit.multiply(analysis.maxFeePerGas)
+    val maximumFee = maximumExecutionFee.add(request.additionalFee?.total ?: BigInteger.ZERO)
     val maximumTotal = analysis.value.add(maximumFee)
-      .add(request.additionalFee?.l1Fee ?: BigInteger.ZERO)
     val balance = request.anchoredBalance.min(request.pendingBalance)
     if (maximumFee > MAX_UINT256 || maximumTotal > MAX_UINT256 || maximumTotal > balance ||
       request.simulationGasUsed > analysis.gasLimit
     ) return null
     val warnings = buildList {
       if (request.feeEdit != null) {
-        add("Custom fees can delay confirmation. Network cost can reach the maximum shown.")
+        add("Custom fees can delay confirmation.")
+      }
+      if (request.additionalFee is AndroidContractCallAdditionalFee.OpStack) {
+        add(AndroidContractCallAdditionalFee.OP_STACK_ESTIMATE_NOTICE)
       }
       add("This is an opaque contract call. Wren cannot explain what the contract will do.")
       if (analysis.riskFlags and 32 != 0) add("This request encodes the maximum approval argument. For ERC-20 tokens this is an unlimited allowance.")
@@ -733,9 +755,9 @@ internal object AndroidContractCallReviewPolicy {
           proof.original.maxFeePerGas.toString(),
           proof.edited.maxFeePerGas.toString(),
           AndroidNativeTransferReviewPolicy.formatUnits(originalNetworkFee, 18, request.chain.currencySymbol),
-          AndroidNativeTransferReviewPolicy.formatUnits(maximumFee, 18, request.chain.currencySymbol),
+          AndroidNativeTransferReviewPolicy.formatUnits(maximumExecutionFee, 18, request.chain.currencySymbol),
           AndroidNativeTransferReviewPolicy.formatUnits(proof.original.value.add(originalNetworkFee), 18, request.chain.currencySymbol),
-          AndroidNativeTransferReviewPolicy.formatUnits(maximumTotal, 18, request.chain.currencySymbol),
+          AndroidNativeTransferReviewPolicy.formatUnits(analysis.value.add(maximumExecutionFee), 18, request.chain.currencySymbol),
         )
       },
       warnings,
@@ -763,6 +785,7 @@ internal object AndroidContractCallFinalizer {
     val unsigned = direct(request.unsignedTransaction)
     val sender = direct(request.senderCode)
     val target = direct(request.targetCode)
+    val admission = request.coreAdmission()
     val commitment = direct(reviewedCommitment)
     val rawOut = ByteBuffer.allocateDirect(MAX_TRANSACTION_BYTES)
     val hashOut = ByteBuffer.allocateDirect(32)
@@ -770,7 +793,7 @@ internal object AndroidContractCallFinalizer {
     return try {
       val packed = WrenCoreNative.finalizeContractCall(
         unsigned, request.unsignedTransaction.size, sender, request.senderCode.size,
-        target, request.targetCode.size, commitment, signature.duplicate(), rawOut, hashOut, signerOut,
+        target, request.targetCode.size, admission, commitment, signature.duplicate(), rawOut, hashOut, signerOut,
       )
       val status = (packed ushr 32).toInt()
       val written = (packed and 0xffff_ffffL).toInt()
@@ -791,6 +814,7 @@ internal object AndroidContractCallFinalizer {
       AndroidContractCallFinalizationResult.Failed(AndroidNativeCoreFailure(CORE_INVALID_ARGUMENT))
     } finally {
       wipe(unsigned); wipe(sender); wipe(target); wipe(commitment); wipe(rawOut); wipe(hashOut); wipe(signerOut)
+      admission?.let(::wipe)
     }
   }
 

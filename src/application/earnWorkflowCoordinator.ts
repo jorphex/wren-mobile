@@ -4,6 +4,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { readAccountRegistry } from "../adapters/sqlite/accountRegistry";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
+import { transactionRpcReference } from "../adapters/sqlite/transactionOperations";
 import { getEarnVariant } from "../domain/earn";
 import {
   deriveEarnWorkflowStep,
@@ -298,7 +299,11 @@ export async function buildAdmittedEarnWorkflowPreflight(
   };
   options.signal?.addEventListener("abort", cancel, { once: true });
   try {
-    session = await rpc.openReadSession(METHODS);
+    const referenceBlock = transactionRpcReference(initial);
+    session = await rpc.openReadSession(
+      METHODS,
+      referenceBlock ? { referenceBlock } : undefined,
+    );
     assertActive(options.signal);
     const anchor = requiredAnchor
       ? parseAnchor(

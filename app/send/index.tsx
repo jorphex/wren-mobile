@@ -582,7 +582,7 @@ export default function SendScreen() {
       "portfolio" in enabledAssets ? enabledAssets.portfolio : undefined;
     const tokenChoices =
       aggregate?.chains.flatMap((chainPortfolio) =>
-        isSendSupportedChain(chainPortfolio.chain.id)
+        isSendSupportedChain(chainPortfolio.chain.id, "erc20")
           ? chainPortfolio.tokens.flatMap((token) => {
               if (token.balance.phase !== "ready") return [];
               const definition = assetPortfolioTokenDefinition(token);
@@ -1391,14 +1391,14 @@ export default function SendScreen() {
     );
   }
 
-  if (!isSendSupportedChain(publicState.chain.id)) {
+  if (!isSendSupportedChain(publicState.chain.id, routeAsset.kind)) {
     return (
       <WrenScreen onBack={leaveSend} title="Send">
         <View style={styles.centered}>
           <WrenStateView
             actionLabel="Choose network in Wallet"
             kind="empty"
-            message="Select Ethereum, Base, or Sepolia in Wallet to send. Enable the network in Control if needed."
+            message="Choose a network that supports sending this asset. You can manage networks in Control."
             onAction={() =>
               navigateOnce({
                 pathname: "/",
@@ -1629,6 +1629,14 @@ export default function SendScreen() {
               publicState.accountLabels[publicState.signer.id] ?? "Local wallet"
             }
           />
+          {maxQuote?.evidence.additionalFeeEstimate !== undefined &&
+          !privacy.accountValuesHidden ? (
+            <WrenNotice
+              title="Max fee estimate"
+              message={`Max reserves ${amountText(maxQuote.evidence.executionFeeCap, publicState.chain.nativeCurrency)} for execution. It also reserves an estimated ${amountText(maxQuote.evidence.additionalFeeEstimate, publicState.chain.nativeCurrency)} for L1 data and operator fees. Those estimates can change.`}
+              tone="uncertain"
+            />
+          ) : null}
           {vault.phase === "error" ? (
             <WrenNotice
               message="Secure signing could not be checked."

@@ -411,7 +411,7 @@ export type WrenVaultEip712V3SignResult =
 /** Bigint-free native bridge projection of the exact V1 fee-edit preparation. */
 export interface WrenVaultEip1559FeeEditTransaction {
   readonly type: "eip1559";
-  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+  readonly chainId: `eip155:${string}`;
   readonly nonce: string;
   readonly to: string;
   readonly value: string;
@@ -438,7 +438,7 @@ export interface WrenVaultEip1559FeeEditPreparation {
       | "native-transfer-type2-v1"
       | "single-contract-call-type2-v1"
       | "erc20-transfer-type2-v1";
-    readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+    readonly chainId: `eip155:${string}`;
     readonly configFingerprint: `0x${string}`;
     readonly preflightFingerprint: `0x${string}`;
     readonly signerId: `local:${string}:${string}`;
@@ -472,6 +472,7 @@ export interface WrenVaultNativeTransferSigningRequest {
     readonly id: string;
     readonly name: string;
     readonly testnet: boolean;
+    readonly signingProfileHash?: string;
     readonly currency: Readonly<{
       readonly symbol: string;
       readonly decimals: number;
@@ -511,6 +512,7 @@ export interface WrenVaultNativeTransferSigningRequest {
     readonly additionalFee?: Readonly<{
       readonly kind: "op-stack-l1-fee";
       readonly l1Fee: string;
+      readonly operatorFee?: string;
       readonly oracle: "0x420000000000000000000000000000000000000F";
       readonly unsignedTransaction: `0x02${string}`;
     }>;
@@ -597,6 +599,7 @@ export type WrenVaultErc20TransferSigningRequest = Omit<
     readonly additionalFee?: Readonly<{
       readonly kind: "op-stack-l1-fee";
       readonly l1Fee: string;
+      readonly operatorFee?: string;
       readonly oracle: "0x420000000000000000000000000000000000000F";
       readonly unsignedTransaction: `0x02${string}`;
     }>;

@@ -64,6 +64,7 @@ export interface ContractCallExecutionOptions {
   /** Must return bytes from a platform cryptographically secure generator. */
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
   readonly nowMs?: () => number;
+  readonly requestedGasLimit?: bigint;
   /** A transport-owned live-authority fence immediately before native signing. */
   readonly beforeNativeSigning?: () => Promise<void>;
   readonly signal?: AbortSignal;
@@ -74,6 +75,7 @@ export interface ContractCallExecutionOptions {
 interface CanonicalOptions {
   readonly randomBytes: (length: number) => Promise<Uint8Array>;
   readonly nowMs: () => number;
+  readonly requestedGasLimit?: bigint;
   readonly beforeNativeSigning?: () => Promise<void>;
   readonly signal?: AbortSignal;
   readonly timeoutMs: number;
@@ -93,12 +95,13 @@ function captureOptions(candidate: unknown): CanonicalOptions {
     if (
       (prototype !== Object.prototype && prototype !== null) ||
       keys.length < 1 ||
-      keys.length > 5 ||
+      keys.length > 6 ||
       keys.some(
         (key) =>
           typeof key !== "string" ||
           (key !== "randomBytes" &&
             key !== "nowMs" &&
+            key !== "requestedGasLimit" &&
             key !== "beforeNativeSigning" &&
             key !== "signal" &&
             key !== "timeoutMs"),
@@ -111,6 +114,10 @@ function captureOptions(candidate: unknown): CanonicalOptions {
       "randomBytes",
     );
     const nowDescriptor = Object.getOwnPropertyDescriptor(candidate, "nowMs");
+    const gasLimitDescriptor = Object.getOwnPropertyDescriptor(
+      candidate,
+      "requestedGasLimit",
+    );
     const beforeNativeSigningDescriptor = Object.getOwnPropertyDescriptor(
       candidate,
       "beforeNativeSigning",
@@ -131,6 +138,10 @@ function captureOptions(candidate: unknown): CanonicalOptions {
         (!nowDescriptor.enumerable ||
           !("value" in nowDescriptor) ||
           typeof nowDescriptor.value !== "function")) ||
+      (gasLimitDescriptor !== undefined &&
+        (!gasLimitDescriptor.enumerable ||
+          !("value" in gasLimitDescriptor) ||
+          typeof gasLimitDescriptor.value !== "bigint")) ||
       (beforeNativeSigningDescriptor !== undefined &&
         (!beforeNativeSigningDescriptor.enumerable ||
           !("value" in beforeNativeSigningDescriptor) ||
@@ -151,6 +162,9 @@ function captureOptions(candidate: unknown): CanonicalOptions {
     return Object.freeze({
       randomBytes: randomDescriptor.value as CanonicalOptions["randomBytes"],
       nowMs: (nowDescriptor?.value ?? Date.now) as () => number,
+      ...(gasLimitDescriptor !== undefined && {
+        requestedGasLimit: gasLimitDescriptor.value as bigint,
+      }),
       ...(beforeNativeSigningDescriptor !== undefined && {
         beforeNativeSigning:
           beforeNativeSigningDescriptor.value as () => Promise<void>,
@@ -476,7 +490,12 @@ export async function executeContractCall(
       rpc,
       authorityCandidate,
       paramsCandidate,
-      { nowMs: options.nowMs },
+      {
+        nowMs: options.nowMs,
+        ...(options.requestedGasLimit !== undefined && {
+          requestedGasLimit: options.requestedGasLimit,
+        }),
+      },
     );
     assertExecutionActive(lifecycle.signal);
     operationId = await createOperationId(options.randomBytes);
@@ -536,7 +555,12 @@ export async function executeAdmittedContractCallFeeEdit(
       authorityCandidate,
       paramsCandidate,
       source.preparation,
-      { nowMs: options.nowMs },
+      {
+        nowMs: options.nowMs,
+        ...(options.requestedGasLimit !== undefined && {
+          requestedGasLimit: options.requestedGasLimit,
+        }),
+      },
     );
     assertExecutionActive(lifecycle.signal);
     if (

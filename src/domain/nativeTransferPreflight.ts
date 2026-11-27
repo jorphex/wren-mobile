@@ -1,3 +1,10 @@
+import {
+  matchesImportedSigningChain,
+  matchesSigningFeeModel,
+  signingPriorityFeeFloor,
+  signingChainKeys,
+  usesOpStackFees,
+} from "./chainSigningProfiles";
 import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 
 import { createSecretAccount, type SecretAccount } from "./account";
@@ -8,6 +15,10 @@ import {
   type Eip1559FeeEditPreparation,
 } from "./eip1559FeeEdit";
 import {
+  encodeOpStackFeeAmounts,
+  hasOperatorFee,
+  operatorFeeFingerprint,
+  opStackFeeTotal,
   OP_STACK_GAS_PRICE_ORACLE,
   type OpStackL1FeeEvidence,
 } from "./opStackFee";
@@ -56,6 +67,14 @@ export class NativeTransferPreflightError extends Error {
   }
 }
 
+/** The fee reserve was valid, but the exact transfer would exceed the balance. */
+export class NativeTransferFundingError extends NativeTransferPreflightError {
+  constructor(readonly affordableAmount: bigint) {
+    super(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance);
+    this.name = "NativeTransferFundingError";
+  }
+}
+
 export type EvmCodeClassification =
   "no-code" | "contract" | "eip-7702-delegation";
 
@@ -71,6 +90,7 @@ export interface NativeTransferPreflightInput {
     id: string;
     name: string;
     testnet: boolean;
+    signingProfileHash?: string;
     currency: Readonly<{ symbol: string; decimals: number }>;
   }>;
   readonly recipient: Readonly<{
@@ -91,6 +111,7 @@ export interface NativeTransferPreflightInput {
   readonly additionalFee?: Readonly<{
     kind: "op-stack-l1-fee";
     l1Fee: unknown;
+    operatorFee?: unknown;
     oracle: unknown;
     unsignedTransaction: unknown;
   }>;
@@ -206,6 +227,7 @@ export interface NativeTransferPreflight {
     id: Eip155ChainId;
     name: string;
     testnet: boolean;
+    signingProfileHash?: string;
     currency: Readonly<{ symbol: string; decimals: number }>;
   }>;
   readonly recipient: Readonly<{
@@ -492,7 +514,7 @@ function canonicalAuthority(input: Record<string, unknown>): CanonicalDraft {
 
   const chainRecord = exactRecord(
     input.chain,
-    ["id", "name", "testnet", "currency"],
+    signingChainKeys(input.chain),
     NATIVE_TRANSFER_PREFLIGHT_VALIDATION.DraftInvalid,
   );
   const currencyRecord = exactRecord(
@@ -507,6 +529,11 @@ function canonicalAuthority(input: Record<string, unknown>): CanonicalDraft {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.DraftInvalid);
   }
   if (
+    !matchesImportedSigningChain(
+      chainRecord,
+      currencyRecord,
+      "native-transfer",
+    ) ||
     typeof chainRecord.name !== "string" ||
     chainRecord.name.length === 0 ||
     chainRecord.name !== chainRecord.name.trim() ||
@@ -603,6 +630,9 @@ function canonicalAuthority(input: Record<string, unknown>): CanonicalDraft {
       id,
       name: chainRecord.name,
       testnet: chainRecord.testnet,
+      ...(typeof chainRecord.signingProfileHash === "string"
+        ? { signingProfileHash: chainRecord.signingProfileHash }
+        : {}),
       currency: {
         symbol: currencyRecord.symbol,
         decimals: currencyRecord.decimals as number,
@@ -627,6 +657,7 @@ function bigintUint256(
 function canonicalFee(
   value: unknown,
   feeEdit: Eip1559FeeEditPreparation | null,
+  chainId: Eip155ChainId,
 ): NativeTransferPreflight["fee"] {
   const record = exactRecord(
     value,
@@ -648,6 +679,11 @@ function canonicalFee(
       NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid,
     );
     if (
+      !matchesSigningFeeModel(
+        chainId,
+        maxPriorityFeePerGas,
+        nextBaseFeePerGas,
+      ) ||
       nextBaseFeePerGas > MAX_FEE_PER_GAS ||
       maxPriorityFeePerGas > MAX_FEE_PER_GAS
     )
@@ -738,19 +774,25 @@ function canonicalAdditionalFee(
   chainId: Eip155ChainId,
 ): OpStackL1FeeEvidence | null {
   if (candidate === undefined) {
-    if (semantics !== "none" || chainId === "eip155:8453") {
+    if (semantics !== "none" || usesOpStackFees(chainId)) {
       fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
     }
     return null;
   }
   const record = exactRecord(
     candidate,
-    ["kind", "l1Fee", "oracle", "unsignedTransaction"],
+    [
+      "kind",
+      "l1Fee",
+      "oracle",
+      "unsignedTransaction",
+      ...(hasOperatorFee(candidate) ? ["operatorFee"] : []),
+    ],
     NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
   );
   if (
     semantics !== "op-stack-l1-fee" ||
-    chainId !== "eip155:8453" ||
+    !usesOpStackFees(chainId) ||
     record.kind !== "op-stack-l1-fee" ||
     record.oracle !== OP_STACK_GAS_PRICE_ORACLE ||
     typeof record.unsignedTransaction !== "string" ||
@@ -759,18 +801,22 @@ function canonicalAdditionalFee(
   ) {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
   }
+  const parseAmount = (value: unknown) =>
+    typeof value === "bigint"
+      ? bigintUint256(
+          value,
+          NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+        )
+      : quantity(
+          value,
+          NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
+        );
   return Object.freeze({
     kind: "op-stack-l1-fee" as const,
-    l1Fee:
-      typeof record.l1Fee === "bigint"
-        ? bigintUint256(
-            record.l1Fee,
-            NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
-          )
-        : quantity(
-            record.l1Fee,
-            NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported,
-          ),
+    l1Fee: parseAmount(record.l1Fee),
+    ...(hasOperatorFee(record)
+      ? { operatorFee: parseAmount(record.operatorFee) }
+      : {}),
     oracle: OP_STACK_GAS_PRICE_ORACLE,
     unsignedTransaction: record.unsignedTransaction as `0x02${string}`,
   });
@@ -785,6 +831,7 @@ export function deriveEip1559FeeInput(
   value: unknown,
   anchoredBlock: unknown,
   anchoredBaseFeePerGas: unknown,
+  chainId?: Eip155ChainId,
 ): Readonly<{
   kind: "eip1559";
   nextBaseFeePerGas: string;
@@ -916,7 +963,16 @@ export function deriveEip1559FeeInput(
   const sorted = [...usable].sort((left, right) =>
     left < right ? -1 : left > right ? 1 : 0,
   );
-  const priority = sorted[Math.floor(sorted.length / 2)]!;
+  const observedPriority = sorted[Math.floor(sorted.length / 2)]!;
+  const minimumPriority = signingPriorityFeeFloor(chainId);
+  const priority =
+    observedPriority < minimumPriority ? minimumPriority : observedPriority;
+  if (
+    chainId !== undefined &&
+    (!matchesSigningFeeModel(chainId, priority, baseFees[19]) ||
+      !matchesSigningFeeModel(chainId, priority, baseFees[20]))
+  )
+    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
   if (baseFees[20]! > MAX_FEE_PER_GAS || priority > MAX_FEE_PER_GAS)
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
   const maxBaseFeePerGas =
@@ -1142,23 +1198,17 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
   const limit = padded > cap ? cap : padded;
   if (limit === 0n) fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.GasInvalid);
   const gas = Object.freeze({ estimated, limit });
-  const fee = canonicalFee(record.fee, feeEdit);
+  const fee = canonicalFee(record.fee, feeEdit, draft.chain.id);
   const maximumFee = multiply(
     gas.limit,
     fee.kind === "eip1559" ? fee.maxFeePerGas : fee.gasPrice,
     NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid,
   );
-  const maximumCost = add(
-    add(
-      draft.amount.baseUnits,
-      maximumFee,
-      NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance,
-    ),
-    additionalFee?.l1Fee ?? 0n,
+  const feeReserve = add(
+    maximumFee,
+    opStackFeeTotal(additionalFee),
     NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance,
   );
-  if (maximumCost > balances.anchored || maximumCost > balances.pending)
-    fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance);
   const chainNumericId = BigInt(draft.chain.id.slice("eip155:".length));
   const transactionBase =
     fee.kind === "eip1559"
@@ -1206,6 +1256,13 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
   ) {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.AdditionalFeeUnsupported);
   }
+  const available =
+    balances.anchored < balances.pending ? balances.anchored : balances.pending;
+  const affordable = available - feeReserve;
+  if (draft.amount.baseUnits > affordable) {
+    throw new NativeTransferFundingError(affordable);
+  }
+  const maximumCost = draft.amount.baseUnits + feeReserve;
   const source = freezeDeep({
     signer: draft.signer,
     chain: draft.chain,
@@ -1223,7 +1280,10 @@ function canonicalPreparation(input: unknown): CanonicalPreparation {
       ? {
           additionalFee: {
             kind: additionalFee.kind,
-            l1Fee: `0x${additionalFee.l1Fee.toString(16)}`,
+            ...encodeOpStackFeeAmounts(
+              additionalFee,
+              (value) => `0x${value.toString(16)}`,
+            ),
             oracle: additionalFee.oracle,
             unsignedTransaction: additionalFee.unsignedTransaction,
           },
@@ -1312,6 +1372,9 @@ function fingerprint(
         prepared.draft.chain.name,
         prepared.draft.chain.testnet,
         prepared.draft.chain.currency.symbol,
+        ...(prepared.draft.chain.signingProfileHash
+          ? ["signing-profile", prepared.draft.chain.signingProfileHash]
+          : []),
         prepared.draft.chain.currency.decimals,
         prepared.draft.recipient.address,
         prepared.draft.recipient.contact?.contactId ?? null,
@@ -1342,6 +1405,7 @@ function fingerprint(
               prepared.additionalFee.l1Fee.toString(),
               prepared.additionalFee.oracle,
               prepared.additionalFee.unsignedTransaction,
+              ...operatorFeeFingerprint(prepared.additionalFee),
             ]
           : ["none", "0"]),
         ...(prepared.feeEdit
@@ -1709,7 +1773,7 @@ export function revalidateNativeTransferPreflight(
   );
   const chainRecord = exactRecord(
     record.chain,
-    ["id", "name", "testnet", "currency"],
+    signingChainKeys(record.chain),
     NATIVE_TRANSFER_PREFLIGHT_VALIDATION.DraftInvalid,
   );
   const currencyRecord = exactRecord(
@@ -1756,6 +1820,9 @@ export function revalidateNativeTransferPreflight(
       id: chainRecord.id,
       name: chainRecord.name,
       testnet: chainRecord.testnet,
+      ...(Object.hasOwn(chainRecord, "signingProfileHash")
+        ? { signingProfileHash: chainRecord.signingProfileHash }
+        : {}),
       currency: { ...currencyRecord },
     },
     recipient: contactRecord
@@ -2004,6 +2071,7 @@ export function revalidateNativeTransferPreflight(
         maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
       },
       feeEdit,
+      draft.chain.id,
     );
     if (
       canonical.kind !== "eip1559" ||
@@ -2023,6 +2091,7 @@ export function revalidateNativeTransferPreflight(
         gasPrice: `0x${gasPrice.toString(16)}`,
       },
       feeEdit,
+      draft.chain.id,
     );
   } else {
     fail(NATIVE_TRANSFER_PREFLIGHT_VALIDATION.FeeInvalid);
@@ -2038,7 +2107,7 @@ export function revalidateNativeTransferPreflight(
       maximumFee,
       NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance,
     ),
-    additionalFee?.l1Fee ?? 0n,
+    opStackFeeTotal(additionalFee),
     NATIVE_TRANSFER_PREFLIGHT_VALIDATION.InsufficientBalance,
   );
   const minimumBalance =
@@ -2233,7 +2302,10 @@ export function revalidateNativeTransferPreflight(
       ? {
           additionalFee: {
             kind: additionalFee.kind,
-            l1Fee: `0x${additionalFee.l1Fee.toString(16)}`,
+            ...encodeOpStackFeeAmounts(
+              additionalFee,
+              (value) => `0x${value.toString(16)}`,
+            ),
             oracle: additionalFee.oracle,
             unsignedTransaction: additionalFee.unsignedTransaction,
           },

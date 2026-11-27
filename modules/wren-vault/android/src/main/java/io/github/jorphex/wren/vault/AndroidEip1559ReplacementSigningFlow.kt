@@ -177,15 +177,14 @@ internal class AndroidEip1559ReplacementSigningFlowController(
       section(context, "Parent max fee per gas", initialFacts.parentMaxFee, mono = true)
       section(context, "Replacement max fee per gas", initialFacts.replacementMaxFee, mono = true, strong = true)
       request.additionalL1Fee?.let { l1Fee ->
-        val maximumNetworkFee = runCatching {
+        val maximumExecutionFee = runCatching {
           BigInteger(initialFacts.replacementGasLimit)
             .multiply(BigInteger(initialFacts.replacementMaxFee))
-            .add(l1Fee)
         }.getOrNull()
-        section(context, "Base L1 data fee", l1Fee.toString(), mono = true)
-        maximumNetworkFee?.let {
-          section(context, "Maximum network fee", it.toString(), mono = true, strong = true)
+        maximumExecutionFee?.let {
+          section(context, "Execution fee cap", it.toString(), mono = true, strong = true)
         }
+        section(context, "Estimated Base L1 data fee", l1Fee.toString(), mono = true)
       }
 
       val technical = vertical(context).apply {

@@ -177,9 +177,16 @@ internal class AndroidNativeTransferSigningFlowController(
         addView(value(context, request.recipientAddress, mono = true))
       })
       addView(AndroidWrenSigningUi.collection(context, "Fee") {
-        section(context, if (review.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom", review.maximumFee, mono = true)
-        section(context, "Total max debit", review.maximumTotal, mono = true, strong = true)
-        section(context, "Balance after", review.balanceAfter, mono = true)
+        val l1Fee = review.additionalL1Fee
+        if (l1Fee == null) {
+          section(context, if (review.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom", review.maximumFee, mono = true)
+        } else {
+          section(context, "Execution fee cap", review.executionFeeCap, mono = true)
+          section(context, "Estimated L1 data fee", l1Fee, mono = true)
+          review.operatorFee?.let { section(context, "Estimated operator fee", it, mono = true) }
+        }
+        section(context, if (l1Fee == null) "Total max debit" else "Total at quoted fees", review.maximumTotal, mono = true, strong = true)
+        section(context, if (l1Fee == null) "Balance after" else "Balance at quoted fees", review.balanceAfter, mono = true)
         addView(AndroidWrenSigningUi.contextLine(context, supportingText))
       })
 
@@ -354,11 +361,8 @@ internal class AndroidNativeTransferSigningFlowController(
     val container = detailsContainer ?: return
     detailsButton?.visibility = View.GONE
     section(context, "Network", request.chain.name, receiver = container)
-    review.additionalL1Fee?.let {
-      section(context, "L1 data fee", it, mono = true, receiver = container)
-    }
     review.feeEdit?.let { fee ->
-      section(context, "Fees edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true, receiver = container)
+      section(context, "Execution fee cap edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true, receiver = container)
     }
     section(context, "Nonce", initialAnalysis.nonce.toString(), mono = true, receiver = container)
     section(context, "Gas limit", initialAnalysis.gasLimit.toString(), mono = true, receiver = container)
@@ -396,8 +400,8 @@ internal class AndroidNativeTransferSigningFlowController(
       section(context, "New max base fee per gas", "${fee.newMaxBaseFeePerGas} wei", mono = true, receiver = container)
       section(context, "Original priority fee per gas", "${fee.originalMaxPriorityFeePerGas} wei", mono = true, receiver = container)
       section(context, "New priority fee per gas", "${fee.newMaxPriorityFeePerGas} wei", mono = true, receiver = container)
-      section(context, "Original maximum total", fee.originalMaximumTotal, mono = true, receiver = container)
-      section(context, "New maximum total", fee.newMaximumTotal, mono = true, receiver = container)
+      section(context, "Original value + execution fee cap", fee.originalMaximumTotal, mono = true, receiver = container)
+      section(context, "New value + execution fee cap", fee.newMaximumTotal, mono = true, receiver = container)
     }
     section(context, "Amount in base units", initialAnalysis.value.toString(), mono = true, receiver = container)
     section(context, "Unsigned digest", hex(initialAnalysis.digest), mono = true, receiver = container)

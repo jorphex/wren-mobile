@@ -8,6 +8,7 @@ import {
   WalletConnectApprovalFailure,
   WalletConnectPairingCleanupStore,
   WalletConnectTransport,
+  type WalletConnectChainHandler,
   type WalletConnectSigningHandler,
   type WalletConnectTransactionHandler,
   type WalletConnectWalletCallHandler,
@@ -989,6 +990,84 @@ describe("WalletConnect transport settlement", () => {
     await waitFor(() => client.disconnects.length === 1);
   });
 
+  test("keeps the session chain limit inside a larger configured registry", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const chains = Array.from(
+      { length: 33 },
+      (_, index) => "eip155:" + (index + 1),
+    );
+    transport.setAccount(account, signingHandler(), chains);
+    assert.equal(transport.sessionCount(), 1);
+
+    const oversized = proposalEvent(9208);
+    oversized.params.requiredNamespaces.eip155.chains = chains;
+    client.pendingProposals = { [oversized.id]: oversized.params };
+    client.emit("session_proposal", oversized);
+    await assert.rejects(transport.approveProposal(oversized.id, account.id));
+
+    const event = proposalEvent(9209);
+    event.params.requiredNamespaces.eip155.chains = ["eip155:33"];
+    event.params.optionalNamespaces = {
+      eip155: {
+        chains,
+        methods: ["eth_accounts", "eth_requestAccounts"],
+        events: [],
+      },
+    };
+    client.pendingProposals = { [event.id]: event.params };
+    client.holdApprovals = true;
+    client.emit("session_proposal", event);
+    const approval = transport.approveProposal(event.id, account.id);
+    await client.approvalStarted;
+    const { namespaces } = client.approvals[0] as {
+      namespaces: typeof client.session.namespaces;
+    };
+    assert.equal(namespaces.eip155.chains.length, 32);
+    assert.ok(namespaces.eip155.chains.includes("eip155:33"));
+    client.releaseApproval({
+      ...client.session,
+      topic: "e".repeat(64),
+      namespaces,
+    });
+    await approval;
+
+    const restored = new FakeWalletKitClient();
+    restored.session.namespaces.eip155.chains = chains;
+    restored.session.namespaces.eip155.accounts = chains.map(
+      (chain) => chain + ":" + account.address,
+    );
+    const restoring = createTransport(restored);
+    restoring.setAccount(account, signingHandler(), chains);
+    await waitFor(() => restored.disconnects.length === 1);
+    assert.equal(restoring.sessionCount(), 0);
+  });
+
+  test("revokes retained transaction grants on a chain that loses signing support", async () => {
+    const client = new FakeWalletKitClient();
+    const chains = ["eip155:1", "eip155:8453"];
+    client.session.namespaces.eip155.chains = chains;
+    client.session.namespaces.eip155.accounts = chains.map(
+      (chain) => `${chain}:${account.address}`,
+    );
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transport = createTransport(client);
+    const signing = signingHandler();
+    const supported = new Set(chains);
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (chain) => supported.has(chain),
+      executeSendTransaction: async () => ({ outcome: "unavailable" }),
+      cancel: async () => undefined,
+    };
+    transport.setAccount(account, signing, chains, undefined, transactions);
+    assert.equal(transport.sessionCount(), 1);
+    transport.suspendAuthorityAdmission(undefined);
+    supported.delete("eip155:8453");
+    transport.setAccount(account, signing, chains, undefined, transactions);
+    await waitFor(() => client.disconnects.length === 1);
+    assert.equal(transport.sessionCount(), 0);
+  });
+
   test("exposes bounded session identity and disconnects only the selected session", async () => {
     const client = new FakeWalletKitClient();
     client.session.peer.metadata.name = "Example".repeat(40);
@@ -1507,7 +1586,7 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(response.result, `0x${"a".repeat(64)}`);
   });
 
-  test("routes a Base eth_sendTransaction through a Base-qualified handler", async () => {
+  test("preserves the dapp gas limit through Base transaction admission", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.chains = ["eip155:8453"];
     client.session.namespaces.eip155.accounts = [
@@ -1521,6 +1600,7 @@ describe("WalletConnect transport settlement", () => {
       executeSendTransaction: async (request) => {
         calls += 1;
         assert.equal(request.chainId, "eip155:8453");
+        assert.equal((request.params as { gas?: string }[])[0]?.gas, "0xd6d8");
         return Object.freeze({
           outcome: "submitted" as const,
           transactionHash: `0x${"b".repeat(64)}`,
@@ -1542,7 +1622,15 @@ describe("WalletConnect transport settlement", () => {
         chainId: "eip155:8453",
         request: {
           method: "eth_sendTransaction",
-          params: [{ to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB" }],
+          params: [
+            {
+              from: account.address,
+              to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB",
+              data: "0x1234",
+              gas: "0xd6d8",
+              chainId: "0x2105",
+            },
+          ],
           expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
         },
       },
@@ -1551,6 +1639,124 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(calls, 1);
     const response = client.responses[0]?.response as { result?: unknown };
     assert.equal(response.result, `0x${"b".repeat(64)}`);
+  });
+
+  test("continues the same Base request after a confirmed network switch", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const mainnet = "eip155:1";
+    const base = "eip155:8453";
+    const chains = [mainnet, base];
+    const signing = signingHandler();
+    client.session.namespaces.eip155.chains = chains;
+    client.session.namespaces.eip155.accounts = chains.map(
+      (chain) => chain + ":" + account.address,
+    );
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    let selected = mainnet;
+    let interruptAfterSelection = false;
+    const prompts: { chainId: string; answer: (approved: boolean) => void }[] =
+      [];
+    const protectedReviewIds: number[] = [];
+    const transactions: WalletConnectTransactionHandler = {
+      supportsChain: (chain) => chains.includes(chain),
+      async executeSendTransaction(request) {
+        if (request.chainId !== selected) {
+          if (!request.selectNetwork) return { outcome: "select-network" };
+          const result = await request.selectNetwork();
+          if (result === "rejected") return { outcome: "rejected" };
+          if (result !== "approved") return { outcome: "unavailable" };
+          if (interruptAfterSelection) {
+            transport.suspendAuthorityAdmission(undefined);
+            refresh();
+          }
+        }
+        assert.equal(selected, request.chainId);
+        await request.recheckImmediatelyBeforeNative?.();
+        protectedReviewIds.push(request.id);
+        return { outcome: "rejected" };
+      },
+      cancel: async () => undefined,
+    };
+    const chainHandler: WalletConnectChainHandler = {
+      async switchChain({ chainId, assertCurrent }) {
+        const approved = await new Promise<boolean>((answer) => {
+          prompts.push({ chainId, answer });
+        });
+        if (!approved) return "rejected";
+        assertCurrent();
+        selected = chainId;
+        refresh();
+        return "approved";
+      },
+    };
+    const refresh = () =>
+      transport.setAccount(
+        account,
+        signing,
+        chains,
+        undefined,
+        transactions,
+        chainHandler,
+      );
+    refresh();
+    const send = (id: number, chainId: string) =>
+      client.emit("session_request", {
+        topic,
+        id,
+        params: {
+          chainId,
+          request: {
+            method: "eth_sendTransaction",
+            params: [
+              {
+                to: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB",
+                data: "0x1234",
+              },
+            ],
+            expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+          },
+        },
+      });
+
+    send(9211, base);
+    await waitFor(() => prompts.length === 1);
+    assert.equal(prompts[0]?.chainId, base);
+    assert.deepEqual(protectedReviewIds, []);
+    prompts[0]?.answer(false);
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(
+      (client.responses[0]?.response as { error?: { code: number } }).error
+        ?.code,
+      4001,
+    );
+    assert.equal(selected, mainnet);
+
+    send(9212, base);
+    await waitFor(() => prompts.length === 2);
+    assert.deepEqual(protectedReviewIds, []);
+    prompts[1]?.answer(true);
+    await waitFor(() => client.responses.length === 2);
+    assert.equal(selected, base);
+    assert.deepEqual(protectedReviewIds, [9212]);
+    assert.equal(transport.sessionCount(), 1);
+
+    send(9213, mainnet);
+    await waitFor(() => prompts.length === 3);
+    transport.suspendAuthorityAdmission(undefined);
+    refresh();
+    prompts[2]?.answer(true);
+    await waitFor(() => client.responses.length === 3);
+    assert.equal(selected, base);
+    assert.deepEqual(protectedReviewIds, [9212]);
+
+    interruptAfterSelection = true;
+    send(9214, mainnet);
+    await waitFor(() => prompts.length === 4);
+    prompts[3]?.answer(true);
+    await waitFor(() => client.responses.length === 4);
+    assert.equal(selected, mainnet);
+    assert.deepEqual(protectedReviewIds, [9212]);
   });
 
   test("rechecks a warning acknowledgement at request, queued, and pre-native boundaries", async () => {
@@ -1796,6 +2002,177 @@ describe("WalletConnect transport settlement", () => {
       error?: { code?: unknown };
     };
     assert.equal(response.error?.code, 5710);
+  });
+
+  test("reports bundle capabilities only for granted and currently supported chains", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const mainnet = "eip155:1";
+    const sepolia = "eip155:11155111";
+    const base = "eip155:8453";
+    client.session.namespaces.eip155.methods.push(...walletCallMethods);
+    Object.assign(client.session.namespaces, {
+      [base]: {
+        accounts: [base + ":" + account.address],
+        methods: ["eth_accounts"],
+        events: [],
+      },
+      [sepolia]: {
+        accounts: [sepolia + ":" + account.address],
+        methods: [...walletCallMethods],
+        events: [],
+      },
+    });
+    const supported = new Set([mainnet, sepolia]);
+    transport.setAccount(account, signingHandler(), [mainnet, base, sepolia], {
+      supportsChain: (chain) => supported.has(chain),
+      executeSendCalls: async () => ({ outcome: "unavailable" }),
+      readStatus: async () => undefined,
+      showStatus: async () => undefined,
+      cancel: async () => undefined,
+    });
+    assert.equal(transport.sessionCount(), 1);
+    supported.delete(sepolia);
+    client.emit(
+      "session_request",
+      walletCallEvent("wallet_getCapabilities", 9210, [account.address]),
+    );
+    await waitFor(() => client.responses.length === 1);
+    assert.deepEqual(
+      (client.responses[0]?.response as { result?: unknown }).result,
+      {
+        "0x1": { atomic: { status: "unsupported" } },
+      },
+    );
+  });
+
+  test("grants optional transactions only on their eligible chain and rejects a wider required scope", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const methods = ["eth_accounts", "eth_sendTransaction"];
+    const chains = ["eip155:1", "eip155:8453"];
+    transport.setAccount(account, signingHandler(), chains, undefined, {
+      supportsChain: (chain) => chain === "eip155:1",
+      executeSendTransaction: async () => ({ outcome: "unavailable" }),
+      cancel: async () => undefined,
+    });
+
+    const required = proposalEvent(9101);
+    required.params.requiredNamespaces.eip155.chains = chains;
+    required.params.requiredNamespaces.eip155.methods = methods;
+    client.pendingProposals = { [required.id]: required.params };
+    client.emit("session_proposal", required);
+    await assert.rejects(transport.approveProposal(required.id, account.id));
+    assert.equal(client.approvals.length, 0);
+
+    const optional = proposalEvent(9102);
+    optional.params.requiredNamespaces.eip155.methods = methods;
+    optional.params.optionalNamespaces = {
+      eip155: { chains, methods, events: [] },
+    };
+    client.pendingProposals = { [optional.id]: optional.params };
+    client.holdApprovals = true;
+    client.emit("session_proposal", optional);
+    const approval = transport.approveProposal(optional.id, account.id);
+    await client.approvalStarted;
+    const { namespaces } = client.approvals[0] as {
+      readonly namespaces: Record<
+        string,
+        typeof client.session.namespaces.eip155
+      >;
+    };
+    assert.deepEqual(namespaces["eip155:1"]?.methods, methods);
+    assert.deepEqual(namespaces["eip155:8453"]?.methods, ["eth_accounts"]);
+    assert.equal(namespaces.eip155, undefined);
+    client.releaseApproval({
+      ...client.session,
+      topic: "e".repeat(64),
+      namespaces: namespaces as typeof client.session.namespaces,
+    });
+    await approval;
+  });
+
+  test("approves a bounded mixed-chain proposal and presents its exact per-chain methods", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const chains = ["eip155:1", "eip155:8453", "eip155:42161", "eip155:43114"];
+    const unavailable = async () => {
+      throw new Error("Unexpected request in proposal test");
+    };
+    const safety = safetyRuntime([]);
+    transport.setAccount(
+      account,
+      { ...eip712V3SigningHandler(), eip712V4: unavailable },
+      chains,
+      {
+        supportsChain: (chain) => chain === "eip155:1",
+        executeSendCalls: unavailable,
+        readStatus: unavailable,
+        showStatus: unavailable,
+        cancel: async () => undefined,
+      },
+      {
+        supportsChain: (chain) => chain !== "eip155:43114",
+        executeSendTransaction: unavailable,
+        cancel: async () => undefined,
+      },
+      undefined,
+      undefined,
+      safety,
+    );
+    const event = proposalEvent(9103);
+    event.params.requiredNamespaces.eip155.methods = ["eth_sendTransaction"];
+    event.params.optionalNamespaces = {
+      eip155: {
+        chains,
+        methods: [
+          "eth_accounts",
+          "eth_requestAccounts",
+          "personal_sign",
+          "eth_signTypedData_v3",
+          "eth_signTypedData_v4",
+          "eth_sendTransaction",
+          ...walletCallMethods,
+          ...safety.advertisedSafeMethods,
+        ],
+        events: [],
+      },
+    };
+    transport.subscribe((received) => {
+      if (received.type !== "proposal") return;
+      const grant = received.proposal.grantable;
+      assert.ok(received.proposal.compatibleWithCurrentCapabilities);
+      const avalanche = grant?.chainMethods.find(
+        (scope) => scope.chainId === "eip155:43114",
+      );
+      assert.ok(avalanche);
+      assert.ok(avalanche.methods.includes("eth_accounts"));
+      assert.ok(!avalanche.methods.includes("eth_sendTransaction"));
+      assert.ok(avalanche.omittedMethods.includes("eth_sendTransaction"));
+    });
+    client.pendingProposals = { [event.id]: event.params };
+    client.holdApprovals = true;
+    client.emit("session_proposal", event);
+    const approval = transport.approveProposal(event.id, account.id);
+    await client.approvalStarted;
+    const { namespaces } = client.approvals[0] as {
+      readonly namespaces: typeof client.session.namespaces;
+    };
+    assert.ok(
+      Object.values(namespaces).flatMap(({ methods }) => methods).length > 32,
+    );
+    const approvedTopic = "e".repeat(64);
+    client.releaseApproval({
+      ...client.session,
+      topic: approvedTopic,
+      namespaces,
+    });
+    await approval;
+    assert.equal(
+      transport.sessionViews().find(({ id }) => id === approvedTopic)
+        ?.permissionsAvailable,
+      true,
+    );
   });
 
   test("advertises and routes all qualified wallet-call methods", async () => {
@@ -3096,6 +3473,13 @@ describe("WalletConnect transport settlement", () => {
       accountAddress: account.address,
       chains: ["eip155:1"],
       methods: ["eth_accounts", "eth_requestAccounts"],
+      chainMethods: [
+        {
+          chainId: "eip155:1",
+          methods: ["eth_accounts", "eth_requestAccounts"],
+          omittedMethods: [],
+        },
+      ],
     });
 
     transport.setAccount(undefined);

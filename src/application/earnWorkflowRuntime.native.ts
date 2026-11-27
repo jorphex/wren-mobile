@@ -30,13 +30,14 @@ import { EarnWorkflowPreflightError } from "./earnWorkflowPreflight";
 import { notifyEarnWorkflowChanged } from "./earnWorkflowEvents";
 
 function submissionPorts(): NativeTransferSubmissionPorts {
-  return Object.freeze({
+  return Object.freeze<NativeTransferSubmissionPorts>({
     createReadPort: (chain: EvmChainConfig) =>
       new RpcRouter({ chainId: chain.id, endpoints: chain.rpcEndpoints }),
-    createSubmissionPort: (chain: EvmChainConfig) =>
+    createSubmissionPort: (chain, referenceBlock) =>
       createRawTransactionSubmissionAdapter({
         chainId: chain.id,
         endpoints: chain.rpcEndpoints,
+        referenceBlock,
       }),
   });
 }

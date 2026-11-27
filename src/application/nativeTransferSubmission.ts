@@ -10,11 +10,12 @@ import {
   markTransactionSubmissionUncertain,
   markTransactionSubmitted,
   readTransactionOperation,
+  transactionRpcReference,
   type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig } from "../domain/chain";
 import type { ExactRawTransactionSubmissionPort } from "../ports/rawTransactionSubmission";
-import type { RpcPort, RpcReadSession } from "../ports/rpc";
+import type { RpcPort, RpcReadSession, RpcReferenceBlock } from "../ports/rpc";
 
 const RECONCILIATION_METHODS = Object.freeze([
   "eth_getTransactionReceipt",
@@ -25,6 +26,7 @@ export interface NativeTransferSubmissionPorts {
   readonly createReadPort: (chain: EvmChainConfig) => RpcPort;
   readonly createSubmissionPort: (
     chain: EvmChainConfig,
+    referenceBlock: RpcReferenceBlock,
   ) => ExactRawTransactionSubmissionPort;
 }
 
@@ -51,6 +53,7 @@ export class NativeTransferSubmissionError extends Error {
 interface BoundPorts {
   readonly read: RpcPort;
   readonly submission: ExactRawTransactionSubmissionPort;
+  readonly referenceBlock: RpcReferenceBlock;
 }
 
 interface CleanupPorts {
@@ -152,10 +155,12 @@ async function bindPorts(
     if (!chain?.enabled || fingerprint(chain) !== operation.configFingerprint) {
       fail("network-changed");
     }
+    const referenceBlock = transactionRpcReference(operation);
+    if (!referenceBlock) fail("network-changed");
 
     // Both adapters are derived from this exact validated snapshot object.
     read = factories.createReadPort(chain);
-    submission = factories.createSubmissionPort(chain);
+    submission = factories.createSubmissionPort(chain, referenceBlock);
     if (
       !exactPortProvenance(read, chain, operation.configFingerprint) ||
       !exactPortProvenance(submission, chain, operation.configFingerprint)
@@ -163,7 +168,7 @@ async function bindPorts(
       fail("network-changed");
     }
 
-    return Object.freeze({ read, submission });
+    return Object.freeze({ read, submission, referenceBlock });
   } catch (error) {
     cancelPorts({ read, submission });
     if (error instanceof NativeTransferSubmissionError) throw error;
@@ -479,7 +484,9 @@ export async function reconcileUncertainTransaction(
     );
     if (options.signal?.aborted) fail("cancelled");
 
-    session = await ports.read.openReadSession(RECONCILIATION_METHODS);
+    session = await ports.read.openReadSession(RECONCILIATION_METHODS, {
+      referenceBlock: ports.referenceBlock,
+    });
     const receipt = await session.request("eth_getTransactionReceipt", [
       expectedHash,
     ]);

@@ -103,8 +103,7 @@ internal class AndroidEarnWorkflowSigningFlowController(
     fragment = owner
     val call = request.contractCall
     val maximumExecutionFee = call.gasLimit.multiply(call.maxFeePerGas)
-    val l1Fee = call.additionalFee?.l1Fee ?: java.math.BigInteger.ZERO
-    val maximumNetworkCost = maximumExecutionFee.add(l1Fee)
+    val opStack = call.additionalFee as? AndroidContractCallAdditionalFee.OpStack
     fun nativeAmount(value: java.math.BigInteger) =
       AndroidNativeTransferReviewPolicy.formatUnits(value, 18, call.chain.currencySymbol)
     val vaultLabel = if (review.variantName == review.vaultName) {
@@ -118,8 +117,11 @@ internal class AndroidEarnWorkflowSigningFlowController(
       fact(context, "Vault", vaultLabel)
       fact(context, "Network", review.networkName)
       fact(context, "From", call.signer.address, mono = true)
-      fact(context, "Maximum fee", nativeAmount(maximumNetworkCost), mono = true)
-      if (l1Fee.signum() > 0) fact(context, "Includes L1 data fee", nativeAmount(l1Fee), mono = true)
+      fact(context, if (opStack == null) "Maximum fee" else "Execution fee cap", nativeAmount(maximumExecutionFee), mono = true)
+      opStack?.let {
+        fact(context, "Estimated L1 data fee", nativeAmount(it.l1Fee), mono = true)
+        it.operatorFee?.let { fee -> fact(context, "Estimated operator fee", nativeAmount(fee), mono = true) }
+      }
       if (review.warnings.isNotEmpty()) {
         addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
       }

@@ -2,7 +2,10 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint, RpcRouter } from "../adapters/rpc/router";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
-import { readTransactionOperation } from "../adapters/sqlite/transactionOperations";
+import {
+  readTransactionOperation,
+  transactionRpcReference,
+} from "../adapters/sqlite/transactionOperations";
 import {
   createEip7702ClearanceEvidence,
   type Eip7702ClearanceEvidence,
@@ -108,6 +111,8 @@ export async function readEip7702RevocationClearance(
   ) {
     fail("unavailable");
   }
+  const referenceBlock = transactionRpcReference(operation);
+  if (!referenceBlock) fail("unavailable");
   const registry = await readEvmChainRegistry(database);
   const chain = registry.chains.find(
     (candidate) => candidate.id === operation.chainId,
@@ -128,7 +133,7 @@ export async function readEip7702RevocationClearance(
   const close = () => session?.close();
   options.signal?.addEventListener("abort", close, { once: true });
   try {
-    session = await rpc.openReadSession(METHODS);
+    session = await rpc.openReadSession(METHODS, { referenceBlock });
     const included = receipt(
       await request(
         session,

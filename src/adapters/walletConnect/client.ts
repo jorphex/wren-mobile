@@ -9,6 +9,7 @@ import { pino } from "@walletconnect/logger";
 import {
   buildApprovedNamespaces,
   getSdkError,
+  isConformingNamespaces,
   parseUri,
 } from "@walletconnect/utils";
 import type { SessionTypes } from "@walletconnect/types";
@@ -96,8 +97,8 @@ const SYMMETRIC_KEY = /^[0-9a-f]{64}$/;
 const EIP155_NAMESPACE = /^eip155:[1-9][0-9]*$/;
 const EIP155_CHAIN = /^eip155:([1-9][0-9]*)$/;
 const MAX_EIP155_CHAIN_ID = (1n << 256n) - 1n;
-const MAX_SUPPORTED_CHAINS = 32;
-const MAX_SESSION_NAMESPACES = 16;
+const MAX_SESSION_CHAINS = 32;
+const MAX_SESSION_NAMESPACES = MAX_SESSION_CHAINS;
 const MAX_SESSION_METHODS = 32;
 const MAX_SESSION_METHOD_LENGTH = 120;
 const MAX_SESSION_ACCOUNTS = 64;
@@ -239,7 +240,7 @@ export class WalletConnectApprovalFailure extends Error {
 type Client = Awaited<ReturnType<typeof WalletKit.init>>;
 type QualifiedChainResolution = Readonly<{
   readonly outcome: "error";
-  readonly code: 4902 | -32602;
+  readonly code: 4901 | 4902 | -32602;
   readonly message: string;
 }>;
 
@@ -271,6 +272,11 @@ export interface WalletConnectProposalView {
         readonly accountAddress: string;
         readonly chains: readonly string[];
         readonly methods: readonly string[];
+        readonly chainMethods: readonly Readonly<{
+          chainId: string;
+          methods: readonly string[];
+          omittedMethods: readonly string[];
+        }>[];
       }>
     | undefined;
   readonly compatibleWithCurrentCapabilities: boolean;
@@ -282,6 +288,8 @@ type WalletConnectProposalGrant = Readonly<{
   readonly chains: readonly string[];
   readonly methods: readonly string[];
   readonly compatible: boolean;
+  readonly namespaces: SessionTypes.Namespaces | undefined;
+  readonly namespaceFingerprint: `0x${string}` | undefined;
 }>;
 
 type WalletConnectSafeRequester = Readonly<{
@@ -337,6 +345,9 @@ export interface WalletConnectTransactionHandler {
     readonly account: SecretAccount;
     readonly params: unknown;
     readonly expiresAt: number;
+    readonly selectNetwork?: () => ReturnType<
+      WalletConnectChainHandler["switchChain"]
+    >;
     /** Runs after preflight and immediately before the native signer is invoked. */
     readonly recheckImmediatelyBeforeNative?: () => Promise<void>;
   }): Promise<
@@ -345,7 +356,13 @@ export interface WalletConnectTransactionHandler {
         readonly transactionHash: string;
       }>
     | Readonly<{
-        readonly outcome: "rejected" | "unavailable" | "uncertain" | "failed";
+        readonly outcome:
+          | "rejected"
+          | "unavailable"
+          | "uncertain"
+          | "failed"
+          | "invalid-gas-limit"
+          | "select-network";
       }>
   >;
   cancel(): Promise<void>;
@@ -354,14 +371,13 @@ export interface WalletConnectTransactionHandler {
 /** Bounded configured-chain changes; arbitrary RPC URLs never cross WC. */
 export interface WalletConnectChainHandler {
   switchChain(request: {
-    readonly params: unknown;
+    readonly chainId: string;
     readonly requester: Readonly<{
       readonly label: string;
       readonly url: string | null;
     }>;
-  }): Promise<
-    "approved" | "rejected" | "unknown-chain" | "unavailable" | "invalid"
-  >;
+    readonly assertCurrent: () => void;
+  }): Promise<"approved" | "rejected" | "unknown-chain" | "unavailable">;
 }
 
 /** Qualified EIP-5792 execution and status boundary supplied by composition. */
@@ -499,13 +515,12 @@ const safeMetadataText = (value: unknown, limit: number) =>
     : "";
 
 function normalizeSupportedChains(chains: readonly string[]) {
-  if (chains.length === 0 || chains.length > MAX_SUPPORTED_CHAINS) {
+  if (chains.length === 0) {
     throw new Error("Invalid WalletConnect chain capabilities");
   }
   const normalized = new Set<string>();
   for (const chain of chains) {
-    const match = EIP155_CHAIN.exec(chain);
-    if (!match?.[1] || BigInt(match[1]) > MAX_EIP155_CHAIN_ID) {
+    if (!canonicalSessionChain(chain)) {
       throw new Error("Invalid WalletConnect chain capability");
     }
     normalized.add(chain);
@@ -554,37 +569,116 @@ function supportedNamespaces(
   };
 }
 
-function canApproveProposal(
+type ChainMethodCheck = (chainId: string, method: string) => boolean;
+
+function namespaceIncludesChain(
+  namespace: string,
+  chains: readonly string[] | undefined,
+  chainId: string,
+): boolean {
+  return (
+    namespace === chainId ||
+    (namespace === "eip155" && (!chains || chains.includes(chainId)))
+  );
+}
+
+function projectApprovedNamespaces(
   proposal: WalletKitTypes.SessionProposal["params"],
-  account: Account,
-  canPersonalSign: boolean,
-  canEip712V3: boolean,
-  canEip712V4: boolean,
-  canWalletCalls: boolean,
-  canSendTransaction: boolean,
-  canManageChains: boolean,
-  supportedChains: readonly string[],
-  safeMethods: readonly WalletConnectSafeMethod[] = [],
-) {
-  try {
-    buildApprovedNamespaces({
-      proposal,
-      supportedNamespaces: supportedNamespaces(
-        account,
-        canPersonalSign,
-        canEip712V3,
-        canEip712V4,
-        canWalletCalls,
-        canSendTransaction,
-        canManageChains,
-        supportedChains,
-        safeMethods,
+  supported: ReturnType<typeof supportedNamespaces>,
+  supportsMethod: ChainMethodCheck,
+): SessionTypes.Namespaces {
+  const required = Object.entries(proposal.requiredNamespaces);
+  const optional = Object.entries(proposal.optionalNamespaces ?? {});
+  const declarations = [...required, ...optional];
+  const requested = (chain: string, scopes: typeof required) =>
+    scopes.some(([key, scope]) =>
+      namespaceIncludesChain(key, scope.chains, chain),
+    );
+  const { chains, accounts } = supported.eip155;
+  if (chains.length > MAX_SESSION_CHAINS) {
+    const requiredChains = new Set(
+      chains.filter((chain) => requested(chain, required)),
+    );
+    const boundedChains = [
+      ...requiredChains,
+      ...chains.filter(
+        (chain) =>
+          !requiredChains.has(chain) &&
+          (declarations.length === 0 || requested(chain, optional)),
       ),
-    });
-    return true;
-  } catch {
-    return false;
+    ].slice(0, MAX_SESSION_CHAINS);
+    const included = new Set(boundedChains);
+    supported = {
+      eip155: {
+        ...supported.eip155,
+        chains: boundedChains,
+        accounts: accounts.filter((account) =>
+          included.has(account.slice(0, account.lastIndexOf(":"))),
+        ),
+      },
+    };
   }
+  const projected = buildApprovedNamespaces({
+    proposal,
+    supportedNamespaces: supported,
+  });
+  const common = projected.eip155;
+  if (!common) return projected;
+  const perChain = common.accounts.map<
+    [string, SessionTypes.Namespaces[string]]
+  >((account) => {
+    const chain = account.slice(0, account.lastIndexOf(":"));
+    const methods = common.methods.filter(
+      (method) =>
+        supportsMethod(chain, method) &&
+        (declarations.length === 0 ||
+          declarations.some(
+            ([namespace, scope]) =>
+              namespaceIncludesChain(namespace, scope.chains, chain) &&
+              scope.methods.includes(method),
+          )),
+    );
+    return [
+      chain,
+      {
+        chains: [chain],
+        accounts: [account],
+        methods,
+        events: [...common.events],
+      },
+    ];
+  });
+  const first = perChain[0]?.[1];
+  if (!first) return {};
+  if (
+    perChain.every(([, scope]) => sameStringSet(scope.methods, first.methods))
+  ) {
+    return { eip155: { ...common, methods: first.methods } };
+  }
+  // A flat namespace can represent one group. Keep every other scope disjoint.
+  const groups = new Map<string, string[]>();
+  for (const [chain, scope] of perChain) {
+    const key = JSON.stringify(scope.methods);
+    const group = groups.get(key);
+    if (group) group.push(chain);
+    else groups.set(key, [chain]);
+  }
+  const largest = [...groups.values()].sort(
+    (left, right) => right.length - left.length,
+  )[0];
+  if (!largest || largest.length === 1) return Object.fromEntries(perChain);
+  const grouped = perChain.filter(([chain]) => largest.includes(chain));
+  return {
+    eip155: {
+      chains: largest,
+      accounts: grouped.flatMap(([, scope]) => scope.accounts),
+      methods: grouped[0]![1].methods,
+      events: [...common.events],
+    },
+    ...Object.fromEntries(
+      perChain.filter(([chain]) => !largest.includes(chain)),
+    ),
+  };
 }
 
 function createProposalGrant(
@@ -597,39 +691,46 @@ function createProposalGrant(
   canSendTransaction: boolean,
   canManageChains: boolean,
   supportedChains: readonly string[],
+  supportsMethod: ChainMethodCheck,
   safeMethods: readonly WalletConnectSafeMethod[] = [],
 ): WalletConnectProposalGrant | undefined {
   if (!account) return;
-  const chains = Object.freeze([...supportedChains]);
-  const methods = Object.freeze([
-    ...supportedSessionMethods(
-      account,
-      canPersonalSign,
-      canEip712V4,
-      canWalletCalls,
-      canSendTransaction,
-      canManageChains,
-      canEip712V3,
-    ),
-    ...safeMethods,
-  ]);
+  const supported = supportedNamespaces(
+    account,
+    canPersonalSign,
+    canEip712V3,
+    canEip712V4,
+    canWalletCalls,
+    canSendTransaction,
+    canManageChains,
+    supportedChains,
+    safeMethods,
+  );
+  let namespaces: SessionTypes.Namespaces | undefined;
+  let namespaceFingerprint: `0x${string}` | undefined;
+  try {
+    const projected = projectApprovedNamespaces(
+      proposal,
+      supported,
+      supportsMethod,
+    );
+    if (
+      !isConformingNamespaces(proposal.requiredNamespaces, projected, "approve")
+    ) {
+      namespaceFingerprint = approvalNamespaceFingerprint(projected);
+      if (namespaceFingerprint) namespaces = projected;
+    }
+  } catch {
+    // A projection that the SDK cannot approve stays unavailable.
+  }
   return Object.freeze({
     accountId: account.id,
     accountAddress: account.address,
-    chains,
-    methods,
-    compatible: canApproveProposal(
-      proposal,
-      account,
-      canPersonalSign,
-      canEip712V3,
-      canEip712V4,
-      canWalletCalls,
-      canSendTransaction,
-      canManageChains,
-      chains,
-      safeMethods,
-    ),
+    chains: Object.freeze(supported.eip155.chains),
+    methods: Object.freeze(supported.eip155.methods),
+    compatible: namespaces !== undefined,
+    namespaces,
+    namespaceFingerprint,
   });
 }
 
@@ -641,6 +742,7 @@ function sameProposalGrant(
     left?.accountId === right?.accountId &&
     left?.accountAddress === right?.accountAddress &&
     left?.compatible === right?.compatible &&
+    left?.namespaceFingerprint === right?.namespaceFingerprint &&
     left?.chains.length === right?.chains.length &&
     left?.chains.every((chain, index) => chain === right?.chains[index]) &&
     left?.methods.length === right?.methods.length &&
@@ -657,30 +759,34 @@ function inspectProposal(
   const optional = valuesFromNamespaces(proposal.optionalNamespaces);
   const metadata = proposal.proposer.metadata;
   const verification = event.verifyContext.verified.validation;
-  let approved: ReturnType<typeof valuesFromNamespaces> | undefined;
-  if (grantable?.compatible) {
-    try {
-      // Show the same namespace projection used by approveProposal, including
-      // scoped keys and the SDK's empty-proposal semantics.
-      approved = valuesFromNamespaces(
-        buildApprovedNamespaces({
-          proposal,
-          supportedNamespaces: {
-            eip155: {
-              chains: [...grantable.chains],
-              methods: [...grantable.methods],
-              events: [...SUPPORTED_EVENTS],
-              accounts: grantable.chains.map(
-                (chain) => `${chain}:${grantable.accountAddress}`,
-              ),
-            },
-          },
-        }),
-      );
-    } catch {
-      // A failed projection cannot advertise permissions or enable approval.
-    }
-  }
+  const approved = grantable?.namespaces
+    ? createSessionGrant(
+        event.params.pairingTopic,
+        proposal.expiryTimestamp,
+        grantable.namespaces,
+      )
+    : undefined;
+  const requested = [
+    ...Object.entries(proposal.requiredNamespaces),
+    ...Object.entries(proposal.optionalNamespaces ?? {}),
+  ];
+  const chainMethods = approved?.chainApprovals.map(({ chainId, methods }) =>
+    Object.freeze({
+      chainId,
+      methods,
+      omittedMethods: Object.freeze(
+        approved.methods.filter(
+          (method) =>
+            !methods.includes(method) &&
+            requested.some(
+              ([key, scope]) =>
+                namespaceIncludesChain(key, scope.chains, chainId) &&
+                scope.methods.includes(method),
+            ),
+        ),
+      ),
+    }),
+  );
 
   const icons = Array.isArray(metadata.icons)
     ? metadata.icons
@@ -716,6 +822,7 @@ function inspectProposal(
             accountAddress: grantable.accountAddress,
             chains: Object.freeze(approved?.chains ?? []),
             methods: Object.freeze(approved?.methods ?? []),
+            chainMethods: Object.freeze(chainMethods ?? []),
           }),
     compatibleWithCurrentCapabilities:
       grantable?.compatible === true && approved !== undefined,
@@ -816,9 +923,9 @@ function approvalNamespaceFingerprint(
     readonly methods: readonly string[];
   }[] = [];
   let accountCount = 0;
-  let methodCount = 0;
   let chainCount = 0;
-  let eventCount = 0;
+  const distinctMethods = new Set<string>();
+  const distinctEvents = new Set<string>();
   for (const namespace of namespaceKeys.sort()) {
     if (namespace.length === 0 || namespace.length > 120) return;
     const value = (candidate as Record<string, unknown>)[namespace];
@@ -837,14 +944,12 @@ function approvalNamespaceFingerprint(
     const events = record.events;
     const chains = record.chains ?? [];
     accountCount += accounts.length;
-    methodCount += methods.length;
-    eventCount += events.length;
     chainCount += chains.length;
     if (
       accountCount > MAX_SESSION_ACCOUNTS ||
-      methodCount > MAX_SESSION_METHODS ||
-      eventCount > MAX_SESSION_METHODS ||
-      chainCount > MAX_SUPPORTED_CHAINS ||
+      methods.length > MAX_SESSION_METHODS ||
+      events.length > MAX_SESSION_METHODS ||
+      chainCount > MAX_SESSION_CHAINS ||
       accounts.some(
         (value) =>
           typeof value !== "string" ||
@@ -867,6 +972,13 @@ function approvalNamespaceFingerprint(
     ) {
       return;
     }
+    for (const method of methods) distinctMethods.add(method);
+    for (const event of events) distinctEvents.add(event);
+    if (
+      distinctMethods.size > MAX_SESSION_METHODS ||
+      distinctEvents.size > MAX_SESSION_METHODS
+    )
+      return;
     canonical.push({
       namespace,
       accounts: [...accounts].sort(),
@@ -1243,6 +1355,7 @@ export class WalletConnectTransport {
                 this.canSendTransaction(),
                 this.canManageChains(),
                 this.supportedChains,
+                (chain, method) => this.supportsChainMethod(chain, method),
                 this.advertisedSafeMethods(),
               ),
           )
@@ -1634,27 +1747,9 @@ export class WalletConnectTransport {
     const approvalSafetyRuntime = this.safetyRuntime;
     const approvalTopicsBefore = new Set(this.activeSessionTopics());
 
-    let namespaces: ReturnType<typeof buildApprovedNamespaces>;
-    try {
-      namespaces = buildApprovedNamespaces({
-        proposal,
-        supportedNamespaces: supportedNamespaces(
-          account,
-          this.canPersonalSign(),
-          this.canEip712V3(),
-          this.canEip712V4(),
-          this.canWalletCalls(),
-          this.canSendTransaction(),
-          this.canManageChains(),
-          this.supportedChains,
-          this.advertisedSafeMethods(),
-        ),
-      });
-    } catch {
-      throw new WalletConnectApprovalFailure("unsupported-request");
-    }
-    const namespaceFingerprint = approvalNamespaceFingerprint(namespaces);
-    if (!namespaceFingerprint) {
+    const namespaces = currentGrant.namespaces;
+    const namespaceFingerprint = currentGrant.namespaceFingerprint;
+    if (!namespaces || !namespaceFingerprint) {
       throw new WalletConnectApprovalFailure("unsupported-request");
     }
     const approvalDenial = this.createApprovalDenial(
@@ -1752,6 +1847,7 @@ export class WalletConnectTransport {
         this.canSendTransaction(),
         this.canManageChains(),
         this.supportedChains,
+        (chain, method) => this.supportsChainMethod(chain, method),
         this.advertisedSafeMethods(),
       );
     if (authorityChanged || !sessionEstablished || !sessionMatchesApproval) {
@@ -2070,6 +2166,7 @@ export class WalletConnectTransport {
       this.canSendTransaction(),
       this.canManageChains(),
       this.supportedChains,
+      (chain, method) => this.supportsChainMethod(chain, method),
       this.advertisedSafeMethods(),
     );
   }
@@ -2482,7 +2579,8 @@ export class WalletConnectTransport {
       method === EIP712_V3_METHOD ||
       method === EIP712_V4_METHOD ||
       method === WALLET_SEND_CALLS_METHOD ||
-      method === ETH_SEND_TRANSACTION_METHOD
+      method === ETH_SEND_TRANSACTION_METHOD ||
+      method === WALLET_SWITCH_ETHEREUM_CHAIN_METHOD
     ) {
       const run = this.signingQueue.then(() => this.handleRequest(event));
       this.signingQueue = run.catch(() => undefined);
@@ -2834,6 +2932,16 @@ export class WalletConnectTransport {
     );
   }
 
+  private supportsChainMethod(chain: string, method: string): boolean {
+    if (method === ETH_SEND_TRANSACTION_METHOD) {
+      return this.transactionHandler?.supportsChain(chain) === true;
+    }
+    if (WALLET_CALL_SESSION_METHODS.some((name) => name === method)) {
+      return this.walletCallHandler?.supportsChain(chain) === true;
+    }
+    return true;
+  }
+
   private canManageChains() {
     return this.account?.type !== "watch" && this.chainHandler !== undefined;
   }
@@ -2879,7 +2987,8 @@ export class WalletConnectTransport {
         code: 4100 as const,
         message: "Request authority is unavailable.",
       });
-    if (!this.walletCallHandler?.supportsChain(chainId)) {
+    const handler = this.walletCallHandler;
+    if (!handler?.supportsChain(chainId)) {
       return Object.freeze({
         outcome: "error" as const,
         code: 5710 as const,
@@ -2894,10 +3003,12 @@ export class WalletConnectTransport {
       params: request.params,
       expiresAt,
     };
+    const supportsChain = (id: string) => handler.supportsChain(id);
     const bounded = snapshotWalletCallTransportRequestResult(
       input,
       runtime,
       nowSeconds,
+      supportsChain,
     );
     if (bounded.outcome !== "snapshot" || expiresAt === rawExpiry)
       return bounded;
@@ -2908,6 +3019,7 @@ export class WalletConnectTransport {
       { ...input, expiresAt: rawExpiry },
       runtime,
       nowSeconds + rawExpiry - expiresAt,
+      supportsChain,
     );
     if (wire.outcome !== "snapshot") return wire;
     return Object.freeze({
@@ -3034,11 +3146,27 @@ export class WalletConnectTransport {
                 guardrailIntent,
                 identity.expiresAt,
               );
+              this.reAdmitQualifiedRequest(
+                request.execution,
+                authority.account,
+              );
             } catch {
               guardrailFailed = true;
               throw new Error("Wallet-call guardrail admission changed");
             }
           };
+          if (this.chainHandler) {
+            const selection = await this.selectRequestChain(
+              request.execution,
+              authority.account,
+              request.intent.chainId,
+            );
+            if (selection !== "approved") {
+              return selection === "rejected"
+                ? qualifiedRejected()
+                : qualifiedUnauthorized();
+            }
+          }
           return operation();
         },
       );
@@ -3088,6 +3216,65 @@ export class WalletConnectTransport {
         ...(typeof metadata.url === "string" && { url: metadata.url }),
       }),
     });
+  }
+
+  private async selectRequestChain(
+    request: IncomingSessionRequest,
+    account: Account,
+    chainId: string,
+  ) {
+    const handler = this.chainHandler;
+    const requester = this.safeRequester(request.topic);
+    if (!handler || !requester) return "unavailable";
+    const epoch = this.proposalAuthorityEpoch;
+    const assertCurrent = () => {
+      if (
+        epoch !== this.proposalAuthorityEpoch ||
+        this.chainHandler !== handler
+      ) {
+        throw new Error("WalletConnect network selection authority changed");
+      }
+      this.reAdmitQualifiedRequest(request, account);
+    };
+    try {
+      assertCurrent();
+      const selection = await handler.switchChain({
+        chainId,
+        requester,
+        assertCurrent,
+      });
+      if (selection === "approved") assertCurrent();
+      return selection;
+    } catch {
+      return "unavailable";
+    }
+  }
+
+  private reAdmitQualifiedRequest(
+    request: IncomingSessionRequest,
+    account: Account,
+  ) {
+    const current = this.readRequestRuntime(request.topic);
+    const active = this.activeSigning;
+    if (
+      !current ||
+      !sameSigningAccount(current.account, account) ||
+      !this.supportsChainMethod(request.chainId, request.method) ||
+      (active?.topic === request.topic &&
+        active.requestId === request.id &&
+        active.cancelled)
+    ) {
+      throw new Error("WalletConnect request authority changed");
+    }
+    admitSessionRequest(
+      current.grant,
+      request,
+      Math.floor(Date.now() / 1_000),
+      {
+        account: current.account,
+        supportedMethods: current.supportedMethods,
+      },
+    );
   }
 
   /**
@@ -3188,6 +3375,14 @@ export class WalletConnectTransport {
             account: secretAccount,
             params: admitted.params,
             expiresAt: admitted.expiresAt,
+            ...(this.chainHandler && {
+              selectNetwork: () =>
+                this.selectRequestChain(
+                  request,
+                  secretAccount,
+                  admitted.chainId,
+                ),
+            }),
             recheckImmediatelyBeforeNative: async () => {
               try {
                 await this.admitGuardrail(
@@ -3197,6 +3392,7 @@ export class WalletConnectTransport {
                   guardrailIntent,
                   admitted.expiresAt,
                 );
+                this.reAdmitQualifiedRequest(request, secretAccount);
               } catch {
                 guardrailFailed = true;
                 throw new Error("WalletConnect guardrail admission changed");
@@ -3208,24 +3404,29 @@ export class WalletConnectTransport {
       // Re-read and re-admit after native review/submission so an account,
       // session, or capability withdrawal cannot settle a transaction response.
       try {
-        const currentRuntime = this.readRequestRuntime(request.topic);
-        if (!currentRuntime || currentRuntime.account.type === "watch") {
+        if (this.transactionHandler !== handler) {
           return qualifiedUnauthorized();
         }
-        admitSessionRequest(
-          currentRuntime.grant,
-          request,
-          Math.floor(Date.now() / 1_000),
-          {
-            account: currentRuntime.account,
-            supportedMethods: currentRuntime.supportedMethods,
-          },
-        );
+        this.reAdmitQualifiedRequest(request, secretAccount);
       } catch {
         return qualifiedUnauthorized();
       }
       if (guardrailFailed) return qualifiedUnauthorized();
       if (result.outcome === "unavailable") return qualifiedUnauthorized();
+      if (result.outcome === "select-network") {
+        return Object.freeze({
+          outcome: "error" as const,
+          code: 4901 as const,
+          message: "Select the connected app’s network in Wren and try again.",
+        });
+      }
+      if (result.outcome === "invalid-gas-limit") {
+        return Object.freeze({
+          outcome: "error" as const,
+          code: 4100 as const,
+          message: "The app's gas limit is outside Wren's allowed range.",
+        });
+      }
       if (result.outcome === "uncertain" || result.outcome === "failed") {
         return qualifiedIndeterminate();
       }
@@ -3239,24 +3440,30 @@ export class WalletConnectTransport {
       });
     }
 
-    const handler = this.chainHandler;
-    if (!handler) return qualifiedUnauthorized();
-    const chainRequest = {
-      params: admitted.params,
-      requester: runtime.requester as Readonly<{
-        readonly label: string;
-        readonly url: string | null;
-      }>,
-    } as const;
-    const outcome = await handler
-      .switchChain(chainRequest)
-      .catch(() => "unavailable" as const);
+    const params = Array.isArray(admitted.params)
+      ? admitted.params[0]
+      : undefined;
+    const quantity = isRecord(params) ? params.chainId : undefined;
+    if (
+      typeof quantity !== "string" ||
+      !/^0x[1-9a-f][0-9a-f]{0,63}$/.test(quantity)
+    ) {
+      return qualifiedInvalidParams();
+    }
+    const chainId = canonicalSessionChain(
+      "eip155:" + BigInt(quantity).toString(10),
+    );
+    if (!chainId) return qualifiedInvalidParams();
+    const outcome = await this.selectRequestChain(
+      request,
+      runtime.account,
+      chainId,
+    );
     if (outcome === "approved") {
       return Object.freeze({ outcome: "result" as const, value: null });
     }
     if (outcome === "rejected") return qualifiedRejected();
     if (outcome === "unknown-chain") return qualifiedUnknownChain();
-    if (outcome === "invalid") return qualifiedInvalidParams();
     return qualifiedUnauthorized();
   }
 
@@ -4020,7 +4227,6 @@ function sessionViewPermissions(
   const methods = new Set<string>();
   const addresses = new Set<string>();
   let accountCount = 0;
-  let methodCount = 0;
   let chainCount = 0;
 
   for (const namespace of namespaceKeys) {
@@ -4032,7 +4238,11 @@ function sessionViewPermissions(
       return unavailable();
     }
     const record = approval as Record<string, unknown>;
-    if (!Array.isArray(record.methods) || !Array.isArray(record.accounts)) {
+    if (
+      !Array.isArray(record.methods) ||
+      record.methods.length > MAX_SESSION_METHODS ||
+      !Array.isArray(record.accounts)
+    ) {
       return unavailable();
     }
     if (
@@ -4048,7 +4258,7 @@ function sessionViewPermissions(
     if (namespace === "eip155") {
       for (const candidate of (record.chains ?? []) as unknown[]) {
         chainCount += 1;
-        if (chainCount > MAX_SUPPORTED_CHAINS) return unavailable();
+        if (chainCount > MAX_SESSION_CHAINS) return unavailable();
         const chain = canonicalSessionChain(candidate);
         if (chain) localChains.add(chain);
       }
@@ -4086,14 +4296,12 @@ function sessionViewPermissions(
     if (localChains.size === 0) continue;
     for (const chain of localChains) {
       chains.add(chain);
-      if (chains.size > MAX_SUPPORTED_CHAINS) return unavailable();
+      if (chains.size > MAX_SESSION_CHAINS) return unavailable();
     }
     for (const account of localAccounts) {
       if (localChains.has(account.chain)) addresses.add(account.address);
     }
     for (const method of record.methods) {
-      methodCount += 1;
-      if (methodCount > MAX_SESSION_METHODS) return unavailable();
       if (
         typeof method !== "string" ||
         method.length === 0 ||
@@ -4102,6 +4310,7 @@ function sessionViewPermissions(
         return unavailable();
       }
       methods.add(method);
+      if (methods.size > MAX_SESSION_METHODS) return unavailable();
     }
   }
 
@@ -4566,11 +4775,13 @@ function sessionMatchesCapabilities(
   canSendTransaction: boolean,
   canManageChains: boolean,
   supportedChains: readonly string[],
+  supportsMethod: ChainMethodCheck,
   safeMethods: readonly WalletConnectSafeMethod[] = [],
 ) {
   if (
     !Number.isSafeInteger(session.expiry) ||
-    session.expiry <= Date.now() / 1_000
+    session.expiry <= Date.now() / 1_000 ||
+    !sessionViewPermissions(session.namespaces).permissionsAvailable
   ) {
     return false;
   }
@@ -4596,7 +4807,11 @@ function sessionMatchesCapabilities(
     const scopedChain = namespace === "eip155" ? undefined : namespace;
     if (scopedChain && !supportedChains.includes(scopedChain)) return false;
     if (
-      approval.chains?.some((chain) => !supportedChains.includes(chain)) ||
+      approval.chains?.some(
+        (chain) =>
+          !supportedChains.includes(chain) ||
+          (scopedChain !== undefined && scopedChain !== chain),
+      ) ||
       approval.methods.some(
         (method) => typeof method !== "string" || !allowedMethods.has(method),
       ) ||
@@ -4619,7 +4834,16 @@ function sessionMatchesCapabilities(
     }
   }
 
-  return accountCount > 0;
+  return (
+    accountCount > 0 &&
+    createSessionGrant(
+      session.topic,
+      session.expiry,
+      session.namespaces,
+    ).chainApprovals.every(({ chainId, methods }) =>
+      methods.every((method) => supportsMethod(chainId, method)),
+    )
+  );
 }
 
 function sameSigningAccount(

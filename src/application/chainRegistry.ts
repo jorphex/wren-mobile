@@ -4,13 +4,19 @@ import { RpcAdapterError, RpcRouter } from "../adapters/rpc/router";
 import {
   deleteCustomEvmChain,
   readEvmChainRegistry,
+  recordSigningRpcQualification,
   saveEvmChainConfig,
   setEvmChainEnabled as persistChainEnabled,
   setSelectedEvmChain,
 } from "../adapters/sqlite/chains";
 import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
+import {
+  chainSigningProfile,
+  type ChainSigningProfile,
+} from "../domain/chainSigningProfiles";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
 import type { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
+import { qualifySigningRpc } from "./signingReadSession";
 
 export interface ChainRegistrySnapshot {
   readonly chains: readonly EvmChainConfig[];
@@ -19,9 +25,23 @@ export interface ChainRegistrySnapshot {
 
 export type ChainRegistryListener = (origin?: unknown) => void;
 export type ChainRegistryCommitNotification = (origin?: unknown) => void;
+type RetireSigningProfile = (chainId: Eip155ChainId) => Promise<void>;
 
 const listeners = new Set<ChainRegistryListener>();
 let lastPresentationSnapshot: ChainRegistrySnapshot | undefined;
+let signingProfilePublication = Promise.resolve();
+
+/** Join the native profile and SQLite proof from one completed publication. */
+export async function readWithSigningProfiles<Result>(
+  read: () => Promise<Result>,
+): Promise<Result> {
+  for (;;) {
+    const publication = signingProfilePublication;
+    await publication;
+    const result = await read();
+    if (publication === signingProfilePublication) return result;
+  }
+}
 
 /** Last validated in-process snapshot for avoiding a route-transition flash. */
 export function peekChainRegistryPresentationSnapshot():
@@ -80,9 +100,13 @@ export async function selectActiveChain(
   database: SQLiteDatabase,
   nativeAuthority: NativeAuthorityCoordinator,
   id: Eip155ChainId,
+  options?: Readonly<{ origin?: unknown; beforeCommit?: () => void }>,
 ): Promise<void> {
-  await mutateAndNotify(database, nativeAuthority, () =>
-    setSelectedEvmChain(database, id),
+  await mutateAndNotify(
+    database,
+    nativeAuthority,
+    () => setSelectedEvmChain(database, id, options?.beforeCommit),
+    options?.origin,
   );
 }
 
@@ -102,6 +126,7 @@ export async function verifyAndSaveCustomChain(
   database: SQLiteDatabase,
   nativeAuthority: NativeAuthorityCoordinator,
   chain: EvmChainConfig,
+  retireSigningProfile: RetireSigningProfile,
   signal?: AbortSignal,
   notificationOrigin?: unknown,
   notifyCommitted: ChainRegistryCommitNotification = notifyChainRegistryChanged,
@@ -111,7 +136,15 @@ export async function verifyAndSaveCustomChain(
   return mutateAndNotify(
     database,
     nativeAuthority,
-    () => saveEvmChainConfig(database, chain),
+    () => {
+      if (signal?.aborted) throw new RpcAdapterError("unavailable");
+      return saveEvmChainConfig(database, chain, {
+        beforeCreate: async (id) => {
+          await retireSigningProfile(id);
+          if (signal?.aborted) throw new RpcAdapterError("unavailable");
+        },
+      });
+    },
     notificationOrigin,
     notifyCommitted,
   );
@@ -123,12 +156,22 @@ export async function verifyAndSaveChainEndpoints(
   expected: EvmChainConfig,
   edited: EvmChainConfig,
   signal?: AbortSignal,
-  notifyCommitted: ChainRegistryCommitNotification = notifyChainRegistryChanged,
+  options?: Readonly<{
+    qualifyForSigning?: boolean;
+    notifyCommitted?: ChainRegistryCommitNotification;
+  }>,
 ): Promise<EvmChainConfig> {
   if (!sameChainIdentity(expected, edited)) {
     throw new RpcAdapterError("configuration");
   }
   await verifyReachableChainConfig(edited, signal);
+  const profile = options?.qualifyForSigning
+    ? chainSigningProfile(edited.id)
+    : undefined;
+  const qualification = profile?.operations.length
+    ? await qualifySigningRpc(edited, profile, signal)
+    : undefined;
+  if (signal?.aborted) throw new RpcAdapterError("unavailable");
   return mutateAndNotify(
     database,
     nativeAuthority,
@@ -136,14 +179,69 @@ export async function verifyAndSaveChainEndpoints(
       const current = (await readEvmChainRegistry(database)).chains.find(
         ({ id }) => id === expected.id,
       );
+      if (signal?.aborted) throw new RpcAdapterError("unavailable");
       if (!current || !sameChainConfig(current, expected)) {
         throw new RpcAdapterError("configuration");
       }
-      return saveEvmChainConfig(database, edited);
+      const currentQualification =
+        qualification && chainSigningProfile(edited.id) === profile
+          ? qualification
+          : undefined;
+      return saveEvmChainConfig(database, edited, {
+        ...(currentQualification
+          ? { qualification: currentQualification }
+          : {}),
+      });
     },
     undefined,
-    notifyCommitted,
+    options?.notifyCommitted,
   );
+}
+
+export async function verifyConfiguredSigningRpc(
+  database: SQLiteDatabase,
+  nativeAuthority: NativeAuthorityCoordinator,
+  expected: EvmChainConfig,
+  profile: ChainSigningProfile,
+  signal: AbortSignal,
+  installProfile?: () => Promise<() => void>,
+): Promise<boolean> {
+  const qualification = await qualifySigningRpc(expected, profile, signal);
+  if (!qualification) return false;
+  await mutateAndNotify(database, nativeAuthority, async () => {
+    const current = (await readEvmChainRegistry(database)).chains.find(
+      ({ id }) => id === expected.id,
+    );
+    if (signal.aborted) throw new RpcAdapterError("unavailable");
+    if (
+      !current ||
+      !sameChainConfig(current, expected) ||
+      (!installProfile && chainSigningProfile(expected.id) !== profile)
+    ) {
+      throw new RpcAdapterError("configuration");
+    }
+    let finishPublication: (() => void) | undefined;
+    if (installProfile) {
+      signingProfilePublication = new Promise<void>((resolve) => {
+        finishPublication = resolve;
+      });
+    }
+    let publishProfile: (() => void) | undefined;
+    let proofSaved = false;
+    try {
+      publishProfile = await installProfile?.();
+      await recordSigningRpcQualification(database, qualification);
+      proofSaved = true;
+    } finally {
+      try {
+        publishProfile?.();
+      } finally {
+        finishPublication?.();
+      }
+      if (publishProfile && !proofSaved) notifyChainRegistryChanged();
+    }
+  });
+  return true;
 }
 
 async function verifyReachableChainConfig(
@@ -215,10 +313,16 @@ export async function deleteCustomChain(
   database: SQLiteDatabase,
   nativeAuthority: NativeAuthorityCoordinator,
   id: Eip155ChainId,
+  retireSigningProfile: RetireSigningProfile,
 ): Promise<void> {
-  await mutateAndNotify(database, nativeAuthority, () =>
-    deleteCustomEvmChain(database, id),
-  );
+  await mutateAndNotify(database, nativeAuthority, async () => {
+    await deleteCustomEvmChain(database, id);
+    try {
+      await retireSigningProfile(id);
+    } catch {
+      // Startup and registration retry retirement after a committed deletion.
+    }
+  });
 }
 
 async function mutateAndNotify<Result>(

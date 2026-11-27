@@ -1,3 +1,5 @@
+import type { Eip155ChainId } from "../domain/chain";
+import { chainSigningProfile } from "../domain/chainSigningProfiles";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
@@ -114,14 +116,14 @@ async function selectedToken(
   signal?: AbortSignal,
 ): Promise<{
   readonly signerAddress: string;
-  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+  readonly chainId: Eip155ChainId;
   readonly token: PersistedErc20TokenIdentity;
 }> {
   assertExecutionActive(signal);
   let result:
     | {
         readonly signerAddress: string;
-        readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+        readonly chainId: Eip155ChainId;
         readonly token: PersistedErc20TokenIdentity;
       }
     | undefined;
@@ -136,9 +138,7 @@ async function selectedToken(
         !account ||
         account.type === "watch" ||
         account.id !== input.signerId ||
-        (chains.selected.id !== "eip155:1" &&
-          chains.selected.id !== "eip155:11155111" &&
-          chains.selected.id !== "eip155:8453")
+        !chainSigningProfile(chains.selected.id, "erc20-transfer")
       )
         throw new Erc20TransferExecutionError("authority-changed");
       const configFingerprint = computeRpcConfigFingerprint({

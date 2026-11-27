@@ -26,7 +26,10 @@ import {
   buildAdmittedErc20TransferPreflight,
   type Erc20TransferExecutionInput,
 } from "./erc20TransferExecution";
-import { buildContractCallPreflight } from "./contractCallPreflight";
+import {
+  buildContractCallPreflight,
+  type ContractCallPreflightOptions,
+} from "./contractCallPreflight";
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/u;
 const GWEI_SCALE = 1_000_000_000n;
@@ -45,7 +48,7 @@ export class Eip1559FeeEditRuntimeError extends Error {
 export interface Eip1559FeeEditReviewSource {
   readonly operation: TransactionOperation;
   readonly nativeCurrencySymbol: string;
-  readonly hasAdditionalL1Fee: boolean;
+  readonly hasAdditionalNetworkFees: boolean;
   readonly fees: Readonly<{
     readonly maxFeePerGas: bigint;
     readonly maxPriorityFeePerGas: bigint;
@@ -145,7 +148,7 @@ async function persistSource(
     signerAddress: string;
     unsignedTransaction: string;
     nativeCurrencySymbol: string;
-    hasAdditionalL1Fee: boolean;
+    hasAdditionalNetworkFees: boolean;
     createdAt: number;
   }>,
 ): Promise<Eip1559FeeEditReviewSource> {
@@ -156,7 +159,7 @@ async function persistSource(
   return Object.freeze({
     operation,
     nativeCurrencySymbol: input.nativeCurrencySymbol,
-    hasAdditionalL1Fee: input.hasAdditionalL1Fee,
+    hasAdditionalNetworkFees: input.hasAdditionalNetworkFees,
     fees: sourceFees(operation),
   });
 }
@@ -202,7 +205,8 @@ export async function prepareNativeTransferFeeEditSource(
       signerAddress: request.signer.address,
       unsignedTransaction: request.transaction.unsignedSerialized,
       nativeCurrencySymbol: request.chain.currency.symbol,
-      hasAdditionalL1Fee: request.reviewEvidence.additionalFee !== undefined,
+      hasAdditionalNetworkFees:
+        request.reviewEvidence.additionalFee !== undefined,
       createdAt,
     });
   } finally {
@@ -242,7 +246,8 @@ export async function prepareErc20TransferFeeEditSource(
       signerAddress: request.signer.address,
       unsignedTransaction: request.transaction.unsignedSerialized,
       nativeCurrencySymbol: request.chain.currency.symbol,
-      hasAdditionalL1Fee: request.reviewEvidence.additionalFee !== undefined,
+      hasAdditionalNetworkFees:
+        request.reviewEvidence.additionalFee !== undefined,
       createdAt,
     });
   } finally {
@@ -255,7 +260,8 @@ export async function prepareContractCallFeeEditSource(
   database: SQLiteDatabase,
   authority: unknown,
   params: unknown,
-  options: PrepareOptions = {},
+  options: PrepareOptions &
+    Pick<ContractCallPreflightOptions, "requestedGasLimit"> = {},
 ): Promise<Eip1559FeeEditReviewSource> {
   await requireQualificationCapability();
   active(options.signal);
@@ -272,6 +278,9 @@ export async function prepareContractCallFeeEditSource(
       {
         nowMs: clock,
         ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.requestedGasLimit !== undefined && {
+          requestedGasLimit: options.requestedGasLimit,
+        }),
       },
     );
     active(options.signal);
@@ -288,7 +297,7 @@ export async function prepareContractCallFeeEditSource(
       signerAddress: request.signer.address,
       unsignedTransaction: request.transaction.unsignedSerialized,
       nativeCurrencySymbol: request.chain.currency.symbol,
-      hasAdditionalL1Fee:
+      hasAdditionalNetworkFees:
         request.reviewEvidence.additionalFee?.kind === "op-stack-l1-fee",
       createdAt,
     });

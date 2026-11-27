@@ -375,7 +375,7 @@ export default function AssetDetailScreen() {
         actionShelf={
           detail?.canSend &&
           detail.networkEnabled &&
-          isSendSupportedChain(detail.definition.chainId) ? (
+          isSendSupportedChain(detail.definition.chainId, "erc20") ? (
             <WrenActionShelf>
               <WrenButton
                 label={`Send ${detail.definition.symbol}`}

@@ -47,7 +47,8 @@ export function useEip1559FeeControl(
   const [custom, setCustom] = useState<Eip1559FeeEditPreparation>();
   const [gasLimit, setGasLimit] = useState<bigint>();
   const [nativeCurrencySymbol, setNativeCurrencySymbol] = useState<string>();
-  const [hasAdditionalL1Fee, setHasAdditionalL1Fee] = useState(false);
+  const [hasAdditionalNetworkFees, setHasAdditionalNetworkFees] =
+    useState(false);
 
   const retire = useCallback(
     (candidate: Eip1559FeeEditReviewSource | undefined) => {
@@ -75,7 +76,7 @@ export function useEip1559FeeControl(
     setCustom(undefined);
     setGasLimit(undefined);
     setNativeCurrencySymbol(undefined);
-    setHasAdditionalL1Fee(false);
+    setHasAdditionalNetworkFees(false);
   }, [retire]);
 
   useEffect(() => reset, [reset]);
@@ -104,7 +105,7 @@ export function useEip1559FeeControl(
         );
         setGasLimit(transaction.gasLimit);
         setNativeCurrencySymbol(prepared.nativeCurrencySymbol);
-        setHasAdditionalL1Fee(prepared.hasAdditionalL1Fee);
+        setHasAdditionalNetworkFees(prepared.hasAdditionalNetworkFees);
         setMaximum(weiToGwei(prepared.fees.maxFeePerGas));
         setPriority(weiToGwei(prepared.fees.maxPriorityFeePerGas));
         setVisible(true);
@@ -130,7 +131,7 @@ export function useEip1559FeeControl(
     setError(undefined);
     setGasLimit(undefined);
     setNativeCurrencySymbol(undefined);
-    setHasAdditionalL1Fee(false);
+    setHasAdditionalNetworkFees(false);
   }, [retire]);
 
   const consume = useCallback(() => {
@@ -145,7 +146,7 @@ export function useEip1559FeeControl(
     setError(undefined);
     setGasLimit(undefined);
     setNativeCurrencySymbol(undefined);
-    setHasAdditionalL1Fee(false);
+    setHasAdditionalNetworkFees(false);
     return prepared;
   }, [custom]);
 
@@ -234,7 +235,7 @@ export function useEip1559FeeControl(
           {maximumGasCost && nativeCurrencySymbol ? (
             <Text style={styles.maximumCost}>
               Max gas cost: {maximumGasCost} {nativeCurrencySymbol}
-              {hasAdditionalL1Fee ? " + L1 data fee" : ""}
+              {hasAdditionalNetworkFees ? " + OP Stack fees" : ""}
             </Text>
           ) : null}
           <WrenInput

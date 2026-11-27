@@ -8,12 +8,16 @@ import {
   insertContact,
   updateContactMetadata,
 } from "../adapters/sqlite/contacts";
-import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { computeRpcConfigFingerprint, RpcRouter } from "../adapters/rpc/router";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
-import { readEvmChainRegistry } from "../adapters/sqlite/chains";
+import {
+  readEvmChainRegistry,
+  saveEvmChainConfig,
+} from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { clearPendingAccountActivation } from "../adapters/sqlite/pendingAccountActivation";
 import { createSecretAccount } from "../domain/account";
+import { chainSigningProfile } from "../domain/chainSigningProfiles";
 import { createContact } from "../domain/contact";
 import {
   NATIVE_TRANSFER_PREFLIGHT_VALIDATION,
@@ -22,6 +26,7 @@ import {
 import { OP_STACK_GAS_PRICE_ORACLE } from "../domain/opStackFee";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import { resolveSendRecipient } from "./sendRecipient";
+import { buildNativeMax } from "./nativeMax";
 import {
   buildNativeTransferPreflight,
   NativeTransferPreflightAuthorityError,
@@ -242,7 +247,7 @@ function baseReplies(
   oracleAnchor: unknown = block(),
 ): readonly unknown[] {
   const replies = [...successfulReplies()];
-  replies.splice(11, 0, oracleResult, oracleAnchor);
+  replies.splice(11, 0, oracleResult, word(0x10n), oracleAnchor);
   replies[replies.length - 1] = "0x2105";
   return replies;
 }
@@ -339,12 +344,13 @@ describe("native transfer preflight orchestration", () => {
     assert.deepEqual(preflight.evidence.additionalFee, {
       kind: "op-stack-l1-fee",
       l1Fee: 0x123n,
+      operatorFee: 0x10n,
       oracle: OP_STACK_GAS_PRICE_ORACLE,
       unsignedTransaction: preflight.unsignedTransaction.serialized,
     });
     assert.equal(
       preflight.maximumCost,
-      preflight.amount.baseUnits + preflight.maximumFee + 0x123n,
+      preflight.amount.baseUnits + preflight.maximumFee + 0x133n,
     );
     assert.ok(rpc.allowedMethods?.includes("eth_call"));
     const l1Call = session.calls[11];
@@ -365,9 +371,64 @@ describe("native transfer preflight orchestration", () => {
       oracle.decodeFunctionData("getL1Fee", l1Params[0].data)[0],
       preflight.unsignedTransaction.serialized,
     );
-    assert.equal(session.calls[12]?.method, "eth_getBlockByNumber");
+    const operatorCall = session.calls[12];
+    assert.equal(operatorCall?.method, "eth_call");
+    const operatorParams = operatorCall?.params as typeof l1Params;
+    assert.equal(operatorParams[0].to, l1Params[0].to);
+    assert.deepEqual(operatorParams[1], l1Params[1]);
+    assert.equal(
+      new Interface([
+        "function getOperatorFee(uint256 gas) view returns (uint256)",
+      ]).decodeFunctionData("getOperatorFee", operatorParams[0].data)[0],
+      preflight.unsignedTransaction.gasLimit,
+    );
+    assert.equal(session.calls[13]?.method, "eth_getBlockByNumber");
     assert.equal(session.closed, true);
     sqlite.close();
+  });
+
+  test("Max retries with an affordable amount when its Base fee estimate rises", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    try {
+      const base = await selectBase(sqlite, database as never);
+      const recipient = resolveSendRecipient(
+        { kind: "contact", contactId: contact.id },
+        [contact],
+      );
+      const sessions: FakeReadSession[] = [];
+      const rpc = new FakeRpc(
+        new FakeReadSession([]),
+        base.id,
+        computeRpcConfigFingerprint({
+          chainId: base.id,
+          endpoints: base.rpcEndpoints,
+        }),
+      );
+      rpc.openReadSession = async () => {
+        const session = new FakeReadSession(
+          baseReplies(word(sessions.length === 0 ? 0x123n : 0x124n)),
+        );
+        sessions.push(session);
+        return session;
+      };
+      const quote = await buildNativeMax(
+        database as never,
+        rpc,
+        { signerId: signer.id, recipient },
+        () => 1_000,
+      );
+      assert.equal(sessions.length, 3);
+      assert.equal(quote.evidence.additionalFeeEstimate, 0x134n);
+      assert.equal(
+        quote.amountBaseUnits +
+          quote.evidence.executionFeeCap +
+          quote.evidence.additionalFeeEstimate!,
+        2_000_000_000_000_000_000n,
+      );
+      assert.ok(sessions.every(({ closed }) => closed));
+    } finally {
+      sqlite.close();
+    }
   });
 
   test("fails closed on malformed or reorged Base fee evidence", async () => {
@@ -459,9 +520,9 @@ describe("native transfer preflight orchestration", () => {
     );
     assert.deepEqual(session.calls[0]?.params, ["latest", false]);
     for (const index of [1, 2, 3, 4]) {
-      assert.equal(
+      assert.deepEqual(
         (session.calls[index]?.params as readonly unknown[])[1],
-        ANCHOR_HASH,
+        { blockHash: ANCHOR_HASH, requireCanonical: true },
       );
     }
     assert.deepEqual(session.calls[7]?.params, ["0x20", false]);
@@ -661,6 +722,101 @@ describe("native transfer preflight orchestration", () => {
       ],
     );
     sqlite.close();
+  });
+
+  test("restarts the whole preflight on a verified standby when the primary lacks simulation", async () => {
+    const { sqlite, database, signer, contact } = await fixture();
+    try {
+      const chain = (await readEvmChainRegistry(database as never)).selected;
+      const profile = chainSigningProfile(chain.id);
+      assert.ok(profile?.referenceHash);
+      const primary = {
+        id: "primary",
+        url: "https://primary.example/rpc",
+        enabled: true,
+      };
+      const standby = {
+        id: "standby",
+        url: "https://standby.example/rpc",
+        enabled: true,
+      };
+      const endpoints = [primary, standby];
+      await saveEvmChainConfig(database as never, {
+        ...chain,
+        rpcEndpoints: endpoints,
+      });
+      const primaryReplies = [...successfulReplies()];
+      const standbyReplies = [...successfulReplies()];
+      const calls: { url: string; method: string; params: unknown }[] = [];
+      const rpc = new RpcRouter({
+        chainId: chain.id,
+        endpoints,
+        transport: {
+          async fetch(url, init) {
+            const { id, method, params } = JSON.parse(String(init.body));
+            calls.push({ url, method, params });
+            if (url === primary.url && method === "eth_simulateV1") {
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id,
+                  error: { code: -32601, message: "Method not found" },
+                }),
+              );
+            }
+            const localIndex = calls.filter((call) => call.url === url).length;
+            const result =
+              localIndex === 1
+                ? "0x1"
+                : localIndex === 2
+                  ? {
+                      number: profile.referenceBlock,
+                      hash: profile.referenceHash,
+                    }
+                  : (url === primary.url
+                      ? primaryReplies
+                      : standbyReplies
+                    ).shift();
+            return new Response(JSON.stringify({ jsonrpc: "2.0", id, result }));
+          },
+        },
+      });
+      const preflight = await buildNativeTransferPreflight(
+        database as never,
+        rpc,
+        {
+          signerId: signer.id,
+          recipient: resolveSendRecipient(
+            { kind: "contact", contactId: contact.id },
+            [contact],
+          ),
+          amountDecimal: "1",
+        },
+      );
+      assert.equal(preflight.evidence.simulation.gasUsed, 21_000n);
+      const primarySimulation = calls.findIndex(
+        ({ url, method }) => url === primary.url && method === "eth_simulateV1",
+      );
+      assert.ok(primarySimulation > 0);
+      assert.ok(
+        calls
+          .slice(0, primarySimulation + 1)
+          .every(({ url }) => url === primary.url),
+      );
+      const standbyCalls = calls.slice(primarySimulation + 1);
+      assert.ok(standbyCalls.every(({ url }) => url === standby.url));
+      assert.deepEqual(
+        standbyCalls.slice(0, 3).map(({ method, params }) => [method, params]),
+        [
+          ["eth_chainId", []],
+          ["eth_getBlockByNumber", [profile.referenceBlock, false]],
+          ["eth_getBlockByNumber", ["latest", false]],
+        ],
+      );
+      assert.equal(standbyReplies.length, 0);
+    } finally {
+      sqlite.close();
+    }
   });
 
   test("rejects a pinned endpoint whose chain changes before return", async () => {

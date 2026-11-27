@@ -574,6 +574,30 @@ describe("native transfer preflight", () => {
       maxPriorityFeePerGas: "0x10",
       maxFeePerGas: "0x2b",
     });
+    const polygon = deriveEip1559FeeInput(
+      feeHistory,
+      "0x14",
+      "0x14",
+      "eip155:137",
+    );
+    assert.equal(BigInt(polygon.maxPriorityFeePerGas), 25_000_000_000n);
+    assert.equal(BigInt(polygon.maxFeePerGas), 25_000_000_027n);
+    const bscFeeHistory = {
+      ...feeHistory,
+      baseFeePerGas: Array.from({ length: 21 }, () => "0x0"),
+    };
+    assert.deepEqual(
+      deriveEip1559FeeInput(bscFeeHistory, "0x14", "0x0", "eip155:56"),
+      {
+        kind: "eip1559",
+        nextBaseFeePerGas: "0x0",
+        maxPriorityFeePerGas: "0x10",
+        maxFeePerGas: "0x10",
+      },
+    );
+    assert.throws(() =>
+      deriveEip1559FeeInput(feeHistory, "0x14", "0x14", "eip155:56"),
+    );
     assert.throws(() =>
       deriveEip1559FeeInput(
         {

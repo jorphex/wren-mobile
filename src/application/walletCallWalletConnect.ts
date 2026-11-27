@@ -6,6 +6,7 @@ import {
   WalletCallIntentError,
   type WalletCallIntent,
 } from "../domain/walletCallIntent";
+import { isWalletCallNativeSupportedChain } from "../domain/walletCallNative";
 import {
   parseWalletCallCapabilitiesParams,
   parseWalletCallStatusParams,
@@ -228,6 +229,9 @@ export function snapshotWalletCallTransportRequestResult(
   envelope: WalletCallTransportEnvelope,
   runtime: WalletCallExecutionRuntime,
   nowSeconds: number,
+  supportsBundleChain: (
+    chainId: string,
+  ) => boolean = isWalletCallNativeSupportedChain,
 ): WalletCallTransportSnapshotResult {
   try {
     if (
@@ -310,7 +314,12 @@ export function snapshotWalletCallTransportRequestResult(
         envelope.params,
         runtime.account.address,
       );
-      const value = walletCallCapabilitiesResult(runtime.grant.chains, query);
+      const chains = runtime.grant.chains.filter(
+        (id) =>
+          supportsBundleChain(id) &&
+          approved(runtime, WALLET_SEND_CALLS_METHOD, id),
+      );
+      const value = walletCallCapabilitiesResult(chains, query);
       request = Object.freeze({ kind: "capabilities", method, value });
       canonical = [
         chainId,

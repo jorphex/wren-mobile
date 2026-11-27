@@ -191,7 +191,7 @@ function contractReplies(chainId = "0x1"): readonly unknown[] {
     feeHistory(),
     "0xc350",
     block(),
-    ...(chainId === "0x2105" ? [word(123n), block()] : []),
+    ...(chainId === "0x2105" ? [word(123n), word(16n), block()] : []),
     [
       {
         number: "0x21",

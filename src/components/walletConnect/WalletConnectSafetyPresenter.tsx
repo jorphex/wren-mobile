@@ -10,6 +10,7 @@ import { WrenButton } from "../WrenButton";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
+import { useAppPrivacyCovered } from "../privacy/AppPrivacyCover";
 
 export type WalletConnectSafetyPresenterProps = Readonly<{
   readonly busy: boolean;
@@ -24,6 +25,7 @@ export type WalletConnectSafetyPresenterProps = Readonly<{
     fingerprint: string,
   ) => boolean;
   readonly onRejectGuardrailWarning: (reviewId: string) => boolean;
+  readonly onResolveChainSwitch: (approved: boolean) => void;
 }>;
 
 /** Provider-owned, route-independent bounded review evidence. */
@@ -34,12 +36,15 @@ export function WalletConnectSafetyPresenter({
   onRejectSafeReview,
   onApproveGuardrailWarning,
   onRejectGuardrailWarning,
+  onResolveChainSwitch,
 }: WalletConnectSafetyPresenterProps) {
   const safe = state.safeMethodReview;
   const failedSafeReview =
     safe !== undefined &&
     state.message === WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE;
   const warning = state.guardrailWarning;
+  const chainSwitch = state.chainSwitch;
+  const covered = useAppPrivacyCovered();
   return (
     <>
       <WrenReviewOverlay
@@ -83,6 +88,40 @@ export function WalletConnectSafetyPresenter({
         visible={warning !== undefined}
       >
         {warning ? <GuardrailWarningFacts warning={warning} /> : null}
+      </WrenReviewOverlay>
+      <WrenReviewOverlay
+        cancelLabel="Keep current network"
+        confirmLabel="Switch network"
+        consequence="This changes Wren’s active network. Transaction approval happens in a separate review."
+        onCancel={() => onResolveChainSwitch(false)}
+        onConfirm={() => onResolveChainSwitch(true)}
+        title={
+          chainSwitch
+            ? `Switch to ${chainSwitch.chainName}?`
+            : "Switch network?"
+        }
+        visible={chainSwitch !== undefined && !covered && !safe && !warning}
+      >
+        {chainSwitch ? (
+          <WrenLedgerSection title="Network switch">
+            <WrenFactRow
+              label="Connected app"
+              value={chainSwitch.requester.label}
+            />
+            {chainSwitch.requester.url ? (
+              <WrenFactRow
+                label="Origin"
+                value={chainSwitch.requester.url}
+                valueRole="technical"
+              />
+            ) : null}
+            <WrenFactRow
+              label="Chain"
+              value={chainSwitch.chainId}
+              valueRole="technical"
+            />
+          </WrenLedgerSection>
+        ) : null}
       </WrenReviewOverlay>
     </>
   );

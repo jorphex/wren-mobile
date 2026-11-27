@@ -1,3 +1,4 @@
+import { chainSigningProfile } from "../domain/chainSigningProfiles";
 import { getRandomBytesAsync } from "expo-crypto";
 import type { SQLiteDatabase } from "expo-sqlite";
 
@@ -14,13 +15,12 @@ import {
   readWalletCallOperationStatus,
 } from "../adapters/sqlite/walletCallOperations";
 import {
-  type WalletConnectChainHandler,
   type WalletConnectTransactionHandler,
   type WalletConnectWalletCallHandler,
 } from "../adapters/walletConnect/client";
 import type { SecretAccount } from "../domain/account";
+import { MAX_CONTRACT_CALL_GAS_LIMIT } from "../domain/contractCallPreflight";
 import { WALLETCONNECT_TRANSACTION_FIELDS } from "../domain/walletConnect";
-import { canonicalizeEip155ChainId, type Eip155ChainId } from "../domain/chain";
 import {
   getAddress,
   formatUnits,
@@ -50,8 +50,7 @@ import {
   prepareNativeTransferFeeEditSource,
   type Eip1559FeeEditReviewSource,
 } from "./eip1559FeeEditRuntime.native";
-import { selectActiveChain } from "./chainRegistry";
-import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
+import { ContractCallPreflightAuthorityError } from "./contractCallPreflight";
 import {
   recoverWalletCallOperations,
   setWalletCallBundleProcessActive,
@@ -62,6 +61,7 @@ export interface ProductionWalletCallHandlerOptions {
   readonly showStatus: (
     status: WalletCallOperationStatusResult,
   ) => Promise<void> | void;
+  readonly supportsChain: (chainId: string) => boolean;
   readonly nowSeconds?: () => number;
   readonly nowMs?: () => number;
 }
@@ -89,7 +89,9 @@ export function createProductionWalletCallHandler(
   };
 
   const handler: WalletConnectWalletCallHandler = {
-    supportsChain: isWalletCallNativeSupportedChain,
+    supportsChain: (chainId) =>
+      isWalletCallNativeSupportedChain(chainId) &&
+      options.supportsChain(chainId),
     async executeSendCalls(request, readRuntime) {
       const status = await nativeVault.getStatus();
       if (
@@ -270,6 +272,7 @@ type WalletConnectTransaction = Readonly<{
   readonly to: string;
   readonly value: bigint;
   readonly data: `0x${string}`;
+  readonly requestedGasLimit?: bigint;
   readonly fees?: Readonly<{
     readonly maxFeePerGas: bigint;
     readonly maxPriorityFeePerGas: bigint;
@@ -306,10 +309,9 @@ function chainQuantity(chainId: string): `0x${string}` | undefined {
 }
 
 /**
- * Captures exactly the safe subset Wren can faithfully rebuild. Wallet-supplied
- * Nonce, gas, type, access-list, and blob semantics are rejected rather than
- * silently replaced. An exact EIP-1559 fee pair is admitted only through the
- * independent fee-edit proof and protected review.
+ * Capture the fields Wren can bind to the exact review. A contract request's
+ * gas limit must pass independent preflight. An EIP-1559 fee pair needs the
+ * fee-edit proof. Nonce, type, access-list, and blob fields are unsupported.
  */
 function parseWalletConnectTransaction(
   candidate: unknown,
@@ -364,6 +366,24 @@ function parseWalletConnectTransaction(
   ) {
     return;
   }
+  let requestedGasLimit: bigint | undefined;
+  if (record.gas !== undefined) {
+    if (
+      rawData === "0x" ||
+      typeof record.gas !== "string" ||
+      record.gas.length > 8 ||
+      !QUANTITY.test(record.gas)
+    ) {
+      return;
+    }
+    requestedGasLimit = BigInt(record.gas);
+    if (
+      requestedGasLimit === 0n ||
+      requestedGasLimit > MAX_CONTRACT_CALL_GAS_LIMIT
+    ) {
+      return;
+    }
+  }
   const hasMaximum = record.maxFeePerGas !== undefined;
   const hasPriority = record.maxPriorityFeePerGas !== undefined;
   if (hasMaximum !== hasPriority) return;
@@ -397,6 +417,7 @@ function parseWalletConnectTransaction(
     to,
     value,
     data: rawData as `0x${string}`,
+    ...(requestedGasLimit !== undefined && { requestedGasLimit }),
     ...(fees === undefined ? {} : { fees }),
   });
 }
@@ -454,14 +475,15 @@ function opaqueRequestIdentity(topic: string, id: number): string {
  */
 export function createProductionWalletConnectTransactionHandler(
   database: SQLiteDatabase,
+  supportsChain: (chainId: string) => boolean,
 ): WalletConnectTransactionHandler {
   let active: AbortController | undefined;
   return Object.freeze({
     supportsChain(chainId: string) {
       return (
-        chainId === "eip155:1" ||
-        chainId === "eip155:8453" ||
-        chainId === "eip155:11155111"
+        supportsChain(chainId) &&
+        chainSigningProfile(chainId, "contract-call") !== undefined &&
+        chainSigningProfile(chainId, "native-transfer") !== undefined
       );
     },
     async executeSendTransaction(
@@ -481,15 +503,27 @@ export function createProductionWalletConnectTransactionHandler(
       if (parsed.fees && status.canEditEip1559Fees !== true) {
         return Object.freeze({ outcome: "unavailable" as const });
       }
-      const registry = await readEvmChainRegistry(database).catch(
+      let registry = await readEvmChainRegistry(database).catch(
         () => undefined,
       );
-      if (
-        !registry ||
-        registry.selected.id !== request.chainId ||
-        !registry.selected.enabled
-      ) {
+      if (!registry || !supportsChain(request.chainId)) {
         return Object.freeze({ outcome: "unavailable" as const });
+      }
+      if (registry.selected.id !== request.chainId) {
+        if (!request.selectNetwork)
+          return Object.freeze({ outcome: "select-network" as const });
+        const selection = await request.selectNetwork();
+        if (selection === "rejected")
+          return Object.freeze({ outcome: "rejected" as const });
+        if (selection !== "approved")
+          return Object.freeze({ outcome: "unavailable" as const });
+        registry = await readEvmChainRegistry(database).catch(() => undefined);
+        if (
+          registry?.selected.id !== request.chainId ||
+          !supportsChain(request.chainId)
+        ) {
+          return Object.freeze({ outcome: "unavailable" as const });
+        }
       }
       active?.abort();
       const controller = new AbortController();
@@ -504,6 +538,7 @@ export function createProductionWalletConnectTransactionHandler(
         };
         const nativeInput = {
           signerId: request.account.id,
+          expectedChainId: request.chainId,
           recipient: { kind: "address" as const, address: parsed.to },
           amountDecimal: formatUnits(
             parsed.value,
@@ -567,12 +602,18 @@ export function createProductionWalletConnectTransactionHandler(
           parsed.data !== "0x" &&
           status.canSignContractCall === true
         ) {
+          const contractOptions = {
+            ...executionOptions,
+            ...(parsed.requestedGasLimit !== undefined && {
+              requestedGasLimit: parsed.requestedGasLimit,
+            }),
+          };
           if (parsed.fees) {
             feeSource = await prepareContractCallFeeEditSource(
               database,
               authority,
               params,
-              { signal: controller.signal },
+              contractOptions,
             );
             const edit = await requestedFeeEdit(
               database,
@@ -585,20 +626,20 @@ export function createProductionWalletConnectTransactionHandler(
                   authority,
                   params,
                   edit,
-                  executionOptions,
+                  contractOptions,
                 )
               : await executeAndSubmitContractCall(
                   database,
                   authority,
                   params,
-                  executionOptions,
+                  contractOptions,
                 );
           } else {
             result = await executeAndSubmitContractCall(
               database,
               authority,
               params,
-              executionOptions,
+              contractOptions,
             );
           }
         }
@@ -619,7 +660,13 @@ export function createProductionWalletConnectTransactionHandler(
         return Object.freeze({
           outcome: terminal?.outcome === "rejected" ? "rejected" : "failed",
         });
-      } catch {
+      } catch (error) {
+        if (
+          error instanceof ContractCallPreflightAuthorityError &&
+          error.code === "gas-limit-out-of-range"
+        ) {
+          return Object.freeze({ outcome: "invalid-gas-limit" as const });
+        }
         return Object.freeze({ outcome: "failed" as const });
       } finally {
         if (feeSource) {
@@ -635,77 +682,6 @@ export function createProductionWalletConnectTransactionHandler(
       active?.abort();
       active = undefined;
       await cancelProductionTransactionExecution();
-    },
-  });
-}
-
-/** WC may select only an already-enabled local chain after an explicit review. */
-export function createProductionWalletConnectChainHandler(
-  database: SQLiteDatabase,
-  options: Readonly<{
-    readonly confirmSwitch: (
-      review: Readonly<{
-        readonly requester: Readonly<{
-          readonly label: string;
-          readonly url: string | null;
-        }>;
-        readonly chainId: Eip155ChainId;
-        readonly chainName: string;
-      }>,
-    ) => Promise<boolean>;
-  }>,
-): WalletConnectChainHandler {
-  return Object.freeze({
-    async switchChain(
-      request: Parameters<WalletConnectChainHandler["switchChain"]>[0],
-    ) {
-      const params = request.params;
-      if (!Array.isArray(params) || params.length !== 1) return "invalid";
-      const candidate = exactRecord(params[0]);
-      if (
-        !candidate ||
-        Object.keys(candidate).length !== 1 ||
-        typeof candidate.chainId !== "string" ||
-        !QUANTITY.test(candidate.chainId)
-      )
-        return "invalid";
-      let chainId: Eip155ChainId;
-      try {
-        chainId = canonicalizeEip155ChainId(
-          `eip155:${BigInt(candidate.chainId).toString(10)}`,
-        );
-      } catch {
-        return "invalid";
-      }
-      const registry = await readEvmChainRegistry(database).catch(
-        () => undefined,
-      );
-      const chain = registry?.chains.find(
-        (candidate) => candidate.id === chainId && candidate.enabled,
-      );
-      if (!chain) return "unknown-chain";
-      if (
-        !(await options
-          .confirmSwitch(
-            Object.freeze({
-              requester: request.requester,
-              chainId,
-              chainName: chain.name,
-            }),
-          )
-          .catch(() => false))
-      ) {
-        return "rejected";
-      }
-      await selectActiveChain(
-        database,
-        nativeAuthorityCoordinator,
-        chainId,
-      ).catch(() => undefined);
-      return (await readEvmChainRegistry(database).catch(() => undefined))
-        ?.selected.id === chainId
-        ? "approved"
-        : "unavailable";
     },
   });
 }

@@ -492,6 +492,47 @@ test("caps read-session calls and closes after the cap is exceeded", async () =>
   await assert.rejects(() => session.request("eth_blockNumber", []));
 });
 
+test("pins signing reads to the first endpoint with the exact reference block", async () => {
+  const reference = { number: "0x0", hash: `0x${"1".repeat(64)}` };
+  const otherHash = `0x${"2".repeat(64)}`;
+  let matched = false;
+  const referenceUrls: string[] = [];
+  const rpc = router({
+    async fetch(url, init) {
+      const body = JSON.parse(String(init.body));
+      if (body.method === "eth_getBlockByNumber") {
+        referenceUrls.push(url);
+        assert.deepEqual(body.params, ["0x0", false]);
+        return replyTo(init, {
+          number: "0x0",
+          hash: matched && url === endpointB.url ? reference.hash : otherHash,
+        });
+      }
+      if (body.method === "eth_blockNumber") assert.equal(url, endpointB.url);
+      return replyTo(init, "0x1");
+    },
+  });
+  const options = { referenceBlock: reference, maxCalls: 17 };
+  await assert.rejects(() => rpc.openReadSession(READ_METHODS, options), {
+    code: "wrong-chain",
+  });
+  assert.deepEqual(referenceUrls, [endpointA.url, endpointB.url]);
+  referenceUrls.length = 0;
+  matched = true;
+  const session = await rpc.openReadSession(READ_METHODS, options);
+  try {
+    assert.deepEqual(referenceUrls, [endpointA.url, endpointB.url]);
+    for (let index = 0; index < 17; index++) {
+      assert.equal(await session.request("eth_blockNumber"), "0x1");
+    }
+    await assert.rejects(() => session.request("eth_blockNumber"), {
+      code: "unavailable",
+    });
+  } finally {
+    session.close();
+  }
+});
+
 test("expires a read session at its overall deadline", async () => {
   let calls = 0;
   const rpc = new RpcRouter({

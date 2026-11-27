@@ -114,7 +114,7 @@ export function HomeWalletConnectPresenter({
     proposal.grantable.accountId === proposalAuthority.account.id &&
     proposal.grantable.accountAddress === proposalAuthority.account.address &&
     proposalAuthority.revision > 0;
-  const grantedMethods = proposal?.grantable?.methods ?? [];
+  const chainMethods = proposal?.grantable?.chainMethods ?? [];
   const ungrantedMethods = proposal
     ? ungrantedWalletConnectValues(
         proposal.requestedMethods,
@@ -141,6 +141,13 @@ export function HomeWalletConnectPresenter({
       value.startsWith("eip155:") ? presentChains([value]) : value,
     ),
     ...ungrantedMethods.map((value) => presentWalletConnectMethods([value])),
+    ...chainMethods.flatMap(({ chainId, omittedMethods }) =>
+      omittedMethods.length > 0
+        ? [
+            `${presentWalletConnectMethods(omittedMethods)} on ${presentChains([chainId])}`,
+          ]
+        : [],
+    ),
   ];
   const notGrantedText =
     notGranted.length > 0 ? ` Not granted: ${notGranted.join(", ")}.` : "";
@@ -227,15 +234,18 @@ export function HomeWalletConnectPresenter({
                 value={proposalAuthority.account?.address ?? "Not available"}
                 valueRole="technical"
               />
-              <WrenFactRow
-                label="Networks"
-                value={presentChains(proposal.grantable?.chains ?? [])}
-              />
-              <WrenFactRow
-                label="Methods"
-                value={presentWalletConnectMethods(grantedMethods)}
-                valueRole="technical"
-              />
+              {chainMethods.length === 0 ? (
+                <WrenFactRow label="Networks" value="None" />
+              ) : (
+                chainMethods.map(({ chainId, methods }) => (
+                  <WrenFactRow
+                    key={chainId}
+                    label={presentChains([chainId])}
+                    value={presentWalletConnectMethods(methods)}
+                    valueRole="technical"
+                  />
+                ))
+              )}
               <WrenFactRow
                 label="Request deadline"
                 value={formatWalletConnectSessionExpiry(proposal.expiresAt)}

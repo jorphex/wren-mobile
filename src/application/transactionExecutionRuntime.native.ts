@@ -62,20 +62,24 @@ export interface ProductionTransactionOptions {
   readonly afterNativeSigning?: (operationId: string) => void | Promise<void>;
 }
 
+type ContractCallTransactionOptions = ProductionTransactionOptions &
+  Pick<ContractCallExecutionOptions, "requestedGasLimit">;
+
 /** Distribution remains incapable of starting a native-transfer execution. */
 export const NATIVE_TRANSFER_EXECUTION_ENABLED: boolean = false;
 
 function submissionPorts(): NativeTransferSubmissionPorts {
-  return Object.freeze({
+  return Object.freeze<NativeTransferSubmissionPorts>({
     createReadPort: (chain: EvmChainConfig) =>
       new RpcRouter({
         chainId: chain.id,
         endpoints: chain.rpcEndpoints,
       }),
-    createSubmissionPort: (chain: EvmChainConfig) =>
+    createSubmissionPort: (chain, referenceBlock) =>
       createRawTransactionSubmissionAdapter({
         chainId: chain.id,
         endpoints: chain.rpcEndpoints,
+        referenceBlock,
       }),
   });
 }
@@ -290,7 +294,7 @@ export async function executeAndSubmitContractCall(
   database: SQLiteDatabase,
   authorityCandidate: unknown,
   paramsCandidate: unknown,
-  options: ProductionTransactionOptions = {},
+  options: ContractCallTransactionOptions = {},
 ): Promise<
   ProductionTransactionResult<
     Exclude<ContractCallSigningAuthorization, { readonly outcome: "signed" }>
@@ -299,6 +303,9 @@ export async function executeAndSubmitContractCall(
   const rpc = await currentRpc(database);
   const executionOptions: ContractCallExecutionOptions = {
     randomBytes: getRandomBytesAsync,
+    ...(options.requestedGasLimit !== undefined && {
+      requestedGasLimit: options.requestedGasLimit,
+    }),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.nowMs ? { nowMs: options.nowMs } : {}),
     ...(options.beforeNativeSigning && {
@@ -329,7 +336,7 @@ export async function executeAndSubmitContractCallFeeEdit(
   authorityCandidate: unknown,
   paramsCandidate: unknown,
   feeEdit: Eip1559FeeEditPreparation,
-  options: ProductionTransactionOptions = {},
+  options: ContractCallTransactionOptions = {},
 ): Promise<
   ProductionTransactionResult<
     Exclude<ContractCallSigningAuthorization, { readonly outcome: "signed" }>
@@ -346,6 +353,9 @@ export async function executeAndSubmitContractCallFeeEdit(
   const rpc = await currentRpc(database);
   const executionOptions: ContractCallExecutionOptions = {
     randomBytes: getRandomBytesAsync,
+    ...(options.requestedGasLimit !== undefined && {
+      requestedGasLimit: options.requestedGasLimit,
+    }),
     ...(options.nowMs ? { nowMs: options.nowMs } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.beforeNativeSigning && {

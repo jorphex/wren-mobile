@@ -5,6 +5,7 @@ import { computeRpcConfigFingerprint, RpcRouter } from "../adapters/rpc/router";
 import { createRawTransactionSubmissionAdapter } from "../adapters/rpc/rawTransactionSubmission";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
+import { transactionRpcReference } from "../adapters/sqlite/transactionOperations";
 import {
   createTransactionReplacementRepository,
   listTransactionReplacementAttempts,
@@ -178,6 +179,12 @@ type RuntimeAttemptInput = Parameters<
 
 function fail(code: TransactionReplacementRuntimeErrorCode): never {
   throw new TransactionReplacementRuntimeError(code);
+}
+
+function replacementRpcReference(chain: EvmChainConfig) {
+  const reference = transactionRpcReference({ chainId: chain.id });
+  if (!reference) fail("rpc-invalid");
+  return reference;
 }
 
 function opStackL1FeeResult(value: unknown): bigint {
@@ -574,7 +581,9 @@ function createPreflightPort(
         ) {
           fail("authority-changed");
         }
-        session = await rpc.openReadSession(PREFLIGHT_METHODS);
+        session = await rpc.openReadSession(PREFLIGHT_METHODS, {
+          referenceBlock: replacementRpcReference(initial.chain),
+        });
         const chainId = quantity(await session.request("eth_chainId"));
         if (chainId !== BigInt(initial.chain.id.slice(7))) fail("rpc-invalid");
         const anchor = parseBlock(
@@ -850,6 +859,7 @@ function createSubmissionPort(
       createRawTransactionSubmissionAdapter({
         chainId: chain.id,
         endpoints: chain.rpcEndpoints,
+        referenceBlock: replacementRpcReference(chain),
       }));
   return Object.freeze({
     async submitReplacement(input: SubmissionPortInput) {
@@ -951,7 +961,9 @@ function createReceiptPort(
           rpc.getConfigFingerprint() !== input.configFingerprint
         )
           fail("authority-changed");
-        session = await rpc.openReadSession(RECEIPT_METHODS);
+        session = await rpc.openReadSession(RECEIPT_METHODS, {
+          referenceBlock: replacementRpcReference(initialChain),
+        });
         const pinned = session;
         if (!pinned) fail("rpc-invalid");
         const canonicalReceipt = async (

@@ -13,25 +13,26 @@ use std::{
 };
 
 use wren_core::{
-    CONTRACT_CALL_REVIEW_SCHEMA_VERSION, ContractCallError, CoreError, DEFAULT_EVM_DERIVATION_PATH,
-    ERC20_TRANSFER_REVIEW_SCHEMA_VERSION, Eip712V4Error, Eip1559ReplacementAdmission,
-    Eip1559ReplacementError, Eip1559ReplacementKind, Erc20TransferAdmission, Erc20TransferError,
-    EvmAddress, MAX_CONTRACT_CALL_CODE_LENGTH, MAX_CONTRACT_CALL_DATA_LENGTH,
-    MAX_CONTRACT_CALL_SIGNED_LENGTH, MAX_CONTRACT_CALL_UNSIGNED_LENGTH,
-    MAX_EIP712_V3_CHAIN_ID_LENGTH, MAX_EIP712_V3_PAYLOAD_LENGTH, MAX_EIP712_V3_REVIEW_LENGTH,
-    MAX_EIP712_V4_CHAIN_ID_LENGTH, MAX_EIP712_V4_PAYLOAD_LENGTH, MAX_EIP712_V4_REVIEW_LENGTH,
-    MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH, MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH,
-    MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH, MAX_EIP7702_REVOKE_SIGNED_LENGTH,
-    MAX_EIP7702_REVOKE_UNSIGNED_LENGTH, MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH,
-    MAX_WEB3_KEYSTORE_LENGTH, MAX_WEB3_KEYSTORE_PASSWORD_LENGTH, NativeTransferError,
-    SecretMnemonic, SecretPrivateKey, VAULT_AAD_LENGTH, VAULT_CIPHERTEXT_LENGTH,
-    VAULT_ENVELOPE_LENGTH, VAULT_ID_LENGTH, VAULT_NONCE_LENGTH, VAULT_PLAINTEXT_LENGTH,
-    VAULT_TAG_LENGTH, VaultEnvelope, VaultEnvelopeHeader, VaultId, VaultSecret, Web3KeystoreError,
+    CONTRACT_CALL_REVIEW_SCHEMA_VERSION, ContractCallAdmission, ContractCallError, CoreError,
+    DEFAULT_EVM_DERIVATION_PATH, ERC20_TRANSFER_REVIEW_SCHEMA_VERSION, Eip712V4Error,
+    Eip1559ReplacementAdmission, Eip1559ReplacementError, Eip1559ReplacementKind,
+    Erc20TransferAdmission, Erc20TransferError, EvmAddress, MAX_CONTRACT_CALL_CODE_LENGTH,
+    MAX_CONTRACT_CALL_DATA_LENGTH, MAX_CONTRACT_CALL_SIGNED_LENGTH,
+    MAX_CONTRACT_CALL_UNSIGNED_LENGTH, MAX_EIP712_V3_CHAIN_ID_LENGTH, MAX_EIP712_V3_PAYLOAD_LENGTH,
+    MAX_EIP712_V3_REVIEW_LENGTH, MAX_EIP712_V4_CHAIN_ID_LENGTH, MAX_EIP712_V4_PAYLOAD_LENGTH,
+    MAX_EIP712_V4_REVIEW_LENGTH, MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH,
+    MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH, MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH,
+    MAX_EIP7702_REVOKE_SIGNED_LENGTH, MAX_EIP7702_REVOKE_UNSIGNED_LENGTH,
+    MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH, MAX_WEB3_KEYSTORE_LENGTH,
+    MAX_WEB3_KEYSTORE_PASSWORD_LENGTH, NativeTransferError, SecretMnemonic, SecretPrivateKey,
+    VAULT_AAD_LENGTH, VAULT_CIPHERTEXT_LENGTH, VAULT_ENVELOPE_LENGTH, VAULT_ID_LENGTH,
+    VAULT_NONCE_LENGTH, VAULT_PLAINTEXT_LENGTH, VAULT_TAG_LENGTH, VaultEnvelope,
+    VaultEnvelopeHeader, VaultId, VaultSecret, Web3KeystoreError, analyze_admitted_contract_call,
     analyze_contract_call, analyze_eip712_v3, analyze_eip712_v4, analyze_eip1559_replacement,
     analyze_eip7702_revoke, analyze_erc20_transfer, analyze_native_transfer,
-    eip7702_revoke_outer_digest, finalize_contract_call, finalize_eip1559_replacement,
-    finalize_eip7702_revoke, finalize_erc20_transfer, finalize_native_transfer,
-    import_web3_keystore_v3, personal_sign_digest, recover_evm_address,
+    eip7702_revoke_outer_digest, finalize_admitted_contract_call, finalize_contract_call,
+    finalize_eip1559_replacement, finalize_eip7702_revoke, finalize_erc20_transfer,
+    finalize_native_transfer, import_web3_keystore_v3, personal_sign_digest, recover_evm_address,
 };
 
 #[cfg(target_os = "android")]
@@ -1832,6 +1833,34 @@ pub unsafe extern "C" fn wren_contract_call_analyze(
     analysis_out: *mut u8,
     analysis_out_length: usize,
 ) -> i32 {
+    // SAFETY: The caller supplies the validated ranges required by the C ABI.
+    unsafe {
+        contract_call_analyze(
+            unsigned_transaction,
+            unsigned_transaction_length,
+            sender_code,
+            sender_code_length,
+            target_code,
+            target_code_length,
+            analysis_out,
+            analysis_out_length,
+            None,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn contract_call_analyze(
+    unsigned_transaction: *const u8,
+    unsigned_transaction_length: usize,
+    sender_code: *const u8,
+    sender_code_length: usize,
+    target_code: *const u8,
+    target_code_length: usize,
+    analysis_out: *mut u8,
+    analysis_out_length: usize,
+    admission: Option<ContractCallAdmission>,
+) -> i32 {
     status_code(|| {
         let output_range = validate_exact_mutable(
             analysis_out,
@@ -1864,8 +1893,16 @@ pub unsafe extern "C" fn wren_contract_call_analyze(
         let sender_code = unsafe { input_bytes(sender_code, sender_code_length) };
         // SAFETY: The bounded target observation is valid and disjoint from every other range.
         let target_code = unsafe { input_bytes(target_code, target_code_length) };
-        let analysis = analyze_contract_call(unsigned_transaction, sender_code, target_code)
-            .map_err(WrenCoreStatus::from)?;
+        let analysis = match admission {
+            Some(scope) => analyze_admitted_contract_call(
+                unsigned_transaction,
+                sender_code,
+                target_code,
+                scope,
+            ),
+            None => analyze_contract_call(unsigned_transaction, sender_code, target_code),
+        }
+        .map_err(WrenCoreStatus::from)?;
         let calldata = analysis.calldata();
         if calldata.len() > MAX_CONTRACT_CALL_DATA_LENGTH {
             return Err(WrenCoreStatus::Panic);
@@ -1925,6 +1962,52 @@ pub unsafe extern "C" fn wren_contract_call_finalize(
     transaction_hash_out_length: usize,
     recovered_signer_out: *mut u8,
     recovered_signer_out_length: usize,
+) -> i32 {
+    // SAFETY: The caller supplies the ranges and aligned scalar required by the C ABI.
+    unsafe {
+        contract_call_finalize(
+            unsigned_transaction,
+            unsigned_transaction_length,
+            sender_code,
+            sender_code_length,
+            target_code,
+            target_code_length,
+            reviewed_commitment,
+            reviewed_commitment_length,
+            signature,
+            signature_length,
+            raw_transaction_out,
+            raw_transaction_out_capacity,
+            raw_transaction_written,
+            transaction_hash_out,
+            transaction_hash_out_length,
+            recovered_signer_out,
+            recovered_signer_out_length,
+            None,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+unsafe fn contract_call_finalize(
+    unsigned_transaction: *const u8,
+    unsigned_transaction_length: usize,
+    sender_code: *const u8,
+    sender_code_length: usize,
+    target_code: *const u8,
+    target_code_length: usize,
+    reviewed_commitment: *const u8,
+    reviewed_commitment_length: usize,
+    signature: *const u8,
+    signature_length: usize,
+    raw_transaction_out: *mut u8,
+    raw_transaction_out_capacity: usize,
+    raw_transaction_written: *mut usize,
+    transaction_hash_out: *mut u8,
+    transaction_hash_out_length: usize,
+    recovered_signer_out: *mut u8,
+    recovered_signer_out_length: usize,
+    admission: Option<ContractCallAdmission>,
 ) -> i32 {
     status_code(|| {
         let raw_range = BufferRange::new(
@@ -2009,13 +2092,23 @@ pub unsafe extern "C" fn wren_contract_call_finalize(
             .map_err(|_| WrenCoreStatus::InvalidArgument)?;
         // SAFETY: The exact signature input is valid and pairwise disjoint.
         let signature = unsafe { input_bytes(signature, signature_length) };
-        let finalized = finalize_contract_call(
-            unsigned_transaction,
-            sender_code,
-            target_code,
-            reviewed_commitment,
-            signature,
-        )
+        let finalized = match admission {
+            Some(scope) => finalize_admitted_contract_call(
+                unsigned_transaction,
+                sender_code,
+                target_code,
+                reviewed_commitment,
+                signature,
+                scope,
+            ),
+            None => finalize_contract_call(
+                unsigned_transaction,
+                sender_code,
+                target_code,
+                reviewed_commitment,
+                signature,
+            ),
+        }
         .map_err(WrenCoreStatus::from)?;
         let raw_transaction = finalized.raw_transaction();
         if raw_transaction.len() > MAX_CONTRACT_CALL_SIGNED_LENGTH {
@@ -2753,6 +2846,31 @@ fn direct_buffer_prefix(
         return Err(JniError::IndexOutOfBounds);
     }
     Ok((pointer, length))
+}
+
+#[cfg(target_os = "android")]
+fn contract_call_admission(
+    environment: &Env<'_>,
+    buffer: &JByteBuffer<'_>,
+) -> Result<Option<ContractCallAdmission>, JniError> {
+    if buffer.as_raw().is_null() {
+        return Ok(None);
+    }
+    let (pointer, length) = direct_buffer_parts(environment, buffer)?;
+    if length != 33 {
+        return Err(JniError::IndexOutOfBounds);
+    }
+    // SAFETY: The exact direct buffer stays live for this JNI call. Copy its public fields.
+    let bytes = unsafe { input_bytes(pointer.cast_const(), length) };
+    let chain_id = bytes[..32]
+        .try_into()
+        .map_err(|_| JniError::IndexOutOfBounds)?;
+    let testnet = match bytes[32] {
+        0 => false,
+        1 => true,
+        _ => return Err(JniError::IndexOutOfBounds),
+    };
+    Ok(Some(ContractCallAdmission { chain_id, testnet }))
 }
 
 #[cfg(target_os = "android")]
@@ -3614,6 +3732,7 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeC
     sender_code_length: i32,
     target_code: JByteBuffer<'local>,
     target_code_length: i32,
+    admitted_chain: JByteBuffer<'local>,
     analysis_out: JByteBuffer<'local>,
 ) -> i32 {
     resolve_jni_status(
@@ -3639,16 +3758,18 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeC
                 );
                 let sender = direct_buffer_prefix(environment, &sender_code, sender_code_length);
                 let target = direct_buffer_prefix(environment, &target_code, target_code_length);
-                let status = match (unsigned, sender, target) {
+                let admission = contract_call_admission(environment, &admitted_chain);
+                let status = match (unsigned, sender, target, admission) {
                     (
                         Ok((unsigned_pointer, unsigned_length)),
                         Ok((sender_pointer, sender_length)),
                         Ok((target_pointer, target_length)),
+                        Ok(admission),
                     ) => {
                         // SAFETY: JNI keeps every direct buffer alive. The C ABI validates all
                         // logical bounds, the exact output capacity, and pairwise non-overlap.
                         unsafe {
-                            wren_contract_call_analyze(
+                            contract_call_analyze(
                                 unsigned_pointer.cast_const(),
                                 unsigned_length,
                                 sender_pointer.cast_const(),
@@ -3657,6 +3778,7 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_analyzeC
                                 target_length,
                                 output_pointer,
                                 output_length,
+                                admission,
                             )
                         }
                     }
@@ -3703,6 +3825,7 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalize
     sender_code_length: i32,
     target_code: JByteBuffer<'local>,
     target_code_length: i32,
+    admitted_chain: JByteBuffer<'local>,
     reviewed_commitment: JByteBuffer<'local>,
     signature: JByteBuffer<'local>,
     raw_transaction_out: JByteBuffer<'local>,
@@ -3759,18 +3882,20 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalize
                 let commitment = direct_buffer_parts(environment, &reviewed_commitment);
                 let signature = direct_buffer_parts(environment, &signature);
                 let mut raw_written = 0usize;
-                let status = match (unsigned, sender, target, commitment, signature) {
+                let admission = contract_call_admission(environment, &admitted_chain);
+                let status = match (unsigned, sender, target, commitment, signature, admission) {
                     (
                         Ok((unsigned_pointer, unsigned_length)),
                         Ok((sender_pointer, sender_length)),
                         Ok((target_pointer, target_length)),
                         Ok((commitment_pointer, commitment_length)),
                         Ok((signature_pointer, signature_length)),
+                        Ok(admission),
                     ) => {
                         // SAFETY: JNI keeps every direct buffer alive. The C ABI validates all
                         // capacities, logical bounds, scalar alignment, and pairwise non-overlap.
                         unsafe {
-                            wren_contract_call_finalize(
+                            contract_call_finalize(
                                 unsigned_pointer.cast_const(),
                                 unsigned_length,
                                 sender_pointer.cast_const(),
@@ -3788,6 +3913,7 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalize
                                 hash_length,
                                 signer_pointer,
                                 signer_length,
+                                admission,
                             )
                         }
                     }

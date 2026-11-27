@@ -1,5 +1,6 @@
 import { formatBaseUnits } from "./balance";
 import { revalidateNativeTransferPreflight } from "./nativeTransferPreflight";
+import { opStackFeeTotal } from "./opStackFee";
 
 /** A display-only Max quote. It is never native signing authority. */
 export interface NativeMaxQuote {
@@ -15,7 +16,8 @@ export interface NativeMaxQuote {
     readonly expiresAtMs: number;
     readonly anchoredBalance: bigint;
     readonly pendingBalance: bigint;
-    readonly maximumFee: bigint;
+    readonly executionFeeCap: bigint;
+    readonly additionalFeeEstimate?: bigint;
     readonly reserveBasis: "minimum-of-anchored-and-pending";
     readonly preflightFingerprint: string;
     readonly configFingerprint: string;
@@ -46,7 +48,9 @@ export function createNativeMaxQuote(
     preflight.evidence.balances.anchored < preflight.evidence.balances.pending
       ? preflight.evidence.balances.anchored
       : preflight.evidence.balances.pending;
-  const amount = available - preflight.maximumFee;
+  const additionalFee = preflight.evidence.additionalFee;
+  const feeEstimate = opStackFeeTotal(additionalFee);
+  const amount = available - preflight.maximumFee - feeEstimate;
   if (amount <= 0n || preflight.amount.baseUnits !== amount) {
     throw new NativeMaxQuoteError("not-max");
   }
@@ -63,7 +67,8 @@ export function createNativeMaxQuote(
       expiresAtMs: preflight.evidence.expiresAtMs,
       anchoredBalance: preflight.evidence.balances.anchored,
       pendingBalance: preflight.evidence.balances.pending,
-      maximumFee: preflight.maximumFee,
+      executionFeeCap: preflight.maximumFee,
+      ...(additionalFee ? { additionalFeeEstimate: feeEstimate } : {}),
       reserveBasis: "minimum-of-anchored-and-pending",
       preflightFingerprint: preflight.fingerprint,
       configFingerprint: preflight.evidence.configFingerprint,

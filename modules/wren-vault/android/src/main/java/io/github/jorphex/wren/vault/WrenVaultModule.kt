@@ -29,6 +29,7 @@ internal object AndroidSecretFlowCreateAdmissionPolicy {
 }
 
 class WrenVaultModule : Module() {
+  private var signedChainProfiles: AndroidSignedChainProfileStore? = null
   private var coordinator: AndroidVaultCoordinator? = null
   private var backupMarkers: AndroidVaultBackupMarkerStore? = null
   private var secretFlow: AndroidSecretFlowController? = null
@@ -49,6 +50,13 @@ class WrenVaultModule : Module() {
       clearAdmissionSnapshots()
       coordinator = appContext.reactContext?.let(::AndroidVaultCoordinator)
       backupMarkers = appContext.reactContext?.let(::AndroidVaultBackupMarkerStore)
+      if (AndroidBuildCapabilities.qualificationBuild) {
+        signedChainProfiles = appContext.reactContext?.let { context ->
+          val issuer = AndroidSignedChainProfileVerifier.issuer(BuildConfig.WREN_NETWORK_PROFILE_ISSUER_SPKI)
+          AndroidSignedChainProfileStore(context, issuer)
+        }
+      }
+      AndroidChainSigningProfiles.replaceImported(signedChainProfiles?.load().orEmpty())
     }
 
     OnActivityEntersBackground {
@@ -103,7 +111,45 @@ class WrenVaultModule : Module() {
       coordinator?.lock()
       coordinator = null
       backupMarkers = null
+      signedChainProfiles = null
+      AndroidChainSigningProfiles.replaceImported(emptyList())
     }
+
+    AsyncFunction("getSigningProfilesAsync") {
+      signingProfilesState()
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("inspectSigningProfileAsync") { envelope: String ->
+      signedChainProfiles?.inspect(envelope)?.toWire()
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("importSigningProfileAsync") { envelope: String ->
+      val store = signedChainProfiles
+      if (store == null || secureOperationBusy() || store.install(envelope) == null) {
+        null
+      } else {
+        AndroidChainSigningProfiles.replaceImported(store.load())
+        signingProfilesState()
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("retireSigningProfileAsync") { chainId: String ->
+      val store = signedChainProfiles
+      if (store != null && !store.retire(chainId)) {
+        null
+      } else {
+        AndroidChainSigningProfiles.replaceImported(store?.load() ?: emptyList())
+        signingProfilesState()
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("reconcileSigningProfilesAsync") { registeredChainIds: List<String> ->
+      val store = signedChainProfiles
+      val registered = registeredChainIds.toSet()
+      store?.retireMissing(registered)
+      AndroidChainSigningProfiles.replaceImported(store?.load().orEmpty().filter { it.id in registered })
+      signingProfilesState()
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("getStatusAsync") {
       mapOf(
@@ -631,6 +677,7 @@ class WrenVaultModule : Module() {
             val snapshot = vaultSnapshots.current()
             if (
               parsed == null ||
+              !AndroidContractCallAdditionalFee.hasCurrentQuote(parsed.additionalFee) ||
               parsed.admittedSigner() != snapshot.selectedSigner ||
               AndroidSelectedChainAuthority(
                 parsed.chain.id,
@@ -686,6 +733,7 @@ class WrenVaultModule : Module() {
                       // identical signer republished after authority was cleared must start a
                       // fresh review instead of reviving this one.
                       vaultSnapshots.current() === snapshot &&
+                        AndroidChainSigningProfiles.isCurrent(parsed.chain, "native-transfer") &&
                         parsed.admittedSigner() == snapshot.selectedSigner &&
                         AndroidSelectedChainAuthority(
                           parsed.chain.id,
@@ -1021,9 +1069,10 @@ class WrenVaultModule : Module() {
           )
           else -> {
             val nowMs = System.currentTimeMillis()
-            val parsed = AndroidContractCallRequestParser.parse(request, nowMs)
+            val parsed = AndroidContractCallRequestParser.parse(request, nowMs, allowRequestedGasLimit = true)
             val snapshot = vaultSnapshots.current()
-            if (parsed == null || parsed.admittedSigner() != snapshot.selectedSigner ||
+            if (parsed == null || !AndroidContractCallAdditionalFee.hasCurrentQuote(parsed.additionalFee) ||
+              parsed.admittedSigner() != snapshot.selectedSigner ||
               parsed.selectedChainAuthority() != snapshot.selectedChainAuthority
             ) {
               parsed?.clear()
@@ -1067,6 +1116,7 @@ class WrenVaultModule : Module() {
                     pendingBackup,
                     {
                       vaultSnapshots.current() === snapshot &&
+                        AndroidChainSigningProfiles.isCurrent(parsed.chain, "contract-call") &&
                         parsed.admittedSigner() == snapshot.selectedSigner &&
                         parsed.selectedChainAuthority() == snapshot.selectedChainAuthority
                     },
@@ -1112,7 +1162,8 @@ class WrenVaultModule : Module() {
             val nowMs = System.currentTimeMillis()
             val parsed = AndroidEarnWorkflowRequestParser.parse(request, nowMs)
             val snapshot = vaultSnapshots.current()
-            if (parsed == null || parsed.contractCall.admittedSigner() != snapshot.selectedSigner ||
+            if (parsed == null || !AndroidContractCallAdditionalFee.hasCurrentQuote(parsed.contractCall.additionalFee) ||
+              parsed.contractCall.admittedSigner() != snapshot.selectedSigner ||
               parsed.contractCall.selectedChainAuthority() != snapshot.selectedChainAuthority
             ) {
               parsed?.clear()
@@ -1307,7 +1358,8 @@ class WrenVaultModule : Module() {
                 "The token transfer request could not be read.",
                 null,
               )
-            } else if (parsed.admittedSigner() != snapshot.selectedSigner ||
+            } else if (!AndroidContractCallAdditionalFee.hasCurrentQuote(parsed.additionalFee) ||
+              parsed.admittedSigner() != snapshot.selectedSigner ||
               parsed.selectedChainAuthority() != snapshot.selectedChainAuthority
             ) {
               parsed.clear()
@@ -1330,6 +1382,7 @@ class WrenVaultModule : Module() {
               val authority = parsed.captureAuthority()
               val admissionIsCurrent = {
                 vaultSnapshots.current() === snapshot &&
+                  AndroidChainSigningProfiles.isCurrent(parsed.chain, "erc20-transfer") &&
                   authority.matches(snapshot.selectedSigner, snapshot.selectedChainAuthority)
               }
               val reviewController = AndroidErc20TransferReviewController(parsed, admissionIsCurrent)
@@ -1381,6 +1434,11 @@ class WrenVaultModule : Module() {
   private fun enterBackgroundAndClearAdmissionSnapshots() {
     vaultSnapshots.enterBackground()
   }
+
+  private fun signingProfilesState(): Map<String, Any> = mapOf(
+    "canImport" to (signedChainProfiles?.canImport == true),
+    "profiles" to AndroidChainSigningProfiles.imported().map { it.toWire() },
+  )
 
   /** Every secure presenter is main-queue-owned and mutually exclusive. */
   private fun secureOperationBusy(): Boolean =

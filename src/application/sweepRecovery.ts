@@ -8,6 +8,10 @@ import {
 } from "../adapters/sqlite/sweepOperations";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
 import {
+  readTransactionOperationForObservation,
+  transactionRpcReference,
+} from "../adapters/sqlite/transactionOperations";
+import {
   parseTransactionBlockEvidence,
   parseTransactionReceiptEvidence,
   type TransactionReceiptEvidence,
@@ -129,7 +133,20 @@ export async function recoverAdmittedSweepOperations(
           continue;
         }
         activeRpcs.add(rpc);
-        session = await rpc.openReadSession(METHODS);
+        const operation = await readTransactionOperationForObservation(
+          dependencies.database,
+          candidate.operationId,
+        );
+        if (
+          !operation ||
+          operation.chainId !== candidate.chainId ||
+          operation.configFingerprint !== candidate.configFingerprint ||
+          operation.hash !== candidate.transactionHash
+        )
+          continue;
+        const referenceBlock = transactionRpcReference(operation);
+        if (!referenceBlock || deadline.signal.aborted) continue;
+        session = await rpc.openReadSession(METHODS, { referenceBlock });
         const firstValue = await session.request("eth_getTransactionReceipt", [
           candidate.transactionHash,
         ]);

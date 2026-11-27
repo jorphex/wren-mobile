@@ -1,5 +1,10 @@
+import {
+  chainSigningProfile,
+  signingChainForConfig,
+  usesOpStackFees,
+} from "../domain/chainSigningProfiles";
 import type { SQLiteDatabase } from "expo-sqlite";
-import { Interface, Transaction } from "ethers";
+import { Transaction } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
@@ -21,7 +26,9 @@ import {
   type NativeTransferPreflight,
 } from "../domain/nativeTransferPreflight";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
-import { OP_STACK_GAS_PRICE_ORACLE } from "../domain/opStackFee";
+import { anchoredStateSelector } from "../domain/rpcEvidence";
+import { quoteOpStackFees } from "./opStackFeeQuote";
+import { withSigningReadSession } from "./signingReadSession";
 import {
   revalidateSendRecipient,
   type ResolvedSendRecipient,
@@ -47,13 +54,9 @@ const PREFLIGHT_RPC_METHODS = Object.freeze([
   "eth_simulateV1",
   "eth_chainId",
 ]);
-const BASE_PREFLIGHT_RPC_METHODS = Object.freeze([
+const OP_STACK_PREFLIGHT_RPC_METHODS = Object.freeze([
   ...PREFLIGHT_RPC_METHODS,
   "eth_call",
-]);
-const BASE_L1_FEE_RESULT = /^0x[0-9a-f]{64}$/;
-const BASE_L1_FEE_ORACLE_INTERFACE = new Interface([
-  "function getL1Fee(bytes transaction) view returns (uint256)",
 ]);
 const MAX_NATIVE_TRANSFER_GAS_LIMIT = 12_500_000n;
 
@@ -273,15 +276,7 @@ function requestValue(amountBaseUnits: bigint): string {
   return `0x${amountBaseUnits.toString(16)}`;
 }
 
-function requiresUnsupportedFeeSemantics(chain: EvmChainConfig): boolean {
-  return (
-    chain.id !== "eip155:1" &&
-    chain.id !== "eip155:11155111" &&
-    chain.id !== "eip155:8453"
-  );
-}
-
-function exactBaseUnsignedTransaction(input: {
+function exactOpStackUnsignedTransaction(input: {
   readonly chain: EvmChainConfig;
   readonly nonce: string;
   readonly recipient: string;
@@ -321,42 +316,18 @@ function exactBaseUnsignedTransaction(input: {
   }
 }
 
-async function baseAdditionalFee(
+async function opStackAdditionalFee(
   session: RpcReadSession,
-  chain: EvmChainConfig,
   anchor: AnchoredBlock,
   unsignedTransaction: `0x02${string}`,
-): Promise<
-  Readonly<{
-    kind: "op-stack-l1-fee";
-    l1Fee: `0x${string}`;
-    oracle: typeof OP_STACK_GAS_PRICE_ORACLE;
-    unsignedTransaction: `0x02${string}`;
-  }>
-> {
-  const data = BASE_L1_FEE_ORACLE_INTERFACE.encodeFunctionData("getL1Fee", [
+) {
+  const evidence = await quoteOpStackFees(
+    (method, params) => session.request(method, params),
+    anchor.hash,
     unsignedTransaction,
-  ]);
-  const result = await read(session, "eth_call", [
-    Object.freeze({ to: OP_STACK_GAS_PRICE_ORACLE, data }),
-    Object.freeze({ blockHash: anchor.hash, requireCanonical: true }),
-  ]);
-  if (
-    chain.id !== "eip155:8453" ||
-    typeof result !== "string" ||
-    !BASE_L1_FEE_RESULT.test(result)
-  ) {
-    throw new NativeTransferPreflightAuthorityError(
-      "unsupported-fee-semantics",
-    );
-  }
+  );
   await requireCanonicalAnchor(session, anchor);
-  return Object.freeze({
-    kind: "op-stack-l1-fee" as const,
-    l1Fee: `0x${BigInt(result).toString(16)}` as `0x${string}`,
-    oracle: OP_STACK_GAS_PRICE_ORACLE,
-    unsignedTransaction,
-  });
+  return evidence;
 }
 
 async function rereadAuthority(
@@ -365,6 +336,7 @@ async function rereadAuthority(
   signerId: string,
   initialSigner: SecretAccount,
   initialChain: EvmChainConfig,
+  initialProfileHash: string | undefined,
   initialRecipient: ResolvedSendRecipient,
 ): Promise<
   Readonly<{
@@ -389,7 +361,8 @@ async function rereadAuthority(
   ) {
     throw new NativeTransferPreflightAuthorityError("network-changed");
   }
-  if (requiresUnsupportedFeeSemantics(chain)) {
+  const reviewChain = signingChainForConfig(chain, "native-transfer");
+  if (!reviewChain || reviewChain.signingProfileHash !== initialProfileHash) {
     throw new NativeTransferPreflightAuthorityError(
       "unsupported-fee-semantics",
     );
@@ -407,8 +380,7 @@ async function read(
     | "eth_feeHistory"
     | "eth_estimateGas"
     | "eth_simulateV1"
-    | "eth_chainId"
-    | "eth_call",
+    | "eth_chainId",
   params: readonly unknown[],
 ): Promise<unknown> {
   return session.request(method, params);
@@ -448,7 +420,9 @@ async function buildNativeTransferPreflightForFeePolicy(
   ) {
     throw new NativeTransferPreflightAuthorityError("network-changed");
   }
-  if (requiresUnsupportedFeeSemantics(initialChain)) {
+  const profile = chainSigningProfile(initialChain.id, "native-transfer");
+  const reviewChain = signingChainForConfig(initialChain, "native-transfer");
+  if (!profile || !reviewChain) {
     throw new NativeTransferPreflightAuthorityError(
       "unsupported-fee-semantics",
     );
@@ -469,31 +443,29 @@ async function buildNativeTransferPreflightForFeePolicy(
     baseUnits: amountBaseUnits,
   });
 
-  let session: RpcReadSession | undefined;
-  try {
-    session = await rpc.openReadSession(
-      initialChain.id === "eip155:8453"
-        ? BASE_PREFLIGHT_RPC_METHODS
-        : PREFLIGHT_RPC_METHODS,
-    );
+  const methods = usesOpStackFees(initialChain.id)
+    ? OP_STACK_PREFLIGHT_RPC_METHODS
+    : PREFLIGHT_RPC_METHODS;
+  return withSigningReadSession(rpc, methods, profile, async (session) => {
     const anchoredBlock = readAnchoredBlock(
       await read(session, "eth_getBlockByNumber", ["latest", false]),
     );
+    const selector = anchoredStateSelector(anchoredBlock.hash);
     const anchoredBalance = await read(session, "eth_getBalance", [
       initialSigner.address,
-      anchoredBlock.hash,
+      selector,
     ]);
     const anchoredNonce = await read(session, "eth_getTransactionCount", [
       initialSigner.address,
-      anchoredBlock.hash,
+      selector,
     ]);
     const senderCode = await read(session, "eth_getCode", [
       initialSigner.address,
-      anchoredBlock.hash,
+      selector,
     ]);
     const recipientCode = await read(session, "eth_getCode", [
       initialRecipient.address,
-      anchoredBlock.hash,
+      selector,
     ]);
     const pendingBalance = await read(session, "eth_getBalance", [
       initialSigner.address,
@@ -515,6 +487,7 @@ async function buildNativeTransferPreflightForFeePolicy(
       ]),
       anchoredBlock.number,
       anchoredBlock.baseFeePerGas,
+      initialChain.id,
     );
     const executionFee = feeEdit
       ? {
@@ -539,6 +512,8 @@ async function buildNativeTransferPreflightForFeePolicy(
     // one shape: common endpoints reject an unfunded zero-value self-transfer
     // before we can classify the missing network fee for the user.
     const gasEstimate =
+      profile.feeModel !== "nitro" &&
+      profile.feeModel !== "avalanche" &&
       initialSigner.address === initialRecipient.address &&
       senderCode === "0x" &&
       recipientCode === "0x"
@@ -554,6 +529,7 @@ async function buildNativeTransferPreflightForFeePolicy(
       signerId,
       initialSigner,
       initialChain,
+      profile.signingProfileHash,
       initialRecipient,
     );
     const observedAtMs = nowMs();
@@ -564,24 +540,22 @@ async function buildNativeTransferPreflightForFeePolicy(
     if (expiresAtMs <= observedAtMs) {
       throw new NativeTransferPreflightAuthorityError("invalid-request");
     }
-    const additionalFee =
-      preparationAuthority.chain.id === "eip155:8453"
-        ? await baseAdditionalFee(
-            session,
-            preparationAuthority.chain,
-            anchoredBlock,
-            exactBaseUnsignedTransaction({
-              chain: preparationAuthority.chain,
-              nonce: canonicalQuantity(pendingNonce),
-              recipient: preparationAuthority.recipient.address,
-              value: amountBaseUnits,
-              gasEstimate: canonicalQuantity(gasEstimate),
-              blockGasLimit: anchoredBlock.gasLimit,
-              maxFeePerGas: executionFee.maxFeePerGas,
-              maxPriorityFeePerGas: executionFee.maxPriorityFeePerGas,
-            }),
-          )
-        : undefined;
+    const additionalFee = usesOpStackFees(preparationAuthority.chain.id)
+      ? await opStackAdditionalFee(
+          session,
+          anchoredBlock,
+          exactOpStackUnsignedTransaction({
+            chain: preparationAuthority.chain,
+            nonce: canonicalQuantity(pendingNonce),
+            recipient: preparationAuthority.recipient.address,
+            value: amountBaseUnits,
+            gasEstimate: canonicalQuantity(gasEstimate),
+            blockGasLimit: anchoredBlock.gasLimit,
+            maxFeePerGas: executionFee.maxFeePerGas,
+            maxPriorityFeePerGas: executionFee.maxPriorityFeePerGas,
+          }),
+        )
+      : undefined;
     const prepared = prepareNativeTransferPreflight({
       signer: {
         id: preparationAuthority.signer.id,
@@ -590,15 +564,7 @@ async function buildNativeTransferPreflightForFeePolicy(
         vaultId: preparationAuthority.signer.vaultId,
         derivationPath: preparationAuthority.signer.derivationPath,
       },
-      chain: {
-        id: preparationAuthority.chain.id,
-        name: preparationAuthority.chain.name,
-        testnet: preparationAuthority.chain.testnet,
-        currency: {
-          symbol: preparationAuthority.chain.nativeCurrency.symbol,
-          decimals: preparationAuthority.chain.nativeCurrency.decimals,
-        },
-      },
+      chain: reviewChain,
       recipient: {
         address: preparationAuthority.recipient.address,
         ...(preparationAuthority.recipient.kind === "contact"
@@ -658,6 +624,7 @@ async function buildNativeTransferPreflightForFeePolicy(
       signerId,
       initialSigner,
       initialChain,
+      profile.signingProfileHash,
       initialRecipient,
     );
     if (feeEdit && nowMs() >= feeEdit.expiresAtMs) {
@@ -668,9 +635,7 @@ async function buildNativeTransferPreflightForFeePolicy(
       simulation,
       evaluatedAtMs: nowMs(),
     });
-  } finally {
-    session?.close();
-  }
+  });
 }
 
 /** Fresh automatic-fee native-transfer evidence. */

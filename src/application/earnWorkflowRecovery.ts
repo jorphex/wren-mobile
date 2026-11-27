@@ -14,7 +14,11 @@ import {
   parseTransactionBlockEvidence,
   parseTransactionReceiptEvidence,
 } from "../domain/transactionActivity";
-import { recoverRestoredTransactionOperations } from "../adapters/sqlite/transactionOperations";
+import {
+  readTransactionOperationForObservation,
+  recoverRestoredTransactionOperations,
+  transactionRpcReference,
+} from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig } from "../domain/chain";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
 
@@ -139,7 +143,20 @@ async function recoverChainReceipts(
         continue;
       let session: RpcReadSession | undefined;
       try {
-        session = await rpc.openReadSession(METHODS);
+        const operation = await readTransactionOperationForObservation(
+          input.database,
+          candidate.operationId,
+        );
+        if (
+          !operation ||
+          operation.chainId !== candidate.chainId ||
+          operation.configFingerprint !== before ||
+          operation.hash !== candidate.transactionHash
+        )
+          continue;
+        const referenceBlock = transactionRpcReference(operation);
+        if (!referenceBlock || deadline.signal.aborted) continue;
+        session = await rpc.openReadSession(METHODS, { referenceBlock });
         if (deadline.signal.aborted) continue;
         const receipt = parseTransactionReceiptEvidence(
           await session.request("eth_getTransactionReceipt", [

@@ -1,15 +1,25 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
-import { Interface } from "ethers";
+import { Interface, Transaction } from "ethers";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
-import { readEvmChainRegistry } from "../adapters/sqlite/chains";
+import {
+  readEvmChainRegistry,
+  saveEvmChainConfig,
+  setSelectedEvmChain,
+} from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { clearPendingAccountActivation } from "../adapters/sqlite/pendingAccountActivation";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { createSecretAccount } from "../domain/account";
+import { createEvmChain } from "../domain/chain";
+import {
+  decodeNativeSigningProfile,
+  publishNativeSigningProfiles,
+} from "../domain/chainSigningProfiles";
+import { createContractCallSigningRequest } from "../domain/contractCallExecution";
 import { BASE_GAS_PRICE_ORACLE } from "../domain/contractCallPreflight";
 import type { RpcEndpointHealth, RpcPort, RpcReadSession } from "../ports/rpc";
 import {
@@ -240,7 +250,7 @@ function baseReplies(
   oracleAnchor: unknown = block(),
 ): readonly unknown[] {
   const replies = [...successfulReplies()];
-  replies.splice(11, 0, oracleResult, oracleAnchor);
+  replies.splice(11, 0, oracleResult, word(0x10n), oracleAnchor);
   replies[replies.length - 1] = "0x2105";
   return replies;
 }
@@ -251,6 +261,83 @@ async function selectBase(sqlite: DatabaseSync, database: SQLiteDatabase) {
   );
   return (await readEvmChainRegistry(database)).selected;
 }
+
+test("binds custom-chain preflight and native review to the installed profile revision", async () => {
+  const { sqlite, database } = await fixture();
+  const chain = createEvmChain({
+    id: "eip155:90000001",
+    name: "Test Network",
+    nativeCurrency: { name: "Test Ether", symbol: "TETH", decimals: 18 },
+    rpcEndpoints: [RPC_ENDPOINT],
+    source: "custom",
+    enabled: true,
+    testnet: true,
+  });
+  const installRevision = (revision: number) => {
+    publishNativeSigningProfiles([
+      decodeNativeSigningProfile({
+        id: chain.id,
+        name: chain.name,
+        symbol: chain.nativeCurrency.symbol,
+        testnet: chain.testnet,
+        feeModel: "eip1559",
+        referenceBlock: "0x0",
+        referenceHash: ANCHOR_HASH,
+        operations: ["contract-call"],
+        signingProfileHash: `0x${String(revision).repeat(64)}`,
+        revision,
+      }),
+    ]);
+  };
+  try {
+    await saveEvmChainConfig(database as never, chain);
+    await setSelectedEvmChain(database as never, chain.id);
+    const hexId = `0x${(90_000_001).toString(16)}`;
+    const replies = [...successfulReplies().slice(0, -1), hexId];
+    const run = (session: FakeReadSession) =>
+      buildContractCallPreflight(
+        database as never,
+        new FakeRpc(
+          session,
+          chain.id,
+          computeRpcConfigFingerprint({
+            chainId: chain.id,
+            endpoints: chain.rpcEndpoints,
+          }),
+        ),
+        { ...authority(), approvedChainId: chain.id },
+        params({ chainId: hexId }),
+        { nowMs: () => 1_000 },
+      );
+    await assert.rejects(run(new FakeReadSession(replies)), {
+      code: "unsupported-fee-semantics",
+    });
+    installRevision(1);
+    const preflight = await run(new FakeReadSession(replies));
+    const operation = `txop:${"a".repeat(32)}`;
+    const created = createContractCallSigningRequest(
+      preflight,
+      operation,
+      1_000,
+    );
+    assert.equal(created.chain.signingProfileHash, `0x${"1".repeat(64)}`);
+    assert.equal(created.transaction.chainId, "90000001");
+    await assert.rejects(
+      run(
+        new FakeReadSession(replies, (call) => {
+          if (call.method === "eth_estimateGas") installRevision(2);
+        }),
+      ),
+      { code: "network-changed" },
+    );
+    assert.throws(() =>
+      createContractCallSigningRequest(preflight, operation, 1_000),
+    );
+  } finally {
+    publishNativeSigningProfiles([]);
+    sqlite.close();
+  }
+});
 
 function assertCode(error: unknown, code: string): boolean {
   assert.ok(error instanceof ContractCallPreflightAuthorityError);
@@ -407,12 +494,13 @@ describe("contract call preflight application composition", () => {
     assert.deepEqual(preflight.evidence.additionalFee, {
       kind: "op-stack-l1-fee",
       l1Fee: 0x123n,
+      operatorFee: 0x10n,
       oracle: BASE_GAS_PRICE_ORACLE,
       unsignedTransaction: preflight.unsignedTransaction.serialized,
     });
     assert.equal(
       preflight.maximumCost,
-      preflight.call.value + preflight.maximumFee + 0x123n,
+      preflight.call.value + preflight.maximumFee + 0x133n,
     );
     assert.deepEqual(rpc.allowedMethods, [
       "eth_getBlockByNumber",
@@ -443,8 +531,73 @@ describe("contract call preflight application composition", () => {
       oracle.decodeFunctionData("getL1Fee", l1Params[0].data)[0],
       preflight.unsignedTransaction.serialized,
     );
-    assert.equal(session.calls[12]?.method, "eth_getBlockByNumber");
+    const operatorCall = session.calls[12];
+    assert.equal(operatorCall?.method, "eth_call");
+    const operatorParams = operatorCall?.params as typeof l1Params;
+    assert.equal(operatorParams[0].to, l1Params[0].to);
+    assert.deepEqual(operatorParams[1], l1Params[1]);
+    assert.equal(
+      new Interface([
+        "function getOperatorFee(uint256 gas) view returns (uint256)",
+      ]).decodeFunctionData("getOperatorFee", operatorParams[0].data)[0],
+      preflight.unsignedTransaction.gasLimit,
+    );
+    assert.equal(session.calls[13]?.method, "eth_getBlockByNumber");
     sqlite.close();
+  });
+
+  test("binds a dapp gas limit to Base L1 fees, simulation, and the native request", async () => {
+    const { sqlite, database } = await fixture();
+    try {
+      const base = await selectBase(sqlite, database as never);
+      const session = new FakeReadSession(baseReplies());
+      const rpc = new FakeRpc(
+        session,
+        base.id,
+        computeRpcConfigFingerprint({
+          chainId: base.id,
+          endpoints: base.rpcEndpoints,
+        }),
+      );
+      const preflight = await buildContractCallPreflight(
+        database as never,
+        rpc,
+        {
+          ...authority(),
+          requestIdentity: `wc:${"a".repeat(32)}:42`,
+          approvedChainId: base.id,
+        },
+        params({ chainId: "0x2105" }),
+        { nowMs: () => 1_000, requestedGasLimit: 55_000n },
+      );
+
+      const oracle = new Interface([
+        "function getL1Fee(bytes transaction) view returns (uint256)",
+      ]);
+      const feeCall = session.calls.find((call) => call.method === "eth_call");
+      const [query] = feeCall?.params as [{ data: string }];
+      const [unsigned] = oracle.decodeFunctionData("getL1Fee", query.data);
+      const simulation = session.calls.find(
+        (call) => call.method === "eth_simulateV1",
+      );
+      const [payload] = simulation?.params as [
+        { blockStateCalls: [{ calls: [{ gas: string }] }] },
+      ];
+      const review = createContractCallSigningRequest(
+        preflight,
+        `txop:${"a".repeat(32)}`,
+        1_000,
+      );
+      assert.equal(preflight.gas.estimated, 50_000n);
+      assert.equal(payload.blockStateCalls[0].calls[0].gas, "0xd6d8");
+      assert.equal(review.reviewEvidence.requestedGasLimit, "55000");
+      assert.equal(review.transaction.gasLimit, "55000");
+      assert.equal(review.transaction.unsignedSerialized, unsigned);
+      assert.equal(Transaction.from(unsigned).gasLimit, 55_000n);
+      assert.equal(preflight.maximumFee, 55_000n * preflight.fee.maxFeePerGas);
+    } finally {
+      sqlite.close();
+    }
   });
 
   test("admits only canonical ERC-20 transfers through the Base transfer rail", async () => {

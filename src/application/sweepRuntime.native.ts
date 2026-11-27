@@ -12,6 +12,7 @@ import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import {
   ERC20_TRANSFER_TRANSACTION_PROFILE,
   NATIVE_TRANSFER_TRANSACTION_PROFILE,
+  transactionRpcReference,
   type BeginTransactionReviewInput,
 } from "../adapters/sqlite/transactionOperations";
 import type { SecretAccount } from "../domain/account";
@@ -403,6 +404,8 @@ async function openRotatingPinnedSession(
   allowedMethods: readonly string[],
   signal: AbortSignal | undefined,
 ): Promise<RpcReadSession> {
+  const referenceBlock = transactionRpcReference({ chainId: rpc.getChainId() });
+  if (!referenceBlock) fail("configured-rpc-invalid");
   let current: RpcReadSession | undefined;
   let calls = 0;
   let closed = false;
@@ -410,10 +413,10 @@ async function openRotatingPinnedSession(
   const open = async () => {
     if (closed) fail("cancelled");
     current = await awaitAbortable(
-      () => rpc.openReadSession(allowedMethods),
+      () => rpc.openReadSession(allowedMethods, { referenceBlock }),
       signal,
     );
-    const endpointId = rpc.getActiveEndpointId();
+    const endpointId = current.endpointId ?? rpc.getActiveEndpointId();
     if (!endpointId) {
       current.close();
       current = undefined;
@@ -1190,9 +1193,12 @@ function defaultRpc(chain: EvmChainConfig): RpcPort {
 function defaultSubmission(
   chain: EvmChainConfig,
 ): ExactRawTransactionSubmissionPort {
+  const referenceBlock = transactionRpcReference({ chainId: chain.id });
+  if (!referenceBlock) fail("configured-rpc-invalid");
   return createRawTransactionSubmissionAdapter({
     chainId: chain.id,
     endpoints: chain.rpcEndpoints,
+    referenceBlock,
   });
 }
 

@@ -1,3 +1,5 @@
+import type { Eip155ChainId } from "./chain";
+import { chainSigningProfile } from "./chainSigningProfiles";
 import { keccak256, toUtf8Bytes } from "ethers";
 
 import {
@@ -42,7 +44,7 @@ export class Erc20TransferPreflightError extends Error {
 }
 
 interface Erc20TokenIdentityBase {
-  readonly chainId: "eip155:1" | "eip155:11155111" | "eip155:8453";
+  readonly chainId: Eip155ChainId;
   readonly contractAddress: string;
   readonly decimals: number;
 }
@@ -237,10 +239,9 @@ function token(value: unknown): Readonly<PersistedErc20TokenIdentity> {
         : [],
     ERC20_TRANSFER_PREFLIGHT_VALIDATION.TokenInvalid,
   );
+  const profile = chainSigningProfile(record.chainId, "erc20-transfer");
   if (
-    (record.chainId !== "eip155:1" &&
-      record.chainId !== "eip155:11155111" &&
-      record.chainId !== "eip155:8453") ||
+    !profile ||
     typeof record.decimals !== "number" ||
     !Number.isInteger(record.decimals) ||
     record.decimals < 0 ||
@@ -248,7 +249,7 @@ function token(value: unknown): Readonly<PersistedErc20TokenIdentity> {
   )
     fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.TokenInvalid);
   const base = {
-    chainId: record.chainId,
+    chainId: profile.id,
     contractAddress: address(
       record.contractAddress,
       ERC20_TRANSFER_PREFLIGHT_VALIDATION.TokenInvalid,

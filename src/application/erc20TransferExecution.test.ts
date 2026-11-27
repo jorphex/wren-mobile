@@ -197,7 +197,8 @@ function contractReplies(): readonly unknown[] {
 
 function baseContractReplies(): readonly unknown[] {
   const replies = [...contractReplies()];
-  replies.splice(11, 0, `0x${123n.toString(16).padStart(64, "0")}`, block());
+  const word = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`;
+  replies.splice(11, 0, word(123n), word(16n), block());
   replies[replies.length - 1] = "0x2105";
   return replies;
 }
@@ -376,9 +377,10 @@ test("an admitted Base ERC-20 transfer carries exact L1 fee evidence into native
 
   assert.equal(request.chain.id, "eip155:8453");
   assert.equal(request.reviewEvidence.additionalFee?.l1Fee, 123n);
+  assert.equal(request.reviewEvidence.additionalFee?.operatorFee, 16n);
   assert.equal(
     request.reviewEvidence.maximumNativeFee,
-    (preflight.rail.maximumFee + 123n).toString(),
+    (preflight.rail.maximumFee + 139n).toString(),
   );
   assert.equal(
     request.reviewEvidence.additionalFee?.unsignedTransaction,

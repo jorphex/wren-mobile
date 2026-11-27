@@ -118,7 +118,10 @@ internal class AndroidErc20TransferSigningFlowController(
   private val warnings = buildList {
     if (facts.amount == BigInteger.ZERO) add("Zero-value token transfer: only the network fee is spent.")
     if (request.feeEdit != null) {
-      add("Custom fees can delay confirmation. Network cost can reach the maximum shown.")
+      add("Custom fees can delay confirmation.")
+    }
+    if (request.additionalFee != null) {
+      add(AndroidContractCallAdditionalFee.OP_STACK_ESTIMATE_NOTICE)
     }
     if (pendingBackup) add("Wallet backup not verified.")
     for (warning in facts.warnings) {
@@ -183,12 +186,16 @@ internal class AndroidErc20TransferSigningFlowController(
         ),
       )
       addFact(context, "To", address(facts.recipient), mono = true)
-      addFact(
-        context,
-        if (request.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom",
-        "${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}",
-        mono = true,
-      )
+      val opStack = request.additionalFee
+      fun nativeAmount(amount: java.math.BigInteger) = "${units(amount, 18)} ${request.chain.currencySymbol}"
+      if (opStack == null) {
+        addFact(context, if (request.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom",
+          nativeAmount(facts.maximumNativeFee), mono = true)
+      } else {
+        addFact(context, "Execution fee cap", nativeAmount(facts.gasLimit.multiply(facts.maxFeePerGas)), mono = true)
+        addFact(context, "Estimated L1 data fee", nativeAmount(opStack.l1Fee), mono = true)
+        opStack.operatorFee?.let { addFact(context, "Estimated operator fee", nativeAmount(it), mono = true) }
+      }
       addFact(context, "Token balance after", "${units(facts.tokenBalanceAfter, facts.tokenDecimals)} $tokenUnit", mono = true)
       addFact(context, "From", request.signer.address, mono = true)
       addFact(context, "Token contract", address(facts.tokenContract), mono = true)
@@ -201,16 +208,15 @@ internal class AndroidErc20TransferSigningFlowController(
         if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) {
           addFact(context, "Token source", "Added by you · metadata is not verified")
         }
-        addFact(context, "Native balance after", "${units(facts.nativeBalanceAfter, 18)} ${request.chain.currencySymbol}", mono = true)
-        request.additionalFee?.let {
-          addFact(context, "L1 data fee", "${units(it.l1Fee, 18)} ${request.chain.currencySymbol}", mono = true)
-        }
+        addFact(context, if (opStack == null) "Native balance after" else "Native balance at quoted fees",
+          nativeAmount(facts.nativeBalanceAfter), mono = true)
         request.feeEdit?.let { proof ->
-          val originalNetworkFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
+          val originalExecutionFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
+          val editedExecutionFee = facts.gasLimit.multiply(facts.maxFeePerGas)
           addFact(
             context,
-            "Fees edited",
-            "${units(originalNetworkFee, 18)} → ${units(facts.maximumNativeFee, 18)} ${request.chain.currencySymbol}",
+            "Execution fee cap edited",
+            "${units(originalExecutionFee, 18)} → ${units(editedExecutionFee, 18)} ${request.chain.currencySymbol}",
             mono = true,
           )
         }

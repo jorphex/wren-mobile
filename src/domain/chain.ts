@@ -345,7 +345,7 @@ export const DEFAULT_EVM_CHAINS: readonly EvmChainConfig[] = Object.freeze([
   builtinChain(
     137,
     "Polygon",
-    { name: "Matic", symbol: "MATIC", decimals: 18 },
+    { name: "POL", symbol: "POL", decimals: 18 },
     "https://polygonscan.com",
     "https://polygon-bor-rpc.publicnode.com",
   ),

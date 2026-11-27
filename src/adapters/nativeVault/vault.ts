@@ -1,4 +1,5 @@
 import WrenVaultModule from "../../../modules/wren-vault";
+import { loadSigningProfiles } from "./signingProfiles";
 import type {
   WrenVaultContractCallSigningRequest,
   WrenVaultEarnWorkflowSigningRequest,
@@ -130,7 +131,11 @@ export const nativeVault: VaultPort &
   SweepRuntimeNativeReviewPort &
   WalletCallNativeFlowPort = Object.freeze({
   async getStatus() {
-    return validateFoundationStatus(await WrenVaultModule.getStatusAsync());
+    const status = validateFoundationStatus(
+      await WrenVaultModule.getStatusAsync(),
+    );
+    if (status.qualificationBuild) await loadSigningProfiles();
+    return status;
   },
   async reconcile(snapshot: VaultReconciliationSnapshot) {
     return decodeReconciliationResult(

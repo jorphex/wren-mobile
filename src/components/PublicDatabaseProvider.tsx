@@ -7,6 +7,10 @@ import {
   useState,
 } from "react";
 
+import WrenVaultModule from "../../modules/wren-vault";
+import { reconcileSigningProfiles } from "../adapters/nativeVault/signingProfiles";
+import { listEvmChainConfigs } from "../adapters/sqlite/chains";
+import { initializePublicDatabase } from "../application/initializePublicDatabase";
 import { bootstrapProductDatabase } from "../application/productBootstrap";
 
 const PublicDatabaseContext = createContext<SQLiteDatabase | null>(null);
@@ -17,7 +21,16 @@ function openPublicDatabase(): Promise<SQLiteDatabase> {
   // The module owns connection teardown after its pending work has stopped.
   return (databasePromise ??= openDatabaseAsync("wren-public.db")
     .then(async (database) => {
-      await bootstrapProductDatabase(database);
+      await bootstrapProductDatabase(database, async (connection) => {
+        await initializePublicDatabase(connection);
+        if (!WrenVaultModule.qualificationBuild) return;
+        const chains = await listEvmChainConfigs(connection);
+        await reconcileSigningProfiles(
+          chains
+            .filter(({ source }) => source === "custom")
+            .map(({ id }) => id),
+        );
+      });
       return database;
     })
     .catch((error: unknown) => {

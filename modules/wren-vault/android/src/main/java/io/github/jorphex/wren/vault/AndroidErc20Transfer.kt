@@ -116,7 +116,7 @@ internal object AndroidErc20TransferRequestParser {
     val signerValue = value["signer"] as? Map<*, *> ?: return null
     val signerKeys = if (signerValue["type"] == "seed") SIGNER_SEED_KEYS else SIGNER_PRIVATE_KEY_KEYS
     val signer = parseSigner(record(signerValue, signerKeys) ?: return null) ?: return null
-    val chain = parseChain(record(value["chain"], CHAIN_KEYS) ?: return null) ?: return null
+    val chain = AndroidChainSigningProfiles.chainMetadata(value["chain"], "erc20-transfer") ?: return null
     val token = record(value["token"], TOKEN_KEYS) ?: return null
     val tokenAddress = (token["contractAddress"] as? String)?.takeIf(::canonicalAddress) ?: return null
     val tokenBytes = decodeHex(tokenAddress) ?: return null
@@ -135,7 +135,9 @@ internal object AndroidErc20TransferRequestParser {
     val gasLimit = decimal(transaction["gasLimit"], 8)?.takeIf { it.signum() > 0 } ?: return null
     val maximum = decimal(transaction["maxFeePerGas"], 78) ?: return null
     val priority = decimal(transaction["maxPriorityFeePerGas"], 78) ?: return null
-    if (priority > maximum || nonce > BigInteger.valueOf(MAX_SAFE_INTEGER)) return null
+    if (priority > maximum || nonce > BigInteger.valueOf(MAX_SAFE_INTEGER) ||
+      !AndroidChainSigningProfiles.validatesFees(chain.id, priority)
+    ) return null
     val calldata = transaction["data"] as? String ?: return null
     if (!exactTransferCalldata(calldata, recipientAddress, amount)) return null
     val unsignedHex = (transaction["unsignedSerialized"] as? String)?.takeIf {
@@ -158,19 +160,10 @@ internal object AndroidErc20TransferRequestParser {
     val tokenAfter = decimal(evidence["tokenBalanceAfter"], 78) ?: return null
     val nativeAfter = decimal(evidence["nativeBalanceAfter"], 78) ?: return null
     val additionalFee = if (hasAdditionalFee) {
-      val additional = record(
-        evidence["additionalFee"],
-        setOf("kind", "l1Fee", "oracle", "unsignedTransaction"),
-      ) ?: return null
-      val l1Fee = decimal(additional["l1Fee"], 78) ?: return null
-      if (chain.id != "eip155:8453" || additional["kind"] != "op-stack-l1-fee" ||
-        additional["oracle"] != OP_STACK_GAS_PRICE_ORACLE ||
-        additional["unsignedTransaction"] != unsignedHex
-      ) return null
-      AndroidContractCallAdditionalFee.OpStack(l1Fee, OP_STACK_GAS_PRICE_ORACLE, unsignedHex)
+      AndroidContractCallAdditionalFee.OpStack.parse(evidence["additionalFee"], chain.id, unsignedHex) ?: return null
     } else null
-    if ((chain.id == "eip155:8453") != (additionalFee != null) ||
-      gasLimit.multiply(maximum).add(additionalFee?.l1Fee ?: BigInteger.ZERO) != maximumNativeFee
+    if ((AndroidChainSigningProfiles.usesOpStackFees(chain.id)) != (additionalFee != null) ||
+      gasLimit.multiply(maximum).add(additionalFee?.total ?: BigInteger.ZERO) != maximumNativeFee
     ) return null
     val provenance = when (evidence["provenance"]) {
       "custom" -> AndroidErc20TokenProvenance.CUSTOM
@@ -240,21 +233,6 @@ internal object AndroidErc20TransferRequestParser {
     return AndroidNativeTransferSigner(id, vaultId, type, address, addressBytes, path as String?)
   }
 
-  private fun parseChain(value: Map<String, Any?>): AndroidNativeTransferChain? {
-    val id = value["id"] as? String ?: return null
-    val expected = when (id) {
-      "eip155:1" -> Triple("Mainnet", false, "ETH")
-      "eip155:11155111" -> Triple("Sepolia", true, "sepETH")
-      "eip155:8453" -> Triple("Base", false, "ETH")
-      else -> return null
-    }
-    val currency = record(value["currency"], CURRENCY_KEYS) ?: return null
-    if (value["name"] != expected.first || value["testnet"] != expected.second ||
-      currency["symbol"] != expected.third || safeInt(currency["decimals"] as? Number) != 18
-    ) return null
-    return AndroidNativeTransferChain(id, expected.first, expected.second, expected.third, 18)
-  }
-
   private fun exactTransferCalldata(value: String, recipient: String, amount: BigInteger): Boolean =
     value.length == 138 && value.startsWith("0xa9059cbb") &&
       value.substring(10, 34).all { it == '0' } &&
@@ -303,13 +281,10 @@ internal object AndroidErc20TransferRequestParser {
   private val ROOT_KEYS = setOf("kind", "phase", "profile", "confirmable", "operationId", "signer", "chain", "token", "transfer", "transaction", "reviewEvidence", "configFingerprint", "preflightReviewFingerprint", "evidenceExpiresAtMs", "createdAtMs")
   private val SIGNER_SEED_KEYS = setOf("id", "type", "address", "vaultId", "derivationPath")
   private val SIGNER_PRIVATE_KEY_KEYS = setOf("id", "type", "address", "vaultId")
-  private val CHAIN_KEYS = setOf("id", "name", "testnet", "currency")
-  private val CURRENCY_KEYS = setOf("symbol", "decimals")
   private val TOKEN_KEYS = setOf("contractAddress", "decimals", "provenanceFingerprint")
   private val TRANSFER_KEYS = setOf("recipient", "amount")
   private val TRANSACTION_KEYS = setOf("chainId", "nonce", "to", "value", "data", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "unsignedSerialized")
   private val EVIDENCE_KEYS = setOf("maximumNativeFee", "tokenBalanceAfter", "nativeBalanceAfter", "provenance", "warnings")
-  private const val OP_STACK_GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000F"
   private val OPERATION_ID = Regex("txop:[0-9a-f]{32}")
   private val VAULT_ID = Regex("[0-9a-f]{32}")
   private val HASH = Regex("0x[0-9a-f]{64}")
@@ -365,7 +340,7 @@ internal class AndroidErc20TransferReviewController(
       request.unsignedTransaction, request.admission, request.transactionNonce,
       request.transactionGasLimit, request.transactionMaxFeePerGas,
       request.transactionMaxPriorityFeePerGas, request.maximumNativeFee,
-      request.additionalFee?.l1Fee ?: BigInteger.ZERO,
+      request.additionalFee?.total ?: BigInteger.ZERO,
     )
       ?: run { settle(AndroidErc20TransferTerminal.Invalid); return null }
     if (!validatesFeeEditSource(decoded)) {
@@ -387,7 +362,7 @@ internal class AndroidErc20TransferReviewController(
       request.unsignedTransaction, request.admission, request.transactionNonce,
       request.transactionGasLimit, request.transactionMaxFeePerGas,
       request.transactionMaxPriorityFeePerGas, request.maximumNativeFee,
-      request.additionalFee?.l1Fee ?: BigInteger.ZERO,
+      request.additionalFee?.total ?: BigInteger.ZERO,
     ) ?: return null
     if (!validatesFeeEditSource(rerun) || !sameFacts(reviewed, rerun)) {
       clearFacts(rerun)
@@ -449,7 +424,7 @@ internal class AndroidErc20TransferReviewController(
     expectedMaxFeePerGas: BigInteger,
     expectedMaxPriorityFeePerGas: BigInteger,
     maximumNativeFee: BigInteger,
-    additionalL1Fee: BigInteger,
+    additionalNetworkFee: BigInteger,
   ): AndroidErc20TransferReviewFacts? {
     val encodedAdmission = admissionValue.encode() ?: return null
     val transaction = direct(unsignedTransaction)
@@ -462,7 +437,7 @@ internal class AndroidErc20TransferReviewController(
       if (status != 0) null else decode(
         outputBytes(output, 344), admissionValue, expectedNonce, expectedGasLimit,
         expectedMaxFeePerGas, expectedMaxPriorityFeePerGas, maximumNativeFee,
-        additionalL1Fee,
+        additionalNetworkFee,
       )
     } finally {
       encodedAdmission.fill(0); wipe(transaction); wipe(admission); wipe(output)
@@ -508,7 +483,7 @@ internal class AndroidErc20TransferReviewController(
     expectedMaxFeePerGas: BigInteger,
     expectedMaxPriorityFeePerGas: BigInteger,
     maximumNativeFee: BigInteger,
-    additionalL1Fee: BigInteger,
+    additionalNetworkFee: BigInteger,
   ): AndroidErc20TransferReviewFacts? {
     if (bytes.size != 344 || bytes[296].toInt() != 1 || bytes.copyOfRange(297, 344).any { it != 0.toByte() }) return null
     val chain = word(bytes, 0); val nonce = word(bytes, 32); val priority = word(bytes, 64)
@@ -519,7 +494,7 @@ internal class AndroidErc20TransferReviewController(
       maximum != expectedMaxFeePerGas || gas != expectedGasLimit || priority > maximum || gas.signum() <= 0 ||
       !token.contentEquals(admissionValue.tokenContract) ||
       !recipient.contentEquals(request.recipient) || amount != request.amount || amount.signum() < 0 || request.admission.tokenDecimals !in 0..255 ||
-      gas.multiply(maximum).add(additionalL1Fee) != maximumNativeFee || maximumNativeFee.signum() < 0 ||
+      gas.multiply(maximum).add(additionalNetworkFee) != maximumNativeFee || maximumNativeFee.signum() < 0 ||
       request.tokenBalanceAfter.signum() < 0 || request.nativeBalanceAfter.signum() < 0 || commitment.all { it == 0.toByte() }
     ) return null
     return AndroidErc20TransferReviewFacts(nonce, gas, maximum, priority, token, recipient, amount, admissionValue.tokenDecimals, maximumNativeFee,
@@ -565,7 +540,7 @@ internal class AndroidErc20TransferReviewController(
     request.transactionMaxFeePerGas,
     request.transactionMaxPriorityFeePerGas,
     request.maximumNativeFee,
-    request.additionalFee?.l1Fee ?: BigInteger.ZERO,
+    request.additionalFee?.total ?: BigInteger.ZERO,
   )
   internal fun injectReviewedFactsForTest(value: AndroidErc20TransferReviewFacts) { facts = value }
 }

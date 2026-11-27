@@ -16,11 +16,24 @@ import {
   readAccountRegistryInTransaction,
   type AccountRegistrySnapshot,
 } from "../../adapters/sqlite/accountRegistry";
-import { readEvmChainRegistryInTransaction } from "../../adapters/sqlite/chains";
+import {
+  readEvmChainRegistryInTransaction,
+  readSigningRpcQualifications,
+  type SigningRpcQualification,
+} from "../../adapters/sqlite/chains";
 import { subscribeToAccountRegistry } from "../../application/accountRegistry";
-import { subscribeToChainRegistry } from "../../application/chainRegistry";
+import {
+  readWithSigningProfiles,
+  subscribeToChainRegistry,
+} from "../../application/chainRegistry";
+import {
+  loadSigningProfiles,
+  subscribeToSigningProfiles,
+} from "../../adapters/nativeVault/signingProfiles";
+import { walletConnectSigningChains } from "../../application/signingReadSession";
 import { useVaultLifecycle } from "../../application/useVaultLifecycle";
 import { useWalletConnect } from "../../application/useWalletConnect";
+import { WALLET_CONNECT_CHAIN_SELECTION } from "../../application/walletConnectChainSelection";
 import type { EvmChainConfig } from "../../domain/chain";
 import {
   supportedSessionMethods,
@@ -39,6 +52,7 @@ type WalletConnectAuthority =
       account: AccountRegistrySnapshot["selected"];
       configuredChains: readonly EvmChainConfig[];
       supportedChains: readonly string[];
+      signingChains: readonly string[];
     }>;
 
 type WalletConnectController = ReturnType<typeof useWalletConnect>;
@@ -98,12 +112,13 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       if (withdrawReadyState) authoritySuspender.current(origin);
       if (!foreground) return;
 
-      void (async () => {
+      void readWithSigningProfiles(async () => {
         let snapshot:
           | Readonly<{
               account: AccountRegistrySnapshot["selected"];
               configuredChains: readonly EvmChainConfig[];
               supportedChains: readonly string[];
+              qualifications: readonly SigningRpcQualification[];
             }>
           | undefined;
         await database.withExclusiveTransactionAsync(async (transaction) => {
@@ -112,6 +127,9 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
           snapshot = Object.freeze({
             account: accounts.selected,
             configuredChains: chains.chains,
+            qualifications: WrenVaultModule.qualificationBuild
+              ? await readSigningRpcQualifications(transaction)
+              : [],
             supportedChains: Object.freeze(
               chains.chains
                 .filter((chain) => chain.enabled)
@@ -120,8 +138,17 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
           });
         });
         if (!snapshot) throw new Error("Wallet authority could not be read");
-        return snapshot;
-      })()
+        await loadSigningProfiles();
+        const { account, configuredChains, supportedChains, qualifications } =
+          snapshot;
+        const signingChains =
+          WrenVaultModule.qualificationBuild &&
+          account &&
+          account.type !== "watch"
+            ? walletConnectSigningChains(configuredChains, qualifications)
+            : [];
+        return { account, configuredChains, supportedChains, signingChains };
+      })
         .then((snapshot) => {
           if (!mounted || !foreground || loadGeneration !== generation) return;
           authorityRevision.current += 1;
@@ -139,9 +166,12 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
 
     if (foreground) load(false);
     const unsubscribeAccounts = subscribeToAccountRegistry(() => load(true));
-    const unsubscribeChains = subscribeToChainRegistry((origin) =>
-      load(true, origin),
-    );
+    const unsubscribeChains = subscribeToChainRegistry((origin) => {
+      // A confirmed selection changes neither the registry's enabled set nor its grants.
+      // Keep the originating request live through its own selection.
+      load(origin !== WALLET_CONNECT_CHAIN_SELECTION, origin);
+    });
+    const unsubscribeProfiles = subscribeToSigningProfiles(() => load(true));
     const appStateSubscription = AppState.addEventListener(
       "change",
       (nextState) => {
@@ -160,6 +190,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       generation += 1;
       unsubscribeAccounts();
       unsubscribeChains();
+      unsubscribeProfiles();
       appStateSubscription.remove();
     };
   }, [database]);
@@ -183,6 +214,8 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
     qualifiedVault && vaultStatus.canExecuteWalletCalls === true;
   const canManageWalletChains =
     qualificationBuild && (canSignNativeTransfer || canSignContractCall);
+  const signingChains =
+    authority.phase === "ready" ? authority.signingChains : undefined;
   const qualification = useMemo(
     () => ({
       database,
@@ -194,6 +227,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       canSignContractCall,
       canExecuteWalletCalls,
       canManageWalletChains,
+      signingChains,
     }),
     [
       canExecuteWalletCalls,
@@ -205,12 +239,11 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       canManageWalletChains,
       database,
       qualificationBuild,
+      signingChains,
     ],
   );
-  // Session chain scope follows the enabled registry. Individual write
-  // handlers still re-check support for the request's exact chain before any
-  // review or signing. Filtering the session itself to the native-transfer
-  // subset made ordinary Base proposals impossible to approve.
+  // Enabled networks can be shared for read-only sessions. The transport
+  // independently projects signing methods onto qualified networks.
   const admissibleChains =
     authority.phase === "ready"
       ? authority.supportedChains
@@ -232,7 +265,9 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
             canSignPersonalMessage,
             canSignEip712V4,
             canExecuteWalletCalls,
-            canSignNativeTransfer || canSignContractCall,
+            canSignNativeTransfer &&
+              canSignContractCall &&
+              authority.signingChains.length > 0,
             canManageWalletChains,
             canSignEip712V3,
           )
@@ -313,6 +348,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
         onApproveSafeReview={walletConnect.approveSafeMethodReview}
         onRejectGuardrailWarning={walletConnect.rejectGuardrailWarning}
         onRejectSafeReview={walletConnect.rejectSafeMethodReview}
+        onResolveChainSwitch={walletConnect.resolveChainSwitch}
         state={walletConnect.state}
       />
     </WalletConnectContext.Provider>

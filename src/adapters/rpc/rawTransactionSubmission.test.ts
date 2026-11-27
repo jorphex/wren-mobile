@@ -76,6 +76,40 @@ function signedType4() {
 
 const signed = signedType2();
 
+test("broadcasts only on an endpoint with the approved reference block", async () => {
+  const referenceBlock = { number: "0x20", hash: `0x${"a".repeat(64)}` };
+  const transport = new FakeTransport([
+    (_url, init) => reply(init, "0x1"),
+    (_url, init) => reply(init, null),
+    (_url, init) => reply(init, "0x1"),
+    (_url, init) => reply(init, referenceBlock),
+    (url, init) => {
+      assert.equal(url, endpointB.url);
+      assert.deepEqual(JSON.parse(String(init.body)).params, [
+        signed.rawTransaction,
+      ]);
+      return reply(init, signed.expectedHash);
+    },
+  ]);
+  const submission = new RawTransactionSubmissionAdapter({
+    chainId: "eip155:1",
+    endpoints: [endpointA, endpointB],
+    referenceBlock,
+    transport,
+  });
+  await submission.submitExact(signed);
+  assert.deepEqual(
+    transport.calls.map(({ init }) => JSON.parse(String(init.body)).method),
+    [
+      "eth_chainId",
+      "eth_getBlockByNumber",
+      "eth_chainId",
+      "eth_getBlockByNumber",
+      "eth_sendRawTransaction",
+    ],
+  );
+});
+
 function response(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
     status,

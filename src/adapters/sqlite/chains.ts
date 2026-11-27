@@ -33,6 +33,63 @@ interface SelectedChainRow {
   readonly selected_chain_id: string;
 }
 
+export interface SigningRpcQualification {
+  readonly chainId: Eip155ChainId;
+  readonly configFingerprint: string;
+  readonly profileFingerprint: string;
+}
+
+function signingRpcQualification(
+  chainId: string,
+  configFingerprint: string,
+  profileFingerprint: string,
+): SigningRpcQualification {
+  if (
+    !/^0x[0-9a-f]{64}$/.test(configFingerprint) ||
+    !/^0x[0-9a-f]{64}$/.test(profileFingerprint)
+  )
+    throw new Error("Invalid RPC signing qualification");
+  return Object.freeze({
+    chainId: canonicalizeEip155ChainId(chainId),
+    configFingerprint,
+    profileFingerprint,
+  });
+}
+
+export async function readSigningRpcQualifications(database: SQLiteDatabase) {
+  const rows = await database.getAllAsync<{
+    chain_id: string;
+    config_fingerprint: string;
+    profile_fingerprint: string;
+  }>(
+    "SELECT chain_id, config_fingerprint, profile_fingerprint FROM signing_rpc_qualifications",
+  );
+  return rows.map(({ chain_id, config_fingerprint, profile_fingerprint }) =>
+    signingRpcQualification(chain_id, config_fingerprint, profile_fingerprint),
+  );
+}
+
+export async function recordSigningRpcQualification(
+  database: SQLiteDatabase,
+  proof: SigningRpcQualification,
+): Promise<void> {
+  const canonical = signingRpcQualification(
+    proof.chainId,
+    proof.configFingerprint,
+    proof.profileFingerprint,
+  );
+  await database.runAsync(
+    `INSERT INTO signing_rpc_qualifications VALUES ($chainId, $configFingerprint, $profileFingerprint)
+     ON CONFLICT(chain_id) DO UPDATE SET config_fingerprint = excluded.config_fingerprint,
+       profile_fingerprint = excluded.profile_fingerprint`,
+    {
+      $chainId: canonical.chainId,
+      $configFingerprint: canonical.configFingerprint,
+      $profileFingerprint: canonical.profileFingerprint,
+    },
+  );
+}
+
 /** Decodes persisted public configuration through the domain's strict constructor. */
 export function decodeEvmChainConfigRow(
   row: ChainRow,
@@ -195,6 +252,10 @@ export async function readEvmChainRegistryInTransaction(
 export async function saveEvmChainConfig(
   database: SQLiteDatabase,
   config: EvmChainConfig,
+  options?: Readonly<{
+    beforeCreate?: (chainId: Eip155ChainId) => Promise<void>;
+    qualification?: SigningRpcQualification;
+  }>,
 ): Promise<EvmChainConfig> {
   const canonical = revalidateConfig(config);
   if (isRetiredBuiltInChain(canonical)) {
@@ -232,6 +293,7 @@ export async function saveEvmChainConfig(
       }
     }
 
+    if (!existing) await options?.beforeCreate?.(canonical.id);
     await transaction.runAsync(
       `INSERT INTO chains (
          id, name, native_currency_name, native_currency_symbol,
@@ -267,6 +329,11 @@ export async function saveEvmChainConfig(
         },
       );
     }
+    if (options?.qualification) {
+      if (options.qualification.chainId !== canonical.id)
+        throw new Error("RPC signing qualification belongs to another chain");
+      await recordSigningRpcQualification(transaction, options.qualification);
+    }
   });
   return canonical;
 }
@@ -276,6 +343,7 @@ export const saveEvmChain = saveEvmChainConfig;
 export async function setSelectedEvmChain(
   database: SQLiteDatabase,
   candidate: string,
+  beforeCommit?: () => void,
 ): Promise<void> {
   const id = canonicalizeEip155ChainId(candidate);
   await database.withExclusiveTransactionAsync(async (transaction) => {
@@ -299,6 +367,7 @@ export async function setSelectedEvmChain(
     if (result.changes !== 1) {
       throw new Error("Selected chain setting is missing or corrupt");
     }
+    beforeCommit?.();
   });
 }
 

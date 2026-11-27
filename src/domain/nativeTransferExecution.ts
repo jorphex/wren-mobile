@@ -1,3 +1,8 @@
+import {
+  matchesImportedSigningChain,
+  signingChainKeys,
+  usesOpStackFees,
+} from "./chainSigningProfiles";
 import { getAddress, keccak256, Transaction } from "ethers";
 
 import { createSecretAccount } from "./account";
@@ -11,7 +16,11 @@ import {
   revalidateEip1559FeeEditPreparation,
   type Eip1559FeeEditPreparation,
 } from "./eip1559FeeEdit";
-import { OP_STACK_GAS_PRICE_ORACLE } from "./opStackFee";
+import {
+  encodeOpStackFeeAmounts,
+  hasOperatorFee,
+  OP_STACK_GAS_PRICE_ORACLE,
+} from "./opStackFee";
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -112,6 +121,7 @@ export interface NativeTransferSigningRequest {
     readonly additionalFee?: Readonly<{
       readonly kind: "op-stack-l1-fee";
       readonly l1Fee: string;
+      readonly operatorFee?: string;
       readonly oracle: typeof OP_STACK_GAS_PRICE_ORACLE;
       readonly unsignedTransaction: `0x02${string}`;
     }>;
@@ -347,7 +357,7 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
 
   const chain = exactRecord(
     root.chain,
-    ["id", "name", "testnet", "currency"],
+    signingChainKeys(root.chain),
     NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight,
   );
   const currency = exactRecord(
@@ -362,6 +372,7 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight);
   }
   if (
+    !matchesImportedSigningChain(chain, currency, "native-transfer") ||
     typeof chain.name !== "string" ||
     chain.name.length === 0 ||
     chain.name !== chain.name.trim() ||
@@ -540,18 +551,28 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
   const additionalFee = hasAdditionalFee
     ? exactRecord(
         evidence.additionalFee,
-        ["kind", "l1Fee", "oracle", "unsignedTransaction"],
+        [
+          "kind",
+          "l1Fee",
+          "oracle",
+          "unsignedTransaction",
+          ...(hasOperatorFee(evidence.additionalFee) ? ["operatorFee"] : []),
+        ],
         NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidPreflight,
       )
     : undefined;
   if (
-    (chainId === "eip155:8453") !== !!additionalFee ||
+    usesOpStackFees(chainId) !== !!additionalFee ||
     (additionalFee &&
       (evidence.additionalFeeSemantics !== "op-stack-l1-fee" ||
         additionalFee.kind !== "op-stack-l1-fee" ||
         typeof additionalFee.l1Fee !== "bigint" ||
         additionalFee.l1Fee < 0n ||
         additionalFee.l1Fee > MAX_UINT256 ||
+        (hasOperatorFee(additionalFee) &&
+          (typeof additionalFee.operatorFee !== "bigint" ||
+            additionalFee.operatorFee < 0n ||
+            additionalFee.operatorFee > MAX_UINT256)) ||
         additionalFee.oracle !== OP_STACK_GAS_PRICE_ORACLE ||
         additionalFee.unsignedTransaction !== unsigned.serialized))
   ) {
@@ -634,6 +655,9 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
       id: chainId,
       name: chain.name as string,
       testnet: chain.testnet as boolean,
+      ...(typeof chain.signingProfileHash === "string"
+        ? { signingProfileHash: chain.signingProfileHash }
+        : {}),
       currency: {
         symbol: currency.symbol as string,
         decimals: currency.decimals as number,
@@ -670,7 +694,13 @@ function canonicalPreflight(preflight: unknown): NativeTransferSigningRequest {
         ? {
             additionalFee: {
               kind: "op-stack-l1-fee" as const,
-              l1Fee: (additionalFee.l1Fee as bigint).toString(),
+              ...encodeOpStackFeeAmounts(
+                {
+                  l1Fee: additionalFee.l1Fee as bigint,
+                  operatorFee: additionalFee.operatorFee as bigint | undefined,
+                },
+                (value) => value.toString(),
+              ),
               oracle: OP_STACK_GAS_PRICE_ORACLE,
               unsignedTransaction: unsigned.serialized as `0x02${string}`,
             },
@@ -771,7 +801,7 @@ function canonicalRequest(
 
   const chain = exactRecord(
     root.chain,
-    ["id", "name", "testnet", "currency"],
+    signingChainKeys(root.chain),
     NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest,
   );
   const currency = exactRecord(
@@ -786,6 +816,7 @@ function canonicalRequest(
     fail(NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest);
   }
   if (
+    !matchesImportedSigningChain(chain, currency, "native-transfer") ||
     typeof chain.name !== "string" ||
     chain.name.length === 0 ||
     chain.name !== chain.name.trim() ||
@@ -999,18 +1030,31 @@ function canonicalRequest(
   const additionalFeeRecord = hasAdditionalFee
     ? exactRecord(
         reviewEvidence.additionalFee,
-        ["kind", "l1Fee", "oracle", "unsignedTransaction"],
+        [
+          "kind",
+          "l1Fee",
+          "oracle",
+          "unsignedTransaction",
+          ...(hasOperatorFee(reviewEvidence.additionalFee)
+            ? ["operatorFee"]
+            : []),
+        ],
         NATIVE_TRANSFER_EXECUTION_VALIDATION.InvalidRequest,
       )
     : undefined;
   if (
-    (chainId === "eip155:8453") !== !!additionalFeeRecord ||
+    usesOpStackFees(chainId) !== !!additionalFeeRecord ||
     (additionalFeeRecord &&
       (additionalFeeRecord.kind !== "op-stack-l1-fee" ||
         !canonicalDecimalText(
           additionalFeeRecord.l1Fee,
           MAX_UINT256_DECIMAL_DIGITS,
         ) ||
+        (hasOperatorFee(additionalFeeRecord) &&
+          !canonicalDecimalText(
+            additionalFeeRecord.operatorFee,
+            MAX_UINT256_DECIMAL_DIGITS,
+          )) ||
         additionalFeeRecord.oracle !== OP_STACK_GAS_PRICE_ORACLE ||
         additionalFeeRecord.unsignedTransaction !==
           transaction.unsignedSerialized))
@@ -1020,8 +1064,14 @@ function canonicalRequest(
   const additionalL1Fee = additionalFeeRecord
     ? BigInt(additionalFeeRecord.l1Fee as string)
     : 0n;
+  const operatorFee = hasOperatorFee(additionalFeeRecord)
+    ? BigInt(additionalFeeRecord!.operatorFee as string)
+    : undefined;
   const maximumCost =
-    decoded.value + decoded.gasLimit * decodedMaxFeePerGas! + additionalL1Fee;
+    decoded.value +
+    decoded.gasLimit * decodedMaxFeePerGas! +
+    additionalL1Fee +
+    (operatorFee ?? 0n);
   if (
     availableBalance > MAX_UINT256 ||
     maximumCost > MAX_UINT256 ||
@@ -1063,6 +1113,9 @@ function canonicalRequest(
       id: chainId,
       name: chain.name as string,
       testnet: chain.testnet as boolean,
+      ...(typeof chain.signingProfileHash === "string"
+        ? { signingProfileHash: chain.signingProfileHash }
+        : {}),
       currency: {
         symbol: currency.symbol as string,
         decimals: currency.decimals as number,
@@ -1097,7 +1150,10 @@ function canonicalRequest(
         ? {
             additionalFee: {
               kind: "op-stack-l1-fee" as const,
-              l1Fee: additionalL1Fee.toString(),
+              ...encodeOpStackFeeAmounts(
+                { l1Fee: additionalL1Fee, operatorFee },
+                (value) => value.toString(),
+              ),
               oracle: OP_STACK_GAS_PRICE_ORACLE,
               unsignedTransaction:
                 transaction.unsignedSerialized as `0x02${string}`,

@@ -23,9 +23,10 @@ import type { PersonalSignReview } from "../domain/personalSign";
 import { createWalletConnectOperationFence } from "./walletConnectOperationFence";
 import {
   createProductionWalletCallHandler,
-  createProductionWalletConnectChainHandler,
   createProductionWalletConnectTransactionHandler,
 } from "./walletCallRuntime.native";
+import { createWalletConnectChainHandler } from "./walletConnectChainSelection";
+import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
 import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
 import { createSqliteWalletConnectActivityRecorder } from "../adapters/sqlite/activityEvents";
 import { presentWalletConnectRequester } from "../components/walletConnect/sessionPresentation";
@@ -162,6 +163,7 @@ export interface WalletConnectQualificationOptions {
   readonly canSignNativeTransfer: boolean;
   readonly canSignContractCall: boolean;
   readonly canExecuteWalletCalls: boolean;
+  readonly signingChains?: readonly string[] | undefined;
   /** Explicit product authority; never inferred from signing authority. */
   readonly canManageWalletChains: boolean;
 }
@@ -227,6 +229,8 @@ export function useWalletConnect(
   const canExecuteWalletCalls = qualification?.canExecuteWalletCalls === true;
   const canManageWalletChains = qualification?.canManageWalletChains === true;
   const qualificationDatabase = qualification?.database;
+  const qualifiedSigningChains = qualification?.signingChains;
+  const signingChains = useRef<readonly string[]>([]);
   const signingHandler = useMemo(
     () =>
       createNativeSigningHandler({
@@ -360,7 +364,8 @@ export function useWalletConnect(
   const presentChainSwitch = useCallback(
     (review: NonNullable<WalletConnectState["chainSwitch"]>) =>
       new Promise<boolean>((resolve) => {
-        if (chainPresentation.current) return resolve(false);
+        if (chainPresentation.current || AppState.currentState !== "active")
+          return resolve(false);
         const timer = setTimeout(() => {
           const pending = chainPresentation.current;
           if (!pending) return;
@@ -535,6 +540,8 @@ export function useWalletConnect(
   useEffect(() => {
     if (state.status !== "ready") return;
     const qualified = qualificationBuild && qualificationDatabase !== undefined;
+    signingChains.current = qualifiedSigningChains ?? [];
+    const supportsChain = (id: string) => signingChains.current.includes(id);
     if (
       walletCallHandler.current &&
       (!qualified ||
@@ -548,12 +555,12 @@ export function useWalletConnect(
     if (walletCallsQualified && !walletCallHandler.current) {
       walletCallHandler.current = createProductionWalletCallHandler(
         qualificationDatabase,
-        { showStatus: presentWalletCallStatus },
+        { showStatus: presentWalletCallStatus, supportsChain },
       );
       walletCallHandlerDatabase.current = qualificationDatabase;
     }
     const transactionsQualified =
-      qualified && (canSignNativeTransfer || canSignContractCall);
+      qualified && canSignNativeTransfer && canSignContractCall;
     if (
       transactionHandler.current &&
       (!transactionsQualified ||
@@ -565,7 +572,10 @@ export function useWalletConnect(
     }
     if (transactionsQualified && !transactionHandler.current) {
       transactionHandler.current =
-        createProductionWalletConnectTransactionHandler(qualificationDatabase);
+        createProductionWalletConnectTransactionHandler(
+          qualificationDatabase,
+          supportsChain,
+        );
       transactionHandlerDatabase.current = qualificationDatabase;
     }
     const chainsQualified = qualified && canManageWalletChains;
@@ -578,9 +588,10 @@ export function useWalletConnect(
       chainHandlerDatabase.current = undefined;
     }
     if (chainsQualified && !chainHandler.current) {
-      chainHandler.current = createProductionWalletConnectChainHandler(
+      chainHandler.current = createWalletConnectChainHandler(
         qualificationDatabase,
-        { confirmSwitch: presentChainSwitch },
+        nativeAuthorityCoordinator,
+        presentChainSwitch,
       );
       chainHandlerDatabase.current = qualificationDatabase;
     }
@@ -671,6 +682,7 @@ export function useWalletConnect(
     canExecuteWalletCalls,
     canManageWalletChains,
     qualificationDatabase,
+    qualifiedSigningChains,
     signingHandler,
   ]);
 
