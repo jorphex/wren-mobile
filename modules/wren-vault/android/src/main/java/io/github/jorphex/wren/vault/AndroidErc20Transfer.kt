@@ -234,10 +234,16 @@ internal object AndroidErc20TransferRequestParser {
   }
 
   private fun exactTransferCalldata(value: String, recipient: String, amount: BigInteger): Boolean =
-    value.length == 138 && value.startsWith("0xa9059cbb") &&
-      value.substring(10, 34).all { it == '0' } &&
-      value.substring(34, 74) == recipient.substring(2).lowercase() &&
+    transferRecipient(value) == recipient.lowercase() &&
       value.substring(74) == amount.toString(16).padStart(64, '0')
+
+  fun transferRecipient(calldata: String): String? {
+    if (calldata.length != 138) return null
+    val address = TRANSFER_CALL.matchEntire(calldata)?.groupValues?.get(1) ?: return null
+    return "0x$address"
+  }
+
+  private val TRANSFER_CALL = Regex("0xa9059cbb0{24}([0-9a-f]{40})[0-9a-f]{64}")
 
   private fun canonicalAddress(value: String): Boolean =
     AndroidSiweReviewPolicy.isCanonicalEip55Address(value) && value.substring(2).any { it != '0' }
@@ -304,7 +310,15 @@ internal data class AndroidErc20TransferReviewFacts(
   val nativeBalanceAfter: BigInteger, val expiresAtMs: Long, val provenance: AndroidErc20TokenProvenance,
   val warnings: Set<AndroidErc20TransferWarning>, val digest: ByteArray,
   val reviewCommitment: ByteArray,
-)
+) {
+  fun estimatedTokenBalanceAfter(signerAddress: ByteArray): BigInteger? {
+    if (!recipient.contentEquals(signerAddress)) return tokenBalanceAfter
+    // The evidence deducts the full amount for funding. A standard self-transfer returns it.
+    return if (provenance == AndroidErc20TokenProvenance.REVIEWED_CATALOG) {
+      tokenBalanceAfter.add(amount)
+    } else null
+  }
+}
 
 internal data class AndroidErc20TransferSignedEvidence(
   val rawTransaction: ByteArray, val transactionHash: ByteArray, val recoveredSigner: ByteArray,

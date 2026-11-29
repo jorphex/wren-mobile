@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 
 import { getAddress, toBeHex } from "ethers";
 
+import { readAssetPortfolioPrices } from "../adapters/defiLlama/assetPortfolioPrice";
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import type { StoredCustomErc20Definition } from "../adapters/sqlite/customErc20Definitions";
 import type { Erc20AssetDefinition } from "../domain/asset";
@@ -13,6 +14,7 @@ import { createCustomErc20MetadataObservation } from "../domain/customErc20Metad
 import { createEvmChain, DEFAULT_EVM_CHAINS } from "../domain/chain";
 import type { EvmChainConfig } from "../domain/chain";
 import {
+  ASSET_PRICE_BATCH_DEADLINE_MS,
   batchedAssetPortfolioPriceIdentity,
   batchedAssetPortfolioRequestedAssetIds,
   BatchedAssetPortfolioPricesError,
@@ -174,7 +176,7 @@ describe("batched asset portfolio prices", () => {
     assert.equal(result.chains[0]?.completedBatches, 3);
   });
 
-  test("excludes zero and unknown balances and supports a native-only batch", async () => {
+  test("excludes zero and unknown token balances and quotes native assets at zero balance", async () => {
     const selected = portfolio(chain(0), [0n, undefined, 2n], 1, 3n);
     const calls: number[] = [];
     const result = await createBatchedAssetPortfolioPricesReader(
@@ -193,7 +195,7 @@ describe("batched asset portfolio prices", () => {
       ],
     );
 
-    const nativeOnly = portfolio(chain(0), [0n], 10, 1n);
+    const nativeOnly = portfolio(chain(0), [0n], 10, 0n);
     const nativeCalls: number[] = [];
     await createBatchedAssetPortfolioPricesReader(
       async (selectedChain, tokens) => {
@@ -207,7 +209,7 @@ describe("batched asset portfolio prices", () => {
     const tokenOnlyResult = await createBatchedAssetPortfolioPricesReader(
       async (selectedChain, tokens) => observation(selectedChain, tokens),
     )([tokenOnly], { nowMs: () => NOW });
-    assert.equal(tokenOnlyResult.chains[0]?.assets.length, 1);
+    assert.equal(tokenOnlyResult.chains[0]?.assets.length, 2);
     assert.equal(tokenOnlyResult.chains[0]?.nativeEntry?.phase, "priced");
   });
 
@@ -323,16 +325,104 @@ describe("batched asset portfolio prices", () => {
     assert.equal(calls, 0);
   });
 
-  test("does not accept a late provider result after the aggregate deadline", async () => {
+  test("settles late and unstarted current batches as unavailable at the deadline", async () => {
+    let started = 0;
     const result = await createBatchedAssetPortfolioPricesReader(
       async (selectedChain, tokens) => {
+        started += 1;
         await delay(10);
         return observation(selectedChain, tokens);
       },
       1,
-    )([portfolio(chain(0), [1n])], { nowMs: () => NOW });
+    )([portfolio(chain(0), Array<bigint>(33).fill(1n))], { nowMs: () => NOW });
+    assert.equal(started, 2);
     assert.equal(result.coverage, "unavailable");
-    assert.equal(result.chains[0]?.failedBatches, 1);
-    assert.equal(result.chains[0]?.assets[0]?.phase, "unavailable");
+    assert.equal(result.chains[0]?.failedBatches, 3);
+    assert.ok(
+      result.chains[0]?.assets.every(({ phase }) => phase === "unavailable"),
+    );
+  });
+
+  test("prices every current batch before stalled history across five networks", async (context) => {
+    const ids = new Set([
+      "eip155:1",
+      "eip155:10",
+      "eip155:137",
+      "eip155:42161",
+      "eip155:8453",
+    ]);
+    const portfolios = DEFAULT_EVM_CHAINS.filter(({ id }) => ids.has(id)).map(
+      (config) => {
+        const count =
+          config.id === "eip155:1" ? 33 : config.id === "eip155:8453" ? 17 : 0;
+        return portfolio(
+          createEvmChain({ ...config, enabled: true }),
+          Array.from({ length: count }, () => 1n),
+          1,
+          count > 0 ? 1n : 0n,
+        );
+      },
+    );
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const currentResponses: string[] = [];
+    const currentCountsAtHistory: number[] = [];
+    const read = createBatchedAssetPortfolioPricesReader(
+      (selectedChain, tokens, options) =>
+        readAssetPortfolioPrices(selectedChain, tokens, {
+          ...options,
+          fetch: async (input, init) => {
+            const path = new URL(String(input)).pathname;
+            const identifiers = decodeURIComponent(
+              path.split("/").at(-1)!,
+            ).split(",");
+            if (path.startsWith("/prices/current/")) {
+              currentResponses.push(selectedChain.id);
+              return Response.json({
+                coins: Object.fromEntries(
+                  identifiers.map((identifier) => [
+                    identifier,
+                    { price: 1_600 },
+                  ]),
+                ),
+              });
+            }
+            currentCountsAtHistory.push(currentResponses.length);
+            if (currentCountsAtHistory.length === 1) {
+              return Response.json({
+                coins: Object.fromEntries(
+                  identifiers.map((identifier) => [
+                    identifier,
+                    { price: 1_500 },
+                  ]),
+                ),
+              });
+            }
+            return new Promise<Response>((_, reject) =>
+              init?.signal?.addEventListener(
+                "abort",
+                () => reject(new Error("aborted")),
+                { once: true },
+              ),
+            );
+          },
+        }),
+    );
+    const pending = read(portfolios, { nowMs: () => NOW });
+    await setImmediate();
+    assert.equal(currentResponses.length, 8);
+    assert.deepEqual(currentCountsAtHistory, [8, 8, 8]);
+    context.mock.timers.tick(ASSET_PRICE_BATCH_DEADLINE_MS);
+    const result = await pending;
+    assert.equal(result.coverage, "complete");
+    assert.ok(
+      result.chains.every(({ nativeEntry }) => nativeEntry?.phase === "priced"),
+    );
+    assert.ok(
+      result.chains.some(
+        ({ nativeEntry }) =>
+          nativeEntry?.phase === "priced" &&
+          nativeEntry.previousUsdMicrodollars === 1_500_000_000n,
+      ),
+    );
   });
 });

@@ -139,11 +139,19 @@ describe("SQLite EVM chain repository", () => {
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
     await saveEvmChainConfig(adapter, customChain());
-    await setSelectedEvmChain(adapter, "eip155:31337");
+    assert.equal(await setSelectedEvmChain(adapter, "eip155:31337"), true);
     assert.equal(
       (await readSelectedEvmChainConfig(adapter)).id,
       "eip155:31337",
     );
+    let fenced = false;
+    assert.equal(
+      await setSelectedEvmChain(adapter, "eip155:31337", () => {
+        fenced = true;
+      }),
+      false,
+    );
+    assert.equal(fenced, true);
 
     await setEvmChainEnabled(adapter, "eip155:31337", false);
     assert.equal((await readSelectedEvmChainConfig(adapter)).id, "eip155:1");

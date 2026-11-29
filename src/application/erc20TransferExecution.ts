@@ -65,6 +65,7 @@ const executionAbortReasons = new WeakMap<
 
 export interface Erc20TransferExecutionInput {
   readonly signerId: string;
+  readonly expectedChainId?: Eip155ChainId;
   readonly contractAddress: string;
   readonly recipient: string;
   readonly amountBaseUnits: bigint;
@@ -138,6 +139,8 @@ async function selectedToken(
         !account ||
         account.type === "watch" ||
         account.id !== input.signerId ||
+        (input.expectedChainId !== undefined &&
+          input.expectedChainId !== chains.selected.id) ||
         !chainSigningProfile(chains.selected.id, "erc20-transfer")
       )
         throw new Erc20TransferExecutionError("authority-changed");

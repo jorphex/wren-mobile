@@ -1,3 +1,4 @@
+import type { SimulatedBalanceChanges } from "../domain/rpcEvidence";
 import type { SecretAccount } from "../domain/account";
 import type { Eip712Review } from "../domain/eip712";
 import type { Eip712V3CompatibilityReview } from "../domain/eip712V3Compatibility";
@@ -203,6 +204,7 @@ export interface NativeSigningFlowPort {
 export interface NativeTransferSigningFlowPort {
   nativeTransfer(
     request: NativeTransferSigningRequest,
+    recipientCodeHash?: string,
   ): Promise<NativeTransferSigningAuthorization>;
   /** Idempotently interrupts only this transaction review. */
   cancelNativeTransfer?(operationId: string): Promise<void>;
@@ -210,8 +212,10 @@ export interface NativeTransferSigningFlowPort {
 
 /** Dormant single-contract-call signer. Signed evidence grants no submission authority. */
 export interface ContractCallSigningFlowPort {
+  readonly showsBalancePreview?: boolean;
   contractCall(
     request: ContractCallSigningRequest,
+    balanceChanges?: SimulatedBalanceChanges,
   ): Promise<ContractCallSigningAuthorization>;
   cancelContractCall?(operationId: string): Promise<void>;
 }

@@ -1728,6 +1728,11 @@ describe("WalletConnect transport settlement", () => {
     const prompts: { chainId: string; answer: (approved: boolean) => void }[] =
       [];
     const protectedReviewIds: number[] = [];
+    const networkConfirmations: string[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "signing-network-selected")
+        networkConfirmations.push(event.chainId);
+    });
     const transactions: WalletConnectTransactionHandler = {
       supportsChain: (chain) => chains.includes(chain),
       async executeSendTransaction(request) {
@@ -1801,6 +1806,7 @@ describe("WalletConnect transport settlement", () => {
       4001,
     );
     assert.equal(selected, mainnet);
+    assert.deepEqual(networkConfirmations, []);
 
     send(9212, base);
     await waitFor(() => prompts.length === 2);
@@ -1809,6 +1815,7 @@ describe("WalletConnect transport settlement", () => {
     await waitFor(() => client.responses.length === 2);
     assert.equal(selected, base);
     assert.deepEqual(protectedReviewIds, [9212]);
+    assert.deepEqual(networkConfirmations, [base]);
     assert.equal(transport.sessionCount(), 1);
 
     send(9213, mainnet);
@@ -1819,6 +1826,7 @@ describe("WalletConnect transport settlement", () => {
     await waitFor(() => client.responses.length === 3);
     assert.equal(selected, base);
     assert.deepEqual(protectedReviewIds, [9212]);
+    assert.deepEqual(networkConfirmations, [base]);
 
     interruptAfterSelection = true;
     send(9214, mainnet);
@@ -2636,6 +2644,12 @@ describe("WalletConnect transport settlement", () => {
       ...walletCallMethods,
     ];
     const transport = createTransport(client);
+    const confirmations: string[] = [];
+    transport.subscribe((event) => {
+      if (event.type === "signing-network-selected")
+        confirmations.push(event.chainId);
+    });
+    let selections = 0;
     let executeCalls = 0;
     let shown = 0;
     const walletCalls: WalletConnectWalletCallHandler = {
@@ -2669,7 +2683,21 @@ describe("WalletConnect transport settlement", () => {
       },
       cancel: async () => undefined,
     };
-    transport.setAccount(account, signingHandler(), ["eip155:1"], walletCalls);
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      walletCalls,
+      undefined,
+      {
+        async switchChain({ chainId, assertCurrent }) {
+          assertCurrent();
+          assert.equal(chainId, "eip155:1");
+          selections += 1;
+          return "unchanged";
+        },
+      },
+    );
 
     assert.equal(transport.sessionCount(), 1);
     client.emit(
@@ -2710,6 +2738,8 @@ describe("WalletConnect transport settlement", () => {
     });
     assert.equal(executeCalls, 1);
     assert.equal(shown, 1);
+    assert.equal(selections, 1);
+    assert.deepEqual(confirmations, []);
   });
 
   test("replays a journaled send result without reviewing or executing twice", async () => {

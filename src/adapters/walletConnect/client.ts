@@ -407,7 +407,9 @@ export interface WalletConnectChainHandler {
       readonly url: string | null;
     }>;
     readonly assertCurrent: () => void;
-  }): Promise<"approved" | "rejected" | "unknown-chain" | "unavailable">;
+  }): Promise<
+    "approved" | "unchanged" | "rejected" | "unknown-chain" | "unavailable"
+  >;
 }
 
 /** Qualified EIP-5792 execution and status boundary supplied by composition. */
@@ -3321,7 +3323,18 @@ export class WalletConnectTransport {
         requester,
         assertCurrent,
       });
-      if (selection === "approved") assertCurrent();
+      if (selection === "unchanged") {
+        assertCurrent();
+        return "approved";
+      }
+      if (selection === "approved") {
+        assertCurrent();
+        this.emit({
+          type: "signing-network-selected",
+          accountId: account.id,
+          chainId,
+        });
+      }
       return selection;
     } catch {
       return "unavailable";
@@ -3607,11 +3620,6 @@ export class WalletConnectTransport {
       chainId,
     );
     if (outcome === "approved") {
-      this.emit({
-        type: "signing-network-selected",
-        accountId: runtime.account.id,
-        chainId,
-      });
       return Object.freeze({ outcome: "result" as const, value: null });
     }
     if (outcome === "rejected") return qualifiedRejected();

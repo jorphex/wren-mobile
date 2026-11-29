@@ -83,7 +83,11 @@ export interface BatchedAssetPortfolioPriceReadOptions {
 export type AssetPortfolioPriceBatchReader = (
   chain: EvmChainConfig,
   tokens: readonly Erc20AssetDefinition[],
-  options: Readonly<{ signal: AbortSignal; nowMs: () => number }>,
+  options: Readonly<{
+    signal: AbortSignal;
+    nowMs: () => number;
+    deferHistory: (load: () => Promise<AssetPortfolioPriceObservation>) => void;
+  }>,
 ) => Promise<AssetPortfolioPriceObservation>;
 
 interface CanonicalChain {
@@ -198,9 +202,7 @@ function canonicalize(
       )
       .map(assetPortfolioTokenDefinition)
       .sort((left, right) => left.assetId.localeCompare(right.assetId));
-    const nativeRequested =
-      portfolio.nativeBalance.phase === "ready" &&
-      portfolio.nativeBalance.snapshot.balance.baseUnits > 0n;
+    const nativeRequested = portfolio.nativeBalance.phase === "ready";
     const requestedAssets = Object.freeze([
       ...(nativeRequested
         ? [
@@ -377,98 +379,125 @@ export function createBatchedAssetPortfolioPricesReader(
     if (jobs.length === 0) return snapshotFrom(results, sampledAtMs);
 
     const deadline = new AbortController();
-    let timedOut = false;
     const onCallerAbort = () => deadline.abort();
     bindCallerAbort(options.signal, onCallerAbort);
-    const timer = setTimeout(() => {
-      timedOut = true;
-      deadline.abort();
-    }, deadlineMs);
-    let nextJob = 0;
-    const worker = async () => {
-      while (!deadline.signal.aborted && nextJob < jobs.length) {
-        const jobIndex = nextJob;
-        nextJob += 1;
-        const job = jobs[jobIndex];
-        if (!job) continue;
-        const chain = chains[job.chainIndex];
-        const result = results[job.chainIndex];
-        if (!chain || !result) continue;
-        try {
-          const candidate = await readBatch(chain.chain, job.tokens, {
-            signal: deadline.signal,
-            nowMs: () => sampledAtMs,
-          });
-          if (deadline.signal.aborted) {
-            assertCallerActive(options.signal);
-            result.failedBatches += 1;
-            for (const token of job.tokens) {
-              result.terminalAssetIds.add(token.assetId);
-            }
-            if (timedOut) return;
-            continue;
-          }
-          const observation = validateObservation(
-            candidate,
-            chain,
-            job,
-            sampledAtMs,
-          );
-          result.completedBatches += 1;
-          const native = observation.entries[0];
-          if (
-            native &&
-            (result.nativeBatchOrdinal === undefined ||
-              job.ordinal < result.nativeBatchOrdinal)
-          ) {
-            result.nativeBatchOrdinal = job.ordinal;
-            result.nativeEntry = native;
-            if (chain.nativeRequested) {
-              result.evidence.set(
-                native.assetId,
-                Object.freeze({
-                  assetId: native.assetId,
-                  kind: "native",
-                  phase: "observed",
-                  entry: native,
-                }),
-              );
-            }
-          }
-          for (let index = 0; index < job.tokens.length; index += 1) {
-            const entry = observation.entries[index + 1];
-            if (!entry) continue;
-            result.terminalAssetIds.add(entry.assetId);
+    const timer = setTimeout(() => deadline.abort(), deadlineMs);
+    const history: (() => Promise<void>)[] = [];
+    const runWorkers = async <Item>(
+      queue: readonly Item[],
+      work: (item: Item) => Promise<void>,
+    ) => {
+      let next = 0;
+      const worker = async () => {
+        while (!deadline.signal.aborted && next < queue.length) {
+          await work(queue[next++]!);
+        }
+      };
+      await Promise.all(
+        Array.from(
+          { length: Math.min(ASSET_PRICE_BATCH_CONCURRENCY, queue.length) },
+          worker,
+        ),
+      );
+      return next;
+    };
+    const markFailed = (job: BatchJob) => {
+      const result = results[job.chainIndex]!;
+      result.failedBatches += 1;
+      for (const token of job.tokens)
+        result.terminalAssetIds.add(token.assetId);
+    };
+    const publish = () =>
+      safelyPublish(options.onProgress, snapshotFrom(results, sampledAtMs));
+    const readCurrent = async (job: BatchJob) => {
+      const chain = chains[job.chainIndex];
+      const result = results[job.chainIndex];
+      if (!chain || !result) return;
+      const commit = (candidate: AssetPortfolioPriceObservation) => {
+        const observation = validateObservation(
+          candidate,
+          chain,
+          job,
+          sampledAtMs,
+        );
+        const native = observation.entries[0];
+        if (
+          native &&
+          (result.nativeBatchOrdinal === undefined ||
+            job.ordinal <= result.nativeBatchOrdinal)
+        ) {
+          result.nativeBatchOrdinal = job.ordinal;
+          result.nativeEntry = native;
+          if (chain.nativeRequested) {
             result.evidence.set(
-              entry.assetId,
+              native.assetId,
               Object.freeze({
-                assetId: entry.assetId,
-                kind: "erc20",
+                assetId: native.assetId,
+                kind: "native",
                 phase: "observed",
-                entry,
+                entry: native,
               }),
             );
           }
-        } catch {
-          assertCallerActive(options.signal);
-          result.failedBatches += 1;
-          for (const token of job.tokens) {
-            result.terminalAssetIds.add(token.assetId);
-          }
-          if (timedOut) return;
         }
-        safelyPublish(options.onProgress, snapshotFrom(results, sampledAtMs));
+        for (let index = 0; index < job.tokens.length; index += 1) {
+          const entry = observation.entries[index + 1];
+          if (!entry) continue;
+          result.terminalAssetIds.add(entry.assetId);
+          result.evidence.set(
+            entry.assetId,
+            Object.freeze({
+              assetId: entry.assetId,
+              kind: "erc20",
+              phase: "observed",
+              entry,
+            }),
+          );
+        }
+      };
+      let loadHistory:
+        (() => Promise<AssetPortfolioPriceObservation>) | undefined;
+      try {
+        const current = await readBatch(chain.chain, job.tokens, {
+          signal: deadline.signal,
+          nowMs: () => sampledAtMs,
+          deferHistory: (load) => {
+            loadHistory = load;
+          },
+        });
+        if (deadline.signal.aborted) {
+          markFailed(job);
+          return;
+        }
+        commit(current);
+        result.completedBatches += 1;
+      } catch {
+        markFailed(job);
+        if (!deadline.signal.aborted) publish();
+        return;
+      }
+      publish();
+      const load = loadHistory;
+      if (load) {
+        history.push(async () => {
+          try {
+            const enriched = await load();
+            if (deadline.signal.aborted) return;
+            commit(enriched);
+            publish();
+          } catch {
+            // Keep validated current quotes when history fails.
+          }
+        });
       }
     };
     try {
       // AbortSignal does not replay an abort that races listener binding.
       assertCallerActive(options.signal);
-      await Promise.all(
-        Array.from(
-          { length: Math.min(ASSET_PRICE_BATCH_CONCURRENCY, jobs.length) },
-          worker,
-        ),
-      );
+      const started = await runWorkers(jobs, readCurrent);
+      assertCallerActive(options.signal);
+      for (const job of jobs.slice(started)) markFailed(job);
+      await runWorkers(history, (load) => load());
       assertCallerActive(options.signal);
       return snapshotFrom(results, sampledAtMs);
     } finally {

@@ -6,6 +6,26 @@ const HASH = /^0x[0-9a-f]{64}$/;
 const DATA = /^0x(?:[0-9a-f]{2})*$/;
 const MAX_RETURN_DATA_BYTES = 8 * 1_024;
 const MAX_SIMULATION_LOGS = 256;
+const MAX_PREVIEW_TOKENS = 8;
+const TRANSFER_TOPIC =
+  "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const TOPIC_ADDRESS = /^0x0{24}[0-9a-f]{40}$/;
+const TOKEN_ADDRESS = /^0x[0-9a-f]{40}$/;
+const NATIVE_TRACE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const NATIVE_PROTOCOL_ADDRESS = "0xfffffffffffffffffffffffffffffffffffffffe";
+const MAX_UINT256 = (1n << 256n) - 1n;
+
+export interface SimulatedTokenChange {
+  readonly token: string;
+  readonly delta: string;
+}
+
+export interface SimulatedBalanceChanges {
+  readonly tokens: readonly SimulatedTokenChange[];
+  readonly omittedTokenChanges?: number;
+  /** Net native transfers observed in the trace, excluding the network fee. */
+  readonly nativeDelta?: string;
+}
 
 export function parseRpcReferenceBlock(
   number: unknown,
@@ -142,10 +162,74 @@ function captureRpcArray(
   }
 }
 
-/** Validate and discard simulation logs and returned bytes before using the proof. */
+/** Net transfers involving the signer. Event and trace data are advisory. */
+function simulatedBalanceChanges(
+  logs: readonly unknown[],
+  account: string,
+): SimulatedBalanceChanges {
+  const accountTopic = "0x" + account.slice(2).toLowerCase().padStart(64, "0");
+  const balances = new Map<string, bigint>();
+  for (const log of logs) {
+    try {
+      const { address, topics, data, removed } = captureRpcRecord(log);
+      if (
+        removed === true ||
+        typeof address !== "string" ||
+        !TOKEN_ADDRESS.test(address) ||
+        typeof data !== "string" ||
+        data.length !== 66 ||
+        !HASH.test(data)
+      )
+        continue;
+      const [signature, from, to] = captureRpcArray(topics, 3, 3);
+      if (
+        signature !== TRANSFER_TOPIC ||
+        typeof from !== "string" ||
+        !TOPIC_ADDRESS.test(from) ||
+        typeof to !== "string" ||
+        !TOPIC_ADDRESS.test(to) ||
+        (from === accountTopic) === (to === accountTopic)
+      )
+        continue;
+      const delta = BigInt(data) * (from === accountTopic ? -1n : 1n);
+      balances.set(address, (balances.get(address) ?? 0n) + delta);
+    } catch {
+      // An unrelated or malformed event does not invalidate the signing proof.
+    }
+  }
+  // Some clients return both EIP-7708 logs and their legacy synthetic traces.
+  const nativeDelta =
+    balances.get(NATIVE_PROTOCOL_ADDRESS) ?? balances.get(NATIVE_TRACE_ADDRESS);
+  balances.delete(NATIVE_PROTOCOL_ADDRESS);
+  balances.delete(NATIVE_TRACE_ADDRESS);
+  const tokens = [...balances].filter(
+    ([, delta]) =>
+      delta !== 0n && delta >= -MAX_UINT256 && delta <= MAX_UINT256,
+  );
+  const omittedTokenChanges = tokens.length - MAX_PREVIEW_TOKENS;
+  return Object.freeze({
+    tokens: Object.freeze(
+      tokens
+        .sort((left, right) => Number(left[1] > 0n) - Number(right[1] > 0n))
+        .slice(0, MAX_PREVIEW_TOKENS)
+        .map(([token, delta]) =>
+          Object.freeze({ token, delta: delta.toString() }),
+        ),
+    ),
+    ...(omittedTokenChanges > 0 && { omittedTokenChanges }),
+    ...(nativeDelta !== undefined &&
+      nativeDelta >= -MAX_UINT256 &&
+      nativeDelta <= MAX_UINT256 && {
+        nativeDelta: nativeDelta.toString(),
+      }),
+  });
+}
+
+/** Keep execution evidence separate from any preview derived from the same call. */
 export function parseRpcTransactionSimulation(
   candidate: unknown,
   creation = false,
+  previewAccount?: string,
 ) {
   const returnLimit = creation
     ? MAX_CONTRACT_RUNTIME_CODE_BYTES
@@ -165,7 +249,7 @@ export function parseRpcTransactionSimulation(
   }
   const calls = captureRpcArray(block.calls, 1, 1);
   const call = captureRpcRecord(calls[0]);
-  captureRpcArray(call.logs, undefined, MAX_SIMULATION_LOGS);
+  const logs = captureRpcArray(call.logs, undefined, MAX_SIMULATION_LOGS);
   if (
     call.status !== "0x1" ||
     typeof call.returnData !== "string" ||
@@ -181,5 +265,8 @@ export function parseRpcTransactionSimulation(
     gasUsed: `0x${parseRpcQuantity(call.gasUsed).toString(16)}`,
     callCount: 1 as const,
     succeeded: true as const,
+    balanceChanges: previewAccount
+      ? simulatedBalanceChanges(logs, previewAccount)
+      : undefined,
   });
 }

@@ -6,8 +6,9 @@
 
 Open Send only for a validated live secret signer selected in durable state. Wallet disables Send
 for watch accounts. A direct link without that authority returns home. The composer offers
-supported enabled native assets and nonzero discovered ERC-20s. An exact asset deep link selects
-its chain before loading authority.
+supported enabled native assets and nonzero discovered ERC-20s. An asset link opens the composer
+on that asset's chain. Wren reconciles the signing chain when the user requests a review, fee quote,
+or Max. These actions leave the Wallet portfolio filter in place.
 
 Show the full address before the unverified contact label. Zero amounts, overspending,
 and unavailable balances fail closed before review. Every network attempt uses a fresh router for the exact
@@ -131,8 +132,8 @@ row. Neither recovery action opens a new review or signs again.
 
 ### Balances and token admission
 
-Assets reads the durable selected account. It can show the active network or all enabled
-networks without changing the active chain. Wallet labels fiat totals and explains that each
+Assets reads the durable selected account. Wallet and Assets can show one network or all enabled
+networks independently of the signing chain. Wallet labels fiat totals and explains that each
 network has its own native units. Never add unlike native quantities.
 
 Anchor native and token balances to a canonical block on the active network. SQLite keeps
@@ -144,9 +145,10 @@ Withdraw the cached value immediately when account, chain, or RPC authority chan
 cached balances or prices for Send, review, signing, or broadcast. Show unavailable for an
 unavailable or malformed response. Show zero only when a read proves it.
 
-Home and Assets share presentation observations for the exact authority within one mounted
-product stack. A fresh bounded page can serve route revisits for 30 seconds without a visible
-reload. Explicit refresh presents new network work. In a merge, distinguish successful reads,
+Home and Assets share all-network presentation observations for the exact authority within one
+mounted product stack. A fresh bounded page can serve route revisits for 30 seconds without a
+visible reload. Single-network filters keep their own in-memory balance views and can reuse the
+exact SQLite observations. Explicit refresh presents new network work. In a merge, distinguish successful reads,
 scheduled failures, and unrequested rows. A successful zero clears the prior observation only
 for that exact account, chain, and RPC fingerprint, in memory and SQLite. Label retained
 uncovered evidence stale and surface refresh failures.
@@ -223,7 +225,10 @@ Requests omit wallet addresses and amounts. Together, batches can still reveal t
 nonzero token set and infer interests. DefiLlama sees the network address and timing.
 
 SQLite can retain account-free `third-party-unverified` prices as `last-known` until refreshed.
-Validated batches may fill rows progressively. Failed or unfinished reads stay unavailable.
+Validated batches may fill rows progressively. Run current quotes before optional history
+within the same portfolio deadline. A confirmed zero native balance can still show a
+unit price. If a historical request fails and the current quote is available, show that price
+without a daily change. Failed or unfinished current reads stay unavailable.
 Use integer microdollars for unit price, daily change, per-asset value, and the portfolio total.
 Show a total only when the priced set is complete. See [price safety](SAFETY.md#prices).
 
@@ -513,7 +518,9 @@ and rolls back the transaction. An old preview cannot authorize a later mutation
    A restored review is indeterminate. Never reopen native approval for it.
 4. The application normalizes the domain request and assigns a stable local identity.
 5. The selected RPC supplies bounded, untrusted fees, balances, code, trace, and simulation evidence.
-6. The application freezes the exact review snapshot and presents it.
+6. The application freezes the exact review snapshot. Android uses Wren's transaction review
+   for native transfers, token transfers, and single contract calls. WalletConnect keeps
+   its own connection and permission prompts.
 7. On approval, recheck session, account, chain, method, expiry, lifecycle, and snapshot identity
    before invoking the vault.
 8. The vault signs the exact reviewed bytes. Persist the terminal JSON-RPC response before
@@ -530,10 +537,10 @@ capabilities, and supported EIP-155 chains, methods, events, and accounts. The i
 qualification build has distinct metadata, package, and redirect. It requires a public
 Reown project ID at build time. Keep that ID out of artifact reports.
 
-After pairing succeeds, return to Wallet with a connection confirmation. The app also confirms
-a standalone switch of the signing network. Across routes, show the network while preparing
-and submitting a transaction. The status links to Activity and updates when Wren reads the
-receipt. The same transaction's Activity detail shows its own status.
+After pairing succeeds, return to Wallet with a connection confirmation. A WalletConnect network
+switch shows the signing network without changing the portfolio filter. After submission,
+show a brief notice that links to Activity. Opening the transaction dismisses the notice.
+Activity detail tracks receipts and shows confirmation.
 
 Require wallet confirmation for `wallet_switchEthereumChain`. It can select only an already
 enabled configured network. If a transaction or bundle targets another approved network, ask
@@ -659,14 +666,14 @@ standalone WalletConnect transaction. EIP-5792 keeps its 768-byte per-call limit
 - Derive bounded fees and gas. Require a successful successor-block simulation before
   emitting immutable, nonconfirmable evidence.
 - Retain exact calldata and bounded target code to rederive risks. Validate and discard
-  simulation return data and logs.
+  raw simulation return data and logs from the signing evidence.
 - On OP Stack, bind the same-anchor GasPriceOracle fees to the exact type-2 bytes and gas
   limit. Include them in funding and protected review.
 
 The Android review shows the configured RPC's simulation result up front. Show expected
-ETH and WETH amounts for exact deposits and withdrawals on the reviewed Ethereum and Base
-WETH contracts. Native review matches the chain, destination, runtime code hash, calldata,
-and value before showing those amounts.
+ETH and WETH amounts for deposits, empty-input ETH payments, and withdrawals on the reviewed
+Ethereum and Base WETH contracts. The review checks the chain, destination, runtime code hash,
+calldata, and value before showing those amounts.
 
 Execution rebuilds evidence, commits the exact review to the profile-aware outbox, and
 invokes only the separately gated native signer. Submit only the resulting durable exact
@@ -687,6 +694,17 @@ Simulation, fee evidence, and protected review bind the exact gas limit Wren wil
 An absent or null destination with nonempty initialization code requests deployment. Estimation
 and simulation omit the destination. The type-2 bytes encode an empty destination. Protected
 review shows the initialization code size and hash and asks for deployment approval.
+
+Wren's protected contract review leads with estimated asset changes. For an unrecognized call, it can
+show up to eight token deltas and the net native transfer from the successful RPC simulation.
+Disclose any token deltas omitted by that limit.
+If the plain simulation has no native transfer events, Wren can request a short trace from the
+same endpoint for the same anchored call after completing the signing proof. Skip this extra
+read when signing a call from an already reviewed bundle. Treat event
+amounts as estimates and use base units for unknown tokens. A canonical ERC-20 transfer call
+shows its encoded recipient alongside the contract address, including the zero address. The
+preview is separate from exact transaction evidence and does not establish all effects of a
+contract.
 
 Rust reparses the exact unsigned type-2 bytes and bounded sender and target code. It derives
 the digest, calldata and code hashes, target class, structural risk bits, and a

@@ -132,7 +132,6 @@ internal class AndroidContractCallSigningFlowController(
   private var delayedClose: Runnable? = null
   private var approve: Button? = null
   private var detailsContainer: LinearLayout? = null
-  private var detailsButton: Button? = null
   private var reviewRoot: View? = null
   private val acknowledgments = mutableListOf<CheckBox>()
 
@@ -157,81 +156,114 @@ internal class AndroidContractCallSigningFlowController(
 
   fun createView(context: Context, owner: AndroidContractCallSigningFlowFragment): View {
     fragment = owner
-    return root(context) {
-      val destination = request.destinationAddress
-      val authorization = destination?.let { AndroidTokenAuthorization.parse(initialAnalysis.calldata) }
-      val movement = review.wrappedEther
-      val title = if (destination == null) "Review contract deployment" else
-        movement?.title ?: authorization?.title(request.chain.id, destination) ?: "Review contract call"
-      addView(label(context, title, 28, heading = true))
-      movement?.let {
-        section(context, "Expected to send", it.sent, mono = true, strong = true)
-        section(context, "Expected to receive", it.received, mono = true, strong = true)
-      }
-      if (authorization != null && destination != null) {
-        section(context, if (authorization.operator) "Operator" else "Spender", authorization.spender, mono = true)
-        val amount = authorization.amountLabel(request.chain.id, destination)
-        section(context, amount.first, amount.second, mono = true, strong = true)
-      }
-      if (movement == null) section(context, "Native value", review.nativeValue, mono = true, strong = true)
-      if (destination == null) {
-        section(context, "Initialization code", "${initialAnalysis.calldata.size} bytes")
-        section(context, "Code hash", hex(initialAnalysis.calldataHash), mono = true)
-      } else {
-        section(context, "Contract", destination, mono = true)
-      }
-      section(context, "Network", request.chain.name)
-      section(context, "From", request.signer.address, mono = true)
-      section(
-        context,
-        "Simulation",
-        "Passed on your configured RPC at block ${request.simulationBlockNumber}. The result may change before confirmation.",
-      )
-      request.requestedGasLimit?.takeIf { it != initialAnalysis.gasLimit }?.let { requested ->
-        section(
-          context,
-          "Gas limit",
-          "The app suggested $requested gas. Wren will use ${initialAnalysis.gasLimit} gas based on its own estimate.",
+    acknowledgments.clear()
+    val destination = request.destinationAddress
+    val authorization = destination?.let { AndroidTokenAuthorization.parse(initialAnalysis.calldata) }
+    val movement = review.wrappedEther
+    val preview = request.simulatedBalanceChanges
+    val nativeDelta = preview?.nativeDelta
+    val nativeChange = when {
+      nativeDelta != null -> {
+        val amount = AndroidNativeTransferReviewPolicy.formatUnits(
+          nativeDelta.abs(), request.chain.currencyDecimals, request.chain.currencySymbol,
         )
+        when (nativeDelta.signum()) {
+          -1 -> AndroidTransactionReviewFact("You send", "−$amount")
+          1 -> AndroidTransactionReviewFact("You receive", "+$amount")
+          else -> AndroidTransactionReviewFact("Net native change", amount)
+        }
       }
-      val opStack = request.additionalFee as? AndroidContractCallAdditionalFee.OpStack
-      if (opStack == null) {
-        section(context, "Maximum fee", review.maximumFee, mono = true)
-      } else {
-        fun nativeAmount(amount: java.math.BigInteger) =
-          AndroidNativeTransferReviewPolicy.formatUnits(amount, 18, request.chain.currencySymbol)
-        section(context, "Execution fee cap", nativeAmount(initialAnalysis.gasLimit.multiply(initialAnalysis.maxFeePerGas)), mono = true)
-        section(context, "Estimated L1 data fee", nativeAmount(opStack.l1Fee), mono = true)
-        opStack.operatorFee?.let { section(context, "Estimated operator fee", nativeAmount(it), mono = true) }
-      }
-      if (initialAnalysis.value.signum() > 0) {
-        section(context, if (opStack == null) "Maximum total" else "Total at quoted fees", review.maximumTotal, mono = true)
-      }
-      review.feeEdit?.let { fee ->
-        section(context, "Execution fee cap edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true)
-      }
-
-      val details = vertical(context).apply {
-        background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
-        setPadding(dp(10), dp(10), dp(10), 0)
-      }
-      detailsContainer = details
-      detailsButton = button(context, "Show technical details", secondary = true) { revealDetails(context) }
-        .also(details::addView)
-      addView(details)
-      if (review.warnings.isNotEmpty()) {
-        addView(AndroidWrenSigningUi.notice(context, "Check", review.warnings))
-      }
-      val acknowledgement = if (destination == null) {
-        "I reviewed the deployment, initialization code, value, and fees."
-      } else "I reviewed the contract, value, data, and fees."
-      addView(acknowledgment(context, acknowledgement))
-      authorization?.acknowledgement?.let { addView(acknowledgment(context, it)) }
-      addView(AndroidWrenSigningUi.divider(context))
-      addView(button(context, "Reject", secondary = true, action = ::rejectByUser))
-      approve = button(context, if (destination == null) "Sign deployment" else "Sign contract call", action = ::approve).also(::addView)
-      updateApproval()
+      initialAnalysis.value.signum() > 0 -> AndroidTransactionReviewFact("Transaction value", "−${review.nativeValue}")
+      else -> null
     }
+    val changes = buildList {
+      if (movement != null) {
+        add(AndroidTransactionReviewFact("You send", "−${movement.sent}"))
+        add(AndroidTransactionReviewFact("You receive", "+${movement.received}"))
+      } else {
+        if (nativeDelta?.signum() != 1) nativeChange?.let(::add)
+        for (change in preview?.tokens.orEmpty()) {
+          val units = change.delta.abs().toString()
+          val amount = AndroidReviewedTokenPresentationCatalog.amount(request.chain.id, change.token, units)
+          val outgoing = change.delta.signum() < 0
+          val sign = if (outgoing) "−" else "+"
+          add(AndroidTransactionReviewFact(
+            if (outgoing) "You send" else "You receive",
+            "$sign${amount ?: "$units base units"}",
+            note = change.token,
+          ))
+        }
+        if (nativeDelta?.signum() == 1) nativeChange?.let(::add)
+      }
+    }
+    val title = if (destination == null) "Review contract deployment" else
+      movement?.title ?: authorization?.title(request.chain.id, destination) ?: "Review contract call"
+    val destinationFacts = buildList {
+      if (destination == null) {
+        add(AndroidTransactionReviewFact("Initialization code", "${initialAnalysis.calldata.size} bytes"))
+        add(AndroidTransactionReviewFact("Code hash", hex(initialAnalysis.calldataHash), monospace = true))
+      } else {
+        if (initialAnalysis.value.signum() == 0) {
+          AndroidErc20TransferRequestParser.transferRecipient(request.calldataHex)?.let { recipient ->
+            add(AndroidTransactionReviewFact("Transfer recipient", recipient, monospace = true, note = "Encoded in the call"))
+          }
+        }
+        add(AndroidTransactionReviewFact("Contract", destination, monospace = true))
+        if (authorization != null) {
+          add(AndroidTransactionReviewFact(if (authorization.operator) "Operator" else "Spender",
+            authorization.spender, monospace = true))
+          val amount = authorization.amountLabel(request.chain.id, destination)
+          add(AndroidTransactionReviewFact(amount.first, amount.second, monospace = true))
+        }
+      }
+    }
+    val view = AndroidTransactionReviewUi.create(
+      context,
+      AndroidTransactionReview(
+        title = title,
+        network = request.chain.name,
+        signerAddress = request.signer.address,
+        changes = changes,
+        changeNote = when {
+          movement != null -> null
+          preview == null -> "No balance estimate available."
+          preview.omittedTokenChanges > 0 -> {
+            val count = preview.omittedTokenChanges
+            val changesLabel = if (count == 1) "token change" else "token changes"
+            val nativeNote = if (nativeDelta == null) " Native changes may be missing." else ""
+            "This preview omits $count simulated $changesLabel.$nativeNote"
+          }
+          nativeDelta == null -> "From simulated token events. Native changes may be missing."
+          else -> "From simulated transfers. The estimate can miss changes."
+        },
+        destination = destinationFacts,
+        fee = AndroidTransactionReviewFee(
+          amount = review.maximumFee,
+          quoted = request.additionalFee is AndroidContractCallAdditionalFee.OpStack,
+          custom = review.feeEdit != null,
+          totalDebit = review.maximumTotal.takeIf { initialAnalysis.value.signum() > 0 },
+          note = review.gasAdjustment,
+        ),
+        warnings = review.warnings,
+        signLabel = if (destination == null) "Sign deployment" else "Sign contract call",
+      ),
+      disclose = { revealDetails(context, it) },
+      acknowledge = { body ->
+        val acknowledgmentText = if (destination == null) {
+          "I reviewed the deployment, initialization code, value, and fees."
+        } else "I reviewed the contract, value, data, and fees."
+        body.addView(acknowledgment(context, acknowledgmentText))
+        authorization?.acknowledgement?.let { body.addView(acknowledgment(context, it)) }
+        body.addView(AndroidWrenSigningUi.divider(context))
+      },
+      onCancel = ::rejectByUser,
+      onApprove = ::approve,
+    )
+    detailsContainer = view.details
+    reviewRoot = view.root
+    approve = view.approve
+    updateApproval()
+    return view.root
   }
 
   fun rejectByUser() = settle("rejected")
@@ -421,21 +453,30 @@ internal class AndroidContractCallSigningFlowController(
     }
   }
 
-  private fun revealDetails(context: Context) {
-    val container = detailsContainer ?: return
-    detailsButton?.visibility = View.GONE
-    container.addView(label(context, "Rust transaction facts", 18, heading = true))
+  private fun revealDetails(context: Context, container: LinearLayout) {
+    container.addView(AndroidWrenSigningUi.label(context, "Rust transaction facts", 18, heading = true))
+    review.feeEdit?.let { fee ->
+      section(context, "Execution fee cap edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true, receiver = container)
+    }
     section(context, "Transaction nonce", initialAnalysis.nonce.toString(), true, receiver = container)
+    section(context, "Transaction value", review.nativeValue, true, receiver = container)
     section(context, "Transaction gas limit", initialAnalysis.gasLimit.toString(), true, receiver = container)
     section(context, "Transaction maximum fee per gas", "${initialAnalysis.maxFeePerGas} wei", true, receiver = container)
     section(context, "Transaction priority fee per gas", "${initialAnalysis.maxPriorityFeePerGas} wei", true, receiver = container)
+    (request.additionalFee as? AndroidContractCallAdditionalFee.OpStack)?.let { fees ->
+      fun nativeAmount(amount: java.math.BigInteger) =
+        AndroidNativeTransferReviewPolicy.formatUnits(amount, 18, request.chain.currencySymbol)
+      section(context, "Execution fee cap", nativeAmount(initialAnalysis.gasLimit.multiply(initialAnalysis.maxFeePerGas)), true, receiver = container)
+      section(context, "Estimated L1 data fee", nativeAmount(fees.l1Fee), true, receiver = container)
+      fees.operatorFee?.let { section(context, "Estimated operator fee", nativeAmount(it), true, receiver = container) }
+    }
     section(context, "Chain ID", request.chain.id, true, receiver = container)
     section(context, if (request.destinationAddress == null) "Full initialization code" else "Full calldata", request.calldataHex, true, receiver = container)
     section(context, "Review expires", formatExpiry(request.evidenceExpiresAtMs), receiver = container)
     section(context, "Transaction calldata hash", hex(initialAnalysis.calldataHash), true, receiver = container)
     section(context, "Unsigned transaction digest", hex(initialAnalysis.digest), true, receiver = container)
     section(context, "Rust review commitment", hex(initialAnalysis.reviewCommitment), true, receiver = container)
-    container.addView(label(context, "App/configured-RPC advisory evidence", 18, heading = true))
+    container.addView(AndroidWrenSigningUi.label(context, "App/configured-RPC advisory evidence", 18, heading = true))
     section(context, "Advisory anchored balance", request.anchoredBalance.toString(), true, receiver = container)
     section(context, "Advisory pending balance", request.pendingBalance.toString(), true, receiver = container)
     section(context, "Advisory gas estimate", request.gasEstimated.toString(), true, receiver = container)
@@ -463,7 +504,6 @@ internal class AndroidContractCallSigningFlowController(
       true,
       receiver = container,
     )
-    announce(container, "Technical details shown")
   }
 
   private fun signed(rawTransaction: ByteArray) {
@@ -536,7 +576,6 @@ internal class AndroidContractCallSigningFlowController(
     runCatching { biometric?.cancelAuthentication() }
     biometric = null
     approve = null
-    detailsButton = null
     runCatching { detailsContainer?.removeAllViews() }
     detailsContainer = null
     reviewRoot = null
@@ -578,27 +617,16 @@ internal class AndroidContractCallSigningFlowController(
     errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
     errorCode == BiometricPrompt.ERROR_CANCELED
 
-  private fun LinearLayout.section(context: Context, heading: String, content: String, mono: Boolean = false, strong: Boolean = false) =
-    section(context, heading, content, mono, strong, this)
-  private fun section(context: Context, heading: String, content: String, mono: Boolean = false, strong: Boolean = false, receiver: LinearLayout) {
-    receiver.addView(AndroidWrenSigningUi.fact(context, heading, content, mono, strong))
+  private fun section(context: Context, heading: String, content: String, mono: Boolean = false, receiver: LinearLayout) {
+    receiver.addView(AndroidWrenSigningUi.fact(context, heading, content, mono))
   }
-  private fun root(context: Context, content: LinearLayout.() -> Unit): View {
-    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2, content).also { reviewRoot = it }
-  }
-  private fun vertical(context: Context) = AndroidWrenSigningUi.vertical(context)
-  private fun label(context: Context, content: String, size: Int, heading: Boolean) =
-    AndroidWrenSigningUi.label(context, content, size, heading)
-  private fun value(context: Context, content: String, mono: Boolean = false, strong: Boolean = false) =
-    AndroidWrenSigningUi.value(context, content, mono, strong)
+
   private fun acknowledgment(context: Context, content: String) =
     AndroidWrenSigningUi.acknowledgment(
       context,
       content,
       changed = { updateApproval() },
     ).also(acknowledgments::add)
-  private fun button(context: Context, content: String, secondary: Boolean = false, action: () -> Unit) =
-    AndroidWrenSigningUi.button(context, content, secondary, action = action)
   private fun formatExpiry(ms: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).apply {
     timeZone = TimeZone.getTimeZone("UTC")
   }.format(Date(ms))
@@ -606,7 +634,6 @@ internal class AndroidContractCallSigningFlowController(
     append("0x"); val alphabet = "0123456789abcdef"
     bytes.forEach { val value = it.toInt() and 0xff; append(alphabet[value ushr 4]); append(alphabet[value and 15]) }
   }
-  private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
   @Suppress("DEPRECATION") private fun announce(view: View, message: String) = view.announceForAccessibility(message)
   private fun mapFailure(failure: AndroidVaultCoordinatorFailure) = when (failure) {
     AndroidVaultCoordinatorFailure.Busy -> Failure.BUSY

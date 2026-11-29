@@ -454,6 +454,60 @@ test("a pinned read session never fails over", async () => {
   ]);
 });
 
+test("bounds a failed trace independently of the completed signing read session", async () => {
+  const anchor = `0x${"ab".repeat(32)}`;
+  const plain = [
+    { blockStateCalls: [{ calls: [] }], validation: true },
+    anchor,
+  ] as const;
+  const traced = [{ ...plain[0], traceTransfers: true }, anchor];
+  const oversized = new Response(null, {
+    headers: { "content-length": String(RPC_MAX_RESPONSE_BYTES + 1) },
+  });
+  for (const rejected of [
+    response({
+      jsonrpc: "2.0",
+      id: "read-4",
+      error: { code: -32602, message: "unsupported traceTransfers" },
+    }),
+    oversized,
+    new Promise<Response>(() => undefined),
+  ]) {
+    const transport = new FakeTransport(
+      ok(1, "0x1"),
+      ok("read-1", "0x1"),
+      ok("read-2", []),
+      ok("read-3", "0x1"),
+      rejected,
+    );
+    const rpc = router(transport, [endpointA], 50);
+    const session = await rpc.openReadSession(
+      ["eth_simulateV1", "eth_chainId"],
+      {
+        maxCalls: 2,
+      },
+    );
+    try {
+      assert.deepEqual(await session.request("eth_simulateV1", plain), []);
+      assert.equal(await session.request("eth_chainId", []), "0x1");
+    } finally {
+      session.close();
+    }
+    assert.equal(
+      await rpc.requestSimulationPreview(endpointA.id, traced, 25),
+      undefined,
+    );
+    assert.equal(rpc.getActiveEndpointId(), endpointA.id);
+    assert.ok(transport.calls.every(({ url }) => url === endpointA.url));
+    assert.deepEqual(
+      [transport.calls[2], transport.calls[4]].map(
+        (call) => JSON.parse(String(call?.init.body)).params,
+      ),
+      [plain, traced],
+    );
+  }
+});
+
 test("rejects a wrong chain while opening the pinned endpoint", async () => {
   const transport = new FakeTransport(ok(1, "0x1"), ok("read-1", "0x2"));
   const rpc = router(transport, [endpointA]);

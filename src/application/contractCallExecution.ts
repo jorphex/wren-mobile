@@ -24,6 +24,7 @@ import type { ContractCallSigningFlowPort } from "../ports/vault";
 import {
   buildContractCallFeeEditPreflight,
   buildContractCallPreflight,
+  type LoadContractCallBalanceChanges,
 } from "./contractCallPreflight";
 
 const OPERATION_RANDOM_BYTES = 16;
@@ -486,6 +487,7 @@ export async function executeContractCall(
   let operationId: `txop:${string}` | null = null;
   try {
     assertExecutionActive(lifecycle.signal);
+    let loadBalanceChanges: LoadContractCallBalanceChanges | undefined;
     const preflight = await buildContractCallPreflight(
       database,
       rpc,
@@ -493,6 +495,11 @@ export async function executeContractCall(
       paramsCandidate,
       {
         nowMs: options.nowMs,
+        ...(signingFlow.showsBalancePreview && {
+          onBalancePreview: (load) => {
+            loadBalanceChanges = load;
+          },
+        }),
         ...(options.requestedGasLimit !== undefined && {
           requestedGasLimit: options.requestedGasLimit,
         }),
@@ -517,6 +524,7 @@ export async function executeContractCall(
       options.beforeNativeSigning,
       undefined,
       lifecycle.signal,
+      loadBalanceChanges,
     );
   } finally {
     if (operationId !== null) activeOperationIds.delete(operationId);
@@ -550,6 +558,7 @@ export async function executeAdmittedContractCallFeeEdit(
       feeEditCandidate,
       options.nowMs,
     );
+    let loadBalanceChanges: LoadContractCallBalanceChanges | undefined;
     const preflight = await buildContractCallFeeEditPreflight(
       database,
       rpc,
@@ -558,6 +567,11 @@ export async function executeAdmittedContractCallFeeEdit(
       source.preparation,
       {
         nowMs: options.nowMs,
+        ...(signingFlow.showsBalancePreview && {
+          onBalancePreview: (load) => {
+            loadBalanceChanges = load;
+          },
+        }),
         ...(options.requestedGasLimit !== undefined && {
           requestedGasLimit: options.requestedGasLimit,
         }),
@@ -616,6 +630,7 @@ export async function executeAdmittedContractCallFeeEdit(
       options.beforeNativeSigning,
       admittedReview,
       lifecycle.signal,
+      loadBalanceChanges,
     );
   } finally {
     if (operationId !== null) activeOperationIds.delete(operationId);
@@ -633,6 +648,7 @@ async function executeClaimedContractCall(
   beforeNativeSigning: ((nonce: string) => Promise<void>) | undefined,
   admittedReview?: TransactionOperation,
   signal?: AbortSignal,
+  loadBalanceChanges?: LoadContractCallBalanceChanges,
 ): Promise<ContractCallSigningAuthorization> {
   const createdAt = preflight.evidence.evaluatedAtMs;
   if (!Number.isSafeInteger(createdAt) || createdAt <= 0) {
@@ -684,9 +700,11 @@ async function executeClaimedContractCall(
   signal?.addEventListener("abort", cancelNative, { once: true });
   try {
     if (signal) assertExecutionActive(signal);
+    const balanceChanges = await loadBalanceChanges?.();
+    if (signal) assertExecutionActive(signal);
     await beforeNativeSigning?.(request.transaction.nonce);
     if (signal) assertExecutionActive(signal);
-    const nativeWork = signingFlow.contractCall(request);
+    const nativeWork = signingFlow.contractCall(request, balanceChanges);
     untrustedResult = signal
       ? await awaitNativeResult(nativeWork, signal)
       : await nativeWork;

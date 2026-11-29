@@ -53,6 +53,7 @@ internal data class AndroidNativeTransferRequest(
   val configFingerprint: String,
   val evidenceExpiresAtMs: Long,
   val createdAtMs: Long,
+  val recipientCodeHash: BigInteger? = null,
 ) {
   fun admittedSigner(): AndroidAdmittedSigner = AndroidAdmittedSigner(
     signer.vaultId,
@@ -72,7 +73,8 @@ internal data class AndroidNativeTransferRequest(
 /** Exact parser for the public TypeScript [NativeTransferSigningRequest] record. */
 internal object AndroidNativeTransferRequestParser {
   fun parse(value: Map<String, Any?>, nowMs: Long): AndroidNativeTransferRequest? {
-    if (value.keys != ROOT_KEYS || value["kind"] != "nativeTransfer" ||
+    val rootKeys = if (value.containsKey("recipientCodeHash")) ROOT_KEYS + "recipientCodeHash" else ROOT_KEYS
+    if (value.keys != rootKeys || value["kind"] != "nativeTransfer" ||
       value["phase"] != "native-transfer-signing-request" || value["confirmable"] != false
     ) return null
     val operationId = (value["operationId"] as? String)?.takeIf(OPERATION_ID::matches) ?: return null
@@ -116,6 +118,8 @@ internal object AndroidNativeTransferRequestParser {
     val code = (evidence["recipientCode"] as? String)?.takeIf {
       it == "no-code" || it == "contract" || it == "eip-7702-delegation"
     } ?: return null
+    val recipientCodeHash = (value["recipientCodeHash"] as? String)
+      ?.takeIf { code == "contract" && it.isHash() }?.substring(2)?.toBigIntegerOrNull(16)
     val additionalFee = if (hasAdditionalFee) {
       AndroidContractCallAdditionalFee.OpStack.parse(evidence["additionalFee"], chain.id, transactionFields.hex) ?: return null
     } else null
@@ -165,6 +169,7 @@ internal object AndroidNativeTransferRequestParser {
       configFingerprint,
       expiresAt,
       createdAt,
+      recipientCodeHash,
     )
   }
 
@@ -503,6 +508,7 @@ internal data class AndroidNativeTransferReview(
   val additionalL1Fee: String?,
   val operatorFee: String?,
   val feeEdit: AndroidEip1559FeeEditReview?,
+  val wrappedEther: AndroidWrappedEtherMovement?,
   val warnings: List<String>,
 )
 
@@ -527,10 +533,12 @@ internal object AndroidNativeTransferReviewPolicy {
   ): AndroidNativeTransferReview? {
     val maximumExecutionFee = analysis.gasLimit.multiply(analysis.maxFeePerGas)
     val maximumFee = maximumExecutionFee.add(request.additionalFee?.total ?: BigInteger.ZERO)
-    val maximumTotal = analysis.value.add(maximumFee)
-    if (maximumTotal > MAX_UINT256 || request.availableBalance < maximumTotal ||
+    val fundingRequired = analysis.value.add(maximumFee)
+    if (fundingRequired > MAX_UINT256 || request.availableBalance < fundingRequired ||
       request.simulationGasUsed > analysis.gasLimit
     ) return null
+    val selfTransfer = request.signer.addressBytes.contentEquals(request.recipientBytes)
+    val maximumDebit = if (selfTransfer && request.recipientCode == "no-code") maximumFee else fundingRequired
     val warnings = buildList {
       if (request.feeEdit != null) {
         add("Custom fees can delay confirmation.")
@@ -539,7 +547,6 @@ internal object AndroidNativeTransferReviewPolicy {
         add(AndroidContractCallAdditionalFee.OP_STACK_ESTIMATE_NOTICE)
       }
       val zeroValue = analysis.value == BigInteger.ZERO
-      val selfTransfer = request.signer.addressBytes.contentEquals(request.recipientBytes)
       when {
         zeroValue && selfTransfer -> add("Self-transfer: only the network fee is spent.")
         zeroValue -> add("Zero-value transfer: only the network fee is spent.")
@@ -554,8 +561,8 @@ internal object AndroidNativeTransferReviewPolicy {
       formatUnits(analysis.value, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(maximumFee, request.chain.currencyDecimals, request.chain.currencySymbol),
       formatUnits(maximumExecutionFee, request.chain.currencyDecimals, request.chain.currencySymbol),
-      formatUnits(maximumTotal, request.chain.currencyDecimals, request.chain.currencySymbol),
-      formatUnits(request.availableBalance.subtract(maximumTotal), request.chain.currencyDecimals, request.chain.currencySymbol),
+      formatUnits(maximumDebit, request.chain.currencyDecimals, request.chain.currencySymbol),
+      formatUnits(request.availableBalance.subtract(maximumDebit), request.chain.currencyDecimals, request.chain.currencySymbol),
       request.additionalFee?.let {
         formatUnits(it.l1Fee, request.chain.currencyDecimals, request.chain.currencySymbol)
       },
@@ -575,6 +582,15 @@ internal object AndroidNativeTransferReviewPolicy {
           formatUnits(maximumExecutionFee, request.chain.currencyDecimals, request.chain.currencySymbol),
           formatUnits(proof.original.value.add(originalNetworkFee), request.chain.currencyDecimals, request.chain.currencySymbol),
           formatUnits(proof.original.value.add(maximumExecutionFee), request.chain.currencyDecimals, request.chain.currencySymbol),
+        )
+      },
+      request.recipientCodeHash?.let { hash ->
+        AndroidWrappedEtherReviewPolicy.review(
+          request.chain.id,
+          request.recipientAddress,
+          hash,
+          byteArrayOf(),
+          analysis.value,
         )
       },
       warnings,

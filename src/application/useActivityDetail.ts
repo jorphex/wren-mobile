@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import {
@@ -15,31 +15,6 @@ import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
  * Wren is foregrounded. The observer owns cancellation and late-result fences.
  */
 export function useActivityDetail(
-  database: SQLiteDatabase,
-  operationId: string | undefined,
-) {
-  const { observe, result } = useActivityDetailObservation(
-    database,
-    operationId,
-  );
-  useWrenFocusEffect(observe);
-  return result;
-}
-
-/** Observes the operation while an app-shell notice is mounted and foregrounded. */
-export function useForegroundActivityDetail(
-  database: SQLiteDatabase,
-  operationId: string | undefined,
-) {
-  const { observe, result } = useActivityDetailObservation(
-    database,
-    operationId,
-  );
-  useEffect(observe, [observe]);
-  return result;
-}
-
-function useActivityDetailObservation(
   database: SQLiteDatabase,
   operationId: string | undefined,
 ) {
@@ -93,5 +68,6 @@ function useActivityDetailObservation(
     }
   }, []);
 
-  return { observe, result: { ...snapshot, refresh, refreshing } };
+  useWrenFocusEffect(observe);
+  return { ...snapshot, refresh, refreshing };
 }

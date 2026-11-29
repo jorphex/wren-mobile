@@ -32,10 +32,6 @@ import {
 } from "../../src/application/assetInventoryPresentation";
 import { createAssetPricePresentation } from "../../src/application/assetPricePresentation";
 import {
-  selectActiveChain,
-  type ChainRegistrySnapshot,
-} from "../../src/application/chainRegistry";
-import {
   assetPortfolioCachedEvidenceKind,
   useAssetPortfolio,
 } from "../../src/application/useAssetPortfolio";
@@ -48,7 +44,7 @@ import {
   type AssetBalanceQuote,
 } from "../../src/components/assets/AssetBalanceRow";
 import { AssetSectionLabel } from "../../src/components/assets/AssetFacts";
-import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
+import type { Eip155ChainId } from "../../src/domain/chain";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
 import { WrenButton } from "../../src/components/WrenButton";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
@@ -115,9 +111,11 @@ export default function AssetsScreen() {
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const networkSelectorFlight = useSingleAction();
-  const { scope: scopeParameter } = useLocalSearchParams<{
-    scope?: string | string[];
-  }>();
+  const { chainId: chainParameter, scope: scopeParameter } =
+    useLocalSearchParams<{
+      chainId?: string | string[];
+      scope?: string | string[];
+    }>();
   const scope: AssetScope = scopeParameter === "all" ? "all" : "network";
   const [query, setQuery] = useState("");
   const accountLauncher = useRef<ComponentRef<typeof Pressable>>(null);
@@ -126,7 +124,17 @@ export default function AssetsScreen() {
   const visibleAssetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const visibleAssetGeneration = useRef(0);
   const chainRegistry = useChainRegistry(database);
-  const assets = useAssetPortfolio(database, scope === "network");
+  const chainSnapshot =
+    chainRegistry.phase === "ready" ? chainRegistry.snapshot : undefined;
+  const viewChain =
+    chainSnapshot?.chains.find(
+      ({ id, enabled }) => enabled && id === chainParameter,
+    ) ?? chainSnapshot?.selected;
+  const assets = useAssetPortfolio(
+    database,
+    scope === "network" && viewChain !== undefined,
+    viewChain?.id,
+  );
   const allAssets = useEnabledAssetPortfolios(database, scope === "all");
   const allPortfolio =
     "portfolio" in allAssets ? allAssets.portfolio : undefined;
@@ -209,13 +217,8 @@ export default function AssetsScreen() {
     }
     return result;
   }, [allPrices]);
-  const chainSnapshot =
-    chainRegistry.phase === "ready" ? chainRegistry.snapshot : undefined;
-  const networkName = chainSnapshot
-    ? networkPresentationName(
-        chainSnapshot.selected.id,
-        chainSnapshot.selected.name,
-      )
+  const networkName = viewChain
+    ? networkPresentationName(viewChain.id, viewChain.name)
     : assets.portfolio
       ? networkPresentationName(
           assets.portfolio.chain.id,
@@ -266,25 +269,11 @@ export default function AssetsScreen() {
   }, [networkSelectorFlight, router]);
 
   const chooseNetworkScope = useCallback(
-    async (chainId: ChainRegistrySnapshot["selected"]["id"]) => {
-      try {
-        if (
-          chainRegistry.phase === "ready" &&
-          chainRegistry.snapshot.selected.id !== chainId
-        ) {
-          await selectActiveChain(
-            database,
-            nativeAuthorityCoordinator,
-            chainId,
-          );
-        }
-        router.setParams({ scope: "" });
-        networkSelectorFlight.release();
-      } catch {
-        // The registry hook presents the authoritative unchanged state.
-      }
+    (chainId: Eip155ChainId) => {
+      router.setParams({ chainId, scope: "" });
+      networkSelectorFlight.release();
     },
-    [chainRegistry, database, networkSelectorFlight, router],
+    [networkSelectorFlight, router],
   );
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -600,8 +589,13 @@ export default function AssetsScreen() {
     (allAssets.phase === "ready" && allAssets.stale) ||
     (allPrices.phase === "ready" && allPrices.stale);
   const addToken = useCallback(
-    () => void navigateOnce("/assets/add"),
-    [navigateOnce],
+    () =>
+      void navigateOnce({
+        pathname: "/assets/add",
+        params:
+          scope === "network" && viewChain ? { chainId: viewChain.id } : {},
+      }),
+    [navigateOnce, scope, viewChain],
   );
   const manageTokens = useCallback(
     () => void navigateOnce("/assets/manage"),
@@ -875,8 +869,7 @@ export default function AssetsScreen() {
                         )
                       }
                       selected={
-                        scope === "network" &&
-                        chainSnapshot.selected.id === chain.id
+                        scope === "network" && viewChain?.id === chain.id
                       }
                       style={[
                         styles.networkFilter,

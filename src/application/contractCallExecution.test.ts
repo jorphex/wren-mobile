@@ -16,6 +16,7 @@ import {
 import { createSecretAccount } from "../domain/account";
 import { createContractCallSigningRequest } from "../domain/contractCallExecution";
 import { prepareEip1559FeeEdit } from "../domain/eip1559FeeEdit";
+import type { SimulatedBalanceChanges } from "../domain/rpcEvidence";
 import type {
   ContractCallSigningAuthorization,
   ContractCallSigningRequest,
@@ -100,6 +101,7 @@ function sqliteAdapter(sqlite: DatabaseSync): TestDatabase {
 
 class FakeReadSession implements RpcReadSession {
   readonly calls: string[] = [];
+  readonly endpointId = "fake";
   closed = false;
 
   constructor(private readonly replies: readonly unknown[]) {}
@@ -270,9 +272,11 @@ function signedResult(
 function port(
   implementation: (
     request: ContractCallSigningRequest,
+    balanceChanges?: SimulatedBalanceChanges,
   ) => Promise<ContractCallSigningAuthorization>,
+  showsBalancePreview = false,
 ): ContractCallSigningFlowPort {
-  return { contractCall: implementation };
+  return { contractCall: implementation, showsBalancePreview };
 }
 
 async function reviewedFeeEditPreparation(
@@ -331,14 +335,31 @@ async function reviewedFeeEditPreparation(
 }
 
 describe("contract call execution orchestration", () => {
-  test("persists the exact contract-call review before native and signed bytes before return", async () => {
+  test("persists the exact review before optional tracing and signed bytes before return", async (t) => {
     const { database } = await fixture();
+    const session = new FakeReadSession(successfulReplies());
+    let proofClosed = false;
+    let operationAtPreview: string | undefined;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const rpc = Object.assign(new FakeRpc(session), {
+      async requestSimulationPreview() {
+        proofClosed = session.closed;
+        const operation = await readTransactionOperation(
+          database.adapter,
+          `txop:${"ab".repeat(16)}`,
+        );
+        operationAtPreview = operation?.state;
+        t.mock.timers.tick(750);
+        return undefined;
+      },
+    });
     let nativeCalls = 0;
     const result = await executeContractCall(
       database.adapter,
-      new FakeRpc(new FakeReadSession(successfulReplies())),
-      port(async (request) => {
+      rpc,
+      port(async (request, balanceChanges) => {
         nativeCalls += 1;
+        assert.equal(balanceChanges, undefined);
         const reviewing = await readTransactionOperation(
           database.adapter,
           request.operationId,
@@ -350,12 +371,14 @@ describe("contract call execution orchestration", () => {
           request.transaction.unsignedSerialized,
         );
         return signedResult(request);
-      }),
+      }, true),
       authority(),
       params(),
-      { randomBytes: randomBytes(), nowMs: () => NOW },
+      { randomBytes: randomBytes(), nowMs: () => NOW, timeoutMs: 500 },
     );
 
+    assert.equal(proofClosed, true);
+    assert.equal(operationAtPreview, "reviewing");
     assert.equal(nativeCalls, 1);
     assert.equal(result.outcome, "signed");
     const operation = await readTransactionOperation(
@@ -367,6 +390,36 @@ describe("contract call execution orchestration", () => {
     assert.equal(operation?.rawTransaction, result.rawTransaction);
     assert.equal(operation?.updatedAt, NOW + 1);
     database.sqlite.close();
+  });
+
+  test("signs through a bundle-style port without loading a balance preview", async () => {
+    const { database } = await fixture();
+    const session = new FakeReadSession(successfulReplies());
+    let previews = 0;
+    const rpc = Object.assign(new FakeRpc(session), {
+      async requestSimulationPreview() {
+        previews += 1;
+        return undefined;
+      },
+    });
+    try {
+      const result = await executeContractCall(
+        database.adapter,
+        rpc,
+        { contractCall: async (request) => signedResult(request) },
+        authority(),
+        params(),
+        { randomBytes: randomBytes(), nowMs: () => NOW },
+      );
+      assert.equal(result.outcome, "signed");
+      assert.equal(previews, 0);
+      assert.equal(
+        session.calls.filter((method) => method === "eth_simulateV1").length,
+        1,
+      );
+    } finally {
+      database.sqlite.close();
+    }
   });
 
   test("fences authority after durable preflight and before native signing", async () => {

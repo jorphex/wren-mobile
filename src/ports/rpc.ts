@@ -82,6 +82,12 @@ export interface RpcPort {
     options: RpcReadSessionOptions,
     read: (session: RpcReadSession) => Promise<Result>,
   ): Promise<Result>;
+  /** A best-effort read on the endpoint that completed the signing proof. */
+  requestSimulationPreview?(
+    endpointId: string,
+    params: readonly unknown[],
+    timeoutMs: number,
+  ): Promise<unknown>;
   /**
    * Execute a method from the adapter's explicit read-only allowlist through
    * the active/fallback endpoint. Signing, account mutation, and broadcast

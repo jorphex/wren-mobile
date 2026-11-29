@@ -552,6 +552,31 @@ for (const amountBaseUnits of [1n, 0n] as const)
     sqlite.close();
   });
 
+test("an ERC-20 asset route cannot prepare a transfer on the wrong selected chain", async () => {
+  const { sqlite, database, input } = await feeEditFixture();
+  try {
+    const rpc = new Proxy(
+      {},
+      {
+        get() {
+          assert.fail("Read the selected chain before touching RPC");
+        },
+      },
+    );
+    await assert.rejects(
+      buildAdmittedErc20TransferPreflight(database, rpc as never, {
+        ...input,
+        expectedChainId: "eip155:8453",
+      }),
+      (error: unknown) =>
+        error instanceof Erc20TransferExecutionError &&
+        error.code === "authority-changed",
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
 test("an automatic ERC-20 preflight honors caller cancellation before RPC", async () => {
   const sqlite = new DatabaseSync(":memory:");
   const database = sqliteAdapter(sqlite);

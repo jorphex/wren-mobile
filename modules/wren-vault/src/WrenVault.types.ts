@@ -1,3 +1,4 @@
+import type { SimulatedBalanceChanges } from "../../../src/domain/rpcEvidence";
 import type {
   Erc20TransferSigningAuthorization as DomainErc20TransferSigningAuthorization,
   Erc20TransferSigningRequest as DomainErc20TransferSigningRequest,
@@ -467,6 +468,8 @@ export interface WrenVaultNativeTransferSigningRequest {
   readonly phase: "native-transfer-signing-request";
   readonly confirmable: false;
   readonly operationId: string;
+  /** Android review metadata from the anchored recipient code. */
+  readonly recipientCodeHash?: string;
   readonly signer: WrenVaultBridgeSigner;
   readonly chain: Readonly<{
     readonly id: string;
@@ -541,6 +544,7 @@ export type WrenVaultContractCallSigningRequest = Omit<
   "intent" | "transaction" | "reviewEvidence" | "signer"
 > & {
   readonly signer: WrenVaultBridgeSigner;
+  readonly simulatedBalanceChanges?: SimulatedBalanceChanges;
   /** Empty strings carry creation through Expo's nested Any converter. */
   readonly intent: DomainContractCallSigningRequest["intent"] & {
     readonly call: { readonly to: string };

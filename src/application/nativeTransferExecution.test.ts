@@ -265,6 +265,7 @@ function signedResult(
 function port(
   implementation: (
     request: NativeTransferSigningRequest,
+    recipientCodeHash?: string,
   ) => Promise<NativeTransferSigningAuthorization>,
 ): NativeTransferSigningFlowPort {
   return { nativeTransfer: implementation };
@@ -338,8 +339,9 @@ describe("native transfer execution orchestration", () => {
     const result = await executeNativeTransfer(
       database.adapter,
       rpc,
-      port(async (request) => {
+      port(async (request, recipientCodeHash) => {
         nativeCalls += 1;
+        assert.equal(recipientCodeHash, undefined);
         const journal = await readTransactionOperation(
           database.adapter,
           request.operationId,
@@ -366,6 +368,39 @@ describe("native transfer execution orchestration", () => {
     assert.equal(journal?.rawTransaction, result.rawTransaction);
     assert.equal(journal?.updatedAt, NOW + 1);
     database.sqlite.close();
+  });
+
+  test("passes the anchored recipient code hash to the protected review without changing the signed fields", async () => {
+    const { database, input } = await fixture();
+    const code = "0x60006000f3";
+    const replies = [...successfulReplies()];
+    replies[4] = code;
+    const session = new FakeReadSession(replies);
+    try {
+      const result = await executeNativeTransfer(
+        database.adapter,
+        new FakeRpc(session),
+        port(async (request, recipientCodeHash) => {
+          assert.deepEqual(session.calls[4], {
+            method: "eth_getCode",
+            params: [
+              RECIPIENT_ADDRESS,
+              { blockHash: ANCHOR_HASH, requireCanonical: true },
+            ],
+          });
+          assert.equal(recipientCodeHash, keccak256(code));
+          assert.equal(request.transaction.to, RECIPIENT_ADDRESS);
+          assert.equal(request.transaction.data, "0x");
+          assert.equal(request.reviewEvidence.recipientCode, "contract");
+          return signedResult(request);
+        }),
+        input,
+        { randomBytes: randomBytes(), nowMs: () => NOW },
+      );
+      assert.equal(result.outcome, "signed");
+    } finally {
+      database.sqlite.close();
+    }
   });
 
   test("atomically consumes an edited source without re-admitting its successor", async () => {

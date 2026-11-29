@@ -25,7 +25,13 @@ import { readAccountRegistryInTransaction } from "../../src/adapters/sqlite/acco
 import { listAccountProfiles } from "../../src/adapters/sqlite/accountProfiles";
 import { subscribeToAccountRegistry } from "../../src/application/accountRegistry";
 import { accountDisplayLabels } from "../../src/application/accountLabels";
-import { subscribeToChainRegistry } from "../../src/application/chainRegistry";
+import {
+  readChainRegistry,
+  selectActiveChain,
+  subscribeToChainRegistry,
+} from "../../src/application/chainRegistry";
+import { nativeAuthorityCoordinator } from "../../src/application/nativeSecretAccounts";
+import WrenVaultModule from "../../modules/wren-vault";
 import {
   NativeTransferPreflightAuthorityError,
   type NativeTransferPreflightRequest,
@@ -260,7 +266,7 @@ function nativeTransferFailure(error: unknown): SendMessage {
     if (error.code === "network-changed") {
       return sendError(
         "Network changed",
-        "Choose the same network in Wallet and Send, then review again.",
+        "Check the asset’s network and review the transfer again.",
       );
     }
   }
@@ -519,7 +525,7 @@ export default function SendScreen() {
   const navigateOnce = useSingleNavigation();
   const contactPickerFlight = useSingleAction();
   const scanFlight = useSingleAction();
-  const [publicState, setPublicState] = useState<PublicState>();
+  const [publicSnapshot, setPublicState] = useState<PublicState>();
   const [publicError, setPublicError] = useState<string>();
   const [manualAddress, setManualAddress] = useState("");
   const [manualRecipientProvenance, setManualRecipientProvenance] =
@@ -544,6 +550,7 @@ export default function SendScreen() {
   const [loading, setLoading] = useState<"max" | "review" | "broadcasting">();
   const [message, setMessage] = useState<SendMessage>();
   const loadGeneration = useRef(0);
+  const chainSelectionOrigin = useRef(Symbol("Send chain selection"));
   const requestGeneration = useRef(0);
   const activeRouter = useRef<RpcRouter | undefined>(undefined);
   const ensRevalidationAbort = useRef<AbortController | undefined>(undefined);
@@ -560,7 +567,7 @@ export default function SendScreen() {
   const vault = useVaultLifecycle(database);
   const enabledAssets = useEnabledAssetPortfolios(
     database,
-    assetPickerOpen && publicState !== undefined,
+    assetPickerOpen && publicSnapshot !== undefined,
   );
   const privacy = useBalancePrivacyPresentation(
     database,
@@ -575,6 +582,30 @@ export default function SendScreen() {
       contractAddress: params.contractAddress,
     });
   }, [params.asset, params.chainId, params.contractAddress]);
+  const assetChainId =
+    routeAsset.kind === "invalid" ? undefined : routeAsset.chainId;
+  const publicState = useMemo(() => {
+    if (!publicSnapshot || !assetChainId) return publicSnapshot;
+    const chain = publicSnapshot.chains.find(
+      ({ id, enabled }) => id === assetChainId && enabled,
+    );
+    return chain ? { ...publicSnapshot, chain } : publicSnapshot;
+  }, [assetChainId, publicSnapshot]);
+
+  const prepareSendChain = useCallback(
+    async (chainId: Eip155ChainId, assertCurrent: () => void) => {
+      const registry = await readChainRegistry(database);
+      assertCurrent();
+      if (registry.selected.id !== chainId) {
+        await selectActiveChain(database, nativeAuthorityCoordinator, chainId, {
+          origin: chainSelectionOrigin.current,
+          beforeCommit: assertCurrent,
+        });
+        assertCurrent();
+      }
+    },
+    [database],
+  );
 
   const assetChoices = useMemo<readonly SendAssetChoice[]>(() => {
     if (!publicState) return Object.freeze([]);
@@ -808,7 +839,9 @@ export default function SendScreen() {
         }
       };
       const unsubscribeAccount = subscribeToAccountRegistry(reloadAuthority);
-      const unsubscribeChain = subscribeToChainRegistry(reloadAuthority);
+      const unsubscribeChain = subscribeToChainRegistry((origin) => {
+        if (origin !== chainSelectionOrigin.current) reloadAuthority();
+      });
       if (AppState.currentState === "active") void loadPublicData();
       return () => {
         focused.current = false;
@@ -978,7 +1011,14 @@ export default function SendScreen() {
       if (!(await revalidateEnsForAdmission())) {
         throw new Error("recipient-changed");
       }
-      if (signal.aborted) throw new Error("recipient-unavailable");
+      await prepareSendChain(publicState.chain.id, () => {
+        if (
+          signal.aborted ||
+          !focused.current ||
+          AppState.currentState !== "active"
+        )
+          throw new Error("recipient-unavailable");
+      });
       return prepareNativeTransferFeeEditSource(
         database,
         {
@@ -994,6 +1034,7 @@ export default function SendScreen() {
       amountDecimal,
       canReview,
       database,
+      prepareSendChain,
       publicState,
       resolvedRecipient,
       revalidateEnsForAdmission,
@@ -1041,12 +1082,20 @@ export default function SendScreen() {
       AppState.currentState !== "active"
     )
       return;
-    const rpc = new RpcRouter({
-      chainId: publicState.chain.id,
-      endpoints: publicState.chain.rpcEndpoints,
-    });
-    activeRouter.current = rpc;
     try {
+      await prepareSendChain(publicState.chain.id, () => {
+        if (
+          generation !== requestGeneration.current ||
+          !focused.current ||
+          AppState.currentState !== "active"
+        )
+          throw new Error("Max cancelled");
+      });
+      const rpc = new RpcRouter({
+        chainId: publicState.chain.id,
+        endpoints: publicState.chain.rpcEndpoints,
+      });
+      activeRouter.current = rpc;
       const quote = await buildNativeMax(database, rpc, {
         recipient,
         signerId: selectedSigner.id,
@@ -1078,6 +1127,7 @@ export default function SendScreen() {
     cancelRequests,
     clearMaxAmount,
     database,
+    prepareSendChain,
     publicState,
     resolvedRecipient,
     recipientStatus,
@@ -1121,6 +1171,14 @@ export default function SendScreen() {
         AppState.currentState !== "active"
       )
         return;
+      await prepareSendChain(publicState.chain.id, () => {
+        if (
+          abort.signal.aborted ||
+          !focused.current ||
+          AppState.currentState !== "active"
+        )
+          throw new Error("Transfer cancelled");
+      });
       const reviewRequest: NativeTransferPreflightRequest = Object.freeze({
         signerId: selectedSigner.id,
         expectedChainId: publicState.chain.id,
@@ -1212,6 +1270,7 @@ export default function SendScreen() {
     database,
     loading,
     consumeFeeEdit,
+    prepareSendChain,
     publicState,
     resolvedRecipient,
     revalidateEnsForAdmission,
@@ -1391,56 +1450,21 @@ export default function SendScreen() {
     );
   }
 
-  if (!isSendSupportedChain(publicState.chain.id, routeAsset.kind)) {
-    return (
-      <WrenScreen onBack={leaveSend} title="Send">
-        <View style={styles.centered}>
-          <WrenStateView
-            actionLabel="Choose network in Wallet"
-            kind="empty"
-            message="Choose a network that supports sending this asset. You can manage networks in Control."
-            onAction={() =>
-              navigateOnce({
-                pathname: "/",
-                params: { sheet: "network", origin: "send" },
-              })
-            }
-            title="Send unavailable"
-          />
-        </View>
-      </WrenScreen>
-    );
-  }
-
   if (
-    routeAsset.chainId !== undefined &&
-    routeAsset.chainId !== publicState.chain.id
+    !isSendSupportedChain(publicState.chain.id, routeAsset.kind) ||
+    (routeAsset.chainId !== undefined &&
+      routeAsset.chainId !== publicState.chain.id)
   ) {
-    const assetNetworkName = networkPresentationName(
-      routeAsset.chainId,
-      publicState.chains.find((chain) => chain.id === routeAsset.chainId)
-        ?.name ?? routeAsset.chainId,
-    );
     return (
       <>
         <WrenScreen onBack={leaveSend} title="Send">
           <View style={styles.centered}>
             <WrenStateView
-              actionLabel="Choose network in Wallet"
+              actionLabel="Choose another asset"
               kind="empty"
-              message={`This asset uses ${assetNetworkName}. Wallet is using ${networkPresentationName(publicState.chain.id, publicState.chain.name)}.`}
-              onAction={() =>
-                void navigateOnce({
-                  pathname: "/",
-                  params: { sheet: "network", origin: "send" },
-                })
-              }
-              title="Choose the sending network"
-            />
-            <WrenButton
-              label="Choose another asset"
-              variant="secondary"
-              onPress={() => setAssetPickerOpen(true)}
+              message="Sending this asset needs an enabled network that supports transfers. Manage networks in Control."
+              onAction={() => setAssetPickerOpen(true)}
+              title="Send unavailable"
             />
           </View>
         </WrenScreen>
@@ -1461,10 +1485,13 @@ export default function SendScreen() {
   }
 
   if (routeAsset.kind === "erc20") {
+    const canTransfer =
+      vault.phase === "ready" &&
+      vault.status.qualificationBuild === true &&
+      vault.status.canTransferErc20 === true;
     if (
-      vault.phase !== "ready" ||
-      vault.status.qualificationBuild !== true ||
-      vault.status.canTransferErc20 !== true
+      !canTransfer &&
+      (!WrenVaultModule.qualificationBuild || vault.phase !== "starting")
     ) {
       return (
         <WrenScreen onBack={leaveSend} title="Send token">
@@ -1483,7 +1510,8 @@ export default function SendScreen() {
     return (
       <>
         <Erc20SendScreen
-          canEditFees={vault.status.canEditEip1559Fees === true}
+          canEditFees={vault.status?.canEditEip1559Fees === true}
+          canTransfer={canTransfer}
           focused={isFocused}
           key={`${routeAsset.chainId}:${routeAsset.contractAddress}`}
           onChooseAsset={() => setAssetPickerOpen(true)}
@@ -1494,6 +1522,7 @@ export default function SendScreen() {
               params: { operationId },
             })
           }
+          prepareSendChain={prepareSendChain}
           publicState={publicState}
           route={routeAsset}
         />
@@ -1727,23 +1756,30 @@ export default function SendScreen() {
 
 function Erc20SendScreen({
   canEditFees,
+  canTransfer,
   focused,
   onChooseAsset,
   onDone,
   onOpenOperation,
+  prepareSendChain,
   publicState,
   route,
 }: {
   readonly canEditFees: boolean;
+  readonly canTransfer: boolean;
   readonly focused: boolean;
   readonly onChooseAsset: () => void;
   readonly onDone: () => void;
   readonly onOpenOperation: (operationId: string) => void;
+  readonly prepareSendChain: (
+    chainId: Eip155ChainId,
+    assertCurrent: () => void,
+  ) => Promise<void>;
   readonly publicState: PublicState;
   readonly route: Extract<SendRouteAsset, { readonly kind: "erc20" }>;
 }) {
   const database = usePublicDatabase();
-  const portfolio = useAssetPortfolio(database);
+  const portfolio = useAssetPortfolio(database, true, route.chainId);
   const privacy = useBalancePrivacyPresentation(
     database,
     NO_BALANCE_PRIVACY_SCOPES,
@@ -1917,6 +1953,7 @@ function Erc20SendScreen({
   const amountTooHigh =
     amount !== undefined && knownBalance !== undefined && amount > knownBalance;
   const canReview =
+    canTransfer &&
     route.chainId === publicState.chain.id &&
     Boolean(resolvedRecipient) &&
     recipientStatus === "resolved" &&
@@ -1953,11 +1990,15 @@ function Erc20SendScreen({
         throw new Error("fee-unavailable");
       }
       if (!(await revalidateEns())) throw new Error("recipient-changed");
-      if (signal.aborted) throw new Error("cancelled");
+      await prepareSendChain(route.chainId, () => {
+        if (signal.aborted || !focused || !appIsActive.current)
+          throw new Error("cancelled");
+      });
       return prepareErc20TransferFeeEditSource(
         database,
         {
           signerId: publicState.signer.id,
+          expectedChainId: route.chainId,
           contractAddress: route.contractAddress,
           recipient: resolvedRecipient.address,
           amountBaseUnits: amount,
@@ -1969,9 +2010,12 @@ function Erc20SendScreen({
       amount,
       canReview,
       database,
+      focused,
+      prepareSendChain,
       publicState.signer.id,
       resolvedRecipient,
       revalidateEns,
+      route.chainId,
       route.contractAddress,
     ],
   );
@@ -2000,8 +2044,13 @@ function Erc20SendScreen({
       }
       if (request !== generation.current || !focused || !appIsActive.current)
         return;
+      await prepareSendChain(route.chainId, () => {
+        if (abort.signal.aborted || !appIsActive.current)
+          throw new Erc20TransferExecutionError("authority-changed");
+      });
       const transferInput = {
         signerId: publicState.signer.id,
+        expectedChainId: route.chainId,
         contractAddress: route.contractAddress,
         recipient: resolvedRecipient.address,
         amountBaseUnits: amount,
@@ -2083,9 +2132,11 @@ function Erc20SendScreen({
     consumeTokenFeeEdit,
     focused,
     onOpenOperation,
+    prepareSendChain,
     publicState.signer.id,
     resolvedRecipient,
     revalidateEns,
+    route.chainId,
     route.contractAddress,
   ]);
 

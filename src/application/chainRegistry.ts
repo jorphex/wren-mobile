@@ -95,18 +95,25 @@ export function createDeferredChainRegistryNotification(): Readonly<{
   });
 }
 
-/** Selects the active chain used by chain-specific wallet operations. */
+/** Selects the active chain and reports whether its persisted ID changed. */
 export async function selectActiveChain(
   database: SQLiteDatabase,
   nativeAuthority: NativeAuthorityCoordinator,
   id: Eip155ChainId,
   options?: Readonly<{ origin?: unknown; beforeCommit?: () => void }>,
-): Promise<void> {
-  await mutateAndNotify(
+): Promise<boolean> {
+  let changed = false;
+  return mutateAndNotify(
     database,
     nativeAuthority,
-    () => setSelectedEvmChain(database, id, options?.beforeCommit),
+    async () => {
+      changed = await setSelectedEvmChain(database, id, options?.beforeCommit);
+      return changed;
+    },
     options?.origin,
+    (origin) => {
+      if (changed) notifyChainRegistryChanged(origin);
+    },
   );
 }
 

@@ -307,6 +307,34 @@ class AndroidContractCallPolicyTest {
   }
 
   @Test
+  fun `contract review accepts advisory native and token changes without changing signing evidence`() {
+    val proof = requireNotNull(AndroidContractCallRequestParser.parse(request(), NOW))
+    val token = RECIPIENT.lowercase()
+    for ((raw, expected) in listOf("17" to BigInteger.valueOf(17), "0" to BigInteger.ZERO, "-0" to null)) {
+      val preview = mapOf("tokens" to listOf(mapOf("token" to token, "delta" to "-3")), "nativeDelta" to raw)
+      val parsed = requireNotNull(AndroidContractCallRequestParser.parse(
+        request("simulatedBalanceChanges" to preview),
+        NOW,
+      ))
+      assertEquals(
+        AndroidSimulatedBalanceChanges(listOf(AndroidSimulatedTokenChange(token, BigInteger.valueOf(-3))), expected),
+        parsed.simulatedBalanceChanges,
+      )
+      assertEquals(proof.preflightFingerprint, parsed.preflightFingerprint)
+      assertTrue(proof.unsignedTransaction.contentEquals(parsed.unsignedTransaction))
+    }
+    val tokens = (1..8).map { mapOf("token" to "0x" + it.toString(16).padStart(40, '0'), "delta" to "-1") }
+    for ((raw, expected) in listOf(1.0 to 1, 1.5 to 0, 249.0 to 0)) {
+      val parsed = requireNotNull(AndroidContractCallRequestParser.parse(
+        request("simulatedBalanceChanges" to mapOf("tokens" to tokens, "omittedTokenChanges" to raw)),
+        NOW,
+      ))
+      assertEquals(expected, parsed.simulatedBalanceChanges?.omittedTokenChanges)
+      assertEquals(proof.preflightFingerprint, parsed.preflightFingerprint)
+    }
+  }
+
+  @Test
   fun `review uses native risks exact arithmetic and stable warning order`() {
     val parsed = requireNotNull(AndroidContractCallRequestParser.parse(request(), NOW))
     val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(parsed), parsed))
@@ -315,9 +343,15 @@ class AndroidContractCallPolicyTest {
     assertEquals("0.000169921875 ETH", review.maximumFee)
     assertEquals("0.000169921875 ETH", review.maximumTotal)
     assertEquals("0.999830078125 ETH", review.balanceAfter)
+    assertNull(review.gasAdjustment)
+    assertNull(AndroidContractCallReviewPolicy.review(parsed.copy(requestedGasLimit = decoded.gasLimit), decoded, false)?.gasAdjustment)
+    assertEquals(
+      "The app suggested 1 gas. Wren will use ${decoded.gasLimit} gas.",
+      AndroidContractCallReviewPolicy.review(parsed.copy(requestedGasLimit = BigInteger.ONE), decoded, false)?.gasAdjustment,
+    )
     assertEquals(
       listOf(
-        "This is an opaque contract call. Wren cannot explain what the contract will do.",
+        "This is an opaque contract call. The simulation can miss changes and approvals.",
         "Wallet backup not verified.",
       ),
       review.warnings,

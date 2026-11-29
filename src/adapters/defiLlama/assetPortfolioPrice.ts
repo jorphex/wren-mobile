@@ -68,7 +68,7 @@ const CHAIN_KEYS = Object.freeze([
 ]);
 const CURRENCY_KEYS = Object.freeze(["name", "symbol", "decimals"]);
 const ENDPOINT_KEYS = Object.freeze(["id", "url", "enabled"]);
-const OPTION_KEYS = Object.freeze(["signal", "nowMs", "fetch"]);
+const OPTION_KEYS = Object.freeze(["signal", "nowMs", "deferHistory", "fetch"]);
 const QUOTE_KEYS = Object.freeze([
   "price",
   "symbol",
@@ -104,6 +104,10 @@ export class AssetPortfolioPriceAdapterError extends Error {
 export interface AssetPortfolioPriceReadOptions {
   readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
+  /** Schedules optional history after current quotes have been returned. */
+  readonly deferHistory?: (
+    load: () => Promise<AssetPortfolioPriceObservation>,
+  ) => void;
   /** Test seam only. Production callers use the fixed global transport. */
   readonly fetch?: typeof fetch;
 }
@@ -366,6 +370,7 @@ function captureOptions(candidate: unknown): Readonly<{
   signal?: AbortSignal;
   nowMs: () => number;
   fetchImpl: typeof fetch;
+  deferHistory?: AssetPortfolioPriceReadOptions["deferHistory"];
 }> {
   const options = captureRecord(candidate);
   const keys = Object.keys(options);
@@ -382,13 +387,20 @@ function captureOptions(candidate: unknown): Readonly<{
   }
   const nowMs = options.nowMs ?? Date.now;
   const fetchImpl = options.fetch ?? fetch;
-  if (typeof nowMs !== "function" || typeof fetchImpl !== "function") {
+  const deferHistory = options.deferHistory;
+  if (
+    typeof nowMs !== "function" ||
+    typeof fetchImpl !== "function" ||
+    (deferHistory !== undefined && typeof deferHistory !== "function")
+  ) {
     return fail("invalid-request");
   }
   return Object.freeze({
     ...(signal === undefined ? {} : { signal }),
     nowMs: nowMs as () => number,
     fetchImpl: fetchImpl as typeof fetch,
+    deferHistory:
+      deferHistory as AssetPortfolioPriceReadOptions["deferHistory"],
   });
 }
 
@@ -701,6 +713,74 @@ export async function readAssetPortfolioPrices(
     `historical/${historicalSeconds}`,
     identifiers,
   );
+  const observe = (
+    current: ReadonlyMap<string, bigint>,
+    historical?: ReadonlyMap<string, bigint>,
+  ) =>
+    createAssetPortfolioPriceObservation({
+      chainId: chain.id,
+      observedAtMs,
+      entries: identifiers.map(
+        (identifier, index): AssetPortfolioPriceEntryInput => {
+          const currentPrice = current.get(identifier);
+          const assetId =
+            index === 0 ? `${chain.id}/native` : tokens[index - 1]?.assetId;
+          if (assetId === undefined) return fail("invalid-request");
+          const kind = index === 0 ? "native" : "erc20";
+          return currentPrice === undefined
+            ? { assetId, kind, phase: "missing" }
+            : {
+                assetId,
+                kind,
+                phase: "priced",
+                currentUsdMicrodollars: currentPrice,
+                previousUsdMicrodollars: historical?.get(identifier) ?? null,
+              };
+        },
+      ),
+    });
+  const quotes = (url: string, controller: AbortController) =>
+    fetchQuotes(options.fetchImpl, url, controller, requested);
+
+  if (options.deferHistory) {
+    const current = await withPriceRead(
+      options,
+      async (controller, timedOut) => {
+        const result = await quotes(currentUrl, controller);
+        if (timedOut()) return fail("timeout");
+        return result;
+      },
+    );
+    options.deferHistory(() =>
+      withPriceRead(options, async (controller, timedOut) => {
+        const historical = await quotes(historicalUrl, controller);
+        if (timedOut()) return fail("timeout");
+        return observe(current, historical);
+      }),
+    );
+    return observe(current);
+  }
+
+  return withPriceRead(options, async (controller, timedOut) => {
+    const currentQuotes = quotes(currentUrl, controller);
+    const history = quotes(historicalUrl, controller).catch(() => undefined);
+    const current = await currentQuotes;
+    if (options.signal && readAbortState(options.signal)) {
+      return fail("cancelled");
+    }
+    if (timedOut()) return fail("timeout");
+    const historical = await history;
+    return observe(current, timedOut() ? undefined : historical);
+  });
+}
+
+async function withPriceRead<Result>(
+  options: ReturnType<typeof captureOptions>,
+  read: (
+    controller: AbortController,
+    timedOut: () => boolean,
+  ) => Promise<Result>,
+): Promise<Result> {
   const controller = new AbortController();
   let parentCancelled = false;
   let timedOut = false;
@@ -722,13 +802,11 @@ export async function readAssetPortfolioPrices(
     timedOut = true;
     controller.abort();
   }, ASSET_PORTFOLIO_PRICE_TIMEOUT_MS);
+  const callerCancelled = () =>
+    parentCancelled ||
+    (options.signal !== undefined && readAbortState(options.signal));
   const classify = (error: unknown): never => {
-    if (
-      parentCancelled ||
-      (options.signal !== undefined && readAbortState(options.signal))
-    ) {
-      return fail("cancelled");
-    }
+    if (callerCancelled()) return fail("cancelled");
     if (timedOut) return fail("timeout");
     if (
       typeof error === "object" &&
@@ -740,40 +818,9 @@ export async function readAssetPortfolioPrices(
     return fail("transport");
   };
   try {
-    const [current, historical] = await Promise.all([
-      fetchQuotes(options.fetchImpl, currentUrl, controller, requested),
-      fetchQuotes(options.fetchImpl, historicalUrl, controller, requested),
-    ]);
-    if (
-      parentCancelled ||
-      (options.signal !== undefined && readAbortState(options.signal))
-    ) {
-      return fail("cancelled");
-    }
-    if (timedOut) return fail("timeout");
-    const entries: AssetPortfolioPriceEntryInput[] = identifiers.map(
-      (identifier, index) => {
-        const currentPrice = current.get(identifier);
-        const assetId =
-          index === 0 ? `${chain.id}/native` : tokens[index - 1]?.assetId;
-        if (assetId === undefined) return fail("invalid-request");
-        const kind = index === 0 ? "native" : "erc20";
-        return currentPrice === undefined
-          ? { assetId, kind, phase: "missing" }
-          : {
-              assetId,
-              kind,
-              phase: "priced",
-              currentUsdMicrodollars: currentPrice,
-              previousUsdMicrodollars: historical.get(identifier) ?? null,
-            };
-      },
-    );
-    return createAssetPortfolioPriceObservation({
-      chainId: chain.id,
-      observedAtMs,
-      entries,
-    });
+    const result = await read(controller, () => timedOut);
+    if (callerCancelled()) return fail("cancelled");
+    return result;
   } catch (error) {
     return classify(error);
   } finally {

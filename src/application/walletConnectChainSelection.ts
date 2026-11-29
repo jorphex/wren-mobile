@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
+import { readSelectedEvmChainConfig } from "../adapters/sqlite/chains";
 import type { WalletConnectChainHandler } from "../adapters/walletConnect/client";
 import type { Eip155ChainId } from "../domain/chain";
 import { readChainRegistry, selectActiveChain } from "./chainRegistry";
@@ -30,7 +31,7 @@ export function createWalletConnectChainHandler(
       );
       if (!chain) return "unknown-chain";
       assertCurrent();
-      if (registry.selected.id === chainId) return "approved";
+      if (registry.selected.id === chainId) return "unchanged";
       if (
         !(await confirmSwitch({
           requester,
@@ -40,15 +41,23 @@ export function createWalletConnectChainHandler(
       ) {
         return "rejected";
       }
+      const selected = await readSelectedEvmChainConfig(database);
       assertCurrent();
-      await selectActiveChain(database, nativeAuthority, chain.id, {
-        origin: WALLET_CONNECT_CHAIN_SELECTION,
-        beforeCommit: assertCurrent,
-      });
+      if (selected.id === chainId) return "unchanged";
+      const changed = await selectActiveChain(
+        database,
+        nativeAuthority,
+        chain.id,
+        {
+          origin: WALLET_CONNECT_CHAIN_SELECTION,
+          beforeCommit: assertCurrent,
+        },
+      );
       assertCurrent();
-      return (await readChainRegistry(database)).selected.id === chainId
-        ? "approved"
-        : "unavailable";
+      if ((await readChainRegistry(database)).selected.id !== chainId) {
+        return "unavailable";
+      }
+      return changed ? "approved" : "unchanged";
     },
   });
 }

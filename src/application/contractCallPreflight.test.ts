@@ -83,6 +83,7 @@ type RpcCall = Readonly<{ method: string; params: unknown }>;
 type RequestHook = (call: RpcCall, index: number) => Promise<void> | void;
 
 class FakeReadSession implements RpcReadSession {
+  readonly endpointId = "fake";
   readonly calls: RpcCall[] = [];
   closed = false;
 
@@ -111,6 +112,7 @@ class FakeRpc implements RpcPort {
   ordinaryCalls = 0;
   allowedMethods: readonly string[] | undefined;
   openOverride?: () => Promise<RpcReadSession>;
+  requestSimulationPreview?: NonNullable<RpcPort["requestSimulationPreview"]>;
 
   constructor(
     readonly session: FakeReadSession,
@@ -209,7 +211,10 @@ function block(hash = ANCHOR_HASH) {
   };
 }
 
-function successfulReplies(returnData = "0x1234"): readonly unknown[] {
+function successfulReplies(
+  returnData = "0x1234",
+  logs: readonly unknown[] = [],
+): readonly unknown[] {
   return [
     block(),
     "0x1bc16d674ec80000",
@@ -232,7 +237,7 @@ function successfulReplies(returnData = "0x1234"): readonly unknown[] {
             status: "0x1",
             gasUsed: "0xc350",
             returnData,
-            logs: [],
+            logs,
           },
         ],
       },
@@ -458,6 +463,183 @@ describe("contract call preflight application composition", () => {
           error.code === "invalid-request",
       );
       assert.equal(rpc.openCalls, 1);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("projects one native balance change even when the pinned simulation emits both formats", async () => {
+    const { sqlite, database } = await fixture();
+    const standalone = {
+      ...authority(),
+      requestIdentity: `wc:${"a".repeat(32)}:42`,
+    };
+    const call = { to: TARGET_ADDRESS, value: "0x1", data: "0x1234" };
+    const signer = word(BigInt(SIGNER_ADDRESS));
+    const other = word(7n);
+    const token = TARGET_ADDRESS.toLowerCase();
+    const native = `0x${"e".repeat(40)}`;
+    const protocolNative = `0x${"f".repeat(39)}e`;
+    const transfer =
+      "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+    const event = (
+      from: string,
+      to: string,
+      amount: bigint,
+      address = token,
+    ) => ({
+      address,
+      topics: [transfer, from, to],
+      data: word(amount),
+    });
+    const sent = event(signer, other, 5n);
+    const logs = [
+      sent,
+      event(other, signer, 2n),
+      event(signer, signer, 99n),
+      { ...sent, topics: [...sent.topics, word(1n)] },
+      { ...sent, data: "0x1" },
+      { ...sent, removed: true },
+    ];
+    try {
+      for (const [
+        intent,
+        paramsCandidate,
+        emitters,
+        nativeIn,
+        expectedDelta,
+      ] of [
+        [standalone, call, [native, protocolNative], 4n, "3"],
+        [authority(), params(), [protocolNative], 1n, "0"],
+        [standalone, call, [native], 2n, "1"],
+        [standalone, call, [], 0n, undefined],
+      ] as const) {
+        let loadPreview: (() => Promise<unknown>) | undefined;
+        const simulationLogs = [
+          ...logs,
+          ...emitters.flatMap((emitter) => [
+            event(signer, other, 1n, emitter),
+            event(other, signer, nativeIn, emitter),
+          ]),
+        ];
+        const session = new FakeReadSession(
+          successfulReplies("0x1234", simulationLogs),
+        );
+        const reviewed = await buildContractCallPreflight(
+          database as never,
+          new FakeRpc(session),
+          intent,
+          paramsCandidate,
+          {
+            nowMs: () => 1_000,
+            onBalancePreview: (load) => {
+              loadPreview = load;
+            },
+          },
+        );
+        const proofOnlySession = new FakeReadSession(successfulReplies());
+        const proofOnly = await buildContractCallPreflight(
+          database as never,
+          new FakeRpc(proofOnlySession),
+          intent,
+          paramsCandidate,
+          { nowMs: () => 1_000 },
+        );
+        assert.deepEqual(await loadPreview?.(), {
+          tokens: [{ token, delta: "-3" }],
+          ...(expectedDelta !== undefined && { nativeDelta: expectedDelta }),
+        });
+        assert.deepEqual(session.calls, proofOnlySession.calls);
+        assert.deepEqual(reviewed, proofOnly);
+        assert.equal(session.calls.length, 14);
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("loads a matching native trace after closing the plain proof session", async () => {
+    const { sqlite, database } = await fixture();
+    const transfer =
+      "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+    const topics = [transfer, word(7n), word(BigInt(SIGNER_ADDRESS))];
+    const tokens = Array.from(
+      { length: 9 },
+      (_, index) => `0x${(index + 1).toString(16).padStart(40, "0")}`,
+    );
+    const logs = tokens.map((address) => ({
+      address,
+      topics: [transfer, topics[2], topics[1]],
+      data: word(2n),
+    }));
+    try {
+      for (const scenario of [
+        "matching",
+        "wrong-anchor",
+        "unavailable",
+        "expires-soon",
+      ] as const) {
+        let now = 1_000;
+        let loadPreview: (() => Promise<unknown>) | undefined;
+        let traceReads = 0;
+        const session = new FakeReadSession(successfulReplies("0x1234", logs));
+        const rpc = new FakeRpc(session);
+        rpc.requestSimulationPreview = async (endpoint, params, timeout) => {
+          assert.equal(session.closed, true);
+          assert.equal(endpoint, session.endpointId);
+          assert.equal(timeout, 750);
+          const proofCall = session.calls.find(
+            ({ method }) => method === "eth_simulateV1",
+          );
+          assert.ok(proofCall && Array.isArray(proofCall.params));
+          assert.deepEqual(params, [
+            { ...proofCall.params[0], traceTransfers: true },
+            proofCall.params[1],
+          ]);
+          traceReads += 1;
+          if (scenario === "unavailable") return undefined;
+          return [
+            {
+              number: "0x21",
+              hash: `0x${"c".repeat(64)}`,
+              parentHash:
+                scenario === "wrong-anchor"
+                  ? `0x${"d".repeat(64)}`
+                  : ANCHOR_HASH,
+              calls: [
+                {
+                  status: "0x1",
+                  gasUsed: "0xc350",
+                  returnData: "0x1234",
+                  logs: [
+                    { address: `0x${"e".repeat(40)}`, topics, data: word(9n) },
+                  ],
+                },
+              ],
+            },
+          ];
+        };
+        const proof = await buildContractCallPreflight(
+          database as never,
+          rpc,
+          authority(),
+          params(),
+          {
+            nowMs: () => now,
+            onBalancePreview: (load) => {
+              loadPreview = load;
+            },
+          },
+        );
+        assert.equal(traceReads, 0);
+        if (scenario === "expires-soon") now = proof.evidence.expiresAtMs - 100;
+        assert.deepEqual(await loadPreview?.(), {
+          tokens: tokens.slice(0, 8).map((token) => ({ token, delta: "-2" })),
+          omittedTokenChanges: 1,
+          ...(scenario === "matching" && { nativeDelta: "9" }),
+        });
+        assert.equal(traceReads, scenario === "expires-soon" ? 0 : 1);
+      }
     } finally {
       sqlite.close();
     }

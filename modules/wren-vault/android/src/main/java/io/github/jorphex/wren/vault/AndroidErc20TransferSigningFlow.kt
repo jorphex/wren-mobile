@@ -159,14 +159,6 @@ internal class AndroidErc20TransferSigningFlowController(
 
   fun createView(context: Context, owner: AndroidErc20TransferSigningFlowFragment): View {
     fragment = owner
-    val routineContext = warnings.filter(::isRoutineContext)
-      .filterNot { it == "Wallet backup not verified." }
-    val risks = warnings.filterNot(::isRoutineContext)
-      .filterNot { it == "Wallet backup not verified." }
-    val supportingText = listOfNotNull(
-      "Simulation passed",
-      routineContext.firstOrNull(),
-    ).joinToString("  ·  ")
     val reviewedSymbol = if (facts.provenance == AndroidErc20TokenProvenance.REVIEWED_CATALOG) {
       AndroidReviewedTokenPresentationCatalog.symbol(
         request.chain.id,
@@ -175,72 +167,76 @@ internal class AndroidErc20TransferSigningFlowController(
       )
     } else null
     val tokenUnit = reviewedSymbol ?: "token units"
-    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
-      addView(text(context, "Review token transfer", 28, true))
-      addView(
-        AndroidWrenSigningUi.transferHero(
-          context,
-          "${units(facts.amount, facts.tokenDecimals)} $tokenUnit",
-          request.chain.name,
-          supportingText,
+    fun tokenAmount(amount: BigInteger) =
+      AndroidNativeTransferReviewPolicy.formatUnits(amount, facts.tokenDecimals, tokenUnit)
+    fun nativeAmount(amount: BigInteger) =
+      AndroidNativeTransferReviewPolicy.formatUnits(amount, 18, request.chain.currencySymbol)
+    val selfTransfer = facts.recipient.contentEquals(request.signer.addressBytes)
+    val debit = facts.amount.signum() > 0 && !selfTransfer
+    val opStack = request.additionalFee
+    val view = AndroidTransactionReviewUi.create(
+      context,
+      AndroidTransactionReview(
+        title = "Review token transfer",
+        network = request.chain.name,
+        signerAddress = request.signer.address,
+        changes = listOf(if (debit) {
+          AndroidTransactionReviewFact("You send", "−${tokenAmount(facts.amount)}")
+        } else AndroidTransactionReviewFact("Transfer amount", tokenAmount(facts.amount))),
+        changeNote = if (selfTransfer) "Sending to your own address." else null,
+        destination = listOf(
+          AndroidTransactionReviewFact("To", address(facts.recipient), monospace = true),
+          AndroidTransactionReviewFact("Token contract", address(facts.tokenContract), monospace = true),
         ),
-      )
-      addFact(context, "To", address(facts.recipient), mono = true)
-      val opStack = request.additionalFee
-      fun nativeAmount(amount: java.math.BigInteger) = "${units(amount, 18)} ${request.chain.currencySymbol}"
-      if (opStack == null) {
-        addFact(context, if (request.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom",
-          nativeAmount(facts.maximumNativeFee), mono = true)
-      } else {
-        addFact(context, "Execution fee cap", nativeAmount(facts.gasLimit.multiply(facts.maxFeePerGas)), mono = true)
-        addFact(context, "Estimated L1 data fee", nativeAmount(opStack.l1Fee), mono = true)
-        opStack.operatorFee?.let { addFact(context, "Estimated operator fee", nativeAmount(it), mono = true) }
-      }
-      addFact(context, "Token balance after", "${units(facts.tokenBalanceAfter, facts.tokenDecimals)} $tokenUnit", mono = true)
-      addFact(context, "From", request.signer.address, mono = true)
-      addFact(context, "Token contract", address(facts.tokenContract), mono = true)
-      val technical = AndroidWrenSigningUi.vertical(context).apply {
-        background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
-        setPadding(dp(10), dp(10), dp(10), 0)
-      }
-      val technicalDetails = AndroidWrenSigningUi.vertical(context).apply {
-        visibility = View.GONE
-        if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) {
-          addFact(context, "Token source", "Added by you · metadata is not verified")
+        fee = AndroidTransactionReviewFee(
+          amount = nativeAmount(facts.maximumNativeFee),
+          quoted = opStack != null,
+          custom = request.feeEdit != null,
+          balanceAfter = facts.estimatedTokenBalanceAfter(request.signer.addressBytes)?.let { balance ->
+            AndroidTransactionReviewFact(
+              if (selfTransfer) "Estimated token balance after" else "Token balance after",
+              tokenAmount(balance),
+            )
+          },
+        ),
+        warnings = warnings.filterNot { isRoutineContext(it) || it == "Wallet backup not verified." },
+        simulationContext = warnings.firstOrNull(::isRoutineContext),
+      ),
+      disclose = { details ->
+        with(details) {
+          if (facts.provenance == AndroidErc20TokenProvenance.CUSTOM) {
+            addFact(context, "Token source", "Added by you · metadata is not verified")
+          }
+          opStack?.let { fee ->
+            addFact(context, "Execution fee cap", nativeAmount(facts.gasLimit.multiply(facts.maxFeePerGas)), mono = true)
+            addFact(context, "Estimated L1 data fee", nativeAmount(fee.l1Fee), mono = true)
+            fee.operatorFee?.let { addFact(context, "Estimated operator fee", nativeAmount(it), mono = true) }
+          }
+          addFact(context, if (opStack == null) "Native balance after" else "Native balance at quoted fees",
+            nativeAmount(facts.nativeBalanceAfter), mono = true)
+          request.feeEdit?.let { proof ->
+            val originalExecutionFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
+            val editedExecutionFee = facts.gasLimit.multiply(facts.maxFeePerGas)
+            addFact(
+              context,
+              "Execution fee cap edited",
+              "${nativeAmount(originalExecutionFee)} → ${nativeAmount(editedExecutionFee)}",
+              mono = true,
+            )
+          }
+          addFact(context, "Nonce", facts.nonce.toString(), mono = true)
+          addFact(context, "Gas limit", facts.gasLimit.toString(), mono = true)
+          addFact(context, "Maximum fee per gas", facts.maxFeePerGas.toString(), mono = true)
+          addFact(context, "Priority fee per gas", facts.maxPriorityFeePerGas.toString(), mono = true)
         }
-        addFact(context, if (opStack == null) "Native balance after" else "Native balance at quoted fees",
-          nativeAmount(facts.nativeBalanceAfter), mono = true)
-        request.feeEdit?.let { proof ->
-          val originalExecutionFee = proof.original.gasLimit.multiply(proof.original.maxFeePerGas)
-          val editedExecutionFee = facts.gasLimit.multiply(facts.maxFeePerGas)
-          addFact(
-            context,
-            "Execution fee cap edited",
-            "${units(originalExecutionFee, 18)} → ${units(editedExecutionFee, 18)} ${request.chain.currencySymbol}",
-            mono = true,
-          )
-        }
-        addFact(context, "Nonce", facts.nonce.toString(), mono = true)
-        addFact(context, "Gas limit", facts.gasLimit.toString(), mono = true)
-        addFact(context, "Maximum fee per gas", facts.maxFeePerGas.toString(), mono = true)
-        addFact(context, "Priority fee per gas", facts.maxPriorityFeePerGas.toString(), mono = true)
-      }
-      lateinit var technicalButton: Button
-      technicalButton = AndroidWrenSigningUi.disclosure(context, "Show transaction details") {
-        technicalButton.visibility = View.GONE
-        technicalDetails.visibility = View.VISIBLE
-        technicalDetails.announceForAccessibility("Technical details shown")
-      }
-      technical.addView(technicalButton)
-      technical.addView(technicalDetails)
-      addView(technical)
-      if (risks.isNotEmpty()) {
-        addView(AndroidWrenSigningUi.riskNotice(context, risks))
-      }
-      addView(action(context, "Cancel", secondary = true, action = ::rejectByUser))
-      approve = action(context, "Sign and send", action = ::approve).also(::addView)
-      updateApproval()
-    }.also { accessibilityRoot = it }
+      },
+      onCancel = ::rejectByUser,
+      onApprove = ::approve,
+    )
+    approve = view.approve
+    accessibilityRoot = view.root
+    updateApproval()
+    return view.root
   }
 
   fun rejectByUser() = settle("rejected")
@@ -508,30 +504,13 @@ internal class AndroidErc20TransferSigningFlowController(
     label: String,
     value: String,
     mono: Boolean = false,
-    strong: Boolean = false,
   ) {
-    addView(AndroidWrenSigningUi.fact(context, label, value, mono, strong))
+    addView(AndroidWrenSigningUi.fact(context, label, value, mono))
   }
-
-  private fun text(context: Context, value: String, size: Int, strong: Boolean, mono: Boolean = false) =
-    if (strong) AndroidWrenSigningUi.label(context, value, size, heading = true)
-    else AndroidWrenSigningUi.value(context, value, mono)
-
-  private fun action(context: Context, label: String, secondary: Boolean = false, action: () -> Unit) =
-    AndroidWrenSigningUi.button(context, label, secondary, action = action)
-
-  private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 
   private fun address(bytes: ByteArray): String = "0x${bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }}"
   private fun hex(bytes: ByteArray): String = "0x${bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }}"
 
-  private fun units(value: BigInteger, decimals: Int): String {
-    if (decimals == 0) return value.toString()
-    val digits = value.toString().padStart(decimals + 1, '0')
-    val whole = digits.dropLast(decimals)
-    val fraction = digits.takeLast(decimals).trimEnd('0')
-    return if (fraction.isEmpty()) whole else "$whole.$fraction"
-  }
 
 
   private fun warningCopy(value: AndroidErc20TransferWarning): String = when (value) {

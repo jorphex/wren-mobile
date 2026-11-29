@@ -638,6 +638,39 @@ export class RpcRouter implements RpcPort {
     }
   }
 
+  async requestSimulationPreview(
+    endpointId: string,
+    params: readonly unknown[],
+    timeoutMs: number,
+  ): Promise<unknown> {
+    const endpoint = this.states.find(
+      ({ endpoint, status }) =>
+        endpoint.id === endpointId &&
+        endpoint.enabled !== false &&
+        (status === "active" || status === "standby"),
+    );
+    if (!endpoint || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
+      return undefined;
+    const generation = this.cancellationGeneration;
+    try {
+      const method = "eth_simulateV1";
+      validateParams(method, params);
+      const id = this.nextReadSessionRequestId();
+      const decoded = await this.sendAndDecode(
+        endpoint,
+        encodeRequest(method, params, id),
+        id,
+        undefined,
+        Math.min(this.timeoutMs, timeoutMs),
+      );
+      if (generation === this.cancellationGeneration && "result" in decoded)
+        return decoded.result;
+    } catch {
+      // This read owns no signing evidence or endpoint health.
+    }
+    return undefined;
+  }
+
   private async openReadSessionForWork(
     allowedMethods: readonly string[],
     options: RpcReadSessionOptions | undefined,
@@ -967,6 +1000,7 @@ export class RpcRouter implements RpcPort {
     body: string,
     requestId: JsonRpcId,
     readSession?: ReadSessionState,
+    timeoutMs = this.timeoutMs,
   ): Promise<JsonRpcResponse> {
     if (typeof AbortController !== "function") {
       throw new RpcAdapterError("unavailable");
@@ -999,10 +1033,10 @@ export class RpcRouter implements RpcPort {
           reject(new RpcAdapterError("timeout"));
         },
         readSession === undefined
-          ? this.timeoutMs
+          ? timeoutMs
           : Math.max(
               0,
-              Math.min(this.timeoutMs, readSession.deadlineAt - Date.now()),
+              Math.min(timeoutMs, readSession.deadlineAt - Date.now()),
             ),
       );
     });

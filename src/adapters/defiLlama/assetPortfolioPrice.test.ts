@@ -191,6 +191,59 @@ describe("fixed-purpose DefiLlama asset portfolio adapter", () => {
     });
   });
 
+  test("keeps the current ETH quote when the historical endpoint fails", async () => {
+    const fetchImpl = (async (input) =>
+      String(input).includes("/current/")
+        ? jsonResponse(quotePayload({ "coingecko:ethereum": 1 }))
+        : new Response(null, { status: 503 })) as typeof fetch;
+    const result = await readAssetPortfolioPrices(mainnet(), [], {
+      fetch: fetchImpl,
+      nowMs: () => NOW_MS,
+    });
+    assert.deepEqual(result.entries[0], {
+      assetId: "eip155:1/native",
+      kind: "native",
+      phase: "priced",
+      currentUsdMicrodollars: 1_000_000n,
+      previousUsdMicrodollars: null,
+    });
+  });
+
+  test("keeps the current ETH quote when only the historical body times out", async (context) => {
+    let expire: () => void = () =>
+      assert.fail("Price timeout was not scheduled");
+    context.mock.method(globalThis, "setTimeout", ((callback: () => void) => {
+      expire = callback;
+      return 1;
+    }) as unknown as typeof setTimeout);
+    let historicalCancelled = false;
+    const pending = readAssetPortfolioPrices(mainnet(), [], {
+      fetch: async (input) =>
+        String(input).includes("/current/")
+          ? jsonResponse(quotePayload({ "coingecko:ethereum": 2_300 }))
+          : new Response(
+              new ReadableStream<Uint8Array>({
+                cancel() {
+                  historicalCancelled = true;
+                },
+              }),
+              { headers: { "content-type": "application/json" } },
+            ),
+      nowMs: () => NOW_MS,
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expire();
+    const result = await pending;
+    assert.deepEqual(result.entries[0], {
+      assetId: "eip155:1/native",
+      kind: "native",
+      phase: "priced",
+      currentUsdMicrodollars: 2_300_000_000n,
+      previousUsdMicrodollars: null,
+    });
+    assert.equal(historicalCancelled, true);
+  });
+
   test("returns explicit unavailable entries for testnet and unsupported chains with zero option access", async () => {
     for (const [chain, reason] of [
       [enabledTestnet(), "testnet"],

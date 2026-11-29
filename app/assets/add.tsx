@@ -1,4 +1,9 @@
-import { useFocusEffect, useNavigation, useRouter } from "expo-router";
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { getAddress } from "ethers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -78,6 +83,7 @@ function safeMessage(error: unknown): string {
 
 export default function AddAssetScreen() {
   const database = usePublicDatabase();
+  const { chainId } = useLocalSearchParams<{ chainId?: string | string[] }>();
   const navigation = useNavigation();
   const router = useRouter();
   const networkPickerFlight = useSingleAction();
@@ -159,10 +165,11 @@ export default function AddAssetScreen() {
           ),
         ),
       );
-      setChain(registry.selected);
-      setEnabledChains(
-        registry.chains.filter((candidate) => candidate.enabled),
+      const available = registry.chains.filter(
+        (candidate) => candidate.enabled,
       );
+      setChain(available.find(({ id }) => id === chainId) ?? registry.selected);
+      setEnabledChains(available);
       setChainStatus("ready");
       setMessage(undefined);
     } catch {
@@ -172,7 +179,7 @@ export default function AddAssetScreen() {
       setKnownTokens(new Set());
       setChainStatus("error");
     }
-  }, [database]);
+  }, [chainId, database]);
 
   useFocusEffect(
     useCallback(() => {

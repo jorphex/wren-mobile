@@ -973,6 +973,15 @@ export function useWalletConnect(
     },
     [],
   );
+  const feedback = state.transactionFeedback;
+  useEffect(() => {
+    if (feedback?.phase !== "submitted") return;
+    const timeout = setTimeout(
+      () => dismissTransactionFeedback(feedback),
+      8_000,
+    );
+    return () => clearTimeout(timeout);
+  }, [dismissTransactionFeedback, feedback]);
 
   return {
     busy,

@@ -627,7 +627,13 @@ async function executeClaimedNativeTransfer(
     await beforeNativeSigning?.(signingRequest.transaction.nonce);
     if (signal) assertExecutionActive(signal);
     enterReview?.(signingRequest.evidenceExpiresAtMs);
-    const nativeWork = signingFlow.nativeTransfer(signingRequest);
+    const recipientCode = preflight.evidence.code.recipient;
+    const nativeWork = signingFlow.nativeTransfer(
+      signingRequest,
+      recipientCode.classification === "contract"
+        ? recipientCode.hash
+        : undefined,
+    );
     untrustedResult = signal
       ? await awaitNativeResult(nativeWork, signal)
       : await nativeWork;

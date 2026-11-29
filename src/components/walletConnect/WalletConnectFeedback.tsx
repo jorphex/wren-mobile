@@ -4,7 +4,6 @@ import { Animated, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { WalletConnectTransactionFeedback } from "../../adapters/walletConnect/client";
-import { useForegroundActivityDetail } from "../../application/useActivityDetail";
 import type { useWalletConnect } from "../../application/useWalletConnect";
 import type { EvmChainConfig } from "../../domain/chain";
 import { networkPresentationName } from "../../design/networkPresentation";
@@ -16,7 +15,6 @@ import {
   wrenTabBarContentHeight,
 } from "../../design/wren";
 import { useAppPrivacyCovered } from "../privacy/AppPrivacyCover";
-import { usePublicDatabase } from "../PublicDatabaseProvider";
 import { useSingleNavigation } from "../useSingleNavigation";
 import { WrenHeaderAction } from "../WrenHeaderAction";
 import { WrenNotice, type WrenNoticeTone } from "../WrenNotice";
@@ -43,18 +41,23 @@ export function WalletConnectFeedback({
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const reduceMotion = useWrenReducedMotion();
-  if (covered || !accountId) return null;
 
   const activityOperationId =
     route === "activity/[operationId]" ? operationId : undefined;
   const { confirmation, transactionFeedback } = controller.state;
-  const viewingTransaction =
-    activityOperationId !== undefined &&
-    transactionFeedback?.operationId === activityOperationId;
   const feedback =
     transactionFeedback?.accountId === accountId
       ? transactionFeedback
       : undefined;
+  const viewingTransaction =
+    activityOperationId !== undefined &&
+    feedback?.operationId === activityOperationId;
+  const { dismissTransactionFeedback } = controller;
+  useEffect(() => {
+    if (viewingTransaction && feedback) dismissTransactionFeedback(feedback);
+  }, [dismissTransactionFeedback, feedback, viewingTransaction]);
+  if (covered || !accountId) return null;
+
   const confirmed =
     confirmation?.accountId === accountId ? confirmation : undefined;
 
@@ -86,7 +89,7 @@ export function WalletConnectFeedback({
             title={
               confirmed.kind === "connection"
                 ? `Connected to ${confirmed.app}`
-                : `Signing network set to ${networkName(confirmed.chainId)}`
+                : `WalletConnect signing on ${networkName(confirmed.chainId)}`
             }
             tone="success"
             style={styles.confirmation}
@@ -105,13 +108,16 @@ export function WalletConnectFeedback({
               key={feedback.operationId ?? feedback.phase}
               feedback={feedback}
               network={networkName(feedback.chainId)}
-              onDismiss={() => controller.dismissTransactionFeedback(feedback)}
-              onOpenOperation={(id) =>
-                navigateOnce({
-                  pathname: "/activity/[operationId]",
-                  params: { operationId: id },
-                })
-              }
+              onDismiss={() => dismissTransactionFeedback(feedback)}
+              onOpenOperation={(id) => {
+                if (
+                  navigateOnce({
+                    pathname: "/activity/[operationId]",
+                    params: { operationId: id },
+                  })
+                )
+                  dismissTransactionFeedback(feedback);
+              }}
             />
           ) : null}
         </WalletConnectToast>
@@ -178,14 +184,6 @@ function WalletConnectTransactionNotice({
   onOpenOperation: (operationId: string) => void;
 }>) {
   const operationId = feedback.operationId;
-  const tracking =
-    feedback.phase === "submitted" || feedback.phase === "uncertain";
-  const database = usePublicDatabase();
-  const detail = useForegroundActivityDetail(
-    database,
-    tracking ? operationId : undefined,
-  );
-  const receipt = detail.phase === "ready" ? detail.detail.receipt : null;
   const presentation = {
     preparing: {
       title: `Preparing on ${network}`,
@@ -198,8 +196,8 @@ function WalletConnectTransactionNotice({
       tone: "pending",
     },
     submitted: {
-      title: "Transaction submitted",
-      message: `Waiting for confirmation on ${network}.`,
+      title: `Submitted on ${network}`,
+      message: undefined,
       tone: "success",
     },
     uncertain: {
@@ -212,30 +210,15 @@ function WalletConnectTransactionNotice({
       message: feedback.message,
       tone: "warning",
     },
-    confirmed: {
-      title: "Transaction confirmed",
-      message: `Receipt received on ${network}.`,
-      tone: "success",
-    },
-    reverted: {
-      title: `Transaction failed on ${network}`,
-      message: "The network recorded a failed transaction.",
-      tone: "warning",
-    },
   } satisfies Record<
-    WalletConnectTransactionFeedback["phase"] | "confirmed" | "reverted",
+    WalletConnectTransactionFeedback["phase"],
     Readonly<{
       title: string;
       message: string | undefined;
       tone: WrenNoticeTone;
     }>
   >;
-  const phase = receipt
-    ? receipt.status === 1
-      ? "confirmed"
-      : "reverted"
-    : feedback.phase;
-  const { title, message, tone } = presentation[phase];
+  const { title, message, tone } = presentation[feedback.phase];
   const canDismiss = tone !== "pending";
 
   return (

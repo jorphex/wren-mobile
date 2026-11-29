@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import type { SQLiteDatabase } from "expo-sqlite";
 import { keccak256, toUtf8Bytes } from "ethers";
@@ -9,6 +10,7 @@ import { createEvmChain } from "../domain/chain";
 import {
   readSigningRpcQualifications,
   saveEvmChainConfig,
+  setSelectedEvmChain,
 } from "../adapters/sqlite/chains";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { chainSigningProfile } from "../domain/chainSigningProfiles";
@@ -32,9 +34,9 @@ import {
   WALLET_CONNECT_CHAIN_SELECTION,
 } from "./walletConnectChainSelection";
 
-function nativeAuthority() {
+function nativeAuthority(lock: () => Promise<void> = async () => {}) {
   return new NativeAuthorityCoordinator({
-    async lock() {},
+    lock,
     async reconcile() {
       return { recoverableVaultIds: [], pendingBackupVaultIds: [] };
     },
@@ -415,9 +417,97 @@ describe("application chain registry", () => {
       expireBeforeCommit = false;
       assert.equal(await handler.switchChain(request), "approved");
       assert.equal(selected(), target);
-      assert.equal(await handler.switchChain(request), "approved");
+      assert.equal(await handler.switchChain(request), "unchanged");
       assert.equal(prompts, 3);
       assert.deepEqual(observed, [WALLET_CONNECT_CHAIN_SELECTION]);
+    } finally {
+      unsubscribe();
+      database.close();
+    }
+  });
+
+  test("an overlapping WalletConnect approval on the now selected chain completes without another lock", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    const target = "eip155:8453";
+    await migratePublicDatabase(adapter);
+    await setChainEnabled(adapter, nativeAuthority(), target, true);
+    const releaseLock = Promise.withResolvers<void>();
+    let locks = 0;
+    const authority = nativeAuthority(async () => {
+      locks += 1;
+      await releaseLock.promise;
+    });
+    const prompts: ((approved: boolean) => void)[] = [];
+    const handler = createWalletConnectChainHandler(
+      adapter,
+      authority,
+      () => new Promise((resolve) => prompts.push(resolve)),
+    );
+    const request = {
+      chainId: target,
+      requester: { label: "Test app", url: null },
+      assertCurrent() {},
+    };
+    const notifications: unknown[] = [];
+    const unsubscribe = subscribeToChainRegistry((origin) =>
+      notifications.push(origin),
+    );
+    try {
+      const first = handler.switchChain(request);
+      await nextTurn();
+      assert.equal(prompts.length, 1);
+      prompts[0]!(true);
+      await nextTurn();
+      assert.equal(locks, 1);
+
+      const second = handler.switchChain(request);
+      await nextTurn();
+      assert.equal(prompts.length, 2);
+      assert.equal((await readChainRegistry(adapter)).selected.id, "eip155:1");
+      releaseLock.resolve();
+      assert.equal(await first, "approved");
+
+      prompts[1]!(true);
+      assert.equal(await second, "unchanged");
+      assert.equal(locks, 1);
+      assert.deepEqual(notifications, [WALLET_CONNECT_CHAIN_SELECTION]);
+    } finally {
+      releaseLock.resolve();
+      unsubscribe();
+      database.close();
+    }
+  });
+
+  test("a target persisted during the vault lock does not produce a second WalletConnect switch", async () => {
+    const database = new DatabaseSync(":memory:");
+    const adapter = sqliteAdapter(database);
+    const target = "eip155:8453";
+    await migratePublicDatabase(adapter);
+    await setChainEnabled(adapter, nativeAuthority(), target, true);
+    const authority = nativeAuthority(async () => {
+      await setSelectedEvmChain(adapter, target);
+    });
+    const handler = createWalletConnectChainHandler(
+      adapter,
+      authority,
+      async () => true,
+    );
+    const notifications: unknown[] = [];
+    const unsubscribe = subscribeToChainRegistry((origin) =>
+      notifications.push(origin),
+    );
+    try {
+      assert.equal(
+        await handler.switchChain({
+          chainId: target,
+          requester: { label: "Test app", url: null },
+          assertCurrent() {},
+        }),
+        "unchanged",
+      );
+      assert.equal((await readChainRegistry(adapter)).selected.id, target);
+      assert.deepEqual(notifications, []);
     } finally {
       unsubscribe();
       database.close();

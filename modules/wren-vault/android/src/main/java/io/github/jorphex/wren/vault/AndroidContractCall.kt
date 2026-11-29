@@ -50,6 +50,7 @@ internal data class AndroidContractCallRequest(
   val createdAtMs: Long,
   val requestedGasLimit: BigInteger? = null,
   val usesCatalogAdmission: Boolean = false,
+  val simulatedBalanceChanges: AndroidSimulatedBalanceChanges? = null,
 ) {
   fun admittedSigner() = AndroidAdmittedSigner(
     signer.vaultId,
@@ -122,6 +123,14 @@ internal sealed interface AndroidContractCallAdditionalFee {
 
 private enum class AndroidContractCallParserRail { GENERIC, FIXED_EARN }
 
+internal data class AndroidSimulatedTokenChange(val token: String, val delta: BigInteger)
+
+internal data class AndroidSimulatedBalanceChanges(
+  val tokens: List<AndroidSimulatedTokenChange>,
+  val nativeDelta: BigInteger?,
+  val omittedTokenChanges: Int = 0,
+)
+
 /** Exact, fail-closed parser for the public ContractCallSigningRequest bridge record. */
 internal object AndroidContractCallRequestParser {
   fun parse(
@@ -141,7 +150,10 @@ internal object AndroidContractCallRequestParser {
     rail: AndroidContractCallParserRail,
     allowWalletConnectTransaction: Boolean,
   ): AndroidContractCallRequest? {
-    if (value.size != ROOT_KEYS.size || value.keys != ROOT_KEYS || value["kind"] != "contractCall" ||
+    val hasPreview = value.containsKey("simulatedBalanceChanges")
+    if (hasPreview && rail != AndroidContractCallParserRail.GENERIC) return null
+    val expectedKeys = if (hasPreview) ROOT_KEYS + "simulatedBalanceChanges" else ROOT_KEYS
+    if (value.keys != expectedKeys || value["kind"] != "contractCall" ||
       value["phase"] != "contract-call-signing-request" ||
       value["profile"] != "single-contract-call-type2-v1" || value["confirmable"] != false
     ) return null
@@ -291,8 +303,42 @@ internal object AndroidContractCallRequestParser {
       usesCatalogAdmission = allowWalletConnectTransaction ||
         (rail == AndroidContractCallParserRail.FIXED_EARN &&
           AndroidChainSigningProfiles.find(chain.id, "contract-call") != null),
+      simulatedBalanceChanges = parseBalanceChanges(value["simulatedBalanceChanges"]),
     )
   }
+
+  private fun parseBalanceChanges(value: Any?): AndroidSimulatedBalanceChanges? {
+    val fields = value as? Map<*, *> ?: return null
+    if (!fields.containsKey("tokens") || fields.keys.any { it !in PREVIEW_KEYS }) return null
+    val tokens = parseTokenChanges(fields["tokens"])
+    val nativeDelta = if (fields["nativeDelta"] == "0") BigInteger.ZERO else parseSimulatedDelta(fields["nativeDelta"])
+    if (tokens.isEmpty() && nativeDelta == null) return null
+    val omittedTokenChanges = safeLong(fields["omittedTokenChanges"] as? Number)
+      ?.takeIf { tokens.size == 8 && it in 1..248 }?.toInt() ?: 0
+    return AndroidSimulatedBalanceChanges(tokens, nativeDelta, omittedTokenChanges)
+  }
+
+  private fun parseTokenChanges(value: Any?): List<AndroidSimulatedTokenChange> {
+    val entries = (value as? List<*>)?.takeIf { it.size <= 8 } ?: return emptyList()
+    val tokens = mutableSetOf<String>()
+    return entries.map { entry ->
+      val fields = entry as? Map<*, *> ?: return emptyList()
+      if (fields.keys != setOf("token", "delta")) return emptyList()
+      val token = string(fields["token"], 42)
+        ?.takeIf { SIMULATED_TOKEN.matches(it) && it.substring(2).any { digit -> digit != '0' } }
+        ?: return emptyList()
+      val delta = parseSimulatedDelta(fields["delta"]) ?: return emptyList()
+      if (!tokens.add(token)) return emptyList()
+      AndroidSimulatedTokenChange(token, delta)
+    }
+  }
+
+  private fun parseSimulatedDelta(value: Any?): BigInteger? = string(value, 79)
+    ?.takeIf(SIMULATED_DELTA::matches)?.toBigIntegerOrNull()?.takeIf { it.abs() <= MAX_UINT256 }
+
+  private val PREVIEW_KEYS = setOf("tokens", "nativeDelta", "omittedTokenChanges")
+  private val SIMULATED_TOKEN = Regex("0x[0-9a-f]{40}")
+  private val SIMULATED_DELTA = Regex("-?[1-9][0-9]{0,77}")
 
   private fun parseAdditionalFee(
     value: Any?,
@@ -721,6 +767,7 @@ internal data class AndroidContractCallReview(
   val balanceAfter: String,
   val feeEdit: AndroidEip1559FeeEditReview?,
   val wrappedEther: AndroidWrappedEtherMovement?,
+  val gasAdjustment: String?,
   val warnings: List<String>,
 )
 
@@ -739,7 +786,13 @@ internal object AndroidContractCallReviewPolicy {
     if (maximumFee > MAX_UINT256 || maximumTotal > MAX_UINT256 || maximumTotal > balance ||
       request.simulationGasUsed > analysis.gasLimit
     ) return null
-    val wrappedEther = wrappedEtherMovement(request, analysis)
+    val wrappedEther = AndroidWrappedEtherReviewPolicy.review(
+      request.chain.id,
+      request.destinationAddress,
+      BigInteger(1, analysis.targetCodeHash),
+      analysis.calldata,
+      analysis.value,
+    )
     val warnings = buildList {
       if (request.feeEdit != null) {
         add("Custom fees can delay confirmation.")
@@ -750,7 +803,7 @@ internal object AndroidContractCallReviewPolicy {
       if (request.destinationAddress == null) {
         add("The initialization code can move funds or call other contracts during deployment.")
       } else if (wrappedEther == null) {
-        add("This is an opaque contract call. Wren cannot explain what the contract will do.")
+        add("This is an opaque contract call. The simulation can miss changes and approvals.")
       }
       if (analysis.riskFlags and 32 != 0) add("This request encodes the maximum approval argument. For ERC-20 tokens this is an unlimited allowance.")
       if (analysis.riskFlags and 64 != 0) add("This request encodes operator access to all assets in this contract.")
@@ -781,30 +834,40 @@ internal object AndroidContractCallReviewPolicy {
         )
       },
       wrappedEther,
+      request.requestedGasLimit?.takeIf { it != analysis.gasLimit }?.let {
+        "The app suggested $it gas. Wren will use ${analysis.gasLimit} gas."
+      },
       warnings,
     )
   }
 
+  private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+}
+
+internal object AndroidWrappedEtherReviewPolicy {
   // An address or selector alone cannot identify a wrapper's behavior.
-  private fun wrappedEtherMovement(
-    request: AndroidContractCallRequest,
-    analysis: AndroidContractCallAnalysis,
+  fun review(
+    chainId: String,
+    destination: String?,
+    codeHash: BigInteger?,
+    data: ByteArray,
+    value: BigInteger,
   ): AndroidWrappedEtherMovement? {
-    val (address, runtimeHash) = wrappedEtherContracts[request.chain.id] ?: return null
-    if (!request.destinationAddress.equals(address, ignoreCase = true) ||
-      BigInteger(1, analysis.targetCodeHash) != runtimeHash
-    ) return null
-    val data = analysis.calldata
-    if (data.size != 4 && data.size != 36) return null
-    val selector = BigInteger(1, data.copyOfRange(0, 4)).toString(16)
+    val (address, runtimeHash) = wrappedEtherContracts[chainId] ?: return null
+    if (!destination.equals(address, ignoreCase = true) || codeHash != runtimeHash) return null
+    val selector = if (data.size == 4 || data.size == 36) {
+      BigInteger(1, data.copyOfRange(0, 4)).toString(16)
+    } else null
     fun amount(value: BigInteger, symbol: String) =
       AndroidNativeTransferReviewPolicy.formatUnits(value, 18, symbol)
-    if (data.size == 4 && selector == "d0e30db0" && analysis.value.signum() > 0) {
-      return AndroidWrappedEtherMovement("Wrap ETH", amount(analysis.value, "ETH"), amount(analysis.value, "WETH"))
+    if (value.signum() > 0 && (data.isEmpty() || data.size == 4 && selector == "d0e30db0")) {
+      return AndroidWrappedEtherMovement("Wrap ETH", amount(value, "ETH"), amount(value, "WETH"))
     }
-    if (data.size == 36 && selector == "2e1a7d4d" && analysis.value == BigInteger.ZERO) {
-      val value = BigInteger(1, data.copyOfRange(4, 36))
-      if (value.signum() > 0) return AndroidWrappedEtherMovement("Unwrap WETH", amount(value, "WETH"), amount(value, "ETH"))
+    if (data.size == 36 && selector == "2e1a7d4d" && value == BigInteger.ZERO) {
+      val withdrawal = BigInteger(1, data.copyOfRange(4, 36))
+      if (withdrawal.signum() > 0) {
+        return AndroidWrappedEtherMovement("Unwrap WETH", amount(withdrawal, "WETH"), amount(withdrawal, "ETH"))
+      }
     }
     return null
   }
@@ -819,7 +882,6 @@ internal object AndroidContractCallReviewPolicy {
         BigInteger("8a3a1f6a9f9dce633117adee5b458245835a8645a8c8726a26382a4622508b1c", 16)
       ),
   )
-  private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
 }
 
 internal data class AndroidFinalizedContractCall(

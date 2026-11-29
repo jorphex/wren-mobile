@@ -13,7 +13,6 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -132,7 +131,6 @@ internal class AndroidNativeTransferSigningFlowController(
   private var expiry: Runnable? = null
   private var approve: Button? = null
   private var detailsContainer: LinearLayout? = null
-  private var detailsButton: Button? = null
 
   fun present() {
     if (expired()) return settle("expired")
@@ -160,53 +158,51 @@ internal class AndroidNativeTransferSigningFlowController(
       .filterNot { it == "Wallet backup not verified." }
     val risks = review.warnings.filterNot(::isRoutineContext)
       .filterNot { it == "Wallet backup not verified." }
-    val supportingText = listOfNotNull(
-      "Simulation passed",
-      primaryRoutineContext(routineContext),
-    ).joinToString("  ·  ")
-    return root(context) {
-      addView(label(context, "Review transfer", 28, heading = true))
-      addView(AndroidWrenSigningUi.collection(context, "From") {
-        addView(value(context, request.signer.address, mono = true))
-        addView(AndroidWrenSigningUi.contextLine(context, request.chain.name))
-      })
-      addView(AndroidWrenSigningUi.collection(context, "Amount") {
-        addView(AndroidWrenSigningUi.transferHero(context, review.amount, request.chain.name))
-      })
-      addView(AndroidWrenSigningUi.collection(context, request.contact?.let { "To · ${it.label}" } ?: "To") {
-        addView(value(context, request.recipientAddress, mono = true))
-      })
-      addView(AndroidWrenSigningUi.collection(context, "Fee") {
-        val l1Fee = review.additionalL1Fee
-        if (l1Fee == null) {
-          section(context, if (review.feeEdit == null) "Network fee (max)" else "Network fee (max) · Custom", review.maximumFee, mono = true)
-        } else {
-          section(context, "Execution fee cap", review.executionFeeCap, mono = true)
-          section(context, "Estimated L1 data fee", l1Fee, mono = true)
-          review.operatorFee?.let { section(context, "Estimated operator fee", it, mono = true) }
-        }
-        section(context, if (l1Fee == null) "Total max debit" else "Total at quoted fees", review.maximumTotal, mono = true, strong = true)
-        section(context, if (l1Fee == null) "Balance after" else "Balance at quoted fees", review.balanceAfter, mono = true)
-        addView(AndroidWrenSigningUi.contextLine(context, supportingText))
-      })
-
-      val details = vertical(context).apply {
-        (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12)
-        background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
-        setPadding(dp(10), dp(10), dp(10), 0)
-      }
-      detailsContainer = details
-      detailsButton = AndroidWrenSigningUi.disclosure(context, "Show transaction details") {
-        revealDetails(context)
-      }.also(details::addView)
-      addView(details)
-      if (risks.isNotEmpty()) {
-        addView(AndroidWrenSigningUi.riskNotice(context, risks))
-      }
-      addView(button(context, "Cancel", secondary = true, action = ::rejectByUser))
-      approve = button(context, "Sign and send", action = ::approve).also { addView(it) }
-      updateApproval()
-    }
+    val debit = initialAnalysis.value.signum() > 0 &&
+      !request.signer.addressBytes.contentEquals(request.recipientBytes)
+    val movement = review.wrappedEther
+    val quoted = review.additionalL1Fee != null
+    val view = AndroidTransactionReviewUi.create(
+      context,
+      AndroidTransactionReview(
+        title = movement?.title ?: "Review transfer",
+        network = request.chain.name,
+        signerAddress = request.signer.address,
+        changes = if (movement != null) {
+          listOf(
+            AndroidTransactionReviewFact("You send", "−${movement.sent}"),
+            AndroidTransactionReviewFact("You receive", "+${movement.received}"),
+          )
+        } else listOf(if (debit) {
+          AndroidTransactionReviewFact("You send", "−${review.amount}")
+        } else AndroidTransactionReviewFact("Transfer amount", review.amount)),
+        destination = listOf(AndroidTransactionReviewFact(
+          if (movement != null) "Contract" else "To",
+          request.recipientAddress,
+          monospace = true,
+          note = request.contact?.let { "Saved contact · ${it.label}" },
+        )),
+        fee = AndroidTransactionReviewFee(
+          amount = review.maximumFee,
+          quoted = quoted,
+          custom = review.feeEdit != null,
+          totalDebit = review.maximumTotal,
+          balanceAfter = AndroidTransactionReviewFact(
+            if (quoted) "Balance at quoted fees" else "Balance after",
+            review.balanceAfter,
+          ),
+        ),
+        warnings = risks,
+        simulationContext = primaryRoutineContext(routineContext),
+      ),
+      disclose = { revealDetails(context, it) },
+      onCancel = ::rejectByUser,
+      onApprove = ::approve,
+    )
+    detailsContainer = view.details
+    approve = view.approve
+    updateApproval()
+    return view.root
   }
 
   fun rejectByUser() = settle("rejected")
@@ -357,10 +353,15 @@ internal class AndroidNativeTransferSigningFlowController(
     )
     .build()
 
-  private fun revealDetails(context: Context) {
-    val container = detailsContainer ?: return
-    detailsButton?.visibility = View.GONE
+  private fun revealDetails(context: Context, container: LinearLayout) {
     section(context, "Network", request.chain.name, receiver = container)
+    review.additionalL1Fee?.let { fee ->
+      section(context, "Execution fee cap", review.executionFeeCap, mono = true, receiver = container)
+      section(context, "Estimated L1 data fee", fee, mono = true, receiver = container)
+      review.operatorFee?.let {
+        section(context, "Estimated operator fee", it, mono = true, receiver = container)
+      }
+    }
     review.feeEdit?.let { fee ->
       section(context, "Execution fee cap edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true, receiver = container)
     }
@@ -405,7 +406,6 @@ internal class AndroidNativeTransferSigningFlowController(
     }
     section(context, "Amount in base units", initialAnalysis.value.toString(), mono = true, receiver = container)
     section(context, "Unsigned digest", hex(initialAnalysis.digest), mono = true, receiver = container)
-    announce(container, "Transaction details shown")
   }
 
   private fun signed(rawTransaction: ByteArray) {
@@ -465,7 +465,6 @@ internal class AndroidNativeTransferSigningFlowController(
     runCatching { biometric?.cancelAuthentication() }
     biometric = null
     approve = null
-    detailsButton = null
     runCatching { detailsContainer?.removeAllViews() }
     detailsContainer = null
     AndroidNativeTransferAnalyzer.clear(initialAnalysis)
@@ -516,47 +515,15 @@ internal class AndroidNativeTransferSigningFlowController(
     AndroidWrenSigningUi.setActionEnabled(approve, true)
   }
 
-  private fun LinearLayout.section(
-    context: Context,
-    heading: String,
-    content: String,
-    mono: Boolean = false,
-    strong: Boolean = false,
-  ) = section(context, heading, content, mono, strong, this)
-
   private fun section(
     context: Context,
     heading: String,
     content: String,
     mono: Boolean = false,
-    strong: Boolean = false,
     receiver: LinearLayout,
   ) {
-    receiver.addView(AndroidWrenSigningUi.fact(context, heading, content, mono, strong))
+    receiver.addView(AndroidWrenSigningUi.fact(context, heading, content, mono))
   }
-
-  private fun root(context: Context, content: LinearLayout.() -> Unit): View {
-    return AndroidWrenSigningUi.rootWithPinnedActions(context, 2, content)
-  }
-
-  private fun vertical(context: Context) = AndroidWrenSigningUi.vertical(context)
-
-  private fun label(context: Context, content: String, size: Int, heading: Boolean): TextView =
-    AndroidWrenSigningUi.label(context, content, size, heading)
-
-  private fun value(
-    context: Context,
-    content: String,
-    mono: Boolean = false,
-    strong: Boolean = false,
-  ): TextView = AndroidWrenSigningUi.value(context, content, mono, strong)
-
-  private fun button(
-    context: Context,
-    content: String,
-    secondary: Boolean = false,
-    action: () -> Unit,
-  ): Button = AndroidWrenSigningUi.button(context, content, secondary, action = action)
 
   private fun hex(bytes: ByteArray): String = buildString(2 + bytes.size * 2) {
     append("0x")
@@ -567,8 +534,6 @@ internal class AndroidNativeTransferSigningFlowController(
       append(alphabet[value and 0x0f])
     }
   }
-
-  private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
 
   @Suppress("DEPRECATION")
   private fun announce(view: View, message: String) {

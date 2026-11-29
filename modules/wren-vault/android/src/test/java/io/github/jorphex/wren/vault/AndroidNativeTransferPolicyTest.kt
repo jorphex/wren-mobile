@@ -129,6 +129,40 @@ class AndroidNativeTransferPolicyTest {
   }
 
   @Test
+  fun `empty input ETH payment previews a wrap only for the anchored Base wrapper`() {
+    val wrapper = "0x4200000000000000000000000000000000000006"
+    val codeHash = "0x8a3a1f6a9f9dce633117adee5b458245835a8645a8c8726a26382a4622508b1c"
+    val transaction = transaction(to = wrapper, chainId = "8453") + ("gasLimit" to "50000")
+    val reviewEvidence = evidence("contract") + ("additionalFee" to mapOf(
+      "kind" to "op-stack-l1-fee",
+      "l1Fee" to "123",
+      "oracle" to "0x420000000000000000000000000000000000000F",
+      "unsignedTransaction" to transaction["unsignedSerialized"],
+    ))
+    val candidate = request(
+      "chain" to (chain() + mapOf("id" to "eip155:8453", "name" to "Base")),
+      "transaction" to transaction,
+      "recipient" to mapOf("address" to wrapper),
+      "reviewEvidence" to reviewEvidence,
+      "recipientCodeHash" to codeHash,
+    )
+    fun review(candidate: Map<String, Any?>): AndroidNativeTransferReview {
+      val parsed = requireNotNull(AndroidNativeTransferRequestParser.parse(candidate, NOW))
+      val decoded = requireNotNull(AndroidNativeTransferAnalyzer.decode(analysis(parsed), parsed))
+      return requireNotNull(AndroidNativeTransferReviewPolicy.review(parsed, decoded, false))
+    }
+    val wrapped = review(candidate)
+    assertEquals(AndroidWrappedEtherMovement("Wrap ETH", "1 ETH", "1 WETH"), wrapped.wrappedEther)
+    assertEquals("1.001500000000000123 ETH", wrapped.maximumTotal)
+    assertTrue(wrapped.warnings.contains("The recipient contains contract code."))
+    assertNull(review(candidate - "recipientCodeHash").wrappedEther)
+    assertNull(review(candidate + ("recipientCodeHash" to hash('0'))).wrappedEther)
+    assertNull(review(candidate + ("recipientCodeHash" to "0x12")).wrappedEther)
+    assertNull(review(candidate + ("reviewEvidence" to (reviewEvidence + ("recipientCode" to "no-code")))).wrappedEther)
+    assertNull(review(candidate + ("transaction" to (transaction + ("value" to "0")))).wrappedEther)
+  }
+
+  @Test
   fun `analysis decoder enforces all 248 byte schema fields and request provenance`() {
     val parsed = requireNotNull(AndroidNativeTransferRequestParser.parse(request(), NOW))
     val wire = analysis(parsed)
@@ -178,6 +212,20 @@ class AndroidNativeTransferPolicyTest {
     assertEquals("0 ETH", review.amount)
     assertEquals("0.00063 ETH", review.maximumTotal)
     assertTrue(review.warnings.first().contains("only the network fee is spent"))
+  }
+
+  @Test
+  fun `a no code self transfer spends only fees while funding the full value`() {
+    val candidate = request(
+      "recipient" to mapOf("address" to ADDRESS),
+      "transaction" to transaction(to = ADDRESS),
+    )
+    val parsed = requireNotNull(AndroidNativeTransferRequestParser.parse(candidate, NOW))
+    val decoded = requireNotNull(AndroidNativeTransferAnalyzer.decode(analysis(parsed), parsed))
+    val review = requireNotNull(AndroidNativeTransferReviewPolicy.review(parsed, decoded, false))
+    assertEquals("0.00063 ETH", review.maximumTotal)
+    assertEquals("1.99937 ETH", review.balanceAfter)
+    assertNull(AndroidNativeTransferReviewPolicy.review(parsed.copy(availableBalance = parsed.value), decoded, false))
   }
 
   @Test

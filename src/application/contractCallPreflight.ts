@@ -30,6 +30,7 @@ import {
   anchoredStateSelector,
   captureRpcRecord,
   parseRpcTransactionSimulation,
+  type SimulatedBalanceChanges,
 } from "../domain/rpcEvidence";
 import {
   deriveEip1559FeeInput,
@@ -60,11 +61,17 @@ const ADDITIONAL_FEE_PREFLIGHT_RPC_METHODS = Object.freeze([
   "eth_call",
 ]);
 const FIXED_EARN_REQUEST_IDENTITY = /^earn:earnwf:[0-9a-f]{32}:[0-9]+$/;
-const OPTIONS_KEYS = new Set(["signal", "nowMs", "requestedGasLimit"]);
+const OPTIONS_KEYS = new Set([
+  "signal",
+  "nowMs",
+  "requestedGasLimit",
+  "onBalancePreview",
+]);
 const HASH = /^0x[0-9a-f]{64}$/;
 const DATA = /^0x(?:[0-9a-f]{2})*$/;
 const MAX_CODE_BYTES = MAX_CONTRACT_RUNTIME_CODE_BYTES;
 const PREFLIGHT_LIFETIME_MS = 60_000;
+const SIMULATION_PREVIEW_TIMEOUT_MS = 750;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const abortSignalAbortedGetter = Object.getOwnPropertyDescriptor(
   AbortSignal.prototype,
@@ -87,10 +94,15 @@ export type ContractCallPreflightAuthorityErrorCode =
   | "anchor-changed"
   | "rpc-failed";
 
+export type LoadContractCallBalanceChanges = () => Promise<
+  SimulatedBalanceChanges | undefined
+>;
+
 export interface ContractCallPreflightOptions {
   readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
   readonly requestedGasLimit?: bigint;
+  readonly onBalancePreview?: (load: LoadContractCallBalanceChanges) => void;
 }
 
 export class ContractCallPreflightAuthorityError extends Error {
@@ -102,10 +114,8 @@ export class ContractCallPreflightAuthorityError extends Error {
 
 const issuedErrors = new WeakSet<object>();
 
-interface CapturedOptions {
-  readonly signal?: AbortSignal;
+interface CapturedOptions extends ContractCallPreflightOptions {
   readonly nowMs: () => number;
-  readonly requestedGasLimit?: bigint;
 }
 
 interface AnchoredBlock {
@@ -210,6 +220,12 @@ function captureOptions(candidate: unknown): CapturedOptions {
     ) {
       fail("invalid-request");
     }
+    const onBalancePreview = captured.onBalancePreview;
+    if (
+      Object.hasOwn(captured, "onBalancePreview") &&
+      typeof onBalancePreview !== "function"
+    )
+      fail("invalid-request");
     return Object.freeze({
       ...(Object.hasOwn(captured, "signal")
         ? { signal: captured.signal as AbortSignal }
@@ -218,6 +234,11 @@ function captureOptions(candidate: unknown): CapturedOptions {
         ? (captured.nowMs as () => number)
         : Date.now,
       ...(typeof requestedGasLimit === "bigint" && { requestedGasLimit }),
+      ...(typeof onBalancePreview === "function" && {
+        onBalancePreview: onBalancePreview as NonNullable<
+          CapturedOptions["onBalancePreview"]
+        >,
+      }),
     });
   } catch {
     fail("invalid-request");
@@ -501,6 +522,7 @@ async function buildContractCallPreflightForRail(
       : "contract-call";
   const options = captureOptions(optionsCandidate);
   const signal = options.signal;
+  const publishPreview = options.onBalancePreview;
   const requestedGasLimit = options.requestedGasLimit;
   if (requestedGasLimit !== undefined && (fixedEarn || erc20Transfer))
     fail("invalid-request");
@@ -594,7 +616,7 @@ async function buildContractCallPreflightForRail(
         ? ADDITIONAL_FEE_PREFLIGHT_RPC_METHODS
         : PREFLIGHT_RPC_METHODS;
     reading = true;
-    return await withSigningReadSession(
+    const { preflight, loadBalanceChanges } = await withSigningReadSession(
       rpc,
       methods,
       chainSigningProfile(initialAuthority.chain.id),
@@ -792,21 +814,22 @@ async function buildContractCallPreflightForRail(
             observedAtMs,
             expiresAtMs,
           });
-          const simulation = parseRpcTransactionSimulation(
-            await request(
-              session,
-              "eth_simulateV1",
-              [
-                {
-                  blockStateCalls: [{ calls: [prepared.simulationCall] }],
-                  validation: true,
-                },
-                anchor.hash,
-              ],
-              signal,
-            ),
-            call.to === null,
+          const simulationInput = {
+            blockStateCalls: [{ calls: [prepared.simulationCall] }],
+            validation: true,
+          };
+          const simulationResult = await request(
+            session,
+            "eth_simulateV1",
+            [simulationInput, anchor.hash],
+            signal,
           );
+          const { balanceChanges, ...simulation } =
+            parseRpcTransactionSimulation(
+              simulationResult,
+              call.to === null,
+              publishPreview ? intent.account : undefined,
+            );
           await requireAnchor(session, anchor, signal);
           const finalChain = canonicalQuantity(
             await request(session, "eth_chainId", [], signal),
@@ -831,19 +854,72 @@ async function buildContractCallPreflightForRail(
             signal,
             operation,
           );
-          const result = finalize({
+          const preflight = finalize({
             prepared,
             simulation,
             evaluatedAtMs,
           });
-          assertNotCancelled(signal);
-          return result;
+          const endpointId = session.endpointId;
+          const loadBalanceChanges: LoadContractCallBalanceChanges | undefined =
+            balanceChanges
+              ? async () => {
+                  let changes = balanceChanges;
+                  try {
+                    if (
+                      changes.nativeDelta === undefined &&
+                      endpointId &&
+                      rpc.requestSimulationPreview &&
+                      expiresAtMs - options.nowMs() >
+                        SIMULATION_PREVIEW_TIMEOUT_MS * 2
+                    ) {
+                      const traced = parseRpcTransactionSimulation(
+                        await rpc.requestSimulationPreview(
+                          endpointId,
+                          [
+                            { ...simulationInput, traceTransfers: true },
+                            anchor.hash,
+                          ],
+                          SIMULATION_PREVIEW_TIMEOUT_MS,
+                        ),
+                        call.to === null,
+                        intent.account,
+                      );
+                      const nativeDelta = traced.balanceChanges?.nativeDelta;
+                      // Synthetic trace logs may change the simulated block hash.
+                      if (
+                        nativeDelta !== undefined &&
+                        traced.parentHash === simulation.parentHash &&
+                        traced.blockNumber === simulation.blockNumber &&
+                        traced.gasUsed === simulation.gasUsed
+                      ) {
+                        changes = Object.freeze({ ...changes, nativeDelta });
+                      }
+                    }
+                  } catch {
+                    // A failed preview leaves the plain simulation and its token events in place.
+                  }
+                  return changes.tokens.length ||
+                    changes.nativeDelta !== undefined
+                    ? changes
+                    : undefined;
+                }
+              : undefined;
+          return { preflight, loadBalanceChanges };
         } finally {
           activeSession = undefined;
           assertNotCancelled(signal);
         }
       },
     );
+    if (publishPreview && loadBalanceChanges) {
+      try {
+        publishPreview(loadBalanceChanges);
+      } catch {
+        // The preview consumer owns no signing evidence.
+      }
+    }
+    assertNotCancelled(signal);
+    return preflight;
   } catch (error) {
     if (isIssuedError(error)) throw error;
     if (signal && abortState(signal)) fail("cancelled");

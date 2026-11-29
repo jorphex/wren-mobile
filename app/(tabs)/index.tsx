@@ -33,7 +33,6 @@ import {
 import { accountDisplayLabels } from "../../src/application/accountLabels";
 import {
   readChainRegistry,
-  selectActiveChain,
   subscribeToChainRegistry,
   type ChainRegistrySnapshot,
 } from "../../src/application/chainRegistry";
@@ -167,7 +166,6 @@ export default function HomeScreen() {
   const routeParams = useLocalSearchParams<{
     sheet?: string | string[];
     origin?: string | string[];
-    chainId?: string | string[];
   }>();
   const sheet =
     typeof routeParams.sheet === "string" ? routeParams.sheet : undefined;
@@ -191,7 +189,6 @@ export default function HomeScreen() {
   const [networkSelectionError, setNetworkSelectionError] = useState<string>();
   const [selectingNetwork, setSelectingNetwork] = useState(false);
   const networkSelectionInFlight = useRef(false);
-  const networkSelectionNeedsReconcile = useRef(false);
   const chainRefreshGeneration = useRef(0);
   const [recoveryError, setRecoveryError] = useState<string>();
   const [recoveryInProgress, setRecoveryInProgress] = useState(false);
@@ -205,13 +202,21 @@ export default function HomeScreen() {
   const [copiedAddress, showCopyFeedback] = useCopyFeedback<string>();
   const [balanceDisplayUnit, setBalanceDisplayUnit] =
     useState<BalanceDisplayUnit>("fiat");
-  const [savedWalletAssetScope, setWalletAssetScopeState] =
+  const [walletAssetScope, setWalletAssetScopeState] =
     useState<HomeAssetScope>("all");
   const walletAssetScopeTouched = useRef(false);
-  const walletAssetScope =
-    savedWalletAssetScope === "all"
-      ? "all"
-      : (chainSnapshot?.selected.id ?? savedWalletAssetScope);
+  const enabledChains = useMemo(
+    () => chainSnapshot?.chains.filter(({ enabled }) => enabled),
+    [chainSnapshot],
+  );
+  const walletViewChain = useMemo(
+    () =>
+      walletAssetScope === "all"
+        ? (enabledChains?.find(({ id }) => id === "eip155:1") ??
+          enabledChains?.[0])
+        : enabledChains?.find(({ id }) => id === walletAssetScope),
+    [enabledChains, walletAssetScope],
+  );
   const [walletRefreshing, setWalletRefreshing] = useState(false);
   const pullRefreshSawLoading = useRef(false);
   const [activeSheet, setActiveSheet] = useState<HomeSheet>(null);
@@ -302,7 +307,7 @@ export default function HomeScreen() {
         setActiveSheet(nextSheet);
       });
     },
-    [sheetFlight],
+    [setActiveSheet, sheetFlight],
   );
 
   const {
@@ -351,7 +356,7 @@ export default function HomeScreen() {
         setPairingUri("");
         setPairingMode("scanner");
       };
-    }, [cancelWalletConnectPairing, sheet, walletCallStatus]),
+    }, [cancelWalletConnectPairing, setActiveSheet, sheet, walletCallStatus]),
   );
   useEffect(() => {
     let nextSheet: HomeSheet | undefined;
@@ -381,6 +386,7 @@ export default function HomeScreen() {
   const assetPortfolio = useAssetPortfolio(
     database,
     walletAssetScope !== "all",
+    walletAssetScope !== "all" ? walletAssetScope : undefined,
   );
   const enabledAssetPortfolios = useEnabledAssetPortfolios(
     database,
@@ -404,9 +410,9 @@ export default function HomeScreen() {
       setChainStateReady(true);
       setChainLoadError(false);
       if (
-        savedWalletAssetScope !== "all" &&
+        walletAssetScope !== "all" &&
         !next.chains.some(
-          (chain) => chain.id === savedWalletAssetScope && chain.enabled,
+          (chain) => chain.id === walletAssetScope && chain.enabled,
         )
       ) {
         setWalletAssetScope("all");
@@ -417,7 +423,7 @@ export default function HomeScreen() {
       setChainStateReady(false);
       setChainLoadError(true);
     }
-  }, [database, savedWalletAssetScope, setWalletAssetScope]);
+  }, [database, walletAssetScope, setWalletAssetScope]);
 
   useEffect(() => {
     let active = true;
@@ -576,14 +582,14 @@ export default function HomeScreen() {
     walletConnect.state.status === "ready" &&
     walletConnectSigningAccountPresent &&
     pairingUri.trim().length > 0;
+  const sendChain =
+    walletViewChain && isSendSupportedChain(walletViewChain.id)
+      ? walletViewChain
+      : enabledChains?.find(({ id }) => isSendSupportedChain(id));
   const canSend =
     activeAccount?.type !== "watch" &&
     Boolean(activeAccount) &&
-    Boolean(
-      chainSnapshot?.chains.some(
-        (chain) => chain.enabled && isSendSupportedChain(chain.id),
-      ),
-    ) &&
+    Boolean(sendChain) &&
     vault.phase === "ready" &&
     vault.status.canSignNativeTransfer === true;
   const recoverableVaultIds =
@@ -591,7 +597,7 @@ export default function HomeScreen() {
   const selectedEnabledPortfolio =
     enabledPortfolio?.account?.id === activeAccount?.id
       ? enabledPortfolio?.chains.find(
-          (item) => item.chain.id === chainSnapshot?.selected.id,
+          (item) => item.chain.id === walletViewChain?.id,
         )
       : undefined;
   const visiblePortfolio: AssetPortfolioSnapshot | undefined =
@@ -606,7 +612,7 @@ export default function HomeScreen() {
       : assetPortfolio.phase === "ready" &&
           activeAccount &&
           assetPortfolio.portfolio.account?.id === activeAccount.id &&
-          chainSnapshot?.selected.id === assetPortfolio.portfolio.chain.id
+          walletViewChain?.id === assetPortfolio.portfolio.chain.id
         ? assetPortfolio.portfolio
         : undefined;
   const nativeBalanceSnapshot =
@@ -713,10 +719,7 @@ export default function HomeScreen() {
     if (!chains) return undefined;
     const entries = new Map<string, AssetPortfolioPriceEntry>();
     for (const chain of chains) {
-      if (
-        walletAssetScope === "all" &&
-        chain.chainId !== chainSnapshot?.selected.id
-      )
+      if (walletAssetScope === "all" && chain.chainId !== walletViewChain?.id)
         continue;
       if (chain.nativeEntry) {
         entries.set(chain.nativeEntry.assetId, chain.nativeEntry);
@@ -732,7 +735,7 @@ export default function HomeScreen() {
     assetPortfolioPrices,
     enabledAssetPortfolioPrices,
     walletAssetScope,
-    chainSnapshot,
+    walletViewChain?.id,
   ]);
   const enabledPriceEntriesByChain = useMemo(() => {
     const entriesByChain = new Map<
@@ -823,7 +826,7 @@ export default function HomeScreen() {
   const walletAssetInventory = useMemo<
     readonly HomeWalletAssetInventoryItem[]
   >(() => {
-    const chain = chainSnapshot?.selected;
+    const chain = walletViewChain;
     if (!activeAccount || !chain) return [];
     const nativeItem: HomeWalletAssetInventoryItem = {
       assetId: `${chain.id}/native`,
@@ -855,7 +858,7 @@ export default function HomeScreen() {
     return [nativeItem, ...tokenItems].sort(compareHomeWalletAssets);
   }, [
     activeAccount,
-    chainSnapshot?.selected,
+    walletViewChain,
     nativeBalanceSnapshot,
     nativePricePresentation,
     tokenPricePresentations,
@@ -1069,7 +1072,7 @@ export default function HomeScreen() {
   ]);
   const portfolioTotalUsdMicros = portfolioValuation.totalUsdMicros;
   const nativeCurrencySymbol =
-    chainSnapshot?.selected.nativeCurrency.symbol ?? "native";
+    walletViewChain?.nativeCurrency.symbol ?? "native";
   const nativeTotalText =
     portfolioTotalUsdMicros === 0n
       ? `${nativeCurrencySymbol} 0`
@@ -1133,7 +1136,7 @@ export default function HomeScreen() {
   const accountRegistryReady = accountRegistry.phase === "ready";
   const accountRegistryFailed = accountRegistry.phase === "error";
   const selectedChainColor = assetChainColorFor(
-    walletAssetScope === "all" ? "" : (chainSnapshot?.selected.id ?? ""),
+    walletAssetScope === "all" ? "" : walletAssetScope,
   );
   const displayAccountName = activeAccount
     ? (accountSheetLabels[activeAccount.id] ??
@@ -1142,11 +1145,8 @@ export default function HomeScreen() {
   const selectedNetworkName =
     walletAssetScope === "all"
       ? "All networks"
-      : chainSnapshot
-        ? networkPresentationName(
-            chainSnapshot.selected.id,
-            chainSnapshot.selected.name,
-          )
+      : walletViewChain
+        ? networkPresentationName(walletViewChain.id, walletViewChain.name)
         : "Network";
   let walletCallStatusMessage: string | undefined;
   if (walletCallStatus) {
@@ -1286,18 +1286,12 @@ export default function HomeScreen() {
     setPairingMode("scanner");
     disconnect.clearStatus();
     setActiveSheet(null);
-    if (sheet === "network" && origin === "send") {
-      router.setParams({ chainId: "", origin: "", sheet: "" });
-      if (router.canGoBack()) router.back();
-      else router.replace("/send");
-      return;
-    }
     if (sheet === "accounts" && (origin === "assets" || origin === "earn")) {
       if (router.canGoBack()) router.back();
       else router.replace(origin === "assets" ? "/assets" : "/earn");
       return;
     }
-    if (sheet) router.setParams({ chainId: "", origin: "", sheet: "" });
+    if (sheet) router.setParams({ origin: "", sheet: "" });
     const launcher = sheetLauncher.current;
     sheetLauncher.current = null;
     restoreSheetFocus(launcher);
@@ -1309,15 +1303,6 @@ export default function HomeScreen() {
     setSelectingNetwork(true);
     setNetworkSelectionError(undefined);
     try {
-      if (
-        scope !== "all" &&
-        (chainSnapshot?.selected.id !== scope ||
-          networkSelectionNeedsReconcile.current)
-      ) {
-        networkSelectionNeedsReconcile.current = true;
-        await selectActiveChain(database, nativeAuthorityCoordinator, scope);
-        networkSelectionNeedsReconcile.current = false;
-      }
       const saved = await setWalletAssetScope(scope);
       if (!saved) {
         setNetworkSelectionError(
@@ -1354,15 +1339,21 @@ export default function HomeScreen() {
               onEarn={() => navigateOnce("/earn")}
               onReceive={() =>
                 navigateOnce(
-                  walletAssetScope !== "all" && chainSnapshot
+                  walletAssetScope !== "all" && walletViewChain
                     ? {
                         pathname: "/receive",
-                        params: { chainId: chainSnapshot.selected.id },
+                        params: { chainId: walletViewChain.id },
                       }
                     : "/receive",
                 )
               }
-              onSend={() => navigateOnce("/send")}
+              onSend={() => {
+                if (sendChain)
+                  navigateOnce({
+                    pathname: "/send",
+                    params: { asset: "native", chainId: sendChain.id },
+                  });
+              }}
             />
           ) : undefined
         }
@@ -1564,7 +1555,7 @@ export default function HomeScreen() {
                     assetPortfolioPrices.phase === "loading") &&
                     assetPortfolioPrices.cached === true)
                 }
-                chainId={chainSnapshot?.selected.id ?? "eip155:1"}
+                chainId={walletAssetScope}
                 hasMore={
                   walletAssetInventory.length > walletAssetPreview.length
                 }
@@ -1572,31 +1563,32 @@ export default function HomeScreen() {
                 items={walletAssetPreview}
                 nativeBalanceText={nativeBalanceText}
                 nativeBalanceUnavailable={nativeBalancePhase === "error"}
-                nativeName={
-                  chainSnapshot?.selected.nativeCurrency.name ?? "Ethereum"
-                }
+                nativeName={walletViewChain?.nativeCurrency.name ?? "Ethereum"}
                 nativePrice={nativePricePresentation}
-                nativeSymbol={
-                  chainSnapshot?.selected.nativeCurrency.symbol ?? "ETH"
-                }
+                nativeSymbol={walletViewChain?.nativeCurrency.symbol ?? "ETH"}
                 networkName={selectedNetworkName}
-                onOpenAll={() => navigateOnce("/assets")}
+                onOpenAll={() =>
+                  navigateOnce({
+                    pathname: "/assets",
+                    params: { chainId: walletAssetScope },
+                  })
+                }
                 onOpenNative={() =>
-                  chainSnapshot &&
-                  isSendSupportedChain(chainSnapshot.selected.id) &&
+                  walletViewChain &&
+                  isSendSupportedChain(walletViewChain.id) &&
                   activeAccount?.type !== "watch"
                     ? navigateOnce({
                         pathname: "/send",
                         params: {
                           asset: "native",
-                          chainId: chainSnapshot.selected.id,
+                          chainId: walletViewChain.id,
                         },
                       })
                     : navigateOnce(
-                        chainSnapshot
+                        walletViewChain
                           ? {
                               pathname: "/receive",
-                              params: { chainId: chainSnapshot.selected.id },
+                              params: { chainId: walletViewChain.id },
                             }
                           : "/receive",
                       )

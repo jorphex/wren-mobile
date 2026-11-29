@@ -91,6 +91,39 @@ class AndroidErc20TransferGateTest {
     assertNull(AndroidErc20TransferRequestParser.parse(mainnet + ("reviewEvidence" to evidence), now))
   }
 
+  @Test fun `review extracts a recipient from exact transfer calldata`() {
+    val recipient = "1234567890abcdef1234567890abcdef12345678"
+    val call = "0xa9059cbb${"0".repeat(24)}$recipient${"0".repeat(63)}1"
+    assertEquals("0x$recipient", AndroidErc20TransferRequestParser.transferRecipient(call))
+    val zero = "0".repeat(40)
+    assertEquals("0x$zero", AndroidErc20TransferRequestParser.transferRecipient(call.replace(recipient, zero)))
+    for (invalid in listOf(
+      call + "00",
+      call.replace("a9059cbb", "095ea7b3"),
+      call.replaceRange(10, 11, "1"),
+      call.replaceRange(137, 138, "g"),
+    )) assertNull(AndroidErc20TransferRequestParser.transferRecipient(invalid))
+
+    val now = 1_700_000_000_000L
+    val request = bridgeRequest(now)
+    val transaction = request["transaction"] as Map<*, *>
+    val zeroCall = "0xa9059cbb${"0".repeat(64)}${"2a".padStart(64, '0')}"
+    assertNull(AndroidErc20TransferRequestParser.parse(request + mapOf(
+      "transaction" to (transaction + ("data" to zeroCall)),
+      "transfer" to mapOf("recipient" to "0x$zero", "amount" to "42"),
+    ), now))
+  }
+
+  @Test fun `review only estimates a self transfer balance for a catalog token`() {
+    val now = 1_700_000_000_000L
+    val parsed = requireNotNull(AndroidErc20TransferRequestParser.parse(bridgeRequest(now), now))
+    val custom = facts(parsed)
+    assertEquals(custom.tokenBalanceAfter, custom.estimatedTokenBalanceAfter(parsed.signer.addressBytes))
+    assertNull(custom.estimatedTokenBalanceAfter(custom.recipient))
+    val reviewed = custom.copy(provenance = AndroidErc20TokenProvenance.REVIEWED_CATALOG)
+    assertEquals(reviewed.tokenBalanceAfter.add(reviewed.amount), reviewed.estimatedTokenBalanceAfter(reviewed.recipient))
+  }
+
   @Test fun `production shaped Base USDC private key request reaches native review`() {
     val now = 1_700_000_000_000L
     val signer = "0x28C6c06298d514Db089934071355E5743bf21d60"

@@ -340,12 +340,14 @@ export async function saveEvmChainConfig(
 
 export const saveEvmChain = saveEvmChainConfig;
 
+/** Reports whether the committed selection changed the chain ID. */
 export async function setSelectedEvmChain(
   database: SQLiteDatabase,
   candidate: string,
   beforeCommit?: () => void,
-): Promise<void> {
+): Promise<boolean> {
   const id = canonicalizeEip155ChainId(candidate);
+  let changed = false;
   await database.withExclusiveTransactionAsync(async (transaction) => {
     const chain = await transaction.getFirstAsync<{ readonly enabled: number }>(
       "SELECT enabled FROM chains WHERE id = $id",
@@ -361,14 +363,22 @@ export async function setSelectedEvmChain(
       throw new Error("Selected chain must exist and be enabled");
     }
     const result = await transaction.runAsync(
-      "UPDATE wallet_settings SET selected_chain_id = $id WHERE singleton = 1",
+      `UPDATE wallet_settings SET selected_chain_id = $id
+       WHERE singleton = 1 AND selected_chain_id <> $id`,
       { $id: id },
     );
-    if (result.changes !== 1) {
-      throw new Error("Selected chain setting is missing or corrupt");
+    changed = result.changes === 1;
+    if (!changed) {
+      const current = await transaction.getFirstAsync<SelectedChainRow>(
+        "SELECT singleton, selected_chain_id FROM wallet_settings WHERE singleton = 1",
+      );
+      if (current?.selected_chain_id !== id) {
+        throw new Error("Selected chain setting is missing or corrupt");
+      }
     }
     beforeCommit?.();
   });
+  return changed;
 }
 
 export async function setEvmChainEnabled(

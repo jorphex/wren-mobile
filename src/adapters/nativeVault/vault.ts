@@ -1,3 +1,5 @@
+import { Platform } from "react-native";
+import type { SimulatedBalanceChanges } from "../../domain/rpcEvidence";
 import WrenVaultModule from "../../../modules/wren-vault";
 import { loadSigningProfiles } from "./signingProfiles";
 import type {
@@ -304,13 +306,18 @@ export const nativeVault: VaultPort &
     }
     await WrenVaultModule.cancelEip712V3SigningFlowAsync(identity);
   },
-  async nativeTransfer(request: NativeTransferSigningRequest) {
+  async nativeTransfer(
+    request: NativeTransferSigningRequest,
+    recipientCodeHash?: string,
+  ) {
     return verifyNativeTransferSigningResult(
       request,
       await withProtectedNativePresentation(() =>
-        WrenVaultModule.presentNativeTransferSigningFlowAsync(
-          nativeTransferRequest(request),
-        ),
+        WrenVaultModule.presentNativeTransferSigningFlowAsync({
+          ...nativeTransferRequest(request),
+          ...(Platform.OS === "android" &&
+            recipientCodeHash && { recipientCodeHash }),
+        }),
       ),
     );
   },
@@ -320,13 +327,18 @@ export const nativeVault: VaultPort &
     }
     await WrenVaultModule.cancelNativeTransferSigningFlowAsync(operationId);
   },
-  async contractCall(request: ContractCallSigningRequest) {
+  showsBalancePreview: Platform.OS === "android",
+  async contractCall(
+    request: ContractCallSigningRequest,
+    balanceChanges?: SimulatedBalanceChanges,
+  ) {
     return verifyContractCallSigningResult(
       request,
       await withProtectedNativePresentation(() =>
-        WrenVaultModule.presentContractCallSigningFlowAsync(
-          encodeContractCallRequestForNative(request),
-        ),
+        WrenVaultModule.presentContractCallSigningFlowAsync({
+          ...encodeContractCallRequestForNative(request),
+          ...(balanceChanges && { simulatedBalanceChanges: balanceChanges }),
+        }),
       ),
     );
   },
