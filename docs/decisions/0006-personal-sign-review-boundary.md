@@ -11,9 +11,9 @@ See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 
-The first signing method is `personal_sign`. Convert an admitted request into one immutable
-review with stable identity, EIP-155 chain, selected account, and expiry. Include unverified
-requester metadata, exact lower-case message bytes, safe display form, and risks. Accept
+Start with `personal_sign`. For each admitted request, freeze one review with a stable ID,
+EIP-155 chain, selected account, and expiry. Include unverified requester metadata, exact
+lowercase message bytes, a safe display form, and risks. Accept
 `[message, address]` and Wren's legacy `[address, message]`. Keep `eth_sign` unsupported.
 
 Limit messages to 8 KiB and reviews to 15 minutes. Odd or invalid `0x` data, invalid Unicode,

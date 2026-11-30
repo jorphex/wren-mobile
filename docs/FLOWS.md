@@ -4,11 +4,11 @@
 
 ### Composer and intent
 
-Open Send only for a validated live secret signer selected in durable state. Wallet disables Send
-for watch accounts. A direct link without that authority returns home. The composer offers
-supported enabled native assets and nonzero discovered ERC-20s. An asset link opens the composer
-on that asset's chain. Wren reconciles the signing chain when the user requests a review, fee quote,
-or Max. These actions leave the Wallet portfolio filter in place.
+Open **Send** only when a validated, live secret signer is selected in durable state.
+**Wallet** disables **Send** for watch accounts. A direct link without that authority returns home.
+The composer offers enabled, supported native assets and discovered ERC-20s with nonzero balances.
+An asset link opens the composer on that asset's chain. Wren reconciles the signing chain
+when the user requests a review, fee quote, or **Max**. The portfolio filter stays in place.
 
 Show the full address before the unverified contact label. Zero amounts, overspending,
 and unavailable balances fail closed before review. Every network attempt uses a fresh router for the exact
@@ -59,9 +59,9 @@ Preflight offers no confirmation, signing, or broadcast action.
 Native Max is short-lived display evidence. Start with a fresh one-wei preflight. Iterate at most
 three times. Subtract the execution fee cap and any quoted surcharges from the lower of the
 canonical and pending balances. If a fee increase makes a candidate unaffordable, retry with the
-new affordable amount within the same limit. Label OP Stack surcharges as estimates. Clear Max on recipient edit,
-background, expiry, configuration change, or failure to converge. Final preflight must
-independently re-derive Max or reject it as stale.
+new affordable amount within the same limit. Label OP Stack surcharges as estimates. Clear **Max** when the recipient changes, the app
+goes to the background, the quote expires, the configuration changes, or the calculation
+fails to converge. Final preflight must independently re-derive **Max** or reject it as stale.
 
 ### Native transfer review
 
@@ -110,9 +110,9 @@ chain, configuration, preflight, and signer. Verify that signed rows decode as t
 type-2 transaction, recover that signer, and match the locally computed hash before returning
 signed evidence.
 
-Rejection or a live review error ends that review as interrupted. Startup atomically interrupts
-every restored review. It never reopens or auto-signs them. A restored `submitting` row becomes
-`submission-uncertain`. Only old interrupted or submitted history may be pruned.
+If the user rejects a live review or it fails, mark it interrupted. On startup, atomically
+interrupt every restored review. Never reopen or auto-sign a restored review. A restored
+`submitting` row becomes `submission-uncertain`. Prune only old interrupted or submitted history.
 
 A privileged submission adapter verifies canonical signed type-2 bytes and their local hash.
 It rechecks one endpoint's chain and makes exactly one `eth_sendRawTransaction` call, without
@@ -148,10 +148,10 @@ unavailable or malformed response. Show zero only when a read proves it.
 Home and Assets share all-network presentation observations for the exact authority within one
 mounted product stack. A fresh bounded page can serve route revisits for 30 seconds without a
 visible reload. Single-network filters keep their own in-memory balance views and can reuse the
-exact SQLite observations. Explicit refresh presents new network work. In a merge, distinguish successful reads,
-scheduled failures, and unrequested rows. A successful zero clears the prior observation only
-for that exact account, chain, and RPC fingerprint, in memory and SQLite. Label retained
-uncovered evidence stale and surface refresh failures.
+exact SQLite observations. Explicit refresh presents new network work. When merging evidence, distinguish successful reads, failed requests, and rows Wren
+did not request. A successful zero clears the prior observation in memory and SQLite only
+for that exact account, chain, and RPC fingerprint. Mark evidence outside the refresh
+as stale and report refresh failures.
 
 #### Custom tokens
 
@@ -192,9 +192,8 @@ commit-pinned and checked for license and SHA-256.
   Paging retains ready evidence only for the same authority. It provides no signing input.
 
 Discovery excludes indexers, transfer-log scans, remote inventory, runtime catalog updates,
-artwork fetches, and background scans. Exact contract identities can select bundled local SVGs
-with reviewed provenance. Use a deterministic local mark for the rest. A symbol or remote URI
-cannot select artwork.
+artwork fetches, and background scans. Use a bundled SVG with reviewed provenance only for its exact contract identity. Use a
+deterministic local mark for the rest. Never select artwork by symbol or remote URI.
 
 Add token searches 7,620 pinned offline candidates over the five discovery chains. Show at
 most eight results with full addresses. Selection runs fresh RPC preparation and requires
@@ -218,8 +217,9 @@ change on-chain assets, balance evidence, transaction admission, or signing auth
 
 Request current and 24-hour historical USD observations from DefiLlama. Send only the adapter's fixed
 native identifier and exact identifiers for locally admitted, proven-nonzero ERC-20s.
-Each strict batch caps tokens at 16, URL length at 2,048 characters, and response size at one
-MiB. Use a ten-second timeout, global concurrency two, and a 30-second portfolio deadline.
+Limit each batch to 16 tokens, 2,048 URL characters, and a one MiB response. Time out
+after ten seconds per request. Run at most two requests at once across the app and stop
+portfolio pricing after 30 seconds.
 
 Requests omit wallet addresses and amounts. Together, batches can still reveal the complete
 nonzero token set and infer interests. DefiLlama sees the network address and timing.
@@ -250,7 +250,7 @@ Finality is a different claim. Keep receipt displacement in process memory only.
 Poll only while Activity and the app are active. Poll every four seconds in flight and
 every fifteen seconds once settled. Allow one cycle at a time, at most 24 entries per cycle,
 and concurrency three. Withdraw network observations when hidden. Show interrupted reviews as
-local “not sent” events. Nonfinal monitoring ends at 30 days without changing the durable outbox.
+local "not sent" events. Nonfinal monitoring ends at 30 days without changing the durable outbox.
 
 Separate row actions submit saved signed bytes or check the exact uncertain hash. An uncertain
 retry requires confirmation and sends the identical bytes.
@@ -277,10 +277,10 @@ loss. Ignore late UI success and retain durable submission uncertainty.
 
 ### Transaction detail and Inspector
 
-Each retained row can open local read-only detail. Use the route parameter only as identity.
-Reread and validate the exact operation. Show bounded facts without exposing the serialized
-bytes or calldata. Keep RPC receipt evidence separate from the durable record. Show fee caps,
-nonce, calldata length and selector, and profile-bound ERC-20 facts.
+Each retained row can open local, read-only details. Use the route parameter only to identify
+the operation. Reread and validate that exact operation. Show fee caps, nonce, calldata length
+and selector, and ERC-20 facts from the profile. Never show serialized bytes or calldata.
+Keep RPC receipt evidence separate from the durable record.
 
 The read model takes no pasted input. It performs no ABI, indexer, trace, log, simulation,
 explorer, signing, submission, retry, persistence, or sharing work. Poll only while focused and
@@ -315,26 +315,27 @@ provide no foreground alert, signing, or broadcast authority.
 
 ### Recipient history
 
-Recent recipients default off. Keep up to 50 confirmed native or ERC-20 recipients globally
-for at most 365 days. Scope them by selected local account and chain. The shared observer
-writes only after a fresh successful receipt for a submission after opt-in. Exclude
-WalletConnect, contract, Earn, incoming, failed, and pre-opt-in activity. Disabling recents or
+**Recent recipients** is off by default. Keep up to 50 confirmed native or ERC-20 recipients
+across the app for at most 365 days. Scope them by selected local account and chain. The
+shared observer saves a recipient only after it reads a fresh successful receipt for a
+transaction submitted after opt-in. Exclude WalletConnect, contract, Earn, incoming,
+failed, and pre-opt-in activity. Disabling recents or
 clearing local Activity removes the plaintext entries. A separate erase requires destructive
 review.
 
 SQLite keeps bounded outbound-target memory by account, chain, profile, and domain-separated
 address hash. It stores no plaintext recipient. Write best-effort only after the durable
 outbox reaches `submitted`. A memory write failure cannot change the submission result.
-Use it only for “new recipient” risk context. Reject malformed or over-cap storage on read
+Use it only to set the new-recipient risk indicator. Reject malformed or over-cap storage on read
 and write. Account or chain deletion cascades these rows.
 
 ## Earn
 
-Pin the curated desktop catalog-v2 semantics. Snapshot and validate its descriptors against
-an independent golden digest. The active catalog lists Ethereum and Base vaults. Keep the retired
-Katana descriptors for existing workflows and history. The fixed-purpose Kong adapter requests
-the Ethereum and Base lists without account data. Join only bounded `third-party-unverified`
-observations to the local catalog identities.
+Use the pinned behavior of the curated Desktop catalog v2. Snapshot its descriptors and
+validate them against an independent golden digest. The active catalog lists Ethereum and
+Base vaults. Keep retired Katana descriptors for existing workflows and history. The Kong
+adapter requests only the Ethereum and Base lists and sends no account data. Match only
+bounded `third-party-unverified` observations to local catalog identities.
 
 The per-vault reader derives deposit asset, shares, asset equivalent, and yvUSD cooldown from
 catalog-owned calls at one EIP-1898 block hash. Reread the block and live chain. A malformed
@@ -367,8 +368,8 @@ parent and the same-nonce type-2 speed-up or self-cancel candidates before nativ
 Both keep immutable lineage and outbox evidence. Reject changes to signer, chain, nonce,
 calldata relationship, or fee floor.
 
-No product route or generic native coordinator reaches these qualification seams directly.
-Compose them only when the static qualification identity and exact live native capability
+Product routes and the generic native coordinator cannot reach these operations directly.
+Enable them only when the static qualification identity and exact live native capability
 agree. Ordinary distribution and iOS capability gates remain closed.
 
 - Send offers native and ERC-20 fee control.
@@ -390,8 +391,8 @@ auto-run another call.
 
 The native continuation session carries only the immediately reviewed sequence. Durable
 recovery records receipts and terminal states. It never quotes, signs, resubmits, or starts
-the next call. The native Sweep capability and monitor are qualification seams without a
-user-facing product route.
+the next call. The native Sweep capability and monitor are qualification-only. They have
+no user-facing route.
 
 ## Allowances and revocation
 
@@ -471,8 +472,8 @@ EVM address or address-only `ethereum:<address>@<chain-id>` URI. Amounts, functi
 parameters, zero addresses, malformed chains, and WalletConnect payloads fail closed. A
 wrong-chain URI never supplies its address to the composer.
 
-Assign each scanner opening a generation. Close, blur, or background invalidates queued
-native callbacks before the preview unmount finishes.
+Assign a new generation each time the scanner opens. If it closes, loses focus, or goes
+to the background, invalidate queued native callbacks before the preview finishes unmounting.
 
 Manual input accepts an exact address or normalized ENS name. Resolve ENS only on enabled
 configured Ethereum mainnet RPC at one canonical block-hash selector. CCIP-read is unsupported.
@@ -537,10 +538,12 @@ capabilities, and supported EIP-155 chains, methods, events, and accounts. The i
 qualification build has distinct metadata, package, and redirect. It requires a public
 Reown project ID at build time. Keep that ID out of artifact reports.
 
-After pairing succeeds, return to Wallet with a connection confirmation. A WalletConnect network
-switch shows the signing network without changing the portfolio filter. Once Wren saves a signed
-single WalletConnect transaction, open its Activity detail to show submission progress and track its
-receipt. The submission notice links to Activity if Wren cannot open the screen automatically.
+After pairing, Wren returns to **Wallet** and confirms the connection. A WalletConnect
+network switch shows the signing network without changing the portfolio filter. After saving
+a signed single WalletConnect transaction, Wren opens its **Activity** detail to show
+submission progress and track the receipt. While automatic submission runs, the detail
+screen reports progress for that operation. It rereads the outbox when the attempt ends
+before offering recovery. If Wren cannot open the screen, the submission notice links to it.
 
 Require wallet confirmation for `wallet_switchEthereumChain`. It can select only an already
 enabled configured network. If a transaction or bundle targets another approved network, ask
@@ -574,10 +577,11 @@ route-independent review and warning presenter. It needs the configured-chain, c
 permission, guardrail, revocation, and cached-asset ports. Ordinary builds and partial
 compositions stay unadvertised. A permissive or no-op presenter cannot substitute.
 
-One bounded FIFO admits safe-method reviews and guardrail warnings. Only one authority
-surface can be live. Lifecycle withdrawal terminally rejects queued and settling requests
-before clearing topic journals. Include sanitized requester, exact account and chain, all
-bounded authority facts, and the complete fingerprint in each review.
+One bounded first-in, first-out queue accepts safe-method reviews and guardrail warnings.
+Only one permission or review screen can be live. When the app withdraws authority, it
+rejects queued and settling requests permanently before clearing the topic journals.
+Include the sanitized requester, exact account and chain, all bounded authority facts,
+and the complete fingerprint in each review.
 
 Add-chain review shows every persisted RPC, currency, and explorer fact. Its database
 notification carries one opaque commit origin. Only the exact settling review survives its own
@@ -698,13 +702,12 @@ review shows the initialization code size and hash and asks for deployment appro
 Wren's protected contract review leads with estimated asset changes. For an unrecognized call, it can
 show up to eight token deltas and the net native transfer from the successful RPC simulation.
 Disclose any token deltas omitted by that limit.
-If the plain simulation has no native transfer events, Wren can request a short trace from the
-same endpoint for the same anchored call after completing the signing proof. Skip this extra
-read when signing a call from an already reviewed bundle. Treat event
-amounts as estimates and use base units for unknown tokens. A canonical ERC-20 transfer call
-shows its encoded recipient alongside the contract address, including the zero address. The
-preview is separate from exact transaction evidence and does not establish all effects of a
-contract.
+After completing the signing proof, Wren can request a short trace if the simulation
+has no native transfer events. Use the same endpoint and the same anchored call. Skip the
+trace when signing a call from an already reviewed bundle. Label event amounts as estimates.
+Use base units for unknown tokens. For a canonical ERC-20 transfer, show the encoded
+recipient alongside the contract address, including a zero-address recipient. The preview
+is separate from exact transaction evidence and cannot establish every effect of a contract.
 
 Rust reparses the exact unsigned type-2 bytes and bounded sender and target code. It derives
 the digest, calldata and code hashes, target class, structural risk bits, and a

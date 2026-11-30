@@ -51,9 +51,9 @@ guarantee.
 ## Consequences
 
 The WalletConnect journal replays the exact JSON-RPC response and prevents a second review.
-The status store owns bundle ID and outcome. Write before replying so a crash cannot leave
-an unresolvable ID. Revocation and account withdrawal fence queued work and keep cross-scope
-IDs opaque.
+The status store tracks each bundle ID and outcome. Write them before replying so Wren can
+resolve the ID after a crash. Revoking a grant or withdrawing an account stops queued work
+and keeps IDs from appearing outside their scope.
 
 Show no Activity bundle row or disabled review when execution is impossible. Session method
 advertisement and request parsing remain byte-pinned to the existing account/personal-sign/EIP-712

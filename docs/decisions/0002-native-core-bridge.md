@@ -41,9 +41,9 @@ Require the facade for native onboarding and approval views. Pass and validate t
 derivation-path length against direct-buffer capacity. An empty private-key path uses an
 addressed sentinel.
 
-Coordinators keep decrypted-buffer callbacks private. Expose only typed derive, sign, and
-recovery operations internally. Recovery values are one-shot. Close them if lifecycle
-cancellation races with recovery. The coordinator serializes explicit vault deletion.
+Keep callbacks that access decrypted buffers private to the coordinators. Expose only
+typed derive, sign, and recovery operations to other native code. Use each recovery
+value once. If lifecycle cancellation races with recovery, close the value. The coordinator serializes explicit vault deletion.
 Remove the envelope before its device-bound key to avoid stranding recoverable ciphertext.
 
 Expose only higher-level capabilities through Expo. Exclude mnemonics, seeds, private keys,

@@ -1,8 +1,7 @@
 # Wren mobile design system
 
-This adapts Wren's visual system for mobile. Follow the current user decision first.
-Read this document alongside Desktop's `DESIGN.md`, an out-of-repo reference. Then use the
-checked-in design tokens and reviewed assets as implementation evidence.
+Use these rules to design Wren Mobile. Follow the user's current decision first. Refer to Desktop's
+`DESIGN.md` in its own checkout. Use the checked-in design tokens and reviewed assets when you implement a screen.
 
 ## Product character
 
@@ -10,74 +9,72 @@ Design a warm, calm, mature self-custody wallet for a phone. Use restrained pixe
 onboarding, empty states, and selected education. Keep signing, recovery material, deletion,
 and other high-risk decisions opaque, compact, factual, and art-free.
 
-The production composition follows the desktop-feel refinement. The `mock.html` and
-`screenshots/all.png` references live in the out-of-repo
+The layout references are `mock.html` and `screenshots/all.png` in the separate
 `wendy-playground/wren-mobile-desktop-refine` checkout.
 
-- Use one warm near-black canvas with restrained global grain and top atmosphere.
+- Use one warm near-black canvas with a subtle grain and a shallow fade at the top.
 - Group continuous flat rows in one translucent card per collection.
 - Use small contrast chips for identity marks and bounded cards for summaries, forms,
   reviews, and positions.
 - Raise only controls that can be pressed.
 
-Study balances, daily changes, counts, and activity rows are illustrative. Show them in production
-only with truthful bounded evidence owned by Wren. Do not add duplicate polling or storage owners.
+The reference mockups use sample balances, daily changes, counts, and activity rows. In production,
+show those values only when Wren has bounded evidence for them. Use one owner for each polling loop
+and stored value.
 
-Use familiar wallet language. Use Wallet, Accounts, Assets, Activity, Contacts, Networks,
-Vaults, Send, Receive, and Review. Express character through atmosphere and tactile detail.
-Use plain language for risk and authority.
+Use familiar wallet labels such as **Wallet**, **Accounts**, **Assets**, **Activity**, **Contacts**,
+**Networks**, **Vaults**, **Send**, **Receive**, and **Review**. Describe risk and permissions in plain language.
 
 ## Phone layout
 
-- Design portrait-first with safe areas on every edge. One surface owns scroll.
-  A short horizontal choice strip may scroll when its options cannot reflow without losing
-  meaning. Keep the vertical scroll owner.
+- Design for portrait first. Respect the safe area on every edge. Use one vertical scroll container.
+  Allow horizontal scrolling for a short row of choices only if reflow would change their meaning.
 - Keep route headers compact. Use one visible title hierarchy and a short subtitle when
   needed to explain a consequence. Routine route and review titles are text-only.
   Reserve bird artwork for onboarding, empty states, and selected education.
 - Use one quiet translucent card for each repeated collection. Keep rows flat and continuous.
   Add one low-alpha hairline between adjacent rows. Never turn each row into a card or give
   passive collections raised or sunken control depth.
-- Use sheets only for short, reversible choices. Size to content, isolate accessibility
-  focus, and restore launcher focus. Keep authority-bearing decisions out of sheets.
+- Use sheets only for short, reversible choices. Size each sheet to its content. Keep accessibility focus inside it.
+  On dismissal, restore focus to the control that opened it. Keep authority-bearing decisions out of sheets.
 - Use one full-screen review at a time for consequential app decisions. Lead with consequence
   and exact evidence. Cancel on background. Restore focus to the initiating control or its
   documented editor fallback. Native flows retain secret, signature, transaction, and
   WalletCall review.
-- Preserve 48 dp commit actions and 52 dp fields. Dense treatment must preserve the semantic target.
+- Keep action targets at least 48 dp and fields at least 52 dp, even in compact layouts.
 - Let large text reflow rows vertically. Never truncate addresses, amounts, warnings,
   or decisions to preserve a horizontal layout.
 
 ## Type, color, and marks
 
-The canonical roles live in `src/design/wren.ts`. Use Recursive for human UI text.
+Use the text, color, and size roles in [`src/design/wren.ts`](../src/design/wren.ts).
+Use Recursive for readable interface text.
 Use Fira Code only for addresses, hashes, paths, URLs, exact quantities, and bounded
 technical data. Keep functional text at or above 12 px.
 
 Generated identity glyphs inside asset marks may use 10 px as artwork. Give each mark an
 accessible asset name. Keep the readable row label separate.
 
-Use 7 dp radius for fields and filter chips, 9 dp for identity chips and compact tactile
-selectors, and 10 dp for primary controls and bounded cards or sheets. Use the quiet 29 px
-`balance` role for Wallet's sensitive balance. Reserve the 32 px display role for other content.
+Use the roles in `wrenRadii` for fields, chips, controls, cards, and sheets. The input, chip,
+and control roles use 9 dp. Cards and sheets use the 10 dp `emphasized` role. Use `balance`
+for **Wallet** balances and `display` for other display text. Both use 32 px with different type styles.
 
-Use the warm near-black `#070907` canvas. Avoid absolute black. Populated views use warm
-`#F2EFE8` primary, `#D6D2C8` secondary, `#97917F` tertiary or muted, and `#6D7568` disabled text.
-Quiet cards use translucent `rgba(10, 15, 12, 0.38)` over the shared atmosphere. Green-alpha
-hairlines preserve row rhythm.
+Use `wrenColors.walletCanvas` (`#070907`) for the canvas. Use the named text roles for primary,
+secondary, tertiary, muted, and disabled text. Use `filmFrame` and `filmFrameBorder` for quiet cards.
+Use the low-opacity separator between rows.
 
 Direct actions use the shared square-edged two-pixel bevel. Invert it while pressed.
 Keep page heroes, summaries, notices, account identity, and ordinary navigation rows flat.
-Omit decorative counts such as “3 assets,” “2 vaults,” and “4 available”. Show numbers for
+Omit decorative counts such as "3 assets", "2 vaults", and "4 available". Show numbers for
 balances, limits, transaction evidence, and actionable live state.
 
 Use gold for action and focus. Use moss and mist for supporting information, straw for warnings,
 and clay for failure or danger. Color never carries state alone. Select token and network marks
 only by canonical identity. Unknown assets use a deterministic local mark and an unverified label.
 
-Use compact tactile filters. Preserve pressable depth when selection adds the full low-contrast
-gold inset and stronger gold label weight. Account and network selectors in sheets use flat
-radio rows with canonical marks and a whole-row selected surface. Omit leading and side accents,
+Use compact filters with a bevel. On selection, keep the bevel and add the gold inset and heavier
+gold label. Use flat radio rows for account and network selectors in sheets. Show the mark for
+the account or network and tint the entire selected row. Omit leading and side accents,
 checks, approval or safety marks, pills, and explanatory state labels. Keep a 48 dp semantic
 target without reserving icon space in filters.
 
@@ -118,14 +115,14 @@ Derive thumb travel from the geometry. Keep the switch rectangular.
 ## Onboarding and accounts
 
 First run has two stages. Welcome leads with **Set up Wren** and **Watch an address**.
-Setup shows Create new, Import existing, and account-free choices. Keep recovery education
+Setup shows **Create new**, **Import existing**, and account-free choices. Keep recovery education
 inside secret branches. Give creation and import distinct flows for recovery phrase and
 private key.
 
 Resolve Watch ENS while typing after a complete `.eth` suffix. Show the full resolved
 address and configured Mainnet provenance. Re-resolve before one-tap admission.
 
-Account detail leads with identity, full address, and Copy. Rename is secondary.
+Account detail leads with identity, full address, and **Copy**. **Rename** is secondary.
 Capabilities and vault management follow. Keep irreversible removal last.
 
 For created phrases, show pending backup only beside **Recovery phrase** in Account detail.
@@ -137,8 +134,8 @@ On a new installation, Wallet opens on **All networks**. Restore the last All or
 scope as a public presentation preference. Selecting one network also makes it active for
 chain-specific operations.
 
-Show at most six complete asset rows. When more exist, finish the frame with
-**More assets / View all** to open Assets.
+Show at most six complete asset rows. When more exist, end the card with **View all**
+to open **Assets**.
 
 Receive inherits Wallet's scope. **All networks** shows the shared EVM address as a chain-neutral
 QR without an amount option. An enabled single network shows its exact chain-bound EIP-681
@@ -147,8 +144,8 @@ Never substitute Ethereum or another network.
 
 ## Native secure screens
 
-Keep secrets in native code. Use charcoal, inset, feather-gold, and clay on native create,
-import, reveal, backup, and transaction review screens. Preserve numbered word grids, large
+Keep secrets in native code. Use the native signing palette on create, import, reveal, backup, and transaction review screens.
+Use the dark canvas, recessed panels, gold actions, and clay warnings. Preserve numbered word grids, large
 text that can scroll, 48 dp actions, and TalkBack and VoiceOver labels.
 
 Preserve protected windows and capture handling, device-owner authentication, lifecycle
@@ -160,7 +157,7 @@ accessibility timeouts take precedence over decoration.
 - Compare with adjacent Wren routes and current Desktop behavior.
 - Check default and maximum text size, narrow portrait width, keyboard, back, focus return,
   screen reader labels and order, reduced motion, and inactive state.
-- Verify errors explain what changed and what did not change.
+- Verify each error names the outcome and identifies any data affected.
 - Verify public labels, ENS, RPC, token, and WalletConnect metadata never grant signing authority.
 - Reuse one component per recurring concept. Use visible non-color selection cues.
   Keep functional text at least 12 px, actions at least 48 dp, and fields at least 52 dp.

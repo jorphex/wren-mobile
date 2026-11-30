@@ -4,10 +4,10 @@
 
 Android qualification only.
 
-The public inventory, TypeScript application seam, Expo bridge, and native Android and iOS
-controllers are implemented. Expose the route only in the isolated Android qualification
-build with the exact derivation capability. Without the capability, the route reaches neither
-SQLite nor native code.
+Wren implements the public inventory, TypeScript application interface, Expo bridge,
+and native Android and iOS controllers. Expose the route only in the isolated Android
+qualification build with the exact derivation capability. Without it, the route does
+not call SQLite or native code.
 
 See [build gates](../QUALIFICATION.md#physical-device-qualification).
 

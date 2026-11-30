@@ -53,9 +53,9 @@ retry never invoke signing again.
 
 ## Consequences
 
-Derive Activity detail only from validated local bytes. A pinned current-chain session can
-retain exact canonical receipt and block evidence. The first canonical receipt supplies
-confirmed or failed feedback. It does not establish finality. Keep receipt displacement as
+Derive **Activity** details only from validated local bytes. An RPC session pinned to the
+current chain can retain exact canonical receipt and block evidence. Use the first canonical
+receipt to show confirmation or failure. It does not establish finality. Keep receipt displacement as
 process-local reorg evidence. The observer never writes the outbox, submits, or infers
 replacement from nonce movement. Bounded incoming-token observations cannot reinterpret this
 profile.

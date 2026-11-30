@@ -5,9 +5,9 @@
 
 ## System boundary
 
-Wren Mobile owns accounts, public wallet state, approvals, RPC routing, WalletConnect sessions, and
-the native vault on one device. Desktop Wren and Wren Companion are neither clients nor authorities.
-There is no migration or synchronization protocol between the products.
+Wren Mobile manages accounts, public wallet state, approvals, RPC routing, WalletConnect sessions,
+and the native vault on one device. Desktop Wren and Wren Companion have no access to these
+operations. The products cannot migrate or sync data with one another.
 
 ## Current state
 
@@ -18,8 +18,8 @@ There is no migration or synchronization protocol between the products.
 | Public SQLite database   | 36              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
 | Native capability status | 8               | Status fields and per-flow capabilities reported by the vault. See [`WrenVaultStatus`](../modules/wren-vault/src/WrenVault.types.ts). |
 
-The database and the native status report use separate version numbers. SQLite v8 was a database
-migration. Native status v8 is a bridge contract.
+The database and the native status report have separate version sequences. In SQLite, v8
+identifies a migration. In the native status report, v8 identifies the bridge contract.
 
 See [Physical-device qualification](QUALIFICATION.md#physical-device-qualification) for build gates and the
 [Safety glossary](SAFETY.md#glossary) for terms used here.
@@ -36,11 +36,11 @@ React Native UI
 
 - **Domain** contains platform-free parsing, normalization, limits, risk classification, immutable
   review snapshots, and state transitions.
-- **Application** owns use cases and coordinates adapters. It never accepts renderer/UI claims for
+- **Application** owns use cases and coordinates adapters. It never accepts claims from the UI about
   the account, chain, target, calldata, signing method, or reviewed bytes.
 - **Adapters** contain SDK and platform behavior. SDK objects and errors do not cross into domain
   types.
-- **UI** renders application-owned snapshots and returns only bounded user decisions.
+- **UI** shows snapshots from the application and returns only user decisions allowed by the snapshot.
 
 ## App startup and navigation
 
@@ -50,9 +50,10 @@ Keep Expo SplashScreen visible from module load until fonts and strict public da
 state have settled. After five seconds, a watchdog can reveal a stable waiting screen in the
 system font. The watchdog never cancels or races SQLite initialization.
 
-Open the public database once per React Native runtime. React unmounts detach the UI from the
-connection. Android can replace the activity while that runtime and its statements are still live.
-On initialization failure, close the connection and clear the cached attempt before Retry.
+Open the public database once per React Native runtime. Unmounting detaches the UI without
+closing the connection. Android can replace its activity while the runtime and its statements
+are still live. If initialization fails, close the connection and clear the cached attempt
+before **Retry**.
 
 The Android Expo SQLite 57.0.7 patch stops the IO queue and drains started calls before runtime
 cleanup releases their handles. Cleanup takes a snapshot of the cached databases before clearing
@@ -94,23 +95,23 @@ replacement so it cannot race onboarding unmount.
 
 ### Routes and presentation
 
-Wallet, Activity, and Control are Expo Router tabs. Wallet owns the account switcher and
-WalletConnect pairing. Wallet and Control show connected apps in their own sheets using the
-same WalletConnect controller. Open Contacts and Networks from Control.
+**Wallet**, **Activity**, and **Control** are Expo Router tabs. Switch accounts and pair
+WalletConnect from **Wallet**. **Wallet** and **Control** show connected apps in their own
+sheets and use the same WalletConnect controller. Open **Contacts** or **Networks** from **Control**.
 
 Pushed Assets, Earn, Contacts, Networks, and Send routes share Wren screen, list, state, input,
 button, and evidence components. Onboarding, account detail, Home, Receive, Activity, Inspector,
 and Settings use the same presentation system. Watch account details expose a local label,
 full-address copy, removal, and read-only limits.
 
-One process-wide, owner-aware fence admits a single forward route, modal, alert, share, or external
-action at a time.
+A process-wide guard tracks the initiating caller. It admits only one forward route, modal,
+alert, share sheet, or external action at a time.
 
 - A pathname change acknowledges a route. A modal acknowledges when shown.
 - Alerts and asynchronous platform actions release on dismissal or settlement.
 - Backgrounding clears stale ownership. A bounded timeout frees a failed launch.
 
-One fail-closed native Reduce Motion subscription controls nonessential fades.
+One native **Reduce Motion** subscription controls optional fades. It fails closed.
 
 Use one `WrenScreen` scroll owner, flat ledger and fact rows, fixed action shelves, bounded
 short sheets, and full-screen app reviews. On background, app reviews fail closed. Return focus to
@@ -133,9 +134,10 @@ SQLite stores validated built-in and custom EVM chains, ordered RPC endpoints, a
 Home-network selection. Migration verifies tables, indexes, foreign keys, and check constraints.
 Networks lists built-in mainnets in DefiLlama TVL order from 2026-11-27. Retired Gnosis and Katana
 built-ins remain disabled in SQLite so local history keeps its chain references.
-Neither `user_version` nor object names prove validity. Decode data through the domain constructors. A registry read decodes every chain and selection
-in one exclusive snapshot. Invalid, missing, disabled, or partial state fails closed. Only
-committed application mutations notify mounted consumers. Consumers reread the SQLite snapshot.
+Neither `user_version` nor object names prove validity. Use the domain constructors to
+decode every chain and the selection in one exclusive read. Invalid, missing, disabled,
+or partial state fails closed. The application notifies mounted consumers only after it
+commits a change. Consumers then reread the SQLite snapshot.
 
 Android qualification uses one bundled transaction-signing catalog for TypeScript and the native
 vault. A profile names the canonical chain ID, reference block, native currency, fee model, and
@@ -177,11 +179,11 @@ Startup retires profiles for missing networks. Registering a custom ID again che
 profile before saving the network. Wren retains the last signed revision for rollback checks.
 Signing on the re-added network requires an explicit profile import.
 
-Treat public RPC configuration as privacy-sensitive. Accept one to five canonical HTTPS endpoints
-with no URL credentials. Bound requests and streamed responses, reject redirects, and time out after
-five seconds. A custom endpoint must return the configured `eth_chainId` before admission. Keep URLs,
-paths, query values, and remote errors out of logs and diagnostics. Latency and health stay in
-process memory.
+Accept one to five canonical HTTPS RPC endpoints with no URL credentials. Limit request
+and streamed response sizes. Reject redirects and time out after five seconds. Before
+admission, a custom endpoint must return the configured chain ID from `eth_chainId`.
+Keep URLs, paths, query values, and remote errors out of logs and diagnostics. Keep
+latency and health in process memory.
 
 Networks shows coarse router outcomes for the exact configuration for five minutes. It never
 probes merely to draw a status or identifies an endpoint before a verified response. It shows no
@@ -237,11 +239,12 @@ Android imports have a native-only Paste action. The secret field blocks context
 insertion menus, hardware clipboard shortcuts, autofill, and accessibility clipboard or
 selection actions.
 
-Only private-key reveal offers a secondary native Copy action, with visible and spoken
-settlement. Mark the session-labeled clip sensitive. Wren clears it after 60 seconds, on
-settlement, or on lifecycle withdrawal only if the exact label and digest prove ownership.
-If Android hides clip identity after focus loss, ownership and the timer survive dialog
-dismissal. Retry on foreground. Never clear a newer or unverifiable clip. See
+Only the native Android private-key creation and reveal screens offer a secondary copy action.
+Show and announce its outcome. Mark the session-labeled clip sensitive. Wren attempts to clear it after 60 seconds,
+when the secret flow settles, or when lifecycle changes withdraw access. Clear it only
+if the exact label and digest prove Wren owns the clip. If Android hides the clip identity after focus loss,
+keep ownership and the timer after the dialog closes. Retry when the app returns to the
+foreground. Never clear a newer or unverifiable clip. See
 [Recovery and private keys](SAFETY.md#recovery-and-private-keys).
 
 ### Signing review
@@ -302,9 +305,10 @@ remain separate gates. See [ADR 0002](decisions/0002-native-core-bridge.md).
 
 ### Vault storage and lifecycle
 
-Platform code owns AES-GCM so Android Keystore keys stay non-exportable. Rust owns canonical
-framing for byte-compatible envelopes. The platform cipher authenticates all routing metadata.
-Android wraps with Keystore. iOS wraps through Keychain and CryptoKit.
+Platform code performs AES-GCM encryption and keeps Android Keystore keys non-exportable.
+Rust defines the canonical envelope format so both platforms write compatible bytes.
+The platform cipher authenticates all routing metadata. Android wraps with Keystore. iOS
+wraps through Keychain and CryptoKit.
 Use platform-generated nonces and clear scoped plaintext. See
 [ADR 0003](decisions/0003-encrypted-vault-format.md) for the versioned ciphertext and fixed-size plaintext.
 
@@ -369,9 +373,10 @@ Authenticate again to open the vault and compare words from the written copy. Ac
 only after durable marker write and fresh reconciliation. See
 [ADR 0005](decisions/0005-native-backup-verification.md).
 
-The Home screen shows a non-dismissible warning for pending seed vaults reported by
-reconciliation. Launch native verification one vault at a time. Final Send review keeps
-backup status visible. Each action requires its exact native capability.
+Account detail shows **Unverified** next to **Recovery phrase** when reconciliation reports
+a pending backup and the vault is eligible for a reminder. Wren skips this reminder for
+imported phrases. Open native verification for one vault at a time. Final Send review
+keeps backup status visible. Each action requires its exact native capability.
 
 See [build gates](QUALIFICATION.md#physical-device-qualification).
 
@@ -414,11 +419,12 @@ Return sorted public IDs only for complete unadmitted pairs whose canonical enve
 be opened. Authenticated native recovery identifies the kind and derives the initial public
 address for SQLite to retry admission. It exports no secret and creates no replacement vault.
 
-A nullable positive deletion timestamp is the irrevocable public queue. Immediately exclude
-pending vaults from operational signer reads. Keep them in maintenance inventory until native
-deletion confirms. One coordinator fences lifecycle refresh through removal, deletion intent,
-native deletion, public finalization, and reconciliation. Native reconciliation epochs also
-block late or background work from repopulating cleared caches. The registry cannot store
+A positive deletion timestamp puts a vault in the irrevocable deletion queue. A null
+timestamp leaves it out of the queue. Exclude pending vaults from operational signer reads
+immediately. Keep them in maintenance inventory until native deletion confirms. One
+coordinator controls when lifecycle refresh can run during removal, deletion intent,
+native deletion, public finalization, and reconciliation. Native reconciliation epochs block
+late or background work from repopulating cleared caches. The registry cannot store
 secrets or ciphertext or grant signing by itself.
 
 #### Account selection and activation
@@ -496,6 +502,6 @@ design only. See [Trezor signer design](TREZOR_SIGNER_DESIGN.md).
 ## Platform boundary
 
 Shared TypeScript implements product behavior. `.ios.ts` and `.android.ts` files or native modules
-are reserved for lifecycle, secure input/display, biometrics, protected storage, deep links, backup,
-and other genuinely different platform behavior. iOS and Android retain separate signing, build,
+are reserved for lifecycle, secure input and display, biometrics, protected storage, deep links,
+backup, and other platform-specific behavior. iOS and Android retain separate signing, build,
 store submission, and real-device qualification pipelines.

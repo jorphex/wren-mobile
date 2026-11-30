@@ -68,10 +68,14 @@ A successful receipt alone cannot prove code clearance. EIP-7702 processes autho
 before transaction execution. An outer call failure does not roll back those code changes.
 A failed receipt can accompany cleared delegation.
 
-Show `delegation cleared` only after canonical receipt and reorg reconciliation, and
-block-hash-bound `eth_getCode` confirms empty account code under the exact current configuration.
-Track receipt and clearance status separately. Until that read is available and sufficiently
-confirmed, show `clearance unverified`.
+Track receipt and clearance status separately. Show `delegation cleared` only when both
+checks pass.
+
+- Reconcile the canonical receipt and any reorg.
+- Use `eth_getCode` at the bound block hash and under the exact current configuration to
+  confirm that account code is empty.
+
+Until that read is available and sufficiently confirmed, show `clearance unverified`.
 
 ## Gates
 

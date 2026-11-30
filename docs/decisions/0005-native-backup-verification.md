@@ -23,10 +23,11 @@ the phrase.
 Check all positions for a twelve-word phrase. Check six unique random positions for a 24-word
 phrase. Three mismatches end only the session. The wallet stays usable and pending.
 
-Report success only after platform commit. Android synchronizes an `AtomicFile`. iOS writes and
-synchronizes a deterministic protected stage, then renames it as the last fallible step.
-Rerun reconciliation. Accept success only once that vault is no longer pending. Backgrounding,
-capture risk, cancellation, or teardown clears native fields and leaves the marker absent.
+Android commits by synchronizing an `AtomicFile`. iOS writes and synchronizes a protected
+staging file with a deterministic name, then renames it as the last step that can fail.
+After platform commit, run reconciliation again. Report success only when it shows that the
+vault is no longer pending. Backgrounding, capture risk, cancellation, or teardown clears
+native fields and leaves the marker absent.
 
 ## Consequences
 

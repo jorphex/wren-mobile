@@ -1,26 +1,37 @@
 # Offline token search candidates
 
-The generated JSON contains 7,620 name/symbol/address candidates for Ethereum, Optimism,
-Polygon, Arbitrum and Base. It is used only for explicit Add token search. Selecting a
-candidate reads fresh contract metadata through the configured RPC and requires the
-existing explicit admission review. It supplies no decimals, signing metadata, scan jobs,
-or native catalog trust. Duplicate symbols remain separate full-address results.
+The [generated JSON](tokenDiscoveryCatalog.generated.json) contains 7,620 token names,
+symbols, and addresses for Ethereum, Optimism, Polygon, Arbitrum, and Base. **Add token**
+uses it only for explicit search. When you select a candidate, Wren reads fresh contract
+metadata from the configured RPC and requires a separate admission review. The list supplies
+no decimals, signing metadata, scan jobs, or native catalog trust. Tokens with the same
+symbol appear as separate results with full addresses.
 
-Source: Wren Desktop commit `2bc9212edc5692b3f779abbac717d61349cb3eca`,
-`main/externalData/inventory/default-tokens.json`, SHA256
+## Source and licenses
+
+The input comes from Wren Desktop commit `2bc9212edc5692b3f779abbac717d61349cb3eca`,
+at `main/externalData/inventory/default-tokens.json` with SHA-256
 `f5bf4ff0b51d6b3b9d176a473f1611bcf7f704e10e95d51c0a1cddebe91839df`.
-Desktop's original entries and exclusions are retained before selecting these five chains.
-Unsafe labels, native/zero sentinels, decimals, artwork and extensions are omitted.
+The generator keeps Desktop's original entries and exclusions before filtering by chain.
+It omits unsafe labels, native and zero sentinels, decimals, artwork, and extensions.
 
-The Desktop snapshot combines its existing GPL-3.0 catalog, Uniswap default list22.34.0
-(2026-11-06; GPL-3.0; original SHA256
-`7353bb7a76a86f95a9f2ce874168e8c6557d5dc8e6da90157112747cbb4b4627`)
-and SmolDapp Tokenlistooor at `7b90414375de48d6d02b6e427d49913ae17cec6d` (MIT).
-The complete SmolDapp copyright/license notice is embedded in the generated JSON so it
-travels with the app bundle. Wren's GPL license also applies.
+The Desktop snapshot combines three sources.
 
-Regenerate from a local Desktop checkout with
-`node scripts/generate-token-discovery.mjs --source /path/to/wren`.
-The generator reads the exact Git object without fetching or changing that repository.
-`--check` verifies the pinned normalized digest, source identity and bundled MIT notice
-without access to Desktop or a network. The check is part of serialized verification.
+- Desktop's existing catalog under GPL-3.0.
+- Uniswap default list 22.34.0 from 2026-11-06 under GPL-3.0. Its original SHA-256 is
+  `7353bb7a76a86f95a9f2ce874168e8c6557d5dc8e6da90157112747cbb4b4627`.
+- SmolDapp Tokenlistooor at `7b90414375de48d6d02b6e427d49913ae17cec6d` under MIT.
+
+The generated JSON carries the complete SmolDapp copyright and license notice into the
+app bundle. [Wren's GPL license](../../LICENSE) also applies.
+
+## Regenerate and verify
+
+From the repository root, run `node scripts/generate-token-discovery.mjs --source /path/to/wren`
+with a local Desktop checkout. The generator reads the exact Git object without fetching
+or changing that checkout.
+
+Run `node scripts/generate-token-discovery.mjs --check` to verify the pinned normalized
+digest, source identity, and bundled MIT notice. This offline check is part of `npm run verify`.
+To count the candidates, run
+`node -p 'require("./src/domain/tokenDiscoveryCatalog.generated.json").tokens.length'`.

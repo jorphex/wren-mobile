@@ -11,9 +11,9 @@ See [build gates](../QUALIFICATION.md#physical-device-qualification).
 ## Decision
 
 Use a small Rust core for BIP-39 recovery material, BIP-32 Ethereum derivation, Keccak-256
-addressing, and recoverable secp256k1 ECDSA. Exact-pin the initial direct RustCrypto and
-rust-bitcoin dependencies. Commit Cargo's lockfile. Forbid unsafe code in Wren's core.
-Build release artifacts from source.
+addressing, and recoverable secp256k1 ECDSA. Pin the initial direct RustCrypto and rust-bitcoin dependencies to exact versions.
+Commit Cargo's lockfile. Forbid `unsafe` code in Wren's core. Build release artifacts
+from source.
 
 Swift and Kotlin own secret screens, lifecycle policy, and device-bound storage. React Native
 receives only public addresses, status, and signatures.

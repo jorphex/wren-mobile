@@ -1,14 +1,14 @@
 # Trezor-first external signer design
 
-**Status** — Design only. Dependencies, account types, transport, signing methods, capabilities,
-and gates remain unimplemented.
+This is a design proposal. Wren has yet to add the dependency, account type, transport,
+signing methods, capabilities, or gates.
 
 ## Decision
 
-Use Trezor first through its supported React Native boundary. The Connect guide directs React
-Native apps to `@trezor/connect-mobile`. It hands requests to Trezor Suite by deep link. Direct
-Android USB requires a separate qualification before use. Never substitute it for Suite or use
-it as a fallback. A Wren-owned USB stack is outside the first milestone.
+Use `@trezor/connect-mobile` for the first external signer. The Connect guide recommends
+this package for React Native. It sends requests to Trezor Suite by deep link. Direct Android
+USB needs separate qualification. Never use it as a substitute or fallback for Suite. The
+first milestone excludes a Wren-owned USB stack.
 
 Use Desktop Wren as a behavioral reference. Keep its runtime code out of Mobile. Desktop Connect
 9.7.3 supports address display, personal messages, EIP-712, and EIP-1559 signing. Desktop physical
@@ -43,10 +43,10 @@ interface ExternalSignerPort {
 }
 ```
 
-Accept exact, bounded, immutable application snapshots. Exclude RPC URLs, remote metadata,
-contact labels, risk decisions, simulation claims, and broadcast callbacks. Keep SDK objects,
-transport errors, and deep-link payloads inside the adapter. One instance owns one serialized
-address or signing operation at a time. Never share it with another SDK consumer.
+Pass exact, bounded, immutable snapshots from the application. Exclude RPC URLs, remote
+metadata, contact labels, risk decisions, simulation claims, and broadcast callbacks. Keep SDK
+objects, transport errors, and deep-link payloads inside the adapter. Each instance handles
+one address or signing operation at a time. Never share it with another SDK consumer.
 
 ## Authority and verification
 
@@ -58,13 +58,13 @@ address or signing operation at a time. Never share it with another SDK consumer
    device. Store only public address, exact path, signer type, and timestamps.
 3. Persist and trust no device or passphrase identifier from the address result. Recognize a
    standard or passphrase wallet only by deriving the expected address again at the same path.
-4. Keep Wren's review authoritative. The device screen supplies a second independent review.
-   Wren still applies its bounded parser, policy, warnings, and acknowledgments.
+4. Apply Wren's bounded parser, policy, warnings, and acknowledgments. Require that review
+   as the authority. The device screen provides a second independent review.
 5. Just before dispatch, revalidate exact operation authority, expiry, lifecycle, outbox row,
    and reviewed bytes. Wallet-owned transfers and calls revalidate selected chain and
    configuration. WalletConnect personal and EIP-712 re-admit the exact live session,
-   approved account, chain, method, and request identity. The callback ID provides local
-   correlation only and can be a denial-of-service surface.
+   approved account, chain, method, and request identity. Use the callback ID only to match
+   a response locally. An attacker can use it to disrupt the operation.
 6. On return, independently recover every message or typed-data signer. Independently re-derive
    canonical signed type-2 bytes from the exact reviewed unsigned transaction and returned
    signature. Require equality for chain, nonce, fees, gas, destination, value, calldata,
@@ -84,14 +84,14 @@ address or signing operation at a time. Never share it with another SDK consumer
 - On return, require a matching generation, active and uncaptured state, unchanged authority,
   and exactly one locally correlated callback. Then independently verify signer and signed
   bytes. Extra transitions observable by Wren cancel and fail closed.
-- Process death leaves durable review interrupted and unsigned. A future schema would need an
-  explicit external-signer recovery state to change that. On cold start, consume and reject
-  callbacks before SDK delivery. Require fresh review after restart.
+- If the process dies, leave the persisted review interrupted and unsigned. Recovery would
+  require a new external-signer state in the schema. On cold start, consume and reject
+  callbacks before passing them to the SDK. Require a fresh review after restart.
 - Transport cancellation is best effort. Local cancellation is authoritative. Discard late
   signatures so terminal operations stay terminal. `TrezorConnect.cancel()` is SDK-global.
   Only the serialized adapter calls it after `cancel(operationId)` matches its sole operation.
-- Allow one Trezor admission or signing operation to own SDK handoff at a time. Exclude native
-  signing, backup, deletion, and other sensitive flows while held.
+- Allow only one Trezor admission or signing operation during SDK handoff. Until that
+  operation ends, block native signing, backup, deletion, and other sensitive flows.
 
 ## Compatibility profile
 
@@ -120,24 +120,34 @@ Tell the user what opening Suite exposes. Suite, OS link dispatch, and any permi
 interceptor can see timing, method, coin and path, full request payload, app metadata, and
 callback data.
 
-Cap the fully percent-encoded outbound URI and inbound callback before dispatch. Also cap
-decoded personal and EIP-712 payloads. Prefer a verified App or Universal Link. For a claimable
-custom scheme, require a pre-enable decision on interception and confidentiality risk.
+Limit the fully percent-encoded outbound URI and the inbound callback before dispatch.
+Limit decoded personal and EIP-712 payloads too. Prefer a verified App or Universal Link.
+Before enabling a claimable custom scheme, decide whether to accept the interception
+and confidentiality risks.
 
 Never log, analyze, breadcrumb, or persist URIs or callbacks. Send no configured RPC
 endpoints, history, contact labels, peer metadata, notes, or unrelated addresses.
 
-Persist and show only coarse errors. Use unavailable, rejected, disconnected, incompatible
-firmware, wrong account or passphrase, invalid result, expired, or interrupted. Never
-persist or log vendor errors, device features, labels or serial-like identifiers, signatures,
+Persist and show only these error categories.
+
+- Unavailable
+- Rejected
+- Disconnected
+- Incompatible firmware
+- Wrong account or passphrase
+- Invalid result
+- Expired
+- Interrupted
+
+Never persist or log vendor errors, device features, labels or serial-like identifiers, signatures,
 or raw transactions.
 
 ## Persistence and capability model
 
-Use a separate exact hardware-account constructor and public SQLite row. Hardware accounts
-have their own profile outside watch accounts and seed or private-key vaults. Bind canonical
-address and path to the profile. Exclude vault IDs, keys, secret-backup markers, and native
-envelope foreign keys.
+Use a dedicated hardware-account constructor and a public SQLite row. Hardware accounts
+have their own profile, distinct from watch accounts and seed or private-key vaults.
+Bind the canonical address and exact path to the profile. Exclude vault IDs, keys,
+secret-backup markers, and native envelope foreign keys.
 
 On deletion, withdraw WalletConnect and in-flight review authority first. Remove only the
 local public descriptor. Device state and on-chain history stay intact.
@@ -145,9 +155,9 @@ local public descriptor. Device state and on-chain history stay intact.
 Record external-signer provenance in the profile-aware outbox through a migration. Keep
 native-vault validators and backup-pending rules narrow. Execute external profiles on a
 separate application path. WalletConnect advertisement requires the method, account
-profile, qualified platform, device and firmware, and current operation authority. A
-non-watch account alone grants nothing. Keep hardware descriptors out of secret backup and
-export until an authenticated profile-backup policy exists.
+profile, qualified platform, device and firmware, and current operation authority. An account
+type alone grants no authority. Keep hardware descriptors out of secret backup and export
+until an authenticated profile-backup policy exists.
 
 ## Implementation and qualification gates
 

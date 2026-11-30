@@ -43,9 +43,9 @@ balance checks.
 
 ## Consequences
 
-Fixed Earn grants no generic call authority. The independently admitted single-call
-profile requires its own transaction-bound evidence on Base. Substituted or stale
-evidence fails closed.
+Fixed Earn actions cannot authorize generic contract calls. On Base, the independently
+admitted single-call profile requires evidence bound to its own transaction. Fail closed
+if that evidence is stale or has been substituted.
 
 The product execution entry remains a literal-false boundary. The qualification runtime
 requires the labeled build, current native Earn capability, and a live secret account.

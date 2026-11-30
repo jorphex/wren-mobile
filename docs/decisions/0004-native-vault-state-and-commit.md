@@ -26,10 +26,11 @@ buffer on every exit. On background, cancellation, timeout, or unexpected state,
 `locked` without deleting or replacing anything. `unavailable` describes a recoverable state.
 It never triggers automatic deletion, key generation, or overwrite.
 
-Serialize one create or open per process. Check authorization-handle identity and use it once.
-Lifecycle lock cancels in-flight work and invalidates its `LAContext` on iOS. Decrypted
-callbacks cannot return usable results after that point. Once a new record enters
-persistence, let key and ciphertext finish as a recoverable pair despite lifecycle lock.
+Allow only one create or open operation at a time per process. Check the authorization
+handle's identity and use it once. On lifecycle lock, cancel in-flight work and invalidate
+its `LAContext` on iOS. Callbacks that use decrypted data cannot return usable results
+after the lock. If storage has already started, let the key and ciphertext finish
+committing as a recoverable pair.
 
 Store ciphertext in the backup-excluded application directory. Android uses owned
 `AtomicFile` base, backup, and pending artifacts. iOS writes the protected, backup-excluded
@@ -82,7 +83,7 @@ Successful reconciliation installs the admitted ID and kind snapshot atomically.
 uses that snapshot. Refresh it before returning from successful SQLite admission. Future
 account removal must also refresh it.
 
-## Platform bridge
+### Platform bridge
 
 Swift and Kotlin use fixed-capacity native or direct buffers. Android JNI accepts only direct
 `ByteBuffer` instances. Swift passes mutable raw storage to the C ABI. Platform AES-GCM

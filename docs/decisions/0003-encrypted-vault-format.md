@@ -8,9 +8,9 @@ See [build gates](../QUALIFICATION.md#physical-device-qualification).
 
 ## Decision
 
-Store each secret wallet in one 124-byte versioned envelope. Platform code uses AES-256-GCM
-with a device-bound key. Rust owns canonical plaintext encoding, vault IDs, header
-construction, framing, and validation.
+Store each secret wallet in one 124-byte versioned envelope. Encrypt with platform
+AES-256-GCM and a device-bound key. Rust encodes canonical plaintext, generates vault IDs,
+and builds and validates the envelope header and framing.
 
 Android uses a Keystore-backed `Cipher` without a caller IV to enforce randomized encryption.
 Its keys stay non-exportable. iOS creates a nonce with the system CSPRNG before CryptoKit
@@ -20,22 +20,22 @@ The decrypted plaintext is always 64 bytes. Store BIP-39 entropy or an exact 32-
 key, followed by authenticated zero padding. Exclude mnemonic words from the envelope.
 Keep plaintext in native-owned zeroizing buffers. Expo and TypeScript never receive them.
 
-## Binary format v1
+### Binary format v1
 
 Use unsigned big-endian integers. AES-GCM authenticates the first 44 bytes as additional
 authenticated data (AAD). Changing any routing or algorithm field invalidates the tag.
 
-| Offset | Size | Field                                      |
-| -----: | ---: | ------------------------------------------ |
-|      0 |    8 | `WRENVLT\0` magic                          |
-|      8 |    2 | envelope version `1`                       |
-|     10 |    1 | algorithm `1` = AES-256-GCM                |
-|     11 |    1 | reserved zero                              |
-|     12 |   16 | random vault ID / platform key alias input |
-|     28 |   12 | unique-per-encryption GCM nonce            |
-|     40 |    4 | ciphertext length `64`                     |
-|     44 |   64 | ciphertext                                 |
-|    108 |   16 | GCM authentication tag                     |
+| Offset | Size | Field                                                   |
+| -----: | ---: | ------------------------------------------------------- |
+|      0 |    8 | `WRENVLT\0` magic                                       |
+|      8 |    2 | envelope version `1`                                    |
+|     10 |    1 | algorithm `1` = AES-256-GCM                             |
+|     11 |    1 | reserved zero                                           |
+|     12 |   16 | random vault ID used as input to the platform key alias |
+|     28 |   12 | unique-per-encryption GCM nonce                         |
+|     40 |    4 | ciphertext length `64`                                  |
+|     44 |   64 | ciphertext                                              |
+|    108 |   16 | GCM authentication tag                                  |
 
 Plaintext starts with `WSEC` magic, version, secret kind, material length, and a reserved
 zero byte. Up to 32 material bytes follow, then zero padding. Reject unknown versions or
@@ -43,7 +43,7 @@ kinds, wrong lengths, invalid BIP-39 or private-key material, nonzero reserved b
 nonzero padding. Require successful platform AES-GCM open with all 44 header bytes as AAD
 before Rust parses the plaintext. Structure alone cannot authenticate it.
 
-## Key and file policy
+### Key and file policy
 
 - Require a configured device passcode or secure lock before creating a secret wallet.
   Watch-only accounts remain available without it.

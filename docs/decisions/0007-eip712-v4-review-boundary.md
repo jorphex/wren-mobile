@@ -46,9 +46,9 @@ parameters. Bound UTF-8 bytes before fingerprinting. Its method capability is in
 
 ## Consequences
 
-Desktop can show undeclared message or domain fields that do not affect its digest. Its pinned
-encoder coerces some values, including strings used for `bool`. Strict validation prevents
-these differences between display and signed semantics on Mobile.
+Desktop can show undeclared message or domain fields that its digest omits. Its pinned
+encoder coerces some values, including strings in `bool` fields. Mobile validates these
+fields and values so its review shows what the signature covers.
 
 ## Gates
 
