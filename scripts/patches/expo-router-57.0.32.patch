@@ -1,0 +1,40 @@
+diff --git a/build/fork/getPathFromState-forks.js b/build/fork/getPathFromState-forks.js
+--- a/build/fork/getPathFromState-forks.js
++++ b/build/fork/getPathFromState-forks.js
+@@ -41,5 +41,5 @@
+ exports.getPathWithConventionsCollapsed = getPathWithConventionsCollapsed;
+ exports.isDynamicPart = isDynamicPart;
+-const queryString = __importStar(require("query-string"));
++const queryString = __importStar(require("query-string")).default;
+ const matchers_1 = require("../matchers");
+ const native_1 = require("../react-navigation/native");
+diff --git a/build/fork/getPathFromState.js b/build/fork/getPathFromState.js
+--- a/build/fork/getPathFromState.js
++++ b/build/fork/getPathFromState.js
+@@ -37,5 +37,5 @@
+ exports.getPathDataFromState = getPathDataFromState;
+ exports.appendBaseUrl = appendBaseUrl;
+-const queryString = __importStar(require("query-string"));
++const queryString = __importStar(require("query-string")).default;
+ const expo = __importStar(require("./getPathFromState-forks"));
+ const navigationParams_1 = require("../navigationParams");
+diff --git a/build/react-navigation/core/getPathFromState.js b/build/react-navigation/core/getPathFromState.js
+--- a/build/react-navigation/core/getPathFromState.js
++++ b/build/react-navigation/core/getPathFromState.js
+@@ -35,5 +35,5 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.getPathFromState = getPathFromState;
+-const queryString = __importStar(require("query-string"));
++const queryString = __importStar(require("query-string")).default;
+ const getPatternParts_1 = require("./getPatternParts");
+ const validatePathConfig_1 = require("./validatePathConfig");
+diff --git a/build/react-navigation/core/getStateFromPath.js b/build/react-navigation/core/getStateFromPath.js
+--- a/build/react-navigation/core/getStateFromPath.js
++++ b/build/react-navigation/core/getStateFromPath.js
+@@ -39,5 +39,5 @@
+ exports.getStateFromPath = getStateFromPath;
+ const escape_string_regexp_1 = __importDefault(require("escape-string-regexp"));
+-const queryString = __importStar(require("query-string"));
++const queryString = __importStar(require("query-string")).default;
+ const arrayStartsWith_1 = require("./arrayStartsWith");
+ const findFocusedRoute_1 = require("./findFocusedRoute");

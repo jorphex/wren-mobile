@@ -13,8 +13,8 @@ a development build. Expo Go cannot load it.
 
 Keep local implementation notes and plans outside version control.
 
-The lockfile resolves dependencies in Expo-compatible ranges. Installation applies two
-Android fixes. Verification also checks both fixes.
+The lockfile pins the Expo SDK 57 dependencies. Installation applies the
+following patches, and verification checks them.
 
 - The patch for Screens 4.26.2 backports its mounting-listener fix with only source-path
   changes. Installation stops if the pinned version changes. Verification and Android test
@@ -24,6 +24,10 @@ Android fixes. Verification also checks both fixes.
   that Android builds SQLite from source. Review the guard when you change SQLite
   versions. See [startup and app entry](ARCHITECTURE.md#startup-and-app-entry) and the
   [MIT license](../scripts/patches/LICENSE.expo-sqlite).
+- Router 57.0.32 uses `query-string` 9.5.1 with the patched URI decoder. The patch
+  updates Router's imports to use the default export. Version 10 requires a regular
+  expression flag that SDK 57's Hermes compiler rejects. Review the patch and override
+  when updating Router.
 
 ## Run a development build
 

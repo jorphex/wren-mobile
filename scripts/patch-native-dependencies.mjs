@@ -25,6 +25,7 @@ if (
 for (const [name, expectedVersion, label] of [
   ["react-native-screens", "4.26.2", "Screens PR4413 backport"],
   ["expo-sqlite", "57.0.7", "SQLite teardown guard"],
+  ["expo-router", "57.0.32", "Router query-string compatibility patch"],
 ]) {
   const dependency = `node_modules/${name}`;
   const patch = `scripts/patches/${name}-${expectedVersion}.patch`;
