@@ -1,6 +1,17 @@
-# Wren Mobile
+<p align="center">
+  <img src="assets/icon.png" alt="Wren Mobile logo" width="150" />
+</p>
 
-Wren Mobile is a standalone, self-custodial EVM wallet for iOS and Android.
+<h1 align="center">Wren Mobile</h1>
+
+<p align="center">A standalone, self-custodial EVM wallet for iOS and Android.</p>
+
+<p align="center">
+  <a href="docs/FLOWS.md">Product flows</a> ·
+  <a href="docs/DEVELOPMENT.md">Build and test</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a>
+</p>
+
 Mobile and Desktop run independently. They never pair, sync, share profiles, or establish
 a trust relationship.
 
