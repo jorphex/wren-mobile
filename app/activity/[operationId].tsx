@@ -11,6 +11,7 @@ import {
 
 import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { useActivityDetail } from "../../src/application/useActivityDetail";
+import { walletConnectSubmissionInProgress } from "../../src/application/walletConnectSubmissionProgress";
 import {
   activityCounterpartyContactAction,
   activityExplorerTransactionUrl,
@@ -38,7 +39,6 @@ import { useSingleAction } from "../../src/components/useSingleAction";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { useCopyFeedback } from "../../src/components/useCopyFeedback";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
-import { useWalletConnectContext } from "../../src/components/walletConnect/WalletConnectProvider";
 import type { Account } from "../../src/domain/account";
 import type { Contact } from "../../src/domain/contact";
 
@@ -110,21 +110,6 @@ export default function ActivityDetailRoute() {
       : undefined;
   }, [params.operationId]);
   const detail = useActivityDetail(database, operationId ?? "");
-  const { authority, controller } = useWalletConnectContext();
-  const feedback = controller.state.transactionFeedback;
-  const submissionPhase =
-    operationId &&
-    feedback?.operationId === operationId &&
-    feedback.accountId === authority.account?.id
-      ? feedback.phase
-      : undefined;
-  const submitting = submissionPhase === "submitting";
-  const { refresh } = detail;
-  useEffect(() => {
-    if (submissionPhase === "submitted" || submissionPhase === "uncertain") {
-      void refresh();
-    }
-  }, [refresh, submissionPhase]);
   const privacy = useBalancePrivacyPresentation(
     database,
     NO_BALANCE_PRIVACY_SCOPES,
@@ -403,7 +388,8 @@ export default function ActivityDetailRoute() {
     async (action: "check" | "retry" | "submit") => {
       if (
         !operationId ||
-        submitting ||
+        walletConnectSubmissionInProgress(operationId) ||
+        detail.detail?.status === "submitting" ||
         recoveryController.current ||
         !focused.current ||
         !appActive.current
@@ -485,7 +471,7 @@ export default function ActivityDetailRoute() {
         }
       }
     },
-    [database, detail, operationId, submitting],
+    [database, detail, operationId],
   );
 
   const requestRetry = useCallback(
@@ -655,7 +641,6 @@ export default function ActivityDetailRoute() {
           : {})}
         retryReady={retryReady}
         snapshot={detail}
-        submitting={submitting}
         {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
         titleRef={titleRef}
         valuesHidden={privacy.accountValuesHidden}

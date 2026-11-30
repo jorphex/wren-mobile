@@ -43,6 +43,7 @@ import {
   type Eip1559FeeEditReviewSource,
 } from "./eip1559FeeEditRuntime.native";
 import { ContractCallPreflightAuthorityError } from "./contractCallPreflight";
+import { beginWalletConnectSubmission } from "./walletConnectSubmissionProgress";
 import {
   recoverWalletCallOperations,
   setWalletCallBundleProcessActive,
@@ -357,6 +358,7 @@ export function createProductionWalletConnectTransactionHandler(
       const controller = new AbortController();
       active = controller;
       let feeSource: Eip1559FeeEditReviewSource | undefined;
+      let finishSubmission: (() => void) | undefined;
       let nonceMismatch = false;
       try {
         const executionOptions = {
@@ -368,9 +370,10 @@ export function createProductionWalletConnectTransactionHandler(
             }
             await request.recheckImmediatelyBeforeNative?.();
           },
-          ...(request.onSubmitting && {
-            afterNativeSigning: request.onSubmitting,
-          }),
+          afterNativeSigning: (operationId: string) => {
+            finishSubmission = beginWalletConnectSubmission(operationId);
+            request.onSubmitting?.(operationId);
+          },
         };
         const authority = {
           requestIdentity: opaqueRequestIdentity(request.topic, request.id),
@@ -504,6 +507,7 @@ export function createProductionWalletConnectTransactionHandler(
         }
         return Object.freeze({ outcome: "failed" as const });
       } finally {
+        finishSubmission?.();
         if (feeSource) {
           await discardEip1559FeeEditSource(
             database,

@@ -28,6 +28,10 @@ import {
   ACTIVITY_MONITORING_WINDOW_MS,
   ACTIVITY_REFRESH_INTERVAL_MS,
 } from "./activityTimeline";
+import {
+  subscribeToWalletConnectSubmissionProgress,
+  walletConnectSubmissionInProgress,
+} from "./walletConnectSubmissionProgress";
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const EMPTY_DETAIL = null;
@@ -60,6 +64,7 @@ export interface ActivityDetail {
   readonly status:
     | "interrupted"
     | "signed"
+    | "submitting"
     | "uncertain"
     | "submitted"
     | "confirmed"
@@ -347,8 +352,11 @@ async function readCurrentAuthority(
 function localOnlyCycle(
   authority: CurrentDetailAuthority,
   readAt: number,
-  status: ActivityDetail["status"] = authority.durable?.status ?? "interrupted",
 ): DetailCycle {
+  const status = authority.durable?.status ?? "interrupted";
+  const submitting =
+    (status === "signed" || status === "uncertain") &&
+    walletConnectSubmissionInProgress(authority.operation.operationId);
   return Object.freeze({
     snapshot: snapshot(
       "ready",
@@ -357,7 +365,7 @@ function localOnlyCycle(
         authority.chain,
         authority.chainAvailability,
         authority.local,
-        status,
+        submitting ? "submitting" : status,
         authority.durable ? "durable-only" : "local",
         authority.durable,
       ),
@@ -421,7 +429,11 @@ async function readCycle(
   }
 
   if (!durable) throw new Error("Signed activity was unavailable");
-  if (durable.status === "signed" || !chain?.enabled) {
+  if (
+    walletConnectSubmissionInProgress(operationId) ||
+    durable.status === "signed" ||
+    !chain?.enabled
+  ) {
     return localOnlyCycle(current, readAt);
   }
 
@@ -594,6 +606,7 @@ export function createActivityDetailObserver(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let nextIntervalMs = intervalMs;
   let localPublished = false;
+  let unsubscribeSubmission: (() => void) | undefined;
   const capability = Symbol("activity-detail-observation");
 
   const clearTimer = () => {
@@ -652,6 +665,7 @@ export function createActivityDetailObserver(
           const status = result.snapshot.detail?.status;
           nextIntervalMs =
             status === "signed" ||
+            status === "submitting" ||
             status === "uncertain" ||
             status === "submitted" ||
             status === "reorged"
@@ -695,6 +709,16 @@ export function createActivityDetailObserver(
       if (active) return;
       active = true;
       generation += 1;
+      unsubscribeSubmission = subscribeToWalletConnectSubmissionProgress(
+        (operationId) => {
+          if (operationId !== options.operationId) return;
+          // Keep the progress view until a new local read replaces it.
+          generation += 1;
+          controller?.abort();
+          localPublished = false;
+          void refresh();
+        },
+      );
       options.publish(LOADING_ACTIVITY_DETAIL_SNAPSHOT);
       void refresh();
     },
@@ -702,6 +726,8 @@ export function createActivityDetailObserver(
     stop() {
       active = false;
       generation += 1;
+      unsubscribeSubmission?.();
+      unsubscribeSubmission = undefined;
       clearTimer();
       controller?.abort();
       controller = undefined;

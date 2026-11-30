@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 
+import type { ActivityDetail } from "../../application/activityDetail";
 import type { TransactionReplacementAttempt } from "../../adapters/sqlite/transactionReplacement";
 import {
   useWrenLargeTextLayout,
@@ -14,7 +15,6 @@ import {
   transactionLifecyclePresentation,
   replacementLifecyclePresentation,
   type TransactionLifecyclePresentation,
-  type TransactionLifecycleStatus,
 } from "./transactionLifecyclePresentation";
 
 export function TransactionLifecycle({
@@ -26,7 +26,7 @@ export function TransactionLifecycle({
   chainName: string;
   confirmations: bigint | null;
   replacement?: TransactionReplacementAttempt | undefined;
-  status: TransactionLifecycleStatus;
+  status: ActivityDetail["status"];
 }>) {
   const largeText = useWrenLargeTextLayout();
   const presentation = replacement

@@ -15,9 +15,6 @@ const UNCERTAIN_STEPS = [
 ] as const;
 const FAILED_STEPS = ["Signed", "Submitted", "Confirming", "Failed"] as const;
 
-export type TransactionLifecycleStatus =
-  ActivityDetail["status"] | "submitting";
-
 export interface TransactionLifecyclePresentation {
   readonly detail: string;
   readonly position: number;
@@ -27,7 +24,7 @@ export interface TransactionLifecyclePresentation {
 }
 
 export function transactionLifecyclePresentation(
-  status: TransactionLifecycleStatus,
+  status: ActivityDetail["status"],
   chainName: string,
   confirmations: bigint | null,
 ): TransactionLifecyclePresentation {

@@ -21,6 +21,7 @@ import {
   type ActivityDetailReadDependencies,
   type ActivityDetailSnapshot,
 } from "./activityDetail";
+import { beginWalletConnectSubmission } from "./walletConnectSubmissionProgress";
 
 const database = {} as SQLiteDatabase;
 const wallet = new Wallet(
@@ -567,5 +568,123 @@ describe("activity detail reader", () => {
     await observer.refresh();
     assert.equal(published.at(-1)?.detail?.status, "confirmed");
     observer.stop();
+  });
+
+  for (const [outboxState, expectedStatus] of [
+    ["submitted", "submitted"],
+    ["submission-uncertain", "uncertain"],
+    ["signed", "signed"],
+  ] as const) {
+    test(`replaces live WalletConnect progress with a fresh ${outboxState} row`, async () => {
+      let current = operation("signed");
+      const currentChain = chain();
+      const published: ActivityDetailSnapshot[] = [];
+      const staleRead = Promise.withResolvers<void>();
+      const networkRead = Promise.withResolvers<void>();
+      let holdNextRead = false;
+      let localReads = 0;
+      let networkReads = 0;
+      const finish = beginWalletConnectSubmission(operationId);
+      const observer = createActivityDetailObserver({
+        database,
+        operationId,
+        publish: (snapshot) => published.push(snapshot),
+        dependencies: {
+          ...dependencies(current, currentChain),
+          readOperation: async () => {
+            localReads += 1;
+            const captured = current;
+            if (holdNextRead) {
+              holdNextRead = false;
+              await staleRead.promise;
+            }
+            return captured;
+          },
+          refreshActivity: async () => {
+            networkReads += 1;
+            await networkRead.promise;
+            if (outboxState === "submitted") return publicView(current);
+            throw new Error("Receipt lookup unavailable");
+          },
+        },
+      });
+
+      let finishOther: (() => void) | undefined;
+      try {
+        observer.start();
+        await observer.refresh();
+        assert.equal(published.at(-1)?.detail?.status, "submitting");
+        assert.equal(networkReads, 0);
+
+        const readsBeforeOther = localReads;
+        finishOther = beginWalletConnectSubmission(`txop:${"a8".repeat(16)}`);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(localReads, readsBeforeOther);
+
+        holdNextRead = true;
+        const staleCycle = observer.refresh();
+        assert.equal(holdNextRead, false);
+        current = operation(outboxState);
+        finish();
+        assert.equal(published.at(-1)?.detail?.status, "submitting");
+        const beforeFreshRead = published.length;
+        staleRead.resolve();
+        await staleCycle;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.ok(published.length > beforeFreshRead);
+        assert.ok(
+          published
+            .slice(beforeFreshRead)
+            .every((snapshot) => snapshot.detail?.status === expectedStatus),
+        );
+        assert.equal(networkReads, outboxState === "signed" ? 0 : 1);
+        if (outboxState === "submitted") {
+          const finalCycle = observer.refresh();
+          networkRead.resolve();
+          await finalCycle;
+          assert.equal(published.at(-1)?.detail?.status, "confirmed");
+        }
+      } finally {
+        observer.stop();
+        staleRead.resolve();
+        networkRead.resolve();
+        finish();
+        finishOther?.();
+      }
+    });
+  }
+
+  test("reads WalletConnect completion on refocus without publishing in the background", async () => {
+    let current = operation("signed");
+    const finish = beginWalletConnectSubmission(operationId);
+    const published: ActivityDetailSnapshot[] = [];
+    const observer = createActivityDetailObserver({
+      database,
+      operationId,
+      publish: (snapshot) => published.push(snapshot),
+      dependencies: {
+        ...dependencies(current),
+        readOperation: async () => current,
+        refreshActivity: async () => publicView(current),
+      },
+    });
+
+    try {
+      observer.start();
+      await observer.refresh();
+      assert.equal(published.at(-1)?.detail?.status, "submitting");
+      observer.stop();
+      const publishedBeforeFinish = published.length;
+      current = operation("submitted");
+      finish();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(published.length, publishedBeforeFinish);
+      observer.start();
+      await observer.refresh();
+      assert.equal(published.at(-1)?.detail?.status, "confirmed");
+    } finally {
+      observer.stop();
+      finish();
+    }
   });
 });
